@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Model } from "@earendil-works/pi-ai";
+import type { Model, ModelsStoreEntry } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { test, type TestContext, vi } from "vitest";
 import { waitFor } from "../test-support/wait-for.ts";
@@ -72,6 +72,120 @@ const asked = (requests: readonly string[], provider: string) => requests.filter
 
 async function connectedProvider(dir: string) {
   await writeFile(join(dir, "auth.json"), JSON.stringify({ anthropic: { type: "api_key", key: "sk-fixture" } }), { mode: 0o600 });
+}
+
+/** The metadata the provider's own OpenAI-compatible model list reports for its model. */
+const PROVIDER_MODEL_NAME = "DeepSeek V4.1 Flash 1214";
+const PI_MODEL_NAME = "DeepSeek V4.1 Flash 1017";
+const PROVIDER_MODEL_ID = "deepseek-v4.1-flash";
+const OPENCODE_PI_MODEL = {
+  id: PROVIDER_MODEL_ID, name: PI_MODEL_NAME, provider: "opencode-go", api: "openai-completions",
+  baseUrl: "https://opencode.ai/zen/go/v1", reasoning: true, contextWindow: 128_000, maxTokens: 16_384,
+  input: ["text"], cost: { input: 0.5, output: 2, cacheRead: 0.1, cacheWrite: 0.2 },
+};
+const OPENCODE_PROVIDER_PAYLOAD = {
+  object: "list", data: [{
+    id: PROVIDER_MODEL_ID, object: "model", name: PROVIDER_MODEL_NAME,
+    limit: { context: 1_000_000, output: 384_000 },
+    cost: { text: { input: { price: 0.15, cache: { read: 0.003 } }, output: { price: 0.6 } } },
+  }],
+};
+
+async function connectedOpencode(dir: string, key = "sk-opencode-secret-fixture") {
+  await writeFile(join(dir, "auth.json"), JSON.stringify({ "opencode-go": { type: "api_key", key } }), { mode: 0o600 });
+}
+
+/** Serves pi.dev's catalog for opencode-go, optionally revalidating with an ETag and returning 304. Other providers
+ * get an empty catalog, so keys in the developer's shell add nothing to these assertions. */
+async function opencodeCatalogServer(t: TestContext, options: { name: string; etag?: string; honorEtag?: boolean }) {
+  const requests: { url: string; headers: IncomingHttpHeaders; status: number }[] = [];
+  const server: Server = createServer((request, response) => {
+    const path = request.url ?? "";
+    const entry = { url: path, headers: request.headers, status: 0 };
+    requests.push(entry);
+    if (!path.startsWith("/api/models/providers/")) { entry.status = 404; response.writeHead(404).end(); return; }
+    const provider = decodeURIComponent(path.slice("/api/models/providers/".length).split("?")[0]!);
+    const headers: Record<string, string> = { "content-type": "application/json", "last-modified": CATALOG_LAST_MODIFIED };
+    if (options.etag) headers["etag"] = options.etag;
+    if (options.honorEtag && options.etag && request.headers["if-none-match"] === options.etag) {
+      entry.status = 304;
+      response.writeHead(304, headers).end();
+      return;
+    }
+    entry.status = 200;
+    response.writeHead(200, headers);
+    response.end(JSON.stringify(provider === "opencode-go" ? [{ ...OPENCODE_PI_MODEL, name: options.name }] : []));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.onTestFinished(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, requests };
+}
+
+/** Serves the managed provider's own model list as a local fixture, recording every request it receives. */
+async function providerModelServer(t: TestContext, options: { payload?: unknown; rejectFirstKey?: string; status?: number; body?: string } = {}) {
+  const requests: { method: string; url: string; headers: IncomingHttpHeaders }[] = [];
+  const server: Server = createServer((request, response) => {
+    requests.push({ method: request.method ?? "", url: request.url ?? "", headers: request.headers });
+    if (options.rejectFirstKey && request.headers.authorization === `Bearer ${options.rejectFirstKey}`) {
+      response.writeHead(401).end();
+      return;
+    }
+    if (options.status !== undefined && options.status !== 200) {
+      response.writeHead(options.status, { "content-type": "text/plain" });
+      response.end(options.body ?? "BODY_MARKER");
+      return;
+    }
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify(options.payload ?? OPENCODE_PROVIDER_PAYLOAD));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.onTestFinished(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, requests };
+}
+
+/** Forwards the fixed https provider URL to its local fixture and records every fetch call. */
+function stubManagedProviderFetch(t: TestContext, providerUrl: string) {
+  const realFetch = globalThis.fetch;
+  const calls: { url: string; init?: RequestInit }[] = [];
+  vi.stubGlobal("fetch", (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    calls.push({ url, ...(init === undefined ? {} : { init }) });
+    const target = (() => { try { return new URL(url); } catch { return undefined; } })();
+    if (target?.origin === "https://opencode.ai") {
+      return realFetch(`${providerUrl}${target.pathname}${target.search}`, init);
+    }
+    return realFetch(input, init);
+  }) as typeof globalThis.fetch);
+  t.onTestFinished(() => { vi.unstubAllGlobals(); });
+  return calls;
+}
+
+async function storedEntry(dir: string, provider = "opencode-go"): Promise<ModelsStoreEntry | undefined> {
+  const raw: unknown = JSON.parse(await readFile(join(dir, "models-store.json"), "utf8").catch(() => "{}"));
+  return (raw as Record<string, ModelsStoreEntry | undefined>)[provider];
+}
+
+async function storedModelName(dir: string): Promise<string | undefined> {
+  return (await storedEntry(dir))?.models.find((model) => model.id === PROVIDER_MODEL_ID)?.name;
+}
+
+/** Expires the freshness window and puts the pi.dev name back, keeping the ETag and Last-Modified, so the next pass
+ * must revalidate and re-apply the provider's merged name. */
+async function resetStoredCatalog(dir: string) {
+  const file = join(dir, "models-store.json");
+  const raw = JSON.parse(await readFile(file, "utf8")) as Record<string, ModelsStoreEntry>;
+  const entry = raw["opencode-go"]!;
+  raw["opencode-go"] = {
+    ...entry,
+    checkedAt: 0,
+    models: entry.models.map((model) => model.id === PROVIDER_MODEL_ID ? { ...model, name: PI_MODEL_NAME } : model),
+  };
+  await writeFile(file, JSON.stringify(raw));
+}
+
+async function restoreName(catalog: typeof import("./model-catalog.ts"), runtime: ModelRuntime): Promise<boolean> {
+  await catalog.restoreModelCatalog(runtime);
+  return runtime.getModels("opencode-go").some((model) => model.id === PROVIDER_MODEL_ID && model.name === PROVIDER_MODEL_NAME);
 }
 
 test("the catalog store round-trips through one file, survives a corrupt one and keeps both writers of this process", async (t) => {
@@ -255,11 +369,11 @@ test("a list read never aborts the catalog fetch it is meant to expose", async (
   const { catalog, models } = await freshModules();
 
   const runtime = await models.createHuiModelRuntime(dir);
-  let refreshes = 0;
+  const refreshes: { allowNetwork?: boolean }[] = [];
   const refresh = runtime.refresh.bind(runtime);
-  runtime.refresh = (options) => { refreshes += 1; return refresh(options); };
+  runtime.refresh = (options) => { refreshes.push(options ?? {}); return refresh(options); };
   await catalog.restoreModelCatalog(runtime);
-  assert.equal(refreshes, 0, "a read during a pass does not refresh the runtime");
+  assert.equal(refreshes.filter((options) => options.allowNetwork === false).length, 0, "a read during a pass does not restore the runtime");
 
   await waitFor("the catalog model the pass fetched", () => runtime.getModels("anthropic").some((model) => model.id === CATALOG_MODEL.id));
   assert.equal(asked(requests, "anthropic").length, 1, "the fetch landed, and the provider was asked once");
@@ -296,4 +410,208 @@ test("a runtime with models.json never restores, and one without restores once p
   assert(restored > 0);
   await catalog.restoreModelCatalog(managed);
   assert.equal(refreshes, restored, "a store that did not change is not restored again");
+});
+
+test("a managed provider's model metadata overlays its pi.dev catalog entry in the store and restored runtimes", async (t) => {
+  const dir = await directory(t);
+  await connectedOpencode(dir);
+  const piDev = await opencodeCatalogServer(t, { name: PI_MODEL_NAME });
+  const provider = await providerModelServer(t);
+  stubManagedProviderFetch(t, provider.url);
+  useCatalog(t, piDev.url);
+  const { catalog, models } = await freshModules();
+
+  const runtime = await models.createHuiModelRuntime(dir);
+  await waitFor("the merged model name in the models store", async () => (await storedModelName(dir)) === PROVIDER_MODEL_NAME);
+  const entry = await catalog.catalogStore(dir).read("opencode-go");
+  assert.equal(entry?.models.find((model) => model.id === PROVIDER_MODEL_ID)?.name, PROVIDER_MODEL_NAME);
+  // The runtime that ran the pass shows the merged metadata without a restore call.
+  await waitFor("the pass's own runtime to show the merged name", () => runtime.getModel("opencode-go", PROVIDER_MODEL_ID)?.name === PROVIDER_MODEL_NAME);
+  assert.equal(runtime.getModel("opencode-go", PROVIDER_MODEL_ID)?.name, PROVIDER_MODEL_NAME);
+  assert.equal(provider.requests.length, 1, "the provider model list is asked once");
+  assert.equal(provider.requests[0]!.url, "/inference/go/openai/v1/models");
+
+  const { ProviderService } = await import("../pi/providers.ts");
+  const snapshot = await new ProviderService(dir).snapshot();
+  assert.equal(snapshot.providers.find((item) => item.id === "opencode-go")?.models.find((model) => model.id === PROVIDER_MODEL_ID)?.name, PROVIDER_MODEL_NAME);
+  await waitFor("a runtime restore to show the merged name", () => restoreName(catalog, runtime));
+  assert.equal(provider.requests.length, 1, "later snapshot and read calls trigger no additional provider request");
+});
+
+test("a fresh pi.dev window still applies the provider overlay to the stored entry and pass runtime", async (t) => {
+  const dir = await directory(t);
+  await connectedOpencode(dir);
+  const etag = "\"fixture-fresh-window\"";
+  const piDev = await opencodeCatalogServer(t, { name: PI_MODEL_NAME, etag });
+  const provider = await providerModelServer(t);
+  stubManagedProviderFetch(t, provider.url);
+  const checkedAt = Date.now();
+  await writeFile(join(dir, "models-store.json"), JSON.stringify({
+    "opencode-go": {
+      models: [{ ...OPENCODE_PI_MODEL, name: PI_MODEL_NAME }], lastModified: Date.parse(CATALOG_LAST_MODIFIED), checkedAt, etag,
+    },
+  }), { mode: 0o600 });
+  useCatalog(t, piDev.url);
+  const { models } = await freshModules();
+
+  const runtime = await models.createHuiModelRuntime(dir);
+  await waitFor("the overlay to merge into the fresh stored entry", async () => (await storedModelName(dir)) === PROVIDER_MODEL_NAME);
+  const entry = await storedEntry(dir);
+  assert.equal(entry?.checkedAt, checkedAt, "the merge preserves pi.dev's checkedAt");
+  assert.equal(entry?.lastModified, Date.parse(CATALOG_LAST_MODIFIED));
+  assert.equal(entry?.etag, etag);
+  await waitFor("the pass's own runtime to show the merged name without a restore", () => runtime.getModel("opencode-go", PROVIDER_MODEL_ID)?.name === PROVIDER_MODEL_NAME);
+  assert.equal(runtime.getModel("opencode-go", PROVIDER_MODEL_ID)?.name, PROVIDER_MODEL_NAME);
+  assert.equal(provider.requests.length, 1, "the provider model list is asked once");
+  assert.deepEqual(piDev.requests.filter((request) => request.url.includes("/opencode-go")), [], "a fresh pi.dev entry is not refetched inside its four-hour window");
+});
+
+test("a later pi.dev 304 revalidation keeps the provider's merged name in the store and a restored runtime", async (t) => {
+  const dir = await directory(t);
+  await connectedOpencode(dir);
+  const etag = "\"fixture-etag-304\"";
+  const piDev = await opencodeCatalogServer(t, { name: PI_MODEL_NAME, etag, honorEtag: true });
+  const provider = await providerModelServer(t);
+  stubManagedProviderFetch(t, provider.url);
+  useCatalog(t, piDev.url);
+  const first = await freshModules();
+  const runtime = await first.models.createHuiModelRuntime(dir);
+  await waitFor("the first pass to save the merged name", async () => (await storedModelName(dir)) === PROVIDER_MODEL_NAME);
+  await waitFor("the first pass to settle", () => restoreName(first.catalog, runtime));
+  assert.equal((await storedEntry(dir))?.etag, etag);
+  await resetStoredCatalog(dir);
+  assert.equal(await storedModelName(dir), PI_MODEL_NAME, "the stored entry is reset to the pi.dev name before pass 2");
+  const providerRequestsBefore = provider.requests.length;
+
+  vi.resetModules();
+  const second = await freshModules();
+  const restarted = await second.models.createHuiModelRuntime(dir);
+  await waitFor("the revalidated store to keep the merged name", async () => {
+    const entry = await storedEntry(dir);
+    return entry?.checkedAt !== undefined && entry.checkedAt > 0 && entry.models.find((model) => model.id === PROVIDER_MODEL_ID)?.name === PROVIDER_MODEL_NAME;
+  });
+  assert(piDev.requests.some((request) => request.url.includes("/opencode-go") && request.status === 304), "the fixture answered 304");
+  assert(provider.requests.length > providerRequestsBefore, "the second pass asks the provider endpoint again");
+  const entry = await storedEntry(dir);
+  assert.equal(entry?.etag, etag);
+  assert.equal(entry?.lastModified, Date.parse(CATALOG_LAST_MODIFIED));
+  assert.equal(entry?.models.find((model) => model.id === PROVIDER_MODEL_ID)?.name, PROVIDER_MODEL_NAME);
+  await waitFor("the second pass runtime to show the merged name without a restore", () => restarted.getModel("opencode-go", PROVIDER_MODEL_ID)?.name === PROVIDER_MODEL_NAME);
+  assert.equal(restarted.getModel("opencode-go", PROVIDER_MODEL_ID)?.name, PROVIDER_MODEL_NAME);
+  await waitFor("the restored runtime to show the merged name", () => restoreName(second.catalog, restarted));
+});
+
+test("a later pi.dev 200 with the older name is re-merged with the provider's name", async (t) => {
+  const dir = await directory(t);
+  await connectedOpencode(dir);
+  const piDev = await opencodeCatalogServer(t, { name: PI_MODEL_NAME });
+  const provider = await providerModelServer(t);
+  stubManagedProviderFetch(t, provider.url);
+  useCatalog(t, piDev.url);
+  const first = await freshModules();
+  const runtime = await first.models.createHuiModelRuntime(dir);
+  await waitFor("the first pass to save the merged name", async () => (await storedModelName(dir)) === PROVIDER_MODEL_NAME);
+  await waitFor("the first pass to settle", () => restoreName(first.catalog, runtime));
+  await resetStoredCatalog(dir);
+  const providerRequestsBefore = provider.requests.length;
+
+  vi.resetModules();
+  const second = await freshModules();
+  const restarted = await second.models.createHuiModelRuntime(dir);
+  await waitFor("the second pi.dev 200 write to be re-merged", async () => {
+    const entry = await storedEntry(dir);
+    return entry?.checkedAt !== undefined && entry.checkedAt > 0 && entry.models.find((model) => model.id === PROVIDER_MODEL_ID)?.name === PROVIDER_MODEL_NAME;
+  });
+  const answers = piDev.requests.filter((request) => request.url.includes("/opencode-go") && request.status === 200);
+  assert.equal(answers.length, 2, "the second pass fetched the pi.dev catalog again");
+  assert(provider.requests.length > providerRequestsBefore, "the second 200 pass asks the provider endpoint again");
+  assert.equal(await storedModelName(dir), PROVIDER_MODEL_NAME, "the persisted entry carries the provider name, not the pi.dev one");
+  await waitFor("the second 200 pass runtime to show the merged name without a restore", () => restarted.getModel("opencode-go", PROVIDER_MODEL_ID)?.name === PROVIDER_MODEL_NAME);
+  assert.equal(restarted.getModel("opencode-go", PROVIDER_MODEL_ID)?.name, PROVIDER_MODEL_NAME);
+  await waitFor("the restored runtime to show the merged name", () => restoreName(second.catalog, restarted));
+});
+
+test("a restart restores the merged provider name from the models store without a network", async (t) => {
+  const dir = await directory(t);
+  await connectedOpencode(dir);
+  const piDev = await opencodeCatalogServer(t, { name: PI_MODEL_NAME });
+  const provider = await providerModelServer(t);
+  stubManagedProviderFetch(t, provider.url);
+  useCatalog(t, piDev.url);
+  const first = await freshModules();
+  const runtime = await first.models.createHuiModelRuntime(dir);
+  await waitFor("the first pass to save the merged name", async () => (await storedModelName(dir)) === PROVIDER_MODEL_NAME);
+  await waitFor("the first pass to settle", () => restoreName(first.catalog, runtime));
+  const piDevRequests = piDev.requests.length;
+  const providerRequests = provider.requests.length;
+
+  process.env["PI_OFFLINE"] = "1";
+  vi.resetModules();
+  await freshModules();
+  const { ProviderService } = await import("../pi/providers.ts");
+  const service = new ProviderService(dir);
+  const snapshot = await waitFor("the offline snapshot to show the merged name", async () => {
+    const current = await service.snapshot();
+    const name = current.providers.find((item) => item.id === "opencode-go")?.models.find((model) => model.id === PROVIDER_MODEL_ID)?.name;
+    return name === PROVIDER_MODEL_NAME ? current : undefined;
+  });
+  assert.equal(snapshot.providers.find((item) => item.id === "opencode-go")?.models.find((model) => model.id === PROVIDER_MODEL_ID)?.name, PROVIDER_MODEL_NAME);
+  assert.equal(piDev.requests.length, piDevRequests, "the offline restart asks pi.dev nothing");
+  assert.equal(provider.requests.length, providerRequests, "the offline restart asks the provider nothing");
+});
+
+test("a rejected provider account falls to the next account in priority order during the catalog pass", async (t) => {
+  const dir = await directory(t);
+  const secondId = "33333333-3333-4333-8333-333333333333";
+  await writeFile(join(dir, "accounts.json"), JSON.stringify({
+    "opencode-go": [{ id: "default", name: "Account 1" }, { id: secondId, name: "Account 2" }],
+  }), { mode: 0o600 });
+  await writeFile(join(dir, "auth.json"), JSON.stringify({ "opencode-go": { type: "api_key", key: "sk-first-account" } }), { mode: 0o600 });
+  await mkdir(join(dir, "accounts", secondId), { recursive: true });
+  await writeFile(join(dir, "accounts", secondId, "auth.json"), JSON.stringify({ "opencode-go": { type: "api_key", key: "sk-second-account" } }), { mode: 0o600 });
+  const piDev = await opencodeCatalogServer(t, { name: PI_MODEL_NAME });
+  const provider = await providerModelServer(t, { rejectFirstKey: "sk-first-account" });
+  stubManagedProviderFetch(t, provider.url);
+  const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+  t.onTestFinished(() => warnings.mockRestore());
+  useCatalog(t, piDev.url);
+  const { models } = await freshModules();
+
+  await models.createHuiModelRuntime(dir);
+  await waitFor("the merged name after account rotation", async () => (await storedModelName(dir)) === PROVIDER_MODEL_NAME);
+  assert.deepEqual(provider.requests.map((request) => request.headers.authorization), ["Bearer sk-first-account", "Bearer sk-second-account"]);
+  assert.equal(warnings.mock.calls.length, 0, "a successful fallback logs nothing");
+});
+
+test("a failed provider overlay keeps the pi.dev catalog and logs one bounded line for the pass", async (t) => {
+  const dir = await directory(t);
+  await connectedOpencode(dir);
+  const piDev = await opencodeCatalogServer(t, { name: PI_MODEL_NAME });
+  const provider = await providerModelServer(t, { status: 429, body: "BODY_MARKER" });
+  stubManagedProviderFetch(t, provider.url);
+  const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+  t.onTestFinished(() => warnings.mockRestore());
+  useCatalog(t, piDev.url);
+  const { models } = await freshModules();
+
+  const runtime = await models.createHuiModelRuntime(dir);
+  await waitFor("the pi.dev catalog write despite the failed overlay", async () => {
+    const entry = await storedEntry(dir);
+    return entry?.checkedAt !== undefined && entry.checkedAt > 0
+      && entry.models.some((model) => model.id === PROVIDER_MODEL_ID && model.name === PI_MODEL_NAME);
+  });
+  assert.equal(provider.requests.length, 1, "the provider endpoint was asked once");
+  assert.equal(await storedModelName(dir), PI_MODEL_NAME, "the store keeps pi.dev's name");
+  await waitFor("the runtime to show pi.dev's name", () => runtime.getModel("opencode-go", PROVIDER_MODEL_ID)?.name === PI_MODEL_NAME);
+  const { ProviderService } = await import("../pi/providers.ts");
+  const snapshot = await new ProviderService(dir).snapshot();
+  const model = snapshot.providers.find((item) => item.id === "opencode-go")?.models.find((entry) => entry.id === PROVIDER_MODEL_ID);
+  assert.equal(model?.name, PI_MODEL_NAME);
+  assert.equal(model?.contextWindow, OPENCODE_PI_MODEL.contextWindow, "pi.dev's context window is untouched");
+  assert.equal(model?.maxTokens, OPENCODE_PI_MODEL.maxTokens, "pi.dev's output limit is untouched");
+  assert.equal(warnings.mock.calls.length, 1, "the failed pass logs exactly one line");
+  const line = String(warnings.mock.calls[0]![0]);
+  assert(line.includes("[hui] opencode-go model catalog overlay skipped: http-429"), line);
+  assert(!line.includes("sk-opencode-secret-fixture"), "the log holds no key");
+  assert(!line.includes("BODY_MARKER"), "the log holds no response body");
 });
