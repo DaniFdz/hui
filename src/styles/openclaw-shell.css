@@ -534,6 +534,9 @@
   padding-right: var(--sidebar-pad-x);
   overflow-x: hidden;
   overflow-y: auto;
+  /* The list keeps its exact scroll offset while a refresh removes a row: browser scroll anchoring would move it by
+     the row's height. */
+  overflow-anchor: none;
 }
 
 .app-shell .sidebar-nav {

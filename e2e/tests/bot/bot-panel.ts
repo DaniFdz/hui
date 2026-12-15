@@ -46,10 +46,15 @@ export const hideBotPanel = async (screen: Screen): Promise<void> => {
  * first. The rail item's own label carries the roster's mark while a bot has a turn nobody read. */
 export const roster = async (screen: Screen, hui: Hui): Promise<void> => {
   await hui.sessionList();
-  await screen.getByLabel("Primary navigation").getByLabel(/^Bots(?:, unread)?$/u).tap();
-  await expect.poll(() => hui.url()).toMatch(/\/bots$/u);
-  await hui.sessionList();
-  await expect(screen.getByPlaceholder("Search bots")).toBeVisible();
+  const search = screen.getByPlaceholder("Search bots");
+  // A bot's chat already shows the roster; switching the rail destination would leave that chat, so only an Agents
+  // sidebar needs the Bots destination.
+  if (!(await search.isVisible())) {
+    await screen.getByLabel("Primary navigation").getByLabel(/^Bots(?:, unread)?$/u).tap();
+    await expect.poll(() => hui.url()).toMatch(/\/bots$/u);
+    await hui.sessionList();
+  }
+  await expect(search).toBeVisible();
 };
 
 /** Opens a bot's chat from its roster, which a phone draws in the navigation drawer. */

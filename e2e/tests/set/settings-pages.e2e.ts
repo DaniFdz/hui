@@ -48,6 +48,7 @@ test("Settings → Sessions shows the session registry inside Settings", { tags:
   await hui.createSession({ title: "Registry inside Settings" });
 
   await hui.open("/settings/sessions");
+  await hui.settingsPages();
   await expect(title).toHaveText("Sessions");
   await expect(pages).toBeVisible();
   await expect(screen.getByTestId("settings-page-link").filter({ hasText: "Sessions" })).toHaveAttribute("aria-current", "page");

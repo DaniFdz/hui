@@ -2805,8 +2805,8 @@ export class HuiApp extends HuiElement {
       title, message, tone, mobileNav: this.mobileNavLayout, onToggleNavigation: toggleNavigationDrawer, ...(onRetry ? { onRetry } : {}), ...(actionLabel ? { actionLabel } : {}),
     });
     if (this.view === "bots") {
-      if (this.bots.error) return placeholder("Bots", this.bots.error, "alert", this.bots.retry);
-      if (!this.bots.loaded) return placeholder("Bots", "Loading bots…", "status");
+      if (this.bots.error) return placeholder("Bots", `Could not read the bot roster: ${this.bots.error}`, "alert", this.bots.retry);
+      if (!this.bots.loaded) return placeholder("Bots", "Reading the bot roster…", "status");
       const hasBot = this.bots.list.some((candidate) => !candidate.archived);
       return placeholder(
         "Bots",

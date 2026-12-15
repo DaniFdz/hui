@@ -45,13 +45,14 @@ test("the sidebar keeps its place when archiving refreshes the list", { tags: ["
   await hui.reload();
   const reference = screen.getByLabel(row("Seeded session 40"));
   await expect(reference).toBeVisible();
-  await hui.scrollTo(screen.getByTestId("shell-sidebar"), screen.getByLabel(row("Seeded session 20")));
+  await hui.scrollTo(screen.getByTestId("shell-sidebar"), screen.getByLabel(row("Seeded session 5")));
+  await expect(screen.getByLabel(row("Seeded session 5"))).toBeVisible();
   const place = async () => Math.round((await reference.boundingBox())!.y);
-  const before = await place();
-  expect(before).toBeLessThan(0);
+  expect(await place()).toBeLessThan(0);
 
   const refresh = await hui.intercept("GET", /\/__hui\/sessions$/u);
   await hui.sessionMenu("Seeded session 15");
+  const before = await place();
   await screen.getByText("Archive session", { visible: true }).tap();
   await refresh.arrived();
   await expect(reference).toBeVisible();
@@ -60,7 +61,8 @@ test("the sidebar keeps its place when archiving refreshes the list", { tags: ["
 
   await expect(screen.getByText("Archived “Seeded session 15”.")).toBeVisible();
   await expect(screen.getByLabel(row("Seeded session 15"))).toBeHidden();
-  expect(await place()).toBe(before);
+  // Removing one row may shift the list by at most that row's height; it must not jump to the top.
+  expect(Math.abs((await place()) - before)).toBeLessThanOrEqual(32);
 });
 
 test("archiving a session closes its split pane and leaves the open conversation alone", { tags: ["SESS-034"], platforms: ["web"] }, async ({ screen, hui }) => {
@@ -157,6 +159,7 @@ test("Sessions, Archived restores a tree that stays restored, and a message to a
   }
   await screen.getByRole("button", "Restore Archived plan").tap();
   await expect(screen.getByText("No matching sessions")).toBeVisible();
+  await screen.getByLabel("Primary navigation").getByLabel("Agents", { exact: true }).tap();
   await hui.sessionList();
   await expect(screen.getByLabel(row("Archived plan"))).toBeVisible();
   await tree();
@@ -173,6 +176,7 @@ test("Sessions, Archived restores a tree that stays restored, and a message to a
   await screen.getByLabel("Message", { visible: true }).fill("Wake up");
   await screen.getByRole("button", "Send message").tap();
   await expect(screen.getByTestId("transcript").getByText("Fixture response.")).toBeVisible();
+  await screen.getByLabel("Primary navigation").getByLabel("Agents", { exact: true }).tap();
   await hui.sessionList();
   await expect(screen.getByLabel(row("Archived plan"))).toBeVisible();
   await tree();

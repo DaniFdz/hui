@@ -60,6 +60,7 @@ test("a destination opens its page and keeps it across a reload", { tags: ["SHEL
   const rail = screen.getByLabel("Primary navigation");
 
   for (const [label, path] of DESTINATIONS) {
+    await hui.sessionList();
     await rail.getByLabel(label, { exact: true }).tap();
     await expect(rail.getByLabel(label, { exact: true })).toHaveAttribute("aria-current", "page");
     expect(await hui.url()).toMatch(new RegExp(`${path}$`, "u"));
@@ -71,7 +72,7 @@ test("a destination opens its page and keeps it across a reload", { tags: ["SHEL
     expect(await hui.url()).toMatch(new RegExp(`${path}$`, "u"));
   }
 
-  await hui.sessionList();
+  await hui.settingsPages();
   await rail.getByLabel("Settings", { exact: true }).tap();
   await expect(screen.getByText("HUI and PI preferences for this workspace.").first()).toBeVisible();
   await hui.reload();

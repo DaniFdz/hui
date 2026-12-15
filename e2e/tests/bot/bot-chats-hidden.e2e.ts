@@ -24,6 +24,7 @@ test("a bot's chat and the subagents it spawns never appear in a session list, i
   await hui.open("/");
   await hui.sessionList();
   await screen.getByLabel("Primary navigation").getByLabel(/^Agents$/u).tap();
+  await hui.sessionList();
   const row = (title: string) => screen.getByTestId("session-row").filter({ hasText: title });
   await expect(row(control)).toBeVisible();
   await expect(row(chat.title)).toBeHidden();
