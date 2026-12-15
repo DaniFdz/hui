@@ -738,6 +738,18 @@ const clearOfflineFiles = async () => {
 };
 
 /**
+ * Ordinary tests intercept their gateway requests, and a page the offline worker controls sends its requests around
+ * the engine's routes: once `clients.claim()` runs, a route installed afterwards never sees them. The engine documents
+ * the same bypass for its own `headers` option; `offlineTest` keeps the real worker for the offline journeys.
+ */
+const blockOfflineWorker = () => {
+  if (!("serviceWorker" in navigator)) return null;
+  const container = ServiceWorkerContainer.prototype as unknown as { register: () => Promise<never> };
+  container.register = () => Promise.reject(new DOMException("service workers are blocked in ordinary tests", "NotAllowedError"));
+  return null;
+};
+
+/**
  * How long a phone's shell may take to draw before a step that needs it gives up: a drawer's trigger, or a chord
  * pressed into the app that listens for it. `hui.open` resolves at the page's own load event, and the app draws its
  * shell after its boot reads: `resolveAppearance` (src/main.ts) awaits the theme list and the settings before the app
@@ -1691,6 +1703,7 @@ function huiTest(offline: boolean) {
           }
         : web;
     if (onWebKitPhone(fixtures.app.baseUrl)) webkitServiceWorkers(offline);
+    if (!offline) await browser().addInitScript(blockOfflineWorker);
     if (offline && fixtures.platform === "web" && !onPhone(fixtures.app.baseUrl)) await browser().addInitScript(observeOfflineLifecycle);
     if (fixtures.platform === "web") await browser().addInitScript(trackSockets);
     if (fixtures.platform === "web") await browser().addInitScript(recordTabs);
