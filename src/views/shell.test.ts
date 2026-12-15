@@ -120,6 +120,12 @@ test("the icon rail lists Agents, Bots, work destinations, the gateway picker an
   assert.doesNotMatch(source, /class="sidebar-footer"/u, "the gateway picker moved into the rail");
 });
 
+test("the selected rail destination carries a solid accent edge, not only a hover tint", () => {
+  const css = readFileSync(new URL("../styles/openclaw-shell.css", import.meta.url), "utf8");
+  assert.match(css, /\.rail-item::before \{[^}]*background: transparent;/u);
+  assert.match(css, /rail-item--active::before,[\s\S]*?rail-item\[aria-current="page"\]::before \{ background: var\(--accent\); \}/u);
+  assert.match(css, /rail-item--active,[\s\S]*?rail-item\[aria-current="page"\] \{[^}]*border-color: color-mix\(in srgb, var\(--accent\) 38%/u);
+});
 test("each destination marks itself current, and Settings when it is open", () => {
   const rendered = markup(renderSidebar({
     view: "surface", activePage: { id: "usage" }, pages: HUI_PAGES, extensionPages: [], activeExtensionPageId: "", onOpenExtensionPage: () => undefined, selectedSessionId: "", splitSessionId: "", groups: [], draftSessionIds: new Set(),
