@@ -149,7 +149,7 @@ async function buildHuiModelRuntime(dir: string) {
 
 export async function createHuiModelRuntime(dir = PROVIDERS_DIR) {
   const runtime = await buildHuiModelRuntime(dir);
-  refreshModelCatalog(runtime);
+  refreshModelCatalog(runtime, undefined, dir);
   return runtime;
 }
 
@@ -202,7 +202,7 @@ export async function createSessionModelRuntime(
     modelsStore: catalog, catalogBaseUrl: catalogBaseUrl(),
   });
   if (!Object.keys(selections).length) {
-    if (modelsJson) refreshModelCatalog(pi, modelsJson.providers);
+    if (modelsJson) refreshModelCatalog(pi, modelsJson.providers, dir);
     return withLocalModelGate(tagGatewayRequests(runKeyCommandsAsync(pi, commands)), gate);
   }
   const managed = await buildHuiModelRuntime(dir);
@@ -236,6 +236,6 @@ export async function createSessionModelRuntime(
   allowCatalogRestore(combined, dir);
   // The pass runs on the runtime that holds HUI's accounts, PI's store and the environment keys at once, and that may
   // restore what it saves.
-  if (modelsJson) refreshModelCatalog(combined, modelsJson.providers);
+  if (modelsJson) refreshModelCatalog(combined, modelsJson.providers, dir);
   return withLocalModelGate(tagGatewayRequests(runKeyCommandsAsync(combined, commands)), gate);
 }
