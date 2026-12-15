@@ -551,6 +551,8 @@ test("a phone drawer keeps one row control so session names fit, and hosts the e
   const opened = css.indexOf("@media (max-width: 900px), (max-width: 932px) and (max-height: 500px) and (orientation: landscape)");
   const drawer = css.slice(opened, css.indexOf("@media (hover: none), (pointer: coarse)", opened));
   assert.match(drawer, /width:\s*min\(calc\(100vw - var\(--shell-rail-width\) - 16px\), 300px\)/);
+  assert.match(drawer, /\.app-shell \.shell-rail \{[^}]*border-radius: 0;/u);
+  assert.match(drawer, /\.app-shell \.shell-nav \{[^}]*border-radius: 0 22px 22px 0;/u);
   // The row's one trailing control is its actions menu, which carries Pin session.
   assert.match(drawer, /\.app-shell \.session-row-actions \.session-action--pin \{\s*display: none;/);
   assert.match(drawer, /\.app-shell \.sidebar-recent-session\.session-row-host \{\s*--session-row-actions-reserve: 48px;/);
