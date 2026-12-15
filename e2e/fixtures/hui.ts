@@ -1866,6 +1866,9 @@ function huiTest(offline: boolean) {
       },
     });
     } finally {
+      // Leave no offline worker or cache behind for a later attempt in this browser process, where WebKit can keep a
+      // registration whose next install never settles.
+      if (offline) await browser().evaluate(clearOfflineFiles).catch(() => {});
       try {
         nativeDisplay?.restore();
       } finally {
