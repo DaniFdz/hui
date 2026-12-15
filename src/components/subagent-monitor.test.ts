@@ -251,6 +251,7 @@ test("a folded card is one bar of the name, its distinct marks and its state, an
   assert.match(html, /class="hui-subagent-monitor__mark hui-subagent-monitor__mark--more">\+1<\/span>/u);
   assert.match(html, /data-mark=cli:git data-hui-tooltip=Ran gh pr list · 340ms style=--tool-mark:#e6edf3/u, "each mark explains itself through HUI's tooltip");
   assert.match(html, /<span class="hui-subagent-monitor__clock">0:42<\/span> <span class="hui-subagent-monitor__pill" data-status=running>/u);
+  assert.match(html, /<span class="hui-subagent-monitor__bar-chevron" aria-hidden="true"><svg/u, "a chevron makes the bar read as expandable");
   assert.doesNotMatch(html, /hui-subagent-monitor__well|hui-subagent-monitor__strip|hui-subagent-monitor__steps/u, "a folded card draws no lane and no rows");
   const [press] = bound(template, "@click=").filter((handler): handler is () => void => typeof handler === "function");
   press!();
@@ -375,4 +376,6 @@ test("the card's stylesheet blurs nothing, stops its motion, and fits the popove
   assert.match(styles, /\.hui-subagent-monitor__mark \{[^}]*color: color-mix\(in srgb, var\(--tool-mark, var\(--muted\)\) var\(--tool-mark-ink\), var\(--text\)\);/su);
   // A running or failed segment's own rule outranks the bare segment in the reduced-motion reset unless it matches.
   assert.match(styles, /@media \(prefers-reduced-motion: reduce\) \{[^}]*\.hui-subagent-monitor__seg\[data-state\]/su, "the segment's state rule loses to the reset");
+  assert.match(styles, /\.hui-subagent-monitor__bar-chevron \{[^}]*flex: none;/su, "the folded bar draws its expand affordance");
+  assert.match(styles, /\.hui-subagent-monitor__bar:hover \.hui-subagent-monitor__bar-chevron,/su, "and brightens it on hover and focus");
 });

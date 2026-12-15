@@ -227,6 +227,7 @@ function renderFolded(model: SubagentMonitorModel, handlers: SubagentMonitorHand
       ${model.clock ? html`<span class="hui-subagent-monitor__clock">${model.clock}</span>` : nothing}
       <span class="hui-subagent-monitor__pill" data-status=${model.state}><span class="hui-subagent-monitor__pill-dot" aria-hidden="true"></span>${model.stateLabel}</span>
     </span>
+    <span class="hui-subagent-monitor__bar-chevron" aria-hidden="true">${icons.chevronDown}</span>
   </button>`;
 }
 

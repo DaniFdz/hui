@@ -674,6 +674,25 @@ hui-subagent-monitor {
   gap: 5px;
 }
 
+/* The bar is a disclosure: the chevron is the visual affordance the name and state alone did not give it. */
+.hui-subagent-monitor__bar-chevron {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--muted);
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.hui-subagent-monitor__bar-chevron svg {
+  width: 13px;
+  height: 13px;
+}
+
+.hui-subagent-monitor__bar:hover .hui-subagent-monitor__bar-chevron,
+.hui-subagent-monitor__bar:focus-visible .hui-subagent-monitor__bar-chevron {
+  color: var(--text);
+}
+
 /* ── Live ink ─────────────────────────────────────────────────────────────── */
 
 /* A live line shimmers in place: the card is doing this right now, and the lane is where the eye is. The low stops keep
