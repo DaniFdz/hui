@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, it } from "vitest";
 import { createInMemoryTransportPair } from "@earendil-works/pi-mcp/testing";
-import { McpOAuthAuthorizationRequiredError } from "@earendil-works/pi-mcp/oauth";
+import { McpOAuthAuthorizationRequiredError, type McpOAuthState } from "@earendil-works/pi-mcp/oauth";
 import { GitHubCli } from "../integrations/github.ts";
 import { waitFor } from "../test-support/wait-for.ts";
 import { readGitHubCliToken } from "./github-auth.ts";
@@ -269,6 +269,34 @@ describe("McpManager + DurableConnectors", () => {
       await manager.close();
       githubCli.dispose();
     }
+  });
+
+  it("closing the manager settles a queued OAuth state write and ignores a later one", async () => {
+    const dir = await tempDir();
+    const authFile = join(dir, "connectors-auth.json");
+    const manager = new McpManager({
+      file: join(dir, "connectors.json"),
+      secretsFile: join(dir, "connectors-secrets.json"),
+      authFile,
+    });
+    const entry = manager.oauth.store.forConnector("atlassian", "https://mcp.atlassian.com/v1/mcp");
+    const queued: McpOAuthState = { serverUrl: "https://mcp.atlassian.com/v1/mcp", discovery: { authorizationServerUrl: "https://mcp.atlassian.com/" } };
+    const late: McpOAuthState = { serverUrl: "https://mcp.atlassian.com/v1/mcp", discovery: { authorizationServerUrl: "https://late.example/" } };
+    const first = entry.save(queued);
+    const closed = manager.close();
+    const ignored = entry.save(late);
+    await closed;
+    assert.deepEqual((JSON.parse(await readFile(authFile, "utf8")) as { states: Record<string, unknown> }).states, {
+      "atlassian\0https://mcp.atlassian.com/v1/mcp": queued,
+    });
+    await Promise.all([first, ignored]);
+
+    await manager.reopen();
+    await entry.save(late);
+    assert.deepEqual((JSON.parse(await readFile(authFile, "utf8")) as { states: Record<string, unknown> }).states, {
+      "atlassian\0https://mcp.atlassian.com/v1/mcp": late,
+    });
+    await manager.close();
   });
 
   it("cancels a pending GitHub CLI device login cleanly", async () => {

@@ -242,6 +242,19 @@ export class McpManager {
     return this.#loaded;
   }
 
+  /** Reopens a closed pool for an in-process backend restart or a Durable store recovery; a no-op while open. */
+  async reopen(): Promise<void> {
+    if (this.#closed) {
+      this.#closed = false;
+      this.oauth.reopen();
+      this.#loaded = undefined;
+      this.#ownedGitHubCli = undefined;
+      this.#githubLogin = undefined;
+      this.#lastLoginKind = undefined;
+    }
+    return this.ready();
+  }
+
   /** Re-reads `connectors.json` & secrets (used at boot and after a worker sync). Closes removed or changed
    * connections while preserving unchanged live connections and their cached tool catalogs. */
   async reload(): Promise<void> {
@@ -482,11 +495,12 @@ export class McpManager {
 
   async close(): Promise<void> {
     this.#closed = true;
+    // First: the auth store settles its queued writes and refuses new ones while this close finishes.
+    await this.oauth.close();
     if (this.#githubLogin?.phase === "pending") {
       await this.cancelOAuth(this.#githubLogin.id).catch(() => {});
     }
     this.#ownedGitHubCli?.dispose();
-    await this.oauth.close();
     await Promise.all([...this.#entries.values()].map((entry) => this.#dropClient(entry)));
   }
 
