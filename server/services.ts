@@ -1290,6 +1290,7 @@ async function browserStatus(): Promise<BrowserStatus> {
  * `gh`; HUI never sees the token. `HUI_GITHUB_CLI` points E2E at a fake executable. */
 const GH_COMMAND = process.env["HUI_GITHUB_CLI"] || "gh";
 export const githubCli = new GitHubCli({ command: GH_COMMAND });
+durableHost().connectors.manager.setGitHubCli(githubCli);
 /** Bots' triggers: what listeners the operator runs report, with the pull requests it links to read through the
  * same `gh`. A bot whose chat runs on a worker takes its listeners' reports on that machine's own endpoint, which relays
  * them here (`hooks.report`). */

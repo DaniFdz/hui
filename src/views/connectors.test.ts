@@ -98,6 +98,31 @@ describe("Connectors view", () => {
     assert.ok(liveHtml.includes("Connector details"));
     assert.match(liveHtml, /href=https:\/\/auth\.example\.test\/authorize/);
     assert.ok(liveHtml.includes('aria-label="Paste OAuth redirect URL"'));
+
+    // Device-code login (GitHub CLI) displays the one-time code and omits the redirect URL paste form.
+    const deviceHtml = flatten(renderConnectorsPage(baseProps({
+      connectors: [fakeConnector({ id: "github", name: "GitHub", url: "https://api.githubcopilot.com/mcp/", state: "needs-auth" })],
+      selectedId: "github",
+      login: {
+        id: "l2",
+        connectorId: "github",
+        phase: "pending",
+        url: "https://github.com/login/device",
+        userCode: "ABCD-1234",
+        message: "Enter one-time code ABCD-1234 on GitHub.",
+      },
+    })));
+    assert.ok(deviceHtml.includes("ABCD-1234"));
+    assert.match(deviceHtml, /href=https:\/\/github\.com\/login\/device/);
+    assert.equal(deviceHtml.includes('aria-label="Paste OAuth redirect URL"'), false);
+
+    // Connected non-OAuth connectors (PAT or gh CLI) omit redundant Sign in while offering Reconnect.
+    const connectedHtml = flatten(renderConnectorsPage(baseProps({
+      connectors: [fakeConnector({ id: "github", name: "GitHub", state: "connected", authenticated: false })],
+      selectedId: "github",
+    })));
+    assert.ok(connectedHtml.includes("Reconnect"));
+    assert.equal(connectedHtml.includes(">Sign in<"), false);
   });
 
   it("preserves existing secret headers with keep: true when editing without replacing", () => {

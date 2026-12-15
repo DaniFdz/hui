@@ -104,6 +104,7 @@ export const ConnectorLogin = Type.Object({
   message: Type.String(),
   url: Type.Optional(Type.String()),
   redirectUrl: Type.Optional(Type.String()),
+  userCode: Type.Optional(Type.String()),
 }, { $id: "ConnectorLogin" });
 export type ConnectorLogin = Static<typeof ConnectorLogin>;
 
