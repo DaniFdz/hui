@@ -6385,7 +6385,9 @@ disables PI's per-session `builtin:mcp` in Durable sessions.
   server does not support dynamic client registration, connectors targeting
   `api.githubcopilot.com` without an explicit `Authorization` header or custom OAuth
   `clientId` automatically authenticate with `GITHUB_TOKEN` / `GH_TOKEN` or `gh auth token`
-  and launch `gh auth login --web` device sign-in when signed out.
+  and launch `gh auth login --web` device sign-in when signed out. Adding a connector
+  probes it right away, and after OAuth sign-in completes the Connectors page keeps
+  polling while a connector is connecting so its state settles without another Probe.
 - **Scoping & precedence**: normal chats resolve `Global default → Sidebar Group New
   session defaults → Chat + Connectors submenu` (toggles only, plus Manage connectors…).
   Bot chats never show Connectors in `+` and configure connector tools exclusively through
