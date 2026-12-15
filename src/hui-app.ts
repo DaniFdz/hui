@@ -4326,8 +4326,7 @@ export class HuiApp extends HuiElement {
     const chatLikeRoute = !this.settingsOpen && (
       (this.view === "home" && Boolean(this.conversation.selected)) ||
       this.view === "bot" ||
-      this.view === "bots" ||
-      (this.view === "surface" && this.activePage?.id === "new-session"));
+      this.view === "bots");
 
     const mainBody = settingsProps
       ? renderSettingsMainContent(settingsProps)

@@ -24,7 +24,7 @@ const cases: UseCase[] = [
     id: "SHELL-002",
     title: "Go to a destination from the rail",
     behaviour:
-      'Selecting Dashboard, Sessions, Connectors or Usage on the rail opens `/dashboard`, `/sessions`, `/connectors` or `/usage` with that page\'s heading and full-width content without an auxiliary sidebar, and the selected rail item has `aria-current="page"`. Settings opens the Settings page last shown (Appearance at first) with the rail still visible and the Settings pages in the auxiliary sidebar. Reloading keeps each route.',
+      'Selecting Dashboard, Sessions, Connectors or Usage on the rail opens `/dashboard`, `/new-session`, `/connectors` or `/usage`: Sessions shows the New Session form with its auxiliary sidebar titled Sessions and marks Sessions `aria-current="page"`; the other destinations show their page heading with full-width content without an auxiliary sidebar, and mark their rail item the same way. Settings opens the Settings page last shown (Appearance at first) with the rail still visible and the Settings pages in the auxiliary sidebar. The Sessions registry page remains reachable at `/sessions` by address and the command palette. Reloading keeps each route.',
     spec: [BEHAVIOUR, LAYOUT],
     surfaces: ["nav:page", "nav:settings"],
     journeys: ["shell-navigation", "visual-parity-2026-09-24"],

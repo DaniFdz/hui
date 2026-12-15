@@ -62,9 +62,8 @@ test("a session on PI's worker streams thinking, tools and replies, answers an e
   await hui.messageActions(transcript.getByText("Thought it through."));
   await expect(screen.getByRole("button", "Fork from here")).toHaveCount(0);
 
-  // Leave through Sessions first: an open chat would reconnect after the restart and legitimately start its worker.
-  await hui.sessionList();
-  await screen.getByTestId("nav-item").filter({ hasText: "Sessions" }).tap();
+  // Leave through the Sessions page first: an open chat would reconnect after the restart and legitimately start its worker.
+  await hui.open("/sessions");
   await expect(screen.getByTestId("page-title")).toHaveText("Sessions");
   await expect(transcript).toHaveCount(0);
   const row = screen.getByRole("row", { name: /SDK worker chat/u });

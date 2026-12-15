@@ -120,6 +120,21 @@ test("the icon rail lists Agents, Bots, work destinations, the gateway picker an
   assert.doesNotMatch(source, /class="sidebar-footer"/u, "the gateway picker moved into the rail");
 });
 
+test("the Sessions rail destination opens the New Session form and marks both Sessions and the sidebar current", () => {
+  const newSession = HUI_PAGES.find((page) => page.id === "new-session");
+  assert.ok(newSession);
+  const rendered = markup(renderSidebar({
+    view: "surface", activePage: newSession, pages: HUI_PAGES, extensionPages: [], activeExtensionPageId: "", onOpenExtensionPage: () => undefined, selectedSessionId: "", splitSessionId: "", groups: [], draftSessionIds: new Set(),
+    collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "", importFailed: false, search: "",
+    sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "", groupMenuFor: "", draggingSessionId: "", sessionDropTarget: "",
+    sessionMovePendingId: "", draggingGroup: "", groupDropTarget: undefined, groupReorderPending: false,
+    bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
+    gateways: GATEWAYS,
+  } as unknown as Parameters<typeof renderSidebar>[0]));
+  assert.match(rendered, /href=\/new-session[\s\S]{0,220}?aria-label=Sessions[\s\S]{0,220}?aria-current=page/u);
+  assert.match(rendered, /href="\/"[\s\S]{0,220}?aria-label="Agents"[\s\S]{0,220}?aria-current=false/u);
+  assert.match(rendered, /class="sidebar-brand__title">Sessions</u);
+});
 test("each destination marks itself current, and Settings when it is open", () => {
   const rendered = markup(renderSidebar({
     view: "surface", activePage: { id: "usage" }, pages: HUI_PAGES, extensionPages: [], activeExtensionPageId: "", onOpenExtensionPage: () => undefined, selectedSessionId: "", splitSessionId: "", groups: [], draftSessionIds: new Set(),

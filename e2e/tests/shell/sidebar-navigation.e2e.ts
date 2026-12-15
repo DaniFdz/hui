@@ -6,7 +6,7 @@ import { test } from "../../fixtures/hui.ts";
 /** Each page destination, and a locator only its own page shows. */
 const DESTINATIONS = [
   ["Dashboard", "/dashboard"],
-  ["Sessions", "/sessions"],
+  ["Sessions", "/new-session"],
   ["Connectors", "/connectors"],
   ["Usage", "/usage"],
 ] as const;
@@ -65,6 +65,7 @@ test("a destination opens its page and keeps it across a reload", { tags: ["SHEL
     expect(await hui.url()).toMatch(new RegExp(`${path}$`, "u"));
     if (label === "Dashboard") await expect(screen.getByTestId("dashboard")).toBeVisible();
     else if (label === "Connectors") await expect(screen.getByRole("heading", { name: "Connectors", exact: true })).toBeVisible();
+    else if (label === "Sessions") await expect(screen.getByTestId("new-session-composer")).toBeVisible();
     else await expect(screen.getByTestId("page-title")).toBeVisible();
     await hui.reload();
     await expect(rail.getByLabel(label, { exact: true })).toHaveAttribute("aria-current", "page");

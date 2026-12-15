@@ -32,15 +32,17 @@ test("the rail opens Dashboard, Sessions, Connectors and Usage as the current pa
   const settingsTitle = screen.getByTestId("settings-page-title");
 
   await hui.open("/");
-  for (const [name, path] of [["Dashboard", "/dashboard"], ["Sessions", "/sessions"], ["Connectors", "/connectors"], ["Usage", "/usage"]] as const) {
+  for (const [name, path] of [["Dashboard", "/dashboard"], ["Sessions", "/new-session"], ["Connectors", "/connectors"], ["Usage", "/usage"]] as const) {
     await item(name).tap();
     if (name === "Dashboard") await expect(screen.getByTestId("dashboard")).toBeVisible();
+    else if (name === "Sessions") await expect(screen.getByTestId("new-session-composer")).toBeVisible();
     else if (name === "Connectors") await expect(screen.getByRole("heading", { name: "Connectors", exact: true })).toBeVisible();
     else await expect(heading).toHaveText(name);
     await expect(item(name)).toHaveAttribute("aria-current", "page");
     expect(await hui.url()).toMatch(new RegExp(`${path}$`, "u"));
     await hui.reload();
     if (name === "Dashboard") await expect(screen.getByTestId("dashboard")).toBeVisible();
+    else if (name === "Sessions") await expect(screen.getByTestId("new-session-composer")).toBeVisible();
     else if (name === "Connectors") await expect(screen.getByRole("heading", { name: "Connectors", exact: true })).toBeVisible();
     else await expect(heading).toHaveText(name);
     await expect(item(name)).toHaveAttribute("aria-current", "page");

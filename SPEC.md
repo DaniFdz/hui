@@ -54,9 +54,11 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   auxiliary sidebar and the main area. Selecting Agents shows the session list,
   with **Search sessions** always visible directly below the sidebar header;
   selecting Bots opens `/bots` with the roster, **Search bots**, New bot and its
-  menu; selecting Settings keeps the rail visible and lists the Settings pages;
-  page destinations such as Usage let the content take the auxiliary sidebar's
-  width. Session search filters the session list and is not duplicated in the
+  menu; selecting Sessions opens `/new-session` with the New Session form and
+  the session list titled Sessions; selecting Settings keeps the rail visible and
+  lists the Settings pages; page destinations such as Usage let the content take
+  the auxiliary sidebar's width. The Sessions registry page stays reachable at
+  `/sessions` by address and the command palette. Session search filters the session list and is not duplicated in the
   Sessions toolbar or a bottom footer; the mobile top bar's Search opens it, and
   Ctrl+K (⌘K) finds sessions in the command palette. The sidebar header holds
   the collapse toggle, at its top-left, and the context title; the restore

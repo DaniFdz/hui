@@ -33,10 +33,10 @@ test("on a phone held either way Open navigation shows the rail and sidebar draw
     await expect.poll(() => hui.reachable(review)).toBe(false);
     expect(await hui.overflowsSideways()).toBe(false);
     await sessions.tap();
-    await expect(screen.getByTestId("page-title")).toHaveText("Sessions");
+    await expect(screen.getByTestId("new-session-composer")).toBeVisible();
     await expect(open).toBeVisible();
     await expect(sessions).toBeHidden();
-    expect(await hui.url()).toMatch(/\/sessions$/u);
+    expect(await hui.url()).toMatch(/\/new-session$/u);
     expect(await hui.overflowsSideways()).toBe(false);
 
     await open.tap();
@@ -45,7 +45,7 @@ test("on a phone held either way Open navigation shows the rail and sidebar draw
     await expect(open).toBeFocused();
     await expect(sessions).toBeHidden();
     await expect.poll(() => hui.reachable(review)).toBe(true);
-    expect(await hui.url()).toMatch(/\/sessions$/u);
+    expect(await hui.url()).toMatch(/\/new-session$/u);
   }
 });
 
