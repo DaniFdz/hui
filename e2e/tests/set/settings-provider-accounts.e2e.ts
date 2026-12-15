@@ -228,25 +228,38 @@ test("a provider's Models disclosure lists its models with their limits, filters
   }
 });
 
-test("a provider's Models list also holds a model only a newer upstream catalog has, restored from HUI's saved copy without a network", { tags: ["SET-109"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("a provider's Models list also holds a model only a newer upstream catalog has, and provider metadata in the store replaces a pinned model's label and limits", { tags: ["SET-109"], platforms: ["web"] }, async ({ screen, hui }) => {
   try {
     // The pinned Pi data alone decides the list before HUI has a newer catalog to add.
     const pinned = (await configured(hui))!.models;
     expect(pinned.map((model) => model.id)).not.toContain(UPSTREAM.id);
-    await writeStore(hui, { [PROVIDER]: { models: [UPSTREAM], lastModified: LAST_MODIFIED, checkedAt: Date.now() } });
+    const base = pinned[0]!;
+    // Simulates a persisted provider overlay for a model pi.dev already lists.
+    const overridden = { id: base.id, name: "GPT Provider Overlay E2E", provider: PROVIDER, api: "openai-responses",
+      baseUrl: "https://api.openai.com/v1", reasoning: false,
+      contextWindow: (base.contextWindow ?? 200_000) + 12_000, maxTokens: (base.maxTokens ?? 16_000) + 1_000,
+      input: ["text"], cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } };
+    await writeStore(hui, { [PROVIDER]: { models: [UPSTREAM, overridden], lastModified: LAST_MODIFIED, checkedAt: Date.now() } });
 
     await addProvider(screen, hui, "Personal");
     const catalog = (await configured(hui))!.models;
     expect(catalog.length).toBe(pinned.length + 1);
     expect(catalog.map((model) => model.id)).toContain(UPSTREAM.id);
+    const merged = catalog.find((model) => model.id === base.id);
+    expect(merged?.name).toBe(overridden.name);
+    expect(merged?.contextWindow).toBe(overridden.contextWindow);
+    expect(merged?.maxTokens).toBe(overridden.maxTokens);
+    const upstream = catalog.find((model) => model.id === UPSTREAM.id);
+    expect(upstream?.name).toBe(UPSTREAM.name);
+    expect(upstream?.contextWindow).toBe(UPSTREAM.contextWindow);
 
-    // The card's Models disclosure lists it beside the pinned models, with its own context and output limits.
+    // The card's Models disclosure lists both beside the pinned models, with the merged label and limits.
     const disclosure = screen.getByText(/^Models (?:(?:\d+) selected|Choose models)$/u);
     await expect(disclosure).toBeVisible();
     await disclosure.tap();
     await expect.poll(() => screen.getByRole("checkbox").count()).toBe(catalog.length);
     await expect(screen.getByRole("checkbox", labels([UPSTREAM])[0]!, { exact: true })).toBeVisible();
-    await expect(screen.getByRole("checkbox", labels([pinned[0]!])[0]!, { exact: true })).toBeVisible();
+    await expect(screen.getByRole("checkbox", labels([overridden])[0]!, { exact: true })).toBeVisible();
   } finally {
     await writeStore(hui, {});
     await disconnect(hui);
