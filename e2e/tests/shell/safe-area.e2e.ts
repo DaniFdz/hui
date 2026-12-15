@@ -74,8 +74,8 @@ test("every route's own chrome starts below the status bar, not only the shell's
     { route: "/sessions", chrome: "Open navigation" },
     { route: "/dashboard", chrome: "Open navigation" },
     { route: "/usage", chrome: "Open navigation" },
-    { route: "/settings/appearance", chrome: "Open settings navigation" },
-    { route: "/settings/integrations", chrome: "Open settings navigation" },
+    { route: "/settings/appearance", chrome: "Open navigation" },
+    { route: "/settings/integrations", chrome: "Open navigation" },
   ];
   for (const { route, chrome } of starts) {
     await hui.open(route);

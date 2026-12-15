@@ -5,7 +5,7 @@ import { test } from "../../fixtures/hui.ts";
 test("Escape closes the gateway menu and returns focus to its button", { tags: ["SHELL-051"], platforms: ["web"] }, async ({ screen, hui }) => {
   await hui.wideScreen();
   await hui.open("/");
-  const trigger = screen.getByTestId("sidebar-gateway");
+  const trigger = screen.getByTestId("rail-gateway");
   await expect(trigger).toBeVisible();
   await trigger.tap();
   const add = screen.getByText("Add a gateway…", { exact: true });

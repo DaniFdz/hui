@@ -68,7 +68,7 @@ test("an empty roster explains what a bot is, a pending read says Loading botsâ€
   await failed.reject(500, "The roster could not be read.");
   await expect(screen.getByRole("alert").getByText("The roster could not be read.")).toBeVisible();
   await expect(screen.getByText("No bots yet")).toBeHidden();
-  await screen.getByRole("button", "Retry").tap();
+  await screen.getByRole("button", "Retry").first().tap();
   await expect(screen.getByText("No bots yet")).toBeVisible();
   await expect(screen.getByRole("alert")).toHaveCount(0);
 

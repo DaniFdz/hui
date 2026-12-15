@@ -207,6 +207,66 @@ test("an update or unregister the browser refuses is decided by the state it rep
   assert.equal(warn.mock.calls.length, 0);
 });
 
+test("a registration the browser leaves unanswered is tried again until it answers", async () => {
+  const fresh = registration();
+  let calls = 0;
+  const register = vi.fn<(url: string | URL) => Promise<ServiceWorkerRegistration>>(() => {
+    calls += 1;
+    return calls === 1 ? new Promise(() => {}) : Promise.resolve(fresh as unknown as ServiceWorkerRegistration);
+  });
+  const { ensureOfflineWorker } = await load(true);
+  vi.useFakeTimers();
+  try {
+    const pending = ensureOfflineWorker({ register }, WORKER);
+    await vi.advanceTimersByTimeAsync(1_500);
+    assert.equal(await pending, fresh);
+    assert.equal(register.mock.calls.length, 2, "the stuck call is retried once the worker teardown has had time to land");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("prepareOffline retries a workerless registration after a pause and stops once one installs", async () => {
+  const stale = registration({ active: null });
+  const fresh = registration();
+  let calls = 0;
+  const register = vi.fn<(url: string | URL) => Promise<ServiceWorkerRegistration>>(async () => {
+    calls += 1;
+    return (calls <= 2 ? stale : fresh) as unknown as ServiceWorkerRegistration;
+  });
+  vi.stubGlobal("navigator", { serviceWorker: { register } });
+  vi.stubGlobal("isSecureContext", true);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const { prepareOffline } = await load(true);
+  vi.useFakeTimers();
+  try {
+    prepareOffline();
+    await vi.advanceTimersByTimeAsync(0);
+    assert.equal(register.mock.calls.length, 2, "the first attempt tried update and re-register before the pause");
+    await vi.advanceTimersByTimeAsync(500);
+    assert.equal(register.mock.calls.length, 3, "the delayed attempt registered again after the worker teardown landed");
+    assert.equal(warn.mock.calls.length, 0, "a recovered registration reports nothing");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a registration step the browser never answers does not stall the recovery", async () => {
+  const stale = registration({ active: null, update: vi.fn<() => Promise<void>>(() => new Promise(() => {})) });
+  const fresh = registration();
+  const register = registrar(stale, fresh);
+  const { ensureOfflineWorker } = await load(true);
+  vi.useFakeTimers();
+  try {
+    const pending = ensureOfflineWorker({ register }, WORKER);
+    await vi.advanceTimersByTimeAsync(500);
+    assert.equal(await pending, fresh);
+    assert.equal(stale.unregister.mock.calls.length, 1, "the recovery moved past the unanswered update");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a registration that cannot be made at all is swallowed and leaves no page failure behind", async () => {
   const register = vi.fn<(url: string | URL) => Promise<ServiceWorkerRegistration>>(async () => {
     throw new TypeError("Failed to register a ServiceWorker");

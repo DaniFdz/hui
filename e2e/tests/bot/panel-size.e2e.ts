@@ -49,7 +49,7 @@ test("Show and Close dock the panel beside the bot's overview, and its open stat
   await expect(panel).toBeVisible();
   await expect.poll(async () => Math.round((await panel.boundingBox())!.width)).toBe(368);
   await hui.open("/");
-  await expect(screen.getByRole("tab", "Bots")).toBeVisible();
+  await expect(screen.getByLabel("Primary navigation").getByLabel(/^Bots/u)).toBeVisible();
   await expect(panel).toBeHidden();
   await hui.open(`/bots/${id}`);
   await expect(screen.getByLabel("About Solo")).toBeVisible();
@@ -82,7 +82,7 @@ test("dragging the panel's edge widens and narrows it between 320px and the widt
   await expect.poll(width).toBe(544);
 
   await hui.dragBy(screen.getByLabel("Resize the bot panel"), { dx: -400, dy: 0 }, async () => {
-    await expect.poll(width).toBe(762);
+    await expect.poll(width).toBe(706);
   });
   await expect.poll(chat).toBe(CHAT_ROOM);
   await hui.dragBy(screen.getByLabel("Resize the bot panel"), { dx: 500, dy: 0 }, async () => {
@@ -130,8 +130,8 @@ test("the focused edge resizes the panel with ArrowLeft and ArrowRight, Shift fo
   await press("Home");
   await expect.poll(width).toBe(MIN_WIDTH);
   await press("End");
-  await expect.poll(width).toBe(762);
+  await expect.poll(width).toBe(706);
   await expect.poll(async () => Math.round((await header.boundingBox())!.width)).toBe(CHAT_ROOM);
   await press("ArrowRight");
-  await expect.poll(width).toBe(738);
+  await expect.poll(width).toBe(682);
 });
