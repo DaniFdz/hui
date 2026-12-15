@@ -91,7 +91,7 @@ const BOT_SECTION_TIMEOUT_MS = 10_000;
 const BOT_PROJECT_TIMEOUT_MS = BOT_SECTION_TIMEOUT_MS;
 
 /** The runtime methods a gateway may call; anything else is refused. */
-const CALLS = new Set(["prompt", "steer", "takeSteeringQueue", "followUp", "abort", "setModel", "setThinking", "setFast", "setAutonomous", "setAutonomousMode", "respondQuestion", "cancelQuestion",
+const CALLS = new Set(["prompt", "steer", "takeSteeringQueue", "followUp", "abort", "setModel", "setThinking", "setFast", "setConnectors", "setAutonomous", "setAutonomousMode", "respondQuestion", "cancelQuestion",
   "clear", "reload", "compact", "cancelCompaction", "rewind", "fork", "continueRun", "listModels", "listCommands", "inspect", "attachmentImage", "waitForTrackedPrompt", "cancelTrackedPrompt"]);
 /** PI calls that start a run, recorded before they reach the runtime. */
 const RUN_CALLS = new Set(["prompt", "continueRun"]);
@@ -456,7 +456,10 @@ export class WorkerHost {
       setSecretEnv(params["env"]);
       setIntegrationEnv(params["env"]);
       return applySync(this.paths, params as unknown as SyncCommit).then(async (result) => {
-        if (this.#durable.isOpen) await this.#durable.refreshModels().catch(() => undefined);
+        if (this.#durable.isOpen) {
+          await this.#durable.refreshModels().catch(() => undefined);
+          await this.#durable.connectors.manager.reload().catch(() => undefined);
+        }
         return result;
       });
     });
@@ -513,12 +516,16 @@ export class WorkerHost {
     const info = await stat(cwd).catch(() => undefined);
     if (!info?.isDirectory()) throw new Error(`No such directory on the remote: ${cwd}`);
     const strings = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+    const connectors = isRecord(launch["connectors"])
+      ? Object.fromEntries(Object.entries(launch["connectors"]).filter((entry): entry is [string, boolean] => typeof entry[1] === "boolean"))
+      : undefined;
     const options = {
       cwd, huiSessionId: key,
       ...(typeof launch["sessionFile"] === "string" ? { sessionFile: launch["sessionFile"] } : {}),
       ...(typeof launch["model"] === "string" ? { model: launch["model"] } : {}),
       ...(typeof launch["thinking"] === "string" ? { thinking: launch["thinking"] } : {}),
       ...(typeof launch["title"] === "string" ? { title: launch["title"] } : {}),
+      ...(connectors && Object.keys(connectors).length ? { connectors } : {}),
       ...(typeof launch["botSkills"] === "string" ? { botSkills: launch["botSkills"] } : {}),
     };
     const runtime: RuntimeSession = tool === "durable" ? await startDurable(options, this.#durable) : await piRuntime.start({

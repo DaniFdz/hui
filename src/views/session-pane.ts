@@ -5,6 +5,7 @@
  */
 import { html, type TemplateResult } from "lit";
 import type { Attachment, SessionGroup, SessionView } from "../api/sessions.ts";
+import type { ConnectorLogin, ConnectorView } from "../api/connectors.ts";
 import type { BotView } from "../lib/bots/bots.ts";
 import type { SessionPane } from "../lib/session/multiplexer.ts";
 import type { PanePresentation } from "../components/session-multiplexer.ts";
@@ -25,6 +26,16 @@ export type SessionPaneProps = {
   /** The shell's notice port: the pane posts its notes to the one visible slot the shell draws, never its own. */
   toast: ToastPort;
   bots: readonly BotView[];
+  connectors?: readonly ConnectorView[];
+  connectorLogin?: ConnectorLogin;
+  connectorRedirectDraft?: string;
+  onToggleSessionConnector?: (session: SessionView, connectorId: string, enabled: boolean) => void;
+  onResetSessionConnectors?: (session: SessionView) => void;
+  onOpenConnectorsPage?: () => void;
+  onStartConnectorOAuth?: (connectorId: string) => void;
+  onConnectorRedirectDraft?: (value: string) => void;
+  onSubmitConnectorRedirect?: (loginId: string, url: string) => void;
+  onCancelConnectorOAuth?: (loginId: string) => void;
   onClose: (() => void) | undefined;
   onBrowser: () => void;
   onNavigate: (id: string) => void;
@@ -64,4 +75,14 @@ export const renderSessionPane = (props: SessionPaneProps) => html`
       .onPaneDraftChange=${props.onDraftChange}
       .paneBots=${props.bots}
       .onPaneOpenBot=${props.onOpenBot}
+      .paneConnectors=${props.connectors}
+      .paneConnectorLogin=${props.connectorLogin}
+      .paneConnectorRedirectDraft=${props.connectorRedirectDraft}
+      .onPaneToggleSessionConnector=${props.onToggleSessionConnector}
+      .onPaneResetSessionConnectors=${props.onResetSessionConnectors}
+      .onPaneOpenConnectorsPage=${props.onOpenConnectorsPage}
+      .onPaneStartConnectorOAuth=${props.onStartConnectorOAuth}
+      .onPaneConnectorRedirectDraft=${props.onConnectorRedirectDraft}
+      .onPaneSubmitConnectorRedirect=${props.onSubmitConnectorRedirect}
+      .onPaneCancelConnectorOAuth=${props.onCancelConnectorOAuth}
     ></hui-app>`;

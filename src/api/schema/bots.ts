@@ -79,7 +79,7 @@ export type BotSoulRequest = { "soul": string; };
 
 export type BotTagging = "anyone" | "mention" | "nobody";
 
-export type BotToolGroup = "files" | "shell" | "hui" | "extension" | "bots";
+export type BotToolGroup = "files" | "shell" | "hui" | "connector" | "extension" | "bots";
 
 export type BotUsageResponse = { "usage": UsageTotals; };
 

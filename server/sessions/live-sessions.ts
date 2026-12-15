@@ -29,7 +29,7 @@ import type { ModelMetric } from "../api/model-metrics.ts";
 
 /** A question HUI itself asks: a `secret_request` or an `ask_user_question` card. */
 export type HuiQuestion = SecretQuestion | QuestionnairePrompt;
-import { SessionRegistryError, updateRegistry } from "./sessions.ts";
+import { readSessionGroups, SessionRegistryError, updateRegistry } from "./sessions.ts";
 import { piRuntime } from "../runtimes/pi.ts";
 import { durableRuntime } from "../runtimes/durable.ts";
 import type {
@@ -1411,6 +1411,48 @@ export class LiveSessions {
     return live.fast === true;
   }
 
+  /** Saves per-chat MCP connector overrides and applies merged Group → Chat overrides to the live runtime. */
+  async setConnectors(id: string, overrides: Record<string, boolean>): Promise<SessionRecord> {
+    const clean = Object.keys(overrides).length ? { ...overrides } : undefined;
+    let updated: SessionRecord | undefined;
+    await updateRegistry((records) => records.map((record) => {
+      if (record.id !== id) return record;
+      const { connectors: _old, ...rest } = record;
+      updated = { ...rest, ...(clean ? { connectors: clean } : {}), updatedAt: new Date().toISOString() };
+      return updated;
+    }));
+    if (!updated) throw new Error(`unknown session: ${id}`);
+    const live = this.#live.get(id);
+    if (live) {
+      live.record = updated;
+      if (live.runtime?.setConnectors) {
+        await live.runtime.setConnectors(await this.#mergedConnectorOverrides(updated));
+      }
+    }
+    return updated;
+  }
+
+  /** Reapplies Group → Chat connector overrides for every live non-bot session in `groupLabel`. */
+  async syncGroupConnectors(groupLabel: string): Promise<void> {
+    const groups = await readSessionGroups().catch(() => []);
+    const group = groups.find((each) => each.label === groupLabel);
+    const updates: Promise<void>[] = [];
+    for (const live of this.#live.values()) {
+      if (live.record.group !== groupLabel || live.record.bot || !live.runtime?.setConnectors) continue;
+      const merged = { ...(group?.connectors ?? {}), ...(live.record.connectors ?? {}) };
+      updates.push(live.runtime.setConnectors(merged).catch(() => undefined));
+    }
+    await Promise.all(updates);
+  }
+
+  async #mergedConnectorOverrides(record: SessionRecord): Promise<Record<string, boolean>> {
+    if (record.bot) return {};
+    const group = record.group
+      ? (await readSessionGroups().catch(() => [])).find((each) => each.label === record.group)
+      : undefined;
+    return { ...(group?.connectors ?? {}), ...(record.connectors ?? {}) };
+  }
+
   /** The older toggle: on means `plan-first`, unless the session already runs in a mode that is still on. */
   async setAutonomous(id: string, on: boolean): Promise<boolean> {
     const current = this.autonomousMode(id);
@@ -1635,9 +1677,14 @@ export class LiveSessions {
         ...(live.record.thinking ? { thinking: live.record.thinking } : {}),
         ...(live.record.worker ? { worker: live.record.worker } : {}),
         ...(live.record.botSkills ? { botSkills: live.record.botSkills } : {}),
+        ...(!live.record.bot && live.record.connectors && Object.keys(live.record.connectors).length ? { connectors: live.record.connectors } : {}),
         huiSessionId: live.record.id,
       });
       if (live.record.fast) await runtime.setFast?.(true);
+      if (!live.record.bot && live.record.group && runtime.setConnectors) {
+        const merged = await this.#mergedConnectorOverrides(live.record);
+        if (Object.keys(merged).length) await runtime.setConnectors(merged);
+      }
       if (live.record.autonomous && !live.record.bot && !live.record.subagent) {
         const mode = resolveAutonomousMode(live.record);
         // A runtime that knows the three-way mode gets it; an older worker only knows the toggle.

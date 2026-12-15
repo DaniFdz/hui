@@ -283,6 +283,7 @@ export class DurableExtensions {
     this.#settings = createPolicySettingsManager({ cwd, agentDir: this.#host.agentDir, disabledIds: this.#disabledPluginIds });
     const loader = new DefaultResourceLoader({
       cwd, agentDir: this.#host.agentDir, settingsManager: this.#settings,
+      disabledBuiltinExtensions: ["mcp"],
       noSkills: true, noPromptTemplates: true, noContextFiles: true, noThemes: true,
     });
     const load = loading.then(async () => {

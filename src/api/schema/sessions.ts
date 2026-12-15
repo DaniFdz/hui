@@ -27,6 +27,8 @@ export type SessionAutonomousResponse = { "autonomous": boolean; "mode": Autonom
 
 export type SessionConnectResponse = { "url": string; };
 
+export type SessionConnectorsRequest = { "connectors": Record<string, boolean>; };
+
 export type SessionError = { "error": string; };
 
 export type SessionFastResponse = { "fast": boolean; };
@@ -41,7 +43,7 @@ export type SessionGoalRequest = ({ "action": "start"; "objective": string; }) |
 
 export type SessionGoalStatus = ("active") | ("paused") | ("blocked") | ("complete");
 
-export type SessionGroup = { "label": string; "cwd"?: string; "workspaceMode"?: ("branch") | ("worktree"); "baseRef"?: string; "worker"?: string; "autonomousMode"?: AutonomousMode; "supervisorMode"?: GroupSupervisorMode; "sessions": Array<SessionView>; };
+export type SessionGroup = { "label": string; "cwd"?: string; "workspaceMode"?: ("branch") | ("worktree"); "baseRef"?: string; "worker"?: string; "connectors"?: Record<string, boolean>; "autonomousMode"?: AutonomousMode; "supervisorMode"?: GroupSupervisorMode; "sessions": Array<SessionView>; };
 
 export type SessionGroupCreateRequest = { "name": string; "cwd"?: string; "worker"?: string; "workspaceMode"?: ("branch") | ("worktree") | (""); "baseRef"?: string; "autonomousMode"?: ("off") | ("plan-first") | ("full-auto") | (""); "supervisorMode"?: ("auto") | ("rules-only") | ("off") | (""); };
 
@@ -49,7 +51,7 @@ export type SessionJiraIssue = { "key": string; "url": string; "summary"?: strin
 
 export type SessionList = { "revision": number; "groups": Array<SessionGroup>; };
 
-export type SessionListLayoutGroup = { "label": string; "cwd"?: string; "workspaceMode"?: ("branch") | ("worktree"); "baseRef"?: string; "worker"?: string; "autonomousMode"?: AutonomousMode; "supervisorMode"?: GroupSupervisorMode; "ids": Array<string>; };
+export type SessionListLayoutGroup = { "label": string; "cwd"?: string; "workspaceMode"?: ("branch") | ("worktree"); "baseRef"?: string; "worker"?: string; "connectors"?: Record<string, boolean>; "autonomousMode"?: AutonomousMode; "supervisorMode"?: GroupSupervisorMode; "ids": Array<string>; };
 
 export type SessionListUpdate = { "revision": number; "groups"?: Array<SessionListLayoutGroup>; "upserts": Array<SessionView>; };
 
@@ -71,7 +73,7 @@ export type SessionStatusUpdate = { "id": string; "status": SessionStatus; "unre
 
 export type SessionSubagent = { "taskId": string; "label"?: string; "status": SubagentStatus; "startedAt": string; "updatedAt": string; "endedAt"?: string; "error"?: string; "completionDelivery"?: ("pending") | ("delivered"); "collect"?: true; };
 
-export type SessionView = { "progress"?: ProgressCard; "pullRequests"?: Array<SessionPullRequest>; "jiraIssues"?: Array<SessionJiraIssue>; "id": string; "title": string; "group": string; "cwd": string; "displayCwd": string; "worker"?: { "id": string; "name": string; }; "tool": string; "status": SessionStatus; "creating"?: WorktreeProgress; "creationError"?: string; "initialPrompt"?: string; "runtime"?: { "active": true; "memoryBytes"?: number; "bootDurationMs"?: number; }; "interrupted"?: true; "runFailed"?: true; "question"?: { "id": string; "method": ("select") | ("confirm") | ("input") | ("editor") | ("secret") | ("questionnaire"); "title": string; "options"?: Array<string>; }; "failure"?: string; "background"?: true; "model"?: string; "thinking"?: string; "pinned"?: true; "archived"?: true; "unread"?: true; "icon"?: string; "parentId"?: string; "subagent"?: SessionSubagent; "bot"?: { "id": string; "handle": string; "name": string; }; "createdBy"?: { "id": string; "handle": string; "name": string; }; "autonomousMode"?: AutonomousMode; "goal"?: SessionGoal; "createdAt": string; "updatedAt": string; };
+export type SessionView = { "progress"?: ProgressCard; "pullRequests"?: Array<SessionPullRequest>; "jiraIssues"?: Array<SessionJiraIssue>; "id": string; "title": string; "group": string; "cwd": string; "displayCwd": string; "worker"?: { "id": string; "name": string; }; "tool": string; "status": SessionStatus; "creating"?: WorktreeProgress; "creationError"?: string; "initialPrompt"?: string; "runtime"?: { "active": true; "memoryBytes"?: number; "bootDurationMs"?: number; }; "interrupted"?: true; "runFailed"?: true; "question"?: { "id": string; "method": ("select") | ("confirm") | ("input") | ("editor") | ("secret") | ("questionnaire"); "title": string; "options"?: Array<string>; }; "failure"?: string; "background"?: true; "model"?: string; "thinking"?: string; "pinned"?: true; "archived"?: true; "unread"?: true; "icon"?: string; "parentId"?: string; "subagent"?: SessionSubagent; "bot"?: { "id": string; "handle": string; "name": string; }; "createdBy"?: { "id": string; "handle": string; "name": string; }; "autonomousMode"?: AutonomousMode; "goal"?: SessionGoal; "connectors"?: Record<string, boolean>; "createdAt": string; "updatedAt": string; };
 
 export type SubagentStatus = ("starting") | ("running") | ("completed") | ("failed") | ("cancelled") | ("timed_out") | ("interrupted");
 

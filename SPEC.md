@@ -14,7 +14,7 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
 |---|---|
 | `sidebar-agent-card` — identity card at the top | removed; HUI has no agent identity selector |
 | `sidebar-brand` — brand line with actions | the collapse toggle at the top-left (wide layout), then the Agents and Bots switch; session search is the field below it |
-| `sidebar-nav` — page destinations | Dashboard, Sessions, Usage, then Settings; no Home entry. Both the Agents and Bots lists show it. Automations, Plugins and Skills live in Settings. Other retained pages stay reachable by URL and the command palette; dropped OpenClaw routes are absent |
+| `sidebar-nav` — page destinations | Dashboard, Sessions, Connectors, Usage, then Settings; no Home entry. Both the Agents and Bots lists show it. Automations, Plugins and Skills live in Settings. Other retained pages stay reachable by URL and the command palette; dropped OpenClaw routes are absent |
 | `sidebar-online` / session sections — collapsible groups of rows | groups, flattened, with session rows |
 | `sidebar-footer-bar` — identity + connection state | keeps the gateway serving this page, whose menu lists the others; Settings is the last sidebar destination |
 | main region — header, body, composer | session header, transcript, composer |
@@ -5424,7 +5424,7 @@ there is no PNG export.
   enablement; session-born subagents share that runtime configuration and do not
   add an approval interception layer. Bots (above) are named chats under that
   same configuration, not an agent selector.
-- Attaching to tmux panes, accounts and MCP plumbing.
+- Attaching to tmux panes and accounts.
 - Restoring Git worktrees, or bulk-removing or bulk-forcing worktrees. See
   Worktrees for the confirmed per-row removal HUI does own.
 
@@ -6289,3 +6289,32 @@ cost, and how bots, started sessions and nested subagents connect.
   **Work** and **Host metrics** connecting bots to the sessions they started and sessions to their subagents, with
   collapsible branches that keep rolled-up counts on one line; a bot's panel also toggles its **Work** section between
   **Lanes** and **Tree**.
+
+### Connectors (MCP) (2026-12-14)
+
+HUI owns its Model Context Protocol (MCP) connectors in `~/.config/hui/connectors.json`,
+with literal header and environment secrets in `~/.config/hui/connectors-secrets.json`
+(mode `0600`, never returned to the browser) and OAuth 2.1 state in
+`~/.config/hui/connectors-auth.json` (mode `0600`). Each `DurableHost` (on the gateway
+and on synced remote workers, which receive those files in their mirror under
+`hui/connectors*.json`) runs one shared `@earendil-works/pi-mcp` connection pool and
+disables PI's per-session `builtin:mcp` in Durable sessions.
+
+- **Top-level Connectors page (`/connectors`)**: reachable from the primary sidebar
+  alongside Dashboard, Sessions and Usage. Ships preconfigured (off by default until
+  enabled or signed in) with **GitHub**, **Atlassian**, **Datadog**, and **Figma**
+  official public Streamable HTTP endpoints when `~/.config/hui/connectors.json` does
+  not exist yet. Supports adding, editing, probing/reconnecting and deleting Streamable
+  HTTP and stdio connectors, toggling `defaultEnabled`, choosing `codemode` (default,
+  auto-falling back to `deferred` via `tool_search` when Codemode is off), `deferred`
+  or `direct` exposure, overriding individual tools (`toolExposure` / `hidden`), real
+  multi-color brand logos, and OAuth 2.1 sign-in/out with loopback callback plus
+  paste-redirect-URL fallback for remote and mobile browsers.
+- **Scoping & precedence**: normal chats resolve `Global default → Sidebar Group New
+  session defaults → Chat + Connectors submenu` (toggles only, plus Manage connectors…).
+  Bot chats never show Connectors in `+` and configure connector tools exclusively through
+  **Bot → Tools**. Enabled connectors in `needs-auth` state render a non-model Sign-in
+  card above the composer so authorization URLs never enter model text.
+- **Web proof first**: `/connectors` and the composer Connectors menu have no native iOS
+  screen yet, so `PAGE-049` is proven on the web and excluded on iOS until the iPhone app
+  adds its own Connectors screen.

@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, it } from "vitest";
+import { createInMemoryTransportPair } from "@earendil-works/pi-mcp/testing";
+import { McpOAuthAuthorizationRequiredError } from "@earendil-works/pi-mcp/oauth";
+import { waitFor } from "../test-support/wait-for.ts";
+import { McpManager } from "./manager.ts";
+import { DurableConnectors, LIST_MCP_RESOURCES_TOOL, READ_MCP_RESOURCE_TOOL } from "./durable.ts";
+
+const temps: string[] = [];
+
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "hui-mcp-manager-"));
+  temps.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  await Promise.all(temps.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+/** Minimal in-memory MCP server over `createInMemoryTransportPair()` for deterministic testing. */
+function fakeMcpTransport(options: {
+  tools: { name: string; description?: string; inputSchema?: Record<string, unknown>; outputSchema?: Record<string, unknown>; annotations?: { readOnlyHint?: boolean } }[];
+  resources?: { uri: string; name: string; text: string }[];
+  instructions?: string;
+  onCall?: (name: string, args: Record<string, unknown>) => { content: { type: "text"; text: string }[]; structuredContent?: unknown; isError?: boolean };
+}) {
+  const { client: clientTransport, server: serverTransport } = createInMemoryTransportPair();
+  void serverTransport.start();
+  let currentTools = [...options.tools];
+
+  serverTransport.onMessage((message) => {
+    if (!("method" in message) || !("id" in message) || message.id === undefined) return;
+    const reply = (result: unknown) => {
+      void serverTransport.send({ jsonrpc: "2.0", id: message.id, result });
+    };
+    if (message.method === "initialize") {
+      reply({
+        protocolVersion: "2025-11-25",
+        capabilities: {
+          tools: { listChanged: true },
+          ...(options.resources ? { resources: {} } : {}),
+        },
+        serverInfo: { name: "fake-mcp", version: "1.0.0" },
+        ...(options.instructions ? { instructions: options.instructions } : {}),
+      });
+    } else if (message.method === "tools/list") {
+      reply({ tools: currentTools.map((t) => ({ inputSchema: { type: "object", properties: {} }, ...t })) });
+    } else if (message.method === "tools/call") {
+      const params = (message.params ?? {}) as { name: string; arguments?: Record<string, unknown> };
+      const outcome = options.onCall?.(params.name, params.arguments ?? {}) ?? { content: [{ type: "text", text: `called:${params.name}` }] };
+      reply(outcome);
+    } else if (message.method === "resources/list") {
+      reply({ resources: (options.resources ?? []).map(({ uri, name }) => ({ uri, name })) });
+    } else if (message.method === "resources/read") {
+      const params = (message.params ?? {}) as { uri: string };
+      const found = (options.resources ?? []).find((r) => r.uri === params.uri);
+      reply({ contents: found ? [{ uri: found.uri, text: found.text }] : [] });
+    }
+  });
+
+  return {
+    clientTransport,
+    setTools(next: typeof currentTools) {
+      currentTools = next;
+      void serverTransport.send({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+    },
+  };
+}
+
+describe("McpManager + DurableConnectors", () => {
+  it("probes tools and resources, calls tools with structuredContent, refreshes on list_changed, and plans codemode vs deferred exposures", async () => {
+    const dir = await tempDir();
+    let serverHandle: ReturnType<typeof fakeMcpTransport> | undefined;
+    const manager = new McpManager({
+      file: join(dir, "connectors.json"),
+      secretsFile: join(dir, "connectors-secrets.json"),
+      authFile: join(dir, "connectors-auth.json"),
+      createTransport: () => {
+        serverHandle = fakeMcpTransport({
+          instructions: "Use search before fetch.",
+          tools: [
+            { name: "search", description: "Search docs", outputSchema: { type: "object", properties: { hits: { type: "number" } } }, annotations: { readOnlyHint: true } },
+            { name: "publish", description: "Publish doc" },
+            { name: "secret_admin", description: "Hidden admin" },
+          ],
+          resources: [{ uri: "docs://welcome", name: "Welcome", text: "Hello MCP resource!" }],
+          onCall: (name, args) => ({
+            content: [{ type: "text", text: JSON.stringify({ name, args }) }],
+            structuredContent: name === "search" ? { hits: 3 } : undefined,
+          }),
+        });
+        return serverHandle.clientTransport;
+      },
+    });
+
+    try {
+      await manager.create({
+        id: "docs",
+        name: "Docs",
+        description: "Company documentation",
+        transport: "stdio",
+        command: "fake",
+        exposure: "codemode",
+        toolExposure: { publish: "direct", secret_admin: "hidden" },
+      });
+
+      const probed = await manager.probe("docs");
+      assert.equal(probed.state, "connected");
+      assert.equal(probed.hasResources, true);
+      assert.equal(probed.instructions, "Use search before fetch.");
+      assert.deepEqual(probed.tools.map((t) => [t.name, t.exposure]), [
+        ["search", "codemode"],
+        ["publish", "direct"],
+        ["secret_admin", "hidden"],
+      ]);
+
+      const durable = new DurableConnectors(manager);
+      // With Codemode ON: `search` is callers:["tools"] + deferred:true; `publish` is direct; `secret_admin` is omitted.
+      const cmPlan = durable.plan(["docs"], true);
+      assert.equal(cmPlan.needsToolSearch, false);
+      const searchTool = cmPlan.tools.find((t) => t.tool.name === "mcp__docs__search")?.tool;
+      const publishTool = cmPlan.tools.find((t) => t.tool.name === "mcp__docs__publish")?.tool;
+      assert.ok(searchTool);
+      assert.deepEqual(searchTool.callers, ["tools"]);
+      assert.equal(searchTool.deferred, true);
+      assert.equal(searchTool.replay, "safe");
+      assert.ok(searchTool.structuredOutputSchema);
+      assert.ok(publishTool);
+      assert.equal(publishTool.deferred, undefined);
+      assert.equal(publishTool.replay, "unsafe");
+      assert.equal(cmPlan.tools.some((t) => t.tool.name === "mcp__docs__secret_admin"), false);
+      assert.ok(cmPlan.tools.some((t) => t.tool.name === LIST_MCP_RESOURCES_TOOL));
+
+      // Execute tool and resource tool directly.
+      const callRes = await searchTool.execute({ q: "mcp" } as never, {} as never, {} as never);
+      assert.deepEqual(callRes.structuredOutput, { hits: 3 });
+
+      const readResTool = cmPlan.tools.find((t) => t.tool.name === READ_MCP_RESOURCE_TOOL)!.tool;
+      const readRes = await readResTool.execute({ connector: "docs", uri: "docs://welcome" } as never, {} as never, {} as never);
+      assert.deepEqual(readRes.output, [{ type: "text", text: "Hello MCP resource!" }]);
+
+      // With Codemode OFF: `codemode` tool falls back to `deferred` + activates `tool_search`.
+      const dfPlan = durable.plan(["docs"], false);
+      assert.equal(dfPlan.needsToolSearch, true);
+      const fallbackSearch = dfPlan.tools.find((t) => t.tool.name === "mcp__docs__search")?.tool;
+      assert.equal(fallbackSearch?.callers, undefined);
+      assert.equal(fallbackSearch?.deferred, true);
+
+      // Prompt section mentions connector and namespace.
+      const section = durable.promptSection(["docs"], true);
+      assert.ok(section?.includes("Docs (id: docs, namespace: mcp__docs"));
+
+      // Live tools/list_changed notification refreshes cached catalog.
+      serverHandle!.setTools([{ name: "search", description: "Updated search" }, { name: "new_tool", description: "Fresh tool" }]);
+      await waitFor(
+        "updated tools after list_changed",
+        async () => (await manager.snapshot()).connectors[0]!.tools.map((t) => t.name).join(",") === "search,new_tool",
+      );
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it("marks needs-auth when an OAuth connector throws McpOAuthAuthorizationRequiredError and exposes it in Durable plan", async () => {
+    const dir = await tempDir();
+    const manager = new McpManager({
+      file: join(dir, "connectors.json"),
+      secretsFile: join(dir, "connectors-secrets.json"),
+      authFile: join(dir, "connectors-auth.json"),
+      createTransport: () => ({
+        start: async () => { throw new McpOAuthAuthorizationRequiredError(); },
+        send: async () => {},
+        close: async () => {},
+        onMessage: () => () => {},
+        onError: () => () => {},
+        onClose: () => () => {},
+      }),
+    });
+
+    try {
+      await manager.create({ id: "slack", name: "Slack", transport: "http", url: "https://mcp.example.com/mcp" });
+      const probed = await manager.probe("slack");
+      assert.equal(probed.state, "needs-auth");
+
+      const durable = new DurableConnectors(manager);
+      const plan = durable.plan(["slack"], true);
+      assert.deepEqual(plan.needsAuth, [{ id: "slack", name: "Slack" }]);
+      const section = durable.promptSection(["slack"], true);
+      assert.ok(section?.includes("sign-in required"));
+    } finally {
+      await manager.close();
+    }
+  });
+});

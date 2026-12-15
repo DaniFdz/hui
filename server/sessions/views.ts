@@ -202,6 +202,7 @@ export function createSessionViews(deps: SessionViewDeps) {
       ...(createdBy && !bot ? { createdBy } : {}),
       ...autonomousView(record),
       ...(record.goal ? { goal: record.goal } : {}),
+      ...(record.connectors && Object.keys(record.connectors).length ? { connectors: record.connectors } : {}),
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
     };
@@ -242,6 +243,7 @@ export function createSessionViews(deps: SessionViewDeps) {
       ...(group.workspaceMode ? { workspaceMode: group.workspaceMode } : {}),
       ...(group.baseRef ? { baseRef: group.baseRef } : {}),
       ...(group.worker ? { worker: group.worker } : {}),
+      ...(group.connectors && Object.keys(group.connectors).length ? { connectors: group.connectors } : {}),
       ...(group.autonomousMode ? { autonomousMode: group.autonomousMode } : {}),
       ...(group.supervisorMode ? { supervisorMode: group.supervisorMode } : {}),
       sessions: group.sessions.map((record) => {
