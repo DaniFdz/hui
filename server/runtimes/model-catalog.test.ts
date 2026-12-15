@@ -150,8 +150,8 @@ function stubManagedProviderFetch(t: TestContext, providerUrl: string) {
   vi.stubGlobal("fetch", (async (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     calls.push({ url, ...(init === undefined ? {} : { init }) });
-    if (url.startsWith("https://opencode.ai/")) {
-      const target = new URL(url);
+    const target = (() => { try { return new URL(url); } catch { return undefined; } })();
+    if (target?.origin === "https://opencode.ai") {
       return realFetch(`${providerUrl}${target.pathname}${target.search}`, init);
     }
     return realFetch(input, init);

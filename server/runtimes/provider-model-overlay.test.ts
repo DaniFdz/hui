@@ -477,8 +477,11 @@ test("the stored key reaches only the fixed provider origin and never the pi.dev
   });
   const realFetch = globalThis.fetch;
   const calls: FetchCall[] = [];
+  const providerOrigin = (url: string) => {
+    try { return new URL(url).origin === new URL(PROVIDER_URL).origin; } catch { return false; }
+  };
   vi.stubGlobal("fetch", fakeFetch(async (url, call) => {
-    if (url.startsWith("https://opencode.ai/")) {
+    if (providerOrigin(url)) {
       const target = new URL(url);
       return realFetch(`${provider.url}${target.pathname}${target.search}`, call.init);
     }
@@ -499,7 +502,7 @@ test("the stored key reaches only the fixed provider origin and never the pi.dev
   });
   assert.equal(snapshot.providers.find((entry) => entry.id === "opencode-go")?.models.find((entry) => entry.id === MODEL_ID)?.name, PROVIDER_NAME);
 
-  const providerOriginCalls = calls.filter((call) => call.url.startsWith("https://opencode.ai"));
+  const providerOriginCalls = calls.filter((call) => providerOrigin(call.url));
   assert.equal(providerOriginCalls.length, 1, "the fixed provider endpoint is asked once");
   assert.equal(providerOriginCalls[0]!.url, PROVIDER_URL);
   assert.equal(providerOriginCalls[0]!.init?.method, "GET");
@@ -515,7 +518,7 @@ test("the stored key reaches only the fixed provider origin and never the pi.dev
     assert.equal(request.headers.authorization, undefined, "the pi.dev catalog receives no Authorization header");
     assert(!JSON.stringify(request.headers).includes(KEY), "the pi.dev catalog receives no key");
   }
-  for (const call of calls.filter((entry) => !entry.url.startsWith("https://opencode.ai"))) {
+  for (const call of calls.filter((entry) => !providerOrigin(entry.url))) {
     assert(!JSON.stringify(call.init?.headers ?? {}).includes(KEY), "no other origin receives the key");
     assert(!JSON.stringify(call.init?.headers ?? {}).includes("Bearer"), "no other origin receives a bearer token");
   }
