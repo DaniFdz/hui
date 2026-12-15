@@ -226,6 +226,31 @@ test("a registration the browser leaves unanswered is tried again until it answe
   }
 });
 
+test("prepareOffline retries a workerless registration after a pause and stops once one installs", async () => {
+  const stale = registration({ active: null });
+  const fresh = registration();
+  let calls = 0;
+  const register = vi.fn<(url: string | URL) => Promise<ServiceWorkerRegistration>>(async () => {
+    calls += 1;
+    return (calls <= 2 ? stale : fresh) as unknown as ServiceWorkerRegistration;
+  });
+  vi.stubGlobal("navigator", { serviceWorker: { register } });
+  vi.stubGlobal("isSecureContext", true);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const { prepareOffline } = await load(true);
+  vi.useFakeTimers();
+  try {
+    prepareOffline();
+    await vi.advanceTimersByTimeAsync(0);
+    assert.equal(register.mock.calls.length, 2, "the first attempt tried update and re-register before the pause");
+    await vi.advanceTimersByTimeAsync(500);
+    assert.equal(register.mock.calls.length, 3, "the delayed attempt registered again after the worker teardown landed");
+    assert.equal(warn.mock.calls.length, 0, "a recovered registration reports nothing");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a registration that cannot be made at all is swallowed and leaves no page failure behind", async () => {
   const register = vi.fn<(url: string | URL) => Promise<ServiceWorkerRegistration>>(async () => {
     throw new TypeError("Failed to register a ServiceWorker");

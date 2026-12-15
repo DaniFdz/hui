@@ -75,9 +75,10 @@ async function registerWorker(
   }
 }
 
-export async function ensureOfflineWorker(
+async function recoverOfflineWorker(
   container: Pick<ServiceWorkerContainer, "register">,
   url: string,
+  report: boolean,
 ): Promise<ServiceWorkerRegistration> {
   let registration = await registerWorker(container, url);
   if (!workerless(registration)) return registration;
@@ -86,12 +87,35 @@ export async function ensureOfflineWorker(
   await registration.unregister().catch(() => {});
   registration = await registerWorker(container, url);
   if (!workerless(registration)) return registration;
-  console.warn("[hui.offlineWorker] the browser kept a registration with no worker after a second install: this page cannot serve itself offline.");
+  if (report) console.warn("[hui.offlineWorker] the browser kept a registration with no worker after a second install: this page cannot serve itself offline.");
   return registration;
 }
+
+export async function ensureOfflineWorker(
+  container: Pick<ServiceWorkerContainer, "register">,
+  url: string,
+): Promise<ServiceWorkerRegistration> {
+  return recoverOfflineWorker(container, url, true);
+}
+
+/** How often and how long `prepareOffline` retries a registration the browser handed back with no worker at all. */
+const WORKERLESS_RETRY_MS = 500;
+const WORKERLESS_RETRIES = 40;
 
 export function prepareOffline(): void {
   if (!BUILD_ID || globalThis.isSecureContext !== true) return;
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
-  void ensureOfflineWorker(navigator.serviceWorker, `${WORKER_URL}?build=${encodeURIComponent(BUILD_ID)}`).catch(() => {});
+  const container = navigator.serviceWorker;
+  const url = `${WORKER_URL}?build=${encodeURIComponent(BUILD_ID)}`;
+  const attempt = (remaining: number) => {
+    void recoverOfflineWorker(container, url, false).then((registration) => {
+      if (!workerless(registration)) return;
+      if (remaining > 0) {
+        setTimeout(() => attempt(remaining - 1), WORKERLESS_RETRY_MS);
+        return;
+      }
+      console.warn("[hui.offlineWorker] the browser kept a registration with no worker after a second install: this page cannot serve itself offline.");
+    }).catch(() => {});
+  };
+  attempt(WORKERLESS_RETRIES);
 }
