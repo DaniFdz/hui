@@ -48,10 +48,16 @@ Publish them as a GitHub pull request artifact tied to the verified HEAD (for
 example `gh pr-artifact publish <pr> --name "Visual evidence" --body-file
 report.md --attach desktop.png --attach mobile.png --commit <full-sha>`), link
 that artifact from the PR description's Visual evidence section, and post the
-same captures in the conversation. Never embed screenshots or videos in the PR
-description, upload them with `gh pr --attach`, commit an image, or put a base64
-payload or local media path in a working branch or `main`. When artifact
-publishing fails, keep the PR draft and name the gap.
+same captures in the conversation. The description stays the concise contract;
+an artifact is commit-tied evidence for one review question, not a second
+description (do not repeat summary, checks, use cases or proof gaps there).
+Choose only the artifacts the change needs as `pr-evidence.md` describes:
+Visual evidence for UI changes, Performance analysis, Architecture or Code tour,
+Test report or Diagnostics when they answer a review question, and none when
+the text suffices. Never embed screenshots or videos in the PR description,
+upload them with `gh pr --attach`, commit an image, or put a base64 payload or
+local media path in a working branch or `main`. When artifact publishing fails,
+keep the PR draft and name the gap.
 
 ## Review and merge
 

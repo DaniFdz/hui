@@ -102,10 +102,15 @@ app's proof.
 
 Follow [the evidence handoff](references/pr-evidence.md). Run relevant tests and
 required checks, review the diff and commit/push the feature branch. Open/update
-the PR using `.github/pull_request_template.md`. Publish fresh desktop/mobile
-screenshots and videos as a GitHub pull request artifact in the **Artifacts**
-tab, tied to the verified HEAD, and link that artifact from the PR description's
-Visual evidence section instead of embedding captures in the description.
+the PR using `.github/pull_request_template.md`. The description stays the
+concise contract (summary, checks, use cases, artifact link, proof gaps); choose
+only the commit-tied artifacts the change needs as `references/pr-evidence.md`
+describes (Visual evidence for UI changes; Performance analysis, Architecture or
+Code tour, Test report or Diagnostics only when they answer a review question;
+none when the text suffices). Publish fresh desktop/mobile screenshots and
+videos as a GitHub pull request artifact in the **Artifacts** tab, tied to the
+verified HEAD, and link that artifact from the PR description's Visual evidence
+section instead of embedding captures in the description.
 Never put screenshots, videos, base64 payloads or local media paths in Git.
 
 Share the same captures directly in the conversation. If pull request artifact

@@ -14,6 +14,33 @@ Do not upload the full runner receipt, provider logs, profiles, local paths or
 transcripts to GitHub. Its local identity/cleanup token belongs to the run.
 The PR needs the commit, proof scope, assertions and published artifact, not host metadata.
 
+## Description or artifact?
+
+The PR description is the review's one-screen contract and stays authoritative
+for the whole PR: what changed, why, the exact checks, the use cases, the link to
+any evidence artifact, and proof gaps. Keep it tight and current.
+
+A pull request artifact is optional, commit-tied evidence for one review
+question. It lives in the **Artifacts** tab, is versioned when republished and
+can carry media or render as interactive HTML. It is **not a second PR
+description**: do not repeat the summary, checks list, use cases or proof gaps
+from the description. Start it with the verdict or scope and the commit/fixture
+it describes, then show the evidence a reviewer needs to verify that question,
+and end with what it cannot show. Link to the PR, CI run or files rather than
+pasting long output or raw logs, and never include credentials, private
+configuration, unrelated data or raw transcripts.
+
+Choose the smallest set that lets a reviewer verify the change:
+
+| Change | Artifact | What goes in it |
+| --- | --- | --- |
+| UI or visual change | **Visual evidence** (Markdown) | Fresh desktop/mobile captures (screenshots and/or videos), the affected states and their scenarios; the default for UI work, one artifact unless separate scenarios are large enough to split. |
+| Performance, cost or measurement change | **Performance analysis** (Markdown table or embedded HTML chart) | Baseline versus after with the number and unit, method, environment and raw figures or a link to them; no UI screenshots unless the UI changed. |
+| Architecture, refactor or complex flow | **Architecture** or **Code tour** (Markdown/Mermaid or self-contained HTML) | The diagram or `file:line` walkthrough a reviewer needs to understand the diff, only when the diff alone does not explain it. |
+| Test, diagnostic or incident investigation | **Test report** or **Diagnostics** (Markdown or embedded HTML) | Case matrix, failing and passing results, relevant log excerpts, reproduction and remaining gaps; embedded HTML for coverage tables or interactive charts. |
+| Several distinct evidence questions | Separate named artifacts, not one mega-report | For example **Visual evidence** and **Performance analysis**; a stable name updates that artifact to a new version instead of creating a duplicate. |
+| No media, chart or walkthrough needed | None | Say why in the description's Visual evidence section; the description already carries the proof. |
+
 ## Pull request artifacts
 
 Screenshots and videos belong in a **GitHub pull request artifact** in the pull

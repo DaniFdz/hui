@@ -11,9 +11,15 @@ conversation. When the project uses PRs, include fresh relevant screenshots or
 videos in the PR's evidence, desktop/mobile where relevant. When the forge has
 pull request artifacts (GitHub.com's **Artifacts** tab), publish them as a
 Markdown artifact with the captures attached and link that artifact from the PR
-description instead of embedding captures in the description. A chat attachment
-or local path is not PR evidence. Do not commit screenshots or base64 payloads as
-a delivery workaround. Follow the project's draft/ready policy if delivery fails.
+description instead of embedding captures in the description. Keep the PR
+description as the concise contract (summary, checks, evidence link, gaps); an
+artifact is optional, commit-tied evidence for one review question, not a second
+description. Choose only the artifacts the change needs (visual evidence, a
+performance analysis, an architecture or code tour, a test or diagnostic report,
+or none when the description suffices) and do not repeat the description inside
+them. A chat attachment or local path is not PR evidence. Do not commit
+screenshots or base64 payloads as a delivery workaround. Follow the project's
+draft/ready policy if delivery fails.
 
 ## GitHub pull request artifacts
 

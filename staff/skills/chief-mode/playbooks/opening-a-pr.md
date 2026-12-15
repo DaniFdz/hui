@@ -32,7 +32,8 @@ first and never reuse another agent's branch or worktree.
    - `## Use cases`: the `e2e/catalogue/` IDs the PR adds or changes, or the
      `Unchanged behaviour:` line with the IDs and names.
    - `## Visual evidence`: a link to the pull request artifact holding desktop and mobile
-     captures of this PR's head for UI changes, or why not applicable.
+     captures of this PR's head for UI changes, or why no artifact is needed. The
+     artifact is commit-tied evidence for one review question, not a second description.
    - `## Proof gaps`: what was not verified and why, otherwise `None`.
 6. Open it ready, never a draft:
    `gh pr create --base main --title "<title>" --body-file <file>`. Read it back with
