@@ -139,7 +139,10 @@ describe("ConnectorStore", () => {
     const store = new ConnectorStore(join(dir, "connectors.json"), join(dir, "connectors-secrets.json"), DEFAULT_CONNECTOR_SEEDS);
     const seeded = await store.list();
     assert.deepEqual(seeded.map((c) => c.id), ["github", "atlassian", "datadog", "figma"]);
-    assert.ok(seeded.every((c) => c.defaultEnabled === false && c.exposure === "codemode"));
+    const atlassian = seeded.find((c) => c.id === "atlassian")!;
+    assert.equal(atlassian.url, "https://mcp.atlassian.com/v2/mcp");
+    assert.equal(atlassian.defaultEnabled, true);
+    assert.ok(seeded.filter((c) => c.id !== "atlassian").every((c) => c.defaultEnabled === false && c.exposure === "codemode"));
 
     assert.ok(await store.remove("figma"));
     const afterDelete = await store.list();
