@@ -83,8 +83,8 @@
   color: var(--muted);
   cursor: var(--cursor-action);
   transition:
-    color 150ms ease,
-    background 150ms ease;
+    color var(--duration-fast) var(--ease-out),
+    background var(--duration-fast) var(--ease-out);
 }
 
 .code-block-copy:focus-visible,
@@ -126,9 +126,9 @@
   height: 16px;
   margin: auto;
   transition:
-    opacity 140ms ease,
-    transform 160ms ease,
-    filter 160ms ease;
+    opacity var(--duration-normal) var(--ease-out),
+    transform var(--duration-normal) var(--ease-out),
+    filter var(--duration-normal) var(--ease-out);
 }
 
 .code-block-copy__idle,
