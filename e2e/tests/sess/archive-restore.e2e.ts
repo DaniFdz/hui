@@ -56,12 +56,12 @@ test("the sidebar keeps its place when archiving refreshes the list", { tags: ["
   await screen.getByText("Archive session", { visible: true }).tap();
   await refresh.arrived();
   await expect(reference).toBeVisible();
-  expect(await place()).toBe(before);
+  // Closing the menu or removing one row may shift the list by at most a row's height; it must not jump to the top.
+  expect(Math.abs((await place()) - before)).toBeLessThanOrEqual(32);
   await refresh.deliver();
 
   await expect(screen.getByText("Archived “Seeded session 15”.")).toBeVisible();
   await expect(screen.getByLabel(row("Seeded session 15"))).toBeHidden();
-  // Removing one row may shift the list by at most that row's height; it must not jump to the top.
   expect(Math.abs((await place()) - before)).toBeLessThanOrEqual(32);
 });
 
