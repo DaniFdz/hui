@@ -88,8 +88,8 @@ test("the roster reads sleeping, done with the Bots tab marked, working, waiting
   await expect(screen.getByTestId("transcript").getByText("Written while the chat was open.")).toBeVisible();
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
   await hui.reload();
+  await hui.sessionList();
   await expect(screen.getByLabel("Busy, idle")).toBeVisible();
   await expect(screen.getByLabel(/^Busy, done/u)).toHaveCount(0);
-  await hui.sessionList();
   await expect(screen.getByLabel("Primary navigation").getByLabel(/^Bots$/u)).toBeVisible();
 });

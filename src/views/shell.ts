@@ -1289,7 +1289,7 @@ export function closeNavigationDrawerOnBack(root: ParentNode): boolean {
 /** Every routed view renders its own header, so main only hosts the body. */
 export function renderMain(props: ShellProps, body: TemplateResult) {
   const chatLike = !props.settingsOpen && (
-    (props.view === "home" && Boolean(props.selectedSessionId)) ||
+    props.view === "home" ||
     props.view === "bot" ||
     props.view === "bots" ||
     (props.view === "surface" && props.activePage?.id === "new-session"));

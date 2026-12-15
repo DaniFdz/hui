@@ -42,6 +42,7 @@ test("the rail lists compact icon destinations with the gateway picker and Setti
   await expect(screen.getByPlaceholder("Search sessions")).toBeVisible();
   await expect(link("Agents")).toHaveAttribute("aria-current", "page");
   await link("Bots").tap();
+  await hui.sessionList();
   await expect(link("Bots")).toHaveAttribute("aria-current", "page");
   await expect(screen.getByPlaceholder("Search bots")).toBeVisible();
   await expect(screen.getByPlaceholder("Search sessions")).toBeHidden();
@@ -50,6 +51,7 @@ test("the rail lists compact icon destinations with the gateway picker and Setti
   expect(await hui.url()).toMatch(/\/bots$/u);
 
   await link("Agents").tap();
+  await hui.sessionList();
   await expect(link("Agents")).toHaveAttribute("aria-current", "page");
   await expect(screen.getByPlaceholder("Search sessions")).toBeVisible();
   await expect(screen.getByPlaceholder("Search bots")).toBeHidden();
@@ -72,7 +74,7 @@ test("a destination opens its page and keeps it across a reload", { tags: ["SHEL
     expect(await hui.url()).toMatch(new RegExp(`${path}$`, "u"));
   }
 
-  await hui.settingsPages();
+  await hui.sessionList();
   await rail.getByLabel("Settings", { exact: true }).tap();
   await expect(screen.getByText("HUI and PI preferences for this workspace.").first()).toBeVisible();
   await hui.reload();
