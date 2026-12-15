@@ -393,6 +393,7 @@ function renderDetailDrawer(props: ConnectorsPageProps) {
 
         <div class="connector-drawer__body">
           ${connector.error ? html`<p class="connector-drawer__error" role="alert">${connector.error}</p>` : nothing}
+          ${props.login?.connectorId === connector.id && props.login.phase === "pending" ? renderOAuthBanner(props) : nothing}
 
           <section class="connector-drawer__section">
             <h3 class="connector-drawer__section-title">Connection</h3>
@@ -777,7 +778,7 @@ export function renderConnectorsPage(props: ConnectorsPageProps) {
 
       ${props.error ? html`<div class="connectors-page__banner connectors-page__banner--error" role="alert">${props.error}</div>` : nothing}
       ${props.notice ? html`<div class="connectors-page__banner connectors-page__banner--notice" role="status">${props.notice}</div>` : nothing}
-      ${renderOAuthBanner(props)}
+      ${props.selectedId && props.login?.connectorId === props.selectedId ? nothing : renderOAuthBanner(props)}
 
       ${props.connectors.length ? html`
         <div class="connectors-toolbar">
