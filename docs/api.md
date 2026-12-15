@@ -1889,6 +1889,7 @@ an unknown session, and 409 for one that does not run Autonomous.
 | `status` | HUI process | Derived live state; never persisted |
 | `~/.config/hui/bots.json` | HUI | Bots, separate from `sessions.json`: `{ version: 1, bots: BotRecord[] }`, mode 0600. Serialized mutations, atomic rename. A record that does not validate is skipped, reported once in Logs and written back untouched; a file with a newer `version` or invalid JSON is refused and never overwritten. See [Bots](#bots). |
 | `~/.config/hui/datadog.json` | HUI | Datadog orgs for link previews: `{ version: 1, orgs: [{ name, site }] }`, mode 0600, atomic rename. Names and sites only; pup keeps the tokens. A file HUI cannot read, or with another `version`, is reported and never overwritten. See [Datadog orgs](#datadog-orgs). |
+| `~/.config/hui/usage-cache.json` | HUI | What the Usage report already counted, per time zone: `{ version: 1, store, zones: { [zone]: { writtenAt, sessions, readings, marks, claimed, recordedSpend, pullRequests, reportedCost, unplacedSpend, undatedRecords, unavailable, registeredSessions, readSessions } } }`, mode 0600, atomic rename, at most two zones. Counters, the registry snapshot they were counted from and created pull-request references; no transcript body. It is a cache: a file HUI cannot read, or one another store or another `version` wrote, is ignored and rebuilt. See [Usage reporting](#usage-reporting). |
 | `~/.config/hui/coordination.json` | HUI | The shared status board: `{ version: 1, revision, groups: { [label]: { revision, rows, revisions } }, asks }`, mode 0600. Serialized writes, atomic rename. Settled asks are capped at the newest 200 while every `open` and `answered` one is kept, so the file cannot grow with the gateway's history. The supervisor's counters sit in each session's row. See [Shared status board](#shared-status-board) and [The supervisor](#the-supervisor); `hui doctor` reports and, under `--fix`, expires asks whose session is gone or archived, drops a watch on a session that no longer exists and removes the `Heartbeat` routines a previous build gave chiefs. |
 
 Registry mutations are serialized inside the gateway and written with an
@@ -5249,9 +5250,11 @@ entries already counted stay counted, so a fork made afterwards does not add its
 inherited history again. Newer local Durable sessions can reuse the scan when
 existing sources and their order remain unchanged and the new sources were not
 already represented through inherited history. Removals, changed sources, older
-claimants and ambiguous additions require a full read. Visible metadata is
-refreshed even without a newer activity clock. `refresh=1`, and the first read in
-a zone after the gateway starts, read every history. Concurrent requests share
+claimants, ambiguous additions and a smaller registry require a full read.
+Visible metadata is refreshed even without a newer activity clock. `refresh=1`
+always reads every history. The counters a scan produced are kept per time zone
+in `usage-cache.json`, so the first read in a zone after the gateway starts
+resumes from them and reads only newer entries. Concurrent requests share
 compatible registry snapshots and full reads; a forced refresh waits for an
 incremental scan and then reads in full. Compaction completion updates activity
 even when no dated entry was added.
