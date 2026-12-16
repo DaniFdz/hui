@@ -425,8 +425,8 @@ function renderBoardBot(card: BotsBoardBot, props: BotsBoardProps) {
   const title = bot.title ? `, ${bot.title}` : "";
   const sessionLabel = card.sessions === 0 ? "No sessions" : `${card.sessions} ${card.sessions === 1 ? "session" : "sessions"}`;
   const inFlightLabel = card.inFlight > 0 ? `, ${card.inFlight} in flight` : "";
-  return html`<li class="bot-board__cell">
-    <a class="bot-card" href=${navigationPath({ kind: "bot", id: bot.id })} data-bot-id=${bot.id} style=${`--bot-color: ${card.color}`}
+  return html`<li class="bot-board__cell bot-board__cell--bot" style=${`--bot-color: ${card.color}`}>
+    <a class="bot-card" href=${navigationPath({ kind: "bot", id: bot.id })} data-bot-id=${bot.id}
       aria-label=${`Open ${card.name}'s chat${title}: ${activity}, ${sessionLabel}${inFlightLabel}`}
       @click=${(event: MouseEvent) => {
         if (!followsBoardLink(event)) return;
@@ -450,9 +450,9 @@ function renderBoardBot(card: BotsBoardBot, props: BotsBoardProps) {
 function renderBoardSession(session: BotsBoardSession, props: BotsBoardProps) {
   const worker = session.worker ? ` on ${session.worker}` : "";
   const pullRequest = session.pullRequest ? `, ${session.pullRequest}` : "";
-  return html`<li class="bot-board__cell">
+  return html`<li class="bot-board__cell bot-board__cell--session" style=${`--bot-color: ${session.color}`}>
     <a class="session-card" href=${navigationPath({ kind: "session", id: session.sessionId })}
-      data-bot-id=${session.botId} style=${`--bot-color: ${session.color}`}
+      data-bot-id=${session.botId}
       aria-label=${`Open ${session.title} by ${session.botName} in ${session.workspaceName} (${session.workspacePath})${worker}: ${session.statusText}, ${session.laneLabel}${pullRequest}`}
       @click=${(event: MouseEvent) => {
         if (!followsBoardLink(event)) return;

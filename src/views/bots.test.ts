@@ -955,9 +955,11 @@ test("the populated board draws every visible bot and every delegated session as
     assert.match(page, new RegExp(`<ul class="bot-board__cards bot-board__cards--${kind}" aria-labelledby="${id}">`, "u"));
   }
   assert.doesNotMatch(page, /aria-label="(?:Bots on this gateway|Workspaces bots started|What bots produced)"/u);
-  // Bot cards are links with the plain-left-click handler, an accent color and an accessible name that starts with Open.
-  assert.match(page, /<a class="bot-card" href=\/bots\/ada data-bot-id=ada style=--bot-color: #d23ce0\s+aria-label=Open Ada's chat, Reviewer: working, 11 sessions, 2 in flight/u);
-  assert.match(page, /<a class="bot-card" href=\/bots\/bo data-bot-id=bo style=--bot-color: #[0-9a-f]{6}\s+aria-label=Open Bo's chat: sleeping, 1 session/u);
+  // Bot cards are links with the plain-left-click handler; their cell carries the bot's color for the connector stem,
+  // and the link's accessible name starts with Open.
+  assert.match(page, /<li class="bot-board__cell bot-board__cell--bot" style=--bot-color: #d23ce0>\s*<a class="bot-card" href=\/bots\/ada data-bot-id=ada\s+aria-label=Open Ada's chat, Reviewer: working, 11 sessions, 2 in flight/u,
+    "a bot card's cell carries its bot color for the stem and dot");
+  assert.match(page, /<li class="bot-board__cell bot-board__cell--bot" style=--bot-color: #[0-9a-f]{6}>\s*<a class="bot-card" href=\/bots\/bo data-bot-id=bo\s+aria-label=Open Bo's chat: sleeping, 1 session/u);
   assert.doesNotMatch(page, /aria-label="Ada,/u);
   assert.doesNotMatch(page, /aria-label="Bo,/u);
   assert.ok(page.includes("Reviewer · working"), "the bot's title and status show in text");
@@ -970,7 +972,8 @@ test("the populated board draws every visible bot and every delegated session as
   }
   assert.equal(page.match(/class="session-card"/gu)?.length, 12);
   assert.doesNotMatch(page, /workspace-card|workspace-activity|more workspaces/u);
-  assert.match(page, /<a class="session-card" href=\/sessions\/s-latest\s+data-bot-id=ada style=--bot-color: #d23ce0\s+aria-label=Open Answer the review by Ada in alpha \(~\/work\/alpha\): Waiting for your answer, Needs you, #42 · Review the board/u);
+  assert.match(page, /<li class="bot-board__cell bot-board__cell--session" style=--bot-color: #d23ce0>\s*<a class="session-card" href=\/sessions\/s-latest\s+data-bot-id=ada\s+aria-label=Open Answer the review by Ada in alpha \(~\/work\/alpha\): Waiting for your answer, Needs you, #42 · Review the board/u,
+    "a session card's cell carries the bot color of the bot that started it");
   const latestStart = page.indexOf("href=/sessions/s-latest");
   const latest = page.slice(latestStart, page.indexOf("</a>", latestStart));
   assert.ok(latest.includes("alpha"));
@@ -1034,7 +1037,7 @@ test("board links name the title, folder, worker and status their cards show", (
   assert.doesNotMatch(page, /aria-label="?(?:Ada|Remote review),/u, "no link's name starts with the name and a comma");
 });
 
-test("the board's styles scroll in the workspace, lay the tray out as rows, keep bot color to accents and hide connectors at 640px", () => {
+test("the board's styles scroll in the workspace, lay the tray out as rows, draw bot-color stems and space the rows at 640px", () => {
   const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
   const start = css.indexOf("/* ── Bots landing board");
   assert.ok(start >= 0, "the board's own section exists");
@@ -1059,9 +1062,23 @@ test("the board's styles scroll in the workspace, lay the tray out as rows, keep
   assert.doesNotMatch(section, /^\s*color:[^;\n]*--bot-color/mu, "the bot's color is never a text color");
   assert.match(section, /background:\s*var\(--bot-color,\s*var\(--accent\)\);/u, "it fills the accent rules and dots");
   assert.match(section, /@media \(hover: hover\)/u, "hover styles stay behind a hover-capable pointer");
+  // Each card's connector stem and dot: the cells reserve the room and read the cell's own --bot-color.
+  assert.match(between(section, ".bot-board__cell {", "}"), /position:\s*relative;/u, "the cell positions its connector pseudo-elements");
+  assert.match(section, /\.bot-board__cell--bot\s*\{\s*padding-bottom:\s*14px;/u, "a bot card's cell leaves room for its bottom stem and dot");
+  assert.match(section, /\.bot-board__cell--session\s*\{\s*padding-top:\s*14px;/u, "a session card's cell leaves room for its top stem and dot");
+  assert.match(section, /background:\s*color-mix\(in srgb, var\(--bot-color,\s*var\(--accent\)\) 55%,\s*transparent\);/u,
+    "each stem is a subtle tint of the card's bot color");
+  assert.match(section, /\.bot-board__cell--bot::before,[\s\S]*?\.bot-board__cell--session::after \{[\s\S]*?background:\s*var\(--bot-color,\s*var\(--accent\)\);/u,
+    "each dot is the card's own bot color, as a decorative pseudo-element");
+  assert.doesNotMatch(section, /\.bot-board__connector::/u, "the neutral center line and dot are gone; the cards' stems connect the rows");
   const small = mediaBlocks(section).find(({ prelude }) => prelude === "(max-width: 640px)");
   assert.ok(small, "the 640px media query exists");
   assert.match(small.body, /\.bot-board__connector\s*\{\s*display:\s*none;/u, "and hides the connectors on a narrow screen");
+  assert.match(small.body, /\.bot-board__tray\s*\{\s*padding:\s*12px;\s*row-gap:\s*16px;\s*\}/u,
+    "a phone spaces its stacked lanes with the tray's row-gap instead of the hidden connectors");
+  assert.match(small.body, /\.bot-board__cell--bot,\s*\.bot-board__cell--session\s*\{\s*padding:\s*0;\s*\}/u,
+    "with no stem room left around the cards");
+  assert.match(small.body, /\.bot-board__cell--session::after\s*\{\s*display:\s*none;\s*\}/u, "and the stems hidden with the connectors");
   assert.match(small.body, /\.bot-board__cards--sessions,[\s\S]*?grid-template-columns:\s*minmax\(0, 1fr\);/u, "one session column on a phone");
 });
 

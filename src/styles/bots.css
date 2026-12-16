@@ -1084,30 +1084,42 @@
 .bot-board__ghost-cards--sessions { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
 .bot-board__cards--outputs,
 .bot-board__ghost-cards--outputs { grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); }
-.bot-board__cell { display: flex; min-width: 0; }
+.bot-board__cell { position: relative; display: flex; min-width: 0; }
 .bot-board__empty-note { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); line-height: 1.4; }
-/* Decorative connectors between the rows: a thin dotted line down the middle and a dot at its middle. */
-.bot-board__connector { position: relative; display: block; width: 100%; min-height: 26px; }
-.bot-board__connector::before {
+/* Colored connector stems: each bot card hangs from a short stem and dot under it, each session card from one above it,
+ * both in the card's own bot color. The cell reserves the room (padding-block on the bot and session cells), so the
+ * stems sit between the card and its neighbors instead of over either; they are CSS pseudo-elements, never text. */
+.bot-board__cell--bot { padding-bottom: 14px; }
+.bot-board__cell--session { padding-top: 14px; }
+.bot-board__cell--bot::after,
+.bot-board__cell--session::before {
   position: absolute;
-  top: 2px;
-  bottom: 2px;
   left: 50%;
-  border-left: 1px dashed color-mix(in srgb, var(--border-strong) 70%, transparent);
+  width: 2px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--bot-color, var(--accent)) 55%, transparent);
   content: "";
   transform: translateX(-50%);
 }
-.bot-board__connector::after {
+.bot-board__cell--bot::before,
+.bot-board__cell--session::after {
   position: absolute;
-  top: 50%;
   left: 50%;
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: var(--radius-full);
-  background: var(--border-strong);
+  background: var(--bot-color, var(--accent));
   content: "";
-  transform: translate(-50%, -50%);
+  transform: translateX(-50%);
 }
+.bot-board__cell--bot::after { bottom: 6px; }
+.bot-board__cell--bot::before { bottom: 0; }
+.bot-board__cell--session::before { top: 6px; }
+.bot-board__cell--session::after { top: 0; }
+/* The rows stack in one column with a gap between lanes: this spacer keeps it on wide screens, and the tray's own
+ * row-gap takes over once the phone hides both it and the stems. The cards' stems are the connectors drawn. */
+.bot-board__connector { display: block; width: 100%; min-height: 26px; }
 .bot-card,
 .session-card,
 .output-card {
@@ -1248,7 +1260,15 @@
 @media (max-width: 640px) {
   .bot-board__inner { padding: 16px 14px calc(20px + env(safe-area-inset-bottom)); gap: 16px; }
   .bot-board__connector { display: none; }
-  .bot-board__tray { padding: 12px; }
+  /* Stacked on a phone the lanes get their own breathing room: no connectors, no stems and no cell padding, so the
+   * tray's row-gap is the only spacing and a lane heading never touches the card above it. */
+  .bot-board__tray { padding: 12px; row-gap: 16px; }
+  .bot-board__cell--bot,
+  .bot-board__cell--session { padding: 0; }
+  .bot-board__cell--bot::before,
+  .bot-board__cell--bot::after,
+  .bot-board__cell--session::before,
+  .bot-board__cell--session::after { display: none; }
   .bot-board__cards--bots,
   .bot-board__cards--sessions,
   .bot-board__cards--outputs,
