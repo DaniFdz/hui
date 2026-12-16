@@ -821,7 +821,10 @@ export function renderConnectorsPage(props: ConnectorsPageProps) {
             </div>
           `
           : !visible.length
-            ? html`<p class="connectors-page__subtitle">No connectors match this filter.</p>`
+            ? html`<div class="connectors-filtered-empty" data-testid="connectors-filtered-empty">
+                <p class="connectors-page__subtitle">No connectors match this filter.</p>
+                <button type="button" class="btn btn--sm" @click=${() => { props.onQuery(""); props.onFilter("all"); }}>Clear filters</button>
+              </div>`
             : html`
               <div class="connectors-tray">
                 <div class="connectors-tray__surface" role="list">

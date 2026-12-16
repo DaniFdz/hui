@@ -63,6 +63,7 @@ test("an empty board is empty and carries no flat session list or output totals"
   const board = buildBotsBoard({ bots: [], work: new Map(), groups: [] });
   assert.equal(board.empty, true);
   assert.deepEqual(board.bots, []);
+  assert.deepEqual(board.summary, { bots: 0, withCrew: 0, delegated: 0, working: 0, waiting: 0, failed: 0 });
   assert.ok(!("sessions" in board), "the flat delegated-sessions list is gone");
   assert.ok(!("outputs" in board), "the outputs totals are gone");
 });
@@ -89,15 +90,19 @@ test("visible bots exclude archived and hidden ones, order by activity, and carr
   assert.equal(ada.activity, "running");
   assert.equal(ada.activityLabel, "working");
   assert.equal(ada.sessions, 3);
-  assert.equal(ada.inFlight, 2);
+  assert.equal(ada.working, 0);
+  assert.equal(ada.waiting, 0);
+  assert.equal(ada.failed, 0);
   assert.equal(ada.color, botLook(working).color);
   assert.deepEqual(ada.crew, []);
   assert.equal(ada.delegated, 0);
+  assert.ok(!("inFlight" in ada), "the board card no longer carries the roster's in-flight count");
   const bo = board.bots[0]!;
   assert.equal(bo.activity, "sleeping");
   assert.equal(bo.activityLabel, "sleeping");
   assert.equal(bo.sessions, 0);
-  assert.equal(bo.inFlight, 0);
+  assert.ok(!("inFlight" in bo));
+  assert.deepEqual(board.summary, { bots: 2, withCrew: 0, delegated: 0, working: 0, waiting: 0, failed: 0 });
   // A board with only archived or hidden bots is not the empty board, but it carries no visible bot card.
   const onlyHidden = buildBotsBoard({ bots: [botView("hidden", { hidden: true })], work: new Map(), groups: [] });
   assert.equal(onlyHidden.empty, false);
@@ -145,6 +150,40 @@ test("a bot's crew is its root's children with nested subagents intact, and dele
   const boCard = cards.get("bo")!;
   assert.equal(boCard.delegated, 1);
   assert.deepEqual(ids(boCard.crew), ["bo-one"], "each bot's crew holds only its own tree");
+  assert.deepEqual(board.summary, { bots: 2, withCrew: 2, delegated: 7, working: 0, waiting: 0, failed: 0 });
+});
+
+test("a bot's card and the fleet summary roll up working, waiting and failed across its crew, nested subagents included", () => {
+  const ada = botView("ada", { name: "Ada", updatedAt: at(9) });
+  const bo = botView("bo", { name: "Bo", updatedAt: at(8) });
+  const quiet = botView("quiet", { name: "Quiet", updatedAt: at(7) });
+  const groups = [group("g", [
+    botChat(ada, { status: "error" }), // the bot's own chat is not part of its crew rollup
+    botChat(bo),
+    botChat(quiet),
+    started("ada-run", ada, { status: "running", updatedAt: at(6) }),
+    started("ada-wait", ada, { status: "waiting", updatedAt: at(5) }),
+    started("ada-fail", ada, { status: "error", updatedAt: at(4) }),
+    // Nested subagents carry their own status into their parent's rollup and the card's total exactly once.
+    subagent("ada-run-child", "ada-run", { status: "running", updatedAt: at(3) }),
+    subagent("ada-run-grandchild", "ada-run-child", { status: "waiting", updatedAt: at(2) }),
+    subagent("ada-wait-child", "ada-wait", { status: "error", updatedAt: at(1) }),
+    started("bo-run", bo, { status: "running", updatedAt: at(6) }),
+  ])];
+  const board = buildBotsBoard({ bots: [ada, bo, quiet], work: new Map(), groups });
+  const cards = new Map(board.bots.map((card) => [card.bot.id, card]));
+  const adaCard = cards.get("ada")!;
+  assert.equal(adaCard.working, 2, "ada-run and its running subagent, not the bot's own chat");
+  assert.equal(adaCard.waiting, 2, "ada-wait and its nested waiting subagent");
+  assert.equal(adaCard.failed, 2, "ada-fail and its nested failed subagent");
+  assert.equal(adaCard.delegated, 6);
+  const boCard = cards.get("bo")!;
+  assert.equal(boCard.working, 1);
+  assert.equal(boCard.waiting, 0);
+  assert.equal(boCard.failed, 0);
+  const quietCard = cards.get("quiet")!;
+  assert.deepEqual([quietCard.working, quietCard.waiting, quietCard.failed], [0, 0, 0]);
+  assert.deepEqual(board.summary, { bots: 3, withCrew: 2, delegated: 7, working: 3, waiting: 2, failed: 2 });
 });
 
 test("no cap: every delegated session and subagent is in the crew, however many a bot started", () => {
@@ -217,8 +256,8 @@ test("the board keeps the started-session counts from the work queues and makes 
     const board = buildBotsBoard({ bots: [ada], work, groups });
     const card = board.bots[0]!;
     assert.equal(card.sessions, 3);
-    assert.equal(card.inFlight, 2);
     assert.equal(card.delegated, 3);
+    assert.deepEqual(board.summary, { bots: 1, withCrew: 1, delegated: 3, working: 0, waiting: 0, failed: 0 });
   } finally {
     globalThis.fetch = originalFetch;
   }

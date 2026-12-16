@@ -1,4 +1,4 @@
-/** The Bots landing board is an overview of the visible bots, each card expandable to the delegated session and nested-subagent tree its bot started, with no outputs: expanding Chief of Staff shows both chief-started sessions and a real nested subagent, whose card opens its session, and collapsing hides the tree; Create a bot makes a bot and opens its chat (BOT-001). */
+/** The Bots landing board is an overview of the visible bots with a fleet summary, each card expandable to the delegated session and nested-subagent tree its bot started, with one crew open at a time and no outputs: expanding Chief of Staff shows both chief-started sessions and a real nested subagent, whose card opens its session, expanding another bot closes the chief's crew, and collapsing hides the tree; Create a bot makes a bot and opens its chat (BOT-001). */
 import assert from "node:assert/strict";
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
@@ -41,9 +41,14 @@ test("the Bots landing board is an overview of expandable bot cards whose crew t
     await expect(board.getByText("Outputs", { exact: true })).toHaveCount(0);
     const botsList = board.getByRole("list", { name: "Your bots", exact: true });
     await expect(botsList).toBeVisible();
+    // The fleet summary sits beside the Your bots heading: bot and delegated counts, with no pills while nothing works.
+    await expect(board.getByText(/^\d+ bots?$/u)).toBeVisible();
+    await expect(board.getByText(/^\d+ delegated$/u)).toBeVisible();
+    await expect(board.getByText(/^\d+ (?:working|waiting|failed)$/u)).toHaveCount(0);
 
     const botCard = board.getByRole("link", { name: /^Open Board Bot's chat, Board fixture: /u });
     await expect(botCard).toBeVisible();
+    await expect(botCard).not.toContainText("in flight");
     await expect(botCard).toHaveAttribute("href", `/bots/${bot.id}`);
     await botCard.tap();
     await expect.poll(() => hui.url()).toMatch(new RegExp(`/bots/${escaped(bot.id)}$`, "u"));
@@ -72,7 +77,10 @@ test("the Bots landing board is an overview of expandable bot cards whose crew t
     const chiefCard = again.getByRole("link", { name: new RegExp(`^Open ${escaped(chief.name)}'s chat.*2 sessions`, "u") });
     await expect(chiefCard).toBeVisible();
     await expect(chiefCard).toHaveAttribute("href", `/bots/${chief.id}`);
+    await expect(chiefCard).not.toContainText("in flight");
     await expect(again.getByRole("link", { name: /^Open Board Bot's chat, Board fixture: /u })).toBeVisible();
+    await expect(again.getByText(/^\d+ bots?$/u)).toBeVisible();
+    await expect(again.getByText(/^\d+ delegated$/u)).toBeVisible();
     // Collapsed cards draw no crew tree at all.
     await expect(again.getByTestId("bot-crew")).toHaveCount(0);
     await expect(again.getByTestId("agent-tree")).toHaveCount(0);
@@ -108,6 +116,20 @@ test("the Bots landing board is an overview of expandable bot cards whose crew t
     for (const node of nodes) if ((await node.getAttribute("data-session-id")) === subagent.id) subagentNode = node;
     assert.ok(subagentNode, "the nested subagent has a tree node");
     assert.equal(await subagentNode.getAttribute("data-depth"), "2");
+
+    // Expanding a second bot closes the chief's crew: only one .bot-crew is open at a time.
+    const boardBotToggle = again.getByRole("button", { name: /^(?:Show|Hide) 0 delegated nodes by Board Bot$/u });
+    await boardBotToggle.tap();
+    await expect(again.getByTestId("bot-crew")).toHaveCount(1);
+    await expect(boardBotToggle).toHaveAttribute("aria-expanded", "true");
+    await expect(again.getByRole("button", { name: new RegExp(`^Show \\d+ delegated nodes? by ${escaped(chief.name)}$`, "u") })).toHaveAttribute("aria-expanded", "false");
+    await expect(again.getByText("Board Bot has not delegated any sessions or subagents yet.")).toBeVisible();
+    await expect(again.getByTestId("agent-tree")).toHaveCount(0);
+    // Reopening the chief closes Board Bot's empty crew, leaving one crew region again.
+    await again.getByRole("button", { name: new RegExp(`^Show \\d+ delegated nodes? by ${escaped(chief.name)}$`, "u") }).tap();
+    await expect(again.getByTestId("bot-crew")).toHaveCount(1);
+    await expect(boardBotToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(again.getByTestId("agent-tree")).toBeVisible();
 
     // A plain tap on the nested subagent's card opens its session in the app.
     await subagentCard.tap();

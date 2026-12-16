@@ -147,6 +147,16 @@ function rosterMenuId(id: string): string {
   return `bot-actions-${id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
 }
 
+function botRowName(name: string) {
+  // Keep a chief's group suffix visible when the name is too long for the row: the head shrinks and ellipsises, the
+  // suffix after the last separator never does.
+  const separator = name.lastIndexOf(" · ");
+  if (separator < 0) {
+    return html`<span class="bot-row__name sidebar-recent-session__name" data-hui-tooltip=${name}><span class="bot-row__name-head">${name}</span></span>`;
+  }
+  return html`<span class="bot-row__name sidebar-recent-session__name" data-hui-tooltip=${name}><span class="bot-row__name-head">${name.slice(0, separator + 2)}</span><span class="bot-row__name-tail">${name.slice(separator + 3)}</span></span>`;
+}
+
 function botRow(bot: BotView, props: BotRosterProps, drawer: RosterDrawer) {
   const active = props.activeBotId === bot.id;
   const open = props.menuFor === bot.id;
@@ -174,7 +184,7 @@ function botRow(bot: BotView, props: BotRosterProps, drawer: RosterDrawer) {
       ${renderBotAvatar(bot, "sm", { state: rosterFaceState(bot, active), badge: activityBadge(activity) })}
       <span class="bot-row__text">
         <span class="bot-row__top">
-          <span class="bot-row__name sidebar-recent-session__name">${bot.name}</span>
+          ${botRowName(bot.name)}
           ${inFlight ? html`<span class="bot-row__inflight" data-testid="bot-row-inflight" aria-hidden="true">${inFlight}</span>` : nothing}
           ${bot.memory?.failing ? html`<span class="bot-row__warning" title=${`Memory summaries are failing: ${bot.memory.failing.error}`}>${icons.alertTriangle}</span>` : nothing}
           <time class="bot-row__time" data-testid="bot-row-time" datetime=${at ? new Date(at).toISOString() : nothing} title=${at ? new Date(at).toLocaleString() : nothing}>${compactRelativeTime(at, props.now)}</time>
@@ -407,8 +417,8 @@ export type BotsBoardProps = {
   onOpenBot: (botId: string) => void;
   onOpenSession: (sessionId: string) => void;
   onCreate: () => void;
-  /** The bots whose crew tree is expanded, by bot id. */
-  expandedBotIds: ReadonlySet<string>;
+  /** The bot whose crew tree is expanded, by bot id; empty when every card is collapsed. */
+  expandedBotId: string;
   onToggleBot: (botId: string) => void;
   now: number;
 };
@@ -427,15 +437,20 @@ function renderBoardBot(card: BotsBoardBot, props: BotsBoardProps) {
   const activity = card.activityLabel;
   const title = bot.title ? `, ${bot.title}` : "";
   const sessionLabel = card.sessions === 0 ? "No sessions" : `${card.sessions} ${card.sessions === 1 ? "session" : "sessions"}`;
-  const inFlightLabel = card.inFlight > 0 ? `, ${card.inFlight} in flight` : "";
-  const expanded = props.expandedBotIds.has(bot.id);
+  const statuses = [
+    { tone: "working", text: `${card.working} working`, count: card.working },
+    { tone: "waiting", text: `${card.waiting} waiting`, count: card.waiting },
+    { tone: "failed", text: `${card.failed} failed`, count: card.failed },
+  ].filter(({ count }) => count > 0);
+  const statusLabel = statuses.map(({ text }) => `, ${text}`).join("");
+  const expanded = props.expandedBotId === bot.id;
   const crewId = boardCrewId(bot.id);
   const delegatedLabel = card.delegated === 1 ? "delegated node" : "delegated nodes";
   const toggleLabel = `${expanded ? "Hide" : "Show"} ${card.delegated} ${delegatedLabel} by ${card.name}`;
   return html`<li class="bot-board__cell${expanded ? " bot-board__cell--expanded" : ""}" data-bot-id=${bot.id} style=${`--bot-color: ${card.color}`}>
     <div class="bot-board__card">
       <a class="bot-card" href=${navigationPath({ kind: "bot", id: bot.id })}
-        aria-label=${`Open ${card.name}'s chat${title}: ${activity}, ${sessionLabel}${inFlightLabel}`}
+        aria-label=${`Open ${card.name}'s chat${title}: ${activity}, ${sessionLabel}${statusLabel}`}
         @click=${(event: MouseEvent) => {
           if (!followsBoardLink(event)) return;
           event.preventDefault();
@@ -443,11 +458,11 @@ function renderBoardBot(card: BotsBoardBot, props: BotsBoardProps) {
         }}>
         ${renderBotAvatar(bot, "sm", { state: rosterFaceState(bot, false), badge: activityBadge(card.activity) })}
         <span class="bot-card__body">
-          <span class="bot-card__name">${card.name}</span>
+          <span class="bot-card__name" data-hui-tooltip=${card.name}>${card.name}</span>
           <span class="bot-card__meta">${bot.title ? `${bot.title} · ${activity}` : activity}</span>
           <span class="bot-card__stats">
             <span class="bot-card__stat">${sessionLabel}</span>
-            ${card.inFlight > 0 ? html`<span class="bot-card__stat bot-card__stat--inflight">${card.inFlight} in flight</span>` : nothing}
+            ${statuses.map(({ tone, text }) => html`<span class="bot-card__stat bot-card__stat--${tone}">${text}</span>`)}
           </span>
         </span>
       </a>
@@ -487,6 +502,7 @@ function renderBoardGhost() {
 
 export function renderBotsBoard(props: BotsBoardProps) {
   const { board } = props;
+  const { summary } = board;
   const intro = board.empty
     ? html`<div class="bot-board__intro">
         <div class="bot-board__intro-copy">
@@ -514,7 +530,16 @@ export function renderBotsBoard(props: BotsBoardProps) {
       <div class="bot-board__inner">
         ${intro}
         ${board.empty ? renderBoardGhost() : html`<section class="bot-board__overview" aria-labelledby="bots-board-lane-bots">
-          <h3 class="bot-board__lane-title" id="bots-board-lane-bots">Your bots</h3>
+          <div class="bot-board__overview-head">
+            <h3 class="bot-board__lane-title" id="bots-board-lane-bots">Your bots</h3>
+            <div class="bot-board__fleet">
+              <span class="bot-board__fleet-count">${summary.bots} ${summary.bots === 1 ? "bot" : "bots"}</span>
+              <span class="bot-board__fleet-count">${summary.delegated} delegated</span>
+              ${summary.working > 0 ? html`<span class="bot-board__pill bot-board__pill--working">${summary.working} working</span>` : nothing}
+              ${summary.waiting > 0 ? html`<span class="bot-board__pill bot-board__pill--waiting">${summary.waiting} waiting</span>` : nothing}
+              ${summary.failed > 0 ? html`<span class="bot-board__pill bot-board__pill--failed">${summary.failed} failed</span>` : nothing}
+            </div>
+          </div>
           <ul class="bot-board__cards" aria-labelledby="bots-board-lane-bots">${board.bots.map((card) => renderBoardBot(card, props))}</ul>
           ${board.bots.length ? nothing : html`<p class="bot-board__empty-note">No bots to show</p>`}
         </section>`}

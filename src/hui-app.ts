@@ -307,8 +307,8 @@ export class HuiApp extends HuiElement {
   /** Only lazy panel content follows these events; Web Awesome still owns opening and dismissal. */
   @state() private runStatusOpenFor = "";
   @state() private expandedActivityIds: ReadonlySet<string> = new Set();
-  /** The bots whose delegated crew tree is open on the Bots landing board. */
-  @state() private expandedBoardBots: ReadonlySet<string> = new Set();
+  /** The bot whose delegated crew tree is open on the Bots landing board; only one crew is open at a time. */
+  @state() private expandedBoardBot = "";
   @state() private showScrollToBottom = false;
   @state() private launching = false;
   /** A submit the New Session form sent while its folder's checkout was still being inspected, waiting for that answer. */
@@ -2530,12 +2530,9 @@ export class HuiApp extends HuiElement {
     return board;
   }
 
-  /** Opens or closes one bot card's delegated crew tree on the Bots landing board. */
+  /** Opens one bot card's delegated crew tree on the Bots landing board, closing any other open crew. */
   private toggleBoardBot = (botId: string): void => {
-    const next = new Set(this.expandedBoardBots);
-    if (next.has(botId)) next.delete(botId);
-    else next.add(botId);
-    this.expandedBoardBots = next;
+    this.expandedBoardBot = this.expandedBoardBot === botId ? "" : botId;
   };
 
   /**
@@ -2859,7 +2856,7 @@ export class HuiApp extends HuiElement {
         onOpenBot: this.openBot,
         onOpenSession: this.openWorkSession,
         onCreate: () => this.createNewBot(),
-        expandedBotIds: this.expandedBoardBots,
+        expandedBotId: this.expandedBoardBot,
         onToggleBot: this.toggleBoardBot,
         now: Date.now(),
       });

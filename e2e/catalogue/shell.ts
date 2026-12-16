@@ -61,7 +61,7 @@ const cases: UseCase[] = [
     id: "SHELL-005",
     title: "Open a session, the Bots destination or a bot's chat from its address",
     behaviour:
-      "Loading `/sessions/<id>` opens that session's conversation, and a reload brings back the same conversation; `/bots` opens the Bots destination with Bots current on the rail, the bots board in the main area (an overview of visible bots, each bot card expandable to its delegated session and subagent tree) and the roster in the sidebar; `/bots/<id>` opens that bot's chat with Bots current. An address whose session no longer exists lands on Home once the session list has loaded.",
+      "Loading `/sessions/<id>` opens that session's conversation, and a reload brings back the same conversation; `/bots` opens the Bots destination with Bots current on the rail, the bots board in the main area (an overview of visible bots with its fleet summary and one crew open at a time, each bot card expandable to its delegated session and subagent tree) and the roster in the sidebar; `/bots/<id>` opens that bot's chat with Bots current. An address whose session no longer exists lands on Home once the session list has loaded.",
     spec: [BEHAVIOUR, "docs/api.md#gateway-lifecycle-boundary"],
     surfaces: ["nav:session", "nav:bot", "route:POST /__hui/sessions/:id/open"],
     journeys: ["shell-navigation", "visual-parity-2026-09-24"],

@@ -62,11 +62,14 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   with **Search sessions** always visible directly below the sidebar header;
   selecting Bots opens `/bots` with the roster, **Search bots**, New bot and its
   menu, and its landing in the main area is the bot board, an overview of the
-  visible bots: a card for every visible bot, each expandable to the tree of
-  sessions and nested subagents it delegates to (decision below), with no
-  Delegated sessions lane and no Outputs section, empty with *Your first bot
-  starts here*, **Create a bot** and a decorative ghost overview of bot cards
-  while no bot exists;
+  visible bots: a heading row with the fleet summary (N bots, N delegated, and
+  working, waiting and failed pills only while each count is above zero) and a
+  card for every visible bot, each showing its sessions and working/waiting/failed
+  crew counts and expandable to the tree of sessions and nested subagents it
+  delegates to (only one crew open at a time, so expanding another bot closes the
+  open one) (decision below), with no Delegated sessions lane and no Outputs
+  section, empty with *Your first bot starts here*, **Create a bot** and a
+  decorative ghost overview of bot cards while no bot exists;
   selecting Sessions opens `/new-session` with the New Session form and
   the session list titled Sessions; selecting Settings keeps the rail visible and
   lists the Settings pages; page destinations such as Usage let the content take
@@ -3094,7 +3097,11 @@ repositories behind registered sessions and of HUI's own `~/.config/hui/worktree
 layout: branch and path, linked sessions, the branch's pull requests with state,
 local changes and disk usage. Local changes, size and pull requests (via the
 operator's `gh`) are computed in the background and show as pending or
-unavailable rather than guessed.
+unavailable rather than guessed. The table's **Filter worktrees** search and
+**Worktree scope** filter that leave no row read *No matching worktrees* with
+**Clear filters**, which empties the query and returns the scope to All; an
+inventory with no worktrees and no filter reads *No worktrees yet* and draws no
+such button.
 
 Paths are shown with `~` for the home directory and truncate from the start, so
 the distinguishing tail stays visible; a copy button copies the full path.
@@ -3469,7 +3476,9 @@ everything the Bots tab can, through the same routes.
   when a bot did and a temporary one's limits. The roster lists bots by latest
   activity: the bot's animated face (or its emoji), the name, the latest message
   or role, a short time, a status badge and a warning while memory summaries
-  keep failing. A small count says how many sessions it has in flight, and a
+  keep failing. A chief's `Chief of Staff · <group>` name keeps its group suffix
+  visible when the row truncates, with the full name in a tooltip. A small count
+  says how many sessions it has in flight, and a
   trailing disclosure lists its own chat and the sessions it started (decision
   below). A green dot means the bot finished a turn nobody has read (an unread
   bot also marks the Bots rail item while Agents shows). A bot with nothing
@@ -3748,17 +3757,23 @@ right-hand panel, unified between bots and sessions.
 - **Bots destination.** `/bots` is a route of its own: its landing is the bot
   board, drawn from the gateway's own bots, the session registry and their
   started-session work queues with no seed data. It is an overview of the visible
-  bots: a responsive grid of cards, one per visible bot (face, name, activity and
-  its session count), each with an expand toggle. Expanding a bot draws, under
+  bots: a heading row with *Your bots* and the fleet summary (N bots, N
+  delegated, and working / waiting / failed pills only while each count is above
+  zero); a responsive grid of cards, one per visible bot (face, name with its
+  full text in a tooltip, activity, its session count and its working / waiting /
+  failed crew counts, nested subagents included), each with an expand toggle.
+  Expanding a bot draws, under
   its card, that bot's delegated tree in an affectUI Agent Crew layout: the
   sessions it started and any direct subagents side by side on wide screens, each
   with its nested subagents indented underneath, recursively and with no cap,
   where every node is a card (status, model, activity and its own fold controls)
-  that opens its session; a bot that started nothing says so. Collapsed cards cost
+  that opens its session; a bot that started nothing says so. Only one crew is
+  open at a time: expanding another bot closes the open one. Collapsed cards cost
   no tree DOM. There is no Delegated sessions lane and no Outputs section. A bot
   card opens `/bots/<id>` and a tree node its session. With no bots the board is
   empty: an illustrated empty state saying *Your first bot starts here* with
-  **Create a bot**, and a dashed ghost overview of bot cards. `/bots/<id>` opens a
+  **Create a bot**, and a dashed ghost overview of bot cards, with no fleet
+  summary. `/bots/<id>` opens a
   bot's chat with Bots marked current on the rail.
 - **Shared right-panel chrome.** The Work pane and the bot panel use the same
   `hui-side-panel` header, title, icon buttons, left-edge resizer and surface
@@ -6380,6 +6395,12 @@ chip's popover, so the form looked the same whichever mode it was about to start
   is not a button that looks like the others.
 - **The switch stays quiet.** Its untouched options are muted text in a plain track, and only the pressed one is a raised
   pill, so the three choices sit beside the other picks rather than above them.
+- **Each mode says what it does, in one sentence.** The form's switch prints the pressed mode's sentence under the three
+  options and announces it when the choice moves, the composer's Autonomy group prints the same line under its own, and
+  each option on both carries its own sentence as a tooltip: Off reads *You drive: the session waits for you, and no
+  supervisor continues it.*, Plan-first *Plans first: submits its plan and waits for you or its Chief to approve it.*,
+  and Full-auto *Full-auto: records its plan on the dashboard and carries on to completion.* — the same modes Settings →
+  Tools → Supervisor's **How new sessions start** explains.
 
 ### Off is the default a new session starts on (2026-12-14)
 
@@ -6447,6 +6468,8 @@ disables PI's per-session `builtin:mcp` in Durable sessions.
   and launch `gh auth login --web` device sign-in when signed out. Adding a connector
   probes it right away, and after OAuth sign-in completes the Connectors page keeps
   polling while a connector is connecting so its state settles without another Probe.
+  A search or status filter that hides every connector reads *No connectors match this
+  filter.* with **Clear filters**, which clears both the search and the status filter.
 - **Atlassian MCP v2 migration**: `hui doctor --fix` moves saved Atlassian v1
   connectors (`https://mcp.atlassian.com/v1/mcp` and `/v1/mcp/authv2`) to
   `https://mcp.atlassian.com/v2/mcp`, turns an untouched seeded Atlassian connector off

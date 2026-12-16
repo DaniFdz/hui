@@ -466,6 +466,21 @@
   text-wrap: balance;
 }
 
+/* Filtered-empty state: the search or status filter hides every connector, and one press shows them all again. */
+.connectors-filtered-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  padding: var(--space-4, 16px);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.connectors-filtered-empty .connectors-page__subtitle {
+  margin: 0;
+}
+
 .connectors-empty__actions {
   margin-top: 8px;
   display: flex;
