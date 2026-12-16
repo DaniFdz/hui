@@ -1,6 +1,6 @@
 ---
 name: hui-visual-verification
-description: "Verify HUI UI changes and prepare PR screenshots: launch the exact checkout with isolated PI fixtures, drive the real browser, inspect desktop/mobile output, and attach fresh evidence to the PR description."
+description: "Verify HUI UI changes and prepare PR artifacts: launch the exact checkout with isolated PI fixtures, drive the real browser, inspect desktop/mobile output, and publish fresh screenshots or videos as a GitHub pull request artifact linked from the PR description."
 ---
 
 # HUI visual verification
@@ -77,10 +77,10 @@ error a pass. Separate known fixture/development warnings from new failures.
 
 Run doctor again. Capture the real rendered affected state to the tool's media
 storage or the run directory, **outside the repository**. Open and inspect each
-image; reject blanks, loading gates, stale states or unrelated screens. Record
-viewport, scenario, commit, fixture type and limitations alongside the images.
-Screenshots prove appearance, not streaming, persistence or backend correctness;
-retain the assertions that demonstrate those behaviors.
+image or video; reject blanks, loading gates, stale states or unrelated screens.
+Record viewport, scenario, commit, fixture type and limitations alongside the
+captures. Screenshots prove appearance, not streaming, persistence or backend
+correctness; retain the assertions that demonstrate those behaviors.
 
 Also run the shared tests of the use cases the change touches with
 `npm run e2e -- --tag <ID>`. Screenshots the tests write under `.e2e/results/`
@@ -102,20 +102,27 @@ app's proof.
 
 Follow [the evidence handoff](references/pr-evidence.md). Run relevant tests and
 required checks, review the diff and commit/push the feature branch. Open/update
-the PR using `.github/pull_request_template.md`. Put fresh desktop/mobile images
-**in the PR description**, attached through GitHub (not only in comments or chat).
-Prefer `gh pr create/edit --body-file ... --attach ...` (GitHub CLI 2.99.0+)
-to upload the images and preserve Markdown without a browser login.
-Never put screenshots, base64 image payloads or local media paths in Git.
+the PR using `.github/pull_request_template.md`. The description stays the
+concise contract (summary, checks, use cases, artifact link, proof gaps); choose
+only the commit-tied artifacts the change needs as `references/pr-evidence.md`
+describes (Visual evidence for UI changes; Performance analysis, Architecture or
+Code tour, Test report or Diagnostics only when they answer a review question;
+none when the text suffices). Publish fresh desktop/mobile screenshots and
+videos as a GitHub pull request artifact in the **Artifacts** tab, tied to the
+verified HEAD, and link that artifact from the PR description's Visual evidence
+section instead of embedding captures in the description.
+Never put screenshots, videos, base64 payloads or local media paths in Git.
 
-Share the same images directly in the conversation. If GitHub attachment upload
-is unavailable, keep the PR draft, mark the missing attachment explicitly and
-provide the images in chat; do not invent URLs or claim complete delivery.
-Non-UI-only PRs may explain why screenshots are not applicable; changes to this
-verification workflow must still run its desktop/mobile smoke as a dogfood test.
+Share the same captures directly in the conversation. If pull request artifact
+publishing is unavailable, keep the PR draft, mark the missing artifact
+explicitly and provide the captures in chat; do not invent URLs or claim
+complete delivery. Non-UI-only PRs may explain why captures are not applicable;
+changes to this verification workflow must still run its desktop/mobile smoke
+as a dogfood test.
 
-**Done:** PR body renders the captured evidence for its HEAD, or clearly identifies
-an attachment blocker and remains draft. Claims match the actual proof scope.
+**Done:** the PR links a pull request artifact with the captured evidence for its
+HEAD, or clearly identifies an artifact blocker and remains draft. Claims match
+the actual proof scope.
 
 ## 6. Clean up and maintain
 

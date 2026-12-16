@@ -8,7 +8,7 @@ section in [`README.md`](README.md) for the user-facing commands.
 
 - Node.js **24.8 or newer** and npm.
 - Git.
-- GitHub CLI (`gh`) authenticated when opening or maintaining pull requests.
+- GitHub CLI (`gh`) authenticated when opening or maintaining pull requests, with the `gh-pr-artifact` extension (`gh extension install github/gh-pr-artifact`) for publishing PR evidence. Enable **Pull Request Artifacts** under GitHub's **Feature preview** for your account.
 
 ```sh
 git clone https://github.com/DaniFdz/hui.git ~/Projects/HUI
@@ -26,8 +26,9 @@ version bumps and release commits. Do not commit to or push `main` directly.
    `feat:`, `fix:`, `docs:`, `refactor:`, `test:` or `chore:`.
 3. Keep each PR to one coherent change and run the checks below.
 4. Push the branch and open the PR with `gh pr create`. The description follows
-   the template: what changed, why, the exact checks that ran, screenshots for
-   visible UI changes (desktop and mobile when relevant) and any proof gap.
+   the template: what changed, why, the exact checks that ran, a link to the
+   pull request artifact holding visual evidence for visible UI changes
+   (desktop and mobile when relevant) and any proof gap.
 5. The owner reviews every PR. Address feedback with new commits on the same
    branch; merge only after the owner explicitly approves and checks are green.
 6. Leave no review comment unattended: resolve the thread once its suggested
@@ -117,14 +118,16 @@ node e2e/visual-verification.mjs doctor --receipt /path/to/receipt.json
 node e2e/visual-verification.mjs cleanup --receipt /path/to/receipt.json
 ```
 
-For UI changes, upload fresh inspected desktop/mobile screenshots to the **PR
-body**, using the PR template, and share them in the conversation. Never commit
-screenshots. The [feature map](.agents/skills/hui-visual-verification/references/features.md)
-routes to the existing targeted journeys; a screenshot alone does not prove the
-interaction or backend. If GitHub image attachment is unavailable, keep the PR
-draft and state the delivery gap. With GitHub CLI 2.99.0+, combine `--body-file`
-with repeated `--attach` flags to upload images without a browser login; see the
-skill's [evidence handoff](.agents/skills/hui-visual-verification/references/pr-evidence.md).
+For UI changes, publish fresh inspected desktop/mobile screenshots or videos as a
+GitHub pull request **Artifact** with `gh pr-artifact publish`, tied to the
+verified commit, and link that artifact from the PR description's Visual
+evidence section using the PR template. Share the same captures in the
+conversation. Never embed screenshots or videos in the PR description or commit
+them. The [feature map](.agents/skills/hui-visual-verification/references/features.md)
+routes to the existing targeted journeys; a capture alone does not prove the
+interaction or backend. If pull request artifacts are unavailable, keep the PR
+draft and state the delivery gap; see the skill's
+[evidence handoff](.agents/skills/hui-visual-verification/references/pr-evidence.md).
 
 Run the launcher's focused lifecycle tests when changing it:
 

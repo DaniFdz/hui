@@ -31,17 +31,19 @@ first and never reuse another agent's branch or worktree.
      ran, plus the verified commit and the browser actions with what you observed.
    - `## Use cases`: the `e2e/catalogue/` IDs the PR adds or changes, or the
      `Unchanged behaviour:` line with the IDs and names.
-   - `## Visual evidence`: desktop and mobile captures of this PR's head for UI changes, or
-     why not applicable.
+   - `## Visual evidence`: a link to the pull request artifact holding desktop and mobile
+     captures of this PR's head for UI changes, or why no artifact is needed. The
+     artifact is commit-tied evidence for one review question, not a second description.
    - `## Proof gaps`: what was not verified and why, otherwise `None`.
 6. Open it ready, never a draft:
    `gh pr create --base main --title "<title>" --body-file <file>`. Read it back with
    `gh pr view <number>` before quoting its state, then post the number to the
    conversation.
-7. Screenshots only for UI changes, and never committed. Follow
-   `.agents/skills/hui-visual-verification/SKILL.md` and attach fresh captures of the
-   committed head to the PR description. If the attachment fails, keep the PR draft and
-   report the delivery gap.
+7. Visual evidence only for UI changes, and never committed or embedded in the PR
+   description. Follow `.agents/skills/hui-visual-verification/SKILL.md`, publish fresh
+   screenshots and videos of the committed head as a GitHub pull request artifact with
+   `gh pr-artifact`, and link it from the description. If artifact publishing fails,
+   keep the PR draft and report the delivery gap.
 8. Opening a PR does not start a babysit. Post the number and keep building. Start `babysit`
    when the operator asks, or when the playbook that spawned you assigns the loop.
 9. On HUI's own repository, AGENTS.md requires the owner's explicit approval on that PR

@@ -34,31 +34,25 @@ Unchanged behaviour:
 
 ## Visual evidence
 
-<!-- UI changes require fresh inspected captures of this PR HEAD, uploaded as
-GitHub attachments in THIS DESCRIPTION (not only comments/chat). Never commit
-images or paste local paths/base64. Keep the PR draft if attachments are blocked.
-For non-UI changes explain why not applicable; verification-workflow changes
-still require the desktop/mobile smoke. -->
+<!-- The description is the PR's concise contract; a pull request artifact is
+commit-tied evidence for one review question, not a second description. Keep
+summary, checks, use cases and proof gaps here, and do not repeat them in an
+artifact. UI changes require fresh inspected screenshots and/or videos of this
+PR HEAD published as a **Visual evidence** artifact in the Artifacts tab, tied
+to the verified commit: `gh pr-artifact publish <pr> --name "Visual evidence"
+--body-file report.md --attach desktop.png --attach mobile.png --commit
+<full-head-sha>`, then link that artifact here; do not embed screenshots/videos
+in this description or upload them with `gh pr --attach`. Publish other
+artifacts (Performance analysis, Architecture, Code tour, Test report,
+Diagnostics) only when they help answer a review question; no artifact is
+needed when the description suffices. Never commit captures or paste local
+paths/base64. Keep the PR draft if artifact publishing is blocked. For non-UI
+changes explain why not applicable; verification-workflow changes still require
+the desktop/mobile smoke. -->
 
-### Desktop — 1440×900
-
-<!-- Attach the affected rendered state. -->
-
-### Mobile — 390×844
-
-<!-- Attach the affected rendered state; include landscape when relevant. -->
-
-### Phone — Android, 432×960
-
-<!-- Changes under mobile/: the affected screens from the emulator, light and dark
-(.agents/skills/hui-visual-verification/references/android.md). -->
-
-### Phone — iOS, from CI
-
-<!-- When mobile/ios/** changed: the ios-smoke job's screenshots from this HEAD's CI run
-(once WP5 adds that job), and what it does not show (.agents/skills/hui-visual-verification/references/ios.md). -->
+Artifact: <link the published artifact here, or explain why not applicable>
 
 ## Proof gaps
 
-<!-- Anything not verified, fixture limitations, known errors or attachment gap;
+<!-- Anything not verified, fixture limitations, known errors or artifact gap;
 otherwise "None". -->

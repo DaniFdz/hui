@@ -2,7 +2,7 @@
 
 Verified on 2026-09-25 with the real PI SDK runtime, native PTYs and the local
 deterministic provider. User sessions, credentials and configuration were not
-used. Keep fresh screenshots outside Git and include them in the PR description.
+used. Keep fresh captures outside Git, publish them in a pull request artifact, and link it from the PR description.
 
 Terminals have since moved from chat panels into the conversation's Work pane:
 the split, picker, panel-separator and hide/reopen steps below describe the
