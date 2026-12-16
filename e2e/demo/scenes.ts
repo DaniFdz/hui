@@ -640,8 +640,24 @@ export const scenes: Scene[] = [
       await cameraRested(d);
       await d.caption("Its failed run is marked");
       await d.pause(3_000);
-      // The summary line carries what the calls proved without opening anything: the file the read named and the
-      // pull request a command printed.
+      // A closed trail is its one line: nothing sits under it. Opened, the fold lists every step the stretch took —
+      // the reasoning row and each call with its own label, status mark and time — and its body starts with what
+      // the calls proved: the file the read named and the pull request a command printed. The chevron is clicked
+      // rather than the summary's middle, which a proved chip may cover.
+      await d.caption();
+      await d.zoom();
+      await d.pause(600);
+      await d.click({ css: "[data-testid='activity-trail'] .chat-activity-group__icon", last: true });
+      await d.waitFor({ css: ".chat-reasoning-summary__steps", last: true }, 20_000);
+      const titles = await textsOf(d, ".chat-reasoning-summary__step-label");
+      // The scripted turn's own think plus four real calls: five rows expected, guarded at three so a scripted model
+      // that reports fewer still fails loudly rather than filming the beat with no steps.
+      if (titles.length < 3) throw new Error(`The opened trail draws ${titles.length} step rows, too few to show its steps: ${JSON.stringify(titles)}`);
+      await d.zoom(card, 1.3);
+      await cameraRested(d);
+      await d.caption("Open it for every call");
+      await d.pause(3_000);
+      // The opened body starts with the proved chips: the file the read named and the pull request a command printed.
       await d.caption();
       await d.zoom();
       await d.pause(600);
@@ -656,22 +672,6 @@ export const scenes: Scene[] = [
       await d.zoom({ x: chips.x + chips.width / 2, y: chips.y + chips.height / 2 }, 1.6);
       await cameraRested(d);
       await d.caption("The files and PRs it touched");
-      await d.pause(3_000);
-      // Opened, the fold lists every step the stretch took: the reasoning row and each call with its own label,
-      // status mark and time. The caption of the chips beat leaves first, so the click and the rows under it are one
-      // picture. The chevron is clicked rather than the summary's middle, which a proved chip may cover.
-      await d.caption();
-      await d.zoom();
-      await d.pause(600);
-      await d.click({ css: "[data-testid='activity-trail'] .chat-activity-group__icon", last: true });
-      await d.waitFor({ css: ".chat-reasoning-summary__steps", last: true }, 20_000);
-      const titles = await textsOf(d, ".chat-reasoning-summary__step-label");
-      // The scripted turn's own think plus four real calls: five rows expected, guarded at three so a scripted model
-      // that reports fewer still fails loudly rather than filming the beat with no steps.
-      if (titles.length < 3) throw new Error(`The opened trail draws ${titles.length} step rows, too few to show its steps: ${JSON.stringify(titles)}`);
-      await d.zoom(card, 1.3);
-      await cameraRested(d);
-      await d.caption("Open it for every call");
       await d.pause(3_000);
       await d.zoom();
       await d.caption();
