@@ -41,6 +41,36 @@ export const bundledSkills = [{
   preferencePath: "hui:skill:create-verification-skill",
   tags: ["good practices"],
 }, {
+  name: "factory-implement",
+  path: fileURLToPath(new URL("../../skills/factory-implement/SKILL.md", import.meta.url)),
+  preferencePath: "hui:skill:factory-implement",
+  tags: ["factory"],
+}, {
+  name: "factory-plan",
+  path: fileURLToPath(new URL("../../skills/factory-plan/SKILL.md", import.meta.url)),
+  preferencePath: "hui:skill:factory-plan",
+  tags: ["factory"],
+}, {
+  name: "factory-pr",
+  path: fileURLToPath(new URL("../../skills/factory-pr/SKILL.md", import.meta.url)),
+  preferencePath: "hui:skill:factory-pr",
+  tags: ["factory"],
+}, {
+  name: "factory-review",
+  path: fileURLToPath(new URL("../../skills/factory-review/SKILL.md", import.meta.url)),
+  preferencePath: "hui:skill:factory-review",
+  tags: ["factory"],
+}, {
+  name: "factory-shepherd",
+  path: fileURLToPath(new URL("../../skills/factory-shepherd/SKILL.md", import.meta.url)),
+  preferencePath: "hui:skill:factory-shepherd",
+  tags: ["factory"],
+}, {
+  name: "factory-verify",
+  path: fileURLToPath(new URL("../../skills/factory-verify/SKILL.md", import.meta.url)),
+  preferencePath: "hui:skill:factory-verify",
+  tags: ["factory"],
+}, {
   name: "git-selective-staging",
   path: fileURLToPath(new URL("../../skills/git-selective-staging/SKILL.md", import.meta.url)),
   preferencePath: "hui:skill:git-selective-staging",

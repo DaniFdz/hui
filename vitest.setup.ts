@@ -13,6 +13,9 @@ delete process.env["NODE_OPTIONS"];
 const configHome = mkdtempSync(join(tmpdir(), "hui-test-config-"));
 process.env["XDG_CONFIG_HOME"] = configHome;
 delete process.env["HUI_CONFIG_DIR"];
+// The factory's state root is its own directory (`server/paths.ts`), not a `CONFIG_DIR` child, so it needs its own
+// redirection: no test may read or write the operator's ~/.hui/factory, however it boots a gateway.
+process.env["HUI_FACTORY_DIR"] = join(configHome, "factory");
 // A background model catalog refresh never reaches pi.dev from a test: a test that needs one serves its own catalog.
 process.env["HUI_MODEL_CATALOG_URL"] = "http://127.0.0.1:9/";
 afterAll(() => rmSync(configHome, { recursive: true, force: true }));
