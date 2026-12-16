@@ -565,20 +565,20 @@ export function renderBotsBoard(props: BotsBoardProps) {
         ${board.empty ? renderBoardGhost() : html`<div class="bot-board__tray">
           <section class="bot-board__lane bot-board__lane--bots" aria-labelledby="bots-board-lane-bots">
             <h3 class="bot-board__lane-title" id="bots-board-lane-bots">Your bots</h3>
-            <ul class="bot-board__cards" aria-label="Bots on this gateway">${board.bots.map((card) => renderBoardBot(card, props))}</ul>
+            <ul class="bot-board__cards" aria-labelledby="bots-board-lane-bots">${board.bots.map((card) => renderBoardBot(card, props))}</ul>
             ${board.bots.length ? nothing : html`<p class="bot-board__empty-note">No bots to show</p>`}
           </section>
           <span class="bot-board__connector" aria-hidden="true"></span>
           <section class="bot-board__lane bot-board__lane--workspaces" aria-labelledby="bots-board-lane-workspaces">
             <h3 class="bot-board__lane-title" id="bots-board-lane-workspaces">Workspaces</h3>
-            <ul class="bot-board__cards" aria-label="Workspaces bots started">${board.workspaces.map((workspace) => renderBoardWorkspace(workspace, props))}</ul>
+            <ul class="bot-board__cards" aria-labelledby="bots-board-lane-workspaces">${board.workspaces.map((workspace) => renderBoardWorkspace(workspace, props))}</ul>
             ${board.workspaces.length ? nothing : html`<p class="bot-board__empty-note">No workspaces yet</p>`}
             ${board.moreWorkspaces > 0 ? html`<p class="bot-board__more">${board.moreWorkspaces} more ${board.moreWorkspaces === 1 ? "workspace" : "workspaces"} in the bot panels</p>` : nothing}
           </section>
           <span class="bot-board__connector" aria-hidden="true"></span>
           <section class="bot-board__lane bot-board__lane--outputs" aria-labelledby="bots-board-lane-outputs">
             <h3 class="bot-board__lane-title" id="bots-board-lane-outputs">Outputs</h3>
-            <ul class="bot-board__cards" aria-label="What bots produced">${board.outputs.map(renderBoardOutput)}</ul>
+            <ul class="bot-board__cards" aria-labelledby="bots-board-lane-outputs">${board.outputs.map(renderBoardOutput)}</ul>
           </section>
         </div>`}
       </div>

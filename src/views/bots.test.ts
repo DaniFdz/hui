@@ -950,9 +950,11 @@ test("the populated board draws real bot and workspace links, lane names, output
   for (const [id, title] of [["bots-board-lane-bots", "Your bots"], ["bots-board-lane-workspaces", "Workspaces"], ["bots-board-lane-outputs", "Outputs"]]) {
     assert.match(page, new RegExp(`<h3 class="bot-board__lane-title" id="${id}">${title}</h3>`, "u"));
   }
-  for (const name of ["Bots on this gateway", "Workspaces bots started", "What bots produced"]) {
-    assert.match(page, new RegExp(`aria-label="${name}"`, "u"));
+  // Each lane's list takes its accessible name from the lane heading above it.
+  for (const id of ["bots-board-lane-bots", "bots-board-lane-workspaces", "bots-board-lane-outputs"]) {
+    assert.match(page, new RegExp(`<ul class="bot-board__cards" aria-labelledby="${id}">`, "u"));
   }
+  assert.doesNotMatch(page, /aria-label="(?:Bots on this gateway|Workspaces bots started|What bots produced)"/u);
   // Bot cards are links with the plain-left-click handler, an accent color and an accessible name that starts with Open.
   assert.match(page, /<a class="bot-card" href=\/bots\/ada style=--bot-color: #d23ce0\s+aria-label=Open Ada's chat, Reviewer: working, 11 sessions, 2 in flight/u);
   assert.match(page, /<a class="bot-card" href=\/bots\/bo style=--bot-color: #[0-9a-f]{6}\s+aria-label=Open Bo's chat: sleeping, 1 session/u);
@@ -979,7 +981,7 @@ test("the populated board draws real bot and workspace links, lane names, output
   assert.equal(page.match(/class="bot-board__connector" aria-hidden="true"/gu)?.length, 2);
   assert.match(page, />2 more workspaces in the bot panels</u);
   // Outputs: static cards with icon, label, count and detail.
-  const outputsStart = page.indexOf('aria-label="What bots produced"');
+  const outputsStart = page.indexOf('aria-labelledby="bots-board-lane-outputs"');
   const outputs = page.slice(outputsStart);
   assert.ok(outputs.includes("Pull requests"));
   assert.ok(outputs.includes("Routines"));

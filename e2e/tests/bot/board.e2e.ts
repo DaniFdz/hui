@@ -19,9 +19,9 @@ test("the Bots landing board draws a card for the bot, a workspace card from a s
     await expect(board.getByRole("heading", { name: "Your bots", exact: true })).toBeVisible();
     await expect(board.getByRole("heading", { name: "Workspaces", exact: true })).toBeVisible();
     await expect(board.getByRole("heading", { name: "Outputs", exact: true })).toBeVisible();
-    await expect(board.getByLabel("Bots on this gateway")).toBeVisible();
-    await expect(board.getByLabel("Workspaces bots started")).toBeAttached();
-    const outputs = board.getByLabel("What bots produced");
+    await expect(board.getByRole("list", { name: "Your bots", exact: true })).toBeVisible();
+    await expect(board.getByRole("list", { name: "Workspaces", exact: true })).toBeAttached();
+    const outputs = board.getByRole("list", { name: "Outputs", exact: true });
     await expect(outputs).toBeVisible();
     for (const label of ["Pull requests", "Routines", "Sessions started"]) {
       await expect(outputs.getByText(label, { exact: true })).toBeVisible();
@@ -58,7 +58,7 @@ test("the Bots landing board draws a card for the bot, a workspace card from a s
     await expect(workspaceCard.getByText(/^(?:Needs you|Working|Recent)$/u)).toBeVisible();
     await expect(workspaceCard.getByTestId("workspace-activity")).toBeVisible();
     // The sessions output reports a real started-session count now that a bot started one.
-    const outputsAgain = again.getByLabel("What bots produced");
+    const outputsAgain = again.getByRole("list", { name: "Outputs", exact: true });
     await expect(outputsAgain).toBeVisible();
     await expect.poll(async () => hui.textOf(outputsAgain)).toMatch(/Sessions started\s*[1-9]\d*/u);
     await workspaceCard.tap();
