@@ -154,7 +154,7 @@ function botRowName(name: string) {
   if (separator < 0) {
     return html`<span class="bot-row__name sidebar-recent-session__name" data-hui-tooltip=${name}><span class="bot-row__name-head">${name}</span></span>`;
   }
-  return html`<span class="bot-row__name sidebar-recent-session__name" data-hui-tooltip=${name}><span class="bot-row__name-head">${name.slice(0, separator + 2)}</span><span class="bot-row__name-tail">${name.slice(separator + 3)}</span></span>`;
+  return html`<span class="bot-row__name sidebar-recent-session__name" data-hui-tooltip=${name}><span class="bot-row__name-head">${name.slice(0, separator + 3)}</span><span class="bot-row__name-tail">${name.slice(separator + 3)}</span></span>`;
 }
 
 function botRow(bot: BotView, props: BotRosterProps, drawer: RosterDrawer) {

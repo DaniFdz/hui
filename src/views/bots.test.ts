@@ -1122,7 +1122,7 @@ test("a roster row keeps a chief's group suffix visible when its name truncates,
     onToggleSessions: () => {},
   } as unknown as BotRosterProps, { navigate: () => {}, dialog: () => {} }));
   // The last " · " splits head (with its dot) from a suffix that never shrinks or ellipsises.
-  assert.match(page, /<span class="bot-row__name sidebar-recent-session__name" data-hui-tooltip=Chief of Staff · Stress A><span class="bot-row__name-head">Chief of Staff ·<\/span><span class="bot-row__name-tail">Stress A<\/span><\/span>/u);
+  assert.match(page, /<span class="bot-row__name sidebar-recent-session__name" data-hui-tooltip=Chief of Staff · Stress A><span class="bot-row__name-head">Chief of Staff · <\/span><span class="bot-row__name-tail">Stress A<\/span><\/span>/u);
   assert.match(page, /aria-label=Chief of Staff · Stress A, sleeping/u, "the row's full accessible name is unchanged");
   // A name without a separator is one shrinkable span, with the same tooltip and class.
   assert.match(page, /<span class="bot-row__name sidebar-recent-session__name" data-hui-tooltip=Scout><span class="bot-row__name-head">Scout<\/span><\/span>/u);

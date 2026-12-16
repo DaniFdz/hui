@@ -177,9 +177,12 @@ test("the panel body is placement-free, so the model picker and Settings draw th
   // Each option explains itself on hover and focus, and the line under the group explains the mode that is on, so the
   // three words are never a choice with no consequence.
   for (const [mode, description] of Object.entries(AUTONOMY_DESCRIPTIONS)) {
-    assert.match(body, new RegExp(`data-autonomy-option=${mode} [^>]*data-hui-tooltip=${description.replace(/[.!]/gu, "\\$&")}`, "u"), `${mode} carries its own sentence`);
+    const start = body.indexOf(`data-autonomy-option=${mode} `);
+    assert.ok(start >= 0, `${mode} option is drawn`);
+    const tag = body.slice(start, body.indexOf(">", start));
+    assert.ok(tag.includes(`data-hui-tooltip=${description}`), `${mode} carries its own sentence`);
   }
-  assert.match(body, new RegExp(`<p class="chat-controls__autonomy-hint">${AUTONOMY_DESCRIPTIONS.off.replace(/\./gu, "\\.")}</p>`, "u"), "the panel says what the mode that is on does");
+  assert.ok(body.includes(`<p class="chat-controls__autonomy-hint">${AUTONOMY_DESCRIPTIONS.off}</p>`), "the panel says what the mode that is on does");
   // The pressed option keeps the panel's neutral card and a stronger edge, and only its text names the mode, so Autonomy
   // reads as quietly as Speed beside it.
   for (const [mode, tone] of [["plan-first", "--link"], ["full-auto", "--warn"]] as const) {
