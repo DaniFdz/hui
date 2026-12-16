@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { chiefsScene } from "./chiefs-scene.ts";
 import type { Director, Target } from "./record.ts";
+import { tourScene } from "./tour-scene.ts";
 
 /** `providerUrl`: the scripted model's server, which also serves the demo's pages and the Datadog graph. */
 export type SceneContext = { director: Director; api: (method: string, path: string, body?: unknown) => Promise<Record<string, any>>; providerUrl: string };
@@ -432,6 +433,7 @@ async function frameRepainted(d: Director, before: string, timeout = 30_000) {
 }
 
 export const scenes: Scene[] = [
+  tourScene,
   {
     name: "integrations",
     chapter: "Rich chat",

@@ -49,6 +49,16 @@ function replyTo(prompt: string): string {
 /** The task progress card HUI asks the utility model for after a settled turn: the summary and plan its parser reads,
  * picked by what the conversation is about. */
 const PROGRESS_CARDS: readonly [match: string, summary: string, steps: string[]][] = [
+  // The tour clip's Owl page flow, Scout's routine (matched before its note, which the routine's digest also holds)
+  // and Scout's seeded note. Every step is done: these turns settle.
+  ["Investigate this page", "Owl found the refunds error, Piper reverted #148, and refunds are back to normal.",
+    ["done: trace the refund errors to #148", "done: hand the revert to Piper", "done: confirm refunds are back to normal"]],
+  ["Morning digest", "Morning digest runs weekdays at 9:00 and its digest is posted in Scout's chat.",
+    ["done: set Morning digest to weekdays at 9:00", "done: post the open-PR and rollout digest"]],
+  ["Heads-up: refunds roll out", "The Monday rollout is noted: refunds reach 10% of stores, with Priya owning the rollback.",
+    ["done: note Monday's refunds rollout at 10%", "done: record Priya as the rollback owner"]],
+  ["Start the orders CSV export", "The storefront work is split across two sessions, one brief each.",
+    ["done: start Orders CSV export", "done: start Flaky checkout test", "done: report both sessions are up"]],
   ["toCsv", "The CSV export is written; the tests are running in the project.",
     ["done: read the orders page", "done: write the CSV formatter", "doing: run the tests", "todo: report back"]],
   ["formatTotal", "Totals are formatted, and the tests in your terminal come next.",
