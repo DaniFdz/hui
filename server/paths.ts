@@ -70,6 +70,25 @@ export const AUTOMATION_FILE = join(CONFIG_DIR, "automation.json");
 export const WATCHERS_FILE = join(CONFIG_DIR, "watchers.json");
 export const WATCHER_LOG_DIR = join(CONFIG_DIR, "watchers");
 
+/** The Software Factory's own state root: lanes, decisions, follow-ups, pipeline definitions, node artifacts and node
+ * memory. It is deliberately its own directory rather than a `CONFIG_DIR` child, because it holds work data and not
+ * settings; `HUI_FACTORY_DIR` replaces it whole, the way a worker host points it at its mirror of the gateway's. */
+export const FACTORY_DIR = process.env["HUI_FACTORY_DIR"] || join(homedir(), ".hui", "factory");
+/** Every lane, decision, follow-up, artifact record and group binding the factory keeps, written atomically by
+ * `factory/store.ts`. */
+export const FACTORY_STATE_FILE = join(FACTORY_DIR, "factory.json");
+/** The worker pools the factory selects a worker from, edited by the operator (`factory/worker-pools.ts`). */
+export const FACTORY_WORKERS_FILE = join(FACTORY_DIR, "workers.yaml");
+/** User pipeline definitions: one `*.yaml` file per pipeline, overriding a built-in of the same name. */
+export const FACTORY_PIPELINES_DIR = join(FACTORY_DIR, "pipelines");
+/** Where a node's own evidence lives: the logs, screenshots and diffs a lane's stage recorded, one lane directory
+ * each. The state document keeps the record of an artifact, never its body. */
+export const FACTORY_ARTIFACTS_DIR = join(FACTORY_DIR, "artifacts");
+/** What a node learned and the next node should inherit, one file per node and lane. */
+export const FACTORY_MEMORY_DIR = join(FACTORY_DIR, "memory");
+/** One directory per lane run: the brief the Leader composed, the node's `report.md` and `state.yaml`. */
+export const FACTORY_RUNS_DIR = join(FACTORY_DIR, "runs");
+
 /** How many images each model takes per request, as its provider's rejections taught the image limits. */
 export const IMAGE_CAPS_FILE = join(CONFIG_DIR, "image-caps.json");
 
