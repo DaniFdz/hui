@@ -3659,7 +3659,7 @@ operator deciding only what a human must decide.
   and `max_retries`, and `arena`/`fanout` as hints rather than gates; every node is an agent, so shell checks,
   tests and pull-request watching live in the node's own `SKILL.md`, and every node writes a `report.md` and a
   `state.yaml` manifest. Pipelines layer globally under `~/.hui/factory/pipelines/` and per repo in
-  `.hui/factory.yaml`, with a built-in `default-sdlc` whose `plan` picks a bundled staff runbook.
+  `.hui/factory.yaml`, with a built-in `default-sdlc` whose `plan` picks a bundled `factory-plan` runbook.
 - **Escalation in three tiers.** Auto-decide what is reversible inside the lane; let the leader open an Arena
   on a design fork and compare the candidates itself, proceeding on a clear winner; always raise a human
   decision for anything irreversible, any security or auth boundary, a spec contradiction, a stall, a spent
