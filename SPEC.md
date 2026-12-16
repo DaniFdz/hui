@@ -3649,6 +3649,50 @@ trusted local module can answer JSON routes on the gateway.
 
 ## Decisions
 
+### Software Factory (Preview) is an autonomous SPEC-to-PR workspace (2026-12-15)
+
+Sessions are lightweight interactive chats and Bots are the assistants the operator returns to; the owner
+asked for a third shape, an autonomous workspace that takes a written `SPEC` to a pull request with the
+operator deciding only what a human must decide.
+
+- **Beside everything that exists.** Software Factory sits next to Sessions, Bots, the Staff pack, the Chief of
+  Staff, the Dashboard, the Shared status board and Autonomous mode, and removes none of them. Its rail entry
+  and page header carry a `Preview` badge, and its one switch is the `labs.factory` Labs key.
+- **One global Control Room at `/factory`.** Project filter pills, a **Decision Inbox** of priority cards and
+  **Agent Lanes** drawn as stage tracks; a lane opens its own detail as a Lit-native **Agent State Machine**
+  with counted loop-back arcs, its artifacts, a steer input and *Take over session*. A collapsible right
+  sidebar holds General Chief with Agent Crew telemetry, and 1-Prompt Quick Task.
+- **A hybrid engine.** The gateway owns everything deterministic and every safety decision — pipeline
+  validation, each attempt's `state.yaml` manifest schema, ordered stage transitions, loop-back budgets, the
+  lane and artifact ledger, crash recovery, worktree lifecycle and stall detection, with one automated nudge
+  and then a `Lane stalled` card. A thin lane leader runs in its own Pi Durable conversation, composes each
+  node's brief, delegates through fresh subagents per node and attempt, and judges the evidence itself,
+  committing each node as it settles so a loop-back fixes forward from a known commit.
+- **Four validated tools.** `factory_advance`, `factory_loop_back`, `factory_record_artifact` and
+  `factory_escalate` are the only way lane state moves. The lane's leader is the caller, except that a node
+  subagent's escalation bubbles to it; the gateway validates graph legality and the manifest schema and never
+  overrules the leader's judgement.
+- **An agent-only YAML pipeline.** The YAML is the only node wiring: ordered stages with `loop_to` failure arcs
+  and `max_retries`, and `arena`/`fanout` as hints rather than gates; every node is an agent, so shell checks,
+  tests and pull-request watching live in the node's own `SKILL.md`, and every node writes a `report.md` and a
+  `state.yaml` manifest. Pipelines layer globally under `~/.hui/factory/pipelines/` and per repo in
+  `.hui/factory.yaml`, with a built-in `default-sdlc` whose `plan` picks a bundled `factory-plan` runbook.
+- **Escalation in three tiers.** Auto-decide what is reversible inside the lane; let the leader open an Arena
+  on a design fork and compare the candidates itself, proceeding on a clear winner; always raise a human
+  decision for anything irreversible, any security or auth boundary, a spec contradiction, a stall, a spent
+  loop budget, a tier-2 split and any merge.
+- **A zero-context Decision Inbox card.** Each card carries its project, lane, stage and loop count, a two-line
+  impact, its evidence — diffs, screenshots, Arena candidates with rendered proof and a metric table, previews
+  — and the recommended option, and one click answers it and resumes the blocked lane. Factory keeps its own
+  store and route namespace; the card is not a Dashboard decision.
+- **Worker pools and one worktree per lane.** Pools in `~/.hui/factory/runs/workers.yaml` route lanes over
+  live `worker_stats`, a deterministic fast path for standard strategies and the utility model for a
+  natural-language `strategy`; a lane gets its own git worktree, kept while its pull request is open and
+  cleaned on merge or close behind a dirty and unpushed-commits guard, with a detached HUI watcher shepherding
+  the PR. A lane never merges.
+
+Full contract: [docs/factory-spec.md](docs/factory-spec.md).
+
 ### Touch gestures in browser takeover
 
 The browser pane and gateway negotiate an explicit live-view protocol before attaching a viewer. An incompatible or older gateway leaves input disabled and shows a reload notice instead of retrying; reload negotiates again. A refusal with an unknown reason is shown generically with its code.

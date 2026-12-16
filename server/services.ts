@@ -111,6 +111,10 @@ import { CoordinationTools } from "./agent-tools/coordination.ts";
 import { Plans, type PlanSession } from "./agent-tools/plans.ts";
 import type { CoordinationSessionRow } from "./api/coordination.ts";
 import { createCoordinationRoutes } from "./routes/coordination.ts";
+import { FactoryStore } from "./factory/store.ts";
+import { createFactoryRoutes } from "./routes/factory.ts";
+import type { FactoryWorkerView } from "./factory/worker-pools.ts";
+import type { HostMetrics } from "./api/host.ts";
 import { createSupervisor, supervisorArtifactHash, type SupervisorOutcome } from "./coordination/supervisor.ts";
 import { createSupervisorJudge } from "./coordination/supervisor-judge.ts";
 import { summarizeWorkerStats } from "./agent-tools/worker-stats.ts";
@@ -671,6 +675,47 @@ export const promptRoutes = createPromptRoutes({
 const hostMetrics = createHostMetrics();
 sampleInBackground(hostMetrics);
 export const hostMetricsRoutes = createHostMetricsRoutes({ hostMetrics, history: hostMetrics.history });
+/* ── Software Factory ── the lane store, the worker pools file and the routes the factory runtime, the CLI and tests
+ * read. The worker stats are the same live view `worker_stats` gives an agent: this machine's metrics, then each
+ * configured worker's own reading, a disconnected worker carrying none. */
+export const factoryStore = new FactoryStore();
+async function readFactoryWorkerStats(): Promise<{ workers: FactoryWorkerView[] }> {
+  let localSnapshot: HostMetrics | null = null;
+  try {
+    localSnapshot = await hostMetrics();
+  } catch {
+    localSnapshot = null;
+  }
+  let metrics: Awaited<ReturnType<typeof workers.metrics>> = [];
+  try {
+    metrics = await workers.metrics();
+  } catch {
+    metrics = [];
+  }
+  const views = await workers.list().catch(() => []);
+  const measured = (snapshot: { cpu: { percent: number }; memory: { totalBytes: number; usedBytes: number } } | undefined) => {
+    if (!snapshot) return {};
+    const percent = snapshot.memory.totalBytes > 0 ? snapshot.memory.usedBytes / snapshot.memory.totalBytes * 100 : undefined;
+    return { cpuPercent: snapshot.cpu.percent, ...(percent !== undefined ? { memoryPercent: percent } : {}) };
+  };
+  return {
+    workers: [
+      { id: "local", name: hostname(), connected: true, ...measured(localSnapshot ?? undefined) },
+      ...views.map((view) => ({
+        id: view.id,
+        name: view.name,
+        connected: view.state === "connected",
+        ...measured(metrics.find((entry) => entry.id === view.id)?.metrics),
+      })),
+    ],
+  };
+}
+export const factoryRoutes = createFactoryRoutes({
+  store: factoryStore,
+  settings: readHuiSettings,
+  workerStats: readFactoryWorkerStats,
+  run: runPiUtilityPrompt,
+});
 liveSessions.setTaskSuggestionProvider((id) => taskSuggestions.list(id));
 /** A goal that is still active gets its next turn from the queue, never from a timer of its own. */
 liveSessions.setGoalContinuation((id) => claimGoalContinuation(id));

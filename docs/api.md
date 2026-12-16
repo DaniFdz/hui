@@ -1909,6 +1909,193 @@ and the stop it last acted on, then lets it go on; `continue-now` does the same 
 of waiting for the next sweep. Answers `{ row }` with the session's row as it stands. 400 for another action, 404 for
 an unknown session, and 409 for one that does not run Autonomous.
 
+## Software Factory
+
+The gateway core of the Software Factory: lanes that walk a pipeline of stages, the worker pools a lane is placed on,
+the decision cards a lane waits on, the `state.yaml` each node reports and the verdict the Leader records about it, the
+follow-ups a node leaves for a later lane, and the git worktree each lane may own. The state, the pipelines, the pools
+and the worktrees live in `server/factory/`; the routes are `server/routes/factory.ts`. No screen reads these routes
+yet, so the runtime, the CLI and the route tests are their callers.
+
+**Pipelines** are an ordered, non-empty list of stages, each naming the skill that does the work and optionally the
+route it runs on, the earlier or same stage a failure loops back to (`loopTo`), its retry budget (`maxRetries`, 0..10),
+the paths the Leader hands the node to read (`reads`, at most 64 paths of at most 500 characters each) and its
+`fanout`/`arena` hints. `arena` and `fanout` are hints for the Leader's judgment and never gates: nothing in the state
+machine reads them, the Leader opens an Arena whenever it judges a fork real, and an implement node is always one
+worker with no slice fan-out. The built-in `default-sdlc` always exists: plan, implement, verify, review, pr and
+shepherd, with verify and review looping back to implement. A YAML file under `~/.hui/factory/pipelines/` replaces a
+built-in of the same name, and a repository's `.hui/factory.yaml` replaces both; a group's binding and a per-run choice
+pick what one lane actually runs, with the per-run choice highest. YAML is snake_case on disk (`max_retries`, `loop_to`,
+`worker_pool`, `max_lanes_per_worker`, `reads`) and camelCase in payloads, and validation is strict, so a typo names
+the file instead of a stage that silently does nothing. A stage's `route`/`routes` must be one of the model routes
+Settings holds, and all node wiring lives in the pipeline file: a skill's own frontmatter carries nothing but its name
+and description.
+
+**The state root** is `~/.hui/factory/`, not a child of the config directory, because it holds work data rather than
+settings: `factory.json` (the state document), `workers.yaml` (the pools), `pipelines/` (the operator's pipelines),
+`artifacts/` (the logs, screenshots and diffs a lane recorded), `memory/` (what a node learned and the next should
+inherit) and `runs/` (one directory per lane run: the Leader's brief, the node's `report.md` and `state.yaml`).
+`HUI_FACTORY_DIR` replaces the whole root, the way a worker host points it at its mirror of the gateway's. The one
+repository-level override stays `<repo>/.hui/factory.yaml`.
+
+**Worker pools** live in `~/.hui/factory/workers.yaml`. A missing file is not an error: it reads as the
+implicit `default` pool over `local` and every connected worker, three lanes each. A pool lists the worker ids that
+break ties, the strategy that picks among them — `least-loaded`, `split-evenly`, `round-robin`, `pinned`,
+`prefer:<worker>` (the prefix is case-insensitive; the worker is matched by id or display name, exactly first), or free
+text — and optionally `maxLanesPerWorker` (1..50) and a `fallback` pool to try when none is
+eligible. Every built-in strategy is deterministic and never calls a model. Only an operator's own strategy text asks
+the utility model (`settings.models.utility`, else the primary) to choose; its answer must name an eligible worker, so
+an offline, unknown or capped worker is refused whoever named it, and a failed or unusable answer falls back to
+`least-loaded` with the reason recorded. A lane that names its own worker is checked against the same eligibility: it
+must be connected and under its pool's cap.
+
+**Group bindings** are what a group lends its new lanes: a `pipeline` and a `workerPool`, keyed by the group name in the
+state document. A name that would reach an object's prototype instead of becoming an entry of its own (`__proto__`,
+`constructor`, `prototype`) is refused rather than assigned, and such a key found in a stored document is skipped, so a
+binding can never mutate a prototype or be read from one.
+
+**Persistence** is one file each, written atomically through a temporary file and a rename: `factory.json` is
+written one transition at a time behind a queue, and every committed event describes state that is already on disk.
+A state file that is missing, unparseable or written by another format version reads as an empty state, and a lane's
+strings are clipped to their caps rather than refused. A state file that exists but cannot be read is an error rather
+than an empty state, so an unreadable file is never replaced by the next write. The document keeps every lane still in
+hand (`queued`, `running`, `waiting_decision`, `blocked`) and only the newest 50 terminal ones (`completed`, `failed`,
+`closed`), newest by `closedAt` else `updatedAt`; a pruned lane takes its artifacts, its decisions and its unpromoted
+follow-ups with it, and a transition that emitted nothing and changed nothing writes nothing.
+
+**What a node reports, and who decides.** A node writes its own `report.md` and `state.yaml`. The manifest's keys are
+`node`, `attempt`, `status` (`ok`, `failed` or `blocked`), `summary`, `artifacts`, `checks` (`cmd`, `exit`, optional
+`ref`), `findings` (`severity: blocking|nit`, `title`, `files`), `blocked_by`, `escalations` (`tier`, `reason`,
+`proposed_resolution`), `followups` (`title`, `problem`, `severity`, `files`) and `memory_notes`; unknown keys and wrong
+types are refused and every field is bounded, so a runaway node cannot grow the document. Those bounds are also added up:
+a manifest carries at most 32000 characters of text in total, nested paths, notes and commands included, so a document
+whose every field is legal on its own is still refused when it is too big to keep. The manifest is stored on the stage
+run it finished. The Leader's verdict on it — `advance`, `loop_back` or `escalate`, with a one-line reason — lives
+only in the lane ledger (`verdicts`), never in the node's file, so what the node said and what the Leader decided are
+always distinguishable. The advance gate reads graph legality (the lane is running, the stage is the one in hand) and the
+manifest's shape, never whether an artifact happens to be there.
+
+**Decisions** are cards the operator answers. A card carries its header (project, lane, stage, loop), its impact
+(headline and detail), bounded evidence, its options, whether it takes free text, and its status (`open`, `answered` or
+`dismissed`). An option may carry its own visual proof for a tier 2 choice: `previewHtml` (at most 4096 characters),
+`metrics` (at most 12 name/value pairs, each value a string or a number), `diffSize`, `openRisk` and `artifactIds` (at
+most 20), so the operator compares two rendered options instead of two paragraphs. A metric name that would reach an
+object's prototype instead of becoming an entry of its own (`__proto__`, `constructor`, `prototype`) is refused rather
+than dropped, so the numbers the card draws are never silently short. A lane waiting on a card is
+`waiting_decision`; answering the card the lane waits on puts both back to work. An escalation's `abort` option closes
+the lane instead of resuming it, dismissing the cards it left open. The queue order is every open card first by priority
+(highest first) then oldest first, followed by the settled ones newest first. An answer is `{ optionId?, text?,
+requestId? }`; a resend of the same `requestId` or the same choice is idempotent and a different answer to an already
+answered card is refused with 409. A caller that sends a `requestId` makes its retries safe through a lost response.
+
+**Follow-ups** are work a node saw that belongs to a later lane: it records the title, the problem, a severity and the
+files, the follow-up inherits its lane's group, and nothing is done about it in this lane. Recording the same title on
+the same lane twice is the same follow-up, so a retried report cannot duplicate one. A follow-up is `open` until it is
+`promoted` (it became a task, a pull-request note or a new lane, with `promotedTo` naming what and `promoteRequestId`
+the caller's request) or `dismissed`. The cap keeps every open follow-up of a lane the document still holds and only the
+newest 200 settled ones, so the file cannot grow with the gateway's history; pruning a terminal lane drops its
+unpromoted follow-ups with it, while a promoted one stays, because it now belongs to whatever it became.
+
+**Progress a detail view draws.** A lane keeps aggregates instead of requiring a replay of its history: `stageVisits`
+(how many times each stage was attempted, retries and loop-backs included), `stageTimeMs` (the added time of each
+stage's settled attempts), `transitions` (each edge the lane took, aggregated by from/to/label with its count and last
+detail) and `currentStageStartedAt`. A transition's label is `advance`, `complete`, `loop-back`, `retry`, `escalate`,
+`resume`, `abort`, `fail` or `close`; the same edge counts up rather than adding rows, and the list is capped at 100. A
+stage run also carries `durationMs`, measured from its start to the end that settled it, so an attempt that waited on a
+card and resumed is counted once.
+
+**Worktrees.** A lane whose pipeline has `worktree: true` gets its own git checkout on a `factory/` branch off the
+requested repository, created with the same rollback contract a new session's worktree has: the rollback removes the
+checkout and branch when the lane's state write fails. Closing a lane inspects the checkout first: uncommitted changes
+(`dirty`) or commits no remote has (`unpushed`, which is every commit in a repository with no remote) refuse the close
+with 409 and the risks, without touching the lane or the checkout, unless `force: true` is sent. The close itself is
+committed before anything is removed, so a refused or failed store write can never lose a checkout. A checkout whose
+directory is already gone risks nothing by itself, but its branch is still inspected: unpushed commits on that branch
+refuse the close the same way, and otherwise the close prunes the stale worktree metadata and deletes the branch.
+
+**Bounded payloads.** The state snapshot draws each lane as a summary (id, title, group, pipeline name, status, stage
+count, loop total, the visit/timing/transition aggregates, the current attempt's start, worker, pool, worktree and
+timestamps) with no prompt, no stage runs, no verdicts and no artifacts, so a snapshot's cost does not grow with a
+conversation; one lane's full detail and its newest artifacts arrive from its own route, and only when a page asks for
+it.
+
+### `GET /__hui/factory/state`
+
+The whole factory as a list draws it: `{ revision, lanes, decisions, followups, counts }`. `lanes` holds the summaries
+(never a lane's prompt or stage runs), `decisions` is the queue in its order, `followups` is every open follow-up first
+and newest first, then the settled ones, and `counts` holds `lanes`, `running`, `waitingDecision`, `openDecisions`,
+`completed`, `failed` and `closed`. `revision` is the store's write counter, so a client that holds a snapshot knows
+when it is stale. Other methods return 405.
+
+### `GET /__hui/factory/lanes/:id`
+
+One lane in full: `{ lane, decisions, artifacts }`. The lane carries its prompt, its pipeline snapshot, every stage
+run (with `durationMs` and, when the node wrote one, its `manifest`), its loop events and counts, its Leader `verdicts`,
+its `stageVisits`, `stageTimeMs` and `transitions`, its worker, pool and worktree. `decisions` are that lane's cards in
+queue order and `artifacts` are its newest 100, newest first. 404 for an unknown lane; other methods return 405.
+
+### `POST /__hui/factory/lanes`
+
+Create a lane: `{ title, prompt, cwd, group?, pipeline?, workerPool?, worker?, worktree?, branchName?, baseRef? }`.
+`title` is required and at most 200 characters, `prompt` is required and at most 16000 bytes, and `cwd` is the
+repository the lane works in. `group` defaults to `default`; the group's binding lends a pipeline and a worker pool
+when the request names neither, and the request's own choice wins over the binding. The pipeline resolves from the
+built-in, user files and the repository's `.hui/factory.yaml`, a worker is selected from the pool (or validated when
+the request names one, which still requires the named pool to exist), and a `worktree: true` pipeline checks out a
+worktree unless `worktree: false` is sent. Answers `{ lane, decisions: [], artifacts: [] }` with the lane's full detail.
+400 for a refused body, an invalid pipeline name, an unreadable repository or a worktree that cannot be made; 503 when
+the pool is unknown or no worker can take the lane.
+
+### `POST /__hui/factory/lanes/:id/close`
+
+Close a lane: `{ force? }`. The worktree is inspected first and nothing is written or deleted while its checkout carries
+uncommitted (`dirty`) or unpushed (`unpushed`) work — or its missing directory's branch does — unless `force` is `true`:
+that answer is 409 with `{ error, code: "worktree-risk", risks, worktree }` and the lane stays open with its worktree
+untouched. Otherwise the close is committed first and the cleanup runs after it, so a store that refuses a close leaves
+the checkout and its branch exactly as they were and a retry loses nothing. The answer is `{ lane, cleanup? }`, where
+`cleanup` says whether the worktree was removed (a missing directory prunes its stale worktree metadata and deletes its
+branch), what was risked and what the inspection found. A cleanup that fails after the close committed still answers 200
+with the closed lane and a `cleanup` of `removed: false` carrying the risks, the inspection and the error, so nothing
+half-done is silent: closing again with `force: true` retries the cleanup. Closing an already closed lane commits
+nothing, while a closed lane whose checkout still holds work keeps answering 409 to a retry without `force`. A lane
+without a worktree answers `{ lane }`. 404 for an unknown lane.
+
+### `POST /__hui/factory/decisions/:id/answer`
+
+Answer one decision card: `{ optionId?, text?, requestId? }`, with at least one of `optionId` or `text` (trimmed).
+Answers `{ decision, lane }`: the answered card and its lane, back to `running` when the card was the one it waited on,
+or `closed` when an escalation was answered with its `abort` option, which also dismisses the lane's other open cards.
+A resend of the same `requestId` or the same choice returns the recorded answer unchanged; a different answer to an
+already answered card is 409 and an unknown decision is 404. A body with neither field, or one naming an option the
+card does not offer, is 400, and answering a dismissed card is 409.
+
+### `GET /__hui/factory/pipelines`
+
+Every pipeline the factory can resolve, lowest precedence first: `{ pipelines }`, each entry a pipeline plus its
+`source` (`builtin`, `user` or `repo`). `cwd` adds that repository's `.hui/factory.yaml`; `group` checks that the
+group's binding still names a pipeline and refuses with 400 when it does not. A bad pipeline file is 400 naming the
+file. Other methods return 405.
+
+### `GET /__hui/factory/worker-pools`
+
+The configured pools: `{ pools }`. A missing workers file answers the implicit `default` pool over `local` and each
+connected worker. An unreadable or invalid file is 400 naming it. Other methods return 405.
+
+### `PUT /__hui/factory/worker-pools`
+
+Replace the pools: `{ pools }`, written atomically to `workers.yaml` (mode 0600) and answered as `{ pools }` with the
+normalized result. Validation is strict: pool names are unique slugs, every pool lists at least one distinct worker,
+the cap is an integer 1..50, strategies are non-empty, and a `fallback` names another pool in the same file without a
+cycle. 400 for a refused body.
+
+### `POST /__hui/factory/worker-pools/select`
+
+Pick the worker one lane would run on: `{ pool?, pipeline?, group?, cwd? }`. The pool is the request's own, else the
+group's binding, else the resolved pipeline's `workerPool`, else `default`. A named pipeline (or a `cwd`, for the
+repository's own file) is resolved first, so a pipeline that cannot be resolved is 400. Answers the selection directly:
+`{ pool, worker: { id, name? }, strategy, reason, candidates, fallbackUsed }`. 503 with code
+`worker-pool-unavailable` when the pool is unknown or no worker in it or its fallback chain is eligible.
+
 ## Persisted ownership
 
 | Field/data | Owner | Persistence and mutation rule |
@@ -1930,6 +2117,11 @@ an unknown session, and 409 for one that does not run Autonomous.
 | `~/.config/hui/datadog.json` | HUI | Datadog orgs for link previews: `{ version: 1, orgs: [{ name, site }] }`, mode 0600, atomic rename. Names and sites only; pup keeps the tokens. A file HUI cannot read, or with another `version`, is reported and never overwritten. See [Datadog orgs](#datadog-orgs). |
 | `~/.config/hui/usage-cache.json` | HUI | What the Usage report already counted, per time zone: `{ version: 1, store, zones: { [zone]: { writtenAt, sessions, readings, marks, claimed, recordedSpend, pullRequests, reportedCost, unplacedSpend, undatedRecords, unavailable, registeredSessions, readSessions } } }`, mode 0600, atomic rename, at most two zones. Counters, the registry snapshot they were counted from and created pull-request references; no transcript body. It is a cache: a file HUI cannot read, or one another store or another `version` wrote, is ignored and rebuilt. See [Usage reporting](#usage-reporting). |
 | `~/.config/hui/coordination.json` | HUI | The shared status board: `{ version: 1, revision, groups: { [label]: { revision, rows, revisions } }, asks }`, mode 0600. Serialized writes, atomic rename. Settled asks are capped at the newest 200 while every `open` and `answered` one is kept, so the file cannot grow with the gateway's history. The supervisor's counters sit in each session's row. See [Shared status board](#shared-status-board) and [The supervisor](#the-supervisor); `hui doctor` reports and, under `--fix`, expires asks whose session is gone or archived, drops a watch on a session that no longer exists and removes the `Heartbeat` routines a previous build gave chiefs. |
+| `~/.hui/factory/factory.json` | HUI | The Software Factory's lanes, decisions, artifacts, follow-ups and group bindings: `{ version: 1, revision, lanes, decisions, artifacts, followups, groupBindings }`, mode 0600. One transition at a time behind a queue, written through a temporary file and a rename, so an event a subscriber sees describes state already on disk. A missing, unparseable or other-version file reads as empty; a lane stored before visits, timing, transitions, verdicts or follow-ups existed reads with them empty. `HUI_FACTORY_DIR` moves the whole state root. See [Software Factory](#software-factory). |
+| `~/.hui/factory/workers.yaml` | HUI | The factory's worker pools: `{ version: 1, pools: [{ name, workers, strategy, max_lanes_per_worker, fallback? }] }`, mode 0600, atomic rename. A missing file reads as the implicit `default` pool over `local` and the connected workers; a file that exists but does not validate is refused, never overwritten. See [Software Factory](#software-factory). |
+| `~/.hui/factory/pipelines/*.yaml` | HUI | The operator's pipeline files, read-only to the factory: each is one pipeline, snake_case on disk, overriding a built-in pipeline of the same name. A bad file is an error naming the file. Written by the operator, not by HUI. See [Software Factory](#software-factory). |
+| `~/.hui/factory/artifacts/`, `~/.hui/factory/memory/`, `~/.hui/factory/runs/` | HUI | A lane's own work data, one lane directory each: the logs, screenshots and diffs an artifact record points at, what a node learned that the next should inherit, and the Leader's brief beside each node's `report.md` and `state.yaml`. The state document keeps the artifact record, never its body. Under `HUI_FACTORY_DIR` when it is set. See [Software Factory](#software-factory). |
+| `<repo>/.hui/factory.yaml` | Repository owner | A repository's own pipeline, overriding every built-in and user pipeline of the same name. Read-only to the factory and never written by HUI. See [Software Factory](#software-factory). |
 
 Registry mutations are serialized inside the gateway and written with an
 atomic rename. This prevents a boot-time `piSessionFile` save, a rename and a
