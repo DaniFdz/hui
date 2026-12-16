@@ -733,16 +733,16 @@ function renderWorkSummary(props: BotPanelProps, now: number) {
   const shownTree = tree && (treeShowFinished ? tree : live?.root);
   const hidden = live?.hidden ?? 0;
   return html`<section class="bot-overview__section" aria-labelledby=${`${props.id}-overview-work`}>
-    <div class="bot-overview__head">
+    <div class="bot-overview__head bot-work__head">
       <h3 class="bot-panel__heading" id=${`${props.id}-overview-work`}>Work</h3>
+      ${showTree && hidden > 0 ? html`<button type="button" class="btn btn--sm btn--ghost bot-work__finished"
+        aria-expanded=${String(treeShowFinished)} data-testid="bot-work-finished"
+        @click=${() => onTreeShowFinished?.()}>${treeShowFinished ? "Hide finished" : `Show ${hidden} finished`}</button>` : nothing}
       ${workQueueHeadline(queue.counts) ? html`<span class="bot-overview__counts">${workQueueHeadline(queue.counts)}</span>` : nothing}
       ${hasTree ? html`<span class="bot-work__mode">
         <button type="button" class="bot-work__mode-btn" aria-pressed=${String(!showTree)} @click=${() => onMode!("lanes")}>Lanes</button>
         <button type="button" class="bot-work__mode-btn" aria-pressed=${String(showTree)} @click=${() => onMode!("tree")}>Tree</button>
       </span>` : nothing}
-      ${showTree && hidden > 0 ? html`<button type="button" class="btn btn--sm btn--ghost bot-work__finished"
-        aria-expanded=${String(treeShowFinished)} data-testid="bot-work-finished"
-        @click=${() => onTreeShowFinished?.()}>${treeShowFinished ? "Hide finished" : `Show ${hidden} finished`}</button>` : nothing}
     </div>
     ${showTree && tree && shownTree
       ? html`<hui-agent-tree .roots=${[shownTree]} .activeSessionId=${props.bot.sessionId} .now=${now} .onOpenSession=${props.onOpenSession}></hui-agent-tree>`

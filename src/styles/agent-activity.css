@@ -179,10 +179,17 @@ hui-activity-view[compact] { display: block; flex: 0 0 auto; height: auto; }
 .cm-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 
 /* --- Bot Work inline mode switch --- */
+/* One line: the heading and mode switch keep their width, the counts give way first, and the variable finished toggle
+ * sits before the counts, so showing or folding finished work never moves the Lanes|Tree switch. The head selector
+ * carries both classes so the base `.bot-overview__head` wrap never wins when bots.css loads after this file. */
+.bot-overview__head.bot-work__head { flex-wrap: nowrap; }
+.bot-work__head .bot-panel__heading,
+.bot-work__head .bot-work__mode { flex: none; }
 .bot-work__mode { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); }
-.bot-work__mode-btn { padding: 2px 7px; border: 0; border-radius: calc(var(--radius-sm) - 2px); background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; }
-.bot-work__mode-btn[aria-pressed="true"] { background: var(--bg-hover); color: var(--text-strong); font-weight: 500; }
-.bot-work__finished { flex: none; white-space: nowrap; }
+.bot-work__mode-btn { padding: 2px 7px; border: 0; border-radius: calc(var(--radius-sm) - 2px); background: transparent; color: var(--muted); font-size: 11px; font-weight: 500; cursor: pointer; }
+.bot-work__mode-btn[aria-pressed="true"] { background: var(--bg-hover); color: var(--text-strong); }
+.bot-work__head .bot-work__finished { flex: none; margin-inline-start: auto; padding-block: 3px; white-space: nowrap; }
+.bot-work__head .bot-work__finished + .bot-overview__counts { margin-inline-start: 0; }
 
 /* --- Dashboard Tree tab --- */
 .dashboard-tree { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
