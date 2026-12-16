@@ -1261,9 +1261,12 @@
   .bot-board__tray { padding: 12px; }
   .bot-board__crew { margin: 0 10px 10px; padding: 12px 10px 10px; }
   .bot-board__crew::before { display: none; }
-  /* Stacked on a phone the delegated roots take one column and the connector bus, stems and dots are hidden. */
+  /* Stacked on a phone the delegated roots take one column and the connector bus, stems and dots are hidden.
+   * nowrap keeps the column's cross-size bounded by the tray: a wrapping column sizes its line to max-content,
+   * which a long nowrap session title stretches past the phone width, clipping the cards. */
   .bot-board__crew .at-roots {
     flex-direction: column;
+    flex-wrap: nowrap;
     align-items: stretch;
     gap: 10px;
     padding-top: 0;

@@ -1115,7 +1115,12 @@ test("the board's styles make an overview grid, expand a card to full width, sco
   assert.ok(small, "the 640px media query exists");
   assert.match(small.body, /\.bot-board__cards,[\s\S]*?grid-template-columns:\s*minmax\(0, 1fr\);/u, "cards stack in one column on a phone");
   assert.match(small.body, /\.bot-board__crew::before \{\s*display:\s*none;/u, "the tray stem hides on a narrow screen");
-  assert.match(small.body, /\.bot-board__crew \.at-roots \{[\s\S]*?flex-direction:\s*column;/u, "delegated roots stack on a phone");
+  const phoneRoots = between(small.body, ".bot-board__crew .at-roots {", "}");
+  assert.ok(phoneRoots.startsWith(".bot-board__crew .at-roots {"), "the 640px block restates the crew's root list");
+  assert.match(phoneRoots, /flex-direction:\s*column;/u, "delegated roots stack on a phone");
+  assert.match(phoneRoots, /align-items:\s*stretch;/u, "each root takes the tray's width");
+  assert.match(phoneRoots, /flex-wrap:\s*nowrap;/u,
+    "the stacked column keeps nowrap, so no long session title sizes the line to max-content and overflows the tray");
   assert.match(small.body, /\.bot-board__crew \.at-roots::before,\s*\.bot-board__crew \.at-roots > \.at-node::before,\s*\.bot-board__crew \.at-roots > \.at-node::after \{\s*display:\s*none;\s*\}/u,
     "the connector bus, stems and dots hide on a narrow screen");
 });
