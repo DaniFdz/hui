@@ -7,7 +7,7 @@
  * It imports nothing from `durable.ts`, which builds the extension with it.
  */
 import { defineTool, type ConversationId, type DocumentReader, type ToolRegistration } from "@earendil-works/pi-durable";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { Type } from "typebox";
 
 export const TRIGGERS_TOOL = "triggers";

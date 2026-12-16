@@ -9,7 +9,7 @@
  * `durable.ts`, which builds the extension with it, and takes whether a conversation is a bot's chat from there.
  */
 import { defineTool, type ConversationId, type DocumentReader, type ToolRegistration } from "@earendil-works/pi-durable";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { Type } from "typebox";
 import { BOT_ADMIN_ACTIONS, BOT_ADMIN_TOOL } from "./admin.ts";
 import { BOT_LIMITS } from "../bots-format.ts";

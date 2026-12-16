@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { Console } from "node:console";
 import { createSessionModelRuntime, PROVIDERS_DIR } from "./hui-models.ts";
 import { installBrokeredCredentials, setSecretEnv } from "../worker/credentials.ts";
-import { basename } from "node:path";
+import { basename, dirname } from "node:path";
 import {
   createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices,
   runRpcMode, SessionManager, SettingsManager,
@@ -115,7 +115,7 @@ async function main() {
   }, {
     cwd: launch.cwd, agentDir: launch.agentDir,
     sessionManager: launch.noSession ? SessionManager.inMemory(launch.cwd)
-      : launch.sessionFile ? SessionManager.open(launch.sessionFile)
+      : launch.sessionFile ? SessionManager.open(launch.sessionFile, dirname(launch.sessionFile))
       : SessionManager.create(launch.cwd),
   });
 

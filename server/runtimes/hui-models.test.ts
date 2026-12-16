@@ -166,7 +166,7 @@ test("a cancelled waiting model request ends without reaching the provider", asy
   const reply = runtime.completeSimple(model, { messages: [] }, { signal: stop.signal });
   stop.abort(new Error("Stopped by the operator"));
   const message = await reply;
-  assert.equal(message.stopReason, "error");
+  assert.equal(message.stopReason, "aborted");
   assert.match(message.errorMessage ?? "", /Stopped by the operator/u);
   assert.deepEqual(calls, []);
 });
