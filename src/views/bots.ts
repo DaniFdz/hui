@@ -1,10 +1,11 @@
 /**
- * The Bots tab: the sidebar roster, the Bots landing board (every bot, every
- * session it delegates to and what came out of them, as rows from the roster's
- * own data and no seed data), a bot's side panel (its overview, after OpenAI's
- * Dots, and the Routines, Triggers, Tools and Settings pages its rows open, the
- * last three in `bot-triggers.ts`, `bot-tools.ts` and `bot-settings.ts`; its
- * resizable edge and Expand) and the archive and delete confirmations.
+ * The Bots tab: the sidebar roster, the Bots landing board (an overview of the
+ * visible bots from the roster's own data and no seed data, each bot card
+ * expandable to the delegated session and nested-subagent tree it started, and
+ * no outputs), a bot's side panel (its overview, after OpenAI's Dots, and the
+ * Routines, Triggers, Tools and Settings pages its rows open, the last three in
+ * `bot-triggers.ts`, `bot-tools.ts` and `bot-settings.ts`; its resizable edge
+ * and Expand) and the archive and delete confirmations.
  * Rendering only; every read and write is a prop callback owned by `hui-app.ts`,
  * and a drag only moves the panel's edge until it ends. The bot's chat is the
  * ordinary session pane (`renderHome`) with a bot header, not a fork.
@@ -14,11 +15,11 @@ import type { BotFactsActions, BotFactsState } from "../lib/bots/facts.ts";
 import { html, nothing, type TemplateResult } from "lit";
 import { keyed } from "lit/directives/keyed.js";
 import { repeat } from "lit/directives/repeat.js";
-import { brandMarks, icons } from "../lib/icons.ts";
+import { icons } from "../lib/icons.ts";
 import { closeDropdownOnEscape, hasOpenWebAwesomePopup, labelDropdown } from "../lib/web-awesome.ts";
 import { navigationPath } from "../lib/navigation.ts";
 import { botLook, type BotView } from "../lib/bots/bots.ts";
-import type { BotsBoard, BotsBoardBot, BotsBoardOutput, BotsBoardSession } from "../lib/bots/board.ts";
+import type { BotsBoard, BotsBoardBot } from "../lib/bots/board.ts";
 import type { BotTrigger } from "../api/schema/bot-triggers.ts";
 import type { WorkerState } from "../api/schema/workers.ts";
 import type { UsageTotals } from "../api/schema/diagnostics.ts";
@@ -406,6 +407,10 @@ export type BotsBoardProps = {
   onOpenBot: (botId: string) => void;
   onOpenSession: (sessionId: string) => void;
   onCreate: () => void;
+  /** The bots whose crew tree is expanded, by bot id. */
+  expandedBotIds: ReadonlySet<string>;
+  onToggleBot: (botId: string) => void;
+  now: number;
 };
 
 /** A plain left click opens the board's link in the app; a key, Ctrl, ⌘, Shift or middle click keeps the browser's. */
@@ -413,10 +418,8 @@ function followsBoardLink(event: MouseEvent): boolean {
   return event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
 }
 
-function outputIcon(kind: BotsBoardOutput["kind"]) {
-  if (kind === "pull-requests") return brandMarks.pullRequest;
-  if (kind === "routines") return icons.calendarClock;
-  return icons.messageSquare;
+function boardCrewId(botId: string): string {
+  return `bot-crew-${botId.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
 }
 
 function renderBoardBot(card: BotsBoardBot, props: BotsBoardProps) {
@@ -425,84 +428,52 @@ function renderBoardBot(card: BotsBoardBot, props: BotsBoardProps) {
   const title = bot.title ? `, ${bot.title}` : "";
   const sessionLabel = card.sessions === 0 ? "No sessions" : `${card.sessions} ${card.sessions === 1 ? "session" : "sessions"}`;
   const inFlightLabel = card.inFlight > 0 ? `, ${card.inFlight} in flight` : "";
-  return html`<li class="bot-board__cell bot-board__cell--bot" style=${`--bot-color: ${card.color}`}>
-    <a class="bot-card" href=${navigationPath({ kind: "bot", id: bot.id })} data-bot-id=${bot.id}
-      aria-label=${`Open ${card.name}'s chat${title}: ${activity}, ${sessionLabel}${inFlightLabel}`}
-      @click=${(event: MouseEvent) => {
-        if (!followsBoardLink(event)) return;
-        event.preventDefault();
-        props.onOpenBot(bot.id);
-      }}>
-      ${renderBotAvatar(bot, "sm", { state: rosterFaceState(bot, false), badge: activityBadge(card.activity) })}
-      <span class="bot-card__body">
-        <span class="bot-card__name">${card.name}</span>
-        <span class="bot-card__meta">${bot.title ? `${bot.title} · ${activity}` : activity}</span>
-        <span class="bot-card__stats">
-          <span class="bot-card__stat">${sessionLabel}</span>
-          ${card.inFlight > 0 ? html`<span class="bot-card__stat bot-card__stat--inflight">${card.inFlight} in flight</span>` : nothing}
+  const expanded = props.expandedBotIds.has(bot.id);
+  const crewId = boardCrewId(bot.id);
+  const delegatedLabel = card.delegated === 1 ? "delegated node" : "delegated nodes";
+  const toggleLabel = `${expanded ? "Hide" : "Show"} ${card.delegated} ${delegatedLabel} by ${card.name}`;
+  return html`<li class="bot-board__cell${expanded ? " bot-board__cell--expanded" : ""}" data-bot-id=${bot.id} style=${`--bot-color: ${card.color}`}>
+    <div class="bot-board__card">
+      <a class="bot-card" href=${navigationPath({ kind: "bot", id: bot.id })}
+        aria-label=${`Open ${card.name}'s chat${title}: ${activity}, ${sessionLabel}${inFlightLabel}`}
+        @click=${(event: MouseEvent) => {
+          if (!followsBoardLink(event)) return;
+          event.preventDefault();
+          props.onOpenBot(bot.id);
+        }}>
+        ${renderBotAvatar(bot, "sm", { state: rosterFaceState(bot, false), badge: activityBadge(card.activity) })}
+        <span class="bot-card__body">
+          <span class="bot-card__name">${card.name}</span>
+          <span class="bot-card__meta">${bot.title ? `${bot.title} · ${activity}` : activity}</span>
+          <span class="bot-card__stats">
+            <span class="bot-card__stat">${sessionLabel}</span>
+            ${card.inFlight > 0 ? html`<span class="bot-card__stat bot-card__stat--inflight">${card.inFlight} in flight</span>` : nothing}
+          </span>
         </span>
-      </span>
-    </a>
-  </li>`;
-}
-
-/** One delegated session: a project-style card naming where it runs, the bot that started it and what it is doing. */
-function renderBoardSession(session: BotsBoardSession, props: BotsBoardProps) {
-  const worker = session.worker ? ` on ${session.worker}` : "";
-  const pullRequest = session.pullRequest ? `, ${session.pullRequest}` : "";
-  return html`<li class="bot-board__cell bot-board__cell--session" style=${`--bot-color: ${session.color}`}>
-    <a class="session-card" href=${navigationPath({ kind: "session", id: session.sessionId })}
-      data-bot-id=${session.botId}
-      aria-label=${`Open ${session.title} by ${session.botName} in ${session.workspaceName} (${session.workspacePath})${worker}: ${session.statusText}, ${session.laneLabel}${pullRequest}`}
-      @click=${(event: MouseEvent) => {
-        if (!followsBoardLink(event)) return;
-        event.preventDefault();
-        props.onOpenSession(session.sessionId);
-      }}>
-      <span class="session-card__head">
-        <span class="session-card__icon" aria-hidden="true">${icons.folder}</span>
-        <span class="session-card__workspace">
-          <span class="session-card__name">${session.workspaceName}</span>
-          <span class="session-card__path">${session.workspacePath}</span>
-        </span>
-        ${session.worker ? html`<span class="session-card__worker">${session.worker}</span>` : nothing}
-      </span>
-      <span class="session-card__inset">
-        <span class="session-card__bot">
-          <span class="session-card__dot" aria-hidden="true"></span>
-          <span class="session-card__bot-name">${session.botName}</span>
-        </span>
-        <span class="session-card__title">${session.title}</span>
-      </span>
-      <span class="session-card__footer">
-        <span class="session-card__status">${session.statusText}</span>
-        <span class="session-card__lane" data-lane=${session.lane}>${session.laneLabel}</span>
-        ${session.pullRequest ? html`<span class="session-card__pr">${session.pullRequest}</span>` : nothing}
-      </span>
-    </a>
-  </li>`;
-}
-
-function renderBoardOutput(output: BotsBoardOutput) {
-  return html`<li class="bot-board__cell">
-    <div class="output-card" data-output=${output.kind}>
-      <span class="output-card__icon" aria-hidden="true">${outputIcon(output.kind)}</span>
-      <span class="output-card__body">
-        <span class="output-card__label">${output.label}</span>
-        <span class="output-card__count">${output.count}</span>
-        <span class="output-card__detail">${output.detail}</span>
-      </span>
+      </a>
+      <button type="button" class="bot-board__toggle${card.delegated === 0 ? " bot-board__toggle--quiet" : ""}" aria-expanded=${String(expanded)}
+        aria-controls=${crewId} aria-label=${toggleLabel} @click=${() => props.onToggleBot(bot.id)}>
+        <span class="bot-board__toggle-count" aria-hidden="true">${card.delegated}</span>
+        <span class="bot-board__toggle-chevron" aria-hidden="true">${icons.chevronDown}</span>
+      </button>
     </div>
+    ${expanded
+      ? html`<div class="bot-board__crew" id=${crewId} role="region" aria-label=${`${card.name}'s delegated tree`} data-testid="bot-crew">
+          ${card.crew.length
+            ? html`<hui-agent-tree .roots=${card.crew} .activeSessionId=${""} .now=${props.now} .onOpenSession=${props.onOpenSession}></hui-agent-tree>`
+            : html`<p class="bot-board__crew-empty">${card.name} has not delegated any sessions or subagents yet.</p>`}
+        </div>`
+      : nothing}
   </li>`;
 }
 
-/** The empty board's illustration: ghost cards in the three rows, decorative only, with no invented data. */
+/** The empty board's illustration: ghost bot cards in the one overview lane, decorative only, with no invented data. */
 function renderBoardGhost() {
   const three = [0, 1, 2];
   return html`<div class="bot-board__tray bot-board__tray--ghost" aria-hidden="true">
     <div class="bot-board__lane">
       <h3 class="bot-board__lane-title">Your bots</h3>
-      <div class="bot-board__ghost-cards bot-board__ghost-cards--bots">
+      <div class="bot-board__ghost-cards">
         ${three.map(() => html`<div class="bot-board__ghost-card">
           <span class="bot-board__ghost-face"></span>
           <span class="bot-board__ghost-line"></span>
@@ -510,29 +481,6 @@ function renderBoardGhost() {
         </div>`)}
       </div>
       <p class="bot-board__ghost-note">A bot with a name and a memory</p>
-    </div>
-    <span class="bot-board__connector"></span>
-    <div class="bot-board__lane">
-      <h3 class="bot-board__lane-title">Delegated sessions</h3>
-      <div class="bot-board__ghost-cards bot-board__ghost-cards--sessions">
-        ${three.map(() => html`<div class="bot-board__ghost-card">
-          <span class="bot-board__ghost-line bot-board__ghost-line--short"></span>
-          <span class="bot-board__ghost-block"></span>
-          <span class="bot-board__ghost-line"></span>
-        </div>`)}
-      </div>
-      <p class="bot-board__ghost-note">Sessions it starts for you</p>
-    </div>
-    <span class="bot-board__connector"></span>
-    <div class="bot-board__lane">
-      <h3 class="bot-board__lane-title">Outputs</h3>
-      <div class="bot-board__ghost-cards bot-board__ghost-cards--outputs">
-        ${three.map(() => html`<div class="bot-board__ghost-card">
-          <span class="bot-board__ghost-line bot-board__ghost-line--short"></span>
-          <span class="bot-board__ghost-line"></span>
-        </div>`)}
-      </div>
-      <p class="bot-board__ghost-note">Pull requests · Routines · Sessions</p>
     </div>
   </div>`;
 }
@@ -550,7 +498,7 @@ export function renderBotsBoard(props: BotsBoardProps) {
     : html`<div class="bot-board__intro">
         <div class="bot-board__intro-copy">
           <h2 class="bot-board__title">Bots at a glance</h2>
-          <p class="bot-board__lead">Every bot you run, every session it delegates to, and what comes out of it.</p>
+          <p class="bot-board__lead">Every bot you run. Open a bot to see the sessions and subagents it delegates to.</p>
         </div>
         <button type="button" class="btn primary bot-board__create" @click=${props.onCreate}>Create a bot</button>
       </div>`;
@@ -565,24 +513,11 @@ export function renderBotsBoard(props: BotsBoardProps) {
     <div class="bot-board">
       <div class="bot-board__inner">
         ${intro}
-        ${board.empty ? renderBoardGhost() : html`<div class="bot-board__tray">
-          <section class="bot-board__lane bot-board__lane--bots" aria-labelledby="bots-board-lane-bots">
-            <h3 class="bot-board__lane-title" id="bots-board-lane-bots">Your bots</h3>
-            <ul class="bot-board__cards bot-board__cards--bots" aria-labelledby="bots-board-lane-bots">${board.bots.map((card) => renderBoardBot(card, props))}</ul>
-            ${board.bots.length ? nothing : html`<p class="bot-board__empty-note">No bots to show</p>`}
-          </section>
-          <span class="bot-board__connector" aria-hidden="true"></span>
-          <section class="bot-board__lane bot-board__lane--sessions" aria-labelledby="bots-board-lane-sessions">
-            <h3 class="bot-board__lane-title" id="bots-board-lane-sessions">Delegated sessions</h3>
-            <ul class="bot-board__cards bot-board__cards--sessions" aria-labelledby="bots-board-lane-sessions">${board.sessions.map((session) => renderBoardSession(session, props))}</ul>
-            ${board.sessions.length ? nothing : html`<p class="bot-board__empty-note">No delegated sessions yet. Sessions your bots start appear here.</p>`}
-          </section>
-          <span class="bot-board__connector" aria-hidden="true"></span>
-          <section class="bot-board__lane bot-board__lane--outputs" aria-labelledby="bots-board-lane-outputs">
-            <h3 class="bot-board__lane-title" id="bots-board-lane-outputs">Outputs</h3>
-            <ul class="bot-board__cards bot-board__cards--outputs" aria-labelledby="bots-board-lane-outputs">${board.outputs.map(renderBoardOutput)}</ul>
-          </section>
-        </div>`}
+        ${board.empty ? renderBoardGhost() : html`<section class="bot-board__overview" aria-labelledby="bots-board-lane-bots">
+          <h3 class="bot-board__lane-title" id="bots-board-lane-bots">Your bots</h3>
+          <ul class="bot-board__cards" aria-labelledby="bots-board-lane-bots">${board.bots.map((card) => renderBoardBot(card, props))}</ul>
+          ${board.bots.length ? nothing : html`<p class="bot-board__empty-note">No bots to show</p>`}
+        </section>`}
       </div>
     </div>
   </div>`;

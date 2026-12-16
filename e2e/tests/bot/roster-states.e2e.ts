@@ -48,6 +48,9 @@ test("an empty roster explains what a bot is, a pending read says Loading botsâ€
   await expect(board).toBeVisible();
   await expect(board.getByRole("heading", { name: "Your first bot starts here" })).toBeVisible();
   await expect(board.getByRole("button", "Create a bot")).toBeVisible();
+  // The board's empty state is one overview of bot cards, with no delegated-sessions lane and no outputs.
+  await expect(board.getByText("Delegated sessions", { exact: true })).toHaveCount(0);
+  await expect(board.getByText("Outputs", { exact: true })).toHaveCount(0);
 
   // The first read is pending: the roster says so until the gateway answers with none. A gateway without the bot stream
   // makes the client read the list, whose read the test holds.

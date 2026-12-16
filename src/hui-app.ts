@@ -307,6 +307,8 @@ export class HuiApp extends HuiElement {
   /** Only lazy panel content follows these events; Web Awesome still owns opening and dismissal. */
   @state() private runStatusOpenFor = "";
   @state() private expandedActivityIds: ReadonlySet<string> = new Set();
+  /** The bots whose delegated crew tree is open on the Bots landing board. */
+  @state() private expandedBoardBots: ReadonlySet<string> = new Set();
   @state() private showScrollToBottom = false;
   @state() private launching = false;
   /** A submit the New Session form sent while its folder's checkout was still being inspected, waiting for that answer. */
@@ -365,8 +367,8 @@ export class HuiApp extends HuiElement {
   private updatingSelectedId: string | undefined;
   private renderedSelected: SessionView | undefined;
   private renderedBots: readonly BotView[] = [];
-  /** The board last projected, kept with the bot list and work queues it was read from. */
-  private botsBoardCache: { bots: readonly BotView[]; work: ReadonlyMap<string, WorkQueue>; board: BotsBoard } | undefined;
+  /** The board last projected, kept with the bot list, session groups and work queues it was read from. */
+  private botsBoardCache: { bots: readonly BotView[]; groups: readonly SessionGroup[]; work: ReadonlyMap<string, WorkQueue>; board: BotsBoard } | undefined;
   private renderedQuestion: RuntimeQuestion | undefined;
   private renderedTranscript: readonly TranscriptItem[] = [];
   private renderedCompaction: RuntimeCompaction | undefined;
@@ -2514,17 +2516,27 @@ export class HuiApp extends HuiElement {
   }
 
   /**
-   * The Bots landing board, rebuilt only once the bot list or the started-session queues it reads are new: a clock
-   * tick or a live status change redraws /bots without walking the same roster and work queues again.
+   * The Bots landing board, rebuilt only once the bot list, the session groups or the started-session queues it reads
+   * are new: a clock tick or a live status change redraws /bots without walking the same roster, forest and work queues
+   * again.
    */
   private botsBoard(): BotsBoard {
     const work = this.botWork();
+    const groups = this.sessions.groups;
     const cache = this.botsBoardCache;
-    if (cache && cache.bots === this.bots.list && cache.work === work) return cache.board;
-    const board = buildBotsBoard({ bots: this.bots.list, work });
-    this.botsBoardCache = { bots: this.bots.list, work, board };
+    if (cache && cache.bots === this.bots.list && cache.groups === groups && cache.work === work) return cache.board;
+    const board = buildBotsBoard({ bots: this.bots.list, work, groups });
+    this.botsBoardCache = { bots: this.bots.list, groups, work, board };
     return board;
   }
+
+  /** Opens or closes one bot card's delegated crew tree on the Bots landing board. */
+  private toggleBoardBot = (botId: string): void => {
+    const next = new Set(this.expandedBoardBots);
+    if (next.has(botId)) next.delete(botId);
+    else next.add(botId);
+    this.expandedBoardBots = next;
+  };
 
   /**
    * The dot a bot's closed panel toggle carries: a question first, then a failure, then work under way, read from the
@@ -2847,6 +2859,9 @@ export class HuiApp extends HuiElement {
         onOpenBot: this.openBot,
         onOpenSession: this.openWorkSession,
         onCreate: () => this.createNewBot(),
+        expandedBotIds: this.expandedBoardBots,
+        onToggleBot: this.toggleBoardBot,
+        now: Date.now(),
       });
     }
     if (!bot) {

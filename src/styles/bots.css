@@ -1016,7 +1016,7 @@
 .bot-cost__empty { margin: 0; padding: 8px 12px; }
 @media (prefers-reduced-motion: reduce) { .bot-cost > summary > svg { transition: none; } }
 
-/* ── Bots landing board: every bot, its delegated sessions and what came out, laid out as rows ── */
+/* ── Bots landing board: an overview of visible bots, each expandable to its delegated crew tree ── */
 .bot-workspace--board { flex-direction: column; }
 .bot-board {
   flex: 1 1 auto;
@@ -1046,17 +1046,7 @@
 .bot-board__title { margin: 0; color: var(--text-strong); font-size: calc(20px * var(--control-ui-text-scale)); font-weight: 650; line-height: 1.2; }
 .bot-board__lead { margin: 0; color: var(--muted); font-size: var(--control-ui-text-sm); line-height: 1.45; }
 .bot-board__create { flex: none; }
-/* The tray is one column of rows: Your bots, Delegated sessions, then Outputs. */
-.bot-board__tray {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: start;
-  min-width: 0;
-  padding: 16px;
-  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
-  border-radius: var(--radius-lg);
-  background: var(--card);
-}
+.bot-board__overview { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .bot-board__lane { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .bot-board__lane-title {
   margin: 0;
@@ -1067,112 +1057,61 @@
   letter-spacing: .08em;
   text-transform: uppercase;
 }
+/* The overview is a responsive grid of bot cards; an expanded card spans the whole row so its crew tree has room. */
 .bot-board__cards,
 .bot-board__ghost-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
   gap: 10px;
+  align-items: start;
   min-width: 0;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-/* Each row's cards keep their own compact width: bots, project-style sessions, outputs. */
-.bot-board__cards--bots,
-.bot-board__ghost-cards--bots { grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
-.bot-board__cards--sessions,
-.bot-board__ghost-cards--sessions { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
-.bot-board__cards--outputs,
-.bot-board__ghost-cards--outputs { grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); }
-.bot-board__cell { position: relative; display: flex; min-width: 0; }
-.bot-board__empty-note { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); line-height: 1.4; }
-/* Colored connector stems: each bot card hangs from a short stem and dot under it, each session card from one above it,
- * both in the card's own bot color. The cell reserves the room (padding-block on the bot and session cells), so the
- * stems sit between the card and its neighbors instead of over either; they are CSS pseudo-elements, never text. */
-.bot-board__cell--bot { padding-bottom: 14px; }
-.bot-board__cell--session { padding-top: 14px; }
-.bot-board__cell--bot::after,
-.bot-board__cell--session::before {
-  position: absolute;
-  left: 50%;
-  width: 2px;
-  height: 8px;
-  border-radius: var(--radius-full);
-  background: color-mix(in srgb, var(--bot-color, var(--accent)) 55%, transparent);
-  content: "";
-  transform: translateX(-50%);
-}
-.bot-board__cell--bot::before,
-.bot-board__cell--session::after {
-  position: absolute;
-  left: 50%;
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-full);
-  background: var(--bot-color, var(--accent));
-  content: "";
-  transform: translateX(-50%);
-}
-.bot-board__cell--bot::after { bottom: 6px; }
-.bot-board__cell--bot::before { bottom: 0; }
-.bot-board__cell--session::before { top: 6px; }
-.bot-board__cell--session::after { top: 0; }
-/* The rows stack in one column with a gap between lanes: this spacer keeps it on wide screens, and the tray's own
- * row-gap takes over once the phone hides both it and the stems. The cards' stems are the connectors drawn. */
-.bot-board__connector { display: block; width: 100%; min-height: 26px; }
-.bot-card,
-.session-card,
-.output-card {
+.bot-board__cell {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  width: 100%;
   min-width: 0;
   overflow: hidden;
-  padding: 12px;
   border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
   border-radius: var(--radius-md);
   background: var(--bg-elevated);
-  color: var(--text);
-  text-decoration: none;
   box-sizing: border-box;
 }
-/* The bot's color is an accent only: a top rule and the session card's bot dot, never text. */
-.bot-card::before,
-.session-card::before {
+/* The bot's color is an accent only: a top rule, never text. */
+.bot-board__cell::before {
   position: absolute;
   inset: 0 0 auto;
   height: 3px;
   background: var(--bot-color, var(--accent));
   content: "";
 }
-.bot-card,
-.session-card { cursor: var(--cursor-action, pointer); }
-.bot-card:focus-visible,
-.session-card:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-@media (hover: hover) {
-  .bot-card:hover,
-  .session-card:hover {
-    border-color: color-mix(in srgb, var(--border-strong) 85%, transparent);
-    background: var(--bg);
-  }
+.bot-board__cell--expanded { grid-column: 1 / -1; }
+.bot-board__card { display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 14px 12px 12px; }
+.bot-board__empty-note { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); line-height: 1.4; }
+.bot-card {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  text-decoration: none;
+  cursor: var(--cursor-action, pointer);
 }
-/* Compact agent card: face, name, what it is doing and its session count. */
-.bot-card { flex-direction: row; align-items: flex-start; gap: 10px; padding-top: 14px; }
+.bot-card:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+@media (hover: hover) {
+  .bot-card:hover .bot-card__name { color: var(--text-strong); }
+  .bot-board__cell:hover { border-color: color-mix(in srgb, var(--border-strong) 85%, transparent); }
+}
 .bot-card > .bot-avatar { flex: none; }
 .bot-card__body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; }
 .bot-card__name,
 .bot-card__meta,
-.bot-card__stat,
-.session-card__name,
-.session-card__path,
-.session-card__worker,
-.session-card__bot-name,
-.session-card__title,
-.session-card__pr,
-.output-card__label,
-.output-card__detail {
+.bot-card__stat {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1183,61 +1122,116 @@
 .bot-card__stats { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
 .bot-card__stat { color: var(--muted); font-size: var(--control-ui-text-xs); font-variant-numeric: tabular-nums; }
 .bot-card__stat--inflight { padding: 0 5px; border-radius: var(--radius-full); background: color-mix(in srgb, var(--accent) 16%, transparent); color: color-mix(in srgb, var(--accent) 70%, var(--text-strong)); font-weight: 650; }
-/* Project-style delegated session card: folder header, inset update block, status footer. */
-.session-card { padding-top: 14px; }
-.session-card__head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.session-card__icon {
-  display: grid;
+.bot-board__toggle {
   flex: none;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--muted) 10%, var(--bg));
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  border-radius: var(--radius-full);
+  background: transparent;
   color: var(--muted);
+  font: inherit;
+  font-size: var(--control-ui-text-xs);
+  font-variant-numeric: tabular-nums;
+  cursor: var(--cursor-action, pointer);
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
 }
-.session-card__icon svg { width: 14px; height: 14px; }
-.session-card__workspace { display: flex; flex: 1 1 auto; flex-direction: column; gap: 1px; min-width: 0; }
-.session-card__name { color: var(--text-strong); font-size: var(--control-ui-text-sm); font-weight: 650; }
-.session-card__path { color: var(--muted); font-size: var(--control-ui-text-xs); }
-.session-card__worker { flex: none; max-width: 45%; padding: 0 6px; border-radius: var(--radius-full); background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--muted); font-size: 10px; line-height: 16px; }
-.session-card__inset {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+.bot-board__toggle:hover { background: var(--bg-hover); color: var(--text-strong); border-color: var(--border-strong); }
+.bot-board__toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.bot-board__toggle--quiet .bot-board__toggle-count { color: color-mix(in srgb, var(--muted) 70%, transparent); }
+.bot-board__toggle-count { min-width: 1ch; text-align: center; }
+.bot-board__toggle-chevron { display: flex; }
+.bot-board__toggle-chevron svg { width: 12px; height: 12px; transition: transform var(--duration-fast) var(--ease-out); }
+.bot-board__toggle[aria-expanded="false"] .bot-board__toggle-chevron svg { transform: rotate(-90deg); }
+/* The crew tray holds the bot's delegated tree: a soft inset under the card's header with a stem from it. */
+.bot-board__crew {
+  --branch-line: color-mix(in srgb, var(--accent) 45%, var(--border));
+  position: relative;
   min-width: 0;
-  padding: 8px 10px;
-  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--muted) 7%, var(--bg));
+  margin: 0 12px 12px;
+  padding: 14px 12px 12px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-hover) 55%, var(--bg));
+  box-sizing: border-box;
 }
-.session-card__bot { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.session-card__dot { flex: none; width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--bot-color, var(--accent)); }
-.session-card__bot-name { flex: 0 1 auto; color: var(--muted); font-size: 10px; font-weight: 600; }
-.session-card__title { color: var(--text-strong); font-size: var(--control-ui-text-xs); font-weight: 550; }
-.session-card__footer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
-.session-card__status { color: var(--muted); font-size: var(--control-ui-text-xs); }
-.session-card__lane { flex: none; padding: 0 6px; border-radius: var(--radius-full); background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--muted); font-size: 10px; line-height: 16px; }
-.session-card__lane[data-lane="needs-you"] { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
-.session-card__lane[data-lane="working"] { background: color-mix(in srgb, var(--accent) 16%, transparent); color: color-mix(in srgb, var(--accent) 70%, var(--text-strong)); }
-.session-card__pr { flex: 0 1 auto; max-width: 100%; margin-inline-start: auto; padding: 0 6px; border: 1px solid color-mix(in srgb, var(--border) 85%, transparent); border-radius: var(--radius-full); color: var(--muted); font-size: 10px; line-height: 16px; }
-.output-card { flex-direction: row; align-items: flex-start; gap: 10px; }
-.output-card__icon {
+.bot-board__crew::before {
+  position: absolute;
+  top: -13px;
+  left: 50%;
+  width: 2px;
+  height: 13px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--accent) 45%, var(--border));
+  content: "";
+  transform: translateX(-50%);
+}
+.bot-board__crew-empty { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); line-height: 1.45; text-align: center; }
+/* Agent Crew inside the tray: wide delegated roots sit side by side under a connector bus, wrapping when narrow,
+ * while each root keeps its nested subagents in a readable indented rail below it. Scoped to the crew tray only. */
+.bot-board__crew hui-agent-tree { display: block; min-width: 0; }
+.bot-board__crew .at-canvas { gap: 14px; min-width: 0; }
+.bot-board__crew .at-roots {
+  position: relative;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 12px 14px;
+  padding-top: 18px;
+}
+.bot-board__crew .at-roots::before {
+  position: absolute;
+  top: 0;
+  inset-inline: 12%;
+  height: 1.5px;
+  background: var(--branch-line);
+  content: "";
+}
+.bot-board__crew .at-roots > .at-node {
+  position: relative;
+  flex: 1 1 240px;
+  min-width: 0;
+  max-width: 460px;
+}
+.bot-board__crew .at-roots > .at-node::before {
+  position: absolute;
+  top: -18px;
+  left: 50%;
+  width: 1.5px;
+  height: 18px;
+  background: var(--branch-line);
+  content: "";
+  transform: translateX(-50%);
+}
+.bot-board__crew .at-roots > .at-node::after {
+  position: absolute;
+  top: -21px;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  content: "";
+  transform: translateX(-50%);
+}
+.bot-board__crew .at-roots > .at-node > .at-card { max-width: none; }
+.bot-board__crew .at-branch { --branch-line: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.bot-board__crew .at-branch__list { flex-direction: column; }
+/* The empty board's illustration: ghost bot cards in the one overview lane, dashed and decorative. */
+.bot-board__tray {
   display: grid;
-  flex: none;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--accent) 12%, var(--bg));
-  color: var(--accent);
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  border-radius: var(--radius-lg);
+  background: var(--card);
 }
-.output-card__icon svg { width: 16px; height: 16px; }
-.output-card__body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; }
-.output-card__label { color: var(--muted); font-size: var(--control-ui-text-xs); font-weight: 600; }
-.output-card__count { color: var(--text-strong); font-size: calc(20px * var(--control-ui-text-scale)); font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.1; }
-.output-card__detail { color: var(--muted); font-size: var(--control-ui-text-xs); }
-/* The empty board's illustration: ghost cards in the same three rows, dashed and decorative. */
 .bot-board__tray--ghost { border-style: dashed; background: color-mix(in srgb, var(--card) 60%, var(--bg)); }
 .bot-board__ghost-card {
   display: flex;
@@ -1252,27 +1246,30 @@
 .bot-board__ghost-face { width: 28px; height: 28px; border: 1px dashed color-mix(in srgb, var(--border-strong) 75%, transparent); border-radius: var(--radius-full); background: color-mix(in srgb, var(--muted) 10%, transparent); }
 .bot-board__ghost-line { height: 8px; border-radius: var(--radius-full); background: color-mix(in srgb, var(--muted) 14%, transparent); }
 .bot-board__ghost-line--short { width: 55%; }
-.bot-board__ghost-block { height: 26px; border: 1px dashed color-mix(in srgb, var(--border-strong) 60%, transparent); border-radius: var(--radius-sm); background: transparent; }
 .bot-board__ghost-note { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); line-height: 1.4; }
+@media (prefers-reduced-motion: reduce) {
+  .bot-board__toggle,
+  .bot-board__toggle-chevron svg { transition: none; }
+}
 @media (max-width: 900px) {
   .bot-board__tray { padding: 14px; }
 }
 @media (max-width: 640px) {
   .bot-board__inner { padding: 16px 14px calc(20px + env(safe-area-inset-bottom)); gap: 16px; }
-  .bot-board__connector { display: none; }
-  /* Stacked on a phone the lanes get their own breathing room: no connectors, no stems and no cell padding, so the
-   * tray's row-gap is the only spacing and a lane heading never touches the card above it. */
-  .bot-board__tray { padding: 12px; row-gap: 16px; }
-  .bot-board__cell--bot,
-  .bot-board__cell--session { padding: 0; }
-  .bot-board__cell--bot::before,
-  .bot-board__cell--bot::after,
-  .bot-board__cell--session::before,
-  .bot-board__cell--session::after { display: none; }
-  .bot-board__cards--bots,
-  .bot-board__cards--sessions,
-  .bot-board__cards--outputs,
-  .bot-board__ghost-cards--bots,
-  .bot-board__ghost-cards--sessions,
-  .bot-board__ghost-cards--outputs { grid-template-columns: minmax(0, 1fr); }
+  .bot-board__cards,
+  .bot-board__ghost-cards { grid-template-columns: minmax(0, 1fr); }
+  .bot-board__tray { padding: 12px; }
+  .bot-board__crew { margin: 0 10px 10px; padding: 12px 10px 10px; }
+  .bot-board__crew::before { display: none; }
+  /* Stacked on a phone the delegated roots take one column and the connector bus, stems and dots are hidden. */
+  .bot-board__crew .at-roots {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding-top: 0;
+  }
+  .bot-board__crew .at-roots::before,
+  .bot-board__crew .at-roots > .at-node::before,
+  .bot-board__crew .at-roots > .at-node::after { display: none; }
+  .bot-board__crew .at-roots > .at-node { flex: none; max-width: none; }
 }
