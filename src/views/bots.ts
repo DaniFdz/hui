@@ -1,22 +1,24 @@
 /**
- * The Bots tab: the sidebar roster, a bot's side panel (its overview, after
- * OpenAI's Dots, and the Routines, Triggers, Tools and Settings pages its rows
- * open, the last three in `bot-triggers.ts`, `bot-tools.ts` and
- * `bot-settings.ts`; its resizable edge and Expand) and the archive and delete
- * confirmations. Rendering only; every read and write is a prop callback owned
- * by `hui-app.ts`, and a drag only moves the panel's edge until it ends. The
- * bot's chat is the ordinary session pane (`renderHome`) with a bot header, not
- * a fork.
+ * The Bots tab: the sidebar roster, the Bots landing board (every bot, the
+ * workspaces they worked in and what came out of them, from the roster's own
+ * data and no seed data), a bot's side panel (its overview, after OpenAI's
+ * Dots, and the Routines, Triggers, Tools and Settings pages its rows open, the
+ * last three in `bot-triggers.ts`, `bot-tools.ts` and `bot-settings.ts`; its
+ * resizable edge and Expand) and the archive and delete confirmations.
+ * Rendering only; every read and write is a prop callback owned by `hui-app.ts`,
+ * and a drag only moves the panel's edge until it ends. The bot's chat is the
+ * ordinary session pane (`renderHome`) with a bot header, not a fork.
  */
 import { renderBotFacts } from "./bot-facts.ts";
 import type { BotFactsActions, BotFactsState } from "../lib/bots/facts.ts";
 import { html, nothing, type TemplateResult } from "lit";
 import { keyed } from "lit/directives/keyed.js";
 import { repeat } from "lit/directives/repeat.js";
-import { icons } from "../lib/icons.ts";
+import { brandMarks, icons } from "../lib/icons.ts";
 import { closeDropdownOnEscape, hasOpenWebAwesomePopup, labelDropdown } from "../lib/web-awesome.ts";
 import { navigationPath } from "../lib/navigation.ts";
 import { botLook, type BotView } from "../lib/bots/bots.ts";
+import type { BotsBoard, BotsBoardBot, BotsBoardOutput, BotsBoardWorkspace } from "../lib/bots/board.ts";
 import type { BotTrigger } from "../api/schema/bot-triggers.ts";
 import type { WorkerState } from "../api/schema/workers.ts";
 import type { UsageTotals } from "../api/schema/diagnostics.ts";
@@ -391,6 +393,195 @@ export function renderBotPlaceholder(props: BotPlaceholderProps) {
     <div class="agent-chat__empty bot-workspace__message" role=${props.tone}>
       <span>${props.message}</span>
       ${props.onRetry ? html`<button type="button" class="btn btn--sm" @click=${props.onRetry}>${props.actionLabel ?? "Retry"}</button>` : nothing}
+    </div>
+  </div>`;
+}
+
+/* ── Bots landing board ──────────────────────────────────────────────────── */
+
+export type BotsBoardProps = {
+  board: BotsBoard;
+  mobileNav: boolean;
+  onToggleNavigation: (event: Event) => void;
+  onOpenBot: (botId: string) => void;
+  onOpenSession: (sessionId: string) => void;
+  onCreate: () => void;
+};
+
+/** A plain left click opens the board's link in the app; a key, Ctrl, ⌘, Shift or middle click keeps the browser's. */
+function followsBoardLink(event: MouseEvent): boolean {
+  return event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+}
+
+function outputIcon(kind: BotsBoardOutput["kind"]) {
+  if (kind === "pull-requests") return brandMarks.pullRequest;
+  if (kind === "routines") return icons.calendarClock;
+  return icons.messageSquare;
+}
+
+function renderBoardBot(card: BotsBoardBot, props: BotsBoardProps) {
+  const { bot } = card;
+  const activity = card.activityLabel;
+  const title = bot.title ? `, ${bot.title}` : "";
+  const sessionLabel = `${card.sessions} ${card.sessions === 1 ? "session" : "sessions"}`;
+  const inFlightLabel = card.inFlight > 0 ? `, ${card.inFlight} in flight` : "";
+  return html`<li class="bot-board__cell">
+    <a class="bot-card" href=${navigationPath({ kind: "bot", id: bot.id })} style=${`--bot-color: ${card.color}`}
+      aria-label=${`Open ${card.name}'s chat${title}: ${activity}, ${sessionLabel}${inFlightLabel}`}
+      @click=${(event: MouseEvent) => {
+        if (!followsBoardLink(event)) return;
+        event.preventDefault();
+        props.onOpenBot(bot.id);
+      }}>
+      ${renderBotAvatar(bot, "sm", { state: rosterFaceState(bot, false), badge: activityBadge(card.activity) })}
+      <span class="bot-card__body">
+        <span class="bot-card__name">${card.name}</span>
+        <span class="bot-card__meta">${bot.title ? `${bot.title} · ${activity}` : activity}</span>
+        <span class="bot-card__stats">
+          <span class="bot-card__stat">${sessionLabel}</span>
+          ${card.inFlight > 0 ? html`<span class="bot-card__stat bot-card__stat--inflight">${card.inFlight} in flight</span>` : nothing}
+        </span>
+      </span>
+    </a>
+  </li>`;
+}
+
+function renderBoardWorkspace(workspace: BotsBoardWorkspace, props: BotsBoardProps) {
+  const { latest } = workspace;
+  const worker = workspace.worker ? ` on ${workspace.worker}` : "";
+  const updates = `${workspace.updates} ${workspace.updates === 1 ? "update" : "updates"}`;
+  return html`<li class="bot-board__cell">
+    <a class="workspace-card" href=${navigationPath({ kind: "session", id: latest.sessionId })} style=${`--bot-color: ${latest.color}`}
+      aria-label=${`Open ${latest.title} in ${workspace.name} (${workspace.path})${worker}: ${latest.laneLabel}, ${updates}`}
+      @click=${(event: MouseEvent) => {
+        if (!followsBoardLink(event)) return;
+        event.preventDefault();
+        props.onOpenSession(latest.sessionId);
+      }}>
+      <span class="workspace-card__head">
+        <span class="workspace-card__icon" aria-hidden="true">${icons.folder}</span>
+        <span class="workspace-card__name">${workspace.name}</span>
+        ${workspace.worker ? html`<span class="workspace-card__worker">${workspace.worker}</span>` : nothing}
+      </span>
+      <span class="workspace-card__path">${workspace.path}</span>
+      <span class="workspace-card__inset">
+        <span class="workspace-card__inset-bot">${latest.botName}</span>
+        <span class="workspace-card__inset-title">${latest.title}</span>
+        <span class="workspace-card__inset-lane">${latest.laneLabel}</span>
+      </span>
+      <span class="workspace-card__bars" aria-hidden="true" data-testid="workspace-activity">
+        ${workspace.blocks.map((block) => html`<span class="workspace-card__bar" data-lane=${block.lane} style=${`--bot-color: ${block.color}`}></span>`)}
+      </span>
+      <span class="workspace-card__footer">
+        <span class="workspace-card__updates">${updates}</span>
+        ${workspace.bots.length ? html`<span class="workspace-card__dots" aria-hidden="true">
+          ${workspace.bots.map((bot) => html`<span class="workspace-card__dot" style=${`--bot-color: ${bot.color}`}></span>`)}
+        </span>` : nothing}
+      </span>
+    </a>
+  </li>`;
+}
+
+function renderBoardOutput(output: BotsBoardOutput) {
+  return html`<li class="bot-board__cell">
+    <div class="output-card" data-output=${output.kind}>
+      <span class="output-card__icon" aria-hidden="true">${outputIcon(output.kind)}</span>
+      <span class="output-card__body">
+        <span class="output-card__label">${output.label}</span>
+        <span class="output-card__count">${output.count}</span>
+        <span class="output-card__detail">${output.detail}</span>
+      </span>
+    </div>
+  </li>`;
+}
+
+/** The empty board's illustration: ghost cards in the three lanes, decorative only, with no invented data. */
+function renderBoardGhost() {
+  return html`<div class="bot-board__tray bot-board__tray--ghost" aria-hidden="true">
+    <div class="bot-board__lane">
+      <h3 class="bot-board__lane-title">Your bots</h3>
+      <div class="bot-board__ghost-cards">
+        <div class="bot-board__ghost-card">
+          <span class="bot-board__ghost-face"></span>
+          <span class="bot-board__ghost-line"></span>
+          <span class="bot-board__ghost-line bot-board__ghost-line--short"></span>
+        </div>
+      </div>
+      <p class="bot-board__ghost-note">A bot with a name and a memory</p>
+    </div>
+    <span class="bot-board__connector"></span>
+    <div class="bot-board__lane">
+      <h3 class="bot-board__lane-title">Workspaces</h3>
+      <div class="bot-board__ghost-cards">
+        <div class="bot-board__ghost-card">
+          <span class="bot-board__ghost-line bot-board__ghost-line--short"></span>
+          <span class="bot-board__ghost-block"></span>
+        </div>
+      </div>
+      <p class="bot-board__ghost-note">Where it starts sessions</p>
+    </div>
+    <span class="bot-board__connector"></span>
+    <div class="bot-board__lane">
+      <h3 class="bot-board__lane-title">Outputs</h3>
+      <div class="bot-board__ghost-cards">
+        <div class="bot-board__ghost-card">
+          <span class="bot-board__ghost-line bot-board__ghost-line--short"></span>
+          <span class="bot-board__ghost-line"></span>
+        </div>
+      </div>
+      <p class="bot-board__ghost-note">Pull requests · Routines · Sessions</p>
+    </div>
+  </div>`;
+}
+
+export function renderBotsBoard(props: BotsBoardProps) {
+  const { board } = props;
+  const intro = board.empty
+    ? html`<div class="bot-board__intro">
+        <div class="bot-board__intro-copy">
+          <h2 class="bot-board__title">Your first bot starts here</h2>
+          <p class="bot-board__lead">A bot is a named agent with one permanent chat, its own model, a memory and a workspace. Create one and it asks what to call it.</p>
+        </div>
+        <button type="button" class="btn primary bot-board__create" @click=${props.onCreate}>Create a bot</button>
+      </div>`
+    : html`<div class="bot-board__intro">
+        <div class="bot-board__intro-copy">
+          <h2 class="bot-board__title">Bots at a glance</h2>
+          <p class="bot-board__lead">Every bot you run, the workspaces they work in and what comes out of it.</p>
+        </div>
+        <button type="button" class="btn primary bot-board__create" @click=${props.onCreate}>Create a bot</button>
+      </div>`;
+  return html`<div class="bot-workspace bot-workspace--board" data-testid="bots-board">
+    <header class="transcript__head chat-pane__header bot-workspace__header">
+      <div class="chat-pane__header-leading">
+        ${props.mobileNav ? html`<button class="btn btn--ghost btn--icon chat-icon-btn chat-pane__nav-toggle" type="button" aria-label="Open navigation"
+          aria-controls="primary-navigation-drawer" aria-expanded="false" @click=${props.onToggleNavigation}>${icons.menu}</button>` : nothing}
+        <div class="transcript__identity chat-pane__crumbs"><h2 class="transcript__title chat-pane__session-title">Bots</h2></div>
+      </div>
+    </header>
+    <div class="bot-board">
+      <div class="bot-board__inner">
+        ${intro}
+        ${board.empty ? renderBoardGhost() : html`<div class="bot-board__tray">
+          <section class="bot-board__lane bot-board__lane--bots" aria-labelledby="bots-board-lane-bots">
+            <h3 class="bot-board__lane-title" id="bots-board-lane-bots">Your bots</h3>
+            <ul class="bot-board__cards" aria-label="Bots on this gateway">${board.bots.map((card) => renderBoardBot(card, props))}</ul>
+            ${board.bots.length ? nothing : html`<p class="bot-board__empty-note">No bots to show</p>`}
+          </section>
+          <span class="bot-board__connector" aria-hidden="true"></span>
+          <section class="bot-board__lane bot-board__lane--workspaces" aria-labelledby="bots-board-lane-workspaces">
+            <h3 class="bot-board__lane-title" id="bots-board-lane-workspaces">Workspaces</h3>
+            <ul class="bot-board__cards" aria-label="Workspaces bots started">${board.workspaces.map((workspace) => renderBoardWorkspace(workspace, props))}</ul>
+            ${board.workspaces.length ? nothing : html`<p class="bot-board__empty-note">No workspaces yet</p>`}
+            ${board.moreWorkspaces > 0 ? html`<p class="bot-board__more">${board.moreWorkspaces} more ${board.moreWorkspaces === 1 ? "workspace" : "workspaces"} in the bot panels</p>` : nothing}
+          </section>
+          <span class="bot-board__connector" aria-hidden="true"></span>
+          <section class="bot-board__lane bot-board__lane--outputs" aria-labelledby="bots-board-lane-outputs">
+            <h3 class="bot-board__lane-title" id="bots-board-lane-outputs">Outputs</h3>
+            <ul class="bot-board__cards" aria-label="What bots produced">${board.outputs.map(renderBoardOutput)}</ul>
+          </section>
+        </div>`}
+      </div>
     </div>
   </div>`;
 }

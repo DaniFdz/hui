@@ -10,6 +10,8 @@ test("on a phone held either way Open navigation shows the rail and sidebar draw
   const close = screen.getByRole("button", { name: "Close navigation", expanded: true });
   const rail = screen.getByLabel("Primary navigation");
   const destination = rail.getByLabel("Usage", { exact: true });
+  const railAgents = rail.getByLabel("Agents", { exact: true });
+  const railBots = rail.getByLabel("Bots", { exact: true });
   const review = screen.getByRole("button", "Review update");
 
   for (const orientation of ["portrait", "landscape"] as const) {
@@ -32,6 +34,16 @@ test("on a phone held either way Open navigation shows the rail and sidebar draw
     await expect.poll(() => hui.reachable(screen.getByRole("button", "Start session"))).toBe(false);
     await expect.poll(() => hui.reachable(review)).toBe(false);
     expect(await hui.overflowsSideways()).toBe(false);
+    // The rail's Agents and Bots entries swap the sidebar's list and keep the drawer open, so the operator picks one
+    // more item with one tap; a page destination below still closes the drawer.
+    await railBots.tap();
+    await expect.poll(() => hui.url()).toMatch(/\/bots$/u);
+    await expect(close).toBeVisible();
+    await expect(screen.getByPlaceholder("Search bots")).toBeVisible();
+    await railAgents.tap();
+    await expect.poll(() => hui.url()).toMatch(/:\d+\/$/u);
+    await expect(close).toBeVisible();
+    await expect(screen.getByPlaceholder("Search sessions")).toBeVisible();
     await destination.tap();
     await expect(screen.getByTestId("page-title")).toHaveText("Usage");
     await expect(open).toBeVisible();

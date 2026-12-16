@@ -1,4 +1,4 @@
-/** On a phone the navigation drawer spends its width on the session names and keeps one trailing control per row, and a drag from the chat's left edge pulls it open (SHELL-054, SHELL-055). */
+/** On a phone the navigation drawer spends its width on the session names and keeps one trailing control per row, a drag from the chat's left edge pulls it open, and choosing Agents or Bots on the rail swaps its side list with the drawer still open (SHELL-011, SHELL-054, SHELL-055). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
@@ -54,4 +54,24 @@ test("a drag from a chat's left edge pulls the navigation drawer open, while a s
   await screen.tapAt({ x: phone.width - 12, y: phone.height / 2 });
   await expect(open).toBeFocused();
   await expect(open).toHaveAttribute("aria-expanded", "false");
+});
+
+test("a phone keeps the navigation drawer open when the rail swaps its side list under a chat's own toggle", { tags: ["SHELL-011"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const title = "Swap the side list";
+  const session = await hui.createSession({ title });
+  await hui.phoneScreen();
+  await hui.open(`/sessions/${session.id}`);
+  // The chat draws the leading Open navigation toggle in its own header, and the topbar toggle stays hidden under it.
+  await screen.getByTestId("chat-header").getByRole("button", "Open navigation").tap();
+  const rail = screen.getByLabel("Primary navigation");
+  await expect(screen.getByPlaceholder("Search sessions")).toBeVisible();
+  await expect(screen.getByRole("button", { name: "Close navigation", expanded: true })).toBeVisible();
+  // Agents keeps view home (the chat was home too), so only the drawer's own state tells the fresh topbar toggle
+  // and main that the drawer is still open.
+  await rail.getByLabel("Agents", { exact: true }).tap();
+  await expect.poll(() => hui.url()).toMatch(/:\d+\/$/u);
+  const close = screen.getByRole("button", { name: "Close navigation", expanded: true });
+  await expect(close).toBeVisible();
+  await expect(close).toHaveAttribute("aria-expanded", "true");
+  await expect(screen.getByPlaceholder("Search sessions")).toBeVisible();
 });

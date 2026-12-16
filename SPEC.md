@@ -61,7 +61,11 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   auxiliary sidebar and the main area. Selecting Agents shows the session list,
   with **Search sessions** always visible directly below the sidebar header;
   selecting Bots opens `/bots` with the roster, **Search bots**, New bot and its
-  menu; selecting Sessions opens `/new-session` with the New Session form and
+  menu, and its landing in the main area is the bot board: a card for every
+  visible bot, the workspaces their started sessions live in and the pull
+  requests, routines and sessions they produced (decision below), empty with
+  *Your first bot starts here* and **Create a bot** while no bot exists;
+  selecting Sessions opens `/new-session` with the New Session form and
   the session list titled Sessions; selecting Settings keeps the rail visible and
   lists the Settings pages; page destinations such as Usage let the content take
   the auxiliary sidebar's width. The Sessions registry page stays reachable at
@@ -83,12 +87,14 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   that the arrow keys also move, 16px a press and 48px with Shift. Narrow screens
   show one navigation drawer holding the rail beside the auxiliary sidebar, at
   its own width, with no boundary; a page destination's drawer is the rail alone.
-  Settings uses that same drawer. There a session row keeps one trailing control,
-  its **Actions** menu, which also carries **Pin session**, and gives its name
-  the width that saves. Dragging right from the screen's left edge pulls the
-  drawer open with the finger. Nothing covers the chat there, so a tap or a
-  vertical scroll at the edge works as before. **Open navigation** remains the
-  click and keyboard path.
+  Settings uses that same drawer. Choosing Agents or Bots on the rail swaps the
+  auxiliary sidebar's list with the drawer still open, while any other rail
+  destination or a chosen list row closes it. There a session row keeps one
+  trailing control, its **Actions** menu, which also carries **Pin session**,
+  and gives its name the width that saves. Dragging right from the screen's left
+  edge pulls the drawer open with the finger. Nothing covers the chat there, so
+  a tap or a vertical scroll at the edge works as before. **Open navigation**
+  remains the click and keyboard path.
 - The right-hand Work pane and the bot panel share the same panel chrome: a 48px
   header with the page title or tabs, the same icon buttons for Expand/Maximize
   and Close/Hide, the same resizable left edge, surface and narrow-screen
@@ -3737,16 +3743,29 @@ right-hand panel, unified between bots and sessions.
   pages. Page destinations without a list use the width themselves. The sidebar
   stays resizable and collapsible; collapsing hides only the auxiliary column,
   not the rail, and the restore control sits where the collapse toggle was.
-- **Bots destination.** `/bots` is a route of its own: its landing explains
-  that a bot can be chosen from the sidebar or created; `/bots/<id>` opens a
-  bot's chat with Bots marked current on the rail.
+- **Bots destination.** `/bots` is a route of its own: its landing is the bot
+  board, drawn from the gateway's own bots and their started-session work queues
+  with no seed data. It shows the bots that are neither archived nor hidden as
+  cards, the workspaces their started sessions live in (one card per worker and
+  folder, with the latest session update and its lane and an activity strip),
+  and the three outputs: pull requests, routines and sessions started. A bot
+  card opens `/bots/<id>` and a workspace card its latest session. With no bots
+  the board is empty: an illustrated empty state saying *Your first bot starts
+  here* with **Create a bot**. `/bots/<id>` opens a bot's chat with Bots marked
+  current on the rail.
 - **Shared right-panel chrome.** The Work pane and the bot panel use the same
   `hui-side-panel` header, title, icon buttons, left-edge resizer and surface
   (`styles/side-panel.css`): a 48px header, the same control sizes and the same
   narrow treatment. Their content and open/closed behavior stay their own.
 - **One narrow drawer.** Below the drawer breakpoint the rail and the active
   auxiliary sidebar slide in together from **Open navigation**; Settings uses the
-  same drawer. Choosing a rail destination or a list row closes it.
+  same drawer. Choosing Agents or Bots on the rail swaps the side list with the
+  drawer still open (Search sessions ↔ Search bots), so the next list row is one
+  tap away; choosing any other rail destination or a list row closes it, as do a
+  tap outside, Escape and back. The sidebar's `data-open` is set imperatively by
+  `setNavigationDrawer` and kept across re-renders, so a view change beneath an
+  open drawer leaves it open and the fresh toggle and main region take their
+  attributes from the drawer's state.
 
 ### A bot's prompt is four files, and only two of them travel (2026-10-25)
 

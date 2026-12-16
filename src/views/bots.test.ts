@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import { botCallsLabel, botModelLabel, botTaggingLabel } from "./bot-settings.ts";
-import { renderBotPanel, renderBotRoster, type BotPanelProps, type BotRosterProps } from "./bots.ts";
+import { renderBotPanel, renderBotRoster, renderBotsBoard, type BotPanelProps, type BotRosterProps } from "./bots.ts";
+import { buildBotsBoard } from "../lib/bots/board.ts";
 import type { RunStatusProps } from "./chat/run-status.ts";
 import type { WatcherActivityProps } from "./chat/watcher-activity.ts";
 import type { BotView } from "../lib/bots/bots.ts";
@@ -892,4 +893,137 @@ test("the bot panel's Work Tree draws live children and folds finished ones behi
   assert.ok(handler, "the finished toggle carries a click handler");
   handler({});
   assert.equal(toggles, 1, "the toggle reports to the bots controller");
+});
+
+/* ── the Bots landing board ───────────────────────────────────────────────── */
+
+test("the Bots landing board's empty state explains a bot, offers Create a bot, and draws a decorative three-lane illustration", () => {
+  const board = buildBotsBoard({ bots: [], work: new Map() });
+  const page = markup(renderBotsBoard({ board, mobileNav: true, onToggleNavigation: () => {}, onOpenBot: () => {}, onOpenSession: () => {}, onCreate: () => {} }));
+  assert.match(page, /<div class="bot-workspace bot-workspace--board" data-testid="bots-board">/u);
+  assert.match(page, /aria-label="Open navigation"\s+aria-controls="primary-navigation-drawer" aria-expanded="false"/u);
+  assert.match(page, /<h2 class="transcript__title chat-pane__session-title">Bots<\/h2>/u);
+  assert.match(page, />Your first bot starts here</u);
+  assert.match(page, /A bot is a named agent with one permanent chat, its own model, a memory and a workspace\. Create one and it asks what to call it\./u);
+  assert.equal(page.match(/>Create a bot</gu)?.length, 1);
+  assert.match(page, /class="bot-board__tray bot-board__tray--ghost" aria-hidden="true"/u);
+  for (const label of ["Your bots", "Workspaces", "Outputs"]) {
+    assert.match(page, new RegExp(`<h3 class="bot-board__lane-title">${label}</h3>`, "u"));
+  }
+  for (const note of ["A bot with a name and a memory", "Where it starts sessions", "Pull requests · Routines · Sessions"]) {
+    assert.ok(page.includes(note), note);
+  }
+  assert.doesNotMatch(page, /No bots yet/u);
+  assert.doesNotMatch(page, />New bot</u);
+  assert.doesNotMatch(page, /Import bot…/u);
+  // The connectors inside the illustration are decoration, inside the aria-hidden tray.
+  const ghost = page.slice(page.indexOf('class="bot-board__tray bot-board__tray--ghost"'));
+  assert.match(ghost, /aria-hidden="true"/u);
+  assert.equal(ghost.match(/class="bot-board__connector"/gu)?.length, 2);
+  // Without a phone drawer there is no Open navigation button.
+  const wide = markup(renderBotsBoard({ board, mobileNav: false, onToggleNavigation: () => {}, onOpenBot: () => {}, onOpenSession: () => {}, onCreate: () => {} }));
+  assert.doesNotMatch(wide, /aria-label="Open navigation"/u);
+});
+
+test("the populated board draws real bot and workspace links, lane names, outputs and decorative activity bars", () => {
+  const ada = botView("ada", { name: "Ada", title: "Reviewer", status: "running", routines: 2, updatedAt: at(5), avatar: { color: "#d23ce0" } });
+  const bo = botView("bo", { name: "Bo", updatedAt: at(4) });
+  const extras = Array.from({ length: 9 }, (_, index) => startedSession(`s-extra-${index}`, `Extra ${index}`, { cwd: `/work/extra-${index}`, updatedAt: at(index + 1) }));
+  const work = botWorkQueues(new Map([
+    ["ada", [
+      startedSession("s-latest", "Answer the review", { cwd: "/work/alpha", displayCwd: "~/work/alpha", status: "waiting", updatedAt: at(45), pullRequests: [{ number: 42, repository: "acme/web", url: "https://github.com/acme/web/pull/42", title: "Review the board" }] }),
+      startedSession("s-run", "Run the board", { cwd: "/work/alpha", displayCwd: "~/work/alpha", status: "running", updatedAt: at(44), pullRequests: [{ number: 42, repository: "acme/web", url: "https://github.com/acme/web/pull/42" }] }),
+      ...extras,
+    ]],
+    ["bo", [startedSession("s-bo", "Helper pass", { cwd: "/work/alpha", displayCwd: "~/work/alpha", updatedAt: at(43) })]],
+  ]));
+  const board = buildBotsBoard({ bots: [ada, bo], work });
+  assert.equal(board.workspaces.length, 8);
+  assert.equal(board.moreWorkspaces, 2);
+  const page = markup(renderBotsBoard({ board, mobileNav: false, onToggleNavigation: () => {}, onOpenBot: () => {}, onOpenSession: () => {}, onCreate: () => {} }));
+  assert.match(page, /data-testid="bots-board"/u);
+  assert.match(page, /Every bot you run, the workspaces they work in and what comes out of it\./u);
+  assert.equal(page.match(/>Create a bot</gu)?.length, 1, "one Create a bot button in the intro, and no button inside the cards");
+  assert.equal(page.match(/<button/gu)?.length, 1, "outputs and cards draw no buttons");
+  assert.doesNotMatch(page, />New bot</u);
+  assert.doesNotMatch(page, /Import bot…/u);
+  for (const [id, title] of [["bots-board-lane-bots", "Your bots"], ["bots-board-lane-workspaces", "Workspaces"], ["bots-board-lane-outputs", "Outputs"]]) {
+    assert.match(page, new RegExp(`<h3 class="bot-board__lane-title" id="${id}">${title}</h3>`, "u"));
+  }
+  for (const name of ["Bots on this gateway", "Workspaces bots started", "What bots produced"]) {
+    assert.match(page, new RegExp(`aria-label="${name}"`, "u"));
+  }
+  // Bot cards are links with the plain-left-click handler, an accent color and an accessible name that starts with Open.
+  assert.match(page, /<a class="bot-card" href=\/bots\/ada style=--bot-color: #d23ce0\s+aria-label=Open Ada's chat, Reviewer: working, 11 sessions, 2 in flight/u);
+  assert.match(page, /<a class="bot-card" href=\/bots\/bo style=--bot-color: #[0-9a-f]{6}\s+aria-label=Open Bo's chat: sleeping, 1 session/u);
+  assert.doesNotMatch(page, /aria-label="Ada,/u);
+  assert.doesNotMatch(page, /aria-label="Bo,/u);
+  assert.ok(page.includes("Reviewer · working"), "the bot's title and status show in text");
+  assert.ok(page.includes("11 sessions"));
+  assert.ok(page.includes("2 in flight"));
+  assert.ok(page.includes("1 session"));
+  // The alpha workspace card: newest session, inset update, lane word, activity bars and updates count.
+  assert.match(page, /<a class="workspace-card" href=\/sessions\/s-latest style=--bot-color: #d23ce0\s+aria-label=Open Answer the review in alpha \(~\/work\/alpha\): Needs you, 3 updates/u);
+  const alphaStart = page.indexOf('href=/sessions/s-latest');
+  const alpha = page.slice(alphaStart, page.indexOf("</a>", alphaStart));
+  assert.ok(alpha.includes("alpha"));
+  assert.ok(alpha.includes("~/work/alpha"));
+  assert.ok(alpha.includes(">Ada<"));
+  assert.ok(alpha.includes(">Answer the review<"));
+  assert.ok(alpha.includes(">Needs you<"));
+  assert.ok(alpha.includes(">3 updates<"));
+  assert.match(alpha, /class="workspace-card__bars" aria-hidden="true" data-testid="workspace-activity"/u);
+  assert.equal(alpha.match(/class="workspace-card__bar"/gu)?.length, 3);
+  assert.match(alpha, /class="workspace-card__bar" data-lane=needs-you style=--bot-color: #d23ce0/u);
+  assert.match(alpha, /class="workspace-card__dot" style=--bot-color: #d23ce0/u);
+  assert.equal(page.match(/class="bot-board__connector" aria-hidden="true"/gu)?.length, 2);
+  assert.match(page, />2 more workspaces in the bot panels</u);
+  // Outputs: static cards with icon, label, count and detail.
+  const outputsStart = page.indexOf('aria-label="What bots produced"');
+  const outputs = page.slice(outputsStart);
+  assert.ok(outputs.includes("Pull requests"));
+  assert.ok(outputs.includes("Routines"));
+  assert.ok(outputs.includes("Sessions started"));
+  assert.match(outputs, /data-output=pull-requests/u);
+  assert.match(outputs, /class="output-card__count">1</u);
+  assert.match(outputs, /class="output-card__detail">#42 · Review the board</u);
+  assert.match(outputs, /class="output-card__count">2</u);
+  assert.match(outputs, /class="output-card__detail">2 scheduled</u);
+  assert.match(outputs, /class="output-card__count">12</u);
+  assert.match(outputs, /class="output-card__detail">Answer the review</u);
+  assert.doesNotMatch(outputs, /<button|<a /u, "outputs are static cards");
+});
+
+test("board links name the title, folder, worker and lane their cards show", () => {
+  const titled = botView("ada", { name: "Ada", title: "Reviewer", status: "running", updatedAt: at(5), avatar: { color: "#d23ce0" } });
+  const work = botWorkQueues(new Map([["ada", [
+    startedSession("s-remote", "Remote review", { cwd: "/repo/alpha", displayCwd: "devbox:/repo/alpha", status: "waiting", updatedAt: at(9), worker: { id: "w1", name: "devbox" } }),
+  ]]]));
+  const board = buildBotsBoard({ bots: [titled], work });
+  const page = markup(renderBotsBoard({ board, mobileNav: false, onToggleNavigation: () => {}, onOpenBot: () => {}, onOpenSession: () => {}, onCreate: () => {} }));
+  assert.match(page, /aria-label=Open Ada's chat, Reviewer: working, 1 session/u, "a titled bot's link carries its title and activity");
+  assert.match(page, /aria-label=Open Remote review in alpha \(devbox:\/repo\/alpha\) on devbox: Needs you, 1 update/u,
+    "a remote workspace's link carries its folder, display path, worker and lane");
+  assert.doesNotMatch(page, /aria-label="(?:Ada|Remote review),/u, "no link's name starts with the name and a comma");
+});
+
+test("the board's styles scroll in the workspace, grid without overflow, keep bot color to accents and hide connectors at 640px", () => {
+  const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
+  const start = css.indexOf("/* ── Bots landing board");
+  assert.ok(start >= 0, "the board's own section exists");
+  const section = css.slice(start);
+  assert.doesNotMatch(section, /backdrop-filter/u);
+  assert.match(between(section, ".bot-board {", "}"), /overflow-y:\s*auto;/u, "the board scrolls in the workspace, not the page");
+  assert.match(between(section, ".bot-board {", "}"), /min-height:\s*0;/u, "and can shrink to the workspace's height");
+  assert.match(between(section, ".bot-board__cards {", "}"), /repeat\(auto-fit, minmax\(min\(100%, 160px\), 1fr\)\)/u,
+    "cards reflow into columns without overflowing a narrow lane");
+  assert.match(between(section, ".bot-card__name,", "}"), /text-overflow:\s*ellipsis;/u, "long names clip in their cards");
+  assert.match(between(section, ".bot-board__tray--ghost {", "}"), /border-style:\s*dashed;/u);
+  assert.match(section, /box-shadow:\s*var\(--focus-ring\);/u, "a card shows the focus ring");
+  assert.doesNotMatch(section, /^\s*color:[^;\n]*--bot-color/mu, "the bot's color is never a text color");
+  assert.match(section, /background:\s*var\(--bot-color,\s*var\(--accent\)\);/u, "it fills the accent rules, dots and bars");
+  assert.match(section, /@media \(hover: hover\)/u, "hover styles stay behind a hover-capable pointer");
+  const small = mediaBlocks(section).find(({ prelude }) => prelude === "(max-width: 640px)");
+  assert.ok(small, "the 640px media query exists");
+  assert.match(small.body, /\.bot-board__connector\s*\{\s*display:\s*none;/u, "and hides the connectors on a narrow screen");
 });

@@ -61,7 +61,7 @@ const cases: UseCase[] = [
     id: "SHELL-005",
     title: "Open a session, the Bots destination or a bot's chat from its address",
     behaviour:
-      "Loading `/sessions/<id>` opens that session's conversation, and a reload brings back the same conversation; `/bots` opens the Bots destination with Bots current on the rail, its landing in the main area and the roster in the sidebar; `/bots/<id>` opens that bot's chat with Bots current. An address whose session no longer exists lands on Home once the session list has loaded.",
+      "Loading `/sessions/<id>` opens that session's conversation, and a reload brings back the same conversation; `/bots` opens the Bots destination with Bots current on the rail, the bots board in the main area (a card per visible bot, workspace cards from its started sessions and the pull requests, routines and sessions started) and the roster in the sidebar; `/bots/<id>` opens that bot's chat with Bots current. An address whose session no longer exists lands on Home once the session list has loaded.",
     spec: [BEHAVIOUR, "docs/api.md#gateway-lifecycle-boundary"],
     surfaces: ["nav:session", "nav:bot", "route:POST /__hui/sessions/:id/open"],
     journeys: ["shell-navigation", "visual-parity-2026-09-24"],
@@ -97,7 +97,7 @@ const cases: UseCase[] = [
     id: "SHELL-011",
     title: "Use the navigation drawer on a narrow screen",
     behaviour:
-      "On a phone-sized or short landscape screen the navigation drawer is hidden behind **Open navigation**. Opening it shows the icon rail beside the active auxiliary sidebar (sessions, bots or Settings pages), and the button reads **Close navigation**; the content and any update notice behind it cannot be reached. Choosing a rail destination or a list row closes the drawer and opens that screen; tapping outside the drawer closes it and returns focus to **Open navigation**. Nothing overflows horizontally.",
+      "On a phone-sized or short landscape screen the navigation drawer is hidden behind **Open navigation**. Opening it shows the icon rail beside the active auxiliary sidebar (sessions, bots or Settings pages), and the button reads **Close navigation**; the content and any update notice behind it cannot be reached. Choosing Agents or Bots on the rail keeps the drawer open and swaps the side list (Search sessions ↔ Search bots); choosing any other rail destination or a list row closes the drawer and opens that screen. Tapping outside the drawer closes it and returns focus to **Open navigation**. Nothing overflows horizontally.",
     spec: [BEHAVIOUR, LAYOUT],
     surfaces: ["nav:page"],
     journeys: ["shell-navigation", "update-notice", "openclaw-primary-ui-parity", "visual-parity-2026-09-24"],

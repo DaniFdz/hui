@@ -8,10 +8,13 @@ import {
   filterSessionGroups,
   isSessionGroupCollapsed,
   PRIMARY_NAV,
+  railKeepsDrawer,
+  railLink,
   renderSidebar,
   setNavigationDrawer,
   SHELL_DRAWER_DEFAULT_OPEN,
   SHELL_NARROW_MEDIA,
+  syncNavigationDrawerControls,
 } from "./shell.ts";
 import { sessionAccessibleName, sessionGlyph } from "../lib/session/labels.ts";
 import {
@@ -785,6 +788,163 @@ test("navigation drawer makes main inert and clears it before returning focus", 
   assert.equal(attributes.get("aria-expanded"), "false");
   assert.equal(attributes.get("aria-label"), "Open navigation");
   assert.deepEqual(sequence, ["set-inert", "clear-inert", "focus-trigger"]);
+});
+
+test("only Agents and Bots keep the phone drawer open when the rail is tapped", () => {
+  assert.equal(railKeepsDrawer("agents"), true, "the brand and Agents swap the sidebar's list");
+  assert.equal(railKeepsDrawer("bots"), true, "Bots swaps it too");
+  for (const destination of ["page", "extension", "settings"] as const) {
+    assert.equal(railKeepsDrawer(destination), false, `${destination} draws a page in main and closes the drawer`);
+  }
+  const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
+  const rail = source.slice(source.indexOf("function renderRail"), source.indexOf("function renderSidebarHeader"));
+  // The brand and Agents open the same destination, so both links read the rule the same way.
+  assert.equal(rail.split('railLink(event, props.onOpenAgents, railKeepsDrawer("agents"))').length - 1, 2);
+  assert.match(rail, /railLink\(event, props\.onOpenBots, railKeepsDrawer\("bots"\)\)/u);
+  assert.match(rail, /railLink\(event, \(\) => props\.onOpenPage\(page\), railKeepsDrawer\("page"\)\)/u);
+  assert.match(rail, /railLink\(event, \(\) => props\.onOpenExtensionPage\(page\.id\), railKeepsDrawer\("extension"\)\)/u);
+  assert.match(rail, /railLink\(event, props\.onOpenSettings, railKeepsDrawer\("settings"\)\)/u);
+});
+
+test("a rail link that swaps the sidebar leaves the open drawer alone, while a page destination closes it", () => {
+  class FakeElement {}
+  vi.stubGlobal("HTMLElement", FakeElement);
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  try {
+    const attributes = new Map<string, string>();
+    const trigger = { setAttribute: (name: string, value: string) => attributes.set(name, value), focus: () => undefined };
+    const sidebar = {
+      dataset: { open: "true" } as DOMStringMap,
+      closest: (selector: string) => selector === ".app-shell" ? shell : null,
+      querySelector: () => null,
+      parentElement: null,
+    };
+    const shell = {
+      querySelector(selector: string) {
+        if (selector === ".sidebar") return sidebar;
+        if (selector === ".topbar-nav-toggle") return trigger;
+        return null;
+      },
+      toggleAttribute: () => true,
+    };
+    const calls: string[] = [];
+    const click = (destination: Parameters<typeof railKeepsDrawer>[0], init: Partial<MouseEvent> = {}) => {
+      const currentTarget = new FakeElement();
+      Object.assign(currentTarget, { closest: (selector: string) => selector === ".app-shell" ? shell : null });
+      const event = {
+        button: 0, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,
+        currentTarget, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; },
+        ...init,
+      };
+      railLink(event as unknown as MouseEvent, () => { calls.push(destination); }, railKeepsDrawer(destination));
+      return event;
+    };
+    const agents = click("agents");
+    assert.equal(agents.defaultPrevented, true, "the app handles the navigation");
+    assert.equal(sidebar.dataset.open, "true", "Agents swaps the sidebar, so the phone drawer stays open");
+    const bots = click("bots");
+    assert.equal(bots.defaultPrevented, true);
+    assert.equal(sidebar.dataset.open, "true", "Bots swaps the sidebar too");
+    // A modifier click keeps the browser's own link behaviour: no navigation and no drawer change.
+    const modified = click("bots", { ctrlKey: true });
+    assert.equal(modified.defaultPrevented, false);
+    assert.equal(sidebar.dataset.open, "true");
+    const settings = click("settings");
+    assert.equal(settings.defaultPrevented, true);
+    assert.equal(sidebar.dataset.open, "false", "Settings draws a page in main, so the drawer closes");
+    assert.equal(attributes.get("aria-label"), "Open navigation");
+    assert.deepEqual(calls, ["agents", "bots", "settings"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("the sidebar's data-open is static so a re-render never closes an open drawer", () => {
+  const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
+  assert.match(source, new RegExp(`data-open="${String(SHELL_DRAWER_DEFAULT_OPEN)}"`, "u"), "the aside ships closed as a plain attribute");
+  assert.doesNotMatch(source, /data-open=\$\{/u, "a Lit binding would rewrite it on every render");
+});
+
+test("syncNavigationDrawerControls tells freshly rendered controls an open drawer is open without moving focus", () => {
+  const inert: boolean[] = [];
+  const marks: boolean[] = [];
+  const state = () => ({ attributes: new Map<string, string>(), focused: 0 });
+  const chatPane = { ...state(), setAttribute(name: string, value: string) { this.attributes.set(name, value); }, focus() { this.focused += 1; } };
+  const topbar = { ...state(), setAttribute(name: string, value: string) { this.attributes.set(name, value); }, focus() { this.focused += 1; } };
+  const main = { toggleAttribute: (_name: string, force: boolean) => { inert.push(force); return force; } };
+  const notice = { toggleAttribute: (_name: string, force: boolean) => { inert.push(force); return force; } };
+  let chatPanePresent = true;
+  const shell = {
+    querySelector(selector: string) {
+      if (selector === ".chat-pane__nav-toggle") return chatPanePresent ? chatPane : null;
+      if (selector === ".topbar-nav-toggle") return topbar;
+      if (selector === ".main") return main;
+      return null;
+    },
+    toggleAttribute: (name: string, force: boolean) => {
+      if (name === "data-hui-drawer-open") marks.push(force);
+      return force;
+    },
+  };
+  const sidebar = {
+    dataset: { open: "true" } as DOMStringMap,
+    closest(selector: string) {
+      if (selector === ".app-shell") return shell;
+      if (selector === ".hui-application") {
+        return { querySelector: (query: string) => query === ":scope > .hui-update-notice" ? notice : null };
+      }
+      return null;
+    },
+    querySelector: () => null,
+    focus() { throw new Error("a re-sync must not focus the sidebar"); },
+  } as unknown as HTMLElement;
+
+  syncNavigationDrawerControls(sidebar);
+  assert.equal(chatPane.attributes.get("aria-expanded"), "true", "the chat pane's toggle leads, as in setNavigationDrawer");
+  assert.equal(chatPane.attributes.get("aria-label"), "Close navigation");
+  assert.equal(topbar.attributes.size, 0, "the fallback toggle is untouched while the leading one exists");
+  assert.deepEqual(inert, [true, true], "main and the update notice are unreachable behind the drawer");
+  assert.equal(chatPane.focused + topbar.focused, 0, "no focus moves");
+  assert.equal(sidebar.dataset.open, "true", "the open drawer stays open");
+
+  // With the leading toggle gone the fallback is told instead, and a closed drawer normalizes to closed.
+  chatPanePresent = false;
+  sidebar.dataset.open = "false";
+  syncNavigationDrawerControls(sidebar);
+  assert.equal(topbar.attributes.get("aria-expanded"), "false");
+  assert.equal(topbar.attributes.get("aria-label"), "Open navigation");
+  assert.deepEqual(inert, [true, true, false, false]);
+  assert.deepEqual(marks, [true, false], "the shell's marker follows the drawer the re-sync was given");
+  assert.equal(chatPane.focused + topbar.focused, 0, "a closed normalization moves no focus either");
+});
+
+test("the shell marks an open drawer and clears the mark when it closes, so a render can check it in one read", () => {
+  const marks: boolean[] = [];
+  const shell = {
+    querySelector: () => null,
+    toggleAttribute: (name: string, force: boolean) => {
+      if (name === "data-hui-drawer-open") marks.push(force);
+      return force;
+    },
+  };
+  const sidebar = {
+    dataset: {} as DOMStringMap,
+    closest: (selector: string) => selector === ".app-shell" ? shell : null,
+    querySelector: () => null,
+    parentElement: null,
+  } as unknown as HTMLElement;
+  const narrow = controlledMedia();
+
+  setNavigationDrawer(sidebar, true, false, narrow.media);
+  assert.deepEqual(marks, [true], "opening the drawer marks the shell it sits in");
+  setNavigationDrawer(sidebar, false, true);
+  assert.deepEqual(marks, [true, false], "closing it clears the mark in the same transaction");
+  sidebar.dataset.open = "true";
+  syncNavigationDrawerControls(sidebar);
+  assert.deepEqual(marks, [true, false, true], "a render's re-sync keeps the mark in step with the drawer");
+  sidebar.dataset.open = "false";
+  syncNavigationDrawerControls(sidebar);
+  assert.deepEqual(marks, [true, false, true, false]);
 });
 
 test("a back press closes the narrow drawer and leaves a wide sidebar alone", () => {

@@ -835,11 +835,21 @@ function sidebarContext(props: ShellProps): SidebarContext {
 /** The compact icon-only destination rail: Agents, Bots, page destinations, the gateway picker and Settings. */
 const botRailIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg`<rect x="3" y="11" width="18" height="10" rx="2" /><circle cx="12" cy="5" r="2" /><path d="M12 7v4" /><path d="M8 16h.01M16 16h.01" />`}</svg>`;
 
-/** Left-click navigation shared by the rail: modifiers keep the browser's own link behaviour, and a narrow drawer closes. */
-function railLink(event: MouseEvent, navigate: () => void) {
+/** Which list a rail destination opens in the auxiliary sidebar. Agents and Bots (and the PI brand, which opens
+ * Agents) swap only that list, so a phone keeps the drawer open for the operator's next tap; every other destination
+ * draws a page in main and closes the drawer. */
+export type RailDestination = "agents" | "bots" | "settings" | "page" | "extension";
+
+export function railKeepsDrawer(destination: RailDestination): boolean {
+  return destination === "agents" || destination === "bots";
+}
+
+/** Left-click navigation shared by the rail: modifiers keep the browser's own link behaviour, and a narrow drawer
+ * closes unless the destination swaps the sidebar's list beneath it. */
+export function railLink(event: MouseEvent, navigate: () => void, keepDrawer = false) {
   if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  closeContainingDrawer(event, false, true);
+  if (!keepDrawer) closeContainingDrawer(event, false, true);
   navigate();
 }
 
@@ -913,7 +923,7 @@ function renderRail(props: ShellProps) {
       href="/"
       aria-label="PI"
       draggable="false"
-      @click=${(event: MouseEvent) => railLink(event, props.onOpenAgents)}
+      @click=${(event: MouseEvent) => railLink(event, props.onOpenAgents, railKeepsDrawer("agents"))}
     >
       <img src="/pi-logo-3d.png" alt="" aria-hidden="true" />
     </a>
@@ -925,7 +935,7 @@ function renderRail(props: ShellProps) {
       data-hui-tooltip="Agents"
       aria-current=${agentsActive ? "page" : "false"}
       draggable="false"
-      @click=${(event: MouseEvent) => railLink(event, props.onOpenAgents)}
+      @click=${(event: MouseEvent) => railLink(event, props.onOpenAgents, railKeepsDrawer("agents"))}
     >${icons.messageSquare}<span class="sr-only">Agents</span></a>
     <a
       href=${navigationPath({ kind: "bots" })}
@@ -935,7 +945,7 @@ function renderRail(props: ShellProps) {
       data-hui-tooltip="Bots"
       aria-current=${botsActive ? "page" : "false"}
       draggable="false"
-      @click=${(event: MouseEvent) => railLink(event, props.onOpenBots)}
+      @click=${(event: MouseEvent) => railLink(event, props.onOpenBots, railKeepsDrawer("bots"))}
     >${botRailIcon}<span class="sr-only">Bots</span>${botsUnread ? html`<span class="rail-item__dot" aria-hidden="true"></span>` : nothing}</a>
     <div class="rail-divider" role="presentation"></div>
     ${PRIMARY_NAV.map((item) => {
@@ -951,7 +961,7 @@ function renderRail(props: ShellProps) {
         data-hui-tooltip=${item.label}
         aria-current=${active ? "page" : "false"}
         draggable="false"
-        @click=${(event: MouseEvent) => railLink(event, () => props.onOpenPage(page))}
+        @click=${(event: MouseEvent) => railLink(event, () => props.onOpenPage(page), railKeepsDrawer("page"))}
       >${item.icon}<span class="sr-only">${item.label}</span>${threshold
         ? html`<span class="rail-item__count" data-testid="nav-dashboard-count">${props.dashboardNeedsCount}</span>`
         : nothing}</a>`;
@@ -966,7 +976,7 @@ function renderRail(props: ShellProps) {
         data-hui-tooltip=${page.title}
         aria-current=${active ? "page" : "false"}
         draggable="false"
-        @click=${(event: MouseEvent) => railLink(event, () => props.onOpenExtensionPage(page.id))}
+        @click=${(event: MouseEvent) => railLink(event, () => props.onOpenExtensionPage(page.id), railKeepsDrawer("extension"))}
       >${extensionPanelIcon(page.icon)}<span class="sr-only">${page.title}</span></a>`;
     })}
     <div class="rail-spacer"></div>
@@ -979,7 +989,7 @@ function renderRail(props: ShellProps) {
       data-hui-tooltip="Settings"
       aria-current=${settingsActive ? "page" : "false"}
       draggable="false"
-      @click=${(event: MouseEvent) => railLink(event, props.onOpenSettings)}
+      @click=${(event: MouseEvent) => railLink(event, props.onOpenSettings, railKeepsDrawer("settings"))}
     >${icons.settings}<span class="sr-only">Settings</span></a>
   </nav>`;
 }
@@ -1115,9 +1125,12 @@ export function renderSidebar(props: ShellProps) {
     ></button>
     ${renderRail(props)}
     <div class="shell-nav" id="primary-navigation-drawer" data-testid="shell-sidebar">
+      <!-- Static on purpose: a fresh node starts closed, matching SHELL_DRAWER_DEFAULT_OPEN (pinned false by tests),
+           and setNavigationDrawer owns data-open on the live node. A Lit binding would rewrite it to "false" on
+           every render, closing an open drawer whenever the view changes beneath it. -->
       <aside
         class="sidebar ${settings ? "settings-sidebar settings-nav" : ""} ${context === "none" ? "sidebar--none" : ""}"
-        data-open=${String(SHELL_DRAWER_DEFAULT_OPEN)}
+        data-open="false"
         tabindex="-1"
         @keydown=${(event: KeyboardEvent) => {
           if (event.key === "Escape" && props.groupMenuFor) {
@@ -1238,6 +1251,36 @@ export function closeContainingDrawer(event: Event, returnFocus = false, focusMa
   }
 }
 
+/** The attributes an open or closed drawer puts on the shell: the current trigger's name and expansion, main
+ * and the global update notice unreachable while the drawer covers them, and the shell's own mark so a render can
+ * tell an open drawer in one attribute read. Shared by setNavigationDrawer and the quiet re-sync a render does,
+ * so there is one source of truth for the state. */
+function applyNavigationDrawerState(sidebar: HTMLElement, open: boolean): HTMLButtonElement | null | undefined {
+  const shell = typeof sidebar.closest === "function"
+    ? sidebar.closest<HTMLElement>(".app-shell")
+    : null;
+  // On the shell rather than the sidebar: a render can replace the sidebar's list beneath it while the shell stays.
+  shell?.toggleAttribute("data-hui-drawer-open", open);
+  const trigger = shell?.querySelector<HTMLButtonElement>(".chat-pane__nav-toggle")
+    ?? shell?.querySelector<HTMLButtonElement>(".topbar-nav-toggle")
+    ?? sidebar.querySelector<HTMLButtonElement>(".topbar");
+  const main = shell?.querySelector<HTMLElement>(".main")
+    ?? sidebar.parentElement?.querySelector<HTMLElement>(".main");
+  trigger?.setAttribute("aria-expanded", String(open));
+  trigger?.setAttribute("aria-label", open ? "Close navigation" : "Open navigation");
+  main?.toggleAttribute("inert", open);
+  // Direct children only: the chat draws its own sleep notice with this class, and the drawer must not inert that one.
+  sidebar.closest?.(".hui-application")?.querySelector(":scope > .hui-update-notice")?.toggleAttribute("inert", open);
+  return trigger;
+}
+
+/** Re-applies an open drawer's attributes to the shell a render just drew, without moving focus: the sidebar's
+ * static data-open keeps the drawer open while a view or Settings change swaps its list, so the new header toggle
+ * and main have to be told the drawer is open. A closed drawer normalizes to closed. */
+export function syncNavigationDrawerControls(sidebar: HTMLElement) {
+  applyNavigationDrawerState(sidebar, sidebar.dataset.open === "true");
+}
+
 /** Keep the drawer's visual and accessibility states in one transaction. The
  * main region must not remain keyboard- or screen-reader-reachable behind the
  * modal drawer on narrow screens. */
@@ -1256,19 +1299,7 @@ export function setNavigationDrawer(
     unbindDrawerMedia(sidebar);
   }
   sidebar.dataset.open = String(reconciledOpen);
-  const shell = typeof sidebar.closest === "function"
-    ? sidebar.closest<HTMLElement>(".app-shell")
-    : null;
-  const trigger = shell?.querySelector<HTMLButtonElement>(".chat-pane__nav-toggle")
-    ?? shell?.querySelector<HTMLButtonElement>(".topbar-nav-toggle")
-    ?? sidebar.querySelector<HTMLButtonElement>(".topbar");
-  const main = shell?.querySelector<HTMLElement>(".main")
-    ?? sidebar.parentElement?.querySelector<HTMLElement>(".main");
-  trigger?.setAttribute("aria-expanded", String(reconciledOpen));
-  trigger?.setAttribute("aria-label", reconciledOpen ? "Close navigation" : "Open navigation");
-  main?.toggleAttribute("inert", reconciledOpen);
-  // Direct children only: the chat draws its own sleep notice with this class, and the drawer must not inert that one.
-  sidebar.closest?.(".hui-application")?.querySelector(":scope > .hui-update-notice")?.toggleAttribute("inert", reconciledOpen);
+  const trigger = applyNavigationDrawerState(sidebar, reconciledOpen);
   if (reconciledOpen && typeof sidebar.focus === "function") {
     queueMicrotask(() => sidebar.focus());
   }
