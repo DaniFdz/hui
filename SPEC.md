@@ -3632,6 +3632,45 @@ trusted local module can answer JSON routes on the gateway.
 
 ## Decisions
 
+### Software Factory (Preview) is an autonomous SPEC-to-PR workspace (2026-12-15)
+
+Sessions are lightweight interactive chats and Bots are the assistants the operator returns to; the owner
+asked for a third shape, an autonomous workspace that takes a written `SPEC` to a pull request with the
+operator deciding only what a human must decide.
+
+- **Beside everything that exists.** Software Factory sits next to Sessions, Bots, the Staff pack, the Chief of
+  Staff, the Dashboard, the Shared status board and Autonomous mode, and removes none of them. Its rail entry
+  and page header carry a `Preview` badge, and its one switch is the `labs.factory` Labs key.
+- **One global Control Room at `/factory`.** Project filter pills, a **Decision Inbox** of priority cards and
+  **Agent Lanes** drawn as stage tracks; a lane opens its own detail with a counted loop-back track, its
+  artifacts, a steer input and *Take over session*. A collapsible right sidebar holds General Chief with
+  Agent Crew telemetry, and 1-Prompt Quick Task.
+- **A hybrid engine.** The gateway owns everything deterministic and every safety decision — pipeline
+  validation, ordered stage transitions, loop-back budgets, the lane and artifact ledger, crash recovery,
+  worktree lifecycle and stall detection, with one automated nudge and then a `Lane stalled` card. A thin
+  lane leader runs in its own Pi Durable conversation, delegates through fresh route-mapped subagents per
+  stage and per attempt, and advances only on evidence the gateway can verify, never on a claim.
+- **Four validated tools.** `factory_advance`, `factory_loop_back`, `factory_record_artifact` and
+  `factory_escalate` are the only way lane state moves, and the gateway refuses any of them from a caller that
+  is not the lane's leader.
+- **An agent-only YAML pipeline.** Linear ordered stages with `loop_to` failure arcs and `max_retries`,
+  internal fan-out and Arena; every node is an agent, so shell checks, tests and pull-request watching live in
+  the node's own `SKILL.md`. Pipelines layer globally under `~/.config/hui/factory/pipelines/` and per repo in
+  `.hui/factory.yaml`, with a built-in `default-sdlc`.
+- **Escalation in three tiers.** Auto-decide what is reversible inside the lane; spawn an Arena on a design
+  fork or a deadlocked loop, proceeding on a clear consensus; always raise a human decision for anything
+  irreversible, any security or auth boundary, a spec contradiction, a stall and any merge.
+- **A zero-context Decision Inbox card.** Each card carries its project, lane, stage and loop count, a two-line
+  impact, its evidence — diffs, screenshots, Arena comparisons, previews — and the recommended option, and one
+  click answers it and resumes the blocked lane. Factory keeps its own store and route namespace; the card is
+  not a Dashboard decision.
+- **Worker pools and one worktree per lane.** Pools in `~/.config/hui/factory/workers.yaml` route lanes over
+  live `worker_stats`, a deterministic fast path for standard strategies and the utility model for a
+  natural-language `strategy`; a lane gets its own git worktree, kept while its pull request is open and
+  cleaned on merge or close behind a dirty and unpushed-commits guard. A lane never merges.
+
+Full contract: [docs/factory-spec.md](docs/factory-spec.md).
+
 ### Touch gestures in browser takeover
 
 The browser pane and gateway negotiate an explicit live-view protocol before attaching a viewer. An incompatible or older gateway leaves input disabled and shows a reload notice instead of retrying; reload negotiates again. A refusal with an unknown reason is shown generically with its code.
