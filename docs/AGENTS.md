@@ -11,6 +11,7 @@ coverage. Product direction remains in `SPEC.md`; onboarding stays in
   message. Update it when ownership moves or a source directory is added.
 - `api.md` is the normative browser/server session contract. Update it with any route,
   event, ownership, status, or lifecycle change.
+- `factory-spec.md` is the product and architecture contract for Software Factory (Preview): its surfaces, lane engine, YAML pipeline schema, Decision Inbox, worker pools, worktree lifecycle, persistence and the module and API boundaries PRs 2–5 implement.
 - `extensions.md` is the operator reference for gateway extensions: what a
   manifest declares, what the gateway runs, and what `hui doctor` reports.
 - `control-ui-coverage.md` records measured parity with the referenced OpenClaw version.

@@ -1,0 +1,646 @@
+/** The factory's state store: `factory.json` written atomically at 0600, one writer at a time, the revision bumped by
+ * every commit, subscribers told only after a write is on disk, a missing file treated as empty while any other read
+ * error is the caller's to see, and only the newest terminal lanes kept. */
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "vitest";
+
+import { defaultPipeline } from "./pipelines.ts";
+import { FactoryStore, parseFactoryState } from "./store.ts";
+import {
+  FACTORY_ARTIFACT_LIMIT,
+  FACTORY_TERMINAL_LANE_LIMIT,
+  FACTORY_LANE_ARTIFACT_LIMIT,
+  FACTORY_STATE_VERSION,
+  FactoryValidationError,
+  answerDecision,
+  raiseDecision,
+  recordArtifact,
+} from "./state-machine.ts";
+import type { RecordArtifactInput } from "./state-machine.ts";
+import type { FactoryStoreUpdate } from "./store.ts";
+
+async function workspace(): Promise<{ dir: string; file: string; cleanup: () => Promise<void> }> {
+  const dir = await mkdtemp(join(tmpdir(), "hui-factory-store-"));
+  await mkdir(join(dir, "factory"), { recursive: true });
+  return { dir, file: join(dir, "factory", "factory.json"), cleanup: () => rm(dir, { recursive: true, force: true }) };
+}
+
+function clock(): { now: () => Date; uuid: () => string } {
+  let ticks = 0;
+  let ids = 0;
+  return {
+    now: () => new Date(Date.UTC(2024, 0, 1, 0, 0, 0) + (ticks++) * 1_000),
+    uuid: () => `id-${++ids}`,
+  };
+}
+
+const laneInput = (title: string) => ({
+  title,
+  prompt: "Make the change.",
+  repoDir: "/repos/hui",
+  cwd: "/worktrees/hui",
+  pipeline: defaultPipeline(),
+});
+
+test("a fresh store reads empty and its first write creates the file at 0600 with no temporary left behind", async () => {
+  const { dir, file, cleanup } = await workspace();
+  try {
+    const store = new FactoryStore({ file, ...clock() });
+    const empty = await store.read();
+    assert.deepEqual(empty, { version: FACTORY_STATE_VERSION, revision: 0, lanes: [], decisions: [], artifacts: [], followups: [], groupBindings: {} });
+
+    const lane = await store.createLane(laneInput("First lane"));
+    assert.equal(lane.status, "running");
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    assert.deepEqual(await readdir(join(dir, "factory")), ["factory.json"], "the temporary file was renamed into place");
+
+    const read = await store.read();
+    assert.equal(read.revision, 1);
+    assert.equal(read.lanes.length, 1);
+    assert.equal(read.lanes[0]!.id, lane.id);
+    assert.deepEqual(JSON.parse(await readFile(file, "utf8")).lanes[0].title, "First lane");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a second instance reads what the first committed, and read hands back a copy", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const first = new FactoryStore({ file, ...clock() });
+    const lane = await first.createLane(laneInput("Persisted lane"));
+    await first.completeStage({ laneId: lane.id, outcome: "passed", summary: "plan done" });
+    await first.setGroupBinding("factory", { pipeline: "default-sdlc", workerPool: "builders" });
+
+    const second = new FactoryStore({ file, ...clock() });
+    const state = await second.read();
+    assert.equal(state.revision, 3);
+    assert.equal(state.lanes[0]!.title, "Persisted lane");
+    assert.equal(state.lanes[0]!.currentStageId, "implement");
+    assert.equal(state.lanes[0]!.stageRuns[0]!.summary, "plan done");
+    assert.deepEqual(state.groupBindings, { factory: { pipeline: "default-sdlc", workerPool: "builders" } });
+
+    state.lanes[0]!.title = "mutated by the caller";
+    assert.equal((await second.read()).lanes[0]!.title, "Persisted lane", "a read never shares what the store holds");
+
+    await second.setGroupBinding("factory", {});
+    assert.deepEqual((await second.read()).groupBindings, {}, "a binding with no fields removes the group's entry");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("concurrent updates serialize without losing a lane or a revision", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const store = new FactoryStore({ file, ...clock() });
+    const created = await Promise.all(Array.from({ length: 12 }, (_, index) => store.createLane(laneInput(`Lane ${index}`))));
+    const state = await store.read();
+    assert.equal(state.lanes.length, 12);
+    assert.equal(state.revision, 12, "every committed write bumped the revision exactly once");
+    assert.deepEqual(new Set(created.map((lane) => lane.id)).size, 12, "no id was handed out twice");
+    assert.deepEqual(state.lanes.map((lane) => lane.title).sort(), created.map((lane) => lane.title).sort());
+    const onDisk = JSON.parse(await readFile(file, "utf8"));
+    assert.equal(onDisk.lanes.length, 12);
+    assert.equal(onDisk.revision, 12);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a refused mutation writes nothing, bumps nothing and notifies nobody", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const store = new FactoryStore({ file, ...clock() });
+    const lane = await store.createLane(laneInput("Guarded lane"));
+    const before = await readFile(file, "utf8");
+    const updates: FactoryStoreUpdate[] = [];
+    store.subscribe((update) => updates.push(update));
+
+    await assert.rejects(() => store.completeStage({ laneId: lane.id, stageId: "verify", outcome: "passed" }));
+    await assert.rejects(() => store.completeStage({ laneId: "ghost", outcome: "passed" }));
+    assert.equal(await readFile(file, "utf8"), before, "the file is untouched");
+    assert.equal((await store.read()).revision, 1);
+    assert.equal(updates.length, 0);
+
+    // The queue still works after a refusal.
+    const next = await store.completeStage({ laneId: lane.id, outcome: "passed" });
+    assert.equal(next.currentStageId, "implement");
+    assert.equal(updates.length, 1);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("corrupt JSON or another version reads empty, and the next write replaces the file", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    await writeFile(file, "{ not json at all");
+    const corrupt = new FactoryStore({ file, ...clock() });
+    assert.deepEqual((await corrupt.read()).lanes, []);
+    assert.equal((await corrupt.read()).revision, 0);
+    await corrupt.createLane(laneInput("After corruption"));
+    const replaced = JSON.parse(await readFile(file, "utf8"));
+    assert.equal(replaced.version, FACTORY_STATE_VERSION);
+    assert.equal(replaced.lanes.length, 1);
+
+    await writeFile(file, JSON.stringify({ version: 99, revision: 12, lanes: [{ id: "x" }], decisions: [], artifacts: [] }));
+    const wrongVersion = new FactoryStore({ file, ...clock() });
+    const state = await wrongVersion.read();
+    assert.equal(state.version, FACTORY_STATE_VERSION);
+    assert.equal(state.revision, 0);
+    assert.deepEqual(state.lanes, []);
+
+    await writeFile(file, "[]");
+    assert.deepEqual(parseFactoryState("[]").lanes, []);
+    assert.deepEqual(parseFactoryState("null").decisions, []);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("subscribers see the committed state and the transition's events, and unsubscribing stops them", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const store = new FactoryStore({ file, ...clock() });
+    const seen: FactoryStoreUpdate[] = [];
+    const unsubscribe = store.subscribe((update) => {
+      // The event a subscriber sees must describe state that is already on disk.
+      assert.ok(update.state.lanes.length >= 1);
+      seen.push(update);
+    });
+    const lane = await store.createLane(laneInput("Watched lane"));
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0]!.revision, 1);
+    assert.deepEqual(seen[0]!.events.map((event) => event.type), ["lane.created", "stage.started"]);
+    assert.equal(seen[0]!.state.lanes[0]!.id, lane.id);
+
+    const decision = await store.raiseDecision({
+      laneId: lane.id,
+      impact: { headline: "Approve", detail: "Waiting for the operator." },
+      options: [{ id: "go", label: "Go" }],
+    });
+    assert.equal(seen.length, 2);
+    assert.equal(seen[1]!.revision, 2);
+    assert.deepEqual(seen[1]!.events.map((event) => event.type), ["decision.raised"]);
+    assert.equal(seen[1]!.state.decisions[0]!.id, decision.id);
+
+    unsubscribe();
+    unsubscribe();
+    await store.answerDecision({ decisionId: decision.id, optionId: "go" });
+    assert.equal(seen.length, 2, "nothing arrives after unsubscribing");
+
+    // A listener that throws cannot undo or block a write.
+    store.subscribe(() => {
+      throw new Error("subscriber blew up");
+    });
+    const closed = await store.closeLane({ laneId: lane.id });
+    assert.equal(closed.status, "closed");
+    assert.equal((await store.read()).revision, 4);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a state path that cannot be read rejects instead of reading as empty, and a later read recovers", async () => {
+  const { dir, file, cleanup } = await workspace();
+  try {
+    // A directory where the state file belongs fails the read with EISDIR, not ENOENT.
+    await mkdir(file, { recursive: true });
+    const store = new FactoryStore({ file, ...clock() });
+    await assert.rejects(() => store.read(), (error: unknown) => (error as NodeJS.ErrnoException).code === "EISDIR");
+    await assert.rejects(
+      () => store.createLane(laneInput("Never written")),
+      (error: unknown) => (error as NodeJS.ErrnoException).code === "EISDIR",
+    );
+    assert.deepEqual(await readdir(join(dir, "factory")), ["factory.json"], "the failed load wrote nothing");
+
+    // Once the path is a readable file again, the same store reads what is there: nothing was cached as empty and the
+    // failed load did not poison the read every later transition waits on.
+    await rm(file, { recursive: true, force: true });
+    const writer = new FactoryStore({ file, ...clock() });
+    await writer.createLane(laneInput("Written after the failure"));
+    const state = await store.read();
+    assert.equal(state.lanes.length, 1);
+    assert.equal(state.lanes[0]!.title, "Written after the failure");
+
+    await store.completeStage({ laneId: state.lanes[0]!.id, outcome: "passed" });
+    assert.equal((await store.read()).lanes[0]!.currentStageId, "implement", "the store writes again once it can read");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a committed transition hands out copies: to its caller, to the store and to each subscriber", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const store = new FactoryStore({ file, ...clock() });
+    const seen: FactoryStoreUpdate[] = [];
+    let second: FactoryStoreUpdate | undefined;
+    store.subscribe((update) => {
+      seen.push(update);
+      update.state.lanes[0]!.title = "mutated by the first subscriber";
+    });
+    store.subscribe((update) => {
+      second = update;
+    });
+
+    const lane = await store.createLane(laneInput("Own copy"));
+    assert.equal(lane.title, "Own copy");
+    lane.title = "mutated by the caller";
+    lane.stageRuns.push({ ...lane.stageRuns[0]!, id: "invented" });
+    assert.equal((await store.read()).lanes[0]!.title, "Own copy", "a returned lane is no alias into the store");
+    assert.equal((await store.read()).lanes[0]!.stageRuns.length, 1);
+
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0]!.state.lanes[0]!.title, "mutated by the first subscriber");
+    assert.equal(second?.state.lanes[0]!.title, "Own copy", "each subscriber gets its own copy");
+    second!.events.length = 0;
+    second!.state.decisions.push({ id: "invented" } as never);
+    assert.equal((await store.read()).decisions.length, 0, "a subscriber's events and state are copies too");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("the store keeps every lane in hand and only the newest terminal ones, pruning what referenced the rest", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const store = new FactoryStore({ file, ...clock() });
+    const open = await store.createLane(laneInput("Open lane"));
+    const closedIds: string[] = [];
+    for (let index = 0; index < FACTORY_TERMINAL_LANE_LIMIT + 3; index += 1) {
+      const lane = await store.createLane(laneInput(`Closed ${index}`));
+      await store.recordArtifact({ laneId: lane.id, kind: "note", label: `note ${index}` });
+      await store.closeLane({ laneId: lane.id });
+      closedIds.push(lane.id);
+    }
+
+    const state = await store.read();
+    const closed = state.lanes.filter((lane) => lane.status === "closed");
+    assert.equal(closed.length, FACTORY_TERMINAL_LANE_LIMIT);
+    assert.deepEqual(closed.map((lane) => lane.id), closedIds.slice(-FACTORY_TERMINAL_LANE_LIMIT));
+    assert.ok(state.lanes.some((lane) => lane.id === open.id), "an open lane is never pruned");
+    const keptIds = new Set(state.lanes.map((lane) => lane.id));
+    assert.equal(state.artifacts.length, FACTORY_TERMINAL_LANE_LIMIT);
+    assert.ok(state.artifacts.every((artifact) => keptIds.has(artifact.laneId)));
+
+    const onDisk = JSON.parse(await readFile(file, "utf8"));
+    assert.equal(onDisk.lanes.length, FACTORY_TERMINAL_LANE_LIMIT + 1, "the file stays bounded too");
+    assert.equal(onDisk.artifacts.length, FACTORY_TERMINAL_LANE_LIMIT);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a loaded state caps its terminal lanes and drops the artifacts and decisions of the ones it prunes", () => {
+  const at = (index: number) => new Date(Date.UTC(2024, 0, 1, 0, index)).toISOString();
+  const lane = (id: string, status: string, timestamp: string) => ({
+    id,
+    title: id,
+    prompt: "Work.",
+    group: "default",
+    repoDir: "/repos/hui",
+    cwd: "/worktrees/hui",
+    pipeline: defaultPipeline(),
+    status,
+    stageRuns: [],
+    loopEvents: [],
+    loopCounts: {},
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    ...(status === "closed" ? { closedAt: timestamp } : {}),
+  });
+  const closedLanes = Array.from({ length: FACTORY_TERMINAL_LANE_LIMIT + 10 }, (_, index) => lane(`closed-${index}`, "closed", at(index)));
+  const pruned = new Set(closedLanes.slice(0, 10).map((each) => each.id));
+  const document = {
+    version: FACTORY_STATE_VERSION,
+    revision: 80,
+    lanes: [lane("open-0", "running", "2020-01-01T00:00:00.000Z"), ...closedLanes],
+    decisions: closedLanes.map((each) => ({
+      id: `card-${each.id}`,
+      laneId: each.id,
+      stageId: "plan",
+      loop: 1,
+      kind: "question",
+      priority: 5,
+      header: { project: "hui", lane: each.title, stage: "plan", loop: 1 },
+      impact: { headline: "Card", detail: "Settled long ago." },
+      evidence: [],
+      options: [{ id: "go", label: "Go" }],
+      status: "answered",
+      createdAt: each.createdAt,
+    })),
+    artifacts: closedLanes.map((each) => ({
+      id: `artifact-${each.id}`,
+      laneId: each.id,
+      kind: "note",
+      label: "note",
+      createdAt: each.createdAt,
+    })),
+    groupBindings: {},
+  };
+
+  const state = parseFactoryState(JSON.stringify(document));
+  assert.equal(state.lanes.length, FACTORY_TERMINAL_LANE_LIMIT + 1);
+  assert.ok(state.lanes.some((each) => each.id === "open-0"), "an open lane is kept however old it is");
+  assert.deepEqual(
+    state.lanes.filter((each) => each.status === "closed").map((each) => each.id),
+    closedLanes.slice(-FACTORY_TERMINAL_LANE_LIMIT).map((each) => each.id),
+    "the newest terminal lanes are the ones kept",
+  );
+  assert.equal(state.artifacts.length, FACTORY_TERMINAL_LANE_LIMIT);
+  assert.ok(state.artifacts.every((artifact) => !pruned.has(artifact.laneId)));
+  assert.equal(state.decisions.length, FACTORY_TERMINAL_LANE_LIMIT);
+  assert.ok(state.decisions.every((decision) => !pruned.has(decision.laneId)));
+});
+
+test("a loaded state prunes completed and failed lanes beside the closed ones and keeps every lane in hand", () => {
+  const at = (index: number) => new Date(Date.UTC(2024, 0, 1, 0, index)).toISOString();
+  const lane = (id: string, status: string, timestamp: string) => ({
+    id,
+    title: id,
+    prompt: "Work.",
+    group: "default",
+    repoDir: "/repos/hui",
+    cwd: "/worktrees/hui",
+    pipeline: defaultPipeline(),
+    status,
+    stageRuns: [],
+    loopEvents: [],
+    loopCounts: {},
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  });
+  // Terminals of all three kinds, oldest first; every lane still in hand is older still.
+  const terminals = Array.from({ length: FACTORY_TERMINAL_LANE_LIMIT + 9 }, (_, index) =>
+    lane(`terminal-${index}`, ["completed", "failed", "closed"][index % 3]!, at(index + 10)));
+  const inHand = ["running", "queued", "waiting_decision", "blocked"].map((status) => lane(`in-hand-${status}`, status, "2020-01-01T00:00:00.000Z"));
+  const state = parseFactoryState(JSON.stringify({
+    version: FACTORY_STATE_VERSION,
+    revision: 90,
+    lanes: [...inHand, ...terminals],
+    decisions: [],
+    artifacts: [],
+    followups: [],
+    groupBindings: {},
+  }));
+  const kept = state.lanes.map((each) => each.id);
+  for (const each of inHand) assert.ok(kept.includes(each.id), `a ${each.status} lane is never pruned`);
+  assert.deepEqual(
+    kept.filter((id) => id.startsWith("terminal-")),
+    terminals.slice(-FACTORY_TERMINAL_LANE_LIMIT).map((each) => each.id),
+    "only the newest terminal lanes are kept, whatever kind they are",
+  );
+});
+
+test("the store prunes completed lanes as they finish, keeping the lane a transition just settled", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const store = new FactoryStore({ file, ...clock() });
+    // One stage, so every lane settles on its first pass instead of walking the default pipeline.
+    const oneStage = { ...defaultPipeline(), name: "one-stage", stages: [{ id: "plan", skill: "factory-plan", maxRetries: 0 }] };
+    const created: string[] = [];
+    let settled;
+    for (let index = 0; index < FACTORY_TERMINAL_LANE_LIMIT + 3; index += 1) {
+      const lane = await store.createLane({ ...laneInput(`Finished ${index}`), pipeline: oneStage });
+      settled = await store.completeStage({ laneId: lane.id, outcome: "passed" });
+      created.push(lane.id);
+    }
+    assert.equal(settled!.status, "completed");
+    const state = await store.read();
+    assert.equal(state.lanes.length, FACTORY_TERMINAL_LANE_LIMIT, "finished lanes are capped as they settle");
+    assert.ok(state.lanes.some((lane) => lane.id === settled!.id), "the lane the transition returned is still there");
+    assert.deepEqual(state.lanes.map((lane) => lane.id), created.slice(-FACTORY_TERMINAL_LANE_LIMIT));
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a group binding refuses a name that belongs to an object's prototype and reads one back as nothing", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const store = new FactoryStore({ file, ...clock() });
+    await store.setGroupBinding("pipeline", { pipeline: "default-sdlc", workerPool: "builders" });
+    const before = await readFile(file, "utf8");
+    for (const name of ["__proto__", "constructor", "prototype"]) {
+      await assert.rejects(() => store.setGroupBinding(name, { pipeline: "default-sdlc" }), FactoryValidationError, name);
+    }
+    assert.equal(await readFile(file, "utf8"), before, "a refused group writes nothing");
+    assert.deepEqual(Object.keys((await store.read()).groupBindings), ["pipeline"], "the state is unchanged");
+    assert.deepEqual((await store.read()).groupBindings, { pipeline: { pipeline: "default-sdlc", workerPool: "builders" } });
+
+    // A stored document that carries one anyway is read as if the entry were not there, and never mutates a prototype.
+    const stored = parseFactoryState(JSON.stringify({
+      version: FACTORY_STATE_VERSION,
+      revision: 4,
+      lanes: [],
+      decisions: [],
+      artifacts: [],
+      followups: [],
+      groupBindings: JSON.parse('{"__proto__":{"pipeline":"hijacked"},"constructor":{"pipeline":"hijacked"},"prototype":{"pipeline":"hijacked"},"ops":{"pipeline":"quick-fix"}}'),
+    }));
+    assert.deepEqual(Object.keys(stored.groupBindings), ["ops"], "a reserved key is skipped when the document is read");
+    assert.equal(stored.groupBindings["ops"]?.pipeline, "quick-fix");
+    assert.equal(Object.getPrototypeOf(stored.groupBindings), Object.prototype, "reading never rewrites a prototype");
+    assert.equal(({} as { pipeline?: string }).pipeline, undefined);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a transition that emitted nothing and changed nothing writes nothing and keeps the revision", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const store = new FactoryStore({ file, ...clock() });
+    const lane = await store.createLane(laneInput("Idempotent lane"));
+    const decision = await store.raiseDecision({
+      laneId: lane.id,
+      impact: { headline: "Pick", detail: "Pick one." },
+      options: [{ id: "go", label: "Go" }],
+    });
+    await store.answerDecision({ decisionId: decision.id, optionId: "go", requestId: "r1" });
+
+    const updates: FactoryStoreUpdate[] = [];
+    store.subscribe((update) => updates.push(update));
+    const before = await readFile(file, "utf8");
+    const revision = (await store.read()).revision;
+
+    const again = await store.answerDecision({ decisionId: decision.id, optionId: "go", requestId: "r1" });
+    assert.equal(again.decision.answer?.optionId, "go");
+    assert.equal((await store.read()).revision, revision, "an idempotent answer bumps nothing");
+    assert.equal(await readFile(file, "utf8"), before, "and writes nothing");
+    assert.equal(updates.length, 0, "and notifies nobody");
+
+    await store.closeLane({ laneId: lane.id });
+    assert.equal(updates.length, 1);
+    const closedRevision = (await store.read()).revision;
+    const closedFile = await readFile(file, "utf8");
+    await store.closeLane({ laneId: lane.id });
+    assert.equal((await store.read()).revision, closedRevision, "closing a closed lane bumps nothing");
+    assert.equal(await readFile(file, "utf8"), closedFile);
+    assert.equal(updates.length, 1, "closing a closed lane notifies nobody");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("the store keeps the artifact and decision caps however many a caller records", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const store = new FactoryStore({ file, ...clock() });
+    const lane = await store.createLane(laneInput("Busy lane"));
+    const others = await Promise.all(Array.from({ length: 6 }, (_, index) => store.createLane(laneInput(`Other ${index}`))));
+
+    const artifacts = await store.update((state, ctx) => {
+      const recorded: string[] = [];
+      const inputs: RecordArtifactInput[] = [];
+      for (let index = 0; index < FACTORY_LANE_ARTIFACT_LIMIT + 5; index += 1) {
+        inputs.push({ laneId: lane.id, kind: "note", label: `mine ${index}` });
+      }
+      for (const other of others) {
+        for (let index = 0; index < FACTORY_LANE_ARTIFACT_LIMIT; index += 1) {
+          inputs.push({ laneId: other.id, kind: "note", label: `${other.id} ${index}` });
+        }
+      }
+      const events = [];
+      for (const input of inputs) {
+        const result = recordArtifact(state, input, ctx);
+        recorded.push(result.value.id);
+        events.push(...result.events);
+      }
+      return { value: recorded, events };
+    });
+
+    const state = await store.read();
+    assert.equal(artifacts.length, FACTORY_LANE_ARTIFACT_LIMIT + 5 + others.length * FACTORY_LANE_ARTIFACT_LIMIT);
+    assert.equal(state.artifacts.length, FACTORY_ARTIFACT_LIMIT, "the document keeps at most 500 artifacts");
+    assert.equal(state.artifacts.filter((artifact) => artifact.laneId === lane.id).length, 0, "the oldest lane's artifacts went first");
+    assert.equal(state.artifacts.at(-1)!.label, `${others.at(-1)!.id} ${FACTORY_LANE_ARTIFACT_LIMIT - 1}`);
+
+    const decisions = await store.update((state, ctx) => {
+      const events = [];
+      for (let index = 0; index < 210; index += 1) {
+        const raised = raiseDecision(state, {
+          laneId: lane.id,
+          impact: { headline: `Card ${index}`, detail: "Answer me." },
+          options: [{ id: "go", label: "Go" }],
+        }, ctx);
+        events.push(...raised.events);
+        const answered = answerDecision(state, { decisionId: raised.value.id, optionId: "go" }, ctx);
+        events.push(...answered.events);
+      }
+      return { value: events.length, events };
+    });
+    assert.equal(decisions, 420);
+    const capped = await store.read();
+    assert.equal(capped.decisions.length, 200, "the settled decision cap keeps the file small");
+    assert.ok(capped.decisions.every((decision) => decision.status === "answered"));
+    assert.equal(capped.decisions.at(-1)!.impact.headline, "Card 209", "the newest settled cards are the ones kept");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a verdict, a node manifest and a follow-up survive a reload, and their events reach subscribers", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const store = new FactoryStore({ file, ...clock() });
+    const seen: string[] = [];
+    store.subscribe((update) => seen.push(...update.events.map((event) => event.type)));
+    const lane = await store.createLane(laneInput("Ledger lane"));
+    await store.recordVerdict({ laneId: lane.id, decision: "advance", reason: "The plan names the files." });
+    const followup = await store.recordFollowup({ laneId: lane.id, title: "Extract the field", problem: "The view is long." });
+    await store.promoteFollowup({ followupId: followup.id, promotedTo: "task-7", requestId: "r1" });
+    await store.completeStage({
+      laneId: lane.id,
+      outcome: "passed",
+      summary: "plan done",
+      manifest: { node: "plan", attempt: 1, status: "ok", summary: "planned the change", artifacts: [] },
+    });
+    assert.deepEqual(seen, ["lane.created", "stage.started", "verdict.recorded", "followup.recorded", "followup.promoted", "stage.finished", "stage.started"]);
+
+    // A transition that changed nothing (a resent promotion) writes nothing.
+    const before = await readFile(file, "utf8");
+    await store.promoteFollowup({ followupId: followup.id, promotedTo: "task-7", requestId: "r1" });
+    assert.equal(await readFile(file, "utf8"), before);
+
+    const reopened = new FactoryStore({ file, ...clock() });
+    const state = await reopened.read();
+    assert.deepEqual(state.lanes[0]!.verdicts.map((verdict) => verdict.decision), ["advance"]);
+    assert.equal(state.followups.length, 1);
+    assert.equal(state.followups[0]!.status, "promoted");
+    assert.equal(state.followups[0]!.promotedTo, "task-7");
+    assert.equal(state.followups[0]!.group, "default");
+    assert.equal(state.lanes[0]!.stageRuns[0]!.manifest?.summary, "planned the change", "the node's own report is on its run");
+    assert.deepEqual(state.lanes[0]!.stageVisits, { plan: 1, implement: 1 });
+    assert.ok((state.lanes[0]!.stageTimeMs.plan ?? 0) >= 0);
+    assert.ok(state.lanes[0]!.transitions.some((transition) => transition.label === "advance" && transition.count === 1));
+
+    // Dismissing persists too, without an event of a published kind.
+    const dismissed = await store.recordFollowup({ laneId: lane.id, title: "Later", problem: "Later." });
+    await store.dismissFollowup({ followupId: dismissed.id });
+    assert.equal((await store.read()).followups.find((each) => each.id === dismissed.id)!.status, "dismissed");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a document written before verdicts, visits, transitions and follow-ups existed reads with them empty", () => {
+  const lane = {
+    id: "old-lane",
+    title: "Old lane",
+    prompt: "Work.",
+    group: "default",
+    repoDir: "/repos/hui",
+    cwd: "/worktrees/hui",
+    pipeline: defaultPipeline(),
+    status: "running",
+    currentStageId: "plan",
+    stageRuns: [{ id: "run-1", laneId: "old-lane", stageId: "plan", skill: "factory-plan", attempt: 1, status: "running" }],
+    loopEvents: [],
+    loopCounts: {},
+    createdAt: "2024-01-01T00:00:00.000Z",
+    updatedAt: "2024-01-01T00:00:00.000Z",
+  };
+  const state = parseFactoryState(JSON.stringify({ version: FACTORY_STATE_VERSION, revision: 3, lanes: [lane], decisions: [], artifacts: [] }));
+  assert.equal(state.lanes.length, 1);
+  assert.deepEqual(state.lanes[0]!.verdicts, []);
+  assert.deepEqual(state.lanes[0]!.stageVisits, {});
+  assert.deepEqual(state.lanes[0]!.stageTimeMs, {});
+  assert.deepEqual(state.lanes[0]!.transitions, []);
+  assert.equal(state.lanes[0]!.currentStageStartedAt, undefined);
+  assert.deepEqual(state.followups, [], "a document with no follow-up list reads as none");
+});
+
+test("a stored follow-up that no longer makes sense is dropped, and the rest are read back", () => {
+  const followup = (over: Record<string, unknown>) => ({
+    id: "f1",
+    laneId: "lane-1",
+    group: "default",
+    title: "Extract the field",
+    problem: "The view is long.",
+    severity: "nit",
+    files: ["src/views/login.ts"],
+    promoted: false,
+    status: "open",
+    createdAt: "2024-01-01T00:00:00.000Z",
+    ...over,
+  });
+  const state = parseFactoryState(JSON.stringify({
+    version: FACTORY_STATE_VERSION,
+    revision: 1,
+    lanes: [],
+    decisions: [],
+    artifacts: [],
+    followups: [
+      followup({}),
+      { title: "no id" },
+      followup({ id: "f2", promoted: true, status: "promoted", promotedTo: "task-2", promotedAt: "2024-01-02T00:00:00.000Z" }),
+    ],
+  }));
+  assert.deepEqual(state.followups.map((each) => [each.id, each.status, each.promoted]), [["f1", "open", false], ["f2", "promoted", true]]);
+});
