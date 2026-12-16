@@ -6,6 +6,7 @@ import { renderBotPanel, renderBotRoster, type BotPanelProps, type BotRosterProp
 import type { RunStatusProps } from "./chat/run-status.ts";
 import type { WatcherActivityProps } from "./chat/watcher-activity.ts";
 import type { BotView } from "../lib/bots/bots.ts";
+import type { AgentTreeNode } from "../lib/agent-tree.ts";
 import { botWorkQueue, botWorkQueues, EMPTY_WORK_QUEUE } from "../lib/bots/work-queue.ts";
 import type { SessionGoal, SessionView } from "../api/sessions.ts";
 import type { AutomationRun } from "../api/schema/automation.ts";
@@ -210,7 +211,7 @@ test("+ creates a bot at once, without a name, and opens its chat, as in Grok Bo
   const source = read("./bots.ts");
   const button = between(source, "export function renderNewBotButton(", "/** The menu item for this machine");
   assert.equal(button.match(/data-new-bot-trigger \?disabled=\$\{busy\} aria-busy=\$\{busy \? "true" : "false"\}/gu)?.length, 1, "+, the menu's trigger, waits for the bot it is creating");
-  assert.match(read("./shell.ts"), /onCreate: botsTab\.onCreate, onImport: botsTab\.onImport, creating: botsTab\.creating,/u);
+  assert.match(read("./shell.ts"), /onCreate: props\.bots\.onCreate, onImport: props\.bots\.onImport, creating: props\.bots\.creating,/u);
   assert.match(source, /props\.creating \? "Creating…" : "New bot"/u, "and so does the empty roster's New bot");
   assert.doesNotMatch(source, /renderBotDialog\b|bot-dialog|botDialog|botDraft/u, "the New bot and Edit dialogs are gone");
 });
@@ -421,7 +422,7 @@ test("the roster's + is a menu, New bot (on Local or on each worker while a work
   assert.doesNotMatch(source, /<wa-dropdown/u, "the roster's menus are the seam's, on both paths");
   assert.match(source, /import "\.\.\/components\/ui-sdk\/menu\.ts";/u, "and the seam is what registers them");
   const shell = read("./shell.ts");
-  assert.match(shell, /\$\{botsTab \? renderNewBotButton\(\{\n\s+workers: botsTab\.workers, onNew: botsTab\.onNew, onCreate: botsTab\.onCreate,/u);
+  assert.match(shell, /renderNewBotButton\(\{\n\s+workers: props\.bots\.workers, onNew: props\.bots\.onNew, onCreate: props\.bots\.onCreate,/u);
 });
 
 test("Settings → Workspace shows the machine a bot runs on, read-only, and offers only that machine's folders", () => {
@@ -806,4 +807,89 @@ test("the bot panel offers the Inspector activity view and a Work Tree toggle wh
     view: "activity",
   }));
   assert.match(activity, /<hui-activity-view[^>]*\bcompact\b/u);
+});
+
+/** The trees a rendered panel hands `<hui-agent-tree>` through its `.roots` binding. */
+function treeRoots(value: unknown): readonly AgentTreeNode[] | undefined {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = treeRoots(item);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!value || typeof value !== "object" || !("strings" in value && "values" in value)) return undefined;
+  const template = value as { strings: readonly string[]; values: readonly unknown[] };
+  for (const [index, part] of template.strings.entries()) {
+    if (part.includes(".roots=")) return template.values[index] as readonly AgentTreeNode[];
+  }
+  for (const bound of template.values) {
+    const found = treeRoots(bound);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** The finished toggle's click handler, wherever the panel drew it. */
+function finishedHandler(value: unknown): ((event: unknown) => void) | undefined {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = finishedHandler(item);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!value || typeof value !== "object" || !("strings" in value && "values" in value)) return undefined;
+  const template = value as { strings: readonly string[]; values: readonly unknown[] };
+  if (template.strings.join("").includes('data-testid="bot-work-finished"')) {
+    return template.values.find((bound): bound is (event: unknown) => void => typeof bound === "function");
+  }
+  for (const bound of template.values) {
+    const found = finishedHandler(bound);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+test("the bot panel's Work Tree draws live children and folds finished ones behind Show N finished", () => {
+  const createdBy = { id: "b1", handle: "ada", name: "Ada" };
+  const chat = startedSession("chat-b1", "Chat with Ada", { bot: { id: "b1", handle: "ada", name: "Ada" } });
+  const live = startedSession("s-live", "Ship the rail", { status: "running", createdBy });
+  const done = startedSession("s-done", "Read the old logs", { createdBy });
+  const tree: AgentTreeNode = {
+    session: chat,
+    kind: "bot",
+    edge: "root",
+    depth: 0,
+    rollup: { total: 3, active: 1, waiting: 0, failed: 0 },
+    children: [
+      { session: live, kind: "agent", edge: "created-by-bot", depth: 1, rollup: { total: 1, active: 1, waiting: 0, failed: 0 }, children: [] },
+      { session: done, kind: "agent", edge: "created-by-bot", depth: 1, rollup: { total: 1, active: 0, waiting: 0, failed: 0 }, children: [] },
+    ],
+  };
+  const work = (overrides: Partial<BotPanelProps["work"]> = {}): BotPanelProps["work"] => ({
+    queue: botWorkQueue([live, done]), expanded: false, onToggle: () => {}, tree, mode: "tree", onMode: () => {}, ...overrides,
+  });
+
+  const folded = renderBotPanel(overviewProps(work()));
+  assert.deepEqual(treeRoots(folded)?.[0]?.children.map((node) => node.session.id), ["s-live"], "the finished session folds away by default");
+  const foldedMarkup = markup(folded);
+  assert.match(foldedMarkup, /data-testid="bot-work-finished"/u);
+  assert.match(foldedMarkup, />Show 1 finished</u);
+  const foldedAt = foldedMarkup.indexOf('data-testid="bot-work-finished"');
+  assert.match(foldedMarkup.slice(foldedMarkup.lastIndexOf("<button", foldedAt), foldedAt + 240), /\baria-expanded=false/u);
+
+  const shown = renderBotPanel(overviewProps(work({ treeShowFinished: true })));
+  assert.deepEqual(treeRoots(shown)?.[0]?.children.map((node) => node.session.id).sort(), ["s-done", "s-live"], "showing finished passes the full tree");
+  const shownMarkup = markup(shown);
+  assert.match(shownMarkup, />Hide finished</u, "the open toggle names what it folds back");
+  const shownAt = shownMarkup.indexOf('data-testid="bot-work-finished"');
+  assert.match(shownMarkup.slice(shownMarkup.lastIndexOf("<button", shownAt), shownAt + 240), /\baria-expanded=true/u);
+
+  let toggles = 0;
+  const clickable = renderBotPanel(overviewProps(work({ onTreeShowFinished: () => { toggles += 1; } })));
+  const handler = finishedHandler(clickable);
+  assert.ok(handler, "the finished toggle carries a click handler");
+  handler({});
+  assert.equal(toggles, 1, "the toggle reports to the bots controller");
 });

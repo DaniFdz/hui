@@ -9,7 +9,7 @@ test("New bot creates a bot at once and opens its chat on its centered note and 
   const create = screen.getByRole("button", "New bot");
   const item = screen.getByText("New bot", { exact: true, visible: true });
   await hui.api("POST", "/__hui/bots", { name: "Zeta", soul: "# Who I am\nA fixture bot.\n" });
-  await screen.getByRole("tab", "Bots").tap();
+  await screen.getByLabel("Primary navigation").getByLabel(/^Bots(?:, unread)?$/u).tap();
   await expect(screen.getByLabel(/^Zeta,/u)).toBeVisible();
   const before = (await hui.api<{ bots: unknown[] }>("GET", "/__hui/bots")).bots.length;
 

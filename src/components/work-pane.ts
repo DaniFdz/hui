@@ -376,7 +376,7 @@ export class WorkPane extends HuiElement {
 
   private renderLauncherMenu() {
     return html`<hui-menu class="work-pane__launcher" placement="bottom-end" @wa-show=${this.loadReopenable} @wa-select=${this.selectMenu}>
-      <button slot="trigger" type="button" class="btn btn--ghost btn--icon work-pane__icon-btn" aria-label=${WORK_PANE_OPEN_VIEW} data-hui-tooltip="Open Work view">${plusIcon}</button>
+      <button slot="trigger" type="button" class="btn btn--ghost btn--icon work-pane__icon-btn hui-side-panel__icon-btn" aria-label=${WORK_PANE_OPEN_VIEW} data-hui-tooltip="Open Work view">${plusIcon}</button>
       ${listedWorkViewKinds().map((kind) => {
         const reason = kind.unavailable?.(this.sessionId);
         return html`<hui-menu-item value=${`launch:${kind.kind}`} class="session-menu__item work-pane__menu-item" ?disabled=${Boolean(reason) || this.launching === kind.kind}>
@@ -435,12 +435,12 @@ export class WorkPane extends HuiElement {
   private renderRail(views: ViewEntry[], active: string | undefined) {
     const shortcut = formatShortcut(WORK_PANE_TOGGLE_SHORTCUT);
     return html`<div class="work-pane__rail">
-      <button type="button" class="btn btn--ghost btn--icon work-pane__icon-btn work-pane__expand" aria-label=${WORK_PANE_SHOW} aria-expanded="false"
+      <button type="button" class="btn btn--ghost btn--icon work-pane__icon-btn hui-side-panel__icon-btn work-pane__expand" aria-label=${WORK_PANE_SHOW} aria-expanded="false"
         aria-keyshortcuts=${ariaShortcut(WORK_PANE_TOGGLE_SHORTCUT)} data-hui-tooltip=${`Show Work pane (${shortcut})`}
         @click=${() => this.toggle(true)}>${panelOpenIcon}</button>
       ${views.map((view) => {
         const title = view.kind.title(view.ref);
-        return html`<button type="button" class="btn btn--ghost btn--icon work-pane__icon-btn" aria-label=${`Show ${title}`} data-hui-tooltip=${title}
+        return html`<button type="button" class="btn btn--ghost btn--icon work-pane__icon-btn hui-side-panel__icon-btn" aria-label=${`Show ${title}`} data-hui-tooltip=${title}
           aria-current=${view.key === active ? "true" : nothing}
           @click=${() => { this.reveal(); this.activate(view.key); this.pendingFocus = { tab: this.tabValue(this.sessionId, view.key) }; }}>${view.kind.tabIcon?.(view.ref) ?? view.kind.icon}</button>`;
       })}
@@ -449,12 +449,12 @@ export class WorkPane extends HuiElement {
 
   private renderHeader(views: ViewEntry[], active: string | undefined) {
     const shortcut = formatShortcut(WORK_PANE_TOGGLE_SHORTCUT);
-    return html`<div class="work-pane__header">
-      ${this.narrow ? html`<button type="button" class="btn btn--ghost btn--icon work-pane__icon-btn" aria-label="Back to chat" data-hui-tooltip="Back to chat" @click=${this.onBack}>${backIcon}</button>` : nothing}
-      ${views.length ? this.renderTabs(views, active) : html`<h2 class="work-pane__title">Work</h2>`}
+    return html`<div class="hui-side-panel__header work-pane__header" data-testid="side-panel-header">
+      ${this.narrow ? html`<button type="button" class="btn btn--ghost btn--icon work-pane__icon-btn hui-side-panel__icon-btn" aria-label="Back to chat" data-hui-tooltip="Back to chat" @click=${this.onBack}>${backIcon}</button>` : nothing}
+      ${views.length ? this.renderTabs(views, active) : html`<h2 class="hui-side-panel__title work-pane__title" data-testid="side-panel-title">Work</h2>`}
       ${this.renderLauncherMenu()}
       ${this.narrow ? nothing : this.renderMaximize()}
-      ${this.narrow ? nothing : html`<button type="button" class="btn btn--ghost btn--icon work-pane__icon-btn work-pane__collapse" aria-label="Hide Work pane" aria-expanded="true"
+      ${this.narrow ? nothing : html`<button type="button" class="btn btn--ghost btn--icon work-pane__icon-btn hui-side-panel__icon-btn work-pane__collapse" aria-label="Hide Work pane" aria-expanded="true"
         aria-keyshortcuts=${ariaShortcut(WORK_PANE_TOGGLE_SHORTCUT)} data-hui-tooltip=${`Hide Work pane (${shortcut})`}
         @click=${() => this.toggle(false)}>${panelCloseIcon}</button>`}
     </div>`;
@@ -463,7 +463,7 @@ export class WorkPane extends HuiElement {
   private renderMaximize() {
     const maximized = this.maximized;
     const label = maximized ? "Restore Work pane" : "Maximize Work pane";
-    return html`<button type="button" class="btn btn--ghost btn--icon work-pane__icon-btn work-pane__maximize" aria-label=${label}
+    return html`<button type="button" class="btn btn--ghost btn--icon work-pane__icon-btn hui-side-panel__icon-btn work-pane__maximize" aria-label=${label}
       aria-pressed=${String(maximized)} aria-keyshortcuts=${ariaShortcut(WORK_PANE_MAXIMIZE_SHORTCUT)}
       data-hui-tooltip=${`${label} (${formatShortcut(WORK_PANE_MAXIMIZE_SHORTCUT)})`}
       @click=${() => { this.onMaximize(!maximized); this.focusMaximize(); }}>${maximized ? restoreIcon : maximizeIcon}</button>`;
@@ -513,16 +513,16 @@ export class WorkPane extends HuiElement {
     const live = new Set([...sessions, this.sessionId].flatMap((id) => [id, ...sessionWorkPane(this.store, id).views.map((ref) => `${id}\u0000${workViewKey(ref)}`)]));
     for (const id of this.mountOrder.keys()) if (!live.has(id)) this.mountOrder.delete(id);
     sessions.sort((a, b) => this.order(a) - this.order(b));
-    return html`<aside class="work-pane ${shown ? "work-pane--open" : "work-pane--collapsed"} ${this.narrow ? "work-pane--narrow" : ""} ${this.resizing ? "work-pane--resizing" : ""} ${maximized ? "work-pane--maximized" : ""}"
+    return html`<aside class="hui-side-panel work-pane ${shown ? "work-pane--open" : "work-pane--collapsed"} ${this.narrow ? "work-pane--narrow" : ""} ${this.resizing ? "work-pane--resizing" : ""} ${maximized ? "work-pane--maximized" : ""}"
       style=${!this.narrow && shown && !maximized ? `width:${width}px` : ""} aria-label=${WORK_PANE_LABEL} @keydown=${this.keydown}>
-      ${!this.narrow && shown && !maximized ? html`<div class="work-pane__resizer" role="separator" aria-orientation="vertical" aria-label="Resize Work pane" tabindex="0"
+      ${!this.narrow && shown && !maximized ? html`<div class="hui-side-panel__resizer work-pane__resizer" role="separator" aria-orientation="vertical" aria-label="Resize Work pane" tabindex="0"
         aria-valuenow=${width} aria-valuemin=${WORK_PANE_MIN_WIDTH} aria-valuemax=${clampWorkPaneWidth(Number.POSITIVE_INFINITY, this.available || undefined, this.chatColumns)}
         @pointerdown=${this.resizeStart} @pointermove=${this.resizeMove} @pointerup=${this.resizeEnd} @pointercancel=${this.resizeEnd} @lostpointercapture=${this.resizeEnd}
         @keydown=${this.resizeKey}></div>` : nothing}
       ${!this.narrow && !shown ? this.renderRail(views, pane.active) : nothing}
       ${shown ? this.renderHeader(views, pane.active) : nothing}
       ${shown && this.error ? html`<div class="work-pane__error" role="alert"><span>${this.error}</span>
-        <button type="button" class="btn btn--ghost btn--icon work-pane__icon-btn" aria-label="Dismiss" data-hui-tooltip="Dismiss" @click=${this.onDismissError}>${closeIcon}</button></div>` : nothing}
+        <button type="button" class="btn btn--ghost btn--icon work-pane__icon-btn hui-side-panel__icon-btn" aria-label="Dismiss" data-hui-tooltip="Dismiss" @click=${this.onDismissError}>${closeIcon}</button></div>` : nothing}
       <div class="work-pane__bodies">
         ${repeat(sessions, (id) => id, (id) => this.renderSession(id, shown))}
         ${shown && !views.length ? this.renderEmpty() : nothing}

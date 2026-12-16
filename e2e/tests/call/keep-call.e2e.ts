@@ -29,7 +29,7 @@ test("leaving a bot's chat keeps its call in a bar above another session, and Re
 
   // Another session, reached inside the page: the call stays in a bar above that session's chat.
   await hui.sessionList();
-  await screen.getByRole("tab", "Agents").tap();
+  await screen.getByLabel("Primary navigation").getByLabel("Agents", { exact: true }).tap();
   await hui.activateSidebarRow("Call notes");
   await expect(screen.getByLabel("Message")).toBeVisible();
   await expect.poll(() => hui.url()).toContain(`/sessions/${notes.id}`);

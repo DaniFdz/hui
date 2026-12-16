@@ -1,8 +1,8 @@
 /**
  * `<hui-agent-tree>`: spatial Agent & Bot Tree inspired by affectUI's Agent Tree — elevated rounded cards connected by
  * crisp branch lines, with role icons, model subtitles, soft tinted status pills, task summary lines, durations and
- * branch fold controls that roll child counts up onto one line. Adapts via container queries from wide org-chart rows
- * (Dashboard / wide Work pane) down to indented L-elbow branches (Bot panel / phone).
+ * branch fold controls that roll child counts up onto one line. Draws one aligned indented column at every width: the
+ * rail drops from the parent card's avatar center to each child's elbow at the child card's left edge.
  */
 import { html, nothing, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -136,15 +136,14 @@ export class HuiAgentTree extends HuiElement {
   private renderNode(node: AgentTreeNode): TemplateResult {
     const hasChildren = node.children.length > 0;
     const isCollapsed = hasChildren && this.collapsed.has(node.session.id);
-    const horizontalBranch = node.depth <= 1 && node.children.length >= 2 && node.children.length <= 4;
     const activeEdge = node.rollup.active > 0;
 
-    return html`<li class="at-node ${horizontalBranch ? "at-node--spread" : "at-node--stack"}" data-testid="agent-tree-node" data-session-id=${node.session.id} data-depth=${node.depth}>
+    return html`<li class="at-node" data-testid="agent-tree-node" data-session-id=${node.session.id} data-depth=${node.depth}>
       ${this.renderCard(node, hasChildren, isCollapsed)}
       ${hasChildren && !isCollapsed
-        ? html`<div class="at-branch ${horizontalBranch ? "at-branch--row" : "at-branch--col"} ${activeEdge ? "at-branch--live" : ""}">
+        ? html`<div class="at-branch ${activeEdge ? "at-branch--live" : ""}">
             <span class="at-branch__stem" aria-hidden="true"></span>
-            <ul class="at-branch__list" style=${horizontalBranch ? `--branch-cols: ${node.children.length}` : nothing} data-count=${node.children.length}>
+            <ul class="at-branch__list" data-count=${node.children.length}>
               ${node.children.map((child) => this.renderNode(child))}
             </ul>
           </div>`

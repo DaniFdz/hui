@@ -113,7 +113,6 @@
       "BOARD-037",
       "BOT-004",
       "BOT-005",
-      "BOT-009",
       "BOT-013",
       "BOT-015",
       "BOT-018",
@@ -257,7 +256,6 @@
       "SET-095",
       "SET-096",
       "SET-097",
-      "SET-109",
       "SHELL-020",
       "SHELL-021",
       "SHELL-022",
@@ -301,9 +299,8 @@
     "Jira work items",
     "Look",
     "Markdown display mode",
-    "Open VS Code in a new tab",
     "Open in new tab",
-    "PI",
+    "Open VS Code in a new tab",
     "Panel tabs",
     "Reload VS Code",
     "Send mode",
@@ -312,11 +309,10 @@
     "Session state",
     "Session workspace",
     "Shape",
-    "Sidebar lists",
+    "tweakcn theme link",
     "Worktree filters",
     "Worktree removal progress",
     "Worktree scope",
-    "Zoom",
-    "tweakcn theme link"
+    "Zoom"
   ]
 }

@@ -705,6 +705,45 @@ is reopened, since refreshing it would reload that file under the session. Eithe
 way, models released upstream appear without a HUI release. HUI-managed providers
 still show only the models ticked for them, and nothing is selected
 automatically.
+
+For HUI-managed providers whose own `models` endpoint HUI knows (OpenCode Go
+today), each background catalog pass also fetches that provider's model list
+once per pass for the account that answers (bounded by the 60-second pass
+throttle and one overall time budget, and skipped when `PI_OFFLINE` is set) and
+overlays its metadata onto the pi.dev catalog. That provider fetch runs during
+each pass and is not governed by pi.dev's four-hour request window.
+The overlay matches model ids pi.dev already lists; upstream-only ids are never
+added to the catalog or picker. For a matching model the provider wins for the
+display name, context/output limits and cost (the nested provider cost maps into
+PI's flat `input`/`output`/`cacheRead`/`cacheWrite`, dropping pi.dev's
+`cost.tiers` so old threshold rates cannot override provider pricing, while
+`cacheWrite` is kept when the provider omits it), and merged `maxTokens` is
+clamped to a lowered `contextWindow` so the persisted entry stays callable;
+PI's callable fields (`api`, `baseUrl`, `compat`, `thinkingLevelMap`, `headers`)
+stay PI's. The merge is applied on every store write of the pass and then to the
+existing stored entry when pi.dev's four-hour window skips its own write, so
+restarts and restores read an already-merged entry, while later pi.dev 304 or
+200 writes are re-merged only when that pass's overlay fetch succeeded. A
+failed overlay leaves pi.dev's own refresh unaffected: only the overlay is
+skipped. A restored stored catalog applies when the entry's `lastModified` is
+newer than the pinned data, as a fetched pi.dev catalog is. A runtime that may
+restore the catalog (one built without `models.json`, including HUI-managed
+connections and the Durable host) re-reads the merged store offline before the
+pass ends, so the merged name and limits are visible in the live runtime
+immediately; a runtime that loads PI's `models.json` keeps its existing reopen
+rule. A partial provider
+entry keeps pi.dev's value for each field it omits. Any failure —
+401/403/429/5xx, timeout, network, a malformed payload (non-JSON, missing or
+non-array `data`, or no usable entries), an oversized body or an unreadable
+credential — leaves the pi.dev catalog unchanged and logs one bounded line
+naming the provider and the status or reason. The stored key goes only to
+`https://opencode.ai` (never pi.dev), GET only with redirects refused; no quota or
+inference call is made for the overlay and a custom provider's URL is never
+fetched. Accounts cooling down are skipped, a 401/403/429 tries the next
+connected account within one overall time budget, then the pass falls back to
+pi.dev. The provider quota reader calls `https://opencode.ai/zen/go/v1/usage`
+while the overlay reads the model list from
+`https://opencode.ai/inference/go/openai/v1/models`.
 `HUI_MODEL_CATALOG_URL` points the refresh at another catalog server.
 
 ### HUI-managed model providers

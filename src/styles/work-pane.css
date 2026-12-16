@@ -109,7 +109,6 @@ hui-side-chat-view[hidden] { display: none; }
   .hui-workspace-panels--work hui-work-pane { display: flex; flex: 1; width: 100%; }
   .hui-workspace-panels--work .hui-workspace-row > hui-session-multiplexer { display: none; }
   .work-pane--narrow { width: 100%; border-left: 0; }
-  .work-pane--narrow .work-pane__header { min-height: 44px; padding-left: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .work-pane__resizer::after { transition: none; }

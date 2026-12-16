@@ -57,7 +57,7 @@ import { botCallsLabel, botModelLabel, botTaggingLabel, renderBotSettings, type 
 import { renderBotToolsTab, type BotToolsProps } from "./bot-tools.ts";
 import { agoLabel, renderBotTriggers, TRIGGER_RUN_LABELS, type BotTriggersProps } from "./bot-triggers.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
-import type { AgentTreeNode } from "../lib/agent-tree.ts";
+import { pruneFocusedTree, type AgentTreeNode } from "../lib/agent-tree.ts";
 import "../components/activity-view.ts";
 import "../components/agent-tree.ts";
 import "../components/ui-sdk/menu.ts";
@@ -421,6 +421,9 @@ export type BotPanelProps = {
     tree?: AgentTreeNode;
     mode?: "lanes" | "tree";
     onMode?: (mode: "lanes" | "tree") => void;
+    /** The Work Tree shows finished branches too, rather than folding them behind `Show N finished`. */
+    treeShowFinished?: boolean;
+    onTreeShowFinished?: () => void;
   };
   /** The bot chat's Run status, reported by its own pane: its Goal, Plan, Helpers and Watchers, drawn under Work. */
   runStatus?: RunStatusProps;
@@ -718,13 +721,17 @@ function renderWorkRow(props: BotPanelProps, row: WorkRow, now: number) {
 }
 
 /** What the bot started, first on the overview: what needs the operator, what is being worked on, then what finished,
- * newest first, with the rest behind Show more. Nothing started says so in one line. */
+ * newest first, with the rest behind Show more. Its Tree mode draws the bot's own branch, live work first, with the
+ * finished branches behind `Show N finished`. Nothing started says so in one line. */
 function renderWorkSummary(props: BotPanelProps, now: number) {
-  const { queue, expanded, onToggle, tree, mode = "lanes", onMode } = props.work;
+  const { queue, expanded, onToggle, tree, mode = "lanes", onMode, treeShowFinished = false, onTreeShowFinished } = props.work;
   const { rows, more } = workQueueRows(queue, expanded);
   const lanes = workLanes(rows);
   const hasTree = Boolean(tree && tree.children.length > 0 && onMode);
   const showTree = hasTree && mode === "tree";
+  const live = tree ? pruneFocusedTree(tree, props.bot.sessionId) : undefined;
+  const shownTree = tree && (treeShowFinished ? tree : live?.root);
+  const hidden = live?.hidden ?? 0;
   return html`<section class="bot-overview__section" aria-labelledby=${`${props.id}-overview-work`}>
     <div class="bot-overview__head">
       <h3 class="bot-panel__heading" id=${`${props.id}-overview-work`}>Work</h3>
@@ -733,9 +740,12 @@ function renderWorkSummary(props: BotPanelProps, now: number) {
         <button type="button" class="bot-work__mode-btn" aria-pressed=${String(!showTree)} @click=${() => onMode!("lanes")}>Lanes</button>
         <button type="button" class="bot-work__mode-btn" aria-pressed=${String(showTree)} @click=${() => onMode!("tree")}>Tree</button>
       </span>` : nothing}
+      ${showTree && hidden > 0 ? html`<button type="button" class="btn btn--sm btn--ghost bot-work__finished"
+        aria-expanded=${String(treeShowFinished)} data-testid="bot-work-finished"
+        @click=${() => onTreeShowFinished?.()}>${treeShowFinished ? "Hide finished" : `Show ${hidden} finished`}</button>` : nothing}
     </div>
-    ${showTree && tree
-      ? html`<hui-agent-tree .roots=${[tree]} .activeSessionId=${props.bot.sessionId} .now=${now} .onOpenSession=${props.onOpenSession}></hui-agent-tree>`
+    ${showTree && tree && shownTree
+      ? html`<hui-agent-tree .roots=${[shownTree]} .activeSessionId=${props.bot.sessionId} .now=${now} .onOpenSession=${props.onOpenSession}></hui-agent-tree>`
       : lanes.length
         ? html`${lanes.map((group) => {
             const labelId = `${props.id}-work-${group.lane}`;
@@ -931,7 +941,7 @@ function renderResizer(props: BotPanelProps) {
     panel.classList.remove("bot-panel--resizing");
     if (moved) props.onResize(clampBotPanelWidth(panel.getBoundingClientRect().width, available));
   };
-  return html`<div class="bot-panel__resizer" role="separator" aria-orientation="vertical" aria-label="Resize the bot panel" tabindex="0"
+  return html`<div class="bot-panel__resizer hui-side-panel__resizer" role="separator" aria-orientation="vertical" aria-label="Resize the bot panel" tabindex="0"
     aria-valuenow=${props.width} aria-valuemin=${BOT_PANEL_MIN_WIDTH}
     @focus=${(event: FocusEvent) => {
       // The room the chat leaves changes with the window: what a screen reader announces is measured when it lands here.
@@ -967,20 +977,20 @@ function renderResizer(props: BotPanelProps) {
     }}></div>`;
 }
 
-/** The overview's header holds only Expand and Close: its profile names the bot. A page's adds the way back and its
- * title. */
+/** The shared side-panel header: Overview names the overview, a page adds the way back and its title, and the same
+ * Expand and Close controls sit at the trailing edge. */
 function renderPanelHeader(props: BotPanelProps) {
   const view = props.view;
   const expanded = props.expanded;
-  return html`<header class="bot-panel__header">
-    ${view === "overview" ? html`<span class="bot-panel__spacer"></span>` : html`
-      <button type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-panel__back" aria-label=${`Back to ${props.bot.name}`} title="Back"
+  return html`<header class="hui-side-panel__header bot-panel__header" data-testid="side-panel-header">
+    ${view === "overview" ? html`<h2 class="hui-side-panel__title bot-panel__title" data-testid="side-panel-title">Overview</h2>` : html`
+      <button type="button" class="btn btn--ghost btn--icon chat-icon-btn hui-side-panel__icon-btn bot-panel__back" aria-label=${`Back to ${props.bot.name}`} title="Back"
         @click=${() => props.onView("overview")}>${icons.arrowLeft}</button>
-      <h2 class="bot-panel__title">${VIEW_TITLES[view]}</h2>`}
-    ${props.expandable ? html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-panel__expand"
+      <h2 class="hui-side-panel__title bot-panel__title" data-testid="side-panel-title">${VIEW_TITLES[view]}</h2>`}
+    ${props.expandable ? html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn hui-side-panel__icon-btn bot-panel__expand"
       aria-label=${expanded ? "Show the chat beside the panel" : "Expand the panel"} title=${expanded ? "Show the chat (Esc)" : "Expand"}
       @click=${() => props.onExpand(!expanded)}>${expanded ? restoreIcon : expandIcon}</button>` : nothing}
-    <button type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-panel__close" aria-label="Close the bot panel" title="Close" @click=${props.onClose}>${icons.close}</button>
+    <button type="button" class="btn btn--ghost btn--icon chat-icon-btn hui-side-panel__icon-btn bot-panel__close" aria-label="Close the bot panel" title="Close" @click=${props.onClose}>${icons.close}</button>
   </header>`;
 }
 
@@ -988,7 +998,7 @@ function renderPanelHeader(props: BotPanelProps) {
  * resizes it and Expand makes it fill the bot's view; on narrow screens it is a sheet over the chat. */
 export function renderBotPanel(props: BotPanelProps) {
   return html`${props.sheet ? html`<button type="button" class="bot-panel__backdrop" tabindex="-1" aria-label="Close the bot panel" @click=${props.onClose}></button>` : nothing}
-    <aside class="bot-panel ${props.sheet ? "bot-panel--sheet" : ""}" id=${props.id}
+    <aside class="hui-side-panel bot-panel ${props.sheet ? "bot-panel--sheet" : ""}" id=${props.id}
       aria-label=${`${props.bot.name}: bot panel`} data-view=${props.view} style=${`--bot-panel-width: ${props.width}px`}
       @keydown=${(event: KeyboardEvent) => {
         // A popup inside (a menu, a picker) or a field taking back its text has its own Escape first.

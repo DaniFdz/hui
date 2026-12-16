@@ -1,7 +1,7 @@
 /**
- * The Settings shell: its page list, drawer and search, and the render functions for the built-in pages. Its rail is
- * the same sidebar at the shared stored width (lib/sidebar-width.ts), drag handle included. Edits leave
- * through prop callbacks to the app; the pi-backed pages only report pi's configuration, and self-contained sections
+ * The Settings destination: its auxiliary sidebar (search, page list and save status) and the render
+ * functions for the built-in pages, drawn inside the shared app shell's sidebar and main regions. Edits leave through
+ * prop callbacks to the app; the pi-backed pages only report pi's configuration, and self-contained sections
  * (providers, model routes, integrations, tools, browser, workers, calls) are their own elements. Every page draws its
  * anatomy through the one vocabulary in settings-layout.ts, so this file passes content and never a layout class.
  */
@@ -25,8 +25,6 @@ import type { PushDeviceState } from "../lib/notifications/web-push.ts";
 import { formatGatewayUptime } from "../lib/gateway-presentation.ts";
 import type { ObservabilitySnapshot } from "../api/observability.ts";
 import { icons } from "../lib/icons.ts";
-import { resizeSidebarWithKeys, sidebarWidth, SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN, startSidebarResize } from "../lib/sidebar-width.ts";
-import { hasOpenWebAwesomePopup } from "../lib/web-awesome.ts";
 import { renderListFilter } from "../components/list-filter.ts";
 import { cardGridStyle } from "../lib/card-grid.ts";
 import { focusSettingsSectionHeading, scrollSettingsSection } from "../lib/settings-section-scroll.ts";
@@ -63,23 +61,19 @@ import "../components/settings/workers.ts";
 import "../components/settings/extensions.ts";
 import { renderAutomationPage, type AutomationProps } from "./settings-automation.ts";
 import { renderWorktreesPage, type WorktreesPageProps } from "./worktrees.ts";
-import {
-  bindDrawerToNarrowMedia,
-  type DrawerMediaQuery,
-  APP_SHELL_DRAWER_MEDIA,
-  unbindDrawerMedia,
-} from "./shell.ts";
+import { renderSessionsPage, type SessionsPageProps } from "./sessions.ts";
+import { closeContainingDrawer, toggleDesktopSidebar } from "./shell.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 
 export { filterSettingsPages, SETTINGS_PAGES, type SettingsPage } from "../lib/settings/pages.ts";
 
 loadViewAssets(() => import("../styles/openclaw-workspaces.css"));
 
-export const SETTINGS_DRAWER_DEFAULT_OPEN = false;
-
 export type SettingsProps = AutomationProps & {
   page: SettingsPage;
   worktrees: WorktreesPageProps;
+  /** The Sessions registry, shown inside Settings → Sessions. */
+  sessionsPage: SessionsPageProps;
   /** `undefined` while loading, so an empty list is never shown as "none". */
   pi: PiSnapshot | undefined;
   piLoading: boolean;
@@ -1461,7 +1455,7 @@ function renderSecurityPage(props: SettingsProps) {
     }) : nothing}`;
 }
 
-const SETTINGS_SUMMARIES: Record<Exclude<SettingsPage, "appearance" | "notifications" | "skills" | "tools" | "tool-catalog" | "models" | "automation" | "security" | "worktrees" | "workers" | "extensions">, string> = {
+const SETTINGS_SUMMARIES: Record<Exclude<SettingsPage, "appearance" | "notifications" | "skills" | "tools" | "tool-catalog" | "models" | "sessions" | "automation" | "security" | "worktrees" | "workers" | "extensions">, string> = {
   connection: "HUI server, local PI runtime, reconnect behaviour and health.",
   integrations: "Connections to external services such as Jira and GitHub.",
   plugins: "Packages, extensions, permissions and provider adapters.",
@@ -1501,6 +1495,7 @@ function renderSettingsPageBody(props: SettingsProps) {
     case "skills": return renderSkillsPage(props);
     case "tools": return renderToolsPage(props);
     case "tool-catalog": return renderToolCatalogPage(props);
+    case "sessions": return renderSessionsPage(props.sessionsPage);
     case "models": return renderModelsPage(props);
     case "connection": return renderConnectionPage(props);
     case "integrations": return renderIntegrationsPage();
@@ -1516,120 +1511,120 @@ function renderSettingsPageBody(props: SettingsProps) {
   }
 }
 
-export function renderSettingsPage(props: SettingsProps) {
+/** The Settings destination's auxiliary sidebar: its back control, search, page list and save status. */
+export function renderSettingsSidebar(props: SettingsProps) {
   return html`
-    <aside class="shell-nav settings-sidebar settings-nav" data-open=${String(SETTINGS_DRAWER_DEFAULT_OPEN)} data-testid="settings-sidebar" @keydown=${(event: KeyboardEvent) => handleSettingsEscape(event, props)}>
+    <div class="settings-sidebar__content">
+    <div class="sidebar-brand sidebar-brand--settings" data-testid="sidebar-header">
       <button
         type="button"
-        class="settings-mobile-topbar"
-        aria-label="Open settings navigation"
-        aria-controls="settings-navigation-drawer"
-        aria-expanded="false"
-        @click=${toggleSettingsDrawer}
-      >
-        <span class="settings-mobile-topbar__icon" aria-hidden="true">${icons.menu}</span>
-        <span>Settings</span>
-        <strong>${SETTINGS_PAGES.find((page) => page.id === props.page)?.label}</strong>
-      </button>
+        class="sidebar-brand__icon sidebar-brand__header-control sidebar-brand__collapse"
+        aria-label="Collapse sidebar"
+        data-hui-tooltip="Collapse sidebar"
+        aria-expanded="true"
+        @click=${toggleDesktopSidebar}
+      >${icons.panelLeftClose}</button>
+      <h1 class="settings-sidebar__title settings-nav__title">Settings</h1>
+    </div>
+    <div class="settings-sidebar__search" role="search">
+      <span class="settings-sidebar__search-icon" aria-hidden="true">${icons.search}</span>
+      <input
+        class="settings-sidebar__search-input"
+        type="search"
+        autocomplete="off"
+        spellcheck="false"
+        aria-label="Search settings"
+        placeholder="Search settings"
+        @input=${filterSettingsNavigation}
+        @keydown=${(event: KeyboardEvent) => {
+          if (event.key !== "Escape" || event.defaultPrevented) return;
+          const input = event.currentTarget as HTMLInputElement;
+          if (!input.value) return;
+          event.preventDefault();
+          event.stopPropagation();
+          input.value = "";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        }}
+      />
       <button
         type="button"
-        class="settings-backdrop"
-        aria-label="Close settings navigation"
-        @click=${(event: Event) => closeSettingsDrawer(event, true)}
-      ></button>
-      <div class="settings-sidebar__drawer" id="settings-navigation-drawer">
-      <header class="settings-sidebar__header">
-        <button
-          type="button"
-          class="settings-sidebar__back settings-nav__back"
-          @click=${props.onClose}
-        >
-          <span class="settings-sidebar__back-icon" aria-hidden="true">${icons.arrowLeft}</span>
-          Exit Settings
-          <kbd class="settings-sidebar__esc" aria-hidden="true">esc</kbd>
-        </button>
-        <h1 class="settings-sidebar__title settings-nav__title">Settings</h1>
-      </header>
-      <div class="settings-sidebar__search" role="search">
-        <span class="settings-sidebar__search-icon" aria-hidden="true">${icons.search}</span>
-        <input
-          class="settings-sidebar__search-input"
-          type="search"
-          autocomplete="off"
-          spellcheck="false"
-          aria-label="Search settings"
-          placeholder="Search settings"
-          @input=${filterSettingsNavigation}
-        />
-        <button
-          type="button"
-          class="settings-sidebar__search-clear"
-          aria-label="Clear settings search"
-          hidden
-          @click=${clearSettingsSearch}
-        >${icons.close}</button>
+        class="settings-sidebar__search-clear"
+        aria-label="Clear settings search"
+        hidden
+        @click=${clearSettingsSearch}
+      >${icons.close}</button>
+    </div>
+    <nav class="settings-sidebar__nav settings-nav__list" aria-label="Settings pages">
+      ${SETTINGS_GROUPS.map((group) => html`
+        <section class="settings-sidebar__group" data-settings-group=${group}>
+          ${group ? html`<h2 class="settings-sidebar__group-label">${group}</h2>` : nothing}
+          ${SETTINGS_PAGES.filter((page) => page.group === group).map(
+            (page) => html`
+              <a
+                class="settings-sidebar__item settings-nav__item ${page.id === props.page ? "settings-sidebar__item--active" : ""}"
+                href="#"
+                data-testid="settings-page-link"
+                data-settings-search=${`${page.label} ${page.group}`.toLocaleLowerCase()}
+                aria-current=${page.id === props.page ? "page" : "false"}
+                @click=${(event: Event) => {
+                  event.preventDefault();
+                  closeContainingDrawer(event, false, true);
+                  props.onSelectPage(page.id);
+                }}
+                ><span class="settings-sidebar__item-icon" aria-hidden="true">${icons[page.icon]}</span>
+                <span class="settings-sidebar__item-label">${page.label}</span></a
+              >
+            `,
+          )}
+        </section>
+      `)}
+      <p class="settings-sidebar__empty" hidden>${SETTINGS_COPY.noMatch}</p>
+    </nav>
+    <footer class="settings-sidebar__footer">
+      <span class="settings-save-indicator ${props.saveFailed ? "settings-save-indicator--danger settings-status--danger" : ""}" role="status">
+        ${renderSettingsStatusDot({ data: { "data-status": props.saveFailed ? "error" : "idle" } })}
+        ${props.saveFailed ? "Settings not saved" : "Settings saved locally"}
+      </span>
+      <span class="sidebar-footer-build">HUI</span>
+    </footer>
+    </div>
+  `;
+}
+
+/** The Settings destination's main page, rendered inside the app shell's shared main region. */
+function renderSessionsSettingsPage(props: SettingsProps) {
+  return html`
+    <header class="content-header content-header--settings">
+      <div>
+        <div class="page-title" tabindex="-1" data-testid="settings-page-title">Sessions</div>
+        <div class="page-subtitle">Every session, its runtime and lifecycle.</div>
       </div>
-      <nav class="settings-sidebar__nav settings-nav__list" aria-label="Settings pages">
-        ${SETTINGS_GROUPS.map((group) => html`
-          <section class="settings-sidebar__group" data-settings-group=${group}>
-            ${group ? html`<h2 class="settings-sidebar__group-label">${group}</h2>` : nothing}
-            ${SETTINGS_PAGES.filter((page) => page.group === group).map(
-              (page) => html`
-                <a
-                  class="settings-sidebar__item settings-nav__item ${page.id === props.page ? "settings-sidebar__item--active" : ""}"
-                  href="#"
-                  data-testid="settings-page-link"
-                  data-settings-search=${`${page.label} ${page.group}`.toLocaleLowerCase()}
-                  aria-current=${page.id === props.page ? "page" : "false"}
-                  @click=${(event: Event) => {
-                    event.preventDefault();
-                    closeSettingsDrawer(event, false, true);
-                    props.onSelectPage(page.id);
-                  }}
-                  ><span class="settings-sidebar__item-icon" aria-hidden="true">${icons[page.icon]}</span>
-                  <span class="settings-sidebar__item-label">${page.label}</span></a
-                >
-              `,
-            )}
-          </section>
-        `)}
-        <p class="settings-sidebar__empty" hidden>${SETTINGS_COPY.noMatch}</p>
-      </nav>
-      <footer class="settings-sidebar__footer">
-        <span class="settings-save-indicator ${props.saveFailed ? "settings-save-indicator--danger settings-status--danger" : ""}" role="status">
-          ${renderSettingsStatusDot({ data: { "data-status": props.saveFailed ? "error" : "idle" } })}
-          ${props.saveFailed ? "Settings not saved" : "Settings saved locally"}
-        </span>
-        <span class="sidebar-footer-build">HUI</span>
-      </footer>
+    </header>
+    <div class="settings-workspace"><div class="settings-workspace__body">
+      <div class="settings-page settings-page--wide" data-testid="settings-page">
+        <div class="sessions-settings-embed">${renderSessionsPage(props.sessionsPage)}</div>
       </div>
-      <div
-        class="sidebar-resize-handle"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize sidebar"
-        aria-valuemin=${SIDEBAR_WIDTH_MIN}
-        aria-valuemax=${SIDEBAR_WIDTH_MAX}
-        aria-valuenow=${sidebarWidth()}
-        tabindex="0"
-        @pointerdown=${startSidebarResize}
-        @keydown=${resizeSidebarWithKeys}
-      ></div>
-    </aside>
-    <main class="content settings-main" @keydown=${(event: KeyboardEvent) => handleSettingsEscape(event, props)}>
-      <header class="content-header content-header--settings">
-        <div>
-          <div class="page-title" tabindex="-1" data-testid="settings-page-title">${SETTINGS_PAGES.find((page) => page.id === props.page)?.label}</div>
-          <div class="page-subtitle">HUI and PI preferences for this workspace.</div>
-        </div>
-      </header>
-      <div class="settings-workspace"><div class="settings-workspace__body">
-        <div class="settings-page ${["plugins", "extensions", "skills", "automation", "worktrees", "workers"].includes(props.page) ? "settings-page--wide" : ""}" data-testid="settings-page">
-          ${renderSettingsPageBody(props)}
-        </div>
+    </div>
+    </div>
+  `;
+}
+
+/** The Settings destination's main page, rendered inside the app shell's shared main region. */
+export function renderSettingsMainContent(props: SettingsProps) {
+  if (props.page === "sessions") return renderSessionsSettingsPage(props);
+  return html`
+    <header class="content-header content-header--settings">
+      <div>
+        <div class="page-title" tabindex="-1" data-testid="settings-page-title">${SETTINGS_PAGES.find((page) => page.id === props.page)?.label}</div>
+        <div class="page-subtitle">HUI and PI preferences for this workspace.</div>
       </div>
+    </header>
+    <div class="settings-workspace"><div class="settings-workspace__body">
+      <div class="settings-page ${["plugins", "extensions", "skills", "automation", "worktrees", "workers"].includes(props.page) ? "settings-page--wide" : ""}" data-testid="settings-page">
+        ${renderSettingsPageBody(props)}
       </div>
-    </main>
+    </div>
+    </div>
   `;
 }
 
@@ -1667,82 +1662,3 @@ function clearSettingsSearch(event: Event) {
   input.focus();
 }
 
-function handleSettingsEscape(event: KeyboardEvent, props: SettingsProps) {
-  if (event.key !== "Escape" || event.defaultPrevented || hasOpenWebAwesomePopup(event)) {
-    return;
-  }
-  const target = event.target;
-  if (target instanceof HTMLInputElement && target.value) {
-    event.preventDefault();
-    target.value = "";
-    target.dispatchEvent(new Event("input", { bubbles: true }));
-    return;
-  }
-  event.preventDefault();
-  const sidebar = event.currentTarget;
-  if (sidebar instanceof HTMLElement && matchMedia(APP_SHELL_DRAWER_MEDIA).matches && sidebar.dataset.open === "true") {
-    setSettingsDrawer(sidebar, false, true);
-    return;
-  }
-  props.onClose();
-}
-
-function toggleSettingsDrawer(event: Event) {
-  const target = event.currentTarget;
-  if (!(target instanceof HTMLElement)) {
-    return;
-  }
-  const sidebar = target.closest<HTMLElement>(".settings-sidebar");
-  if (sidebar) {
-    setSettingsDrawer(sidebar, sidebar.dataset.open !== "true", false);
-  }
-}
-
-function closeSettingsDrawer(event: Event, returnFocus = false, focusPage = false) {
-  const target = event.currentTarget;
-  if (!(target instanceof HTMLElement)) {
-    return;
-  }
-  const sidebar = target.closest<HTMLElement>(".settings-sidebar");
-  if (!sidebar) {
-    return;
-  }
-  // A page selection must also clear a drawer that was opened before a resize.
-  if (!matchMedia(APP_SHELL_DRAWER_MEDIA).matches && !focusPage) {
-    return;
-  }
-  setSettingsDrawer(sidebar, false, returnFocus);
-  if (focusPage) {
-    queueMicrotask(() => sidebar.parentElement?.querySelector<HTMLElement>(".page-title")?.focus());
-  }
-}
-
-export function setSettingsDrawer(
-  sidebar: HTMLElement,
-  open: boolean,
-  returnFocus: boolean,
-  media?: DrawerMediaQuery,
-) {
-  const reconciledOpen = open && bindDrawerToNarrowMedia(
-    sidebar,
-    () => setSettingsDrawer(sidebar, false, false),
-    media,
-  );
-  if (!reconciledOpen) {
-    unbindDrawerMedia(sidebar);
-  }
-  sidebar.dataset.open = String(reconciledOpen);
-  const main = sidebar.parentElement?.querySelector<HTMLElement>(".settings-main");
-  main?.toggleAttribute("inert", reconciledOpen);
-  // Direct children only: the chat draws its own sleep notice with this class, and the drawer must not inert that one.
-  sidebar.closest?.(".hui-application")?.querySelector(":scope > .hui-update-notice")?.toggleAttribute("inert", reconciledOpen);
-  const trigger = sidebar.querySelector<HTMLButtonElement>(".settings-mobile-topbar");
-  trigger?.setAttribute("aria-expanded", String(reconciledOpen));
-  trigger?.setAttribute("aria-label", reconciledOpen ? "Close settings navigation" : "Open settings navigation");
-  if (reconciledOpen) {
-    sidebar.querySelector<HTMLInputElement>(".settings-sidebar__search-input")?.focus();
-  }
-  if (!reconciledOpen && returnFocus) {
-    trigger?.focus();
-  }
-}

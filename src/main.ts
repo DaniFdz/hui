@@ -18,6 +18,7 @@ import "./styles/terminal.css";
 import "./styles/browser-pane.css";
 import "./styles/screen-pane.css";
 import "./styles/work-pane.css";
+import "./styles/side-panel.css";
 import "./styles/media-viewer.css";
 import "./styles/ui-sdk-controls.css";
 

@@ -1,8 +1,9 @@
 /**
  * `<hui-activity-view>`: the Activity inspector for any agent or bot session, hosted in the Work pane (`views/work/activity.ts`)
  * and in a bot's side panel (`views/bots.ts`). Renders four affectUI-inspired surfaces behind `<hui-tabs>`:
- * spatial Live Agent & Bot Tree, Trace Waterfall (KPI strip + time-axis ruler + bordered bars), 2D squarified
- * Context Map (gliding pastel tiles + hatched Free headroom) and the Agent Time Split card. State arrives from
+ * spatial Live Agent & Bot Tree (the focused conversation's own branch, live work first, finished branches behind a
+ * `Show N finished` toggle), Trace Waterfall (KPI strip + time-axis ruler + bordered bars), 2D squarified Context Map
+ * (gliding pastel tiles + hatched Free headroom) and the Agent Time Split card. State arrives from
  * `lib/session/activity-store.ts`; the Time split is read from `GET /__hui/sessions/:id/time-split` when opened.
  */
 import { html, nothing, type PropertyValues } from "lit";
@@ -10,7 +11,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { HuiElement } from "../lit/hui-element.ts";
 import { buildSessionTrace, type SessionTrace, type TraceInputEntry, type TraceSpan, type TraceSpanKind, type TraceTurn } from "../lib/agent-trace.ts";
 import { formatActivityTimeSplitDuration } from "../lib/agent-time-split.ts";
-import { formatCompactDuration, sessionAgentTree, type AgentTreeNode } from "../lib/agent-tree.ts";
+import { formatCompactDuration, pruneFocusedTree, sessionAgentTree, type AgentTreeNode } from "../lib/agent-tree.ts";
 import { compactTokens, contextBreakdown } from "../lib/context-breakdown.ts";
 import { activityGlobalState, activitySessionState, subscribeActivity } from "../lib/session/activity-store.ts";
 import { loadSessionTimeSplit, type SessionTimeSplit } from "../api/sessions.ts";
@@ -59,6 +60,8 @@ export class HuiActivityView extends HuiElement {
   @property({ type: Boolean, reflect: true }) compact = false;
   @property({ type: Boolean }) visible = true;
   @state() private tab: ActivitySubTab = "tree";
+  /** Finished branches of the focused lineage are folded behind `Show N finished` until the operator opens them. */
+  @state() private showFinished = false;
   @state() private selectedTurn = -1;
   @state() private selectedSpanId = "";
   @state() private selectedTileId = "";
@@ -93,6 +96,7 @@ export class HuiActivityView extends HuiElement {
   override willUpdate(changed: PropertyValues<this>) {
     if (changed.has("sessionId")) {
       if (this.isConnected && this.#subscribedFor !== this.sessionId) this.#resubscribe();
+      this.showFinished = false;
       this.selectedTurn = -1;
       this.selectedSpanId = "";
       this.selectedTileId = "";
@@ -191,7 +195,7 @@ export class HuiActivityView extends HuiElement {
     ];
   }
 
-  private renderTree(root: ReturnType<typeof sessionAgentTree>, onOpenSession?: (id: string) => void) {
+  private renderTree(root: AgentTreeNode | undefined, hidden: number, onOpenSession?: (id: string) => void) {
     if (!root) {
       return html`<p class="agent-activity__empty" data-testid="activity-tree-empty">Session hierarchy is loading.</p>`;
     }
@@ -204,6 +208,11 @@ export class HuiActivityView extends HuiElement {
           ${rollup.active ? html`<span class="av-pill av-pill--running">${rollup.active} running</span>` : nothing}
           ${rollup.waiting ? html`<span class="av-pill av-pill--warn">${rollup.waiting} waiting</span>` : nothing}
           ${rollup.failed ? html`<span class="av-pill av-pill--danger">${rollup.failed} failed</span>` : nothing}
+          ${hidden > 0
+            ? html`<button type="button" class="btn btn--sm btn--ghost" data-testid="activity-tree-finished"
+                aria-expanded=${String(this.showFinished)}
+                @click=${() => { this.showFinished = !this.showFinished; }}>${this.showFinished ? "Hide finished" : `Show ${hidden} finished`}</button>`
+            : nothing}
         </span>
       </header>
       <hui-agent-tree
@@ -425,19 +434,21 @@ export class HuiActivityView extends HuiElement {
     if (!this.visible) return nothing;
     const global = activityGlobalState();
     const session = activitySessionState(this.sessionId);
-    const root = this.#cachedTree(global.groups, global.board);
+    const full = this.#cachedTree(global.groups, global.board);
+    const live = pruneFocusedTree(full, this.sessionId);
+    const drawn = this.showFinished ? full : live.root;
     const trace = this.#cachedTrace(session?.transcript ?? [], session?.subagents ?? []);
 
     return html`<div class="agent-activity ${this.compact ? "agent-activity--compact" : ""}" data-testid="agent-activity-view">
       <hui-tabs class="agent-activity__tabs" aria-label="Activity views" .value=${this.tab}
-        .tabs=${this.tabs(root?.rollup.total ?? 0, trace.turns.length, session?.usage?.percent)}
+        .tabs=${this.tabs(drawn?.rollup.total ?? 0, trace.turns.length, session?.usage?.percent)}
         @hui-tab-select=${(event: CustomEvent<{ value: string }>) => {
           const next = event.detail.value;
           if (next === "tree" || next === "trace" || next === "context" || next === "time") this.tab = next;
         }}></hui-tabs>
       <div class="agent-activity__body">
         ${this.tab === "tree"
-          ? this.renderTree(root, global.onOpenSession)
+          ? this.renderTree(drawn, live.hidden, global.onOpenSession)
           : this.tab === "trace"
             ? this.renderTrace(trace.turns, global.onOpenSession)
             : this.tab === "time"

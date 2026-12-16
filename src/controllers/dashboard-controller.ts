@@ -95,6 +95,8 @@ export class DashboardController implements ReactiveController {
   chartWindow: ChartWindow = CHART_WINDOWS[0];
   /** Which view of the page is in front. */
   tab: DashboardTab = "work";
+  /** The Tree view shows finished branches too, rather than folding them behind `Show N finished`. */
+  treeShowFinished = false;
   /** Machines whose cards and line the operator hid; a new worker shows until it is hidden too. */
   hiddenMachines: ReadonlySet<string> = new Set();
   /** Each machine's samples, this gateway's under `GATEWAY_MACHINE`. */
@@ -326,6 +328,12 @@ export class DashboardController implements ReactiveController {
     const next = new Set(this.expandedLists);
     if (!next.delete(key)) next.add(key);
     this.expandedLists = next;
+    this.#host.requestUpdate();
+  };
+
+  /** Shows or folds the Tree view's finished branches. A filter or search hides the toggle and draws them all. */
+  toggleTreeShowFinished = (): void => {
+    this.treeShowFinished = !this.treeShowFinished;
     this.#host.requestUpdate();
   };
 
