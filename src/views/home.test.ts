@@ -1610,17 +1610,18 @@ test("each activity stretch draws one activity trail whose steps wait for the re
   assert.match(source, /onToggle: \(key, open\) => props\.onActivityExpanded\(key, open\)/u);
   assert.doesNotMatch(source, /activityGroupClosedKey|renderToolCallGroup|renderActivityTrailItems|scrollTrailToEnd/u);
   assert.doesNotMatch(source, /\?open=\$\{props\.streaming/u);
-  // The trail is one WAI-ARIA disclosure: its plain button carries the live working line or the settled sentence, its
-  // proved chips sit in a sibling row, and its opened body is the Steps list that opens each step's own body.
+  // The trail is one WAI-ARIA disclosure: its plain button carries the live working line or the settled sentence and
+  // nothing hangs under it while it stays closed; its opened body opens with the proved chips row above the Steps
+  // list that opens each step's own body.
   assert.match(card, /<div class="chat-activity-group chat-activity-trail" data-testid="activity-trail-group"/u);
   assert.match(card, /<button type="button" class="chat-inline-disclosure chat-activity-group__summary chat-activity-trail__head /u);
   assert.match(card, /data-testid="activity-trail"\s*\n\s*aria-expanded=\$\{String\(open\)\} aria-controls=\$\{panelId\} @click=\$\{\(\) => options\.onToggle\(foldKey, !open\)\}/u);
-  assert.match(card, /\$\{chips\.length \? html`<div class="chat-activity-trail__chips" data-testid="activity-trail-chips">\$\{chips\}<\/div>` : nothing\}/u,
-    "the chip row is a sibling of the disclosure button, so no click inside it toggles the fold");
+  assert.match(card, /\$\{chips\.length\s*\n\s*\? html`<div class="chat-activity-trail__chips" data-testid="activity-trail-chips">\$\{chips\}<\/div>`\s*\n\s*: nothing\}/u,
+    "the chip row opens the opened body, never the disclosure button, so no click inside it toggles the fold");
   assert.doesNotMatch(card, /<details|<summary/u, "no nested interactive summary owns the trail");
   // Opening the fold reveals the attributed Models list — each model's header row above its directly visible mini step
   // bar and facts — right above the capped Steps region, all inside the trail's own body.
-  assert.match(card, /\$\{open && \(hasModels \|\| hasSteps\)\s*\n\s*\? html`<div class="chat-activity-group__body" id=\$\{panelId\}>/u);
+  assert.match(card, /\$\{open && \(chips\.length \|\| hasModels \|\| hasSteps\)\s*\n\s*\? html`<div class="chat-activity-group__body" id=\$\{panelId\}>/u);
   assert.match(card, /\$\{hasModels\s*\n\s*\? html`<ul class="chat-reasoning-summary__models" aria-label="Models">/u);
   assert.match(card, /<div class="chat-reasoning-summary__model">[\s\S]*?chat-reasoning-summary__effort[\s\S]*?model\.running \? model\.roleVerb : model\.roleDone/u,
     "a model row reads its role verb while live and its past-tense word once settled");
@@ -1845,14 +1846,17 @@ test("the trail's fold opens the transcript's own reasoning and tool bodies in t
   assert.doesNotMatch(closed, /chat-reasoning-summary__step-toggle/u, "a closed trail draws no step rows");
   assert.doesNotMatch(closed, /chat-reasoning-summary__step-body/u);
   assert.doesNotMatch(closed, /tool-call-group/u, "the old tool card group is gone from a closed stretch");
-  // The summary line carries the references its calls proved, without opening anything.
-  assert.equal(closed.split("tool-call-chip--").length - 1, 3, "three proved references hang on the summary line");
-  assert.match(closed, /<hui-file-ref data-path=\/repo\/fixture\.txt>\/repo\/fixture\.txt<\/hui-file-ref>/u);
-  assert.match(closed, /href=https:\/\/github\.com\/DaniFdz\/HUI\/pull\/580 target="_blank" rel="noopener">PR #580<\/a>/u);
-  assert.match(closed, /<hui-session-ref class="tool-call-chip tool-call-chip--session" data-query=8f14e45f-ceea-467a-9b1d-000000000001><\/hui-session-ref>/u);
+  // A closed trail draws no chip under its summary line: the references its calls proved wait inside the fold.
+  assert.doesNotMatch(closed, /activity-trail-chips|tool-call-chip/u, "a closed trail is its one summary line");
   assert.doesNotMatch(closed, /No sources/u);
 
   const stepsOpen = await renderWorkerSession("idle", { transcript, expandedActivityIds: new Set(["s:1"]) });
+  assert.equal(stepsOpen.split("tool-call-chip--").length - 1, 3, "three proved references open the opened fold");
+  assert.match(stepsOpen, /<hui-file-ref data-path=\/repo\/fixture\.txt>\/repo\/fixture\.txt<\/hui-file-ref>/u);
+  assert.match(stepsOpen, /href=https:\/\/github\.com\/DaniFdz\/HUI\/pull\/580 target="_blank" rel="noopener">PR #580<\/a>/u);
+  assert.match(stepsOpen, /<hui-session-ref class="tool-call-chip tool-call-chip--session" data-query=8f14e45f-ceea-467a-9b1d-000000000001><\/hui-session-ref>/u);
+  assert.ok(stepsOpen.indexOf("activity-trail-chips") < stepsOpen.indexOf('aria-label="Steps"'),
+    "the chips row opens the body above the Steps region");
   assert.match(stepsOpen, /role="group" aria-label="Steps" tabindex="0"/u);
   const labels = [...stepsOpen.matchAll(/class="?chat-reasoning-summary__step-label"?>([^<]*)</gu)].map((match) => match[1]);
   assert.deepEqual(labels, ["Inspecting the fixture.", "Read fixture.txt", "Ran gh pr view 580", "Running echo later"], "every step is a row in transcript order");
@@ -1899,11 +1903,15 @@ test("a temp path earns no chip unless the conversation works there", async () =
     { kind: "message", id: "u", role: "user", text: "go" },
     { kind: "tool", id: "t1", name: "read", status: "succeeded", args: { path: "/tmp/hui-fixture/scratch.log" }, output: "https://github.com/DaniFdz/HUI/pull/580\n" },
   ];
-  const elsewhere = await renderWorkerSession("idle", { transcript });
+  const open = { expandedActivityIds: new Set(["s:1"]) };
+  const closed = await renderWorkerSession("idle", { transcript });
+  assert.doesNotMatch(closed, /tool-call-chip|hui-file-ref|pull\/580/u,
+    "a closed trail draws none of the references its calls proved");
+  const elsewhere = await renderWorkerSession("idle", { transcript, ...open });
   assert.doesNotMatch(elsewhere, /hui-file-ref/u, "a temp file the conversation does not work in earns no chip");
   assert.match(elsewhere, /href=https:\/\/github\.com\/DaniFdz\/HUI\/pull\/580/u, "the link the same call printed still does");
   // The session's own directory is what the rule reads, so one rooted in the temp tree keeps its file.
-  const there = await renderWorkerSession("idle", { transcript, session: {
+  const there = await renderWorkerSession("idle", { transcript, ...open, session: {
     id: "s", title: "Build", group: "", cwd: "/tmp/hui-fixture", displayCwd: "devbox:/tmp/hui-fixture", tool: "durable", status: "idle", worker: { id: "w", name: "devbox" },
   } });
   assert.match(there, /<hui-file-ref data-path=\/tmp\/hui-fixture\/scratch\.log>/u);
@@ -1993,9 +2001,11 @@ test("the trail's own fold is the one control that opens its steps, under the st
   }) as unknown as import("./home.ts").HomeProps);
   (trailBinding(openedView, "@click") as () => void)();
   assert.deepEqual(calls, [["s:1", true], ["s:1", false]], "clicking the open disclosure closes it again");
-  // A proved reference is a chip in the sibling row, never a second fold or a source list.
+  // A proved reference is a chip that opens the opened body, never a second fold, a chip under the closed line or a
+  // source list.
   assert.match(cardSource, /renderReferenceChips\(summary\.sources, CHIP_LIMIT\)/u);
-  assert.match(cardSource, /<div class="chat-activity-trail__chips" data-testid="activity-trail-chips">\$\{chips\}<\/div>/u, "the chip row is a clean sibling of the disclosure button");
+  assert.match(cardSource, /\$\{chips\.length\s*\n\s*\? html`<div class="chat-activity-trail__chips" data-testid="activity-trail-chips">\$\{chips\}<\/div>`/u,
+    "the chip row is drawn only inside the opened body as a clean sibling of the disclosure button");
   assert.doesNotMatch(cardSource, /chat-activity-trail__chips" data-testid="activity-trail-chips" @click=/u, "the chip row needs no click hack to keep its clicks off the button");
   const toolCard = readFileSync(new URL("./chat/tool-call-group.ts", import.meta.url), "utf8");
   assert.match(toolCard, /class="tool-call-chip tool-call-chip--file"/u);
