@@ -3,7 +3,8 @@
 A short map for finding your way around HUI. It names owners, not every file:
 each module starts with a header comment saying what it owns, so open the
 file the map points at and read its first lines. Product contracts live in
-`SPEC.md` and `docs/api.md`; the scoped `AGENTS.md` files hold the rules for
+`SPEC.md` and `docs/api.md`, with `docs/factory-spec.md` as the Software
+Factory (Preview) contract; the scoped `AGENTS.md` files hold the rules for
 editing each directory.
 
 ## The shape
