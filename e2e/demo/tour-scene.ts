@@ -177,7 +177,7 @@ export const tourScene: Scene = {
   /** The team the clip walks is alive before recording starts: Scout, Piper, Pixel and Owl, the Storefront group's chief,
    * Owl's pages listener and the note Scout remembers. The seeded ungrouped chief is archived (never deleted), the way
    * the bots clip leaves the roster its own. */
-  async setup({ api }) {
+  async setup({ api, director }) {
     try {
       const { bots } = await api("GET", "/__hui/bots");
       const seeded = (bots as { id: string; title?: string; group?: string }[]).find((entry) => entry.title === "Chief of Staff" && !entry.group);
@@ -204,20 +204,26 @@ export const tourScene: Scene = {
     const review = snapshot.groups.flatMap((group) => group.sessions).find((session) => session.title === "Retry-safe webhooks");
     if (!review) throw new Error("The demo world has no Payments review session to film.");
     reviewSessionId = review.id;
+    // The clip opens on the Storefront chief's chat, never on the empty Bots overview: the roster rows arrive first,
+    // then the chief's row opens its chat, and the cursor leaves the page before recording starts.
+    await director.waitFor({ css: ".bot-row__name", text: OFFICER }, 30_000);
+    await director.waitFor({ css: ".bot-row__name", text: storefrontChief }, 30_000);
+    await director.click({ css: ".bot-row__name", text: storefrontChief });
+    await director.waitFor({ css: ".cm-content[aria-label='Message']" }, 60_000);
+    await director.move({ x: -40, y: -20 });
   },
   async run({ director: d, api }) {
     const startedAt = d.clock();
     const stamp = (label: string) => { if (process.env["HUI_DEMO_TOUR_TIMING"]) process.stderr.write(`tour ${label} @${(d.clock() - startedAt).toFixed(2)}s\n`); };
 
-    // ── Opening: the whole team, wide, on the Bots roster. Setup created the bots while the page was up: the roster's
-    // own stream adds them, and their rows are what the opening frame holds.
+    // ── Opening: the chief's chat is already open with the team's roster beside it, so the opening frame is the
+    // workspace the team runs in, never the empty Bots overview. Setup clicked the row before recording started.
     await d.waitFor({ css: ".bot-row__name", text: OFFICER }, 30_000);
     await showCaption(d, "Meet your agent team");
     await d.pause(5_800);
     await d.caption();
 
     // ── Beat 1: the Storefront chief takes one ask and starts two sessions, one brief each.
-    await d.click({ css: ".bot-row__name", text: storefrontChief });
     const composer: Target = { css: ".cm-content[aria-label='Message']" };
     await d.waitFor(composer, 60_000);
     await typeIn(d, composer, "Start the orders CSV export and the flaky checkout test fix");
@@ -364,9 +370,12 @@ export const tourScene: Scene = {
     await d.pause(2_000);
     await d.caption();
 
-    // ── Outro: back on the team, wide, with the closing line and a caption-free hold.
-    await d.click({ css: "a[aria-label^='Bots']" });
-    await d.waitFor({ css: ".bot-row__name", text: OFFICER }, 30_000);
+    // ── Outro: back on the chief's chat, its two work rows beside the roster, never the empty Bots overview.
+    await d.click({ css: ".bot-row__name", text: storefrontChief });
+    await d.waitFor(composer, 60_000);
+    await d.waitFor({ css: ".bot-work__link", contains: "Orders CSV export" }, 30_000);
+    await d.waitFor({ css: ".bot-work__link", contains: "Flaky checkout test" }, 30_000);
+    await d.waitFor({ contains: "Two sessions are up" }, 30_000);
     const capOut = await showCaption(d, "A team that works together");
     // The cursor leaves the rail under the closing line, so no tooltip hangs over the last frames.
     await park(d);
