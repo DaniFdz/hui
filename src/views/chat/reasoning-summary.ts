@@ -4,13 +4,14 @@
  * another one. The button carries the single-line header: the chevron and, while the stretch is live, the breathing H
  * mark and `<hui-working-label>` in a polite `role="status"` region (the working status the chat would otherwise draw
  * again below it), or the settled sentence — what the stretch thought or worked on, how long it measured and what it
- * counted — beside a failed pill. The up to three references its calls proved sit in a sibling chips row, so a click
- * on a chip or its padding never reaches the disclosure button. Its opened body holds the attributed Models list —
- * each model's provider mark, name, four-bar effort meter, tensed role word and time with its proportional colored
- * mini step bar and facts (provider, steps, tokens, cost, effort) directly visible — right above the Steps list, one
- * row per step in transcript order (its own icon, tensed label, result size, attributed model mark, clock and status
- * mark) with each step's own reasoning, error or tool card body behind its row. Only an open fold draws model or step
- * rows; a closed trail draws neither. It reads the pure summary `lib/reasoning-summary.ts` decides and owns the
+ * counted — beside a failed pill, and nothing else: a closed trail is that one line. Its opened body starts with the
+ * up to three references its calls proved — a chips row inside the body, so a click on a chip or its padding never
+ * reaches the disclosure button — right above the attributed Models list: each model's provider mark, name, four-bar
+ * effort meter, tensed role word and time with its proportional colored mini step bar and facts (provider, steps,
+ * tokens, cost, effort) directly visible right above the Steps list, one row per step in transcript order (its own
+ * icon, tensed label, result size, attributed model mark, clock and status mark) with each step's own reasoning, error
+ * or tool card body behind its row. Only an open fold draws chip, model or step rows; a closed trail draws none. It
+ * reads the pure summary `lib/reasoning-summary.ts` decides and owns the
  * trail's DOM helpers: the fold and step keys and Escape closing the focused or last open step body first, then the
  * fold, returning focus to the closed step's toggle or the disclosure button. Its settled polite status line sits
  * beside the fold rather than inside it, so a closed trail still announces its settled stretch. Presentation only:
@@ -37,7 +38,7 @@ import { commandBinary, renderReferenceChips, renderToolBody, toolCallLabel, too
 
 /** Where the gateway serves a user's icon files (`server/tool-icons.ts`); the trail only builds the URL. */
 const TOOL_ICON_BASE = "/__hui/tool-icons/";
-/** How many proved references the summary line carries before the rest wait for the opened steps. */
+/** How many proved references the opened fold lists before the rest wait for the single steps. */
 const CHIP_LIMIT = 3;
 
 export type ReasoningSummaryCardOptions = {
@@ -332,8 +333,8 @@ function trailKeyDown(event: KeyboardEvent, summary: ReasoningSummary, options: 
   )?.focus());
 }
 
-/** One stretch's activity trail: the disclosure button the reader scans closed, the proved chips beside it, and the
- * opened body its own fold reveals — the attributed Models list above the Steps list. */
+/** One stretch's activity trail: the one-line disclosure button the reader scans closed, and the opened body its own
+ * fold reveals — the proved chips first, then the attributed Models list above the Steps list. */
 export function renderReasoningSummary(summary: ReasoningSummary, options: ReasoningSummaryCardOptions): TemplateResult {
   const live = summary.live;
   const idBase = `rs-${hashString(options.expansionId).toString(36)}`;
@@ -377,9 +378,11 @@ export function renderReasoningSummary(summary: ReasoningSummary, options: Reaso
         ? html`<span class="chat-activity-trail__failed"><span class="chat-activity-trail__failed-mark" aria-hidden="true">${icons.alertTriangle}</span>${summary.failed === 1 ? "failed" : `${summary.failed} failed`}</span>`
         : nothing}
     </button>
-    ${chips.length ? html`<div class="chat-activity-trail__chips" data-testid="activity-trail-chips">${chips}</div>` : nothing}
-    ${open && (hasModels || hasSteps)
+    ${open && (chips.length || hasModels || hasSteps)
       ? html`<div class="chat-activity-group__body" id=${panelId}>
+        ${chips.length
+          ? html`<div class="chat-activity-trail__chips" data-testid="activity-trail-chips">${chips}</div>`
+          : nothing}
         ${hasModels
           ? html`<ul class="chat-reasoning-summary__models" aria-label="Models">
             ${summary.models.map((model) => renderModelRow(model))}

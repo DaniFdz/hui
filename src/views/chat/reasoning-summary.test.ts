@@ -1,10 +1,10 @@
 /**
  * What the activity trail draws and how its helpers behave: the closed disclosure button (the breathing H mark and
- * rolling working label while a stretch is live, or the settled sentence and a failed pill), the sibling chips row its
- * calls' proved references sit in, the opened body the fold reveals — the attributed Models list with each model's
- * effort meter, tensed role word, mini step bar and facts above the Steps list — the Steps list with one row per step
- * in transcript order and each step's own reasoning, error or tool card body behind its row, and the keys and Escape
- * close that fold the trail.
+ * rolling working label while a stretch is live, or the settled sentence and a failed pill), and nothing under it
+ * while it stays closed; the opened body the fold reveals — the chips row its calls' proved references open it with,
+ * above the attributed Models list with each model's effort meter, tensed role word, mini step bar and facts, above
+ * the Steps list — the Steps list with one row per step in transcript order and each step's own reasoning, error or
+ * tool card body behind its row, and the keys and Escape close that fold the trail.
  */
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
@@ -183,29 +183,35 @@ test("a failed call or error marks the summary line with failed or N failed, nev
   assert.ok(one.indexOf("chat-activity-trail__failed") < one.indexOf("</button>"));
 });
 
-test("the summary line carries up to three proved references and never an empty No sources line", () => {
+test("the opened fold starts with up to three proved references and never an empty No sources line", () => {
   const items = [
     call("read", { id: "r1", args: { path: "/repo/fixture.txt" }, output: "" }),
     call("bash", { id: "b1", args: { command: "gh pr view 580" }, output: "https://github.com/DaniFdz/HUI/pull/580 session:abc12345" }),
     call("bash", { id: "b2", output: "https://github.com/DaniFdz/HUI/issues/12" }),
   ];
-  const rendered = card(items, {}, { cwd: "/repo" });
+  const open = { expandedIds: new Set([fold("s:t1")]) };
+  const closed = card(items, {}, { cwd: "/repo" });
+  assert.doesNotMatch(closed, /chat-activity-trail__chips|tool-call-chip/u,
+    "a closed trail is its one summary line: no chip hangs under it");
+  const rendered = card(items, open, { cwd: "/repo" });
   assert.match(rendered, /<div class="chat-activity-trail__chips" data-testid="activity-trail-chips">/u);
   assert.ok(rendered.indexOf("</button>") < rendered.indexOf("chat-activity-trail__chips"),
-    "the chips row is a sibling under the disclosure button, so no click inside it can toggle the fold");
+    "the chips row opens the body under the disclosure button, so no click inside it can toggle the fold");
+  assert.ok(rendered.indexOf("chat-activity-trail__chips") < rendered.indexOf("chat-reasoning-summary__steps"),
+    "the chips row sits above the Steps region inside the opened body");
   assert.match(rendered, /class="tool-call-chip tool-call-chip--file"><hui-file-ref data-path="\/repo\/fixture\.txt">\/repo\/fixture\.txt<\/hui-file-ref><\/span>/u);
   assert.match(rendered, /<a class="tool-call-chip tool-call-chip--pr" href="https:\/\/github\.com\/DaniFdz\/HUI\/pull\/580" target="_blank" rel="noopener">PR #580<\/a>/u);
   assert.match(rendered, /<hui-session-ref class="tool-call-chip tool-call-chip--session" data-query="abc12345"><\/hui-session-ref>/u);
-  assert.equal(rendered.split("tool-call-chip--").length - 1, 3, "the summary line carries at most three references");
-  assert.doesNotMatch(rendered, /issues\/12/u, "the fourth reference waits for the opened steps");
+  assert.equal(rendered.split("tool-call-chip--").length - 1, 3, "the opened fold carries at most three references");
+  assert.doesNotMatch(rendered, /issues\/12/u, "the fourth reference waits for the single steps");
   assert.doesNotMatch(rendered, /No sources/u);
-  assert.doesNotMatch(card([thinking({ id: "th" })]), /chat-activity-trail__chips/u, "a stretch with no reference draws no chip line");
+  assert.doesNotMatch(card([thinking({ id: "th" })], open), /chat-activity-trail__chips/u, "a stretch with no reference draws no chip line");
 
   // A temp path earns no chip unless the conversation itself works there.
   const scratch = [call("read", { id: "t1", args: { path: "/tmp/hui-fixture/scratch.log" }, output: "" })];
-  assert.doesNotMatch(card(scratch, {}, { cwd: "/repo" }), /hui-file-ref/u);
-  assert.doesNotMatch(card(scratch), /hui-file-ref/u, "no cwd leaves a temp file out");
-  assert.match(card(scratch, {}, { cwd: "/tmp/hui-fixture" }), /data-path="\/tmp\/hui-fixture\/scratch\.log"/u);
+  assert.doesNotMatch(card(scratch, open, { cwd: "/repo" }), /hui-file-ref/u);
+  assert.doesNotMatch(card(scratch, open), /hui-file-ref/u, "no cwd leaves a temp file out");
+  assert.match(card(scratch, open, { cwd: "/tmp/hui-fixture" }), /data-path="\/tmp\/hui-fixture\/scratch\.log"/u);
 });
 
 test("the opened fold draws one Steps row per step, in transcript order, with its label and clock", () => {
@@ -434,18 +440,20 @@ test("the disclosure button reports its own open state, and only once per click"
   assert.deepEqual(toggled, [["s:t1", true], ["s:t1", false]], "clicking the open disclosure closes it");
 });
 
-test("the chips row is a sibling of the disclosure button, so no click inside it can reach the toggle", () => {
+test("the chips row opens the opened body, so no click inside it can reach the toggle", () => {
   const items = [call("bash", { id: "b1", args: { command: "gh pr view 580" }, output: "https://github.com/DaniFdz/HUI/pull/580" })];
   const summary = reasoningSummary(items, { streaming: false });
-  const view = renderReasoningSummary(summary, options());
+  const closed = renderReasoningSummary(summary, options());
+  assert.doesNotMatch(markup(closed).replace(/\s+/gu, " "), /chat-activity-trail__chips|tool-call-chip/u,
+    "a closed trail draws no chip row under its summary line");
   // The click handler the trail binds is the disclosure button's own, and the chips row binds none at all.
-  const source = renderReasoningSummary(summary, options());
+  const source = renderReasoningSummary(summary, options({ expandedIds: new Set(["s:t1"]) }));
   assert.equal(trailHandler(source, "@click=") !== undefined, true);
-  const rendered = markup(view).replace(/\s+/gu, " ");
+  const rendered = markup(source).replace(/\s+/gu, " ");
   const button = rendered.slice(rendered.indexOf("<button"), rendered.indexOf("</button>"));
   assert.doesNotMatch(button, /chat-activity-trail__chips/u, "no chip sits inside the disclosure button");
-  assert.match(rendered, /<\/button> <div class="chat-activity-trail__chips" data-testid="activity-trail-chips">/u,
-    "the chips row follows the button as a plain sibling with no click handler of its own");
+  assert.match(rendered, /<div class="chat-activity-group__body" id="rs-[a-z0-9]+-body"> <div class="chat-activity-trail__chips" data-testid="activity-trail-chips">/u,
+    "the chips row opens the opened body as a plain sibling of the button with no click handler of its own");
   assert.match(rendered, /<div class="chat-activity-trail__chips" data-testid="activity-trail-chips"><a class="tool-call-chip tool-call-chip--pr"/u,
     "a chip's own link keeps its own click");
 });
