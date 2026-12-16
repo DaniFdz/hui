@@ -23,6 +23,8 @@ test("the path header of a read, edit or write tool card is a link that opens th
   await expect.poll(() => hui.textOf(transcript)).toContain("tool answered:");
 
   await hui.scrollTo(transcript, transcript.getByTestId("activity-trail").first());
+  // A closed trail draws nothing under its summary line: no proved chips until the fold opens.
+  await expect(transcript.getByTestId("activity-trail-chips")).toHaveCount(0);
   if (await transcript.getByRole("button", /^Read keep\.txt/u).count() === 0) await transcript.getByTestId("activity-trail").first().tap();
   for (const row of [/^Read keep\.txt/u, /^Edited keep\.txt/u, /^Wrote written\.txt/u]) {
     const card = transcript.getByRole("button", row);
@@ -31,7 +33,7 @@ test("the path header of a read, edit or write tool card is a link that opens th
   }
 
   // Each opened card names its file in its own header: `keep.txt` on the read's card and on the edit's, `written.txt`
-  // on the write's, and the trail's sibling chip row carries the stretch's proved chips without opening anything: one
+  // on the write's, and the opened trail's chip row carries the stretch's proved chips once the fold opens: one
   // deduplicated `keep.txt` for the two calls that named it and one `written.txt` for its write, never an old Sources
   // list.
   await expect(transcript.getByRole("list", "Sources")).toHaveCount(0);
@@ -41,8 +43,8 @@ test("the path header of a read, edit or write tool card is a link that opens th
   await expect(transcript.getByRole("link", "Open sub/keep.txt in Files")).toHaveCount(3);
   await expect(transcript.getByRole("link", "Open sub/written.txt in Files")).toHaveCount(2);
 
-  // The proved chip beside the disclosure opens that file in the conversation's Files view, and tapping it never folds
-  // the trail.
+  // The proved chip in the opened body opens that file in the conversation's Files view, and tapping it leaves the
+  // trail open.
   const summary = transcript.getByTestId("activity-trail").first();
   await chips.getByRole("link", "Open sub/written.txt in Files").tap();
   await expect(summary).toHaveAttribute("aria-expanded", "true");

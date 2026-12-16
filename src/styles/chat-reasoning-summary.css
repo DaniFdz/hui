@@ -1,11 +1,11 @@
 /* One activity trail per stretch of activity (src/views/chat/reasoning-summary.ts over
 src/lib/reasoning-summary.ts): a flat one-line WAI-ARIA disclosure whose button carries the chevron, the breathing H
 mark and <hui-working-label> while the stretch is live (the working status the chat would otherwise draw again below it)
-or the settled sentence and a failed pill, with a sibling chips row for the references its calls proved, and whose opened
-body holds the attributed Models list — provider mark, name, four-bar effort meter, tensed role word, time, proportional
-mini step bar and facts — above the Steps list that opens each step's own reasoning, error or tool card body. No card
-chrome behind the trail, every kind colored by its own palette variable, no blur behind anything, and reduced motion
-turns every shimmer and transition off. */
+or the settled sentence and a failed pill, and nothing else while it stays closed; its opened body holds the proved
+chips row above the attributed Models list — provider mark, name, four-bar effort meter, tensed role word, time,
+proportional mini step bar and facts — above the Steps list that opens each step's own reasoning, error or tool card
+body. No card chrome behind the trail, every kind colored by its own palette variable, no blur behind anything, and
+reduced motion turns every shimmer and transition off. */
 .chat-activity-trail {
   --rs-kind-reasoning: #a78bfa;
   --rs-kind-read: #60a5fa;
@@ -172,15 +172,21 @@ its count stays whole, so the label's ellipsis never eats it and it never reads 
   height: 12px;
 }
 
-/* The chips a stretch's calls proved: its file, its pull requests and issues and the sessions it named, in a sibling row
-under the disclosure button so no click inside the row can ever toggle the fold. A stretch that proved none draws no
-chip row at all. */
+/* The chips a stretch's calls proved: its file, its pull requests and issues and the sessions it named, opening the
+body of the opened fold, so a closed trail is its one summary line and no click inside the row can ever toggle it. A
+stretch that proved none draws no chip row at all. */
 .chat-activity-trail__chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
-  padding: 2px 0 4px;
+  padding: 4px 0 6px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+/* The Models list right under the chips row keeps one hairline for the opened body rather than drawing a second. */
+.chat-activity-trail__chips + .chat-reasoning-summary__models {
+  border-top: 0;
 }
 
 /* The fold's body: the Models list above the Steps region. The trail owns the scroll: its Steps region caps and scrolls
