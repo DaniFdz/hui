@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { BOARD_BLOCKS_CAP, BOARD_PR_TITLE_MAX, BOARD_WORKSPACE_CAP, buildBotsBoard } from "./board.ts";
+import { BOARD_PR_TITLE_MAX, buildBotsBoard } from "./board.ts";
 import { botLook, type BotView } from "./bots.ts";
 import type { SessionView } from "../../api/sessions.ts";
 import type { SessionPullRequest } from "../../api/schema/github.ts";
@@ -34,8 +34,7 @@ test("an empty board is empty and still carries the three honest zero outputs", 
   const board = buildBotsBoard({ bots: [], work: new Map() });
   assert.equal(board.empty, true);
   assert.deepEqual(board.bots, []);
-  assert.deepEqual(board.workspaces, []);
-  assert.equal(board.moreWorkspaces, 0);
+  assert.deepEqual(board.sessions, []);
   assert.deepEqual(board.outputs.map((output) => [output.kind, output.label, output.count, output.detail]), [
     ["pull-requests", "Pull requests", 0, "None yet"],
     ["routines", "Routines", 0, "None yet"],
@@ -76,78 +75,84 @@ test("visible bots exclude archived and hidden ones, order by activity, and carr
   const onlyHidden = buildBotsBoard({ bots: [botView("hidden", { hidden: true })], work: new Map() });
   assert.equal(onlyHidden.empty, false);
   assert.deepEqual(onlyHidden.bots, []);
-  assert.deepEqual(onlyHidden.workspaces, []);
+  assert.deepEqual(onlyHidden.sessions, []);
   assert.equal(onlyHidden.outputs.find((output) => output.kind === "sessions")?.count, 0);
 });
 
-test("started sessions group by worker and folder, with the newest update, its lane and distinct bots", () => {
-  const boss = botView("boss", { name: "Boss" });
-  const helper = botView("helper", { name: "Helper" });
+test("every delegated session of a visible bot is its own card, grouped by bot then by that bot's queue order", () => {
+  // Bo's activity is newest, so the visible roster orders Bo before Ada, and Bo's sessions lead the lane.
+  const bo = botView("bo", { name: "Bo", updatedAt: at(9) });
+  const ada = botView("ada", { name: "Ada", updatedAt: at(8) });
+  const hidden = botView("hidden", { name: "Hidden", hidden: true, updatedAt: at(10) });
   const work = queues({
-    boss: [
-      session("s-old", { title: "Old run", cwd: "/repo/alpha", displayCwd: "~/alpha", updatedAt: at(5), status: "running", createdBy: { id: "boss", handle: "boss", name: "Boss" } }),
-      session("s-latest", { title: "Answer the review", cwd: "/repo/alpha", displayCwd: "~/alpha", updatedAt: at(8), status: "waiting" }),
-      session("s-beta", { title: "Beta work", cwd: "/repo/beta", displayCwd: "~/beta", updatedAt: at(9) }),
-      session("s-remote", { title: "Remote work", cwd: "/repo/alpha", displayCwd: "devbox:/repo/alpha", updatedAt: at(6), worker: { id: "w1", name: "devbox" } }),
+    bo: [
+      session("bo-recent", { title: "Beta work", cwd: "/repo/beta", displayCwd: "~/beta", updatedAt: at(4), status: "idle" }),
+      session("bo-waiting", { title: "Answer the review", cwd: "/repo/alpha", displayCwd: "~/alpha", updatedAt: at(3), status: "waiting" }),
+      session("bo-working", { title: "Old run", cwd: "/repo/alpha", displayCwd: "~/alpha", updatedAt: at(2), status: "running" }),
     ],
-    helper: [
-      session("s-helper", { title: "Helper pass", cwd: "/repo/alpha", displayCwd: "~/alpha", updatedAt: at(7) }),
+    ada: [
+      session("ada-remote", { title: "Remote work", cwd: "/repo/alpha", displayCwd: "devbox:/repo/alpha", updatedAt: at(5), status: "running", worker: { id: "w1", name: "devbox" } }),
     ],
+    hidden: [session("hidden-run", { title: "Hidden run", updatedAt: at(6) })],
   });
-  const board = buildBotsBoard({ bots: [boss, helper], work });
-  assert.deepEqual(board.workspaces.map((workspace) => workspace.name), ["beta", "alpha", "alpha"]);
-  assert.deepEqual(board.workspaces.map((workspace) => workspace.workerId), ["local", "local", "w1"]);
-  const beta = board.workspaces[0]!;
-  assert.equal(beta.path, "~/beta");
-  assert.equal(beta.updates, 1);
-  assert.equal(beta.latest.title, "Beta work");
-  assert.equal(beta.latest.laneLabel, "Recent");
+  const board = buildBotsBoard({ bots: [ada, bo, hidden], work });
+  assert.deepEqual(board.bots.map((card) => card.name), ["Bo", "Ada"]);
+  assert.deepEqual(board.sessions.map((card) => card.sessionId), [
+    "bo-waiting",
+    "bo-working",
+    "bo-recent",
+    "ada-remote",
+  ], "Bo's queue first (lane order, newest inside a lane), then Ada's; the hidden bot's session is not drawn");
 
-  const alpha = board.workspaces[1]!;
-  assert.equal(alpha.key, "local\u0000/repo/alpha");
-  assert.equal(alpha.name, "alpha");
-  assert.equal(alpha.path, "~/alpha");
-  assert.equal(alpha.worker, undefined);
-  assert.equal(alpha.updates, 3);
-  assert.equal(alpha.latest.sessionId, "s-latest");
-  assert.equal(alpha.latest.title, "Answer the review");
-  assert.equal(alpha.latest.botId, "boss");
-  assert.equal(alpha.latest.botName, "Boss");
-  assert.equal(alpha.latest.color, botLook(boss).color);
-  assert.equal(alpha.latest.lane, "needs-you");
-  assert.equal(alpha.latest.laneLabel, "Needs you");
-  assert.equal(alpha.latest.updatedAt, at(8));
-  assert.deepEqual(alpha.bots.map((bot) => bot.name), ["Boss", "Helper"], "distinct bots, newest session first");
-  assert.deepEqual(alpha.blocks.map((block) => [block.sessionId, block.botId, block.lane, block.color]), [
-    ["s-latest", "boss", "needs-you", botLook(boss).color],
-    ["s-helper", "helper", "recent", botLook(helper).color],
-    ["s-old", "boss", "working", botLook(boss).color],
-  ]);
+  const waiting = board.sessions[0]!;
+  assert.equal(waiting.title, "Answer the review");
+  assert.equal(waiting.botId, "bo");
+  assert.equal(waiting.botName, "Bo");
+  assert.equal(waiting.color, botLook(bo).color);
+  assert.equal(waiting.workspaceName, "alpha");
+  assert.equal(waiting.workspacePath, "~/alpha");
+  assert.equal(waiting.worker, undefined);
+  assert.equal(waiting.lane, "needs-you");
+  assert.equal(waiting.laneLabel, "Needs you");
+  assert.equal(waiting.statusText, "Waiting for your answer");
+  assert.equal(waiting.pullRequest, undefined);
 
-  const remote = board.workspaces[2]!;
+  const working = board.sessions[1]!;
+  assert.equal(working.lane, "working");
+  assert.equal(working.laneLabel, "Working");
+  assert.equal(working.statusText, "Running");
+
+  const recent = board.sessions[2]!;
+  assert.equal(recent.lane, "recent");
+  assert.equal(recent.laneLabel, "Recent");
+  assert.equal(recent.statusText, "Idle");
+  assert.equal(recent.workspaceName, "beta");
+  assert.equal(recent.workspacePath, "~/beta");
+
+  const remote = board.sessions[3]!;
+  assert.equal(remote.botId, "ada");
+  assert.equal(remote.botName, "Ada");
   assert.equal(remote.worker, "devbox");
-  assert.equal(remote.key, "w1\u0000/repo/alpha");
-  assert.equal(remote.path, "devbox:/repo/alpha");
-  assert.equal(remote.updates, 1);
+  assert.equal(remote.workspaceName, "alpha");
+  assert.equal(remote.workspacePath, "devbox:/repo/alpha");
 });
 
-test("a workspace takes its name from the folder, falling back to the display path or Workspace", () => {
-  const bot = botView("ada");
+test("a delegated session takes its workspace name from the folder, falling back to the display path or Workspace", () => {
+  const bot = botView("ada", { updatedAt: at(9) });
   const work = queues({ ada: [
     session("s-display", { cwd: "/", displayCwd: "~/picked", updatedAt: at(3) }),
     session("s-none", { cwd: "", displayCwd: "", updatedAt: at(2) }),
     session("s-trailing", { cwd: "/home/dani/project/alpha/", displayCwd: "", updatedAt: at(4) }),
   ] });
   const board = buildBotsBoard({ bots: [bot], work });
-  assert.deepEqual(board.workspaces.map((workspace) => [workspace.name, workspace.path]), [
-    ["alpha", "/home/dani/project/alpha/"],
-    ["picked", "~/picked"],
-    ["Workspace", ""],
-  ]);
+  const byId = new Map(board.sessions.map((card) => [card.sessionId, card]));
+  assert.deepEqual([byId.get("s-trailing")!.workspaceName, byId.get("s-trailing")!.workspacePath], ["alpha", "/home/dani/project/alpha/"]);
+  assert.deepEqual([byId.get("s-display")!.workspaceName, byId.get("s-display")!.workspacePath], ["picked", "~/picked"]);
+  assert.deepEqual([byId.get("s-none")!.workspaceName, byId.get("s-none")!.workspacePath], ["Workspace", ""]);
 });
 
 test("root folders name no workspace: a local root, a Windows drive and a remote worker's root all fall back to Workspace", () => {
-  const bot = botView("ada");
+  const bot = botView("ada", { updatedAt: at(9) });
   const work = queues({ ada: [
     session("s-drive", { cwd: "C:\\", displayCwd: "C:\\", updatedAt: at(5) }),
     session("s-root", { cwd: "/", displayCwd: "/", updatedAt: at(4) }),
@@ -156,50 +161,31 @@ test("root folders name no workspace: a local root, a Windows drive and a remote
     session("s-remote-folder", { cwd: "/repo/alpha", displayCwd: "devbox:/repo/alpha", updatedAt: at(1), worker: { id: "w1", name: "devbox" } }),
   ] });
   const board = buildBotsBoard({ bots: [bot], work });
-  assert.deepEqual(board.workspaces.map((workspace) => [workspace.worker ?? "local", workspace.name]), [
-    ["local", "Workspace"],
-    ["local", "Workspace"],
-    ["devbox", "Workspace"],
-    ["devbox", "Workspace"],
-    ["devbox", "alpha"],
-  ]);
+  const byId = new Map(board.sessions.map((card) => [card.sessionId, card]));
+  assert.equal(byId.get("s-drive")!.workspaceName, "Workspace");
+  assert.equal(byId.get("s-root")!.workspaceName, "Workspace");
+  assert.equal(byId.get("s-remote-root")!.workspaceName, "Workspace");
+  assert.equal(byId.get("s-remote-drive")!.workspaceName, "Workspace");
+  assert.equal(byId.get("s-remote-folder")!.workspaceName, "alpha");
+  assert.equal(byId.get("s-remote-folder")!.workspacePath, "devbox:/repo/alpha");
 });
 
-test("activity blocks cap at 12 while the update count keeps every session", () => {
-  const bot = botView("ada");
-  const sessions = Array.from({ length: 15 }, (_, index) => session(`s-${String(index).padStart(2, "0")}`, { cwd: "/work/one", updatedAt: at(index + 1) }));
+test("no cap: every delegated session is drawn, however many a bot started and however many folders they touch", () => {
+  const bot = botView("ada", { updatedAt: at(9) });
+  // Fifteen sessions in one folder plus one each in ten more, well past the old workspace and block caps.
+  const sessions = Array.from({ length: 15 }, (_, index) => session(`s-same-${String(index).padStart(2, "0")}`, { cwd: "/work/one", updatedAt: at(index + 1) }));
+  sessions.push(...Array.from({ length: 10 }, (_, index) => session(`s-folder-${index}`, { cwd: `/work/folder-${index}`, updatedAt: at(30 + index) })));
   const board = buildBotsBoard({ bots: [bot], work: queues({ ada: sessions }) });
-  const workspace = board.workspaces[0]!;
-  assert.equal(workspace.updates, 15);
-  assert.equal(workspace.blocks.length, BOARD_BLOCKS_CAP);
-  assert.equal(workspace.blocks[0]!.sessionId, "s-14", "blocks order newest first");
-  assert.equal(workspace.blocks.at(-1)!.sessionId, "s-03");
-});
-
-test("workspaces cap at 8, sort newest first then by key, and report the rest in moreWorkspaces", () => {
-  const bot = botView("ada");
-  const sessions = Array.from({ length: 10 }, (_, index) => session(`s-${index}`, { cwd: `/work/${String.fromCharCode(106 - index)}`, updatedAt: at(index + 1) }));
-  // Two workspaces share the newest update time: the key breaks the tie.
-  sessions.push(session("s-tie-a", { cwd: "/work/aa", updatedAt: at(12) }));
-  const board = buildBotsBoard({ bots: [bot], work: queues({ ada: sessions }) });
-  assert.equal(board.workspaces.length, BOARD_WORKSPACE_CAP);
-  assert.equal(board.moreWorkspaces, 3, "11 workspaces in all, 8 drawn");
-  assert.deepEqual(board.workspaces.map((workspace) => workspace.name), ["aa", "a", "b", "c", "d", "e", "f", "g"]);
-  assert.equal(board.workspaces[0]!.latest.sessionId, "s-tie-a", "the newest time leads");
-  // A second board where the tie decides between two kept folders.
-  const tied = buildBotsBoard({
-    bots: [bot],
-    work: queues({ ada: [
-      session("s-b", { cwd: "/work/b", updatedAt: at(5) }),
-      session("s-a", { cwd: "/work/a", updatedAt: at(5) }),
-    ] }),
-  });
-  assert.deepEqual(tied.workspaces.map((workspace) => workspace.name), ["a", "b"]);
+  assert.equal(board.sessions.length, 25);
+  assert.equal(board.bots[0]!.sessions, 25);
+  assert.deepEqual(new Set(board.sessions.map((card) => card.sessionId)).size, 25);
+  assert.ok(!("moreWorkspaces" in board), "the board no longer reports hidden workspaces");
+  assert.equal(board.outputs.find((output) => output.kind === "sessions")?.count, 25);
 });
 
 test("pull requests are distinct across sessions and the newest session with one names the detail", () => {
   const longTitle = "Fix the landing board with a very long title that keeps going well past the clip";
-  const bot = botView("ada");
+  const bot = botView("ada", { updatedAt: at(9) });
   const work = queues({ ada: [
     session("s-new", { updatedAt: at(9), pullRequests: [pr(42, "acme/web", { title: longTitle })] }),
     session("s-old", { updatedAt: at(7), pullRequests: [
@@ -220,10 +206,11 @@ test("pull requests are distinct across sessions and the newest session with one
     work: queues({ ada: [session("s-pr", { pullRequests: [pr(43, "acme/web", { title: undefined })] })] }),
   });
   assert.equal(untitled.outputs.find((output) => output.kind === "pull-requests")?.detail, "#43");
+  assert.equal(untitled.sessions[0]!.pullRequest, "#43", "a session card carries its latest pull request");
 });
 
 test("the newest session names the detail with its newest pull request, and a URL and bare reference to one count once", () => {
-  const bot = botView("ada");
+  const bot = botView("ada", { updatedAt: at(9) });
   const work = queues({ ada: [
     session("s-newest", { updatedAt: at(9), pullRequests: [
       pr(11, "acme/web", { title: "First in the list" }),
@@ -238,13 +225,16 @@ test("the newest session names the detail with its newest pull request, and a UR
   const pullRequests = board.outputs.find((output) => output.kind === "pull-requests")!;
   assert.equal(pullRequests.detail, "#12 · The one that shipped", "the newest session's last pull request names the detail");
   assert.equal(pullRequests.count, 2, "acme/api#12 counts once however its repository is cased and whether it has a URL");
+  const byId = new Map(board.sessions.map((card) => [card.sessionId, card]));
+  assert.equal(byId.get("s-newest")!.pullRequest, "#12 · The one that shipped");
+  assert.equal(byId.get("s-older")!.pullRequest, "#12");
 });
 
-test("output totals count only visible bots, and a board with no work has no workspaces and zero outputs", () => {
-  const visibleA = botView("ada", { routines: 2 });
-  const visibleB = botView("bo", { routines: 3 });
-  const hidden = botView("hidden", { hidden: true, routines: 10 });
-  const archived = botView("archived", { archived: true, routines: 5 });
+test("output totals count only visible bots, and a board with no work has no session cards and zero outputs", () => {
+  const visibleA = botView("ada", { routines: 2, updatedAt: at(9) });
+  const visibleB = botView("bo", { routines: 3, updatedAt: at(8) });
+  const hidden = botView("hidden", { hidden: true, routines: 10, updatedAt: at(10) });
+  const archived = botView("archived", { archived: true, routines: 5, updatedAt: at(7) });
   const work = queues({
     ada: [
       session("s-1", { title: "Old the board", updatedAt: at(4) }),
@@ -261,11 +251,11 @@ test("output totals count only visible bots, and a board with no work has no wor
   assert.equal(output("sessions").detail, "Newest visible");
   assert.equal(output("pull-requests").count, 0);
   assert.equal(output("pull-requests").detail, "None yet");
+  assert.deepEqual(board.sessions.map((card) => card.sessionId), ["s-2", "s-1", "s-3"]);
 
   const noWork = buildBotsBoard({ bots: [botView("quiet")], work: new Map() });
   assert.equal(noWork.empty, false);
-  assert.deepEqual(noWork.workspaces, []);
-  assert.equal(noWork.moreWorkspaces, 0);
+  assert.deepEqual(noWork.sessions, []);
   assert.deepEqual(noWork.outputs.map((entry) => [entry.count, entry.detail]), [[0, "None yet"], [0, "None yet"], [0, "None yet"]]);
   assert.equal(noWork.bots[0]!.sessions, 0);
   assert.equal(noWork.bots[0]!.inFlight, 0);

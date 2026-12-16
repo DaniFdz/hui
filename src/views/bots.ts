@@ -1,7 +1,7 @@
 /**
- * The Bots tab: the sidebar roster, the Bots landing board (every bot, the
- * workspaces they worked in and what came out of them, from the roster's own
- * data and no seed data), a bot's side panel (its overview, after OpenAI's
+ * The Bots tab: the sidebar roster, the Bots landing board (every bot, every
+ * session it delegates to and what came out of them, as rows from the roster's
+ * own data and no seed data), a bot's side panel (its overview, after OpenAI's
  * Dots, and the Routines, Triggers, Tools and Settings pages its rows open, the
  * last three in `bot-triggers.ts`, `bot-tools.ts` and `bot-settings.ts`; its
  * resizable edge and Expand) and the archive and delete confirmations.
@@ -18,7 +18,7 @@ import { brandMarks, icons } from "../lib/icons.ts";
 import { closeDropdownOnEscape, hasOpenWebAwesomePopup, labelDropdown } from "../lib/web-awesome.ts";
 import { navigationPath } from "../lib/navigation.ts";
 import { botLook, type BotView } from "../lib/bots/bots.ts";
-import type { BotsBoard, BotsBoardBot, BotsBoardOutput, BotsBoardWorkspace } from "../lib/bots/board.ts";
+import type { BotsBoard, BotsBoardBot, BotsBoardOutput, BotsBoardSession } from "../lib/bots/board.ts";
 import type { BotTrigger } from "../api/schema/bot-triggers.ts";
 import type { WorkerState } from "../api/schema/workers.ts";
 import type { UsageTotals } from "../api/schema/diagnostics.ts";
@@ -423,10 +423,10 @@ function renderBoardBot(card: BotsBoardBot, props: BotsBoardProps) {
   const { bot } = card;
   const activity = card.activityLabel;
   const title = bot.title ? `, ${bot.title}` : "";
-  const sessionLabel = `${card.sessions} ${card.sessions === 1 ? "session" : "sessions"}`;
+  const sessionLabel = card.sessions === 0 ? "No sessions" : `${card.sessions} ${card.sessions === 1 ? "session" : "sessions"}`;
   const inFlightLabel = card.inFlight > 0 ? `, ${card.inFlight} in flight` : "";
   return html`<li class="bot-board__cell">
-    <a class="bot-card" href=${navigationPath({ kind: "bot", id: bot.id })} style=${`--bot-color: ${card.color}`}
+    <a class="bot-card" href=${navigationPath({ kind: "bot", id: bot.id })} data-bot-id=${bot.id} style=${`--bot-color: ${card.color}`}
       aria-label=${`Open ${card.name}'s chat${title}: ${activity}, ${sessionLabel}${inFlightLabel}`}
       @click=${(event: MouseEvent) => {
         if (!followsBoardLink(event)) return;
@@ -446,37 +446,38 @@ function renderBoardBot(card: BotsBoardBot, props: BotsBoardProps) {
   </li>`;
 }
 
-function renderBoardWorkspace(workspace: BotsBoardWorkspace, props: BotsBoardProps) {
-  const { latest } = workspace;
-  const worker = workspace.worker ? ` on ${workspace.worker}` : "";
-  const updates = `${workspace.updates} ${workspace.updates === 1 ? "update" : "updates"}`;
+/** One delegated session: a project-style card naming where it runs, the bot that started it and what it is doing. */
+function renderBoardSession(session: BotsBoardSession, props: BotsBoardProps) {
+  const worker = session.worker ? ` on ${session.worker}` : "";
+  const pullRequest = session.pullRequest ? `, ${session.pullRequest}` : "";
   return html`<li class="bot-board__cell">
-    <a class="workspace-card" href=${navigationPath({ kind: "session", id: latest.sessionId })} style=${`--bot-color: ${latest.color}`}
-      aria-label=${`Open ${latest.title} in ${workspace.name} (${workspace.path})${worker}: ${latest.laneLabel}, ${updates}`}
+    <a class="session-card" href=${navigationPath({ kind: "session", id: session.sessionId })}
+      data-bot-id=${session.botId} style=${`--bot-color: ${session.color}`}
+      aria-label=${`Open ${session.title} by ${session.botName} in ${session.workspaceName} (${session.workspacePath})${worker}: ${session.statusText}, ${session.laneLabel}${pullRequest}`}
       @click=${(event: MouseEvent) => {
         if (!followsBoardLink(event)) return;
         event.preventDefault();
-        props.onOpenSession(latest.sessionId);
+        props.onOpenSession(session.sessionId);
       }}>
-      <span class="workspace-card__head">
-        <span class="workspace-card__icon" aria-hidden="true">${icons.folder}</span>
-        <span class="workspace-card__name">${workspace.name}</span>
-        ${workspace.worker ? html`<span class="workspace-card__worker">${workspace.worker}</span>` : nothing}
+      <span class="session-card__head">
+        <span class="session-card__icon" aria-hidden="true">${icons.folder}</span>
+        <span class="session-card__workspace">
+          <span class="session-card__name">${session.workspaceName}</span>
+          <span class="session-card__path">${session.workspacePath}</span>
+        </span>
+        ${session.worker ? html`<span class="session-card__worker">${session.worker}</span>` : nothing}
       </span>
-      <span class="workspace-card__path">${workspace.path}</span>
-      <span class="workspace-card__inset">
-        <span class="workspace-card__inset-bot">${latest.botName}</span>
-        <span class="workspace-card__inset-title">${latest.title}</span>
-        <span class="workspace-card__inset-lane">${latest.laneLabel}</span>
+      <span class="session-card__inset">
+        <span class="session-card__bot">
+          <span class="session-card__dot" aria-hidden="true"></span>
+          <span class="session-card__bot-name">${session.botName}</span>
+        </span>
+        <span class="session-card__title">${session.title}</span>
       </span>
-      <span class="workspace-card__bars" aria-hidden="true" data-testid="workspace-activity">
-        ${workspace.blocks.map((block) => html`<span class="workspace-card__bar" data-lane=${block.lane} style=${`--bot-color: ${block.color}`}></span>`)}
-      </span>
-      <span class="workspace-card__footer">
-        <span class="workspace-card__updates">${updates}</span>
-        ${workspace.bots.length ? html`<span class="workspace-card__dots" aria-hidden="true">
-          ${workspace.bots.map((bot) => html`<span class="workspace-card__dot" style=${`--bot-color: ${bot.color}`}></span>`)}
-        </span>` : nothing}
+      <span class="session-card__footer">
+        <span class="session-card__status">${session.statusText}</span>
+        <span class="session-card__lane" data-lane=${session.lane}>${session.laneLabel}</span>
+        ${session.pullRequest ? html`<span class="session-card__pr">${session.pullRequest}</span>` : nothing}
       </span>
     </a>
   </li>`;
@@ -495,39 +496,41 @@ function renderBoardOutput(output: BotsBoardOutput) {
   </li>`;
 }
 
-/** The empty board's illustration: ghost cards in the three lanes, decorative only, with no invented data. */
+/** The empty board's illustration: ghost cards in the three rows, decorative only, with no invented data. */
 function renderBoardGhost() {
+  const three = [0, 1, 2];
   return html`<div class="bot-board__tray bot-board__tray--ghost" aria-hidden="true">
     <div class="bot-board__lane">
       <h3 class="bot-board__lane-title">Your bots</h3>
-      <div class="bot-board__ghost-cards">
-        <div class="bot-board__ghost-card">
+      <div class="bot-board__ghost-cards bot-board__ghost-cards--bots">
+        ${three.map(() => html`<div class="bot-board__ghost-card">
           <span class="bot-board__ghost-face"></span>
           <span class="bot-board__ghost-line"></span>
           <span class="bot-board__ghost-line bot-board__ghost-line--short"></span>
-        </div>
+        </div>`)}
       </div>
       <p class="bot-board__ghost-note">A bot with a name and a memory</p>
     </div>
     <span class="bot-board__connector"></span>
     <div class="bot-board__lane">
-      <h3 class="bot-board__lane-title">Workspaces</h3>
-      <div class="bot-board__ghost-cards">
-        <div class="bot-board__ghost-card">
+      <h3 class="bot-board__lane-title">Delegated sessions</h3>
+      <div class="bot-board__ghost-cards bot-board__ghost-cards--sessions">
+        ${three.map(() => html`<div class="bot-board__ghost-card">
           <span class="bot-board__ghost-line bot-board__ghost-line--short"></span>
           <span class="bot-board__ghost-block"></span>
-        </div>
+          <span class="bot-board__ghost-line"></span>
+        </div>`)}
       </div>
-      <p class="bot-board__ghost-note">Where it starts sessions</p>
+      <p class="bot-board__ghost-note">Sessions it starts for you</p>
     </div>
     <span class="bot-board__connector"></span>
     <div class="bot-board__lane">
       <h3 class="bot-board__lane-title">Outputs</h3>
-      <div class="bot-board__ghost-cards">
-        <div class="bot-board__ghost-card">
+      <div class="bot-board__ghost-cards bot-board__ghost-cards--outputs">
+        ${three.map(() => html`<div class="bot-board__ghost-card">
           <span class="bot-board__ghost-line bot-board__ghost-line--short"></span>
           <span class="bot-board__ghost-line"></span>
-        </div>
+        </div>`)}
       </div>
       <p class="bot-board__ghost-note">Pull requests · Routines · Sessions</p>
     </div>
@@ -547,7 +550,7 @@ export function renderBotsBoard(props: BotsBoardProps) {
     : html`<div class="bot-board__intro">
         <div class="bot-board__intro-copy">
           <h2 class="bot-board__title">Bots at a glance</h2>
-          <p class="bot-board__lead">Every bot you run, the workspaces they work in and what comes out of it.</p>
+          <p class="bot-board__lead">Every bot you run, every session it delegates to, and what comes out of it.</p>
         </div>
         <button type="button" class="btn primary bot-board__create" @click=${props.onCreate}>Create a bot</button>
       </div>`;
@@ -565,20 +568,19 @@ export function renderBotsBoard(props: BotsBoardProps) {
         ${board.empty ? renderBoardGhost() : html`<div class="bot-board__tray">
           <section class="bot-board__lane bot-board__lane--bots" aria-labelledby="bots-board-lane-bots">
             <h3 class="bot-board__lane-title" id="bots-board-lane-bots">Your bots</h3>
-            <ul class="bot-board__cards" aria-labelledby="bots-board-lane-bots">${board.bots.map((card) => renderBoardBot(card, props))}</ul>
+            <ul class="bot-board__cards bot-board__cards--bots" aria-labelledby="bots-board-lane-bots">${board.bots.map((card) => renderBoardBot(card, props))}</ul>
             ${board.bots.length ? nothing : html`<p class="bot-board__empty-note">No bots to show</p>`}
           </section>
           <span class="bot-board__connector" aria-hidden="true"></span>
-          <section class="bot-board__lane bot-board__lane--workspaces" aria-labelledby="bots-board-lane-workspaces">
-            <h3 class="bot-board__lane-title" id="bots-board-lane-workspaces">Workspaces</h3>
-            <ul class="bot-board__cards" aria-labelledby="bots-board-lane-workspaces">${board.workspaces.map((workspace) => renderBoardWorkspace(workspace, props))}</ul>
-            ${board.workspaces.length ? nothing : html`<p class="bot-board__empty-note">No workspaces yet</p>`}
-            ${board.moreWorkspaces > 0 ? html`<p class="bot-board__more">${board.moreWorkspaces} more ${board.moreWorkspaces === 1 ? "workspace" : "workspaces"} in the bot panels</p>` : nothing}
+          <section class="bot-board__lane bot-board__lane--sessions" aria-labelledby="bots-board-lane-sessions">
+            <h3 class="bot-board__lane-title" id="bots-board-lane-sessions">Delegated sessions</h3>
+            <ul class="bot-board__cards bot-board__cards--sessions" aria-labelledby="bots-board-lane-sessions">${board.sessions.map((session) => renderBoardSession(session, props))}</ul>
+            ${board.sessions.length ? nothing : html`<p class="bot-board__empty-note">No delegated sessions yet. Sessions your bots start appear here.</p>`}
           </section>
           <span class="bot-board__connector" aria-hidden="true"></span>
           <section class="bot-board__lane bot-board__lane--outputs" aria-labelledby="bots-board-lane-outputs">
             <h3 class="bot-board__lane-title" id="bots-board-lane-outputs">Outputs</h3>
-            <ul class="bot-board__cards" aria-labelledby="bots-board-lane-outputs">${board.outputs.map(renderBoardOutput)}</ul>
+            <ul class="bot-board__cards bot-board__cards--outputs" aria-labelledby="bots-board-lane-outputs">${board.outputs.map(renderBoardOutput)}</ul>
           </section>
         </div>`}
       </div>

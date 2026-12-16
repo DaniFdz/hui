@@ -61,10 +61,11 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   auxiliary sidebar and the main area. Selecting Agents shows the session list,
   with **Search sessions** always visible directly below the sidebar header;
   selecting Bots opens `/bots` with the roster, **Search bots**, New bot and its
-  menu, and its landing in the main area is the bot board: a card for every
-  visible bot, the workspaces their started sessions live in and the pull
-  requests, routines and sessions they produced (decision below), empty with
-  *Your first bot starts here* and **Create a bot** while no bot exists;
+  menu, and its landing in the main area is the bot board, laid out as rows: a card
+  for every visible bot, a project-style card for every session a visible bot
+  started and the pull requests, routines and sessions they produced (decision
+  below), empty with *Your first bot starts here*, **Create a bot** and a
+  decorative ghost tray of the same rows while no bot exists;
   selecting Sessions opens `/new-session` with the New Session form and
   the session list titled Sessions; selecting Settings keeps the rail visible and
   lists the Settings pages; page destinations such as Usage let the content take
@@ -3745,13 +3746,17 @@ right-hand panel, unified between bots and sessions.
   not the rail, and the restore control sits where the collapse toggle was.
 - **Bots destination.** `/bots` is a route of its own: its landing is the bot
   board, drawn from the gateway's own bots and their started-session work queues
-  with no seed data. It shows the bots that are neither archived nor hidden as
-  cards, the workspaces their started sessions live in (one card per worker and
-  folder, with the latest session update and its lane and an activity strip),
-  and the three outputs: pull requests, routines and sessions started. A bot
-  card opens `/bots/<id>` and a workspace card its latest session. With no bots
-  the board is empty: an illustrated empty state saying *Your first bot starts
-  here* with **Create a bot**. `/bots/<id>` opens a bot's chat with Bots marked
+  with no seed data. It is laid out as rows: *Your bots* with a compact card for
+  every visible bot (face, name, activity and its session count); *Delegated
+  sessions* with a project-style card for every session a visible bot started,
+  with no workspace grouping and no cap, grouped by bot in its queue order and
+  naming the workspace, the bot, the session title, its status and lane, any
+  remote worker and its latest pull request; and *Outputs* with the three
+  totals: pull requests, routines and sessions started. Thin decorative
+  connectors join the rows. A bot card opens `/bots/<id>` and a delegated-session
+  card its session. With no bots the board is empty: an illustrated empty state
+  saying *Your first bot starts here* with **Create a bot**, and a dashed ghost
+  tray of the three rows. `/bots/<id>` opens a bot's chat with Bots marked
   current on the rail.
 - **Shared right-panel chrome.** The Work pane and the bot panel use the same
   `hui-side-panel` header, title, icon buttons, left-edge resizer and surface

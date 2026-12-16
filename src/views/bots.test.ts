@@ -897,7 +897,7 @@ test("the bot panel's Work Tree draws live children and folds finished ones behi
 
 /* ── the Bots landing board ───────────────────────────────────────────────── */
 
-test("the Bots landing board's empty state explains a bot, offers Create a bot, and draws a decorative three-lane illustration", () => {
+test("the Bots landing board's empty state explains a bot, offers Create a bot, and draws a decorative three-row illustration", () => {
   const board = buildBotsBoard({ bots: [], work: new Map() });
   const page = markup(renderBotsBoard({ board, mobileNav: true, onToggleNavigation: () => {}, onOpenBot: () => {}, onOpenSession: () => {}, onCreate: () => {} }));
   assert.match(page, /<div class="bot-workspace bot-workspace--board" data-testid="bots-board">/u);
@@ -907,13 +907,14 @@ test("the Bots landing board's empty state explains a bot, offers Create a bot, 
   assert.match(page, /A bot is a named agent with one permanent chat, its own model, a memory and a workspace\. Create one and it asks what to call it\./u);
   assert.equal(page.match(/>Create a bot</gu)?.length, 1);
   assert.match(page, /class="bot-board__tray bot-board__tray--ghost" aria-hidden="true"/u);
-  for (const label of ["Your bots", "Workspaces", "Outputs"]) {
+  for (const label of ["Your bots", "Delegated sessions", "Outputs"]) {
     assert.match(page, new RegExp(`<h3 class="bot-board__lane-title">${label}</h3>`, "u"));
   }
-  for (const note of ["A bot with a name and a memory", "Where it starts sessions", "Pull requests · Routines · Sessions"]) {
+  for (const note of ["A bot with a name and a memory", "Sessions it starts for you", "Pull requests · Routines · Sessions"]) {
     assert.ok(page.includes(note), note);
   }
   assert.doesNotMatch(page, /No bots yet/u);
+  assert.doesNotMatch(page, /No delegated sessions yet/u);
   assert.doesNotMatch(page, />New bot</u);
   assert.doesNotMatch(page, /Import bot…/u);
   // The connectors inside the illustration are decoration, inside the aria-hidden tray.
@@ -925,7 +926,7 @@ test("the Bots landing board's empty state explains a bot, offers Create a bot, 
   assert.doesNotMatch(wide, /aria-label="Open navigation"/u);
 });
 
-test("the populated board draws real bot and workspace links, lane names, outputs and decorative activity bars", () => {
+test("the populated board draws every visible bot and every delegated session as rows, with lane names and outputs", () => {
   const ada = botView("ada", { name: "Ada", title: "Reviewer", status: "running", routines: 2, updatedAt: at(5), avatar: { color: "#d23ce0" } });
   const bo = botView("bo", { name: "Bo", updatedAt: at(4) });
   const extras = Array.from({ length: 9 }, (_, index) => startedSession(`s-extra-${index}`, `Extra ${index}`, { cwd: `/work/extra-${index}`, updatedAt: at(index + 1) }));
@@ -938,48 +939,54 @@ test("the populated board draws real bot and workspace links, lane names, output
     ["bo", [startedSession("s-bo", "Helper pass", { cwd: "/work/alpha", displayCwd: "~/work/alpha", updatedAt: at(43) })]],
   ]));
   const board = buildBotsBoard({ bots: [ada, bo], work });
-  assert.equal(board.workspaces.length, 8);
-  assert.equal(board.moreWorkspaces, 2);
+  assert.equal(board.sessions.length, 12, "every delegated session is drawn, with no cap and no workspace grouping");
   const page = markup(renderBotsBoard({ board, mobileNav: false, onToggleNavigation: () => {}, onOpenBot: () => {}, onOpenSession: () => {}, onCreate: () => {} }));
   assert.match(page, /data-testid="bots-board"/u);
-  assert.match(page, /Every bot you run, the workspaces they work in and what comes out of it\./u);
+  assert.match(page, /Every bot you run, every session it delegates to, and what comes out of it\./u);
   assert.equal(page.match(/>Create a bot</gu)?.length, 1, "one Create a bot button in the intro, and no button inside the cards");
   assert.equal(page.match(/<button/gu)?.length, 1, "outputs and cards draw no buttons");
   assert.doesNotMatch(page, />New bot</u);
   assert.doesNotMatch(page, /Import bot…/u);
-  for (const [id, title] of [["bots-board-lane-bots", "Your bots"], ["bots-board-lane-workspaces", "Workspaces"], ["bots-board-lane-outputs", "Outputs"]]) {
+  for (const [id, title] of [["bots-board-lane-bots", "Your bots"], ["bots-board-lane-sessions", "Delegated sessions"], ["bots-board-lane-outputs", "Outputs"]]) {
     assert.match(page, new RegExp(`<h3 class="bot-board__lane-title" id="${id}">${title}</h3>`, "u"));
   }
-  // Each lane's list takes its accessible name from the lane heading above it.
-  for (const id of ["bots-board-lane-bots", "bots-board-lane-workspaces", "bots-board-lane-outputs"]) {
-    assert.match(page, new RegExp(`<ul class="bot-board__cards" aria-labelledby="${id}">`, "u"));
+  // Each row's list takes its accessible name from the lane heading above it.
+  for (const [id, kind] of [["bots-board-lane-bots", "bots"], ["bots-board-lane-sessions", "sessions"], ["bots-board-lane-outputs", "outputs"]]) {
+    assert.match(page, new RegExp(`<ul class="bot-board__cards bot-board__cards--${kind}" aria-labelledby="${id}">`, "u"));
   }
   assert.doesNotMatch(page, /aria-label="(?:Bots on this gateway|Workspaces bots started|What bots produced)"/u);
   // Bot cards are links with the plain-left-click handler, an accent color and an accessible name that starts with Open.
-  assert.match(page, /<a class="bot-card" href=\/bots\/ada style=--bot-color: #d23ce0\s+aria-label=Open Ada's chat, Reviewer: working, 11 sessions, 2 in flight/u);
-  assert.match(page, /<a class="bot-card" href=\/bots\/bo style=--bot-color: #[0-9a-f]{6}\s+aria-label=Open Bo's chat: sleeping, 1 session/u);
+  assert.match(page, /<a class="bot-card" href=\/bots\/ada data-bot-id=ada style=--bot-color: #d23ce0\s+aria-label=Open Ada's chat, Reviewer: working, 11 sessions, 2 in flight/u);
+  assert.match(page, /<a class="bot-card" href=\/bots\/bo data-bot-id=bo style=--bot-color: #[0-9a-f]{6}\s+aria-label=Open Bo's chat: sleeping, 1 session/u);
   assert.doesNotMatch(page, /aria-label="Ada,/u);
   assert.doesNotMatch(page, /aria-label="Bo,/u);
   assert.ok(page.includes("Reviewer · working"), "the bot's title and status show in text");
   assert.ok(page.includes("11 sessions"));
   assert.ok(page.includes("2 in flight"));
   assert.ok(page.includes("1 session"));
-  // The alpha workspace card: newest session, inset update, lane word, activity bars and updates count.
-  assert.match(page, /<a class="workspace-card" href=\/sessions\/s-latest style=--bot-color: #d23ce0\s+aria-label=Open Answer the review in alpha \(~\/work\/alpha\): Needs you, 3 updates/u);
-  const alphaStart = page.indexOf('href=/sessions/s-latest');
-  const alpha = page.slice(alphaStart, page.indexOf("</a>", alphaStart));
-  assert.ok(alpha.includes("alpha"));
-  assert.ok(alpha.includes("~/work/alpha"));
-  assert.ok(alpha.includes(">Ada<"));
-  assert.ok(alpha.includes(">Answer the review<"));
-  assert.ok(alpha.includes(">Needs you<"));
-  assert.ok(alpha.includes(">3 updates<"));
-  assert.match(alpha, /class="workspace-card__bars" aria-hidden="true" data-testid="workspace-activity"/u);
-  assert.equal(alpha.match(/class="workspace-card__bar"/gu)?.length, 3);
-  assert.match(alpha, /class="workspace-card__bar" data-lane=needs-you style=--bot-color: #d23ce0/u);
-  assert.match(alpha, /class="workspace-card__dot" style=--bot-color: #d23ce0/u);
+  // Every delegated session is a project-style card linking to its own session, grouped under its bot.
+  for (const id of ["s-latest", "s-run", "s-bo", ...extras.map((_, index) => `s-extra-${index}`)]) {
+    assert.ok(page.includes(`href=/sessions/${id}`), `every session has a card: ${id}`);
+  }
+  assert.equal(page.match(/class="session-card"/gu)?.length, 12);
+  assert.doesNotMatch(page, /workspace-card|workspace-activity|more workspaces/u);
+  assert.match(page, /<a class="session-card" href=\/sessions\/s-latest\s+data-bot-id=ada style=--bot-color: #d23ce0\s+aria-label=Open Answer the review by Ada in alpha \(~\/work\/alpha\): Waiting for your answer, Needs you, #42 · Review the board/u);
+  const latestStart = page.indexOf("href=/sessions/s-latest");
+  const latest = page.slice(latestStart, page.indexOf("</a>", latestStart));
+  assert.ok(latest.includes("alpha"));
+  assert.ok(latest.includes("~/work/alpha"));
+  assert.ok(latest.includes(">Ada<"));
+  assert.ok(latest.includes(">Answer the review<"));
+  assert.ok(latest.includes(">Waiting for your answer<"));
+  assert.ok(latest.includes(">Needs you<"));
+  assert.ok(latest.includes(">#42 · Review the board<"));
+  assert.match(latest, /class="session-card__dot" aria-hidden="true">/u, "the bot's color is a dot beside its name");
+  // The lanes stay in row order: Your bots above Delegated sessions above Outputs.
+  const laneBots = page.indexOf('id="bots-board-lane-bots"');
+  const laneSessions = page.indexOf('id="bots-board-lane-sessions"');
+  const laneOutputs = page.indexOf('id="bots-board-lane-outputs"');
+  assert.ok(laneBots > 0 && laneBots < laneSessions && laneSessions < laneOutputs);
   assert.equal(page.match(/class="bot-board__connector" aria-hidden="true"/gu)?.length, 2);
-  assert.match(page, />2 more workspaces in the bot panels</u);
   // Outputs: static cards with icon, label, count and detail.
   const outputsStart = page.indexOf('aria-labelledby="bots-board-lane-outputs"');
   const outputs = page.slice(outputsStart);
@@ -996,7 +1003,18 @@ test("the populated board draws real bot and workspace links, lane names, output
   assert.doesNotMatch(outputs, /<button|<a /u, "outputs are static cards");
 });
 
-test("board links name the title, folder, worker and lane their cards show", () => {
+test("a board with bots but no delegated sessions says where they will appear, and bot cards say No sessions", () => {
+  const quiet = botView("quiet", { name: "Quiet", updatedAt: at(5) });
+  const board = buildBotsBoard({ bots: [quiet], work: new Map() });
+  const page = markup(renderBotsBoard({ board, mobileNav: false, onToggleNavigation: () => {}, onOpenBot: () => {}, onOpenSession: () => {}, onCreate: () => {} }));
+  assert.match(page, /aria-label=Open Quiet's chat: sleeping, No sessions/u);
+  assert.ok(page.includes(">No sessions<"));
+  assert.ok(page.includes("No delegated sessions yet. Sessions your bots start appear here."));
+  assert.doesNotMatch(page, /class="session-card"/u);
+  assert.match(page, /<ul class="bot-board__cards bot-board__cards--sessions" aria-labelledby="bots-board-lane-sessions"><\/ul>/u);
+});
+
+test("board links name the title, folder, worker and status their cards show", () => {
   const titled = botView("ada", { name: "Ada", title: "Reviewer", status: "running", updatedAt: at(5), avatar: { color: "#d23ce0" } });
   const work = botWorkQueues(new Map([["ada", [
     startedSession("s-remote", "Remote review", { cwd: "/repo/alpha", displayCwd: "devbox:/repo/alpha", status: "waiting", updatedAt: at(9), worker: { id: "w1", name: "devbox" } }),
@@ -1004,12 +1022,19 @@ test("board links name the title, folder, worker and lane their cards show", () 
   const board = buildBotsBoard({ bots: [titled], work });
   const page = markup(renderBotsBoard({ board, mobileNav: false, onToggleNavigation: () => {}, onOpenBot: () => {}, onOpenSession: () => {}, onCreate: () => {} }));
   assert.match(page, /aria-label=Open Ada's chat, Reviewer: working, 1 session/u, "a titled bot's link carries its title and activity");
-  assert.match(page, /aria-label=Open Remote review in alpha \(devbox:\/repo\/alpha\) on devbox: Needs you, 1 update/u,
-    "a remote workspace's link carries its folder, display path, worker and lane");
-  assert.doesNotMatch(page, /aria-label="(?:Ada|Remote review),/u, "no link's name starts with the name and a comma");
+  assert.match(page, /aria-label=Open Remote review by Ada in alpha \(devbox:\/repo\/alpha\) on devbox: Waiting for your answer, Needs you/u,
+    "a remote session's link carries its title, bot, folder, display path, worker, status and lane");
+  const cardStart = page.indexOf("href=/sessions/s-remote");
+  const card = page.slice(cardStart, page.indexOf("</a>", cardStart));
+  assert.ok(card.includes(">alpha<"));
+  assert.ok(card.includes(">devbox<"), "the worker chip is visible");
+  assert.ok(card.includes(">Ada<"));
+  assert.ok(card.includes(">Waiting for your answer<"));
+  assert.ok(card.includes(">Needs you<"));
+  assert.doesNotMatch(page, /aria-label="?(?:Ada|Remote review),/u, "no link's name starts with the name and a comma");
 });
 
-test("the board's styles scroll in the workspace, grid without overflow, keep bot color to accents and hide connectors at 640px", () => {
+test("the board's styles scroll in the workspace, lay the tray out as rows, keep bot color to accents and hide connectors at 640px", () => {
   const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
   const start = css.indexOf("/* ── Bots landing board");
   assert.ok(start >= 0, "the board's own section exists");
@@ -1017,17 +1042,27 @@ test("the board's styles scroll in the workspace, grid without overflow, keep bo
   assert.doesNotMatch(section, /backdrop-filter/u);
   assert.match(between(section, ".bot-board {", "}"), /overflow-y:\s*auto;/u, "the board scrolls in the workspace, not the page");
   assert.match(between(section, ".bot-board {", "}"), /min-height:\s*0;/u, "and can shrink to the workspace's height");
-  assert.match(between(section, ".bot-board__cards {", "}"), /repeat\(auto-fit, minmax\(min\(100%, 160px\), 1fr\)\)/u,
-    "cards reflow into columns without overflowing a narrow lane");
+  // The tray is one column of rows, never three side-by-side columns.
+  const tray = between(section, ".bot-board__tray {", "}");
+  assert.match(tray, /grid-template-columns:\s*minmax\(0, 1fr\);/u, "the tray stacks rows in one column");
+  assert.doesNotMatch(tray, /grid-template-columns:[^;\n]*minmax\(0, 1fr\)\s+16px/u, "no three-column tray");
+  assert.match(between(section, ".bot-board__cards--bots,", "}"), /repeat\(auto-fit, minmax\(min\(100%, 200px\), 1fr\)\)/u,
+    "bot cards reflow into a compact row without overflowing");
+  assert.match(between(section, ".bot-board__cards--sessions,", "}"), /repeat\(auto-fit, minmax\(min\(100%, 260px\), 1fr\)\)/u,
+    "session cards reflow into a project-card row without overflowing");
+  assert.match(between(section, ".bot-board__cards--outputs,", "}"), /repeat\(auto-fit, minmax\(min\(100%, 190px\), 1fr\)\)/u,
+    "output cards reflow into a row without overflowing");
   assert.match(between(section, ".bot-card__name,", "}"), /text-overflow:\s*ellipsis;/u, "long names clip in their cards");
+  assert.match(between(section, ".bot-card__name,", "}"), /\.session-card__title,/u, "session titles clip with the same rule");
   assert.match(between(section, ".bot-board__tray--ghost {", "}"), /border-style:\s*dashed;/u);
   assert.match(section, /box-shadow:\s*var\(--focus-ring\);/u, "a card shows the focus ring");
   assert.doesNotMatch(section, /^\s*color:[^;\n]*--bot-color/mu, "the bot's color is never a text color");
-  assert.match(section, /background:\s*var\(--bot-color,\s*var\(--accent\)\);/u, "it fills the accent rules, dots and bars");
+  assert.match(section, /background:\s*var\(--bot-color,\s*var\(--accent\)\);/u, "it fills the accent rules and dots");
   assert.match(section, /@media \(hover: hover\)/u, "hover styles stay behind a hover-capable pointer");
   const small = mediaBlocks(section).find(({ prelude }) => prelude === "(max-width: 640px)");
   assert.ok(small, "the 640px media query exists");
   assert.match(small.body, /\.bot-board__connector\s*\{\s*display:\s*none;/u, "and hides the connectors on a narrow screen");
+  assert.match(small.body, /\.bot-board__cards--sessions,[\s\S]*?grid-template-columns:\s*minmax\(0, 1fr\);/u, "one session column on a phone");
 });
 
 test("the Work head keeps its counts and Lanes|Tree switch anchored when the finished toggle appears", () => {

@@ -1,22 +1,20 @@
 /**
  * The Bots landing board's presentation model, read from the bots list and the
  * started-session work queues the app already holds: one card per visible bot,
- * the workspaces those bots worked in (grouped by worker and folder) with their
- * latest update and activity blocks, and the three output totals (pull
- * requests, routines and started sessions). Pure and synchronous: it makes no
- * reads of its own, keeps no timers, and shows empty data as it is.
+ * one delegated-session card for every session a visible bot started (in bot
+ * order, then the bot's own queue order, with no workspace grouping and no
+ * cap), and the three output totals (pull requests, routines and started
+ * sessions). Pure and synchronous: it makes no reads of its own, keeps no
+ * timers, and shows empty data as it is.
  */
 import { botLook, type BotView } from "./bots.ts";
 import { botActivity, botActivityLabel, rosterBots, type BotActivity } from "./roster.ts";
-import { WORK_LANE_LABELS, workLane, type WorkLane, type WorkQueue } from "./work-queue.ts";
+import { WORK_LANE_LABELS, type WorkLane, type WorkQueue } from "./work-queue.ts";
 import type { SessionPullRequest } from "../../api/schema/github.ts";
 import type { SessionView } from "../../api/sessions.ts";
+import { sessionStatusLabel } from "../session/labels.ts";
 
-/** How many workspaces the board draws before `moreWorkspaces` reports the rest. */
-export const BOARD_WORKSPACE_CAP = 8;
-/** How many decorative activity blocks one workspace card keeps from its sessions. */
-export const BOARD_BLOCKS_CAP = 12;
-/** Longest pull request title shown after its number in the outputs lane. */
+/** Longest pull request title shown after its number in the outputs lane and on a session card. */
 export const BOARD_PR_TITLE_MAX = 48;
 
 export type BotsBoardInput = {
@@ -37,34 +35,26 @@ export type BotsBoardBot = {
   color: string;
 };
 
-export type BotsBoardWorkspaceBot = { id: string; name: string; color: string };
-
-/** One decorative activity bar: a started session's bot color and lane. */
-export type BotsBoardBlock = { sessionId: string; botId: string; lane: WorkLane; color: string };
-
-export type BotsBoardUpdate = {
+/** One delegated session the board draws: the session a visible bot started, and where it runs. */
+export type BotsBoardSession = {
   sessionId: string;
   title: string;
   botId: string;
   botName: string;
+  /** The bot's look color, for accents and never for text. */
   color: string;
+  /** The folder name the session works in, falling back to the display path or "Workspace". */
+  workspaceName: string;
+  /** The display path when the session has one, else its cwd. */
+  workspacePath: string;
+  /** The remote worker's name, when the session runs on one. */
+  worker?: string;
   lane: WorkLane;
   laneLabel: string;
-  updatedAt: string;
-};
-
-export type BotsBoardWorkspace = {
-  /** Worker id plus folder: what two sessions share to sit in one workspace. */
-  key: string;
-  name: string;
-  path: string;
-  workerId: string;
-  /** The worker's display name when the sessions ran on a remote worker. */
-  worker?: string;
-  updates: number;
-  latest: BotsBoardUpdate;
-  bots: readonly BotsBoardWorkspaceBot[];
-  blocks: readonly BotsBoardBlock[];
+  /** What the session is doing, in words (`sessionStatusLabel`). */
+  statusText: string;
+  /** The session's latest pull request, rendered as "#42 · title" and clipped; absent when it has none. */
+  pullRequest?: string;
 };
 
 export type BotsBoardOutputKind = "pull-requests" | "routines" | "sessions";
@@ -75,38 +65,11 @@ export type BotsBoard = {
   /** No bot exists at all (archived and hidden bots included): the board shows its empty illustration. */
   empty: boolean;
   bots: readonly BotsBoardBot[];
-  workspaces: readonly BotsBoardWorkspace[];
-  moreWorkspaces: number;
+  /** Every session a visible bot started, in bot order then each bot's queue order. */
+  sessions: readonly BotsBoardSession[];
   /** Always the same three: pull requests, routines and sessions started. */
   outputs: readonly BotsBoardOutput[];
 };
-
-type SessionEntry = {
-  /** Worker id plus folder: what two sessions share to sit in one workspace. */
-  key: string;
-  workerId: string;
-  worker?: string;
-  bot: BotView;
-  session: SessionView;
-  color: string;
-  lane: WorkLane;
-};
-
-type WorkspaceGroup = {
-  key: string;
-  workerId: string;
-  worker?: string;
-  cwd: string;
-  entries: SessionEntry[];
-};
-
-/** Newest update first, then the workspace key and the session id: one sort both orders the sessions inside a
- * workspace and leads each workspace by its newest update (ties broken by key). */
-function boardOrder(a: SessionEntry, b: SessionEntry): number {
-  return b.session.updatedAt.localeCompare(a.session.updatedAt)
-    || a.key.localeCompare(b.key)
-    || a.session.id.localeCompare(b.session.id);
-}
 
 /** A path's last folder name: a bare root and a Windows drive name no folder. */
 function lastPathSegment(value: string): string {
@@ -143,6 +106,13 @@ function pullRequestReference(pr: SessionPullRequest): string {
   return title ? `${number} · ${title}` : number;
 }
 
+/** Newest first, the id breaking ties so two redraws of the same registry never pick differently. */
+function newerSession(candidate: SessionView, current: SessionView | undefined): boolean {
+  if (!current) return true;
+  return candidate.updatedAt > current.updatedAt
+    || (candidate.updatedAt === current.updatedAt && candidate.id < current.id);
+}
+
 /** The board model for the Bots landing, from the bot list and the existing work queues. */
 export function buildBotsBoard({ bots, work }: BotsBoardInput): BotsBoard {
   const visible = rosterBots(bots, { query: "", showHidden: false });
@@ -160,97 +130,53 @@ export function buildBotsBoard({ bots, work }: BotsBoardInput): BotsBoard {
     };
   });
 
-  // One sort for the whole board: walking it in order opens each workspace at its newest update (ties by key) and
-  // fills it newest first, so neither the groups nor a second pass sorts again.
-  const allEntries: SessionEntry[] = [];
+  const sessions: BotsBoardSession[] = [];
+  const prKeys = new Set<string>();
+  let newestSession: SessionView | undefined;
+  let newestPrSession: SessionView | undefined;
+  let newestPrReference: string | undefined;
   for (const bot of visible) {
     const queue = work.get(bot.id);
     if (!queue) continue;
     const color = botLook(bot).color;
+    // The queue already carries the rows in lane order and newest first inside each lane.
     for (const row of queue.rows) {
       const session = row.session;
-      const workerId = session.worker?.id ?? "local";
-      allEntries.push({
-        key: `${workerId}\u0000${session.cwd}`,
-        workerId,
-        ...(session.worker?.name ? { worker: session.worker.name } : {}),
-        bot,
-        session,
+      const pullRequests = session.pullRequests ?? [];
+      let pullRequest: string | undefined;
+      if (pullRequests.length) {
+        for (const pr of pullRequests) prKeys.add(pullRequestKey(pr));
+        pullRequest = pullRequestReference(pullRequests.at(-1)!);
+        if (newerSession(session, newestPrSession)) {
+          newestPrSession = session;
+          newestPrReference = pullRequest;
+        }
+      }
+      if (newerSession(session, newestSession)) newestSession = session;
+      sessions.push({
+        sessionId: session.id,
+        title: session.title,
+        botId: bot.id,
+        botName: bot.name,
         color,
-        lane: workLane(session),
+        workspaceName: workspaceName(session.cwd, session.displayCwd, session.worker?.name),
+        workspacePath: session.displayCwd || session.cwd,
+        ...(session.worker?.name ? { worker: session.worker.name } : {}),
+        lane: row.lane,
+        laneLabel: WORK_LANE_LABELS[row.lane],
+        statusText: sessionStatusLabel(session),
+        ...(pullRequest !== undefined ? { pullRequest } : {}),
       });
     }
   }
-  allEntries.sort(boardOrder);
 
-  const groups = new Map<string, WorkspaceGroup>();
-  for (const entry of allEntries) {
-    let group = groups.get(entry.key);
-    if (!group) {
-      group = { key: entry.key, workerId: entry.workerId, ...(entry.worker ? { worker: entry.worker } : {}), cwd: entry.session.cwd, entries: [] };
-      groups.set(entry.key, group);
-    } else if (!group.worker && entry.worker) {
-      group.worker = entry.worker;
-    }
-    group.entries.push(entry);
-  }
-
-  const allWorkspaces: BotsBoardWorkspace[] = [];
-  for (const group of groups.values()) {
-    const entries = group.entries;
-    const latest = entries[0]!;
-    const latestSession = latest.session;
-    const present = new Map<string, BotsBoardWorkspaceBot>();
-    for (const entry of entries) {
-      if (!present.has(entry.bot.id)) present.set(entry.bot.id, { id: entry.bot.id, name: entry.bot.name, color: entry.color });
-    }
-    allWorkspaces.push({
-      key: group.key,
-      name: workspaceName(group.cwd, latestSession.displayCwd, group.worker),
-      path: latestSession.displayCwd || latestSession.cwd,
-      workerId: group.workerId,
-      ...(group.worker ? { worker: group.worker } : {}),
-      updates: entries.length,
-      latest: {
-        sessionId: latestSession.id,
-        title: latestSession.title,
-        botId: latest.bot.id,
-        botName: latest.bot.name,
-        color: latest.color,
-        lane: latest.lane,
-        laneLabel: WORK_LANE_LABELS[latest.lane],
-        updatedAt: latestSession.updatedAt,
-      },
-      bots: [...present.values()],
-      blocks: entries.slice(0, BOARD_BLOCKS_CAP).map((entry) => ({
-        sessionId: entry.session.id,
-        botId: entry.bot.id,
-        lane: entry.lane,
-        color: entry.color,
-      })),
-    });
-  }
-  const workspaces = allWorkspaces.slice(0, BOARD_WORKSPACE_CAP);
-  const moreWorkspaces = Math.max(0, allWorkspaces.length - workspaces.length);
-
-  const prKeys = new Set<string>();
-  let latestPrReference: string | undefined;
-  for (const entry of allEntries) {
-    const pullRequests = entry.session.pullRequests ?? [];
-    if (!pullRequests.length) continue;
-    for (const pr of pullRequests) prKeys.add(pullRequestKey(pr));
-    // The newest session that has one names the detail with its own newest pull request.
-    if (latestPrReference === undefined) latestPrReference = pullRequestReference(pullRequests.at(-1)!);
-  }
   const routineCount = visible.reduce((sum, bot) => sum + (bot.routines ?? 0), 0);
-  const sessionCount = allEntries.length;
-  const latestSession = allEntries[0]?.session;
   const outputs: BotsBoardOutput[] = [
     {
       kind: "pull-requests",
       label: "Pull requests",
       count: prKeys.size,
-      detail: prKeys.size > 0 && latestPrReference !== undefined ? latestPrReference : "None yet",
+      detail: prKeys.size > 0 && newestPrReference !== undefined ? newestPrReference : "None yet",
     },
     {
       kind: "routines",
@@ -261,10 +187,10 @@ export function buildBotsBoard({ bots, work }: BotsBoardInput): BotsBoard {
     {
       kind: "sessions",
       label: "Sessions started",
-      count: sessionCount,
-      detail: latestSession ? latestSession.title : "None yet",
+      count: sessions.length,
+      detail: newestSession ? newestSession.title : "None yet",
     },
   ];
 
-  return { empty: bots.length === 0, bots: botCards, workspaces, moreWorkspaces, outputs };
+  return { empty: bots.length === 0, bots: botCards, sessions, outputs };
 }
