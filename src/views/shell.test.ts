@@ -822,8 +822,10 @@ test("a rail link that swaps the sidebar leaves the open drawer alone, while a p
     const shell = {
       querySelector(selector: string) {
         if (selector === ".sidebar") return sidebar;
-        if (selector === ".topbar-nav-toggle") return trigger;
         return null;
+      },
+      querySelectorAll(selector: string) {
+        return selector === ".topbar-nav-toggle" ? [trigger] : [];
       },
       toggleAttribute: () => true,
     };
@@ -868,18 +870,25 @@ test("the sidebar's data-open is static so a re-render never closes an open draw
 test("syncNavigationDrawerControls tells freshly rendered controls an open drawer is open without moving focus", () => {
   const inert: boolean[] = [];
   const marks: boolean[] = [];
-  const state = () => ({ attributes: new Map<string, string>(), focused: 0 });
-  const chatPane = { ...state(), setAttribute(name: string, value: string) { this.attributes.set(name, value); }, focus() { this.focused += 1; } };
-  const topbar = { ...state(), setAttribute(name: string, value: string) { this.attributes.set(name, value); }, focus() { this.focused += 1; } };
+  const toggle = () => ({
+    attributes: new Map<string, string>(),
+    focused: 0,
+    setAttribute(name: string, value: string) { this.attributes.set(name, value); },
+    focus() { this.focused += 1; },
+  });
+  const chatPane = toggle();
+  const topbar = toggle();
   const main = { toggleAttribute: (_name: string, force: boolean) => { inert.push(force); return force; } };
   const notice = { toggleAttribute: (_name: string, force: boolean) => { inert.push(force); return force; } };
   let chatPanePresent = true;
   const shell = {
     querySelector(selector: string) {
-      if (selector === ".chat-pane__nav-toggle") return chatPanePresent ? chatPane : null;
-      if (selector === ".topbar-nav-toggle") return topbar;
-      if (selector === ".main") return main;
-      return null;
+      return selector === ".main" ? main : null;
+    },
+    querySelectorAll(selector: string) {
+      if (selector === ".chat-pane__nav-toggle") return chatPanePresent ? [chatPane] : [];
+      if (selector === ".topbar-nav-toggle") return [topbar];
+      return [];
     },
     toggleAttribute: (name: string, force: boolean) => {
       if (name === "data-hui-drawer-open") marks.push(force);
@@ -902,26 +911,101 @@ test("syncNavigationDrawerControls tells freshly rendered controls an open drawe
   syncNavigationDrawerControls(sidebar);
   assert.equal(chatPane.attributes.get("aria-expanded"), "true", "the chat pane's toggle leads, as in setNavigationDrawer");
   assert.equal(chatPane.attributes.get("aria-label"), "Close navigation");
-  assert.equal(topbar.attributes.size, 0, "the fallback toggle is untouched while the leading one exists");
+  assert.equal(topbar.attributes.get("aria-expanded"), "true", "every toggle in the shell says the drawer is open");
+  assert.equal(topbar.attributes.get("aria-label"), "Close navigation", "including the topbar one a route hides behind the chat's");
   assert.deepEqual(inert, [true, true], "main and the update notice are unreachable behind the drawer");
   assert.equal(chatPane.focused + topbar.focused, 0, "no focus moves");
   assert.equal(sidebar.dataset.open, "true", "the open drawer stays open");
 
-  // With the leading toggle gone the fallback is told instead, and a closed drawer normalizes to closed.
-  chatPanePresent = false;
+  // A closed drawer normalizes every trigger to closed in the same sync.
   sidebar.dataset.open = "false";
   syncNavigationDrawerControls(sidebar);
-  assert.equal(topbar.attributes.get("aria-expanded"), "false");
+  assert.equal(chatPane.attributes.get("aria-expanded"), "false");
+  assert.equal(chatPane.attributes.get("aria-label"), "Open navigation");
+  assert.equal(topbar.attributes.get("aria-expanded"), "false", "no trigger keeps a stale open state");
   assert.equal(topbar.attributes.get("aria-label"), "Open navigation");
   assert.deepEqual(inert, [true, true, false, false]);
   assert.deepEqual(marks, [true, false], "the shell's marker follows the drawer the re-sync was given");
   assert.equal(chatPane.focused + topbar.focused, 0, "a closed normalization moves no focus either");
+
+  // With only the topbar toggle in the shell, the chat pane's is not touched.
+  chatPanePresent = false;
+  chatPane.attributes.clear();
+  sidebar.dataset.open = "true";
+  syncNavigationDrawerControls(sidebar);
+  assert.equal(chatPane.attributes.size, 0, "a toggle the shell does not hold is not told");
+  assert.equal(topbar.attributes.get("aria-expanded"), "true");
+  assert.equal(topbar.attributes.get("aria-label"), "Close navigation");
+});
+
+test("a drawer closed after a board swapped its toggle resets the topbar one too, so no route shows a stale Close navigation", () => {
+  const focused: string[] = [];
+  const toggle = (name: string) => {
+    const attributes = new Map<string, string>();
+    return {
+      attributes,
+      setAttribute(key: string, value: string) { attributes.set(key, value); },
+      focus() { focused.push(name); },
+    };
+  };
+  const chatPane = toggle("chat-pane");
+  const topbar = toggle("topbar");
+  let chatPanePresent = false;
+  const main = { toggleAttribute: () => true };
+  const shell = {
+    querySelector(selector: string) {
+      return selector === ".main" ? main : null;
+    },
+    querySelectorAll(selector: string) {
+      if (selector === ".chat-pane__nav-toggle") return chatPanePresent ? [chatPane] : [];
+      if (selector === ".topbar-nav-toggle") return [topbar];
+      return [];
+    },
+    toggleAttribute: () => true,
+  };
+  const sidebar = {
+    dataset: {} as DOMStringMap,
+    closest: (selector: string) => selector === ".app-shell" ? shell : null,
+    querySelector: () => null,
+    parentElement: null,
+  } as unknown as HTMLElement;
+  const narrow = controlledMedia();
+  const state = (button: { attributes: Map<string, string> }) => `${button.attributes.get("aria-label")} ${button.attributes.get("aria-expanded")}`;
+
+  // On the home route the topbar toggle is the only one: it opens the drawer.
+  setNavigationDrawer(sidebar, true, false, narrow.media);
+  assert.equal(state(topbar), "Close navigation true");
+
+  // Tapping Bots on the rail keeps the drawer open while the board draws its own toggle and a render re-syncs.
+  chatPanePresent = true;
+  syncNavigationDrawerControls(sidebar);
+  assert.equal(state(chatPane), "Close navigation true");
+  assert.equal(state(topbar), "Close navigation true", "the hidden topbar toggle follows the open drawer");
+
+  // Tapping outside on the board closes the drawer: every trigger closes, and focus returns to the chat's toggle.
+  setNavigationDrawer(sidebar, false, true, narrow.media);
+  assert.equal(state(chatPane), "Open navigation false");
+  assert.equal(state(topbar), "Open navigation false", "the topbar toggle the route hid is reset with the drawer");
+  assert.deepEqual(focused, ["chat-pane"]);
+
+  // Back on a route where the topbar toggle is the visible one, a render's sync keeps it closed: no stale Close.
+  chatPanePresent = false;
+  sidebar.dataset.open = "false";
+  syncNavigationDrawerControls(sidebar);
+  assert.equal(state(topbar), "Open navigation false");
+  assert.equal(state(chatPane), "Open navigation false");
+
+  // With only the topbar toggle, closing returns focus to it.
+  setNavigationDrawer(sidebar, true, false, narrow.media);
+  setNavigationDrawer(sidebar, false, true, narrow.media);
+  assert.deepEqual(focused, ["chat-pane", "topbar"]);
 });
 
 test("the shell marks an open drawer and clears the mark when it closes, so a render can check it in one read", () => {
   const marks: boolean[] = [];
   const shell = {
     querySelector: () => null,
+    querySelectorAll: () => [],
     toggleAttribute: (name: string, force: boolean) => {
       if (name === "data-hui-drawer-open") marks.push(force);
       return force;

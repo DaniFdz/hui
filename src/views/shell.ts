@@ -1251,27 +1251,34 @@ export function closeContainingDrawer(event: Event, returnFocus = false, focusMa
   }
 }
 
-/** The attributes an open or closed drawer puts on the shell: the current trigger's name and expansion, main
- * and the global update notice unreachable while the drawer covers them, and the shell's own mark so a render can
- * tell an open drawer in one attribute read. Shared by setNavigationDrawer and the quiet re-sync a render does,
- * so there is one source of truth for the state. */
+/** The attributes an open or closed drawer puts on the shell: every trigger's name and expansion, main and the
+ * global update notice unreachable while the drawer covers them, and the shell's own mark so a render can tell an
+ * open drawer in one attribute read. Shared by setNavigationDrawer and the quiet re-sync a render does, so there is
+ * one source of truth for the state. Returns the trigger a close gives focus back to. */
 function applyNavigationDrawerState(sidebar: HTMLElement, open: boolean): HTMLButtonElement | null | undefined {
   const shell = typeof sidebar.closest === "function"
     ? sidebar.closest<HTMLElement>(".app-shell")
     : null;
   // On the shell rather than the sidebar: a render can replace the sidebar's list beneath it while the shell stays.
   shell?.toggleAttribute("data-hui-drawer-open", open);
-  const trigger = shell?.querySelector<HTMLButtonElement>(".chat-pane__nav-toggle")
-    ?? shell?.querySelector<HTMLButtonElement>(".topbar-nav-toggle")
-    ?? sidebar.querySelector<HTMLButtonElement>(".topbar");
+  // A shell holds more than one trigger: the chat pane or bot board draws its own while the topbar's stays in the DOM
+  // (hidden or shown by the route), and Lit reuses those nodes across views. Every one of them has to tell the same
+  // state, or a route back to the topbar shows a stale "Close navigation" over a closed drawer.
+  const chatToggles = shell ? [...shell.querySelectorAll<HTMLButtonElement>(".chat-pane__nav-toggle")] : [];
+  const topbarToggles = shell ? [...shell.querySelectorAll<HTMLButtonElement>(".topbar-nav-toggle")] : [];
+  const fallback = chatToggles.length + topbarToggles.length === 0
+    ? sidebar.querySelector<HTMLButtonElement>(".topbar")
+    : null;
+  for (const trigger of [...chatToggles, ...topbarToggles, ...(fallback ? [fallback] : [])]) {
+    trigger.setAttribute("aria-expanded", String(open));
+    trigger.setAttribute("aria-label", open ? "Close navigation" : "Open navigation");
+  }
   const main = shell?.querySelector<HTMLElement>(".main")
     ?? sidebar.parentElement?.querySelector<HTMLElement>(".main");
-  trigger?.setAttribute("aria-expanded", String(open));
-  trigger?.setAttribute("aria-label", open ? "Close navigation" : "Open navigation");
   main?.toggleAttribute("inert", open);
   // Direct children only: the chat draws its own sleep notice with this class, and the drawer must not inert that one.
   sidebar.closest?.(".hui-application")?.querySelector(":scope > .hui-update-notice")?.toggleAttribute("inert", open);
-  return trigger;
+  return chatToggles[0] ?? topbarToggles[0] ?? fallback;
 }
 
 /** Re-applies an open drawer's attributes to the shell a render just drew, without moving focus: the sidebar's

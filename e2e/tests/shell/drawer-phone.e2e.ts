@@ -75,3 +75,35 @@ test("a phone keeps the navigation drawer open when the rail swaps its side list
   await expect(close).toHaveAttribute("aria-expanded", "true");
   await expect(screen.getByPlaceholder("Search sessions")).toBeVisible();
 });
+
+test("a phone drawer closed on the Bots board leaves no stale Close navigation on the topbar toggle the next route shows", { tags: ["SHELL-011"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const phone = await hui.phoneScreen();
+  await hui.open("/");
+  // On the empty home route only the topbar toggle is in the shell: it opens the drawer.
+  const open = screen.getByRole("button", "Open navigation");
+  await expect(open).toBeVisible();
+  await open.tap();
+  const rail = screen.getByLabel("Primary navigation");
+  await rail.getByLabel("Bots", { exact: true }).tap();
+  await expect.poll(() => hui.url()).toMatch(/\/bots$/u);
+  // The board draws its own toggle and the drawer stays open: both toggles must read open.
+  await expect(screen.getByRole("button", { name: "Close navigation", expanded: true })).toBeVisible();
+  await expect(screen.getByTestId("shell-sidebar")).toBeVisible();
+
+  // Tapping outside closes the drawer on the board, returning focus to its toggle and closing both toggles.
+  await screen.tapAt({ x: phone.width - 12, y: phone.height / 2 });
+  await expect(open).toBeFocused();
+  await expect(open).toHaveAttribute("aria-expanded", "false");
+  await expect(screen.getByRole("button", { name: "Close navigation" })).toHaveCount(0);
+
+  // The rail's Settings entry swaps in a route whose topbar toggle is the visible one: it must say Open navigation.
+  await open.tap();
+  await expect(screen.getByRole("button", { name: "Close navigation", expanded: true })).toBeVisible();
+  await rail.getByLabel("Settings", { exact: true }).tap();
+  await expect.poll(() => hui.url()).toMatch(/\/settings\/appearance$/u);
+  const topbarOpen = screen.getByRole("button", "Open navigation");
+  await expect(topbarOpen).toBeVisible();
+  await expect(topbarOpen).toHaveAttribute("aria-expanded", "false");
+  await expect(screen.getByRole("button", { name: "Close navigation" })).toHaveCount(0);
+  await expect(screen.getByTestId("shell-sidebar")).toBeHidden();
+});
