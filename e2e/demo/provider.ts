@@ -11,7 +11,6 @@ import { appendFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { agentReplyTo } from "../../server/bots-format.ts";
 import { chiefsScripts } from "./chiefs-scene.ts";
-import { tourScripts } from "./tour-scene.ts";
 
 const logFile = process.env["HUI_E2E_PROVIDER_LOG"] || (() => { throw new Error("HUI_E2E_PROVIDER_LOG is required"); })();
 let port = Number(process.env["HUI_E2E_PROVIDER_PORT"] ?? 0);
@@ -50,6 +49,14 @@ function replyTo(prompt: string): string {
 /** The task progress card HUI asks the utility model for after a settled turn: the summary and plan its parser reads,
  * picked by what the conversation is about. */
 const PROGRESS_CARDS: readonly [match: string, summary: string, steps: string[]][] = [
+  // The tour clip's Owl page flow, Scout's routine (matched before its note, which the routine's digest also holds)
+  // and Scout's seeded note. Every step is done: these turns settle.
+  ["Investigate this page", "Owl found the refunds error, Piper reverted #148, and refunds are back to normal.",
+    ["done: trace the refund errors to #148", "done: hand the revert to Piper", "done: confirm refunds are back to normal"]],
+  ["Morning digest", "Morning digest runs weekdays at 9:00 and its digest is posted in Scout's chat.",
+    ["done: set Morning digest to weekdays at 9:00", "done: post the open-PR and rollout digest"]],
+  ["Heads-up: refunds roll out", "The Monday rollout is noted: refunds reach 10% of stores, with Priya owning the rollback.",
+    ["done: note Monday's refunds rollout at 10%", "done: record Priya as the rollback owner"]],
   ["toCsv", "The CSV export is written; the tests are running in the project.",
     ["done: read the orders page", "done: write the CSV formatter", "doing: run the tests", "todo: report back"]],
   ["formatTotal", "Totals are formatted, and the tests in your terminal come next.",
@@ -58,11 +65,6 @@ const PROGRESS_CARDS: readonly [match: string, summary: string, steps: string[]]
     ["done: wire Apple Pay into the payment sheet", "doing: add the merchant validation endpoint", "todo: cover it with a Safari test"]],
   ["ownership check", "The reviews are in; the ownership check is the next fix.",
     ["done: read the refund endpoint", "done: run the three reviews", "doing: add the ownership check", "todo: leave partial-refund tests"]],
-  // The tour clip: the storefront export it finished, and the note Scout kept from its own chat.
-  ["Ship the orders export", "The orders export is written and tested, and both reviewers came back clean.",
-    ["done: the CSV export writes every order", "done: the orders page offers the export", "done: the tests and both reviews are in"]],
-  ["Heads-up: refunds roll out", "The Monday refunds rollout is noted, with Priya owning the rollback.",
-    ["done: the rollout and its rollback owner are remembered"]],
 ];
 /** What HUI's rewrite asks for: the operator's draft, deepened. The draft is matched by what it is about, since the
  * rewrite prompt carries the session's context and the operator's own words under its `DRAFT PROMPT` heading. */
@@ -488,8 +490,6 @@ const scripts: Script[] = [
       } },
     ],
   },
-  // The tour clip's scripted work and its two reviewers, kept beside the scene (tour-scene.ts).
-  ...tourScripts,
   // The chiefs clip's delegation and the three sessions it starts, kept beside the scene (chiefs-scene.ts).
   ...chiefsScripts,
 ];
