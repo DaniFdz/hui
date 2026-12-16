@@ -57,6 +57,8 @@ const PROGRESS_CARDS: readonly [match: string, summary: string, steps: string[]]
     ["done: set Morning digest to weekdays at 9:00", "done: post the open-PR and rollout digest"]],
   ["Heads-up: refunds roll out", "The Monday rollout is noted: refunds reach 10% of stores, with Priya owning the rollback.",
     ["done: note Monday's refunds rollout at 10%", "done: record Priya as the rollback owner"]],
+  ["Start the orders CSV export", "The storefront work is split across two sessions, one brief each.",
+    ["done: start Orders CSV export", "done: start Flaky checkout test", "done: report both sessions are up"]],
   ["toCsv", "The CSV export is written; the tests are running in the project.",
     ["done: read the orders page", "done: write the CSV formatter", "doing: run the tests", "todo: report back"]],
   ["formatTotal", "Totals are formatted, and the tests in your terminal come next.",
