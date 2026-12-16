@@ -141,8 +141,7 @@ describe("ConnectorStore", () => {
     assert.deepEqual(seeded.map((c) => c.id), ["github", "atlassian", "datadog", "figma"]);
     const atlassian = seeded.find((c) => c.id === "atlassian")!;
     assert.equal(atlassian.url, "https://mcp.atlassian.com/v2/mcp");
-    assert.equal(atlassian.defaultEnabled, true);
-    assert.ok(seeded.filter((c) => c.id !== "atlassian").every((c) => c.defaultEnabled === false && c.exposure === "codemode"));
+    assert.ok(seeded.every((c) => c.defaultEnabled === false && c.exposure === "codemode"), "every seed ships off until the operator enables or signs in to it");
 
     assert.ok(await store.remove("figma"));
     const afterDelete = await store.list();

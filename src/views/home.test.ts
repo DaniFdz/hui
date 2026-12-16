@@ -41,6 +41,21 @@ test("the open chat draws the sleep notice in flow between its header and its tr
   assert.doesNotMatch(await renderWorkerSession("idle"), /Sleep prevention/u, "a chat handed no notice draws none");
 });
 
+test("the composer's sign-in card names only a connector the chat has enabled, never a seeded one that ships off", async () => {
+  const atlassian = {
+    id: "atlassian", name: "Atlassian", transport: "http", url: "https://mcp.atlassian.com/v2/mcp",
+    secretHeaders: [], secretEnv: [], defaultEnabled: false, exposure: "codemode", toolExposure: {},
+    timeout: 60, state: "needs-auth", authenticated: false, hasResources: false, tools: [],
+    createdAt: "2026-12-14T00:00:00.000Z", updatedAt: "2026-12-14T00:00:00.000Z",
+  };
+  const off = await renderWorkerSession("idle", { connectors: [atlassian], onStartConnectorOAuth: () => {} });
+  assert.doesNotMatch(off, /chat-connector-auth/u, "a seeded connector that ships off draws no sign-in card above the composer");
+
+  const on = await renderWorkerSession("idle", { connectors: [{ ...atlassian, defaultEnabled: true }], onStartConnectorOAuth: () => {} });
+  assert.match(on, /<div class="chat-connector-auth" role="region" aria-label=Sign in to Atlassian>/u, "an enabled connector needing OAuth still signs in from the chat");
+  assert.match(on, /<strong>Atlassian<\/strong> requires sign-in to use its tools\./u);
+});
+
 const ADA = { id: "bot-ada", handle: "ada", name: "Ada", avatar: { emoji: "🦊" } };
 const SESSION_STARTED_BY_ADA = {
   id: "s", title: "Build", group: "", cwd: "/repo", displayCwd: "devbox:/repo", tool: "durable", status: "idle",
