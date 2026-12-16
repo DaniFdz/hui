@@ -1,10 +1,11 @@
 /** A live stretch of activity draws one compact activity trail whose disclosure button carries the working status, the
  * call it is on and a clock that counts on its own from the composer's send; once it settles the line freezes to its
- * measured wording and counted kinds and marks a failed call with its own pill, while the proved file, pull-request and
- * session chips sit in the sibling row under it (CHAT-099). Opened, the fold is the capped, focusable Steps list that
- * lands at its newest step and opens its rows in transcript order; Escape folds an open step body first and the trail
- * after it. A second prompt after a trail holding a session chip is the regression for the transcript freezing: the
- * session chip writes its own text, so Lit owns no part of it and a re-render still draws. */
+ * measured wording and counted kinds and marks a failed call with its own pill, and a closed trail draws nothing
+ * under that line (CHAT-099). Opened, its body starts with the proved file, pull-request and session chips above the
+ * capped, focusable Steps list that lands at its newest step and opens its rows in transcript order; Escape folds an
+ * open step body first and the trail after it. A second prompt after a trail holding a session chip is the regression
+ * for the transcript freezing: the session chip writes its own text, so Lit owns no part of it and a re-render still
+ * draws. */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
@@ -67,12 +68,13 @@ test("an activity trail times the turn, marks a failure, proves its chips and op
   expect(normalize(await hui.textOf(liveSummary))).toMatch(/^(?:Worked for \d+(?:\.\d+)?s|Used 1 tool) · 1 call\b/u);
   await expect(transcript.getByRole("status").last()).toHaveText(/^(?:Worked for \d+(?:\.\d+)?s|Worked), 1 call, 1 step$/u);
 
-  // Closed, the trail draws no row at all and no scroll region; opening its summary draws one row per call in
-  // transcript order, and a row still opens its own body with its Copy output and folds again without folding the
-  // list.
+  // Closed, the trail draws no row at all, no chip under its line and no scroll region; opening its summary draws one
+  // row per call in transcript order, and a row still opens its own body with its Copy output and folds again without
+  // folding the list.
   await hui.scrollTo(transcript, liveSummary);
   await expect(liveSummary).toHaveAttribute("aria-expanded", "false");
   await expect(live).not.toHaveAttribute("data-open");
+  await expect(live.getByTestId("activity-trail-chips")).toHaveCount(0);
   await expect(live.getByRole("list", "Steps")).toHaveCount(0);
   await expect(live.getByRole("group", "Steps")).toHaveCount(0);
   await expect(live.getByRole("button", /^Used fixture echo/u)).toHaveCount(0);
@@ -116,11 +118,21 @@ test("an activity trail times the turn, marks a failure, proves its chips and op
   await expect(lastSummary.getByText(/^(?:Worked for \d+(?:\.\d+)?s|Used 15 tools) · 1 edit, 1 read, 1 run, \+1$/u)).toBeVisible();
   await expect(firstSummary.getByText(/^(?:Worked for \d+(?:\.\d+)?s|Used 1 tool) · 1 read, 1 thought$/u)).toBeVisible();
   await expect(liveSummary.getByText(/^(?:Worked for \d+(?:\.\d+)?s|Used 1 tool) · 1 call$/u)).toBeVisible();
-  // The proved chips sit in the sibling row under the closed disclosure button, deduplicated and capped at three: the
-  // file, the pull request and the session draw while a fourth proved file is left out. The reply below quotes the
-  // same output as prose, whose own session reference is a link outside the trail, so the two session links both draw.
+  // A closed trail is its one summary line: the proved chips wait inside the fold, so nothing sits under the
+  // closed disclosure button.
   await hui.scrollTo(transcript, lastSummary);
   await expect(lastSummary).toHaveAttribute("aria-expanded", "false");
+  await expect(last.getByTestId("activity-trail-chips")).toHaveCount(0);
+  await expect(lastSummary.getByRole("link")).toHaveCount(0);
+  await expect(transcript.getByRole("link", { name: /^Open session Referenced session/u })).toHaveCount(1);
+
+  // Opened, the one Steps list is a capped scroll region that lands at its newest step, and a reader reaches it by
+  // keyboard. The body starts with the proved chips, deduplicated and capped at three: the file, the pull request
+  // and the session draw while a fourth proved file is left out. The reply below quotes the same output as prose,
+  // whose own session reference is a link outside the trail, so the two session links both draw.
+  await expect(last.getByRole("list", "Steps")).toHaveCount(0);
+  await lastSummary.tap();
+  await expect(lastSummary).toHaveAttribute("aria-expanded", "true");
   const chips = last.getByTestId("activity-trail-chips");
   const fileChip = chips.getByRole("link", { name: /^Open .*fixture\.txt in Files$/u });
   await expect(fileChip).toBeVisible();
@@ -131,23 +143,20 @@ test("an activity trail times the turn, marks a failure, proves its chips and op
   const sessionChip = chips.getByRole("link", { name: /^Open session Referenced session/u });
   await expect(sessionChip).toHaveAttribute("href", `/sessions/${referenced.id}`);
   await expect(chips.getByRole("link")).toHaveCount(3);
-  // No chip sits inside the disclosure button: the chips row is its sibling.
-  await expect(lastSummary.getByRole("link")).toHaveCount(0);
   await expect(chips.getByRole("link", { name: /^Open .*missing\.txt in Files$/u })).toHaveCount(0);
   await expect(transcript.getByRole("link", { name: /^Open session Referenced session/u })).toHaveCount(2);
   await expect(last.getByText("No sources")).toHaveCount(0);
   await expect(lastSummary.getByRole("button", /sources?$/u)).toHaveCount(0);
-  // A click on the chip row's own padding never folds the trail: the row is a sibling of the button, not inside it.
+  // No chip sits inside the disclosure button: the chips row opens the opened body, and a click on its own padding
+  // never folds the trail.
+  await expect(lastSummary.getByRole("link")).toHaveCount(0);
   await expect(chips).toBeVisible();
   await chips.tap({ position: { x: 2, y: 1 } });
-  await expect(lastSummary).toHaveAttribute("aria-expanded", "false");
-
-  // Opened, the one Steps list is a capped scroll region that lands at its newest step, and a reader reaches it by
-  // keyboard.
-  await expect(last.getByRole("list", "Steps")).toHaveCount(0);
-  await lastSummary.tap();
   await expect(lastSummary).toHaveAttribute("aria-expanded", "true");
   const region = last.getByRole("group", "Steps");
+  const chipsBox = (await chips.boundingBox())!;
+  const regionBox = (await region.boundingBox())!;
+  expect(chipsBox.y, `the chips row sits above the Steps region: ${JSON.stringify({ chips: chipsBox, region: regionBox })}`).toBeLessThan(regionBox.y);
   await expect(region).toHaveAttribute("tabindex", "0");
   await expect(last.getByRole("list", "Steps").getByRole("listitem")).toHaveCount(15);
   const readRow = region.getByRole("button", /^Read fixture\.txt/u);
@@ -209,17 +218,24 @@ test("an activity trail times the turn, marks a failure, proves its chips and op
   await expect(newestSummary).toHaveAttribute("aria-expanded", "false");
   await expect(newest).not.toHaveAttribute("data-open");
   await expect(newest.getByRole("button", /^Read fixture\.txt/u)).toHaveCount(0);
-  // The trail that holds the chips still draws them, so the transcript was not left half-rendered.
+  // The trail that holds the chips still draws them once it opens, so the transcript was not left half-rendered.
+  await hui.scrollTo(transcript, lastSummary);
+  await lastSummary.tap();
+  await expect(lastSummary).toHaveAttribute("aria-expanded", "true");
   await expect(sessionChip).toBeVisible();
   await expect(pull).toBeVisible();
+  await lastSummary.press("Escape");
+  await expect(lastSummary).toHaveAttribute("aria-expanded", "false");
 
-  // At a phone width the trail's settled wording, its failed pill and its proved chips stay readable, and nothing
-  // widens the page.
+  // At a phone width the trail's settled wording, its failed pill and the proved chips its opened body starts with
+  // stay readable, and nothing widens the page.
   await hui.phoneScreen();
   await hui.scrollTo(transcript, last);
   await expect(last).toBeVisible();
   await expect(lastSummary.getByText(/^(?:Worked for \d+(?:\.\d+)?s|Used 15 tools) · 1 edit, 1 read, 1 run, \+1$/u)).toBeVisible();
   await expect(lastSummary.getByText("failed", { exact: true })).toBeVisible();
+  await lastSummary.tap();
+  await expect(lastSummary).toHaveAttribute("aria-expanded", "true");
   await expect(fileChip).toBeVisible();
   await expect(pull).toBeVisible();
   await expect(sessionChip).toBeVisible();

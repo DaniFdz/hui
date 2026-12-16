@@ -1,9 +1,9 @@
 /** Every stretch of activity between messages draws one always-visible compact activity trail: a WAI-ARIA disclosure
- * button carrying the live working line or the settled wording and its failed pill, with the proved chips in a sibling
- * row under it, and whose opened fold holds the attributed Models list — provider mark, name, effort meter, tensed role
- * word, time, proportional mini step bar and facts — right above the capped Steps list that opens each step's own body
- * (CHAT-023). A message written mid-turn keeps its own row with its links, live and after a reload, and only the
- * activity between messages is a trail (CHAT-024). */
+ * button carrying the live working line or the settled wording and its failed pill, and nothing under it while it
+ * stays closed; its opened body starts with the proved chips above the attributed Models list — provider mark, name,
+ * effort meter, tensed role word, time, proportional mini step bar and facts — right above the capped Steps list that
+ * opens each step's own body (CHAT-023). A message written mid-turn keeps its own row with its links, live and after
+ * a reload, and only the activity between messages is a trail (CHAT-024). */
 import { expect, type Locator } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
@@ -161,23 +161,28 @@ test("each stretch of activity is one activity trail that opens its own steps in
   await expect(summaryOf(live).getByText(/^(?:Worked for \d+(?:\.\d+)?s|Used 1 tool) · 1 call$/u)).toBeVisible();
   await expect(transcript.getByRole("status").last()).toHaveText(/^(?:Worked for \d+(?:\.\d+)?s|Worked), 1 call, 1 step$/u);
 
-  // A thinking block and the call it shares a stretch with are one trail: its summary line carries the proved file
-  // chip without opening anything, and Steps lists both rows in transcript order with each row's own body.
+  // A thinking block and the call it shares a stretch with are one trail: a closed trail draws no chip under its
+  // summary line, and opened, its body starts with the proved file chip above the Steps list that lists both rows in
+  // transcript order with each row's own body.
   await hui.prompt(session, "E2E_RICH");
   await expect(idle).toBeVisible();
   await expect(trails).toHaveCount(3);
   const rich = trails.nth(2);
-  await expect(summaryOf(rich).getByText(/^(?:Worked for \d+(?:\.\d+)?s|Used 1 tool) · 1 read, 1 thought$/u)).toBeVisible();
-  await expect(rich.getByRole("link", { name: /^Open .*fixture\.txt in Files$/u })).toBeVisible();
-  await expect(rich.getByText("No sources")).toHaveCount(0);
   const richSummary = summaryOf(rich);
+  await expect(richSummary.getByText(/^(?:Worked for \d+(?:\.\d+)?s|Used 1 tool) · 1 read, 1 thought$/u)).toBeVisible();
   await hui.scrollTo(transcript, richSummary);
+  await expect(richSummary).toHaveAttribute("aria-expanded", "false");
+  await expect(rich.getByTestId("activity-trail-chips")).toHaveCount(0);
+  await expect(rich.getByRole("link", { name: /^Open .*fixture\.txt in Files$/u })).toHaveCount(0);
   await expect(rich.getByRole("list", "Steps")).toHaveCount(0);
   await expect(rich.getByRole("group", "Steps")).toHaveCount(0);
   await richSummary.tap();
   await expect(richSummary).toHaveAttribute("aria-expanded", "true");
+  await expect(rich.getByRole("link", { name: /^Open .*fixture\.txt in Files$/u })).toBeVisible();
+  await expect(rich.getByText("No sources")).toHaveCount(0);
   const richRegion = rich.getByRole("group", "Steps");
   await expect(richRegion).toHaveAttribute("tabindex", "0");
+  await inOrder(rich.getByTestId("activity-trail-chips"), richRegion);
   const inspected = richRegion.getByRole("button", /^Inspecting the fixture\./u);
   const readRow = richRegion.getByRole("button", /^Read fixture\.txt/u);
   await inOrder(inspected, readRow);
