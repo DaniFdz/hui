@@ -41,7 +41,7 @@ configuration uses the existing `hui-e2e` / `fixture` fixture model. Start the
 provider with `HUI_E2E_WORKSPACE`, `HUI_E2E_PROVIDER_LOG` and
 `HUI_E2E_PROVIDER_PORT`; start `npm run dev` with the isolated `XDG_CONFIG_HOME`,
 `PI_AGENT_DIR`, `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR` and `PI_OFFLINE=1`.
-Keep fresh screenshots outside Git and include them in the PR description.
+Keep fresh captures outside Git, publish them in a pull request artifact, and link it from the PR description.
 
 ## Observed journey
 

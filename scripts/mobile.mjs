@@ -1,7 +1,7 @@
 /**
  * The phone app's local loop (`npm run mobile -- <command>`): the pinned toolchain from `nix develop .#android`, the
  * headless `HUI_Pixel` emulator, the Connect page and Capacitor sync, Gradle builds and unit tests, installing and
- * launching the debug app against a gateway (reached through `adb reverse`), and screenshots for PR evidence.
+ * launching the debug app against a gateway (reached through `adb reverse`), and captures for PR evidence.
  * Commands: doctor, avd, emulator, stop, connect, build, test, dev [--gateway <url>] [--fresh] [--no-gateway],
  * screenshot [path]. `npm run mobile:build` is `connect` on its own. Contracts and the per-change loops live in
  * mobile/AGENTS.md; two workers can run at once with HUI_ANDROID_AVD, ANDROID_SERIAL and E2E_PHONE_PORT.

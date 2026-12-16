@@ -1,8 +1,9 @@
 # Reposition live chat and terminal panes
 
 Verified on 2026-09-25 with the Browser tool and the real SDK/PTY fixture.
-All sessions, commands and paths were disposable test data. Keep fresh
-screenshots outside Git and include them in the PR description.
+All sessions, commands and paths were disposable test data. Keep fresh captures
+outside Git, publish them in a pull request artifact, and link it from the PR
+description.
 
 ## Reproduction
 

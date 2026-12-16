@@ -51,7 +51,7 @@ details in the owning directory guide.
 - Type safety: `npm run typecheck`. Production bundle: `npm run build`.
 - Package/lifecycle changes: `npm run test:package` installs and exercises a real
   archive using temporary prefixes and isolated HUI/PI state.
-- For UI verification and PR screenshots, follow
+- For UI verification and pull request artifacts, follow
   [hui-visual-verification](.agents/skills/hui-visual-verification/SKILL.md).
   The repository-owned skill is the shared procedure, independent of editor.
 - The shipped [create-verification-skill](skills/create-verification-skill/SKILL.md)
@@ -151,10 +151,13 @@ writes is the one the pinned `openclaw-reference/settings.css` documents.
 - Before handoff, review the diff, run the narrowest relevant checks plus required
   broader checks, and state exactly what ran. Never claim an unrun check passed.
 - Finish each iteration by committing the validated HUI changes, pushing the
-  branch and opening or updating its pull request. Never commit screenshots to a
-  working branch or `main`; attach them instead, and if delivery fails, keep the
-  PR draft and report the proof gap rather than storing images in the source tree.
-  Keep unrelated changes and personal workspace files out of commits.
+  branch and opening or updating its pull request. Never commit screenshots or
+  videos to a working branch or `main`; publish them as a GitHub pull request
+  artifact with `gh pr-artifact` and link that artifact from the PR description
+  instead of embedding captures in the description or uploading them with
+  `gh pr --attach`. If artifact publishing fails, keep the PR draft and report the
+  proof gap rather than storing media in the source tree. Keep unrelated changes
+  and personal workspace files out of commits.
 - This repository is public. Keep Datadog-internal material out of commits, PRs,
   issues and comments: internal tools, infrastructure, hostnames, repositories,
   services, people, channels and workflows that only work inside Datadog. They
@@ -178,7 +181,7 @@ writes is the one the pinned `openclaw-reference/settings.css` documents.
   `chore: release vX.Y.Z`. The Pull request checks workflow enforces the title,
   the template's sections and a Checks section that names a command.
 - The PR description follows the template: what changed, why, the exact checks
-  that ran, screenshots for visible UI changes and any proof gap.
+  that ran, a link to the pull request artifact for visible UI changes and any proof gap.
 - The owner reviews every PR. Merge only after the owner explicitly approves that
   PR and its checks are green; address review feedback with new commits on the
   same branch.
