@@ -369,7 +369,7 @@ mirror writes the same root on the worker, and the `hui doctor` check (`cli/doct
 |---|---|---|
 | Repo-local pipeline | `.hui/factory.yaml` at the lane's repo root, one pipeline document named by its `name:` field | Its `name:` is the pipeline the run resolved |
 | Global pipeline | `FACTORY_DIR/pipelines/<name>.yaml` | The repo's document does not carry that name |
-| Built-in | `skills/factory-default-sdlc.yaml` *(new; PR 2)*, shipped with HUI | No layer overrides that name |
+| Built-in | `server/factory/pipelines.ts` *(new; PR 2)*, compiled into the gateway and shipped with HUI | No layer overrides that name |
 
 - **Binding and override.** A group binds a pipeline name (`factory.pipeline`) and nothing else; a repo carries
   one pipeline document of its own; a run may name any pipeline the layers resolve. The repo's document replaces
@@ -413,12 +413,20 @@ mirror writes the same root on the worker, and the `hui doctor` check (`cli/doct
   runbook adapts pstack's step sequence and per-phase proof shape rather than vendoring it, and rewrites
   pstack's machinery into this contract: the node brief, `report.md` + `state.yaml`, `factory_escalate` instead
   of asking the human, and the Lane Leader — never the worker — spawning subagents. `multi-phase-plan` maps onto
-  the split rule: this lane delivers phase one and `followups` carry the rest. Nine pstack playbooks are
-  dropped because another owner holds them: the lane engine owns `autonomous-run`, `autopilot-full`,
-  `autopilot-stack`, `session-pickup`, `pause-safely` and `worktree-cleanup`, the `pr` node owns
-  `opening-a-pr`, and `shepherd` owns `babysit` and `shipping` (shepherd plus the operator's merge). A repo adds
-  its own runbook under `.hui/factory/runbooks/`, which the `factory-plan` skill points at, and the operator's
-  live under `FACTORY_DIR/pipelines/runbooks/`.
+  the split rule: this lane delivers phase one and `followups` carry the rest. `prototype` and `documentation`
+  are both PR-shaped like every other runbook: a `prototype` lane's draft pull request carries the prototype
+  code plus what it proved and rejected, and its terminal state is a merge or the operator closing the PR — a
+  close ends the lane through the dirty and unpushed cleanup guard; a `documentation` lane's proof is its docs
+  build and link check. The other nine pstack playbooks are not `plan` runbooks, but nothing from pstack is
+  discarded: they feed node skills and the Lane Leader. `opening-a-pr` becomes `skills/factory-pr/SKILL.md`
+  (branch and commit preparation, the body from the repo template, the attachment rules); `babysit` and
+  `shipping` become `skills/factory-shepherd/SKILL.md` (watching checks and reviews, answering or resolving
+  threads, what stays operator-approved, merging after approval); `autonomous-run`, `autopilot-full`,
+  `autopilot-stack`, `session-pickup`, `pause-safely` and `worktree-cleanup` become Lane Leader skill and
+  engine notes (autonomous lane defaults, crash recovery, pause, and the worktree cleanup guard). Every pstack
+  playbook has a home — thirteen as `factory-plan` runbooks, nine as node or Lane Leader skill material — and
+  only moved out of `plan`'s runbook list. A repo adds its own runbook under `.hui/factory/runbooks/`, which
+  the `factory-plan` skill points at, and the operator's live under `FACTORY_DIR/pipelines/runbooks/`.
   `plan` writes `plan.md` as a **runbook pointer** — the runbook's name and path and the files it expects to
   touch — with no copied step list and no embedded checklist, because the runbook is what carries the steps. It
   skips when the spec pre-declares the runbook and files. A spec that contradicts the repo raises a tier-3
@@ -463,8 +471,10 @@ The six bundled node playbooks follow HUI's flat skill layout (`skills/<name>/SK
 `skills/factory-plan/`, `skills/factory-implement/`, `skills/factory-verify/`, `skills/factory-review/`,
 `skills/factory-pr/` and `skills/factory-shepherd/`, each holding its `SKILL.md` *(new; PR 2)*, and
 `skills/factory-plan/references/` holds the bundled runbooks, `LICENSE` and `UPSTREAM.md` the way
-`skills/create-verification-skill/references/` does. The built-in pipeline they belong to ships beside them as
-`skills/factory-default-sdlc.yaml` *(new; PR 2)*. `scripts/build.mjs` copies the whole `skills/` directory into
+`skills/create-verification-skill/references/` does. `skills/` stays strictly flat `<name>/SKILL.md` folders,
+with no loose YAML file beside them: the built-in pipeline the six belong to is a bundled default in
+`server/factory/pipelines.ts` *(new; PR 2)*, never a file in `skills/`. `scripts/build.mjs` copies the whole
+`skills/` directory into
 `build/skills/`, so a file there ships in the archive the way the bundled skills do, and is resolved relative
 to the module the way `bundledSkillRoot` (`server/pi/bundled-skills.ts`: `new URL("../../skills/",
 import.meta.url)`) is: `skills/` in source, `build/skills/` in an installed package. The `factory-*` folders are
@@ -934,6 +944,7 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | Path | Owns | PR |
 |---|---|---|
 | `server/factory/pipeline.ts` *(new; PR 2)* | The pipeline schema, the `yaml`-backed parser, validation, layered resolution and the pipeline digest | 2 |
+| `server/factory/pipelines.ts` *(new; PR 2)* | The built-in `default-sdlc` pipeline definition and any other bundled pipeline, as TypeScript — never a loose YAML file in `skills/`, which holds only `<name>/SKILL.md` folders | 2 |
 | `server/factory/manifest.ts` *(new; PR 2)* | The `state.yaml` parser and the validator for the `NodeStateManifest` schema | 2 |
 | `server/factory/runbooks.ts` *(new; PR 2)* | The runbook layering `plan` picks from: the operator's and the repo's directories, then the bundled `skills/factory-plan/references/runbooks/` | 2 |
 | `server/factory/lanes.ts` *(new; PR 2)* | The ledger: lanes, node attempts, verdicts, arc counts, decisions, artifacts and collected follow-ups; one writer; recovery on gateway start | 2 |
@@ -958,7 +969,6 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | `e2e/catalogue/factory.ts` *(new; PR 2)* | The `"FACTORY"` entry in `AREAS` (`e2e/catalogue/types.ts`) and the use cases that claim the Factory `setting:` surface, the four lane tools and the routes PR 2 adds; PR 3 extends it with `page:factory`, `tool:factory_dispatch` and the routes it adds. `e2e/catalogue/not-ui.ts` and `baseline.json` entries wherever a surface is not drawn | 2–3 |
 | `e2e/tests/factory/` *(new; PR 3)* | The shared tests that prove the Factory UI use cases | 3 |
 | `skills/factory-{plan,implement,verify,review,pr,shepherd}/SKILL.md` *(new; PR 2)* | The six bundled node playbooks, `verify` among them; `skills/factory-plan/references/` carries the bundled runbooks, `LICENSE` and `UPSTREAM.md` | 2 |
-| `skills/factory-default-sdlc.yaml` *(new; PR 2)* | The built-in `default-sdlc` pipeline document | 2 |
 
 ### API surface
 
@@ -1044,7 +1054,7 @@ and updates these rows in the same change.
 | PR | Owns |
 |---|---|
 | **1** | This specification, and its links from `SPEC.md`, `docs/map.md` and `docs/AGENTS.md` |
-| **2** | The pipeline schema and `yaml` dependency, the manifest parser and `NodeStateManifest`, the runbook layering, the lane ledger, the engine and its checkout keeping, the leader and its four validated tools, `server/api/factory.ts`, `server/routes/factory.ts` with its `worker-pools` and `state` routes and its `order.test.ts` cases, `docs/api.md`, the `labs.factory` key, `FACTORY_DIR`/`HUI_FACTORY_DIR`, `cli/doctor-factory.ts`, worker pools with `server/factory/pools.ts`, the deterministic evaluator and the utility-model path, `e2e/catalogue/factory.ts` with its `"FACTORY"` area and the `setting:`, `tool:` and `route:` surfaces it claims, the bundled node playbooks, the `factory-plan` runbooks with their `LICENSE`/`UPSTREAM.md`, and `skills/factory-default-sdlc.yaml` |
+| **2** | The pipeline schema and `yaml` dependency, the manifest parser and `NodeStateManifest`, the runbook layering, the lane ledger, the engine and its checkout keeping, the leader and its four validated tools, `server/api/factory.ts`, `server/routes/factory.ts` with its `worker-pools` and `state` routes and its `order.test.ts` cases, `docs/api.md`, the `labs.factory` key, `FACTORY_DIR`/`HUI_FACTORY_DIR`, `cli/doctor-factory.ts`, worker pools with `server/factory/pools.ts`, the deterministic evaluator and the utility-model path, `e2e/catalogue/factory.ts` with its `"FACTORY"` area and the `setting:`, `tool:` and `route:` surfaces it claims, the bundled node playbooks, the `factory-plan` runbooks with their `LICENSE`/`UPSTREAM.md`, and the built-in `default-sdlc` definition in `server/factory/pipelines.ts` |
 | **3** | The Control Room, the Lane Detail, the Decision Inbox UI, follow-up collection with its routes and Control Room section, Send to Factory and `POST /__hui/factory/draft-spec`, `factory_dispatch` and its draft route, the browser modules, `e2e/tests/factory/` and the UI use cases that prove them |
 | **4** | The `settings-factory.ts` Settings page with the worker pools and each node's route, the worktree cleanup and its guard and `keepBranch`, the `shepherd` watcher glue and Arena comparison |
 | **5** | General Chief and `POST /__hui/factory/chief`, the OptChat-backed conversation, distilled project memory and `GET /__hui/factory/memory/:repo`, Agent Crew telemetry and `GET /__hui/factory/crew`, the Agent State Machine component and its `src/lib/factory/` model, 1-Prompt Quick Task, and the polish pass |
