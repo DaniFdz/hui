@@ -1027,3 +1027,49 @@ test("the board's styles scroll in the workspace, grid without overflow, keep bo
   assert.ok(small, "the 640px media query exists");
   assert.match(small.body, /\.bot-board__connector\s*\{\s*display:\s*none;/u, "and hides the connectors on a narrow screen");
 });
+
+test("the Work head keeps its counts and Lanes|Tree switch anchored when the finished toggle appears", () => {
+  const createdBy = { id: "b1", handle: "ada", name: "Ada" };
+  const chat = startedSession("chat-b1", "Chat with Ada", { bot: { id: "b1", handle: "ada", name: "Ada" } });
+  const live = startedSession("s-live", "Ship the rail", { status: "running", createdBy });
+  const done = startedSession("s-done", "Read the old logs", { createdBy });
+  const tree: AgentTreeNode = {
+    session: chat,
+    kind: "bot",
+    edge: "root",
+    depth: 0,
+    rollup: { total: 3, active: 1, waiting: 0, failed: 0 },
+    children: [
+      { session: live, kind: "agent", edge: "created-by-bot", depth: 1, rollup: { total: 1, active: 1, waiting: 0, failed: 0 }, children: [] },
+      { session: done, kind: "agent", edge: "created-by-bot", depth: 1, rollup: { total: 1, active: 0, waiting: 0, failed: 0 }, children: [] },
+    ],
+  };
+  const work = (mode: "lanes" | "tree", treeShowFinished = false): BotPanelProps["work"] => ({
+    queue: botWorkQueue([live, done]), expanded: false, onToggle: () => {},
+    tree, mode, onMode: () => {}, treeShowFinished,
+  });
+  const head = (mode: "lanes" | "tree", treeShowFinished = false) => {
+    const source = markup(renderBotPanel(overviewProps(work(mode, treeShowFinished))));
+    return between(source, '<div class="bot-overview__head bot-work__head">', "</div>");
+  };
+
+  const lanesHead = head("lanes");
+  const foldedHead = head("tree");
+  const shownHead = head("tree", true);
+  // The counts and the mode switch are the head's last two items in every state; the finished toggle only ever
+  // appears ahead of them, so neither moves when it appears, flips its label or leaves.
+  assert.match(lanesHead, /<h3[^>]*>Work<\/h3>\s*<span class="bot-overview__counts">[^<]+<\/span>\s*<span class="bot-work__mode">\s*<button[^>]*>Lanes<\/button>\s*<button[^>]*>Tree<\/button>\s*<\/span>\s*$/u);
+  assert.match(foldedHead, /<h3[^>]*>Work<\/h3>\s*<button[^>]*data-testid="bot-work-finished"[^>]*>Show 1 finished<\/button>\s*<span class="bot-overview__counts">[^<]+<\/span>\s*<span class="bot-work__mode">/u);
+  assert.match(shownHead, /<h3[^>]*>Work<\/h3>\s*<button[^>]*data-testid="bot-work-finished"[^>]*>Hide finished<\/button>\s*<span class="bot-overview__counts">[^<]+<\/span>\s*<span class="bot-work__mode">/u);
+
+  // The CSS keeps the head on one line, holds the heading and switch at their widths, gives the finished toggle the
+  // free space ahead of the counts, and leaves their right edge alone. The pressed label keeps one weight so
+  // switching modes cannot change the switch's width either.
+  const css = read("../styles/agent-activity.css");
+  assert.match(css, /\.bot-overview__head\.bot-work__head \{ flex-wrap: nowrap; \}/u, "both classes keep the one-line head when bots.css loads after this file");
+  assert.match(css, /\.bot-work__head \.bot-panel__heading,\s*\.bot-work__head \.bot-work__mode \{ flex: none; \}/u);
+  assert.match(css, /\.bot-work__head \.bot-work__finished \{ flex: none; margin-inline-start: auto; padding-block: 3px; white-space: nowrap; \}/u, "the finished toggle stays inside the head's height so appearing cannot push the switch down");
+  assert.match(css, /\.bot-work__head \.bot-work__finished \+ \.bot-overview__counts \{ margin-inline-start: 0; \}/u);
+  assert.match(css, /\.bot-work__mode-btn \{[^}]*font-weight: 500;[^}]*\}/u, "both labels keep one weight so switching modes cannot change the switch's width");
+  assert.doesNotMatch(css, /\.bot-work__mode-btn\[aria-pressed="true"\] \{[^}]*font-weight/u, "the pressed state changes colour only");
+});

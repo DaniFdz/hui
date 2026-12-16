@@ -171,7 +171,17 @@ test("a bot panel's Work Tree draws live work and folds finished sessions behind
 
     await hui.open(`/bots/${chief.id}`);
     const panel = await panelOverview(screen, chief.name);
-    await panel.getByRole("button", { name: "Tree", exact: true }).tap();
+    const lanesButton = panel.getByRole("button", { name: "Lanes", exact: true });
+    const treeButton = panel.getByRole("button", { name: "Tree", exact: true });
+    const switchBox = async () => {
+      const [lanesBox, treeBox] = [await lanesButton.boundingBox(), await treeButton.boundingBox()];
+      expect(lanesBox, "the Lanes switch has a layout box").not.toBeNull();
+      expect(treeBox, "the Tree switch has a layout box").not.toBeNull();
+      if (!lanesBox || !treeBox) throw new Error("unreachable: both switch boxes asserted above");
+      return { x: Math.round(lanesBox.x), y: Math.round(lanesBox.y), width: Math.round(treeBox.x + treeBox.width - lanesBox.x), height: Math.round(lanesBox.height) };
+    };
+    const inLanes = await switchBox();
+    await treeButton.tap();
     const tree = panel.getByTestId("agent-tree");
     await expect(tree).toBeVisible();
     // The finished session the chief started folds behind the toggle while the live one draws.
@@ -180,10 +190,12 @@ test("a bot panel's Work Tree draws live work and folds finished sessions behind
     await expect(finished).toHaveText("Show 1 finished");
     await expect(tree.getByText(liveTitle)).toBeVisible();
     await expect(tree.getByText(doneTitle)).toBeHidden();
+    expect(await switchBox(), "opening Tree leaves the Lanes|Tree switch exactly where it was").toEqual(inLanes);
 
     await finished.tap();
     await expect(tree.getByText(doneTitle)).toBeVisible();
     await expect(finished).toHaveText("Hide finished");
+    expect(await switchBox(), "folding and showing finished leaves the Lanes|Tree switch exactly where it was").toEqual(inLanes);
   } finally {
     await hui.provider.release().catch(() => undefined);
     await hui.api("PATCH", `/__hui/sessions/${chief.sessionId}`, { unread: false });
