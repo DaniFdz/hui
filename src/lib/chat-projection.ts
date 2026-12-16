@@ -208,10 +208,13 @@ function toolWorkingLabel(name: string): string | undefined {
 /** Which of the working indicator's phases a transcript is in, in the order `workingStatus` tries them. */
 export type WorkingPhase = "tool" | "memory-failing" | "memory" | "writing" | "thinking" | "working";
 
+/** What the working indicator says: its phase and the short user-facing description of it. */
+export type WorkingStatus = { phase: WorkingPhase; label: string };
+
 /** The transient working indicator: its phase, and the short user-facing description of it. A tool call still running is
  * what the turn is doing, so it wins over the memory's state; otherwise that state, or the transcript's last item,
  * describes it. */
-export function workingStatus(items: readonly TranscriptItem[], memory?: BotMemoryStatus): { phase: WorkingPhase; label: string } {
+export function workingStatus(items: readonly TranscriptItem[], memory?: BotMemoryStatus): WorkingStatus {
   const latest = items.at(-1);
   const running = latest?.kind === "tool" && (latest.status ?? "running") === "running" ? toolWorkingLabel(latest.name) : undefined;
   if (running) return { phase: "tool", label: running };
@@ -232,6 +235,14 @@ export function workingStatus(items: readonly TranscriptItem[], memory?: BotMemo
 /** The working indicator's label alone; `workingStatus` adds the phase that produced it. */
 export function workingLabel(items: readonly TranscriptItem[], memory?: BotMemoryStatus): string {
   return workingStatus(items, memory).label;
+}
+
+/** Whether the working indicator would only repeat what the chat already draws: a live activity trail as the newest
+ * row carries its own `Thinking…`/`Working…` line, so the separate indicator beside it would say the same words
+ * twice. A writing or memory phase still gets the indicator — the trail says nothing about either. */
+export function workingIndicatorRedundant(status: WorkingStatus, lastRowIsLiveTrail: boolean): boolean {
+  if (!lastRowIsLiveTrail) return false;
+  return status.phase === "tool" || status.phase === "thinking" || status.phase === "working";
 }
 
 /** Where the chat shows its live browser preview: the index of the activity row

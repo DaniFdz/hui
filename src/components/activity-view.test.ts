@@ -53,6 +53,36 @@ test("the activity host fills the Work pane box and flows inline for the bot pan
   assert.match(css, /\.agent-activity--compact\s*\{[^}]*\bheight:\s*auto;[^}]*\boverflow:\s*visible;/u, ".agent-activity--compact keeps its own height and lets the panel scroll");
 });
 
+test("the agent tree draws one aligned indented column with the rail under the parent card's avatar", () => {
+  const css = readFileSync(new URL("../styles/agent-activity.css", import.meta.url), "utf8");
+  const card = declarationsOf(css, ".at-card");
+  assert.equal(card.width, "100%", "every card fills its node");
+  assert.equal(card["max-width"], "560px", "and shares one maximum width, with no alternating 320px cards");
+  const branch = declarationsOf(css, ".at-branch");
+  assert.equal(branch["box-sizing"], "border-box", "the indented branch keeps its width");
+  assert.equal(branch["--at-indent"], "44px", "children indent one rail-to-card measure by default");
+  assert.equal(branch["--at-elbow"], "15px", "the elbow spans that measure from the rail to the child card");
+  assert.equal(branch["padding-inline-start"], "var(--at-indent)", "children indent in the inline direction, so RTL mirrors");
+  const deep = declarationsOf(css, '.at-node:not([data-depth="0"]):not([data-depth="1"]) > .at-branch');
+  assert.equal(deep["--at-indent"], "36px", "a node at depth 2 or deeper indents its children less");
+  assert.equal(deep["--at-elbow"], "7px", "and its elbow still meets the 29px rail under the parent's avatar center");
+  const stem = declarationsOf(css, ".at-branch__stem");
+  assert.equal(stem["inset-inline-start"], "29px", "the rail sits under the parent card's avatar center");
+  assert.equal(stem.top, "-10px");
+  assert.equal(stem.height, "27px", "the stem reaches the first elbow at 17px");
+  const elbow = declarationsOf(css, ".at-branch__list > .at-node::before");
+  assert.equal(elbow.top, "17px", "the elbow meets the child card at its avatar center");
+  assert.equal(elbow.height, "11px", "and spans 17-28px with the horizontal border centered on the avatar center");
+  assert.equal(elbow.width, "var(--at-elbow)", "the elbow starts at the rail");
+  assert.equal(elbow["inset-inline-start"], "calc(-1 * var(--at-elbow))");
+  assert.equal(elbow["box-sizing"], "border-box", "the elbow's box includes its borders, so it stops at the card edge");
+  const continuation = declarationsOf(css, ".at-branch__list > .at-node:not(:last-child)::after");
+  assert.equal(continuation.bottom, "-27px", "only a non-last sibling continues the rail to the next elbow");
+  assert.equal(continuation.top, "17px");
+  assert.equal(continuation["inset-inline-start"], "calc(-1 * var(--at-elbow))");
+  assert.doesNotMatch(css, /at-node--spread|at-branch--row|at-branch--col|--branch-cols|@container \(min-width: 561px\)/u, "the wide org-chart rows are gone");
+});
+
 test("activity store sync feeds Tree, Trace and Context state cleanly", () => {
   clearActivityStore();
   try {
@@ -99,6 +129,16 @@ test("activity store sync feeds Tree, Trace and Context state cleanly", () => {
   } finally {
     clearActivityStore();
   }
+});
+
+test("the Activity view's Tree draws the focused live projection behind a Show N finished toggle", () => {
+  const source = readFileSync(new URL("./activity-view.ts", import.meta.url), "utf8");
+  assert.match(source, /const live = pruneFocusedTree\(full, this\.sessionId\);/u, "the tree is narrowed to the focused branch's live work");
+  assert.match(source, /const drawn = this\.showFinished \? full : live\.root;/u, "the toggle draws the full tree");
+  assert.match(source, /testid="activity-tree-finished"/u);
+  assert.match(source, /aria-expanded=\$\{String\(this\.showFinished\)\}/u);
+  assert.match(source, /this\.showFinished \? "Hide finished" : `Show \$\{hidden\} finished`/u, "the toggle names what it reveals and what it folds back");
+  assert.match(source, /if \(changed\.has\("sessionId"\)\) \{[\s\S]*?this\.showFinished = false;/u, "another session opens with finished work folded again");
 });
 
 test("the Activity view offers a Time tab that reads the session split on demand", () => {

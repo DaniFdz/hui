@@ -2,8 +2,8 @@
  * affectUI-inspired Agent & Bot Activity visuals: spatial Agent Tree (`<hui-agent-tree>`), Trace Waterfall with KPI
  * strip and time-axis grid, and 2D squarified Context Map (`<hui-activity-view>`). Hosts the element: it fills the Work
  * pane's view box so the inner shell owns its scroll, and flows inline when `[compact]` in a bot's side panel, whose
- * body scrolls. Built for light and dark themes via color-mix tokens, container-query responsive down to 340px, with
- * zero blur layers and full reduced-motion support.
+ * body scrolls. The tree draws one aligned indented column at every width. Built for light and dark themes via
+ * color-mix tokens, container-query responsive down to 340px, with zero blur layers and full reduced-motion support.
  */
 
 /* --- Host: fills the Work pane view box; compact flows inline inside the bot panel's own scroll --- */
@@ -40,14 +40,11 @@ hui-activity-view[compact] { display: block; flex: 0 0 auto; height: auto; }
 .av-pill--neutral { background: var(--bg-hover); color: var(--muted); }
 
 /* --- 1. Spatial Agent & Bot Tree (affectUI Agent Tree) --- */
-.at-canvas { display: flex; flex-direction: column; gap: 18px; min-width: 0; container-type: inline-size; }
+.at-canvas { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
 .at-roots { display: flex; flex-direction: column; gap: 20px; margin: 0; padding: 0; list-style: none; min-width: 0; }
-.at-node { display: flex; flex-direction: column; align-items: stretch; min-width: 0; }
-.at-node--spread { align-items: center; }
-.at-roots > .at-node--stack > .at-card { max-width: 360px; }
+.at-node { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 
-.at-card { display: flex; flex-direction: column; gap: 10px; width: 100%; min-width: 0; padding: 12px 14px; box-sizing: border-box; border: 1px solid var(--border); border-radius: 14px; background: var(--card); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04); transition: border-color var(--duration-normal) var(--ease-out), box-shadow var(--duration-normal) var(--ease-out), transform var(--duration-normal) var(--ease-out); }
-.at-node--spread > .at-card { max-width: 320px; }
+.at-card { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 560px; min-width: 0; padding: 12px 14px; box-sizing: border-box; border: 1px solid var(--border); border-radius: 14px; background: var(--card); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04); transition: border-color var(--duration-normal) var(--ease-out), box-shadow var(--duration-normal) var(--ease-out), transform var(--duration-normal) var(--ease-out); }
 .at-card:hover { border-color: color-mix(in srgb, var(--info) 50%, var(--border)); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06); }
 .at-card--active { border-color: var(--accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); }
 .at-card[data-tone="failed"] { border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }
@@ -86,35 +83,22 @@ hui-activity-view[compact] { display: block; flex: 0 0 auto; height: auto; }
 .at-card__fold-meta { color: var(--info); }
 .at-card__fold-meta--err { color: var(--danger); }
 
-/* Branch connectors: mobile-first vertical L-elbows, upgrading to single-row org-chart bus above 560px (no gap) */
-.at-branch { --branch-line: color-mix(in srgb, var(--info) 38%, var(--border)); display: flex; flex-direction: column; width: 100%; min-width: 0; }
+/* Branch connectors: one aligned indented column at every width. The rail drops from the parent card's avatar center
+   (1px border + 14px padding + half of the 28px avatar = 29px) to the first child's elbow; each child's elbow curves
+   from the rail to that card's left edge at its avatar center height (~27px from the card top), and a non-last
+   sibling continues the rail down to the next elbow, so nothing dangles past the last elbow. Deep lineages shrink the
+   indent below depth 2, keeping the rail and the elbow aligned under the parent's avatar center. */
+.at-branch { --branch-line: color-mix(in srgb, var(--info) 38%, var(--border)); --at-indent: 44px; --at-elbow: 15px; position: relative; display: flex; flex-direction: column; width: 100%; min-width: 0; box-sizing: border-box; padding-inline-start: var(--at-indent); margin-top: 10px; }
 .at-branch--live { --branch-line: color-mix(in srgb, var(--info) 72%, var(--border)); }
-.at-branch__list { margin: 0; padding: 0; list-style: none; min-width: 0; }
+/* Children of a node at depth 2 or deeper take a tighter indent; `--at-elbow` keeps the elbow on the 29px rail. */
+.at-node:not([data-depth="0"]):not([data-depth="1"]) > .at-branch { --at-indent: 36px; --at-elbow: 7px; }
+.at-branch__list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; min-width: 0; }
 
-.at-node--spread { align-items: stretch; }
-.at-node--spread > .at-card, .at-roots > .at-node--stack > .at-card { max-width: none; }
-
-.at-branch--col, .at-branch--row { position: relative; padding-inline-start: 20px; margin-top: 10px; }
-.at-branch--col > .at-branch__stem, .at-branch--row > .at-branch__stem { position: absolute; top: -10px; bottom: 26px; inset-inline-start: 9px; width: 1.5px; background: var(--branch-line); }
-.at-branch--col > .at-branch__stem::before, .at-branch--row > .at-branch__stem::before { content: ""; position: absolute; top: -3px; left: 50%; transform: translateX(-50%); width: 6px; height: 6px; border: 1.5px solid var(--branch-line); border-radius: 50%; background: var(--card); }
-.at-branch--col > .at-branch__list, .at-branch--row > .at-branch__list { display: flex; flex-direction: column; gap: 10px; }
-.at-branch--col > .at-branch__list > .at-node, .at-branch--row > .at-branch__list > .at-node { position: relative; }
-.at-branch--col > .at-branch__list > .at-node::before, .at-branch--row > .at-branch__list > .at-node::before { content: ""; position: absolute; top: 18px; inset-inline-start: -11px; width: 11px; height: 10px; border-inline-start: 1.5px solid var(--branch-line); border-bottom: 1.5px solid var(--branch-line); border-end-start-radius: 8px; }
-
-@container (min-width: 561px) {
-  .at-node--spread { align-items: center; }
-  .at-node--spread > .at-card { max-width: 320px; }
-  .at-roots > .at-node--stack > .at-card { max-width: 360px; }
-  .at-branch--row { position: static; align-items: center; padding-inline-start: 0; margin-top: 0; }
-  .at-branch--row > .at-branch__stem { position: relative; top: auto; bottom: auto; inset-inline-start: auto; width: 2px; height: 20px; }
-  .at-branch--row > .at-branch__stem::before { top: -4px; width: 7px; height: 7px; }
-  .at-branch--row > .at-branch__list { display: grid; grid-template-columns: repeat(var(--branch-cols, 2), minmax(0, 1fr)); gap: 14px; width: 100%; }
-  .at-branch--row > .at-branch__list > .at-node { padding-top: 16px; }
-  .at-branch--row > .at-branch__list > .at-node::before { top: 0; inset-inline-start: auto; left: 0; right: 0; width: auto; height: 16px; border: 0; border-top: 1.5px solid var(--branch-line); border-radius: 0; }
-  .at-branch--row > .at-branch__list > .at-node:first-child::before { left: 50%; border-left: 1.5px solid var(--branch-line); border-top-left-radius: 10px; }
-  .at-branch--row > .at-branch__list > .at-node:last-child::before { right: 50%; border-right: 1.5px solid var(--branch-line); border-top-right-radius: 10px; }
-  .at-branch--row > .at-branch__list > .at-node:not(:first-child):not(:last-child)::after { content: ""; position: absolute; top: 0; left: 50%; width: 1.5px; height: 16px; background: var(--branch-line); }
-}
+.at-branch__stem { position: absolute; top: -10px; inset-inline-start: 29px; width: 1.5px; height: 27px; background: var(--branch-line); }
+.at-branch__stem::before { content: ""; position: absolute; top: -3px; left: 50%; transform: translateX(-50%); width: 6px; height: 6px; border: 1.5px solid var(--branch-line); border-radius: 50%; background: var(--card); }
+.at-branch__list > .at-node { position: relative; }
+.at-branch__list > .at-node::before { content: ""; position: absolute; top: 17px; inset-inline-start: calc(-1 * var(--at-elbow)); width: var(--at-elbow); height: 11px; box-sizing: border-box; border-inline-start: 1.5px solid var(--branch-line); border-bottom: 1.5px solid var(--branch-line); border-end-start-radius: 8px; }
+.at-branch__list > .at-node:not(:last-child)::after { content: ""; position: absolute; top: 17px; bottom: -27px; inset-inline-start: calc(-1 * var(--at-elbow)); width: 1.5px; background: var(--branch-line); }
 
 /* --- 2. Trace Waterfall (affectUI Trace Waterfall) --- */
 .wf-card__prompt { overflow: hidden; color: var(--muted); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
@@ -198,6 +182,7 @@ hui-activity-view[compact] { display: block; flex: 0 0 auto; height: auto; }
 .bot-work__mode { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); }
 .bot-work__mode-btn { padding: 2px 7px; border: 0; border-radius: calc(var(--radius-sm) - 2px); background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; }
 .bot-work__mode-btn[aria-pressed="true"] { background: var(--bg-hover); color: var(--text-strong); font-weight: 500; }
+.bot-work__finished { flex: none; white-space: nowrap; }
 
 /* --- Dashboard Tree tab --- */
 .dashboard-tree { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }

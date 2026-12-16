@@ -39,7 +39,7 @@ fixed endpoints, response bounds and failure redaction), and
    catalog is collapsed, and no custom-provider setup UI is offered. For a
    disconnected card, isolate fixture credential deletion/relaunch as setup:
    verify only Sign in appears, with no quota/model controls.
-7. Exit Settings, start a PI session in the receipt workspace with `E2E_RICH`
+7. Choose Agents on the rail, start a PI session in the receipt workspace with `E2E_RICH`
    using the fixture model, and observe its real read-tool result and response.
    This proves the custom provider still works alongside HUI's built-in selections.
 8. Inspect Browser page/console errors. Run doctor before capture. Capture the

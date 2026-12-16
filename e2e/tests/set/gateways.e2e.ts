@@ -145,11 +145,11 @@ test("Edit changes a saved gateway's name and address, and only the current gate
   await expect(page.getByText("Studio Mac", { exact: true })).toBeVisible();
   await expect(page.getByText(here.origin, { exact: true })).toBeVisible();
 
-  // Every surface that names this gateway shows the saved name, including the sidebar footer.
+  // Every surface that names this gateway shows the saved name, including the rail gateway picker.
   await hui.settingsPages();
-  await screen.getByRole("button", "Exit Settings").tap();
+  await screen.getByLabel("Primary navigation").getByLabel("Agents", { exact: true }).tap();
   await hui.sessionList();
-  await expect(screen.getByTestId("sidebar-gateway")).toContainText("Studio Mac");
+  await expect(screen.getByTestId("rail-gateway")).toHaveAttribute("aria-label", "Gateway: Studio Mac");
 });
 
 test("switching opens the chosen gateway in this page", { tags: ["SET-094"], platforms: ["web"] }, async ({ screen, hui }) => {
@@ -172,9 +172,9 @@ test("switching opens the chosen gateway in this page", { tags: ["SET-094"], pla
   // The page is now that origin's app, and its footer names the gateway serving it.
   await expect.poll(() => hui.url()).toMatch(/^http:\/\/localhost:\d+\//u);
   await hui.sessionList();
-  const trigger = screen.getByTestId("sidebar-gateway");
+  const trigger = screen.getByTestId("rail-gateway");
   await expect(trigger).toBeVisible();
-  await expect(trigger).toContainText(name);
+  await expect(trigger).toHaveAttribute("aria-label", `Gateway: ${name}`);
 
   // The list travelled with the switch: the gateway this page left is a row here, offering the way back, and the
   // fragment it arrived in is not left in the address.

@@ -13,7 +13,7 @@ const cases: UseCase[] = [
     id: "SHELL-001",
     title: "Open Home",
     behaviour:
-      "Loading `/` shows the sidebar and, in the main area, the new-session form with no session selected. **Primary navigation** lists Dashboard, Sessions, Connectors, Usage and Settings in that order, with no Home entry, for the Agents and the Bots lists alike. The sidebar header holds only **Collapse sidebar** beside the Agents and Bots tabs, and the footer below both lists is this page's gateway.",
+      "Loading `/` shows the app shell and, in the main area, the new-session form with no session selected. The left icon rail lists Agents (the sessions mark), Bots, Dashboard, Connectors and Usage, with the gateway picker and Settings at the bottom; its links carry only icons with accessible names and tooltips, and there are no Agents or Bots tabs. Agents marks the current destination and the auxiliary sidebar shows **Collapse sidebar** beside the Agents title, an always-visible **Search sessions** field and the session groups. The gateway picker sits on the rail, not in a sidebar footer.",
     spec: [BEHAVIOUR, LAYOUT],
     surfaces: ["nav:home"],
     journeys: ["shell-navigation", "sidebar-toolbar"],
@@ -22,9 +22,9 @@ const cases: UseCase[] = [
   },
   {
     id: "SHELL-002",
-    title: "Go to a destination from the sidebar",
+    title: "Go to a destination from the rail",
     behaviour:
-      'Selecting Dashboard, Sessions or Usage opens `/dashboard`, `/sessions` or `/usage` with that page\'s heading, and the selected item has `aria-current="page"`. Settings opens the Settings page last shown (Appearance at first). Reloading keeps each route.',
+      'Selecting Dashboard, Connectors or Usage on the rail opens `/dashboard`, `/connectors` or `/usage` with that page\'s heading and full-width content without an auxiliary sidebar, and the selected rail item has `aria-current="page"`. Settings keeps the rail visible and lists the Settings pages in the auxiliary sidebar, including **Sessions** under Agents & Tools, which opens the session registry inside Settings; the old `/sessions` registry page still resolves by address and the command palette. Reloading keeps each route.',
     spec: [BEHAVIOUR, LAYOUT],
     surfaces: ["nav:page", "nav:settings"],
     journeys: ["shell-navigation", "visual-parity-2026-09-24"],
@@ -35,7 +35,7 @@ const cases: UseCase[] = [
     id: "SHELL-003",
     title: "Open a page that has no sidebar entry by its address",
     behaviour:
-      "Loading the address of a page outside the sidebar, such as `/activity`, `/logs`, `/about`, `/cron`, `/usage` or `/skills`, shows that page with its heading, and a reload stays there. Old addresses are rewritten: `/worktrees` becomes `/settings/worktrees` and `/settings/sessions` becomes `/sessions`.",
+      "Loading the address of a page outside the rail, such as `/activity`, `/logs`, `/about`, `/cron`, `/usage` or `/skills`, shows that page with its heading, and a reload stays there. Old addresses are rewritten: `/worktrees` becomes `/settings/worktrees`. Settings → Sessions is its own address at `/settings/sessions`; the old top-level `/sessions` registry page still resolves for existing links.",
     spec: [BEHAVIOUR, LAYOUT, "docs/api.md#gateway-lifecycle-boundary"],
     surfaces: ["nav:page", "nav:settings"],
     journeys: [
@@ -59,9 +59,9 @@ const cases: UseCase[] = [
   },
   {
     id: "SHELL-005",
-    title: "Open a session or a bot's chat from its address",
+    title: "Open a session, the Bots destination or a bot's chat from its address",
     behaviour:
-      "Loading `/sessions/<id>` opens that session's conversation, and a reload brings back the same conversation; `/bots/<id>` opens that bot's chat with the Bots tab selected. An address whose session no longer exists lands on Home once the session list has loaded.",
+      "Loading `/sessions/<id>` opens that session's conversation, and a reload brings back the same conversation; `/bots` opens the Bots destination with Bots current on the rail, its landing in the main area and the roster in the sidebar; `/bots/<id>` opens that bot's chat with Bots current. An address whose session no longer exists lands on Home once the session list has loaded.",
     spec: [BEHAVIOUR, "docs/api.md#gateway-lifecycle-boundary"],
     surfaces: ["nav:session", "nav:bot", "route:POST /__hui/sessions/:id/open"],
     journeys: ["shell-navigation", "visual-parity-2026-09-24"],
@@ -81,11 +81,10 @@ const cases: UseCase[] = [
   },
   {
     id: "SHELL-007",
-    title: "Leave Settings back to where you came from",
-    behaviour:
-      "**Exit Settings** returns to the page or session Settings was opened from, such as `/activity`, not to Home or a stale session; when Settings was loaded directly by its address it returns to Home. Back after leaving does not reopen Settings.",
+    title: "Leave Settings from the rail",
+    behaviour: "The Settings auxiliary sidebar's header holds only **Collapse sidebar** and **Settings**; there is no Exit Settings control or Esc hint. Choosing another destination on the rail leaves Settings, and Back returns to the Settings page it was showing; Escape still leaves Settings from the keyboard.",
     spec: [BEHAVIOUR],
-    surfaces: ["nav:settings"],
+    surfaces: ["nav:settings", "nav:page"],
     journeys: [
       "shell-navigation",
       "sidebar-toolbar",
@@ -98,31 +97,20 @@ const cases: UseCase[] = [
     id: "SHELL-011",
     title: "Use the navigation drawer on a narrow screen",
     behaviour:
-      "On a phone-sized or short landscape screen the sidebar is hidden behind **Open navigation**. Opening it shows the drawer, the button reads **Close navigation**, and the content and any update notice behind it cannot be reached; choosing a destination such as Sessions closes the drawer and opens it, and tapping outside the drawer closes it and returns focus to **Open navigation**. A group's + keeps **Open navigation** on New Session instead of leaving its launch form without a way back to the drawer. Nothing overflows horizontally.",
+      "On a phone-sized or short landscape screen the navigation drawer is hidden behind **Open navigation**. Opening it shows the icon rail beside the active auxiliary sidebar (sessions, bots or Settings pages), and the button reads **Close navigation**; the content and any update notice behind it cannot be reached. Choosing a rail destination or a list row closes the drawer and opens that screen; tapping outside the drawer closes it and returns focus to **Open navigation**. Nothing overflows horizontally.",
     spec: [BEHAVIOUR, LAYOUT],
     surfaces: ["nav:page"],
-    journeys: [
-      "shell-navigation",
-      "update-notice",
-      "openclaw-primary-ui-parity",
-      "visual-parity-2026-09-24",
-    ],
+    journeys: ["shell-navigation", "update-notice", "openclaw-primary-ui-parity", "visual-parity-2026-09-24"],
     web: "required",
     phone: "required",
   },
   {
     id: "SHELL-012",
-    title: "Use the Settings drawer on a narrow screen",
-    behaviour:
-      "On a narrow screen Settings shows **Open settings navigation** with the current page's name. Opening it shows the Settings pages and makes the page behind unreachable; choosing a page closes the drawer, opens that page and moves focus to its heading, and tapping outside closes it, returning focus to the trigger without leaving the current page.",
+    title: "Open Settings navigation on a narrow screen",
+    behaviour: "On a narrow screen Settings uses the same navigation drawer: **Open navigation** opens the icon rail beside the Settings page list and makes the page behind unreachable; choosing a page closes the drawer, opens that page and moves focus to its heading, and tapping outside closes it, returning focus to the trigger without leaving the current page.",
     spec: [BEHAVIOUR],
     surfaces: ["nav:settings"],
-    journeys: [
-      "shell-navigation",
-      "openclaw-primary-ui-parity",
-      "visual-parity-2026-09-24",
-      "sidebar-toolbar",
-    ],
+    journeys: ["shell-navigation", "openclaw-primary-ui-parity", "visual-parity-2026-09-24", "sidebar-toolbar"],
     web: "required",
     phone: "required",
   },
@@ -503,7 +491,7 @@ const cases: UseCase[] = [
   {
     id: "SHELL-048",
     title: "Widen or narrow the sidebar",
-    behaviour: "Dragging the boundary at the sidebar's right edge widens or narrows it, and it stops at 200px and at 460px. The boundary is a separator named **Resize sidebar** that also takes the arrow keys, 16px a press and 48px with Shift, and the sidebar comes back at the width it was left at after a reload. The Settings shell's rail is the same sidebar at the same width, with the same boundary, and resizing either one moves both.",
+    behaviour: "Dragging the boundary at the sidebar's right edge widens or narrows it, and it stops at 200px and at 460px. The boundary is a separator named **Resize sidebar** that also takes the arrow keys, 16px a press and 48px with Shift, and the sidebar comes back at the width it was left at after a reload. The Settings destination's page list is the same shared sidebar at the same width, with the same boundary, and resizing either one moves both.",
     spec: [BEHAVIOUR, LAYOUT],
     surfaces: [],
     journeys: ["sidebar-toolbar", "shell-navigation"],
@@ -523,9 +511,9 @@ const cases: UseCase[] = [
   },
   {
     id: "SHELL-049",
-    title: "See this page's gateway and switch from the sidebar footer",
+    title: "See this page's gateway and switch from the rail",
     behaviour:
-      "The sidebar's footer is one button named after the gateway serving this page, with a state dot. Opening it lists **Gateways**: that one marked *Current*, then every other gateway this device added by its own name, then **Add a gateway…**. Choosing another gateway opens that address in this page (the native app rebuilds its bridge on that gateway), and **Add a gateway…** opens the Add gateway dialog in place, with its **Name** and **Address**, the same dialog Settings → Gateway uses.",
+      "The bottom of the icon rail holds the gateway picker: one icon-only button with a state dot, named after the gateway serving this page and with that name in its tooltip. Opening it lists **Gateways**: that one marked *Current*, then every other gateway this device added by its own name, then **Add a gateway…**. Choosing another gateway opens that address in this page (the native app rebuilds its bridge on that gateway), and **Add a gateway…** opens the Add gateway dialog in place, with its **Name** and **Address**, the same dialog Settings → Gateway uses. Settings → Gateway also lists the gateways with Switch, Edit, Remove and Add gateway.",
     spec: ["SPEC.md#a-device-keeps-a-list-of-gateways-2026-11-11", GATEWAY, "docs/api.md#adding-a-gateway"],
     surfaces: ["route:GET /__hui/update", "route:GET /__hui/health", "nav:settings"],
     journeys: ["gateway-settings"],
@@ -535,7 +523,7 @@ const cases: UseCase[] = [
   {
     id: "SHELL-051",
     title: "Close the gateway menu with Escape",
-    behaviour: "Escape closes the open gateway picker and returns focus to the sidebar's gateway button.",
+    behaviour: "Escape closes the open gateway picker and returns focus to the rail's gateway button.",
     spec: ["SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21"],
     surfaces: [],
     journeys: ["gateway-settings"],
@@ -546,7 +534,7 @@ const cases: UseCase[] = [
     id: "SHELL-052",
     title: "Keep gateway links and switches inside the desktop window",
     behaviour:
-      "In HUI's desktop app, switching to another gateway — **Switch** in Settings → Gateway, or choosing it in the sidebar footer — loads that gateway in the same window, and so does a link to a gateway this device lists or to one on this device's own network that answers as HUI. A `hui://` chat link opens its chat on the gateway the window shows. A page of the gateway on screen that asks for a new tab still opens in the browser, and a public web or mail link still opens in the system browser. View → Back returns to the gateway left behind. A phone has no such window: switching rebuilds its native bridge in place (SHELL-049), and a link to another gateway is the system browser's.",
+      "In HUI's desktop app, switching to another gateway — **Switch** in Settings → Gateway, or choosing it in the rail's gateway picker — loads that gateway in the same window, and so does a link to a gateway this device lists or to one on this device's own network that answers as HUI. A `hui://` chat link opens its chat on the gateway the window shows. A page of the gateway on screen that asks for a new tab still opens in the browser, and a public web or mail link still opens in the system browser. View → Back returns to the gateway left behind. A phone has no such window: switching rebuilds its native bridge in place (SHELL-049), and a link to another gateway is the system browser's.",
     spec: ["SPEC.md#the-window-belongs-to-the-gateways-this-device-knows", "SPEC.md#a-device-keeps-a-list-of-gateways-2026-11-11"],
     surfaces: [],
     web: {
@@ -579,7 +567,7 @@ const cases: UseCase[] = [
     id: "SHELL-054",
     title: "Read a session's name in the phone drawer",
     behaviour:
-      "On a phone-sized screen the navigation drawer stays at 86% of the width, up to 320px, and a session row gives its name the width it saves by keeping one trailing control, **Actions for <name>**, whose menu still carries **Pin session** and **Unpin session**, and by dropping the empty details slot. Nothing overflows sideways.",
+      "On a phone-sized screen the navigation drawer holds the 56px icon rail beside an auxiliary sidebar of up to 300px, and a session row gives its name the width it saves by keeping one trailing control, **Actions for <name>**, whose menu still carries **Pin session** and **Unpin session**, and by dropping the empty details slot. Nothing overflows sideways.",
     spec: [BEHAVIOUR, LAYOUT],
     surfaces: [],
     journeys: ["shell-navigation", "sidebar-toolbar"],
@@ -615,10 +603,21 @@ const cases: UseCase[] = [
     id: "SHELL-057",
     title: "Switch gateways when the one serving the page cannot be reached",
     behaviour:
-      "At ten seconds without the app, or when `GET /__hui/health` does not answer after six seconds, the boot screen replaces its slow line with a recovery card: the heading **Can't reach this gateway.** (or **HUI is taking longer than usual to start.** when the gateway answered), the address this page came from, **Retry**, an **Other gateways** list with every other gateway this device saved — each by name, with its address and **Switch** — and **Add a gateway** with **Name**, **Address** and **Add and switch**. Add refuses an address that is not `http://` or `https://` (*Enter an http:// or https:// address.*), this page's gateway (*This is the gateway serving this page.*), one already saved (*That gateway is already in your list.*), one carrying credentials, a query or a fragment, and one that does not answer as HUI; a refusal never moves the page, while a successful **Add and switch** opens that gateway in this page. **Switch** opens the chosen gateway in this page, which keeps the gateway it left as one of its rows. After the app has painted, a lost connection shows **Offline** on the sidebar's gateway button, whose menu keeps **Retry connection**, the other gateways and **Add a gateway…**, and the button names the gateway again once it answers.",
+      "At ten seconds without the app, or when `GET /__hui/health` does not answer after six seconds, the boot screen replaces its slow line with a recovery card: the heading **Can't reach this gateway.** (or **HUI is taking longer than usual to start.** when the gateway answered), the address this page came from, **Retry**, an **Other gateways** list with every other gateway this device saved — each by name, with its address and **Switch** — and **Add a gateway** with **Name**, **Address** and **Add and switch**. Add refuses an address that is not `http://` or `https://` (*Enter an http:// or https:// address.*), this page's gateway (*This is the gateway serving this page.*), one already saved (*That gateway is already in your list.*), one carrying credentials, a query or a fragment, and one that does not answer as HUI; a refusal never moves the page, while a successful **Add and switch** opens that gateway in this page. **Switch** opens the chosen gateway in this page, which keeps the gateway it left as one of its rows. After the app has painted, a lost connection shows **Offline** on the rail's gateway button, whose menu keeps **Retry connection**, the other gateways and **Add a gateway…**, and the button names the gateway again once it answers.",
     spec: [BEHAVIOUR, "SPEC.md#a-device-keeps-a-list-of-gateways-2026-11-11", "docs/api.md#adding-a-gateway", OFFLINE],
     surfaces: ["route:GET /__hui/health", "route:GET /__hui/update"],
     journeys: ["gateway-settings", "remote-loading"],
+    web: "required",
+    phone: "required",
+  },
+  {
+    id: "SHELL-059",
+    title: "Use the shared chrome of the right-hand panels",
+    behaviour:
+      "The Work pane beside a chat and the bot panel beside a bot's chat share one chrome: the same 48px header and title style, the same icon controls for Expand/Maximize and Close/Hide, the same left-edge resizer and surface. Their content stays their own: Work tabs and views in a conversation, the bot overview and its pages beside a bot.",
+    spec: [LAYOUT, "SPEC.md#the-bot-panel-is-a-profile-you-can-resize-and-expand-2026-10-16"],
+    surfaces: [],
+    journeys: ["work-pane", "bots"],
     web: "required",
     phone: "required",
   },

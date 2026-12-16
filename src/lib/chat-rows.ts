@@ -60,8 +60,8 @@ export function chatRows(items: readonly TranscriptItem[]): ChatRow[] {
     return {
       ...row,
       key: rowKey,
-      // A client that draws its own rows keeps the count wording; the web draws each stretch as its Reasoning Summary
-      // card instead (`views/chat/reasoning-summary.ts`), with its clock, kinds, models, sources and failed mark.
+      // A client that draws its own rows keeps the count wording; the web draws each stretch as an activity trail
+      // instead (`views/chat/reasoning-summary.ts`), with its clock, counted kinds, proved chips and failed mark.
       label: activityLabel(row.items, false),
       liveLabel: activityLabel(row.items, true),
       answers: questionnaireSummary(row.items) ?? null,

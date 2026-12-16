@@ -16,26 +16,29 @@ const controlsCss = readFileSync(new URL("../styles/ui-sdk-controls.css", import
 const newSessionCss = readFileSync(new URL("../styles/openclaw-reference/new-session.css", import.meta.url), "utf8");
 const pluginsCss = readFileSync(new URL("../styles/openclaw-reference/plugins.css", import.meta.url), "utf8");
 
-test("settings render the OpenClaw takeover regions", () => {
+test("settings render inside the shared shell's sidebar and main regions", () => {
+  const shellSource = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
   assert.doesNotMatch(settingsSource, /settingsGlyph/);
-  assert.match(settingsSource, /settings-sidebar__back-icon[^\n]*icons\.arrowLeft/);
+  assert.doesNotMatch(settingsSource, /settings-sidebar__back|aria-label="Exit Settings"/u);
   assert.match(settingsSource, /settings-sidebar__search-icon[^\n]*icons\.search/);
-  assert.match(settingsSource, /aside class="shell-nav settings-sidebar settings-nav"/);
-  assert.match(settingsSource, /main class="content settings-main"/);
-  assert.match(settingsSource, /class="settings-workspace"><div class="settings-workspace__body"/);
-  assert.match(settingsSource, /header class="settings-sidebar__header"/);
+  assert.match(settingsSource, /export function renderSettingsSidebar/u);
+  assert.match(settingsSource, /export function renderSettingsMainContent/u);
+  assert.match(settingsSource, /class="sidebar-brand sidebar-brand--settings"/);
   assert.match(settingsSource, /class="settings-sidebar__search" role="search"/);
   assert.match(settingsSource, /class="settings-sidebar__nav settings-nav__list"/);
   assert.match(settingsSource, /footer class="settings-sidebar__footer"/);
   assert.match(settingsSource, /class="content-header content-header--settings"/);
   assert.match(settingsSource, /class="settings-workspace__body"/);
+  assert.match(shellSource, /"settings-sidebar settings-nav"/u);
+  assert.match(shellSource, /props\.settingsSidebar/u);
+  assert.match(shellSource, /props\.settingsOpen \? "settings-main" : ""/u);
 });
 
 test("settings sections retain the one-surface OpenClaw anatomy", () => {
   // The anatomy lives in one module. A page that writes one of its classes is hand-rolling the surface this migration
   // removed, so the assertion is that the pages import the vocabulary and write none of it. The shell below them is the
   // layout module's explicit exception (its header: the drawer, nav, focus and `inert` toggle are not here).
-  const pages = settingsSource.slice(0, settingsSource.indexOf("export function renderSettingsPage("));
+  const pages = settingsSource.slice(0, settingsSource.indexOf("export function renderSettingsSidebar("));
   assert.ok(pages.includes("renderThemeSection(props)"), "the pages are the part above the shell");
   assert.match(pages, /from "\.\/settings-layout\.ts"/u);
   assert.doesNotMatch(

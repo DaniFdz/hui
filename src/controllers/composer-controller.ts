@@ -757,8 +757,8 @@ export class ComposerController {
     this.setDraft("");
     this.attachments = [];
     void this.persistDraft(sessionDraftKey(session.id), "", []);
-    // Through the controller, never the field: a prompt that starts a turn stamps the Reasoning Summary card's live
-    // clock there, so the card counts the turn from its start instead of only its calls.
+    // Through the controller, never the field: a prompt that starts a turn stamps the activity trail's live clock
+    // there, so the trail counts the turn from its start instead of only its calls.
     this.#conversation.setStreaming(streamingAfterSubmission(
       this.#conversation.streaming,
       mode,

@@ -13,11 +13,12 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
 | OpenClaw region | HUI |
 |---|---|
 | `sidebar-agent-card` — identity card at the top | removed; HUI has no agent identity selector |
-| `sidebar-brand` — brand line with actions | the collapse toggle at the top-left (wide layout), then the Agents and Bots switch; session search is the field below it |
-| `sidebar-nav` — page destinations | Dashboard, Sessions, Connectors, Usage, then Settings; no Home entry. Both the Agents and Bots lists show it. Automations, Plugins and Skills live in Settings. Other retained pages stay reachable by URL and the command palette; dropped OpenClaw routes are absent |
-| `sidebar-online` / session sections — collapsible groups of rows | groups, flattened, with session rows |
-| `sidebar-footer-bar` — identity + connection state | keeps the gateway serving this page, whose menu lists the others; Settings is the last sidebar destination |
-| main region — header, body, composer | session header, transcript, composer |
+| `sidebar-nav` — page destinations | HUI's leftmost icon rail: New session (the PI brand), Agents, Bots, Dashboard while Labs enables it, Sessions, Connectors and Usage, with the gateway picker and Settings pinned at the bottom. Links are icon-only, with accessible names and tooltips; Automations, Plugins and Skills live in Settings, and other retained pages stay reachable by URL and the command palette |
+| `sidebar-brand` — brand line with actions | the contextual auxiliary sidebar header: the collapse toggle at the top-left (wide layout) and the active context's title (Agents, Bots or Settings); session and bot search are the always-visible fields below it |
+| `sidebar-online` / session sections — collapsible groups of rows | the contextual auxiliary sidebar: session groups in Agents, the bot roster in Bots and the Settings pages in Settings; page destinations without a list give their width to the content |
+| `sidebar-footer-bar` — identity + connection state | removed; the gateway picker sits on the rail above Settings and its menu lists the other gateways |
+| main region — header, body, composer | session header, transcript, composer; the right-hand Work or bot panel sits beside it |
+| right-hand panel | the Work pane and the bot panel share one chrome: the same header height and title style, icon buttons, resizer and surface, with the same collapse rail and narrow presentation |
 
 ## Behaviour
 
@@ -56,28 +57,43 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   the ledger records a call during the run, after the run settles and after each compaction ends, with when it was read,
   since the per-run figure leaves them out; it says "No calls recorded yet" while the ledger holds none.
 
-- Session search is the field directly below the sidebar header; it filters the
-  session list and is not duplicated in the Sessions toolbar or a bottom footer.
-  The mobile top bar's Search opens it, and Ctrl+K (⌘K) finds sessions in the
-  command palette. The header holds the collapse toggle, at its top-left, where
-  the restore control appears while the sidebar is collapsed, so toggling needs
-  no mouse travel, and then the Agents and Bots switch (the owner dropped the
-  header's New session and Search buttons on 2026-10-06; new sessions start from
-  a group's +). Settings is the last primary-navigation destination, below
-  Usage, not a header button, and both the Agents and Bots lists show it.
-- The wide layout's sidebar can be widened or narrowed by dragging the boundary
-  at its right edge, between 200px and 460px, and the browser keeps that width
-  for the next visit. Settings' rail is the same sidebar at the same width, with
-  the same boundary, so moving between the two never changes the column. The
-  boundary is a separator named *Resize sidebar* that
-  the arrow keys also move, 16px a press and 48px with Shift. Narrow screens
-  show the drawer at 86% of the screen's width, up to 320px, with no boundary;
-  there a session row keeps one trailing control, its **Actions** menu, which
-  also carries **Pin session**, and gives its name the width that saves.
-  Dragging right from the screen's left edge pulls the drawer open with the
-  finger. Nothing covers the chat there, so a tap or a vertical scroll at the
-  edge works as before. **Open navigation** remains the click and keyboard
-  path.
+- The shell is three columns: an icon-only rail of destinations, a contextual
+  auxiliary sidebar and the main area. Selecting Agents shows the session list,
+  with **Search sessions** always visible directly below the sidebar header;
+  selecting Bots opens `/bots` with the roster, **Search bots**, New bot and its
+  menu; selecting Sessions opens `/new-session` with the New Session form and
+  the session list titled Sessions; selecting Settings keeps the rail visible and
+  lists the Settings pages; page destinations such as Usage let the content take
+  the auxiliary sidebar's width. The Sessions registry page stays reachable at
+  `/sessions` by address and the command palette. Session search filters the session list and is not duplicated in the
+  Sessions toolbar or a bottom footer; the mobile top bar's Search opens it, and
+  Ctrl+K (⌘K) finds sessions in the command palette. The sidebar header holds
+  the collapse toggle, at its top-left, and the context title; the restore
+  control appears where the collapse toggle was while the sidebar is hidden, so
+  toggling needs no mouse travel, and the rail stays visible. There is no Agents
+  or Bots switch and no Settings footer. The bottom of the rail holds the
+  gateway picker above Settings: an icon-only button with a state dot whose
+  accessible name and tooltip name the gateway serving this page, and whose menu
+  lists the other gateways, **Retry connection** while offline and **Add a
+  gateway…**. Settings → Gateway holds the same list with Switch, Edit, Remove
+  and Add gateway.
+- The wide layout's auxiliary sidebar can be widened or narrowed by dragging the
+  boundary at its right edge, between 200px and 460px, and the browser keeps that
+  width for the next visit. The boundary is a separator named *Resize sidebar*
+  that the arrow keys also move, 16px a press and 48px with Shift. Narrow screens
+  show one navigation drawer holding the rail beside the auxiliary sidebar, at
+  its own width, with no boundary; a page destination's drawer is the rail alone.
+  Settings uses that same drawer. There a session row keeps one trailing control,
+  its **Actions** menu, which also carries **Pin session**, and gives its name
+  the width that saves. Dragging right from the screen's left edge pulls the
+  drawer open with the finger. Nothing covers the chat there, so a tap or a
+  vertical scroll at the edge works as before. **Open navigation** remains the
+  click and keyboard path.
+- The right-hand Work pane and the bot panel share the same panel chrome: a 48px
+  header with the page title or tabs, the same icon buttons for Expand/Maximize
+  and Close/Hide, the same resizable left edge, surface and narrow-screen
+  controls. Their content (Work tabs and views; the bot overview and its pages)
+  and their open/closed behavior stay their own.
 - Appearance includes the native OpenClaw Miami palette in light, dark and
   system modes. Theme, color mode, accent, interface font, chat-prose font,
   terminal font, text size and the chat preferences persist per device, in the
@@ -537,68 +553,94 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   that script again.
 - A conversation of more than 50 rows opens on its latest 50, under **Show
   earlier messages**, which adds up to 50 rows before them without moving what
-  is on screen; **Scroll to latest** goes back to the latest 50. A Reasoning
-  Summary card draws its steps only when its Steps toggle opens it. This keeps a
-  long session or a bot's chat quick to open on a phone.
-- The activity between two messages is one always-visible **Reasoning Summary**
-  card, never a fold of its own and never two. Its header shows a loading
-  spinner before the label while live and a deterministic 3×3 pixel mark once
-  settled, then the label, a failed badge and the bold total time at the right;
-  a failed call or error marks it with a
-  danger mark and **failed** (or **N failed**), so a failure is never hidden.
-  While a stretch is live the label is the newest running call's own phrase
-  (or **Reasoning** when no call is running); once it settles it reads
-  **Reasoned for** with the total time the stretch measured, or **Reasoned**
-  with no clock when nothing was measured — a clock is never invented. Only the
-  turn's latest stretch is live, and only while at least one of its items is
-  still unsettled; every item reporting completion settles it. Only the last
-  still-running step counts a live clock — even when a settled step follows it,
-  as a parallel call that finished first — from its own start when it carries
-  one, else the latest start or end the other steps proved, else the turn's
-  start; a live total is the sum of its steps' spans capped at the wall time
-  since a known turn start, or that wall span alone when no step measured one, so
-  two parallel calls never double it. An
-  earlier stretch stays a settled receipt while a later one runs, and a turn's
-  start is only known when this page watched it begin. Under the
-  header one equal-width bar segment per kind family, in first-appearance order
-  and at most nine, is a stable status strip rather than live percentages that
-  swing as work lands; the bar names its kinds and times (**Reading 3.8s,
-  Running 1.2s**) or says **No steps yet**, and a running kind shimmers unless
-  reduced motion is asked for. Under it, a two-column list of kinds shows each kind's
-  mark, label and time (**—** when unmeasured), and a list of the models the
-  stretch worked on — only from the model and thinking level the transcript's
-  own rows attributed, never a fallback to the page's current selection — gives
-  each model its provider mark (or the model name's first letter), name,
-  four-bar effort meter from the attributed levels, role word, time and, when
-  opened, a mini bar of its own steps with its provider and step count; its
-  tokens and cost appear only when the stretch's own entries measured them, and
-  its effort word only when an attributed level names one. The footer
-  stacks up to four source marks with the count of the file, pull-request,
-  issue and session references the calls' own data proved — deduplicated,
-  capped when opened at 24 with **+N more** — so what the stretch touched is
-  read without opening anything: a file the call names as its own path opens in
-  Files, the pull requests and issues its output printed read **PR #580** /
-  **Issue #12** in a new tab, and a session only where a call wrote an explicit
-  `session:<id>` opens that chat; a file under a temp root earns a source only
-  when the conversation itself works there, and a path no call proves stays
-  plain text. A stretch with no sources reads **No sources**. A **Steps**
-  toggle opens one capped, focusable scroll region that lands at its newest
-  work and holds one row per step in transcript order: the first non-empty line
-  of reasoning clipped to its row, an error's words, or a call in the tense its
-  status calls for (**Read fixture.txt**, **Running a codemode script**), with
-  its kind mark (the reader's own tool emoji or icon file when set), its
-  attributed model's provider mark and its measured time. A row opens only its
-  own body — the reasoning as the transcript's Markdown with its measured
-  metrics, an error's alert, or that call's own tool card — and a closed card
-  draws no rows at all, so a stretch with sixty-four calls draws the same
-  summary as one with four. Hovering or focusing a kind or a model lights the
-  bar segments, kinds and model rows related to it and dims the rest; arrow
-  keys and Home/End move focus inside the kinds' two columns and the models'
-  one, Escape closes the innermost open details, sources or steps, and a polite
-  live region announces **Reasoned for <time>, 1 step** (or **N steps**), or
-  **Reasoned, 1 step** / **N steps** when nothing was measured, once a stretch
-  settles while announcing nothing as it runs. Nothing behind the card is
-  blurred, and reduced motion turns every sheen, shimmer and transition off.
+  is on screen; **Scroll to latest** goes back to the latest 50. An activity
+  trail draws its step rows only when its disclosure opens, and a closed trail
+  draws none at all, so a stretch with sixty-four calls draws the same summary
+  as one with four. This keeps a long session or a bot's chat quick to open on
+  a phone.
+- The activity between two messages is one always-visible compact **activity
+  trail**: one WAI-ARIA disclosure per stretch of activity between messages,
+  never a card and never two. A plain `<button>` carries `aria-expanded` and
+  `aria-controls` over a sibling steps region, so no interactive control ever
+  nests inside another; the button carries the chevron and, while the stretch
+  is live, the breathing H mark and the rolling
+  `<hui-working-label>` working status the chat would otherwise draw on a
+  separate row below it, in a polite `role="status"` region
+  (`aria-live="polite"`) whose accessible name is **Agent activity: <label>**
+  and which wraps only the working label, never the ticking clock or counted
+  kinds, beside the newest running call's own phrase when that differs
+  (**· Running npm test**), the ticking clock and the counted kinds. The
+  separate working indicator row is suppressed while the newest row is a live
+  trail and its phase is a running tool, thinking or working; a writing turn
+  and the memory phases keep that row, since no trail says what they are doing,
+  and a trail whose working status stays on that row names the newest running
+  call itself (or **Thinking…** / **Working…**) with the live shimmer and no H
+  mark. Once the stretch settles the button reads what it did: **Thought for
+  <time>** for thought alone with a measured span, **Reasoning** for thought
+  with no clock, **Worked for <time>** for work with a measured span, **Used N
+  tools** when nothing measured one, and **Run details** for an empty stretch,
+  followed by **· counts** (up to three kinds in canonical order, **1 edit, 1
+  read**, then **+N**); a clock is never invented. A failed call or error marks
+  the button itself with a danger pill, **failed** or **N failed**, so a
+  failure is never hidden behind the fold. Up to three deduplicated references
+  the calls' own data proved sit in a sibling chips row under the button — a
+  file the call names as its own path opens in Files, the pull requests and
+  issues its output printed read **PR #580** / **Issue #12** in a new tab, and
+  a session only where a call wrote an explicit `session:<id>` opens that chat
+  — with no sources toggle and no empty footer: a stretch that proved none
+  draws no chip row, a file under a temp root earns one only when the
+  conversation itself works there, and a path no call proves stays plain text.
+  Because the chips row is a sibling of the button rather than inside it,
+  clicking a chip or the row's own padding never toggles the fold. Only the turn's latest stretch is live,
+  and only while at least one of
+  its items is still unsettled; every item reporting completion settles it.
+  Only the last still-running step counts a live clock — even when a settled
+  step follows it, as a parallel call that finished first — from its own start
+  when it carries one, else the latest start or end the other steps proved,
+  else the turn's start; a live total is the sum of its steps' spans capped at
+  the wall time since a known turn start, or that wall span alone when no step
+  measured one, so two parallel calls never double it. An earlier stretch stays
+  a settled receipt while a later one runs, and a turn's start is only known
+  when this page watched it begin. Opening the fold draws, inside one body, the
+  attributed **Models** list right above the **Steps** region — and nothing of
+  either while the trail is closed, so a closed trail draws no model row, no
+  mini step bar and no step row at all. The Models list appears only when the
+  transcript attributed work to at least one model (never a fallback to the
+  page's current selection, which only names a model that already worked):
+  each model's header row shows its provider mark (or its name's first letter),
+  name with a HUI tooltip, four-bar effort meter from the highest level its
+  steps attributed, role word — the live verb while the model still runs, the
+  past-tense word once settled — and its summed time — with, directly visible
+  under it, a proportional colored mini step bar (one segment per step, growing
+  with its measured span and colored by its kind, named **<model> steps**) and
+  a facts line of provider, step count, tokens and cost when its own entries
+  measured them, and its effort word when an attributed level named one. No
+  extra click is needed to see a model's timeline and facts: opening the trail
+  reveals them with Steps. Directly below the Models list sits one capped
+  (`min(420px, 58vh)`), focusable (`role="group" aria-label="Steps"`,
+  tabindex 0) scroll region that lands at its newest work and holds one row per
+  step in transcript order: its kind icon (the reader's own tool emoji or icon
+  file when set), the first non-empty line of reasoning clipped to its row, an
+  error's words, or a call in the tense its status calls for (**Read
+  fixture.txt**, **Running a codemode script**), the call's own meta, its
+  attributed model's provider mark, its measured duration and its Done, Failed
+  or running mark. A row opens only its own body — the reasoning as the
+  transcript's Markdown with its measured metrics, an error's alert, or that
+  call's own tool card with its Copy output — and closing the fold closes every
+  step body under it. Escape closes the innermost open step body first — the
+  focused step's body when the reader is inside one, else the last open one —
+  restoring focus to that step's toggle, and closes the fold after that,
+  restoring focus to the disclosure button; a closed fold leaves the key to the
+  page.
+  Once the stretch settles the live working status element leaves the page, so
+  the settled announcement is the trail's one `role="status"` polite live region:
+  it announces the stretch once as **Worked for <time>, 1 read, 1 thought, 2
+  steps** (or **Thought for <time>, 1 step**, **Worked, …** when nothing was
+  measured), announcing nothing while it runs. Nothing behind the trail is blurred (no `backdrop-filter`), no control
+  carries a native `title`, a phone width drops the repeated kind counts and a
+  narrow trail drops the model role word instead of scrolling sideways, coarse
+  pointers get full-size targets, and reduced motion turns every shimmer,
+  spinner and transition off.
 - The desktop transcript has OpenClaw's left conversation-position rail: one
   marker per visible user/assistant message, a bounded text preview, current and
   visible-position feedback, and click/keyboard jumps. Collapsed activity is not
@@ -640,14 +682,17 @@ HUI moves in one language, and the surfaces that used to jump arrive instead.
   state: a spinner keeps a static ring, a shimmering label keeps its plain ink, a
   pulse dot holds full opacity. An indicator never freezes into something that
   looks broken or disappears.
-- **A fold moves both ways and stays lazy.** Opening the activity trail or the
-  card of calls it holds draws its body with a short rise and fade. Closing it
-  plays that motion back over the body before the fold closes, through the Web
-  Animations API, so the body is on screen for the close it is animating; a fold
-  that cannot play — no Web Animations, a page asking for reduced motion, a body
-  the page is not painting — takes the browser's own toggle and closes at once.
-  A closed fold still draws no body and no call rows, and the keyboard's click
-  takes the same path.
+- **A fold moves both ways and stays lazy.** Opening a fold — the activity
+  trail's Steps region or the card of calls it holds — draws its body with a
+  short rise and fade. A `<details>` fold closing plays that motion back over
+  the body before the fold closes, through the Web Animations API, so the body
+  is on screen for the close it is animating; a fold that cannot play — no Web
+  Animations, a page asking for reduced motion, a body the page is not painting
+  — takes the browser's own toggle and closes at once. The activity trail's own
+  Steps fold hangs off a disclosure button rather than a native `<details>`, so
+  it closes at once with no toggle to race a live redraw. A closed fold still
+  draws no body, no step rows and no step bodies, and the keyboard's click takes
+  the same path.
 - **A widget card eases to the height its widget reports** instead of jumping,
   including when the widget is promoted to full screen, and a card whose widget
   has not reported yet keeps its placeholder height.
@@ -1936,7 +1981,7 @@ exactly as the Add dialog does (SPEC.md "A device keeps
 a list of gateways"); a switch opens the chosen gateway in this page and carries this
 device's rows in its fragment. The card never navigates by itself, and never replaces the
 screen a failed module already drew. Once the app has painted, a gateway that stops
-answering marks the sidebar's footer **Offline** — the control reads `Gateway offline:
+answering marks the rail's gateway button **Offline** — the control reads `Gateway offline:
 <name>. Choose another gateway.`, where `<name>` is the gateway's name when known and
 otherwise the host it is reached at, because the boot entry cannot read `/__hui/health`
 while the gateway is down — and its menu keeps
@@ -2025,7 +2070,7 @@ the budget resets once a backend turn starts. Raw attachment payloads are not
 copied into the journal.
 
 A run that ends on a runtime or provider error keeps the error step in its
-Reasoning Summary card's Steps, and the composer also raises it as an
+activity trail's Steps, and the composer also raises it as an
 OpenClaw-style error card above the input until the next turn starts. The card offers **Continue**,
 which sends a plain continuation prompt through the normal prompt path, plus copy
 and dismiss. Dismissal lasts only for the page load, so a reload shows the
@@ -3405,102 +3450,29 @@ everything the Bots tab can, through the same routes.
   tools are `zoom`, `date` and `search_chat`, which finds the messages that
   mention a word in the log the view no longer names.
 - **Always on.** Bots have no switch (decision below).
-- **The Bots tab**: an **Agents | Bots** switch fills the sidebar's top
-  row after the collapse toggle (arrow keys, Home/End; the browser remembers the
-  tab): Agents is the sidebar as before, and Bots swaps the session list for the
-  roster. Both lists keep the primary navigation, ending with Settings. Bot
-  chats, the subagents a bot spawns and their own subagents never appear in the Sessions list, its search, the Sessions page, the command palette or session
-  pickers; a message from one still names and links it; Automations labels their routines
-  *Bot · name* and words
-  their schedules as the bot's panel does (*Daily at 08:00*), and shows who
-  made a task when a bot did and a temporary one's limits. The roster
-  lists bots by latest activity: the bot's animated face (or its emoji), the
-  name, the latest message or role, a short time, a status badge and a warning
-  while memory summaries keep failing. A small count says how many sessions it
-  has in flight, and a trailing disclosure lists its own chat and the sessions
-  it started (decision below). A green dot means the bot finished a turn
-  nobody has read (an unread bot also marks the Bots tab while Agents shows). A
-  bot with nothing running and nothing unread sleeps, eyes closed, with a small
-  *z*. A bot at work, on a turn or a memory summary, has no badge. A hand, a
-  warning sign or a plug mean it waits for an answer, failed or can't be
-  reached. The bot whose chat is open stays awake, with no badge (decision
-  below). Search matches name, handle and title. The toolbar's + (and an
-  empty roster's New bot) creates a bot at once, with no form and no name: the
-  gateway calls it *New Bot* until its first conversation asks for one, its
-  chat opens once the gateway has created it, everything else starts on the
-  defaults, and a refusal shows in the roster's notice. While a remote worker
-  exists the toolbar's + is a menu, *New bot on Local* or on each worker, and
-  the bot is created on the machine chosen. A row's menu offers
-  Edit (the bot's chat with its panel on Settings), Hide/Unhide (*Show hidden* while
-  any are hidden), Archive, confirmed, with a Restore toast, and Delete…;
-  *Show archived* (while any are archived) lists archived bots with Restore and
-  Delete (an icon that shows on the row under the pointer or keyboard, and
-  always on touch screens). Delete, from either, asks first in a dialog that
-  says what goes (its chat leaves HUI; its routines, memory and folder go) and
-  what stays (a workspace the operator chose); deleting the open bot returns
-  home. An archived bot's chat opens again only once restored. A bot opens at
-  `/bots/<id>` as its one chat in the ordinary session pane, its header
-  showing face, name, role, the worker it runs on (if any), status and the
-  Show/Hide bot panel toggle;
-  assistant turns carry the bot's name. `/clear` is listed and runs, and
-  Rewind to here is offered on the operator's messages; `/compact`, Compact now
-  and Fork from here are not offered. A new bot speaks first: its chat opens on a small
-  centered note, *<name> was created*, where HUI started its first turn, then
-  the bot's questions (an empty chat says *Say hi to <name>*). Opening it
-  marks it read. A **panel** docks beside the chat (open or closed and its
-  width are remembered; on narrow screens it opens on request as a sheet over
-  the chat). Docked, its left edge resizes it, by dragging or with ← → (Shift
-  for bigger steps), Home and End on it, from 320 px to what leaves the chat
-  420 px, and **Expand** in its header makes it fill the bot's view, the chat
-  kept open underneath; Escape or the same button brings the chat back (and
-  never stops a turn behind the panel). The panel opens on the bot's
-  **overview**, after OpenAI's Dots (decision below): its face, name, role and
-  what it is doing, with Call (while it can be called) and Edit; *Work*, the
-  sessions it started, what needs the operator first (decision below); its
-  routines and triggers, a line each with an enable switch and a + that opens
-  their page on its add form; *Activity*, the latest runs of both, newest
-  first; *Cost*, a Total of what its chat, the subagents under it and its memory summaries
-  cost, read again whenever its chat changes state,
-  that opens the cost per model (a bot on a worker says its cost is kept there;
-  a cost no model reported reads *Not reported*, never $0.00); and
-  *Setup*, a row each for Tagging (who may tag it), Model (its model and
-  thinking), Tools & skills (what is off), Calls (voice and language) and
-  Workspace (its own folder, or the end of the one chosen). Wide, the overview
-  takes two columns. Each row opens a
-  page with a way back that returns the focus to it: **Routines**, the bot's
-  Automation tasks with schedule,
-  next run, who made one when the bot did and a temporary one's limits (*made by
-  @ada*, *until 18:00*, *3 runs left*), an enable switch, Run now and Delete, adds routines every N
-  minutes/hours/days, daily, weekly or once in the browser's time zone, and shows
-  the latest runs; **Triggers**, the bot's triggers (what they let
-  through, last fired, the listener's last report or its silence, cooldown,
-  events waiting, an enable switch, Test, New URL and Delete), shows a new
-  trigger's URL once with Copy, adds triggers and shows their latest runs, read
-  again every few seconds while the overview or it shows.
-  **Tools & skills** shows *Available tools*, one switch per tool with what it does, grouped
-  as Files, Shell, HUI, each extension by its source and Bots (powerful ones
-  labelled), the bot's skills with a search once there are eight or more, what
-  is always on, and an access request its chat waits on, with Allow and Deny;
-  each switch saves the whole list and waits for it, and the page reads the
-  catalog again when the bots stream shows the bot changed.
-  **Settings** holds the rest of the bot as compact rows: Profile (name with its
-  handle, title, and the look, a row that opens into Face or Emoji), Tagging
-  (*When to tag it*, the description agents and bots read, and *Who can tag
-  it*), Model (model, thinking and utility model; *Gateway default* leaves the model
-  and thinking level to the gateway, and choosing it clears the bot's own),
-  Calls (call voice and language; without a ChatGPT login its head says calls
-  need one) and Workspace (the directory, locked while the bot works, with
-  folder suggestions from the machine it runs on, and, while a worker exists,
-  Runs on, that machine read-only). Each change is its own `PATCH`, sent in
-  order, with the row's pending state and refusal inline and no Save button;
-  typed text saves on Enter or blur. A Setup row opens Settings at its section.
-  Ctrl+Shift+, (⇧⌘,) opens Settings on a bot's chat, or closes the panel while
-  Settings shows. Settings ends with **Manage**: **Archive bot…** and
-  **Delete bot…** open the same confirmations a roster row's menu does, so
-  archiving keeps the chat, memory and workspace, and deleting removes them.
-  The panel shows neither SOUL.md nor the memory: the bot keeps
-  both, `hui bot soul` and `hui bot memory` read them, and a memory whose
-  summaries keep failing still warns on the roster.
+- **The Bots destination**: the rail's Bots item opens `/bots`, whose auxiliary
+  sidebar is the roster (the same list bots always had, with Search bots, New
+  bot and the same navigation-only rail); Agents on the rail shows the session
+  sidebar as before. Bot chats, the subagents a bot spawns and their own
+  subagents never appear in the Sessions list, its search, the Sessions page,
+  the command palette or session pickers; a message from one still names and
+  links it; Automations labels their routines *Bot · name* and words their
+  schedules as the bot's panel does (*Daily at 08:00*), and shows who made a task
+  when a bot did and a temporary one's limits. The roster lists bots by latest
+  activity: the bot's animated face (or its emoji), the name, the latest message
+  or role, a short time, a status badge and a warning while memory summaries
+  keep failing. A small count says how many sessions it has in flight, and a
+  trailing disclosure lists its own chat and the sessions it started (decision
+  below). A green dot means the bot finished a turn nobody has read (an unread
+  bot also marks the Bots rail item while Agents shows). A bot with nothing
+  running and nothing unread sleeps, eyes closed, with a small *z*. A bot at
+  work, on a turn or a memory summary, has no badge. A hand, a warning sign or a
+  plug mean it waits for an answer, failed or can't be reached. The bot whose
+  chat is open stays awake, with no badge (decision below). Search matches name,
+  handle and title. The toolbar's + (and an empty roster's New bot) creates a
+  bot at once, with no form and no name: the gateway calls it *New Bot* until
+  its first conversation asks for one, its chat opens once the gateway has
+  created it, everything else starts on the
 - **Calls** talk through GPT-Live (see the decisions below): a bot's chat reaches
   its call from the composer's round button and from the panel's own **Call**
   button, whenever HUI has a ChatGPT login. A bot has a call voice, its own or Settings → Models → Calls' default,
@@ -3741,6 +3713,40 @@ JSON envelope instead of adding generated types, and reaches the operator as
   its own IPC contract, streaming and supervision before it could carry a first
   route, and was deliberately left to a later decision.
 
+
+### The shell has an icon rail, an auxiliary sidebar and one right-panel chrome (2026-12-14)
+
+The owner asked to rebuild the UI "similar to Hermes and Openclaw": a compact
+leftmost rail of options ("Agents, Bots, Settings..." — with the names removed
+so only icons remain), a contextual auxiliary sidebar (session groups in
+Agents, bot names in Bots, Settings pages in Settings) and the existing
+right-hand panel, unified between bots and sessions.
+
+- **Icon rail.** The rail holds New session (the PI brand), Agents, Bots,
+  Dashboard while Labs enables it, Sessions, Connectors, Usage, the gateway
+  picker, and Settings pinned at the bottom. Links are icons only, with
+  accessible names and HUI tooltips; there is no Agents | Bots tab strip or
+  Settings footer. The gateway picker is an icon-only button with the current
+  gateway's state dot and its name in the accessible label and tooltip; its
+  menu carries the gateways, **Retry connection** while offline and **Add a
+  gateway…**, while Settings → Gateway keeps the list's Switch, Edit, Remove
+  and Add controls.
+- **Contextual auxiliary sidebar.** Agents shows Search sessions, Filter & sort,
+  New group and the session groups; Bots opens `/bots` with Search bots, New
+  bot and the roster; Settings keeps the rail visible and lists the Settings
+  pages. Page destinations without a list use the width themselves. The sidebar
+  stays resizable and collapsible; collapsing hides only the auxiliary column,
+  not the rail, and the restore control sits where the collapse toggle was.
+- **Bots destination.** `/bots` is a route of its own: its landing explains
+  that a bot can be chosen from the sidebar or created; `/bots/<id>` opens a
+  bot's chat with Bots marked current on the rail.
+- **Shared right-panel chrome.** The Work pane and the bot panel use the same
+  `hui-side-panel` header, title, icon buttons, left-edge resizer and surface
+  (`styles/side-panel.css`): a 48px header, the same control sizes and the same
+  narrow treatment. Their content and open/closed behavior stay their own.
+- **One narrow drawer.** Below the drawer breakpoint the rail and the active
+  auxiliary sidebar slide in together from **Open navigation**; Settings uses the
+  same drawer. Choosing a rail destination or a list row closes it.
 
 ### A bot's prompt is four files, and only two of them travel (2026-10-25)
 
@@ -5016,24 +5022,20 @@ gateway only (remote workers are a later follow-up).
 On 2026-10-06 the owner asked for Hermes's layout: the switch moved to the top
 of the sidebar and its first tab is named **Agents**. Agents is the same session
 sidebar, not an Agents page or agent selector; Bots swaps the session list for
-the roster (both lists have kept the navigation since 2026-11-12).
-Later that day he asked for it above everything else, the header buttons
-included, because the two tabs work differently: it is now a full-width tab bar
-over a divider in the sidebar's top row. He then dropped the header's New
-session and Search buttons, which he never used, and asked for the collapse
-toggle to stay put: it now starts that top row, and the restore control appears
-on the same spot while the sidebar is collapsed.
+the roster (both lists have kept the navigation since 2026-11-12). The tab
+strip was replaced on 2026-12-14 by the rail's icon-only Agents and Bots
+destinations, with `/bots` as the Bots landing.
 
 ### The sidebar's destinations and width hold in both shells (2026-11-12)
 
 The owner asked for Settings to sit under Usage instead of in the sidebar's
 header, for the primary navigation to stay visible on the Bots tab, and for the
-Settings shell to keep the sidebar's width. Dashboard, Sessions,
-Usage and Settings are one scrolling list, and the Agents and Bots lists both
-draw it; the footer below them keeps this page's gateway. The Settings rail and
-the main sidebar are one column at one stored width, each with the same *Resize
-sidebar* boundary, so choosing a width anywhere applies everywhere the wide
-layout shows a sidebar.
+Settings shell to keep the sidebar's width. Since 2026-12-14 the destinations
+live in the leftmost icon rail, which is always visible; the gateway picker sits
+on that rail above Settings, and the Settings pages and Agents/Bots lists share
+one auxiliary sidebar at one stored width with the same *Resize sidebar*
+boundary, so choosing a width anywhere applies everywhere the wide layout shows
+a sidebar.
 
 ### Bots have animated faces (2026-10-06)
 
@@ -5618,7 +5620,7 @@ file's download, an attachment card's open link and the Files view's
 ### The window belongs to the gateways this device knows
 
 The desktop window is not confined to one origin. Switching gateway — from the
-sidebar footer or Settings → Gateway — loads the chosen gateway in the same
+rail's gateway picker or Settings → Gateway — loads the chosen gateway in the same
 window, with its own sessions, settings and name, and the window's clipboard and
 fullscreen permission follow the gateway it is showing. A page of that gateway
 then navigates as usual; nothing about it leaves the app. The switch asks the
@@ -6447,3 +6449,30 @@ modes* (2026-12-08); the rest of both decisions stands.
   longer appends it.
 - **A session keeps its own choice.** The header chip of an open chat still carries Autonomy under Speed, where no
   switch exists to read it, and its name still ends with the mode.
+
+### Agent and bot tree shows live work and aligned rows (2026-12-15)
+
+The owner opened the Agent & Bot Tree on a busy bot and found every finished session the bot had ever started mixed
+into what was running, the focused conversation's own branch buried among its siblings, and the cards drawn in
+alternating centered and full-width rows with connectors that dangled past the last child or ran under a card far from
+it. This revises the "Live Agent & Bot Tree" bullet of *Agent and bot activity visuals: Context Map, Trace Waterfall
+and Live Tree* (2026-12-14); the rest of that decision stands.
+
+- **The tree draws the focused conversation's own branch.** The Activity view's Tree and a bot panel's Work Tree walk
+  up to the highest ancestor the focus came through (a bot or a parent session), keep only the child on the path down
+  to the focus, and keep every subagent the focus started; the sibling sessions an ancestor created are left out. A
+  bot's own chat is the exception it always was: focusing the bot lists every session it started under it.
+- **Live work stays, finished branches fold.** Running, starting, reconnecting, waiting, failed, disconnected and a
+  failed run stay drawn with the ancestors that hold them; every finished node folds behind one **Show N finished** /
+  **Hide finished** toggle. Folding keeps the focused path even when it finished, and the counts and rollups (agents,
+  trees, running/waiting/failed pills) show only what is drawn, with `N` being what the toggle would add.
+- **The Dashboard hides the toggle while a filter or search is active**, drawing the whole filtered forest instead, so
+  a match that already finished is never hidden behind a toggle the operator cannot see. Where folding finished trees
+  leaves nothing drawn, the empty state says no live agents or bots are running and points at **Show finished**.
+- **One aligned indented column.** Every card is the same width up to 560px and left-aligned in its node, with no
+  alternating 320px/full-width cards and no wide org-chart row: the rail drops from the parent card's avatar center to
+  each child's elbow at that card's left edge, and only a non-last sibling continues the rail to the next elbow, so
+  nothing dangles past the last child or sits under a centered card.
+- **Archived parents no longer promote their children as roots.** When archived sessions are excluded (the bot panel's
+  Work Tree), a session whose parent chain reaches an archived session leaves the index with it instead of appearing as
+  a new top-level tree; a parent id that is simply missing still leaves its child a root.

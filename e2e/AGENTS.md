@@ -67,11 +67,11 @@ behavior on a phone. Shared message actions scroll to the message whose actions 
 targets default to the catalogue's phone-required cases. Use `--tag <ID>` to prove a backlog case before graduating it;
 a use case is phone-required only once it passes on both `android` and `webkit-phone`.
 
-Ordinary WebKit-phone tests block service workers in their fresh contexts: WebKit sends a controlled page's requests
-around Playwright's routes, even when the worker does not handle them. Journeys that prove offline installation or
-recovery import `offlineTest as test` from `fixtures/hui.ts`; those contexts allow the real shipped worker. Both modes
-reset before each test, so an intercepted mutation never quietly reaches the gateway and offline tests still prove the
-actual cache and reconnect behavior.
+Ordinary tests block service workers: a controlled page sends its requests around Playwright's routes, even when the
+worker does not handle them, so a route installed after the worker claims the page never sees them. Journeys that
+prove offline installation or recovery import `offlineTest as test` from `fixtures/hui.ts`; those contexts allow the
+real shipped worker. Both modes reset before each test, so an intercepted mutation never quietly reaches the gateway
+and offline tests still prove the actual cache and reconnect behavior.
 
 A phone shows one screen at a time, so a test calls `hui.sessionList()` before it checks session rows while a chat
 or the Sessions page is open: on the web's wide layout the sidebar is always there and it does nothing, and on the

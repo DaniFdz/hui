@@ -22,8 +22,10 @@ test("a session's address or a Sessions row opens the pane that already shows it
 
   // A Sessions row for a session the other pane shows focuses that pane; it does not give the focused pane a second
   // view of it.
-  await hui.sessionList();
-  await screen.getByTestId("nav-item").filter({ hasText: "Sessions" }).tap();
+  const palette = screen.getByPlaceholder("Search or jump to…");
+  await hui.paletteChord();
+  await palette.fill("Sessions");
+  await screen.getByRole("option", { name: /^Sessions Session registry/u }).tap();
   await expect(screen.getByTestId("page-title")).toHaveText("Sessions");
   await screen.getByRole("button", "Open First width").tap();
   await unchanged();

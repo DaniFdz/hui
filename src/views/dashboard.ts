@@ -47,7 +47,7 @@ import type { WorkerMetrics } from "../api/workers.ts";
 import type { HuiTab } from "../components/ui-sdk/tabs.ts";
 import "../components/ui-sdk/tabs.ts";
 import "../components/agent-tree.ts";
-import { buildAgentForest, forestTotals } from "../lib/agent-tree.ts";
+import { buildAgentForest, forestTotals, pruneFinishedForest } from "../lib/agent-tree.ts";
 import "../components/hui-count.ts";
 import { goalStatusLabel } from "../lib/chat/run-status.ts";
 import {
@@ -142,6 +142,8 @@ export type DashboardProps = {
   boardError: string;
   /** Which of the page's two views is in front. */
   tab: DashboardTab;
+  /** The Tree view draws finished branches too, rather than folding them behind `Show N finished`. */
+  treeShowFinished: boolean;
   /** The ask a link named, which the page marks. */
   focusedAskId: string | null;
   /** What narrows the lanes; a filter is set when any dimension is non-empty. */
@@ -175,6 +177,8 @@ export type DashboardProps = {
   onTab: (tab: DashboardTab) => void;
   onRetry: () => void;
   onToggleList: (key: string) => void;
+  /** Shows or folds the Tree view's finished branches. */
+  onTreeShowFinished: () => void;
   onToggleRow: (id: string) => void;
   onToggleAskContext: (id: string) => void;
   onSelectAskOption: (id: string, questionIndex: number, optionId: string) => void;
@@ -1008,7 +1012,9 @@ function workSection(props: DashboardProps) {
   </section>`;
 }
 
-/** The live Agent & Bot Tree view: connects bots to started sessions and sessions to subagents, filtered by group/status/worker. */
+/** The live Agent & Bot Tree view: connects bots to started sessions and sessions to subagents, filtered by group/status/worker.
+ * Live work draws first; finished branches fold behind `Show N finished` unless a filter or search is active, which
+ * draws the whole filtered forest so a match that already finished is never hidden. */
 function treeSection(props: DashboardProps) {
   const { filters } = props;
   const query = filters.query.trim().toLowerCase();
@@ -1019,14 +1025,23 @@ function treeSection(props: DashboardProps) {
       ...group,
       sessions: group.sessions.filter((session) => !filters.worker || (session.worker?.id ?? "gateway") === filters.worker),
     }));
-  const rawForest = buildAgentForest(filteredGroups, props.board, { onlyActiveOrConnected: !hasFilters(filters) });
+  const fullForest = buildAgentForest(filteredGroups, props.board);
   const matchesTree = (node: ReturnType<typeof buildAgentForest>[number]): boolean => {
     const selfOk = (!filters.status || node.session.status === filters.status)
       && (!query || node.session.title.toLowerCase().includes(query) || node.session.group.toLowerCase().includes(query));
     return selfOk || node.children.some(matchesTree);
   };
-  const forest = filters.status || query ? rawForest.filter(matchesTree) : rawForest;
-  const totals = forestTotals(forest);
+  const forest = filters.status || query ? fullForest.filter(matchesTree) : fullForest;
+  const live = pruneFinishedForest(forest);
+  const filtering = hasFilters(filters);
+  const shown = filtering || props.treeShowFinished ? forest : live.forest;
+  const totals = forestTotals(shown);
+  // Folding finished trees can empty the view while the toggle still holds them, which the empty state names.
+  const emptyText = filtering
+    ? "No agent or bot trees match these filters."
+    : shown.length === 0 && !props.treeShowFinished && live.hidden > 0
+      ? "No live agents or bots right now. Use Show finished to see finished work."
+      : "No active agents or bots yet.";
   const choices = filterOptions(props.groups, props.filters, props.board?.asks ?? []);
   return html`<section class="settings-section dashboard-tree" data-testid="dashboard-tree">
     ${props.sessionsError ? html`<div class="callout danger dashboard-callout" role="alert">${props.sessionsError}</div>` : nothing}
@@ -1035,16 +1050,21 @@ function treeSection(props: DashboardProps) {
       <header class="av-surface__head" data-testid="dashboard-tree-summary">
         <span class="av-surface__title"><strong>Agents</strong></span>
         <span class="av-surface__stats">
-          <span>${totals.total} ${totals.total === 1 ? "agent" : "agents"} · ${forest.length} ${forest.length === 1 ? "tree" : "trees"}</span>
+          <span>${totals.total} ${totals.total === 1 ? "agent" : "agents"} · ${shown.length} ${shown.length === 1 ? "tree" : "trees"}</span>
           ${totals.active ? html`<span class="av-pill av-pill--running">${totals.active} running</span>` : nothing}
           ${totals.waiting ? html`<span class="av-pill av-pill--warn">${totals.waiting} waiting</span>` : nothing}
           ${totals.failed ? html`<span class="av-pill av-pill--danger">${totals.failed} failed</span>` : nothing}
+          ${!filtering && live.hidden > 0
+            ? html`<button type="button" class="btn btn--sm btn--ghost" data-testid="dashboard-tree-finished"
+                aria-expanded=${String(props.treeShowFinished)}
+                @click=${() => props.onTreeShowFinished()}>${props.treeShowFinished ? "Hide finished" : `Show ${live.hidden} finished`}</button>`
+            : nothing}
         </span>
       </header>
       <hui-agent-tree
-        .roots=${forest}
+        .roots=${shown}
         .now=${props.now}
-        emptyText=${hasFilters(props.filters) ? "No agent or bot trees match these filters." : "No active agents or bots yet."}
+        emptyText=${emptyText}
         .onOpenSession=${props.onOpenSession}
       ></hui-agent-tree>
     </div>

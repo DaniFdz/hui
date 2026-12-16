@@ -738,6 +738,18 @@ const clearOfflineFiles = async () => {
 };
 
 /**
+ * Ordinary tests intercept their gateway requests, and a page the offline worker controls sends its requests around
+ * the engine's routes: once `clients.claim()` runs, a route installed afterwards never sees them. The engine documents
+ * the same bypass for its own `headers` option; `offlineTest` keeps the real worker for the offline journeys.
+ */
+const blockOfflineWorker = () => {
+  if (!("serviceWorker" in navigator)) return null;
+  const container = ServiceWorkerContainer.prototype as unknown as { register: () => Promise<never> };
+  container.register = () => Promise.reject(new DOMException("service workers are blocked in ordinary tests", "NotAllowedError"));
+  return null;
+};
+
+/**
  * How long a phone's shell may take to draw before a step that needs it gives up: a drawer's trigger, or a chord
  * pressed into the app that listens for it. `hui.open` resolves at the page's own load event, and the app draws its
  * shell after its boot reads: `resolveAppearance` (src/main.ts) awaits the theme list and the settings before the app
@@ -746,6 +758,9 @@ const clearOfflineFiles = async () => {
  * the boot's own start, so a slow gateway is a slow drawer or a late chord, never a closed drawer or a lost one.
  */
 const SHELL_ARRIVAL_TIMEOUT_MS = 30_000;
+
+/** Makes each held app chunk a distinct module URL, so WebKit's module map never answers a later hold from cache. */
+let holdSequence = 0;
 
 /** Ordinary tests isolate routed requests from WebKit's worker; offline tests explicitly exercise the real worker. */
 function huiTest(offline: boolean) {
@@ -1048,8 +1063,8 @@ function huiTest(offline: boolean) {
           if (sidebar === null) return "booting";
           return sidebar.getAttribute("data-open") === "true" ? "open" : "closed";
         });
-        if ((await drawer()) === "booting") await expect.poll(drawer, { timeout: SHELL_ARRIVAL_TIMEOUT_MS, message: "the phone shell draws the settings drawer and its Open settings navigation trigger" }).not.toBe("booting");
-        if ((await drawer()) === "closed") await fixtures.screen.getByRole("button", "Open settings navigation", { visible: true }).first().tap();
+        if ((await drawer()) === "booting") await expect.poll(drawer, { timeout: SHELL_ARRIVAL_TIMEOUT_MS, message: "the phone shell draws the shared navigation drawer and its Open navigation trigger" }).not.toBe("booting");
+        if ((await drawer()) === "closed") await fixtures.screen.getByRole("button", "Open navigation", { visible: true }).first().tap();
         await expect.poll(drawer).toBe("open");
       },
       sessionMenu: async (title) => {
@@ -1057,7 +1072,11 @@ function huiTest(offline: boolean) {
         const row = fixtures.screen.getByTestId("session-row").filter({ hasText: title });
         const actions = row.getByRole("button", `Actions for ${title}`);
         const finePointer = await browser().evaluate(() => matchMedia("(hover: hover) and (pointer: fine)").matches);
-        if (finePointer) await row.hover();
+        if (finePointer) {
+          await row.hover();
+          // Hover survives a re-render that drops focus; focus keeps the action reachable if the drawer was still moving
+          await actions.focus();
+        }
         await actions.tap();
         return row;
       },
@@ -1455,14 +1474,34 @@ function huiTest(offline: boolean) {
       },
       holdAppChunks: async () => {
         // The production build may preload the app chunk and import it again; hold every copy, not the entry
-        // module, so the page still reaches `load` and the boot screen can be read.
+        // module, so the page reaches `load` and the boot screen can be read. Each hold gives the app chunk a fresh
+        // query URL by rewriting the entry module's import: WebKit otherwise serves the module from its module map
+        // on a later reload without consulting the route, which would leave a second hold waiting forever.
+        const hold = ++holdSequence;
         let release!: () => void;
         const gate = new Promise<void>((resolve) => { release = resolve; });
         let arrive!: () => void;
         const arrival = new Promise<void>((resolve) => { arrive = resolve; });
         let rejectWith: { status: number; error: string } | undefined;
         const pending = new Set<Promise<void>>();
-        const appChunk = /\/assets\/hui-app-[^/]+\.js$/u;
+        const indexChunk = /\/assets\/index-[^/]+\.js(?:\?[^/]*)?$/u;
+        const appChunk = /\/assets\/hui-app-[^/]+\.js(?:\?[^/]*)?$/u;
+        const rewriteIndex = async (route: WebRoute) => {
+          if (route.request.method !== "GET") return route.fallback();
+          try {
+            const response = await fetch(route.request.url);
+            const headers = new Headers(response.headers);
+            headers.delete("content-encoding");
+            headers.delete("content-length");
+            headers.set("cache-control", "no-store");
+            const source = await response.text();
+            const body = source.replace(/hui-app-[A-Za-z0-9_.-]+\.js/gu, (match) => `${match}?hui-hold=${hold}`);
+            await route.fulfill({ status: response.status, headers: Object.fromEntries(headers), body });
+          } catch {
+            await route.continue();
+          }
+        };
+        await browser().route(indexChunk, rewriteIndex);
         await browser().route(appChunk, (route) => {
           if (route.request.method !== "GET") return route.fallback();
           arrive();
@@ -1478,14 +1517,18 @@ function huiTest(offline: boolean) {
           return work;
         });
         const drain = async () => { while (pending.size) await Promise.all([...pending]); };
+        const stop = async () => {
+          await browser().unroute(indexChunk);
+          await browser().unroute(appChunk);
+        };
         return {
           arrived: () => arrival,
-          deliver: async () => { release(); await drain(); await browser().unroute(appChunk); },
+          deliver: async () => { release(); await drain(); await stop(); },
           reject: async (status, error) => {
             rejectWith = { status, error };
             release();
             await drain();
-            await browser().unroute(appChunk);
+            await stop();
           },
         };
       },
@@ -1691,6 +1734,7 @@ function huiTest(offline: boolean) {
           }
         : web;
     if (onWebKitPhone(fixtures.app.baseUrl)) webkitServiceWorkers(offline);
+    if (!offline) await browser().addInitScript(blockOfflineWorker);
     if (offline && fixtures.platform === "web" && !onPhone(fixtures.app.baseUrl)) await browser().addInitScript(observeOfflineLifecycle);
     if (fixtures.platform === "web") await browser().addInitScript(trackSockets);
     if (fixtures.platform === "web") await browser().addInitScript(recordTabs);
@@ -1840,6 +1884,9 @@ function huiTest(offline: boolean) {
       },
     });
     } finally {
+      // Leave no offline worker or cache behind for a later attempt in this browser process, where WebKit can keep a
+      // registration whose next install never settles.
+      if (offline) await browser().evaluate(clearOfflineFiles).catch(() => {});
       try {
         nativeDisplay?.restore();
       } finally {
