@@ -15,20 +15,19 @@ import type { AutonomousMode } from "../api/schema/sessions.ts";
 // Registers `<hui-slider>`, HUI's slider: the SDK's where the browser supports it, HUI's own native range below it.
 import "../components/ui-sdk/slider.ts";
 
-/** The three Autonomous modes, in the order the control draws them and named as the operator reads them: nothing is
+/** The two Autonomous modes, in the order the control draws them and named as the operator reads them: nothing is
  * hidden behind a second click, and `Off` is a real choice rather than an absence. This one list names them for the
  * panel and for New Session's own switch, so the two controls can never call a mode two things. */
 export const AUTONOMY_CHOICES = [
-  ["off", "Off"], ["plan-first", "Plan-first"], ["full-auto", "Full-auto"],
+  ["off", "Off"], ["autonomous", "Autonomous"],
 ] as const satisfies readonly (readonly [AutonomousMode, string])[];
 
-/** What each mode does to a session, in one sentence the operator reads beside the switch and under the panel's three
- * choices: the words Settings → Sessions → New sessions describes the same mode with, so the two surfaces never
- * disagree about what pressing Plan-first or Full-auto means. */
+/** What each mode does to a session, in one sentence the operator reads beside the switch and under the panel's
+ * choices: the words Settings → Tools → Supervisor's How new sessions start describes the same mode with, so the two
+ * surfaces never disagree about what pressing Autonomous means. */
 export const AUTONOMY_DESCRIPTIONS: Record<AutonomousMode, string> = {
   off: "You drive: the session waits for you, and no supervisor continues it.",
-  "plan-first": "Plans first: submits its plan and waits for you or its Chief to approve it.",
-  "full-auto": "Full-auto: records its plan on the dashboard and carries on to completion.",
+  autonomous: "Autonomous: drives the task to a verified outcome on its own, and reports when it is done.",
 };
 
 /** What a mode does: a mode HUI does not know reads as Off, as Settings' own default does. */
@@ -73,7 +72,7 @@ export type EffortPanelOptions = {
   /** What the accessible name names after the colon; defaults to the raw level (Thinking: low). */
   ariaValue?: string;
   fast?: { on: boolean; onSelect: (fast: boolean) => void };
-  /** Autonomous mode, in its three-way form: off, plan-first (submit a plan and stop) or full-auto (record it and go). */
+  /** Autonomous mode: off, or autonomous (drive the task to a verified outcome and report). */
   autonomy?: { mode: AutonomousMode; onSelect: (mode: AutonomousMode) => void; disabled?: boolean };
   /** Close the panel after a selection (Settings) or leave it open for another adjustment (composer, model picker). */
   closeOnSelect?: boolean;

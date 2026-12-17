@@ -1,7 +1,7 @@
-/** The model chip's reasoning controls offer Off, Plan-first and Full-auto, keep the choice with the session, wait for a
- * run to settle, start New Session on Settings' own default, draw that mode as a switch on New Session's form itself
- * where the model chip leaves it out, say in one sentence under both surfaces what the pressed mode does, reach a
- * worker, and a session a Chief of Staff starts runs Autonomous under it (CHAT-088). */
+/** The model chip's reasoning controls offer Off or Autonomous, keep the choice with the session, wait for a run to
+ * settle, start New Session on Settings' own default, draw that mode as a switch on New Session's form itself where the
+ * model chip leaves it out, say in one sentence under both surfaces what the pressed mode does, reach a worker, and a
+ * session a Chief of Staff starts runs Autonomous under it (CHAT-088). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 
@@ -9,7 +9,7 @@ const call = (name: string, input: unknown) => `E2E_CALL:${Buffer.from(JSON.stri
 
 const reply = (text: string) => `E2E_REPLY:${Buffer.from(text, "utf8").toString("base64url")}`;
 
-/** The plan card an Autonomous session shows its operator for a screen change: the current screen and the planned one. */
+/** What the session shows of the screen it will change, before it carries the change out. */
 const PLAN = `<div id="plan">
 <h3>The thinking picker, before and after</h3>
 <div class="pair">
@@ -18,16 +18,15 @@ const PLAN = `<div id="plan">
 </div>
 </div>`;
 
-/** What the session says after showing the card: the short plan and the one question that asks for approval. */
-const PLAN_QUESTION = "Before, the picker ends at Effort. After, Autonomy sits under Speed with Autonomous chosen. Evidence: typecheck, build, session and worker tests. Risks: a chief-started session keeps its plan as text. Stops at a draft pull request. Approve this plan, or tell me what to change?";
+/** What it says as it starts: the short plan, stated in its own reply because nothing waits for an approval. */
+const PLAN_QUESTION = "Before, the picker ends at Effort. After, Autonomy sits under Speed with Autonomous chosen. Evidence: typecheck, build, session and worker tests. Risks: a chief-started session keeps its plan as text. Stops at a draft pull request. Carrying this out now; nothing waits for an approval.";
 
 const say = (text: string) => `E2E_SAY:${Buffer.from(text, "utf8").toString("base64url")}`;
 
 /** What each Autonomous mode does: the sentence the form's switch and the composer's Autonomy group draw under their
  * choices, and each option's own tooltip. */
 const OFF_MEANS = "You drive: the session waits for you, and no supervisor continues it.";
-const PLAN_FIRST_MEANS = "Plans first: submits its plan and waits for you or its Chief to approve it.";
-const FULL_AUTO_MEANS = "Full-auto: records its plan on the dashboard and carries on to completion.";
+const AUTONOMOUS_MEANS = "Autonomous: drives the task to a verified outcome on its own, and reports when it is done.";
 
 type Listed = { groups: Array<{ sessions: Array<{ id: string; title: string; status: string }> }> };
 type Bots = { bots: Array<{ id: string; name: string; sessionId: string }> };
@@ -42,32 +41,35 @@ test("Autonomous is chosen in the model chip's reasoning controls, stays with th
   const picker = screen.getByTestId("model-picker-trigger");
   const autonomy = () => screen.getByRole("radiogroup", { name: "Autonomy" });
   await picker.tap();
-  await autonomy().getByRole("radio", { name: "Plan-first" }).tap();
-  await expect(picker).toHaveAccessibleName(/^Model: HUI SDK Fixture · Thinking: High, plan-first$/u);
+  await autonomy().getByRole("radio", { name: "Autonomous" }).tap();
+  await expect(picker).toHaveAccessibleName(/^Model: HUI SDK Fixture · Thinking: High, autonomous$/u);
   // The Autonomy group says what the chosen mode does, and every option carries its own sentence as a tooltip.
   const reasoning = screen.getByTestId("model-picker-popover");
-  await expect(reasoning.getByText(PLAN_FIRST_MEANS)).toBeVisible();
-  await expect(autonomy().getByRole("radio", { name: "Plan-first" })).toHaveAttribute("data-hui-tooltip", PLAN_FIRST_MEANS);
-  await expect(autonomy().getByRole("radio", { name: "Full-auto" })).toHaveAttribute("data-hui-tooltip", FULL_AUTO_MEANS);
+  await expect(reasoning.getByText(AUTONOMOUS_MEANS)).toBeVisible();
+  await expect(autonomy().getByRole("radio", { name: "Autonomous" })).toHaveAttribute("data-hui-tooltip", AUTONOMOUS_MEANS);
+  await expect(autonomy().getByRole("radio", { name: "Off" })).toHaveAttribute("data-hui-tooltip", OFF_MEANS);
   await hui.reload();
-  await expect(picker).toHaveAccessibleName(/^Model: HUI SDK Fixture · Thinking: High, plan-first$/u);
+  await expect(picker).toHaveAccessibleName(/^Model: HUI SDK Fixture · Thinking: High, autonomous$/u);
 
   await screen.getByLabel("Message").fill(`${call("show_widget", { title: "Plan: the thinking picker", widget_code: PLAN })} ${say(PLAN_QUESTION)}`);
   await screen.getByRole("button", "Send message").tap();
   await expect(screen.getByLabel("Widget: Plan: the thinking picker")).toBeVisible();
-  await expect(screen.getByTestId("transcript")).toContainText("Approve this plan, or tell me what to change?");
+  await expect(screen.getByTestId("transcript")).toContainText("Carrying this out now; nothing waits for an approval.");
 
-  // The operator supervises this session, so its prompt asks for the form that explains the change and bundles chief-mode.
+  // The operator supervises this session, so its prompt asks for the form that explains the change and bundles chief-mode,
+  // and the plan tool is gone: nothing submits a plan to wait on.
   const tools = await hui.api<{ prompt: string }>("GET", `/__hui/sessions/${id}/tools`);
+  expect(tools.prompt).toContain("Autonomous mode is on for this session.");
+  expect(tools.prompt).toContain("state the plan in your reply before you implement it");
   expect(tools.prompt).toContain("before/after card with `show_widget`, following the `visualize` skill");
   expect(tools.prompt).toContain("`mermaid` diagram");
   expect(tools.prompt).toContain("a short text plan is the right plan");
   expect(tools.prompt).toContain("chief-mode");
-  expect(tools.prompt).toContain("submit_plan");
+  expect(tools.prompt).not.toContain("submit_plan");
   expect(tools.prompt).not.toContain("A chief reads text and cannot see a widget");
 
-  // Nothing started before the approval: the next turn answers the operator's answer.
-  await screen.getByLabel("Message").fill("Approved, go ahead");
+  // The operator's next message reaches the session as any other turn does.
+  await screen.getByLabel("Message").fill("Go ahead");
   await screen.getByRole("button", "Send message").tap();
   await expect(screen.getByTestId("transcript")).toContainText("Fixture response.");
 
@@ -80,19 +82,19 @@ test("Autonomous is chosen in the model chip's reasoning controls, stays with th
   await autonomy().getByRole("radio", { name: "Off" }).tap();
   await expect(picker).toHaveAccessibleName(/^Model: HUI SDK Fixture · Thinking: High$/u);
   await expect(reasoning.getByText(OFF_MEANS)).toBeVisible();
-  await expect(reasoning.getByText(PLAN_FIRST_MEANS)).toBeHidden();
+  await expect(reasoning.getByText(AUTONOMOUS_MEANS)).toBeHidden();
 
-  // A run under way does not let the mode change under it: the three choices wait for the turn to settle.
+  // A run under way does not let the mode change under it: both choices wait for the turn to settle.
   // The popover is open from the check above, so this tap closes it and the composer takes the message.
   await picker.tap();
   await screen.getByLabel("Message").fill("E2E_REPLAY");
   await screen.getByRole("button", "Send message").tap();
   await hui.provider.held();
   await picker.tap();
-  for (const name of ["Off", "Plan-first", "Full-auto"]) await expect(autonomy().getByRole("radio", { name })).toBeDisabled();
+  for (const name of ["Off", "Autonomous"]) await expect(autonomy().getByRole("radio", { name })).toBeDisabled();
   await hui.provider.release();
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
-  for (const name of ["Off", "Plan-first", "Full-auto"]) await expect(autonomy().getByRole("radio", { name })).toBeEnabled();
+  for (const name of ["Off", "Autonomous"]) await expect(autonomy().getByRole("radio", { name })).toBeEnabled();
 });
 
 test("New Session opens on Settings' default each time and carries the mode it was given", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {
@@ -101,16 +103,16 @@ test("New Session opens on Settings' default each time and carries the mode it w
   const option = (name: string) => autonomySwitch.getByRole("button", { name });
   await hui.open("/");
   await screen.getByPlaceholder("~/").fill(hui.workspace);
-  await screen.getByPlaceholder("What should this session work on?").fill("Start on Full-auto");
+  await screen.getByPlaceholder("What should this session work on?").fill("Start on Autonomous");
   // Settings ships Off as the default, and the form's own switch chooses another mode before it starts the session.
   await expect(option("Off")).toHaveAttribute("aria-pressed", "true");
-  await option("Full-auto").tap();
-  await expect(option("Full-auto")).toHaveAttribute("aria-pressed", "true");
+  await option("Autonomous").tap();
+  await expect(option("Autonomous")).toHaveAttribute("aria-pressed", "true");
   await screen.getByRole("button", "Start session").tap();
 
   await expect(screen.getByTestId("transcript").getByText("Fixture response.")).toBeVisible();
   // The session it started runs the mode the form gave it, and its own header chip names it.
-  await expect(picker).toHaveAccessibleName(/^Model: .+ · Thinking: .+, full-auto$/u);
+  await expect(picker).toHaveAccessibleName(/^Model: .+ · Thinking: .+, autonomous$/u);
 
   // A second visit opens on the default again, not on the last session's mode.
   await hui.open("/");
@@ -119,13 +121,13 @@ test("New Session opens on Settings' default each time and carries the mode it w
   await expect(option("Off")).toHaveAttribute("aria-pressed", "true");
 });
 
-test("New Session draws the mode it starts on as a three-way switch and leaves it out of the model picker", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("New Session draws the mode it starts on as a two-way switch and leaves it out of the model picker", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {
   const autonomySwitch = screen.getByTestId("new-session-autonomy-switch");
   const picker = screen.getByTestId("model-picker-trigger");
   const option = (name: string) => autonomySwitch.getByRole("button", { name });
   await hui.open("/");
   await screen.getByPlaceholder("~/").fill(hui.workspace);
-  await screen.getByPlaceholder("What should this session work on?").fill("Start on Full-auto");
+  await screen.getByPlaceholder("What should this session work on?").fill("Start on Autonomous");
 
   // The mode is on the form itself, so it is read and changed without opening the model chip first: one tap switches it.
   await expect(autonomySwitch).toBeVisible();
@@ -133,18 +135,14 @@ test("New Session draws the mode it starts on as a three-way switch and leaves i
   await expect(option("Off")).toHaveAttribute("aria-pressed", "true");
   // The line under the switch says what the pressed mode does and follows the choice, and every option carries its own
   // sentence as a tooltip.
-  for (const [name, means] of [["Off", OFF_MEANS], ["Plan-first", PLAN_FIRST_MEANS], ["Full-auto", FULL_AUTO_MEANS]] as const) {
+  for (const [name, means] of [["Off", OFF_MEANS], ["Autonomous", AUTONOMOUS_MEANS]] as const) {
     await expect(option(name)).toHaveAttribute("data-hui-tooltip", means);
   }
   await expect(screen.getByText(OFF_MEANS)).toBeVisible();
-  await option("Plan-first").tap();
-  await expect(option("Plan-first")).toHaveAttribute("aria-pressed", "true");
-  await expect(screen.getByText(PLAN_FIRST_MEANS)).toBeVisible();
-  await option("Full-auto").tap();
-  await expect(option("Full-auto")).toHaveAttribute("aria-pressed", "true");
-  await expect(screen.getByText(FULL_AUTO_MEANS)).toBeVisible();
+  await option("Autonomous").tap();
+  await expect(option("Autonomous")).toHaveAttribute("aria-pressed", "true");
+  await expect(screen.getByText(AUTONOMOUS_MEANS)).toBeVisible();
   await expect(screen.getByText(OFF_MEANS)).toBeHidden();
-  await expect(option("Plan-first")).toHaveAttribute("aria-pressed", "false");
   await expect(option("Off")).toHaveAttribute("aria-pressed", "false");
 
   // The switch is the one place to read the mode: the model chip draws no autonomy group of its own.
@@ -155,16 +153,16 @@ test("New Session draws the mode it starts on as a three-way switch and leaves i
   await picker.tap();
 });
 
-test("Full-auto reaches a session on a worker, and stays with it", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("Autonomous reaches a session on a worker, and stays with it", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {
   const worker = await hui.addWorker("autonomy-box");
   const { session } = await hui.api<{ session: { id: string } }>("POST", "/__hui/sessions", { cwd: worker.home, title: "Worker autonomy", worker: worker.id });
   await hui.open(`/sessions/${session.id}`);
   const picker = screen.getByTestId("model-picker-trigger");
   await picker.tap();
-  await screen.getByRole("radiogroup", { name: "Autonomy" }).getByRole("radio", { name: "Plan-first" }).tap();
-  await expect(picker).toHaveAccessibleName(/, plan-first$/u, { timeout: 60_000 });
+  await screen.getByRole("radiogroup", { name: "Autonomy" }).getByRole("radio", { name: "Autonomous" }).tap();
+  await expect(picker).toHaveAccessibleName(/, autonomous$/u, { timeout: 60_000 });
   await hui.reload();
-  await expect(screen.getByTestId("model-picker-trigger")).toHaveAccessibleName(/, plan-first$/u, { timeout: 60_000 });
+  await expect(screen.getByTestId("model-picker-trigger")).toHaveAccessibleName(/, autonomous$/u, { timeout: 60_000 });
 });
 
 test("a session a Chief of Staff starts runs Autonomous in the shared status store without pushing heartbeats into the chief chat", { tags: ["CHAT-088"], platforms: ["web"] }, async ({ screen, hui }) => {
@@ -186,7 +184,7 @@ test("a session a Chief of Staff starts runs Autonomous in the shared status sto
     const lead = (await find())!;
     const tools = await hui.api<{ prompt: string }>("GET", `/__hui/sessions/${lead.id}/tools`);
     expect(tools.prompt).toContain("## Autonomous mode");
-    expect(tools.prompt).toContain("Autonomous mode is on for this session, in `plan-first`");
+    expect(tools.prompt).toContain("Autonomous mode is on for this session.");
     expect(tools.prompt).toContain("## PR lead");
     expect(tools.prompt).toContain("A chief reads text and cannot see a widget");
     expect(tools.prompt).toContain("`mermaid` diagram or a table stays readable to them");

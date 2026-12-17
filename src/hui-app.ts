@@ -3646,12 +3646,11 @@ export class HuiApp extends HuiElement {
           options: [
             { value: "", label: "Use global default", description: `New sessions open on Settings' Autonomous default (${globalAuto}).` },
             { value: "off", label: "Off", description: "You drive those sessions; HUI's supervisor leaves them alone." },
-            { value: "plan-first", label: "Plan-first", description: "Submit a plan for approval before implementing." },
-            { value: "full-auto", label: "Full-auto", description: "Record the plan and drive the task straight to completion." },
+            { value: "autonomous", label: "Autonomous", description: "Drive the task straight to a verified outcome and report." },
           ],
           showSelectedDescription: true,
           onChange: (value) => {
-            this.groupDefaultAutonomousMode = value === "off" || value === "plan-first" || value === "full-auto" ? value : "";
+            this.groupDefaultAutonomousMode = value === "off" || value === "autonomous" ? value : "";
           } })}
       </div>
       <div class="field input-dialog__field"><span>Supervisor</span>

@@ -27,9 +27,9 @@ const ask = (id: string, extra: Partial<DurableAsk> = {}): DurableAsk => ({
   sessionId: "s1",
   sessionTitle: "Session s1",
   group: "hui",
-  kind: "plan",
+  kind: "decision",
   title: "The parser rewrite",
-  question: "Approve the plan?",
+  question: "Approve the change?",
   options: [{ id: "approve", label: "Approve" }],
   freeText: true,
   evidence: [],
@@ -43,12 +43,12 @@ const snapshot = (overrides: Partial<CoordinationSnapshot> = {}): CoordinationSn
   groups: [{
     group: "hui",
     revision: 2,
-    sessions: [row("s1", { title: "Parser rewrite", planSummary: "Rewrite the parser", files: ["a.ts"], contractRev: 2, appliedRev: 1 })],
+    sessions: [row("s1", { title: "Parser rewrite", files: ["a.ts"], contractRev: 2, appliedRev: 1 })],
     revisions: [{ seq: 2, statement: "Keep the old flag name", by: "chief", at: "2026-05-01T08:30:00.000Z", affectedSessionIds: ["s1"] }],
     openAsks: 1,
   }],
   asks: [ask("a1")],
-  counts: { needsYou: 1, openPlans: 1, openQuestions: 0, inFlight: 1, ready: 0 },
+  counts: { needsYou: 1, openQuestions: 0, inFlight: 1, ready: 0 },
   ...overrides,
 });
 
@@ -57,8 +57,8 @@ test("a chief reads its group, the cards waiting on the operator and the revisio
   assert.match(section, /^## Coordination\n/u);
   assert.match(section, /You are this group's chief\. `read_coordination` reads this again, `answer_ask` answers a card/u);
   assert.match(section, /Group «hui», requirement revision r2: 1 executing\./u);
-  assert.match(section, /- executing: Parser rewrite · plan: Rewrite the parser · you drive it · 1 file reserved · Δ1 revision pending/u, "the chief is told whose move the row is");
-  assert.match(section, /Needs you \(1\): plan "The parser rewrite"\./u);
+  assert.match(section, /- executing: Parser rewrite · you drive it · 1 file reserved · Δ1 revision pending/u, "the chief is told whose move the row is");
+  assert.match(section, /Needs you \(1\): decision "The parser rewrite"\./u);
   assert.match(section, /Revision r2 \(chief\): Keep the old flag name/u);
 });
 
@@ -77,14 +77,14 @@ test("a chief sees a supervised row and an operator-driven one, and a paused sup
     }],
   });
   const section = coordinationBriefSection(rows, { group: "hui", sessionId: "chief", isChief: true })!;
-  assert.match(section, /- executing: Handed off · plan: Rewrite the parser · supervisor/u);
-  assert.match(section, /- executing: Kept by the operator · plan: Rewrite the parser · you drive it/u, "an approved-but-kept session is visible to the chief");
-  assert.match(section, /- executing: Escalated · plan: Rewrite the parser · supervisor · paused/u);
+  assert.match(section, /- executing: Handed off · supervisor/u);
+  assert.match(section, /- executing: Kept by the operator · you drive it/u, "a handed-off session is visible to the chief");
+  assert.match(section, /- executing: Escalated · supervisor · paused/u);
 });
 
 test("a session's own line does not tell it who drives it", () => {
   const section = coordinationBriefSection(snapshot(), { group: "hui", sessionId: "s1", isChief: false })!;
-  assert.match(section, /Your session: executing: Parser rewrite · plan: Rewrite the parser/u);
+  assert.match(section, /Your session: executing: Parser rewrite/u);
   assert.doesNotMatch(section, /you drive it|supervisor/u);
 });
 
@@ -115,7 +115,7 @@ test("a session reads itself, what it builds on and the revision it owes an ackn
 
 test("a card this session raised is named, and a group with nothing to say carries no section", () => {
   const waiting = coordinationBriefSection(snapshot(), { group: "hui", sessionId: "s1", isChief: false })!;
-  assert.match(waiting, /Waiting on you: plan "The parser rewrite" \(open\)\./u);
+  assert.match(waiting, /Waiting on you: decision "The parser rewrite" \(open\)\./u);
   assert.equal(coordinationBriefSection(snapshot(), { group: "another", sessionId: "s1", isChief: false }), undefined);
   assert.equal(coordinationBriefSection(snapshot(), { group: "hui", sessionId: "s9", isChief: false }), undefined);
 });
@@ -125,7 +125,7 @@ test("a long group's section keeps its heading and stays inside its bound", () =
     groups: [{
       group: "hui",
       revision: 40,
-      sessions: Array.from({ length: 60 }, (_, index) => row(`s${index}`, { title: `A session whose title is long enough to weigh on the budget ${index}`, planSummary: "x".repeat(120) })),
+      sessions: Array.from({ length: 60 }, (_, index) => row(`s${index}`, { title: `A session whose title is long enough to weigh on the budget ${index}`, prUrl: "https://github.com/o/r/pull/7" })),
       revisions: Array.from({ length: 40 }, (_, index) => ({
         seq: index + 1, statement: `Change ${index}`, by: "chief" as const, at: "2026-05-01T08:00:00.000Z", affectedSessionIds: [],
       })),

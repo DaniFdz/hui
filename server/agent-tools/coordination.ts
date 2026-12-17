@@ -9,11 +9,20 @@
  * requirement, and only an Autonomous session acknowledges one.
  */
 import type { CoordinationSessionRow, CoordinationSnapshot, DurableAsk, RequirementRevision } from "../api/coordination.ts";
+import type { AutonomousMode } from "../api/sessions.ts";
 import type { CoordinationStore } from "../coordination/store.ts";
-import type { PlanSession } from "./plans.ts";
 
 /** The most of anything one tool result carries: a long-running group is summarised, never dumped into a turn. */
 export const COORDINATION_TOOL_LIMITS = { sessions: 25, asks: 12, revisions: 8, statement: 2_000, note: 500 } as const;
+
+/** The session a coordination tool acts for, as the tool needs it. */
+export type ToolSession = {
+  id: string;
+  title: string;
+  group: string;
+  autonomousMode: AutonomousMode;
+  updatedAt?: string;
+};
 
 export class CoordinationToolError extends Error {
   override name = "CoordinationToolError";
@@ -26,7 +35,7 @@ export type CoordinationToolDeps = {
   /** The dashboard's own answer path, so a card answered here is answered everywhere. */
   answerAsk: (askId: string, request: { optionId?: string; text?: string; requestId: string }) => Promise<DurableAsk>;
   /** The registry record of a session, for its group and the row this tool states when the group has none. */
-  session: (sessionId: string) => Promise<PlanSession | undefined>;
+  session: (sessionId: string) => Promise<ToolSession | undefined>;
   /** Whether this conversation is a group chief's chat. */
   isChief: (sessionId: string) => Promise<boolean>;
   now?: () => Date;
@@ -66,7 +75,7 @@ function ids(params: Record<string, unknown>, key: string): string[] {
 }
 
 /** A row as a tool states it when its group has none yet: what the caller knows, and nothing invented. */
-function baseRow(session: PlanSession, at: string): CoordinationSessionRow {
+function baseRow(session: ToolSession, at: string): CoordinationSessionRow {
   return {
     sessionId: session.id,
     title: session.title,
@@ -108,7 +117,6 @@ export class CoordinationTools {
         id: row.sessionId,
         title: row.title,
         state: row.state,
-        ...(row.planSummary ? { plan: oneLine(row.planSummary, 160) } : {}),
         ...(row.prUrl ? { pullRequest: row.prUrl } : {}),
         dependsOn: row.dependsOn,
         contractRev: revisionName(row.contractRev),
@@ -225,7 +233,7 @@ export class CoordinationTools {
     };
   }
 
-  async #require(sessionId: string): Promise<PlanSession> {
+  async #require(sessionId: string): Promise<ToolSession> {
     const session = await this.#deps.session(sessionId);
     if (!session) throw new CoordinationToolError("Conversation no longer exists.");
     return session;

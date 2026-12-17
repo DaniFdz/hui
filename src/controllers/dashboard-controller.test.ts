@@ -474,7 +474,7 @@ function durableAsk(id: string, overrides: Partial<DurableAsk> = {}): DurableAsk
 
 /** One snapshot of the board, with the revision a poll compares. */
 function board(revision: number, asks: DurableAsk[] = [], needsYou = asks.length): CoordinationSnapshot {
-  return { revision, groups: [], asks, counts: { needsYou, openPlans: 0, openQuestions: needsYou, inFlight: 0, ready: 0 } };
+  return { revision, groups: [], asks, counts: { needsYou, openQuestions: needsYou, inFlight: 0, ready: 0 } };
 }
 
 const answered = (ask: DurableAsk): AskAnswerResponse => ({ ask });
@@ -568,9 +568,9 @@ test("the first ask that wants the operator opens by itself, once, and stays fol
   assert.deepEqual([...controller.expandedAskIds], []);
 });
 
-test("answering an ask sends the option, the words and the plan's digest, and reads the board again", async () => {
+test("answering an ask sends the option and the words, and reads the board again", async () => {
   const { controller, askAnswers, boardReads } = setup();
-  const ask = durableAsk("a1", { kind: "plan", planDigest: "digest-1" });
+  const ask = durableAsk("a1");
   controller.selectAskOption("a1", 0, "right");
   assert.deepEqual(controller.askDraftsByAsk.get("a1"), [{ selected: ["right"], text: "" }]);
   controller.selectAskOption("a1", 0, "right");
@@ -584,7 +584,6 @@ test("answering an ask sends the option, the words and the plan's digest, and re
   assert.equal(askAnswers[0]!.body.optionId, "right");
   assert.equal(askAnswers[0]!.body.text, "and keep the old branch");
   assert.equal(askAnswers[0]!.body.answers, undefined, "a card that is not a questionnaire sends no per-question answer");
-  assert.equal(askAnswers[0]!.body.expectedPlanDigest, "digest-1", "the plan's digest goes with the answer, so a stale one is refused");
   assert.match(askAnswers[0]!.body.requestId, /^[\w-]+$/u, "an answer carries a request id, so a resend is the same decision");
   const first = askAnswers[0]!.body.requestId;
 
@@ -858,8 +857,8 @@ test("a question that asks yes or no answers with the confirmation, and dismissi
   boardReads[1]!.resolve(board(3));
   await settle();
 
-  const plan = durableAsk("p1", { kind: "plan" });
-  controller.dismissDurableAsk(plan);
+  const decision = durableAsk("p1", { kind: "decision" });
+  controller.dismissDurableAsk(decision);
   assert.deepEqual(askDismissals.map((call) => call.id), ["p1"]);
   assert.deepEqual([...controller.busyAskIds], ["p1"]);
   askDismissals[0]!.reject(new Error("that ask is already delivered"));
@@ -878,7 +877,7 @@ test("the operator's answer goes under the question it came from, per question",
   controller.answerDurableAsk(ask);
   assert.deepEqual(askAnswers[0]!.body.answers, [{ selected: ["Postgres"] }],
     "a questionnaire wants one answer per question, and the card sends the label the question offered");
-  const written = durableAsk("plan-1", { kind: "plan", options: [{ id: "go", label: "Go" }], freeText: false });
+  const written = durableAsk("plan-1", { kind: "decision", options: [{ id: "go", label: "Go" }], freeText: false });
   controller.selectAskOption("plan-1", 0, "go");
   controller.answerDurableAsk(written);
   assert.equal(askAnswers[1]!.body.answers, undefined, "a card the board raised itself is answered with its option alone");

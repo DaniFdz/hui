@@ -18,6 +18,7 @@ import { THINKING_LEVELS } from "./sessions/thinking.ts";
 import type { Settings, BrowserSettings, VscodeSettings, VscodeProviderPreference, NtfySettings, PushSettings, DictationSettings, SessionDefaults, FactorySettings } from "./api/settings.ts";
 import { normalizeOriginPatterns } from "./browser/origins.ts";
 import { voiceLanguage } from "./bots/voice-languages.ts";
+import { storedAutonomousMode } from "./api/sessions.ts";
 export type { Settings, BrowserSettings, VscodeSettings, VscodeProviderPreference, NtfySettings, PushSettings, DictationSettings, SessionDefaults, FactorySettings } from "./api/settings.ts";
 
 const GPT_LIVE_VOICES = ["cove", "arbor", "breeze", "ember", "juniper", "maple", "sol", "spruce", "vale"] as const;
@@ -148,13 +149,13 @@ export function normalizeDictation(value: unknown): DictationSettings {
 }
 
 /** A supervisor mode or autonomy default HUI does not know reads as its default: the gateway drives Autonomous sessions
- * unless told otherwise, and a session nobody chose a mode for stays off. */
+ * unless told otherwise, and a session nobody chose a mode for stays off. A default stored under a mode HUI used to
+ * carry reads as the mode it means today (`storedAutonomousMode`). */
 export function normalizeSessionDefaults(value: unknown): SessionDefaults {
   const source = isRecord(value) ? value : {};
-  const mode = source["autonomousDefault"];
   return {
     supervisorMode: source["supervisorMode"] === "rules-only" ? "rules-only" : "auto",
-    autonomousDefault: mode === "plan-first" || mode === "full-auto" ? mode : "off",
+    autonomousDefault: storedAutonomousMode(source["autonomousDefault"]),
   };
 }
 

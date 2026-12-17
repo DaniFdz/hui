@@ -25,10 +25,10 @@ test("Tools chooses how HUI's supervisor decides and which mode a new session st
   const before = (await saved()).autonomousDefault;
   try {
     await hui.picker(page, "Autonomous mode for new sessions: Off").tap();
-    await screen.getByTestId("picker-list", { visible: true }).getByText("Full-auto", { exact: true }).tap();
-    const autonomy = hui.picker(page, "Autonomous mode for new sessions: Full-auto");
+    await screen.getByTestId("picker-list", { visible: true }).getByText("Autonomous", { exact: true }).tap();
+    const autonomy = hui.picker(page, "Autonomous mode for new sessions: Autonomous");
     await expect(autonomy).toBeVisible();
-    expect((await saved()).autonomousDefault).toBe("full-auto");
+    expect((await saved()).autonomousDefault).toBe("autonomous");
 
     await hui.reload();
     await expect(autonomy).toBeVisible();

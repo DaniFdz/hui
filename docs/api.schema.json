@@ -350,9 +350,6 @@
         "confirmed": {
           "type": "boolean"
         },
-        "expectedPlanDigest": {
-          "type": "string"
-        },
         "requestId": {
           "type": "string"
         }
@@ -391,10 +388,6 @@
         {
           "type": "string",
           "const": "question"
-        },
-        {
-          "type": "string",
-          "const": "plan"
         },
         {
           "type": "string",
@@ -1066,11 +1059,7 @@
         },
         {
           "type": "string",
-          "const": "plan-first"
-        },
-        {
-          "type": "string",
-          "const": "full-auto"
+          "const": "autonomous"
         }
       ]
     },
@@ -1082,11 +1071,7 @@
         },
         {
           "type": "string",
-          "const": "plan-first"
-        },
-        {
-          "type": "string",
-          "const": "full-auto"
+          "const": "autonomous"
         }
       ]
     },
@@ -5941,16 +5926,12 @@
       "type": "object",
       "required": [
         "needsYou",
-        "openPlans",
         "openQuestions",
         "inFlight",
         "ready"
       ],
       "properties": {
         "needsYou": {
-          "type": "number"
-        },
-        "openPlans": {
           "type": "number"
         },
         "openQuestions": {
@@ -6004,12 +5985,6 @@
         },
         "state": {
           "$ref": "#/$defs/CoordinationSessionState"
-        },
-        "planSummary": {
-          "type": "string"
-        },
-        "planDigest": {
-          "type": "string"
         },
         "branch": {
           "type": "string"
@@ -7004,12 +6979,6 @@
           "type": "string"
         },
         "originRequest": {
-          "type": "string"
-        },
-        "planMarkdown": {
-          "type": "string"
-        },
-        "planDigest": {
           "type": "string"
         },
         "questionId": {
@@ -14795,11 +14764,7 @@
             },
             {
               "type": "string",
-              "const": "plan-first"
-            },
-            {
-              "type": "string",
-              "const": "full-auto"
+              "const": "autonomous"
             },
             {
               "type": "string",

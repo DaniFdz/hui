@@ -69,7 +69,7 @@ test("connects bots to their created sessions and sessions to nested subagents w
   const board: CoordinationSnapshot = {
     revision: 1,
     asks: [],
-    counts: { needsYou: 1, openPlans: 0, openQuestions: 1, inFlight: 1, ready: 0 },
+    counts: { needsYou: 1, openQuestions: 1, inFlight: 1, ready: 0 },
     groups: [{
       group: "HUI",
       revision: 1,

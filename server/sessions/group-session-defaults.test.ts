@@ -84,8 +84,8 @@ test("a group's Git defaults need its own directory to describe", () => {
 });
 
 test("a group's Autonomous default is lent to its sessions, and a group that states none lends none", () => {
-  assert.deepEqual(groupSessionDefaults({ group: { cwd: "/project/checkout", autonomousMode: "full-auto" }, caller }), {
-    cwd: "/project/checkout", worker: "caller-worker", worktree: false, autonomousMode: "full-auto",
+  assert.deepEqual(groupSessionDefaults({ group: { cwd: "/project/checkout", autonomousMode: "autonomous" }, caller }), {
+    cwd: "/project/checkout", worker: "caller-worker", worktree: false, autonomousMode: "autonomous",
   });
   assert.deepEqual(groupSessionDefaults({ group: { cwd: "/project/checkout" }, caller }), {
     cwd: "/project/checkout", worker: "caller-worker", worktree: false,

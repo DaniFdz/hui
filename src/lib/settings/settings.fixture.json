@@ -8547,7 +8547,7 @@
       },
       "sessions": {
         "supervisorMode": "auto",
-        "autonomousDefault": "full-auto"
+        "autonomousDefault": "autonomous"
       },
       "vscode": {
         "enabled": false,
@@ -8636,7 +8636,7 @@
       },
       "sessions": {
         "supervisorMode": "auto",
-        "autonomousDefault": "plan-first"
+        "autonomousDefault": "off"
       },
       "vscode": {
         "enabled": false,

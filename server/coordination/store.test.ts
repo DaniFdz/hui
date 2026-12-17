@@ -56,13 +56,13 @@ test("an ask is written once and deduped by id or by its fingerprint while it st
   assert.deepEqual((await new CoordinationStore({ file }).read()).asks.map((each) => each.id), ["a1", "a3"]);
 });
 
-test("an answer is committed before delivery, repeated by its request id, and refused when it names another plan", async () => {
+test("an answer is committed before delivery, repeated by its request id, and refused when it answers a card differently", async () => {
   const file = temporary();
   const store = new CoordinationStore({ file, now: at("2026-02-01T10:00:00.000Z") });
-  await store.raiseAsk(ask("a1", { planDigest: "digest-1", planMarkdown: "# Plan" }));
+  await store.raiseAsk(ask("a1"));
 
   const answers = [{ selected: ["Yes"] }];
-  const answered = await store.recordAnswer("a1", { optionId: "approve", requestId: "r1", expectedPlanDigest: "digest-1", answers });
+  const answered = await store.recordAnswer("a1", { optionId: "approve", requestId: "r1", answers });
   assert.equal(answered.state, "answered");
   assert.equal(answered.answeredAt, "2026-02-01T10:00:00.000Z");
   assert.equal(answered.answerOptionId, "approve");
@@ -81,19 +81,12 @@ test("an answer is committed before delivery, repeated by its request id, and re
   );
   await assert.rejects(() => store.recordAnswer("a1", { optionId: "reject", requestId: "r4" }), CoordinationConflictError);
   await assert.rejects(() => store.recordAnswer("nope", { requestId: "r5" }), CoordinationNotFoundError);
-
-  const stale = new CoordinationStore({ file });
-  await stale.recordAnswer("a1", { optionId: "approve", requestId: "r6", answers });
-  await assert.rejects(
-    () => new CoordinationStore({ file }).recordAnswer("a1", { optionId: "approve", requestId: "r7", expectedPlanDigest: "digest-2" }),
-    /The plan changed since this card was drawn/u,
-  );
 });
 
 test("a delivery that failed leaves the card answerable again; a delivered one is final", async () => {
   const file = temporary();
   const store = new CoordinationStore({ file, now: at("2026-03-01T10:00:00.000Z") });
-  await store.raiseAsk(ask("a1", { planDigest: "d1" }));
+  await store.raiseAsk(ask("a1"));
   await store.recordAnswer("a1", { optionId: "approve", requestId: "r1", answers: [{ selected: ["Postgres"] }] });
   const failed = await store.markDeliveryError("a1", "The session is disconnected.");
   assert.equal(failed.state, "answered");
@@ -129,9 +122,9 @@ test("dismissing settles a card once, and a settled card is never answered", asy
 test("a group's rows and its requirement revisions keep their own revision", async () => {
   const file = temporary();
   const store = new CoordinationStore({ file });
-  await store.upsertSessionRow("hui", row({ planSummary: "First plan", dependsOn: ["s0"] }));
+  await store.upsertSessionRow("hui", row({ branch: "feat/retry", dependsOn: ["s0"] }));
   const merged = await store.upsertSessionRow("hui", row({ appliedRev: 2, state: "executing" }));
-  assert.equal(merged.planSummary, "First plan", "a later update keeps what it does not state");
+  assert.equal(merged.branch, "feat/retry", "a later update keeps what it does not state");
   assert.equal(merged.appliedRev, 2);
   assert.equal(merged.state, "executing");
 
@@ -149,14 +142,14 @@ test("an expired card raised again comes back open with a fresh time and no answ
   const file = temporary();
   let clock = "2026-05-01T09:00:00.000Z";
   const store = new CoordinationStore({ file, now: () => new Date(clock) });
-  await store.raiseAsk(ask("plan", { sessionId: "gone", kind: "plan", title: "Ship it?", options: [{ id: "approve", label: "Approve" }] }));
-  await store.recordAnswer("plan", { optionId: "approve", requestId: "r1", answers: [{ selected: ["Yes"] }] });
+  await store.raiseAsk(ask("decision", { sessionId: "gone", kind: "decision", title: "Ship it?", options: [{ id: "approve", label: "Approve" }] }));
+  await store.recordAnswer("decision", { optionId: "approve", requestId: "r1", answers: [{ selected: ["Yes"] }] });
   // The session left the registry, so its answered card is settled the one way an answer cannot be delivered.
-  assert.deepEqual(await store.pruneOrphanedAsks(new Set()), ["plan"]);
+  assert.deepEqual(await store.pruneOrphanedAsks(new Set()), ["decision"]);
 
-  // The same card comes back: the plan is re-submitted with the same digest, and the operator may answer it now.
+  // The same card comes back: the decision is raised again with the same text, and the operator may answer it now.
   clock = "2026-05-01T10:00:00.000Z";
-  const reopened = await store.raiseAsk(ask("plan", { sessionId: "gone", kind: "plan", title: "Ship it?" }));
+  const reopened = await store.raiseAsk(ask("decision", { sessionId: "gone", kind: "decision", title: "Ship it?" }));
   assert.equal(reopened.state, "open");
   assert.equal(reopened.createdAt, "2026-05-01T10:00:00.000Z", "the fresh card is timed from now, so no later write settles it");
   assert.equal(reopened.title, "Ship it?", "it keeps the card the operator knows");
@@ -164,7 +157,7 @@ test("an expired card raised again comes back open with a fresh time and no answ
   for (const field of ["answeredAt", "requestId", "answerOptionId", "answerAnswers", "answeredBy", "deliveredAt", "deliveryError"] as const) {
     assert.equal(reopened[field], undefined, `${field} is gone with the answer nobody gave`);
   }
-  const answered = await store.recordAnswer("plan", { optionId: "approve", requestId: "r2" });
+  const answered = await store.recordAnswer("decision", { optionId: "approve", requestId: "r2" });
   assert.equal(answered.state, "answered", "and it is answerable again");
 
   // A card the operator put aside is theirs to leave aside: raising it again never reopens it.

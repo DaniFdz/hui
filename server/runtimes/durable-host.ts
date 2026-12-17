@@ -354,8 +354,8 @@ export class DurableHost implements ExtensionHost {
   #fast = new Set<string>();
   /** HUI sessions on Ultra, whose prompt asks the agent to plan, delegate and verify. */
   #ultra = new Set<string>();
-  /** HUI sessions in Autonomous mode, by the three-way mode they run in: a session absent from it is off. Its prompt
-   * makes the agent the lead of its own task, as a plan-first or a full-auto one. */
+  /** HUI sessions in Autonomous mode, by the mode they run in: a session absent from it is off. Its prompt makes the
+   * agent the lead of its own task. */
   #autonomous = new Map<string, Exclude<AutonomousMode, "off">>();
   /** Each attributed request's identity, by its task invocation's abort signal. */
   #requestIdentities = new WeakMap<AbortSignal, string>();
@@ -688,13 +688,13 @@ export class DurableHost implements ExtensionHost {
   /** The mode this session's prompt asks for, or undefined while it is off. */
   autonomousMode(huiSessionId: string): Exclude<AutonomousMode, "off"> | undefined { return this.#autonomous.get(huiSessionId); }
 
-  /** The older toggle: on keeps a mode that is still on, and means plan-first otherwise. */
+  /** The older toggle: on means `autonomous`. */
   setAutonomous(huiSessionId: string, on: boolean): void {
-    if (on) this.#autonomous.set(huiSessionId, this.#autonomous.get(huiSessionId) ?? "plan-first");
+    if (on) this.#autonomous.set(huiSessionId, "autonomous");
     else this.#autonomous.delete(huiSessionId);
   }
 
-  /** The three-way mode, which decides whether the session's prompt submits a plan and stops or carries on. */
+  /** The mode the session's prompt asks for. */
   setAutonomousMode(huiSessionId: string, mode: AutonomousMode): void {
     if (mode === "off") this.#autonomous.delete(huiSessionId);
     else this.#autonomous.set(huiSessionId, mode);

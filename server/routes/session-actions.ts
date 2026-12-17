@@ -520,16 +520,14 @@ export function createSessionActionRoutes(deps: {
       }
       if (action[2] === "autonomous" && method === "POST") {
         const body = (await request.json()) as Record<string, unknown>;
-        // The three-way control sends `mode`; the older toggle sends a boolean, which keeps a mode that is still on and
-        // means plan-first when it turns the session on.
-        const current = liveSessions.autonomousMode(id);
+        // The mode control sends `mode`; the older toggle sends a boolean, whose `true` means `autonomous`.
         const mode: AutonomousMode | undefined = isAutonomousMode(body["mode"])
           ? body["mode"]
           : typeof body["autonomous"] === "boolean"
-            ? body["autonomous"] ? (current === "off" ? "plan-first" : current) : "off"
+            ? body["autonomous"] ? "autonomous" : "off"
             : undefined;
         if (!mode) {
-          return reply(SessionError, { error: "Autonomous mode must be off, plan-first or full-auto." }, 400);
+          return reply(SessionError, { error: "Autonomous mode must be off or autonomous." }, 400);
         }
         try {
           const applied = await liveSessions.setAutonomousMode(id, mode);

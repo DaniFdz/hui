@@ -19,11 +19,11 @@ const facts = (over: Partial<StopFacts> = {}): StopFacts => ({
   interrupted: false, retryableFailure: false, groupSupervisorOff: false, ...over,
 });
 
-test("a credential and a plan are absolute, and every other operator-only action is a hint tier 1 answers for", () => {
+test("a credential is absolute, and every other operator-only action is a hint tier 1 answers for", () => {
   // The two shapes the gateway holds: a live question's method, and an ask's kind.
   assert.equal(isAbsoluteQuestion({ id: "q", method: "secret", title: "API key" }), true);
   assert.equal(isAbsoluteQuestion({ id: "a", kind: "secret", title: "Token" }), true);
-  assert.equal(isAbsoluteQuestion({ id: "a", kind: "plan", title: "Approve the plan" }), true);
+  assert.equal(isAbsoluteQuestion({ id: "a", kind: "decision", title: "Approve the change" }), false, "a mere decision carries no credential, so it is not absolute");
   for (const text of [
     "Shall I merge it?", "Ready to deploy", "Delete the branch?", "Force-push to main",
     "Publish the release", "Run this in production", "Which credentials should I use",
@@ -111,11 +111,10 @@ test("an operator-only word is the judge's to weigh, not a verdict tier 0 has al
   });
 });
 
-test("a credential and a plan stay absolute, whatever words surround them", () => {
+test("a credential stays absolute, whatever words surround it", () => {
   for (const question of [
     { id: "q", method: "secret", title: "Anything" },
     { id: "a", kind: "secret", title: "Anything" },
-    { id: "p", kind: "plan", title: "Anything" },
   ]) {
     assert.equal(isAbsoluteQuestion(question), true);
     assert.equal(operatorOnlyHints(question).length, 0);

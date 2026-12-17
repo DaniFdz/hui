@@ -1828,22 +1828,16 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
   opacity: 0.55;
 }
 
-/* Autonomy's two Autonomous modes are the one choice on this panel that changes what the session does to the
-   operator's checkout, so each pressed option names its mode in colour rather than in a tinted box: accent for
-   Plan-first, which waits, and warning for Full-auto, which does not. The text takes --link rather than --accent,
-   base.css's audited accent text, and --warn is audited the same way; both clear 4.5:1 on the panel's card in both
-   themes. New Session's own switch draws the same pair, in openclaw-launch.css. */
-.chat-controls__speed-option[aria-checked="true"][data-autonomy-option="plan-first"] {
-  border-color: var(--border-strong);
-  color: var(--link);
-}
-
-.chat-controls__speed-option[aria-checked="true"][data-autonomy-option="full-auto"] {
+/* Autonomous is the one choice on this panel that changes what the session does to the operator's checkout, so the
+   pressed option names its mode in colour rather than in a tinted box: warning, because nothing waits for the
+   operator. --warn is base.css's audited warning text, and it clears 4.5:1 on the panel's card in both themes. New
+   Session's own switch draws the same treatment, in openclaw-launch.css. */
+.chat-controls__speed-option[aria-checked="true"][data-autonomy-option="autonomous"] {
   border-color: var(--border-strong);
   color: var(--warn);
 }
 
-/* What the chosen Autonomy mode does, under the three choices: one muted line, so a mode is understood before it is
+/* What the chosen Autonomy mode does, under the choices: one muted line, so a mode is understood before it is
    picked. It wraps to the popover's own width and never widens it, on a phone either. */
 .chat-controls__autonomy-hint {
   margin: 0;
