@@ -21,7 +21,7 @@ const facts = (extra: Partial<AskSessionFacts> = {}): AskSessionFacts =>
   ({ shownQuestionIds: [], updatedAt: RAISED, ...extra });
 
 test("a session the registry lost settles its card, whatever the card asks", () => {
-  for (const kind of ["question", "secret", "stalled", "failed", "conflict", "plan", "decision", "report"] as const) {
+  for (const kind of ["question", "secret", "stalled", "failed", "conflict", "decision", "report"] as const) {
     assert.equal(askMovedOn(ask({ kind, questionId: "q1" }), undefined), true, `${kind}: nothing can deliver it`);
   }
 });
@@ -71,8 +71,8 @@ test("a stalled, failed or conflict card settles on any write after it, with no 
   }
 });
 
-test("a plan, decision or report card settles on the next write after it too, because its own turn never writes one", () => {
-  for (const kind of ["plan", "decision", "report"] as const) {
+test("a decision or report card settles on the next write after it too, because its own turn never writes one", () => {
+  for (const kind of ["decision", "report"] as const) {
     assert.equal(askMovedOn(ask({ kind }), facts({ updatedAt: LATER })), true, `${kind}: the session was prompted on`);
     assert.equal(askMovedOn(ask({ kind }), facts({ updatedAt: RAISED })), false, `${kind}: the turn that raised it wrote the record`);
   }
@@ -81,8 +81,8 @@ test("a plan, decision or report card settles on the next write after it too, be
 test("a timestamp that does not parse keeps the card instead of guessing", () => {
   assert.equal(askMovedOn(ask({ kind: "stalled" }), facts({ updatedAt: "not a date" })), false);
   assert.equal(askMovedOn(ask({ createdAt: "not a date", kind: "stalled" }), facts({ updatedAt: LATER })), false);
-  assert.equal(askMovedOn(ask({ kind: "plan" }), facts({ updatedAt: "not a date" })), false);
-  assert.equal(askMovedOn(ask({ createdAt: "not a date", kind: "plan" }), facts({ updatedAt: LATER })), false);
+  assert.equal(askMovedOn(ask({ kind: "decision" }), facts({ updatedAt: "not a date" })), false);
+  assert.equal(askMovedOn(ask({ createdAt: "not a date", kind: "decision" }), facts({ updatedAt: LATER })), false);
 });
 
 test("the ids come back in the asks' order, and a session is looked up by the ask's own id", () => {

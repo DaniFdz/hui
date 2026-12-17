@@ -62,18 +62,17 @@
   .new-session-page__triggers .new-session-page__trigger-chevron { margin-inline-start: 4px; }
   .new-session-page__autonomy-switch { align-self: start; }
 }
-/* New Session's Autonomy mode is a quiet switch on the form itself: the three modes side by side, so the one the session
+/* New Session's Autonomy mode is a quiet switch on the form itself: the two modes side by side, so the one the session
    will start on is read at a glance and changed with one click. The pressed option takes --card over the track's --bg,
-   which base.css raises it above the page in both themes. The two Autonomous modes name themselves in colour (--link for
-   Plan-first and --warn for Full-auto), matching the reasoning panel's text-color treatment. */
+   which base.css raises it above the page in both themes. Autonomous names itself in colour (--warn), matching the
+   reasoning panel's text-color treatment. */
 .new-session-page__autonomy-switch { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); }
 .new-session-page__autonomy-option { display: inline-flex; align-items: center; justify-content: center; height: 22px; padding: 0 9px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 11.5px; font-weight: 550; white-space: nowrap; cursor: pointer; }
 .new-session-page__autonomy-option:hover:not(:disabled) { color: var(--text-strong); }
 .new-session-page__autonomy-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .new-session-page__autonomy-option:disabled { opacity: 0.55; cursor: default; }
 .new-session-page__autonomy-option[aria-pressed="true"] { border-color: var(--border-strong); background: var(--card); color: var(--text-strong); font-weight: 600; }
-.new-session-page__autonomy-option[aria-pressed="true"][data-autonomy-option="plan-first"] { color: var(--link); }
-.new-session-page__autonomy-option[aria-pressed="true"][data-autonomy-option="full-auto"] { color: var(--warn); }
+.new-session-page__autonomy-option[aria-pressed="true"][data-autonomy-option="autonomous"] { color: var(--warn); }
 @media (max-width: 560px) {
   .new-session-page__autonomy-option { min-height: 28px; padding: 0 11px; font-size: 12.5px; }
 }

@@ -2,7 +2,7 @@
  * The gateway's own store of shared status: `coordination.json` beside the rest of HUI's state.
  *
  * A browser tab forgets and a session's process dies, so what the operator must decide lives here: one `DurableAsk`
- * per question, plan, stall, failure or report, and one row per session describing what it is doing and what a chief
+ * per question, stall, failure or report, and one row per session describing what it is doing and what a chief
  * knows about it. Answers are committed before they are delivered (a write-before-deliver outbox): a session that
  * cannot be reached leaves the ask `answered` with a `deliveryError` instead of losing the operator's decision.
  * One writer at a time (`update`), written through a temporary file and renamed, so a crash mid-write cannot leave a
@@ -22,7 +22,7 @@ export const COORDINATION_STORE_VERSION = 1;
 export const MAX_SETTLED_ASKS = 200;
 
 export type StoredGroup = {
-  /** The group's requirement revision: what its sessions' plans were written against. */
+  /** The group's requirement revision: what its sessions were written against. */
   revision: number;
   rows: Record<string, CoordinationSessionRow>;
   revisions: RequirementRevision[];
@@ -41,7 +41,7 @@ export class CoordinationNotFoundError extends Error {
   override name = "CoordinationNotFoundError";
 }
 
-/** An answer that no longer matches the card: a plan that changed under it, or a second, different answer. */
+/** An answer that no longer matches the card: a second, different answer to a card that already has one. */
 export class CoordinationConflictError extends Error {
   override name = "CoordinationConflictError";
 }
@@ -50,7 +50,6 @@ export type AnswerInput = {
   optionId?: string;
   text?: string;
   requestId: string;
-  expectedPlanDigest?: string;
   answeredBy?: string;
   /** A questionnaire's per-question answers, one entry per question the card drew. */
   answers?: AskAnswer[];
@@ -173,8 +172,7 @@ export class CoordinationStore {
 
   /**
    * The operator's answer, committed before anything is delivered. A client that resends its `requestId` gets the
-   * first outcome and never a second answer; an answer that names a plan the card no longer shows, or a different
-   * answer to a card that already has one, is refused.
+   * first outcome and never a second answer; a different answer to a card that already has one is refused.
    */
   async recordAnswer(id: string, answer: AnswerInput): Promise<DurableAsk> {
     return this.#update((state) => {
@@ -182,9 +180,6 @@ export class CoordinationStore {
       if (!ask) throw new CoordinationNotFoundError(`Unknown ask: ${id}`);
       if (ask.state === "dismissed" || ask.state === "expired") {
         throw new CoordinationConflictError(`That ask is ${ask.state}; raise it again to answer it.`);
-      }
-      if (answer.expectedPlanDigest !== undefined && ask.planDigest !== undefined && answer.expectedPlanDigest !== ask.planDigest) {
-        throw new CoordinationConflictError("The plan changed since this card was drawn: read the new one before answering.");
       }
       const choice = JSON.stringify([answer.optionId ?? "", answer.text ?? "", answer.answers ?? null]);
       // A resend of the same request is the same answer, and so is the same choice again: neither conflicts with itself.

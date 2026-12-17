@@ -7,8 +7,7 @@ import { join } from "node:path";
 import { afterAll, test } from "vitest";
 import type { CoordinationSessionRow, CoordinationSnapshot, DurableAsk, RequirementRevision } from "../api/coordination.ts";
 import { CoordinationStore } from "../coordination/store.ts";
-import { CoordinationToolError, CoordinationTools } from "./coordination.ts";
-import type { PlanSession } from "./plans.ts";
+import { CoordinationToolError, CoordinationTools, type ToolSession } from "./coordination.ts";
 
 const root = await mkdtemp(join(tmpdir(), "hui-coordination-tools-"));
 afterAll(() => rm(root, { recursive: true, force: true }));
@@ -38,7 +37,7 @@ const ask = (id: string, extra: Partial<DurableAsk> = {}): DurableAsk => ({
   sessionId: "s1",
   sessionTitle: "Session s1",
   group: "hui",
-  kind: "plan",
+  kind: "decision",
   title: "Rewrite the parser",
   question: "Approve it?",
   options: [{ id: "approve", label: "Approve" }, { id: "changes", label: "Request changes" }],
@@ -49,16 +48,16 @@ const ask = (id: string, extra: Partial<DurableAsk> = {}): DurableAsk => ({
   ...extra,
 });
 
-const session = (overrides: Partial<PlanSession> = {}): PlanSession => ({
+const session = (overrides: Partial<ToolSession> = {}): ToolSession => ({
   id: "s1",
   title: "Parser rewrite",
   group: "hui",
-  autonomousMode: "plan-first",
+  autonomousMode: "autonomous",
   updatedAt: "2026-05-01T08:00:00.000Z",
   ...overrides,
 });
 
-function harness(options: { sessions?: PlanSession[]; chief?: string[]; asks?: DurableAsk[]; revisions?: RequirementRevision[] } = {}) {
+function harness(options: { sessions?: ToolSession[]; chief?: string[]; asks?: DurableAsk[]; revisions?: RequirementRevision[] } = {}) {
   const store = newStore();
   const sessions = new Map((options.sessions ?? [
     session({ id: "chief", title: "Chief", autonomousMode: "off" }), session(), session({ id: "s2", title: "Tokenizer" }),
@@ -79,7 +78,7 @@ function harness(options: { sessions?: PlanSession[]; chief?: string[]; asks?: D
         openAsks: (options.asks ?? []).filter((each) => each.state === "open").length,
       }],
       asks: options.asks ?? [],
-      counts: { needsYou: 0, openPlans: 0, openQuestions: 0, inFlight: 0, ready: 0 },
+      counts: { needsYou: 0, openQuestions: 0, inFlight: 0, ready: 0 },
     };
   };
   const tools = new CoordinationTools({
@@ -98,12 +97,11 @@ function harness(options: { sessions?: PlanSession[]; chief?: string[]; asks?: D
 
 test("a chief reads its group's sessions, the cards waiting on the operator and the revisions", async () => {
   const { tools, store, snapshot } = harness({ asks: [ask("a1")] });
-  await store.patchSessionRow("hui", row("s1"), { planSummary: "Rewrite the parser", prUrl: "https://github.com/o/r/pull/7", contractRev: 2, appliedRev: 1 });
+  await store.patchSessionRow("hui", row("s1"), { prUrl: "https://github.com/o/r/pull/7", contractRev: 2, appliedRev: 1 });
   const read = await tools.read("chief");
   assert.equal(read.group, "hui");
   assert.deepEqual(read.sessions.map((each) => each.id), ["chief", "s1", "s2"]);
   const first = read.sessions.find((each) => each.id === "s1")!;
-  assert.equal(first.plan, "Rewrite the parser");
   assert.equal(first.pullRequest, "https://github.com/o/r/pull/7");
   assert.equal(first.contractRev, "r2");
   assert.equal(first.appliedRev, "r1");

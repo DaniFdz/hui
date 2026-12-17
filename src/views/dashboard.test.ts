@@ -163,7 +163,7 @@ function board(rows: CoordinationSessionRow[] = [], asks: DurableAsk[] = []): Co
     revision: 4,
     groups: rows.length ? [{ group: "hui", revision: 4, sessions: rows, revisions: [], openAsks: needsYou }] : [],
     asks,
-    counts: { needsYou, openPlans: 0, openQuestions: needsYou, inFlight: rows.length, ready: 0 },
+    counts: { needsYou, openQuestions: needsYou, inFlight: rows.length, ready: 0 },
   };
 }
 
@@ -415,20 +415,19 @@ test("the work view is three lanes, each holding what the operator can do next",
 
 test("a decision is answered on the board, never by sending the operator to the chat that asked", () => {
   const asked = ask("a1", {
-    kind: "plan", title: "Approve the retry plan", question: "Ship the retry loop behind a flag?",
+    kind: "decision", title: "Approve the retry plan", question: "Ship the retry loop behind a flag?",
     options: [
       { id: "flag", label: "Behind a flag", description: "Roll out to one group first.", consequence: "Ships today, no rollout.", recommended: true },
       { id: "hold", label: "Hold until Monday", consequence: "Nothing ships this week." },
     ],
-    prLabel: "#41 open", prUrl: "https://github.com/o/r/pull/41", planDigest: "digest-1",
-    blocks: "Wire the view", originRequest: "Make the checkout retry-safe", why: "The plan needs your sign-off.",
+    prLabel: "#41 open", prUrl: "https://github.com/o/r/pull/41",
+    blocks: "Wire the view", originRequest: "Make the checkout retry-safe", why: "The decision needs your sign-off.",
     evidence: [{ label: "flaky suite", detail: "3 failures in 40 runs" }, { label: "PR 41", href: "https://github.com/o/r/pull/41" }],
-    planMarkdown: "# Plan\n\n1. Retry the loop\n2. Keep the flag off",
     group: "Alpha",
   });
   const markup = page({ groups: listed(session("runner", { status: "running" })), board: board([], [asked]) });
   const drawn = card(markup, "a1");
-  assert.match(drawn, /dashboard-chip dashboard-chip--kind" data-kind=plan>Plan</u, "the kind of decision leads the card");
+  assert.match(drawn, /dashboard-chip dashboard-chip--kind" data-kind=decision>Decision</u, "the kind of decision leads the card");
   assert.match(drawn, /class=dashboard-ask__session href=\/sessions\/runner[^>]*>Retry-safe checkout</u, "the session it belongs to is a link into it");
   assert.match(drawn, /dashboard-ask__group">ALPHA</u);
   assert.match(drawn, /class="dashboard-chip dashboard-chip--pr" href=https:\/\/github.com\/o\/r\/pull\/41[^>]*>#41 open</u);
@@ -437,17 +436,16 @@ test("a decision is answered on the board, never by sending the operator to the 
   assert.match(drawn, /aria-controls=dashboard-ask-context-a1\s+@click=>Context</u, "the context starts folded");
   assert.match(drawn, />Send Answer</u, "the card sends its own answer");
   assert.match(drawn, /class=dashboard-action dashboard-action--link href=\/sessions\/runner[^>]*>Open session</u);
-  assert.match(drawn, />Dismiss</u, "a plan is the board's card, so it can be put aside");
+  assert.match(drawn, />Dismiss</u, "a decision is the board's card, so it can be put aside");
   assert.doesNotMatch(drawn, /Open to answer/u, "no card sends the operator elsewhere to answer");
 
   const opened = card(page({ board: board([], [asked]), expandedAskIds: new Set(["a1"]) }), "a1");
   assert.match(opened, /aria-expanded=true/u);
   assert.match(opened, /dashboard-ask__context-label">Blocks<\/span><p class="dashboard-ask__context-value">Wire the view</u);
   assert.match(opened, /dashboard-ask__context-label">You asked<\/span><p class="dashboard-ask__context-value">Make the checkout retry-safe</u);
-  assert.match(opened, /dashboard-ask__context-label">Why<\/span><p class="dashboard-ask__context-value">The plan needs your sign-off\.</u);
+  assert.match(opened, /dashboard-ask__context-label">Why<\/span><p class="dashboard-ask__context-value">The decision needs your sign-off\.</u);
   assert.match(opened, /dashboard-chip--evidence[^>]*data-hui-tooltip=3 failures in 40 runs>flaky suite</u, "an evidence chip keeps its detail in HUI's tooltip");
   assert.match(opened, /dashboard-chip--evidence" href=https:\/\/github.com\/o\/r\/pull\/41[^>]*>PR 41</u, "and a link where it has one");
-  assert.match(opened, /data-testid="dashboard-ask-plan" tabindex="0"># Plan\n\n1\. Retry the loop\n2\. Keep the flag off</u, "the plan is drawn whole, in its own scroll box");
 });
 
 test("a decision about a pull request links it, in the card's head and where the question names it", () => {
@@ -601,7 +599,7 @@ test("a question that asks yes or no answers with its two buttons, and sends no 
 });
 
 test("only a card the board raised itself can be dismissed, and a live question cannot", () => {
-  for (const [kind, dismissible] of [["question", false], ["secret", false], ["plan", true], ["stalled", true], ["failed", true], ["conflict", true], ["decision", true], ["report", true]] as const) {
+  for (const [kind, dismissible] of [["question", false], ["secret", false], ["stalled", true], ["failed", true], ["conflict", true], ["decision", true], ["report", true]] as const) {
     const drawn = card(page({ board: board([], [ask(`k-${kind}`, { kind })]) }), `k-${kind}`);
     assert.equal(/>Dismiss</u.test(drawn), dismissible, `a ${kind} card ${dismissible ? "can" : "cannot"} be dismissed`);
     assert.match(drawn, new RegExp(`data-kind=${kind}>${kind[0]!.toUpperCase()}${kind.slice(1)}<`, "u"), "every kind names itself");
@@ -1007,7 +1005,7 @@ test("an open row says what the session is, its plan, its goal, its helpers and 
   }), ...helpers);
   const rows = [
     row("runner", {
-      contractRev: 3, appliedRev: 1, planSummary: "Split the retry loop", branch: "feat/retry", dependsOn: ["planner"],
+      contractRev: 3, appliedRev: 1, branch: "feat/retry", dependsOn: ["planner"],
       files: ["src/a.ts", "src/b.ts"], supervisorAttempts: 1, supervisorBudget: 4, autoAnsweredCount: 2,
       lastSupervisorNote: "Held back one run.", paused: true,
     }),
@@ -1064,16 +1062,13 @@ test("an open row says what the session is, its plan, its goal, its helpers and 
   assert.doesNotMatch(noted, /dashboard-detail__heading">Goal|dashboard-detail__heading">Helpers|dashboard-detail__heading">Why it stopped/u,
     "a session with no goal, helper or stop draws none of them");
 
-  // A session with no progress card reads the plan the status board holds, with the state it records beside it.
+  // A session with no progress card draws no Plan section at all.
   const planned = detailOf(page({
     groups: listed(session("planned", { status: "running" })),
-    board: board([row("planned", { state: "planning", planSummary: "Split the retry loop" })]),
+    board: board([row("planned", { state: "planning" })]),
     expandedRows: new Set(["planned"]),
   }));
-  assert.match(planned, /dashboard-detail__heading">Plan<\/h4>/u, "a board-only plan keeps the Plan heading");
-  assert.match(planned, /dashboard-detail__value">Split the retry loop</u, "the plan summary the board holds is drawn as the plan");
-  assert.match(planned, /dashboard-detail__note">Planning</u, "with the state the board records beside it");
-  assert.doesNotMatch(planned, /dashboard-detail__board|<dt>State<\/dt>/u, "and no other board field is dumped beside it");
+  assert.doesNotMatch(planned, /dashboard-detail__heading">Plan<\/h4>/u, "a session with no progress card draws no Plan section");
 
   const failed = detailOf(page({ groups: listed(session("failed", { status: "idle", runFailed: true })), expandedRows: new Set(["failed"]) }));
   assert.match(failed, /dashboard-detail__state">Idle <span class="dashboard-detail__flag">· Last run failed<\/span>/u,
@@ -1194,7 +1189,7 @@ test("the CSS lays the two views out one at a time, keeps the thumbs at 44px and
   assert.match(rule(".dashboard-detail__change"), /color: var\(--muted\)/u, "a measured change is drawn without a verdict on whether it is good");
   assert.match(rule(".dashboard-detail__child"), /flex-wrap: wrap/u, "a helper row wraps too");
   assert.match(rule(".dashboard-ask__question"), /overflow-wrap: anywhere/u);
-  assert.match(rule(".dashboard-ask__plan"), /max-height: 40vh;[^]*overflow: auto;[^]*white-space: pre-wrap/u, "a plan scrolls in its own box");
+  assert.doesNotMatch(css, /\.dashboard-ask__plan/u, "the removed plan card's scroll box is gone");
   assert.match(rule(".dashboard-option"), /min-height: 40px/u, "a choice is a target on a desktop too");
   assert.match(css, /@media \(max-width: 640px\) \{[^]*\.dashboard-option \{ min-height: 44px/u, "and a thumb-sized one on a phone");
   assert.match(css, /@media \(max-width: 640px\) \{[^]*\.dashboard-ask__actions \.btn, \.dashboard-ask__confirm \.btn \{ min-height: 44px/u,

@@ -30,8 +30,8 @@ export const SUPERVISOR_SWEEP_MS = 2 * 60_000;
 export const COMPOSER_DRAFT_TTL_MS = 10 * 60_000;
 /** A question the gateway will not answer by itself: it stays on the dashboard for the operator. */
 const HARD_QUESTION_METHODS = new Set(["secret"]);
-/** Ask kinds that are the operator's alone, whatever their words: a credential and a plan awaiting approval. */
-const HARD_ASK_KINDS = new Set(["secret", "plan"]);
+/** Ask kinds that are the operator's alone, whatever their words: a credential. */
+const HARD_ASK_KINDS = new Set(["secret"]);
 
 /**
  * One action only the operator may take, whatever a session calls it: the id a verdict names it by, the label both judge

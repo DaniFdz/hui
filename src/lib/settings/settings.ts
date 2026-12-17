@@ -125,13 +125,13 @@ function originPatterns(value: unknown): string[] {
 }
 
 /** A supervisor mode or autonomy default HUI does not know reads as its default: the gateway drives Autonomous sessions
- * unless told otherwise, and a session nobody chose a mode for stays off. */
+ * unless told otherwise, and a session nobody chose a mode for stays off. A default stored under a mode HUI used to
+ * carry reads as the mode it means today (`full-auto` is `autonomous`, and the removed `plan-first` is `off`). */
 export function normalizeSessionDefaults(value: unknown): SessionDefaults {
   const source = isRecord(value) ? value : {};
-  const mode = source["autonomousDefault"];
   return {
     supervisorMode: source["supervisorMode"] === "rules-only" ? "rules-only" : "auto",
-    autonomousDefault: mode === "plan-first" || mode === "full-auto" ? mode : "off",
+    autonomousDefault: source["autonomousDefault"] === "autonomous" || source["autonomousDefault"] === "full-auto" ? "autonomous" : "off",
   };
 }
 

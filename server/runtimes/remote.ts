@@ -158,7 +158,7 @@ class RemoteRuntimeSession implements RuntimeSession, RemoteSessionSink {
   async setFast(on: boolean): Promise<void> { await this.#call("setFast", on); }
   async setConnectors(overrides: Record<string, boolean>): Promise<void> { await this.#call("setConnectors", overrides); }
   async setAutonomous(on: boolean): Promise<void> { await this.#call("setAutonomous", on); }
-  /** The three-way mode, which the worker keeps with its session so its prompt carries plan-first or full-auto. */
+  /** The mode, which the worker keeps with its session so its prompt carries it. */
   async setAutonomousMode(mode: AutonomousMode): Promise<void> { await this.#call("setAutonomousMode", mode); }
   async respondQuestion(id: string, response: unknown): Promise<void> { await this.#call("respondQuestion", id, response); }
   async cancelQuestion(id: string): Promise<void> { await this.#call("cancelQuestion", id); }

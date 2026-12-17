@@ -146,7 +146,7 @@ export type SessionSnapshot = {
   fast?: boolean;
   /** Autonomous mode; absent when the session cannot carry it. */
   autonomous?: boolean;
-  /** The mode behind it: plan-first or full-auto, and absent while it is off. */
+  /** The mode behind it: `autonomous`, and absent while it is off. */
   autonomousMode?: AutonomousMode;
   queue: QueueSnapshot;
   questions: RuntimeQuestion[];
@@ -482,7 +482,7 @@ export async function setSessionThinking(id: string, level: string): Promise<str
   return body.level ?? level;
 }
 
-/** The three-way control: what the gateway kept, which a refusal leaves as it was. */
+/** The mode control: what the gateway kept, which a refusal leaves as it was. */
 export async function setSessionAutonomous(id: string, mode: AutonomousMode): Promise<AutonomousMode> {
   const body = await fetchJson<{ mode?: AutonomousMode }>(`${SESSIONS_URL}/${encodeURIComponent(id)}/autonomous`, {
     method: "POST",
@@ -1008,7 +1008,7 @@ function dispatch(name: string, payload: unknown, handlers: SessionStreamHandler
       break;
     case "autonomous": {
       const autonomy = payload as { autonomous?: boolean; mode?: AutonomousMode };
-      handlers.onAutonomous?.(autonomy.mode ?? (autonomy.autonomous === true ? "plan-first" : "off"));
+      handlers.onAutonomous?.(autonomy.mode ?? (autonomy.autonomous === true ? "autonomous" : "off"));
       break;
     }
     case "closed":

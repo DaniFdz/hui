@@ -320,7 +320,7 @@ const board = (...rows: CoordinationSessionRow[]): CoordinationSnapshot => ({
   revision: 3,
   groups: [{ group: "hui", revision: 3, sessions: rows, revisions: [], openAsks: 0 }],
   asks: [],
-  counts: { needsYou: 0, openPlans: 0, openQuestions: 0, inFlight: rows.length, ready: 0 },
+  counts: { needsYou: 0, openQuestions: 0, inFlight: rows.length, ready: 0 },
 });
 
 test("each session's board row is read once for the whole snapshot, and no board reads nothing", () => {

@@ -14,15 +14,23 @@ export const SessionJiraIssue = Type.Object({
 export type SessionJiraIssue = Static<typeof SessionJiraIssue>;
 
 export const AutonomousMode = Type.Union([
-  Type.Literal("off"), Type.Literal("plan-first"), Type.Literal("full-auto"),
+  Type.Literal("off"), Type.Literal("autonomous"),
 ], { $id: "AutonomousMode" });
 export type AutonomousMode = Static<typeof AutonomousMode>;
 
-const AUTONOMOUS_MODES: readonly string[] = ["off", "plan-first", "full-auto"];
+const AUTONOMOUS_MODES: readonly string[] = ["off", "autonomous"];
 
 /** A stored or requested value, when it names one of the modes. */
 export function isAutonomousMode(value: unknown): value is AutonomousMode {
   return typeof value === "string" && AUTONOMOUS_MODES.includes(value);
+}
+
+/**
+ * The mode a stored value means, across the modes HUI has carried: `full-auto` was this mode's earlier name, and
+ * `plan-first` (the removed mode that stopped for a plan's approval) reads as `off`, as does anything unknown.
+ */
+export function storedAutonomousMode(value: unknown): AutonomousMode {
+  return value === "autonomous" || value === "full-auto" ? "autonomous" : "off";
 }
 
 /**
@@ -221,7 +229,7 @@ export const SessionGroupCreateRequest = Type.Object({
   workspaceMode: Type.Optional(Type.Union([Type.Literal("branch"), Type.Literal("worktree"), Type.Literal("")])),
   baseRef: Type.Optional(Type.String()),
   autonomousMode: Type.Optional(Type.Union([
-    Type.Literal("off"), Type.Literal("plan-first"), Type.Literal("full-auto"), Type.Literal(""),
+    Type.Literal("off"), Type.Literal("autonomous"), Type.Literal(""),
   ])),
   supervisorMode: Type.Optional(Type.Union([
     Type.Literal("auto"), Type.Literal("rules-only"), Type.Literal("off"), Type.Literal(""),
@@ -322,8 +330,8 @@ export const SessionConnectorsRequest = Type.Object({
 }, { $id: "SessionConnectorsRequest" });
 export type SessionConnectorsRequest = Static<typeof SessionConnectorsRequest>;
 
-/** Either spelling of the choice: `mode` is the three-way control's, `autonomous` the toggle's. Flipping the toggle on
- * means `plan-first`; a mode of `off` clears it. */
+/** Either spelling of the choice: `mode` is the mode control's, `autonomous` the older toggle's, whose `true` means
+ * `autonomous`. */
 export const SessionAutonomousRequest = Type.Object({
   mode: Type.Optional(AutonomousMode),
   autonomous: Type.Optional(Type.Boolean()),

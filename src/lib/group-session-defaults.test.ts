@@ -24,10 +24,10 @@ test("missing refs fall back to default, current branch, then HEAD", () => {
   assert.equal(groupCheckoutDefaults("/repo", { ...checkout, defaultBranch: "", headBranch: "" }, group).baseRef, "HEAD");
 });
 test("New Session opens on the group's own Autonomous default, and on the caller's when the group states none", () => {
-  assert.equal(groupAutonomyDefault({ autonomousMode: "full-auto" }, "plan-first"), "full-auto");
-  assert.equal(groupAutonomyDefault({ autonomousMode: "off" }, "plan-first"), "off", "a group may state Off against a plan-first Settings");
-  assert.equal(groupAutonomyDefault({}, "plan-first"), "plan-first", "a group that states nothing inherits Settings");
-  assert.equal(groupAutonomyDefault(undefined, "full-auto"), "full-auto", "a session outside every group inherits Settings");
+  assert.equal(groupAutonomyDefault({ autonomousMode: "autonomous" }, "autonomous"), "autonomous");
+  assert.equal(groupAutonomyDefault({ autonomousMode: "off" }, "autonomous"), "off", "a group may state Off against an autonomous Settings");
+  assert.equal(groupAutonomyDefault({}, "autonomous"), "autonomous", "a group that states nothing inherits Settings");
+  assert.equal(groupAutonomyDefault(undefined, "autonomous"), "autonomous", "a session outside every group inherits Settings");
   assert.equal(groupAutonomyDefault(undefined), "off", "with no fallback a session starts in manual mode");
   assert.equal(groupAutonomyDefault({}), "off");
 });

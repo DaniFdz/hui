@@ -24,7 +24,7 @@ import { workers } from "../workers.ts";
 import { resolveWorkingDirectory } from "../git/working-directories.ts";
 import { checkoutSessionRef, createSessionWorktree } from "../git/worktrees.ts";
 import { fallbackBranchName } from "../git/branch-names.ts";
-import { isAutonomousMode } from "../api/sessions.ts";
+import { isAutonomousMode, type AutonomousMode } from "../api/sessions.ts";
 import { isThinkingLevel } from "./thinking.ts";
 import { sessionTreeIds } from "./session-tree.ts";
 import { pendingSessions, pendingStatus, publishPendingStatus, type createSessionViews, type PendingSession, type PendingStatusUpdate } from "./views.ts";
@@ -177,14 +177,14 @@ async function createSession(
     throw new Error("Autonomous mode must be true or false.");
   }
   if (body["autonomousMode"] !== undefined && !isAutonomousMode(body["autonomousMode"])) {
-    throw new Error("Autonomous mode must be off, plan-first or full-auto.");
+    throw new Error("Autonomous mode must be off or autonomous.");
   }
   // A worker runs the same runtime a local session would.
   const runtimeTool = tool || defaultSessionTool();
-  // The three-way mode wins over the older boolean; either one is only a Durable session's to carry.
-  const requestedMode = isAutonomousMode(body["autonomousMode"])
+  // `mode` wins over the older boolean; either one is only a Durable session's to carry.
+  const requestedMode: AutonomousMode = isAutonomousMode(body["autonomousMode"])
     ? body["autonomousMode"]
-    : body["autonomous"] === true ? "plan-first" : "off";
+    : body["autonomous"] === true ? "autonomous" : "off";
   const autonomousMode = runtimeTool === "durable" && requestedMode !== "off" ? requestedMode : undefined;
   const autonomous = autonomousMode !== undefined;
   const settings = await readHuiSettings();

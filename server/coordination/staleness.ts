@@ -14,10 +14,10 @@
  *   with the gateway that asked it. A session HUI has not opened shows no question at all, so its card settles too: the
  *   question is on no screen and on no route, and the card is what the board would otherwise hold for good.
  * - Every other card is about a session that has to write its way past it: a stop's card, the supervisor's own question
- *   card, a plan, a decision, a report. `sessions.json` moves a record's `updatedAt` only when the session is prompted,
+ *   card, a decision, a report. `sessions.json` moves a record's `updatedAt` only when the session is prompted,
  *   changes model, or ends a compaction — never when a turn raises a card — so a record written after the card is the
  *   session running again, and no write at all keeps the card the operator's to read. No grace is needed or wanted: the
- *   write that would falsely settle a fresh plan card does not exist.
+ *   write that would falsely settle a fresh card does not exist.
  *
  * A timestamp the two sides cannot be compared through is never a guess: an unparseable date keeps the card.
  */

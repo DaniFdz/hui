@@ -29,7 +29,7 @@ const STATE_WORD: Record<CoordinationSessionRow["state"], string> = {
 
 /** The ask kinds a line names, short enough to sit inside a card's title. */
 const KIND_WORD: Record<AskKind, string> = {
-  question: "question", plan: "plan", secret: "credential", decision: "decision", stalled: "stalled",
+  question: "question", secret: "credential", decision: "decision", stalled: "stalled",
   failed: "failed", conflict: "conflict", report: "report",
 };
 
@@ -45,7 +45,6 @@ const needsOperator = (state: string) => state === "open" || state === "answered
  * chief's lines: a session reading its own row does not need to be told whose it is. */
 function rowLine(row: CoordinationSessionRow, revisions: readonly { seq: number; statement: string }[], driver = false): string {
   const parts = [`- ${STATE_WORD[row.state]}: ${oneLine(row.title, 80)}`];
-  if (row.planSummary) parts.push(`plan: ${oneLine(row.planSummary, 120)}`);
   if (driver) parts.push(row.driver === "supervisor" ? (row.paused ? "supervisor · paused" : "supervisor") : "you drive it");
   if (row.prUrl) parts.push(row.prUrl.replace(/^https:\/\/github\.com\//u, ""));
   if (row.dependsOn.length) parts.push(`after ${row.dependsOn.length} session${row.dependsOn.length === 1 ? "" : "s"}`);

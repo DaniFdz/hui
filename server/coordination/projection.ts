@@ -153,13 +153,17 @@ export function liveAsk(session: CoordinationSessionFacts, question: PendingQues
   };
 }
 
+/** The ask kinds the board draws today: a card stored with a kind HUI no longer carries (the removed `plan` one) is
+ * dead weight doctor removes, and drawing it would put a card with no name in front of the operator. */
+const KNOWN_ASK_KINDS: ReadonlySet<string> = new Set(["question", "secret", "decision", "stalled", "failed", "conflict", "report"]);
+
 /** Whether an ask still wants the operator: raised and unanswered, or answered and not yet delivered. */
 const needsOperator = (ask: DurableAsk) => ask.state === "open" || ask.state === "answered";
 
 /** What one session is doing. The operator's board says what cannot move without them first (a blocked row) and what is
- * finished; otherwise a state a chief or the gateway wrote stands, because switching Autonomous mode on or approving a
- * plan moves the row before anything else knows it changed. A row nobody stated is derived: a completed goal is finished
- * work waiting on its merge, autonomous work executes and everything else plans. */
+ * finished; otherwise a state a chief or the gateway wrote stands, because switching Autonomous mode on moves the row
+ * before anything else knows it changed. A row nobody stated is derived: a completed goal is finished work waiting on its
+ * merge, autonomous work executes and everything else plans. */
 function coordinationState(
   facts: CoordinationSessionFacts,
   stored: CoordinationSessionRow | undefined,
@@ -186,8 +190,6 @@ function sessionRow(
     title: facts.title,
     group: facts.group,
     state: coordinationState(facts, stored, blocked),
-    ...(stored?.planSummary ? { planSummary: stored.planSummary } : {}),
-    ...(stored?.planDigest ? { planDigest: stored.planDigest } : {}),
     ...(stored?.branch ? { branch: stored.branch } : {}),
     ...(stored?.prLabel ? { prLabel: stored.prLabel } : {}),
     ...(stored?.prUrl ? { prUrl: stored.prUrl } : {}),
@@ -211,7 +213,6 @@ export function coordinationCounts(asks: readonly DurableAsk[], rows: readonly C
   const waiting = asks.filter(needsOperator);
   return {
     needsYou: waiting.length,
-    openPlans: waiting.filter((ask) => ask.kind === "plan").length,
     openQuestions: waiting.filter((ask) => ask.kind === "question" || ask.kind === "secret" || ask.kind === "decision").length,
     inFlight: rows.filter((row) => row.state === "planning" || row.state === "executing").length,
     ready: rows.filter((row) => row.state === "ready").length,
@@ -238,7 +239,7 @@ export function projectCoordination(input: {
   const bySession = new Map(visible.map((session) => [session.id, session]));
   for (const ask of input.stored.asks) {
     // An archived or deleted session's stored asks stay out of the live board; unarchiving restores them, and doctor clears orphans.
-    if (bySession.has(ask.sessionId)) asks.set(ask.id, ask);
+    if (bySession.has(ask.sessionId) && KNOWN_ASK_KINDS.has(ask.kind)) asks.set(ask.id, ask);
   }
   for (const [sessionId, questions] of input.pendingQuestionsBySession) {
     const facts = bySession.get(sessionId);

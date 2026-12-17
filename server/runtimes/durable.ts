@@ -1603,7 +1603,7 @@ export class DurableSession implements RuntimeSession, ExtensionSession, BotChat
     this.#host.setAutonomous(this.#huiSessionId, on);
   }
 
-  /** The three-way mode: the host keeps it with the session, so its prompt carries `plan-first` or `full-auto`. */
+  /** The mode: the host keeps it with the session, so its prompt carries it. */
   async setAutonomousMode(mode: AutonomousMode): Promise<void> {
     if (this.#huiSessionId === undefined) throw new Error("Autonomous mode needs a HUI session.");
     this.#host.setAutonomousMode(this.#huiSessionId, mode);

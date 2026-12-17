@@ -59,10 +59,9 @@ export const SupervisorMode = Type.Union([Type.Literal("auto"), Type.Literal("ru
 export type SupervisorMode = Static<typeof SupervisorMode>;
 
 /** The mode a new session starts in when nobody picks one, `off` unless the operator saves another: the operator drives
- * that session and no supervisor continues it. `plan-first` submits a plan and stops for approval, and `full-auto`
- * records the plan and carries on to a draft pull request. */
+ * that session and no supervisor continues it, while `autonomous` drives the task to a verified outcome and reports. */
 export const AutonomousDefault = Type.Union([
-  Type.Literal("off"), Type.Literal("plan-first"), Type.Literal("full-auto"),
+  Type.Literal("off"), Type.Literal("autonomous"),
 ], { $id: "AutonomousDefault" });
 export type AutonomousDefault = Static<typeof AutonomousDefault>;
 

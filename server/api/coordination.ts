@@ -4,7 +4,7 @@
 import { Type, type Static } from "typebox";
 
 export const AskKind = Type.Union([
-  Type.Literal("question"), Type.Literal("plan"), Type.Literal("secret"), Type.Literal("decision"),
+  Type.Literal("question"), Type.Literal("secret"), Type.Literal("decision"),
   Type.Literal("stalled"), Type.Literal("failed"), Type.Literal("conflict"), Type.Literal("report"),
 ], { $id: "AskKind" });
 export type AskKind = Static<typeof AskKind>;
@@ -58,7 +58,7 @@ export type AskQuestion = Static<typeof AskQuestion>;
 
 /**
  * One thing the operator must decide, kept by the gateway rather than by a browser or a session's process: a question
- * a chat asked, a plan waiting for approval, a stall, a failure. `id` is also the pending question's id when the ask
+ * a chat asked, a stall, a failure. `id` is also the pending question's id when the ask
  * came from a live question, so answering it in the chat and answering it on the dashboard settle one card.
  */
 export const DurableAsk = Type.Object({
@@ -75,9 +75,6 @@ export const DurableAsk = Type.Object({
   blocks: Type.Optional(Type.String()),
   /** The request that started the work this ask is about ("You asked"). */
   originRequest: Type.Optional(Type.String()),
-  planMarkdown: Type.Optional(Type.String()),
-  /** The plan's digest when the ask was raised: an answer that names another one is stale. */
-  planDigest: Type.Optional(Type.String()),
   /** The live pending question this ask mirrors, when there is one. */
   questionId: Type.Optional(Type.String()),
   prLabel: Type.Optional(Type.String()),
@@ -120,8 +117,6 @@ export const CoordinationSessionRow = Type.Object({
   title: Type.String(),
   group: Type.String(),
   state: CoordinationSessionState,
-  planSummary: Type.Optional(Type.String()),
-  planDigest: Type.Optional(Type.String()),
   branch: Type.Optional(Type.String()),
   prLabel: Type.Optional(Type.String()),
   prUrl: Type.Optional(Type.String()),
@@ -129,7 +124,7 @@ export const CoordinationSessionRow = Type.Object({
   dependsOn: Type.Array(Type.String()),
   /** The files a chief reserved for it, so two sessions never edit one file. */
   files: Type.Array(Type.String()),
-  /** The contract revision the plan was written against, and the one applied. */
+  /** The contract revision the session was written against, and the one applied. */
   contractRev: Type.Number(),
   appliedRev: Type.Number(),
   /** Continuations the supervisor sent since this session last made progress, and the cap it works against. */
@@ -177,9 +172,9 @@ export const GroupCoordinationSummary = Type.Object({
 }, { $id: "GroupCoordinationSummary" });
 export type GroupCoordinationSummary = Static<typeof GroupCoordinationSummary>;
 
-/** The five numbers the dashboard's header shows. */
+/** The four numbers the dashboard's header shows. */
 export const CoordinationCounts = Type.Object({
-  needsYou: Type.Number(), openPlans: Type.Number(), openQuestions: Type.Number(), inFlight: Type.Number(),
+  needsYou: Type.Number(), openQuestions: Type.Number(), inFlight: Type.Number(),
   ready: Type.Number(),
 }, { $id: "CoordinationCounts" });
 export type CoordinationCounts = Static<typeof CoordinationCounts>;
@@ -204,8 +199,6 @@ export const AskAnswerRequest = Type.Object({
   /** One entry per question the card draws, index-aligned with its `questions`; `AskAnswer` is permissive on purpose. */
   answers: Type.Optional(Type.Array(AskAnswer)),
   confirmed: Type.Optional(Type.Boolean()),
-  /** The plan digest the operator saw: an answer that names another one never reaches the session. */
-  expectedPlanDigest: Type.Optional(Type.String()),
   requestId: Type.String(),
 }, { $id: "AskAnswerRequest" });
 export type AskAnswerRequest = Static<typeof AskAnswerRequest>;

@@ -1,7 +1,7 @@
 /** Generated from docs/api.schema.json by scripts/api-schema.ts. Do not edit. */
 import type { SessionPullRequest } from "./github.ts";
 
-export type AutonomousMode = ("off") | ("plan-first") | ("full-auto");
+export type AutonomousMode = ("off") | ("autonomous");
 
 export type GroupSupervisorMode = ("auto") | ("rules-only") | ("off");
 
@@ -45,7 +45,7 @@ export type SessionGoalStatus = ("active") | ("paused") | ("blocked") | ("comple
 
 export type SessionGroup = { "label": string; "cwd"?: string; "workspaceMode"?: ("branch") | ("worktree"); "baseRef"?: string; "worker"?: string; "connectors"?: Record<string, boolean>; "autonomousMode"?: AutonomousMode; "supervisorMode"?: GroupSupervisorMode; "factory"?: SessionGroupFactoryDefaults; "sessions": Array<SessionView>; };
 
-export type SessionGroupCreateRequest = { "name": string; "cwd"?: string; "worker"?: string; "workspaceMode"?: ("branch") | ("worktree") | (""); "baseRef"?: string; "autonomousMode"?: ("off") | ("plan-first") | ("full-auto") | (""); "supervisorMode"?: ("auto") | ("rules-only") | ("off") | (""); "factory"?: SessionGroupFactoryDefaults; };
+export type SessionGroupCreateRequest = { "name": string; "cwd"?: string; "worker"?: string; "workspaceMode"?: ("branch") | ("worktree") | (""); "baseRef"?: string; "autonomousMode"?: ("off") | ("autonomous") | (""); "supervisorMode"?: ("auto") | ("rules-only") | ("off") | (""); "factory"?: SessionGroupFactoryDefaults; };
 
 export type SessionGroupFactoryDefaults = { "cwd"?: string; "pipeline"?: string; "pool"?: string; "worktree"?: boolean; };
 

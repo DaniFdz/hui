@@ -99,9 +99,9 @@ test("empty New session defaults are stored as unset", async () => {
 
 test("group settings persist and clear autonomousMode and supervisorMode overrides", async () => {
   await writeRegistry([]);
-  const created = await create({ name: "Payments", autonomousMode: "full-auto", supervisorMode: "rules-only" });
+  const created = await create({ name: "Payments", autonomousMode: "autonomous", supervisorMode: "rules-only" });
   assert.equal(created?.status, 200);
-  assert.deepEqual(await readSessionGroups(), [{ label: "Payments", autonomousMode: "full-auto", supervisorMode: "rules-only" }]);
+  assert.deepEqual(await readSessionGroups(), [{ label: "Payments", autonomousMode: "autonomous", supervisorMode: "rules-only" }]);
 
   const patch = (label: string, body: Record<string, unknown>) => routes.handle({
     method: "PATCH",

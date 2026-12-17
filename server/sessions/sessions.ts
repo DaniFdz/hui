@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 
 import { CONFIG_DIR } from "../paths.ts";
-import { isAutonomousMode, isGroupSupervisorMode } from "../api/sessions.ts";
+import { isGroupSupervisorMode, storedAutonomousMode } from "../api/sessions.ts";
 import type {
   AutonomousMode, GroupSupervisorMode, ProgressCard, SessionGoal, SessionGoalAttempt, SessionGoalMetric, SessionGoalStatus,
 } from "../api/sessions.ts";
@@ -51,8 +51,7 @@ export type SessionRecord = {
   thinking?: string;
   /** Fast mode on, for the models that have one (`RuntimeModel.fast`). */
   fast?: boolean;
-  /** Autonomous mode on: the session leads its own task and reports each stop to its chief of staff. Older records
-   * carry only this boolean, which `resolveAutonomousMode` reads as `plan-first`. */
+  /** Autonomous mode on: the session leads its own task and reports each stop to its chief of staff. */
   autonomous?: boolean;
   /** How much the session decides on its own; absent on a record that was never given a mode, and on every session
    * that is not Autonomous (`autonomous` is then absent too). */
@@ -462,9 +461,8 @@ function toRecord(raw: unknown): SessionRecord | undefined {
     ...(model ? { model } : {}),
     ...(thinking ? { thinking } : {}),
     ...(raw["fast"] === true ? { fast: true } : {}),
-    ...(raw["autonomous"] === true ? { autonomous: true } : {}),
-    ...(isAutonomousMode(raw["autonomousMode"]) && raw["autonomousMode"] !== "off"
-      ? { autonomous: true, autonomousMode: raw["autonomousMode"] }
+    ...(storedAutonomousMode(raw["autonomousMode"]) === "autonomous"
+      ? { autonomous: true, autonomousMode: "autonomous" as const }
       : {}),
     ...(runStartedAt ? { runStartedAt } : {}),
     ...(runPrompt ? { runPrompt } : {}),
@@ -565,14 +563,16 @@ function toGroupConfig(raw: unknown): SessionGroupConfig | undefined {
   const supervisorMode = raw["supervisorMode"];
   const factory = toGroupFactoryDefaults(raw["factory"]);
   if (workspaceMode !== undefined && workspaceMode !== "branch" && workspaceMode !== "worktree") return undefined;
-  // A stored mode the registry cannot read invalidates the whole group record, as a bad environment does.
-  if (autonomousMode !== undefined && !isAutonomousMode(autonomousMode)) return undefined;
+  // A stored mode the registry cannot read invalidates the whole group record, as a bad environment does; one of the
+  // modes HUI used to carry reads as the mode it means today.
+  if (autonomousMode !== undefined && typeof autonomousMode !== "string") return undefined;
   if (supervisorMode !== undefined && !isGroupSupervisorMode(supervisorMode)) return undefined;
   if (factory === null) return undefined;
   return { label, ...(cwd ? { cwd } : {}),
     ...(workspaceMode ? { workspaceMode } : {}), ...(baseRef ? { baseRef } : {}),
     ...(worker ? { worker } : {}), ...(connectors ? { connectors } : {}),
-    ...(autonomousMode ? { autonomousMode } : {}), ...(supervisorMode ? { supervisorMode } : {}),
+    ...(autonomousMode !== undefined ? { autonomousMode: storedAutonomousMode(autonomousMode) } : {}),
+    ...(supervisorMode ? { supervisorMode } : {}),
     ...(factory ? { factory } : {}) };
 }
 
@@ -631,12 +631,13 @@ export async function readRegistry(): Promise<SessionRecord[]> {
 }
 
 /**
- * The mode a session runs in: the three-way field when it has one, else the boolean older records carry (`plan-first`
- * when on), else `off`. A session that is not Durable cannot run autonomously at all, so it reads `off`.
+/**
+ * The mode a session runs in: its stored mode, where the values HUI used to carry read as what they mean today (see
+ * `storedAutonomousMode`). A record that only carries the older boolean reads `off`: that boolean meant the removed
+ * plan-first mode. A session that is not Durable cannot run autonomously at all, so it reads `off`.
  */
 export function resolveAutonomousMode(record: Pick<SessionRecord, "autonomous" | "autonomousMode" | "tool" | "bot" | "subagent">): AutonomousMode {
-  if (record.autonomousMode && record.autonomousMode !== "off") return record.autonomousMode;
-  return record.autonomous === true ? "plan-first" : "off";
+  return record.autonomousMode === undefined ? "off" : storedAutonomousMode(record.autonomousMode);
 }
 
 export async function readSessionGroups(): Promise<SessionGroupConfig[]> {

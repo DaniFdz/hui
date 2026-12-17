@@ -408,9 +408,8 @@ export class DashboardController implements ReactiveController {
    * and every other ask keeps the one option, the words, or the confirmation it always sent. */
   #answerBody(ask: DurableAsk, confirmed?: boolean): AskAnswerRequest | undefined {
     if (confirmed !== undefined) return { requestId: this.#requestId(ask.id, JSON.stringify({ confirmed })), confirmed };
-    const digest = ask.planDigest ? { expectedPlanDigest: ask.planDigest } : {};
     if (ask.questions?.length) {
-      const answer = { answers: askAnswerEntries(ask, this.askDraftsByAsk), ...digest };
+      const answer = { answers: askAnswerEntries(ask, this.askDraftsByAsk) };
       return { requestId: this.#requestId(ask.id, JSON.stringify(answer)), ...answer };
     }
     const [draft] = askDrafts(ask, this.askDraftsByAsk);
@@ -419,7 +418,6 @@ export class DashboardController implements ReactiveController {
     const answer: Omit<AskAnswerRequest, "requestId"> = {
       ...(option ? { optionId: option.id } : {}),
       ...(text ? { text } : {}),
-      ...digest,
     };
     if (!option && !text) return undefined;
     return { requestId: this.#requestId(ask.id, JSON.stringify(answer)), ...answer };

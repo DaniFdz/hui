@@ -89,7 +89,6 @@ const SERIES_COLORS = ["var(--session-color-blue)", "var(--session-color-green)"
 /** What each kind of decision is called on its card. */
 const ASK_KIND_LABELS: Readonly<Record<AskKind, string>> = {
   question: "Question",
-  plan: "Plan",
   secret: "Secret",
   decision: "Decision",
   stalled: "Stalled",
@@ -100,10 +99,10 @@ const ASK_KIND_LABELS: Readonly<Record<AskKind, string>> = {
 
 /**
  * The kinds a card may be put aside. A live question — one a session is blocked on right now — is settled by answering
- * it, which is what the session is waiting for; a plan, a stall, a failure, a conflict or a report is the board's own
- * card, so dismissing it only stops it asking.
+ * it, which is what the session is waiting for; a decision, a stall, a failure, a conflict or a report is the board's
+ * own card, so dismissing it only stops it asking.
  */
-const DISMISSIBLE_KINDS: ReadonlySet<AskKind> = new Set(["plan", "decision", "stalled", "failed", "conflict", "report"]);
+const DISMISSIBLE_KINDS: ReadonlySet<AskKind> = new Set(["decision", "stalled", "failed", "conflict", "report"]);
 
 /** What the status board says a session is doing, when that is worth a chip in the lane it is drawn in. */
 const COORDINATION_STATE_LABELS: Readonly<Record<CoordinationSessionState, string>> = {
@@ -600,17 +599,6 @@ function planSection(card: ProgressCard) {
   </section>`;
 }
 
-/** The plan the status board holds for a session whose runtime has written no progress card: its summary under the same
- * Plan heading, with the state word the board records beside it. The only board field the panel keeps — a plan is what
- * the operator opens the row to read, and the folded row's chips already say what else the board adds. */
-function boardPlanSection(row: CoordinationSessionRow) {
-  return html`<section class="dashboard-detail__section" data-testid="dashboard-detail-plan">
-    <h4 class="dashboard-detail__heading">Plan</h4>
-    <p class="dashboard-detail__value">${row.planSummary}</p>
-    <p class="dashboard-detail__note">${COORDINATION_STATE_LABELS[row.state]}</p>
-  </section>`;
-}
-
 /** The sessions working under this one, each linking into its own session, and how many the panel leaves out. */
 function helpersSection(children: readonly SessionView[], props: DashboardProps) {
   if (!children.length) return nothing;
@@ -641,12 +629,11 @@ function failureSection(session: SessionView) {
 /** What a row's own status says when it opens, in the chat's Run status shape: what the session is in one line, its
  * plan and the step in hand, its goal with the run it is measured against, the helpers working for it and, when it
  * stopped, why. Folded, none of it is built. */
-function rowDetail(session: SessionView, props: DashboardProps, rows: ReadonlyMap<string, CoordinationSessionRow>, children: readonly SessionView[]) {
-  const boardRow = rows.get(session.id);
+function rowDetail(session: SessionView, props: DashboardProps, _rows: ReadonlyMap<string, CoordinationSessionRow>, children: readonly SessionView[]) {
   const plan = session.progress ? planSection(session.progress) : nothing;
   return html`<div class="dashboard-detail" id=${`dashboard-detail-${session.id}`} data-testid="dashboard-detail" role="group" aria-label=${`Status of ${session.title}`}>
     ${stateSection(session)}
-    ${plan === nothing && boardRow?.planSummary ? boardPlanSection(boardRow) : plan}
+    ${plan}
     ${session.goal ? goalSection(session.goal) : nothing}
     ${helpersSection(children, props)}
     ${failureSection(session)}
@@ -843,7 +830,7 @@ function askCard(ask: DurableAsk, props: DashboardProps, sessions: ReadonlyMap<s
   const contextId = `dashboard-ask-context-${ask.id}`;
   // A card the board raised from a live question often has nothing but its question: the panel says so rather than
   // drawing an empty box, and the toggle still opens it.
-  const hasContext = Boolean(ask.blocks || ask.originRequest || ask.why || ask.evidence.length || ask.planMarkdown);
+  const hasContext = Boolean(ask.blocks || ask.originRequest || ask.why || ask.evidence.length);
   const group = ask.group ? sessionGroupLabel(ask.group) : nothing;
   // The record a card carries leads, as it always has; a card carrying none links what the session that asked opened.
   const pullRequests = sessions.get(ask.sessionId)?.pullRequests ?? [];
@@ -876,7 +863,6 @@ function askCard(ask: DurableAsk, props: DashboardProps, sessions: ReadonlyMap<s
       ${ask.evidence.length ? html`<div class="dashboard-ask__context-line"><span class="dashboard-ask__context-label">Evidence</span><p class="dashboard-ask__chips">${ask.evidence.map((evidence) => evidence.href
         ? html`<a class="dashboard-chip dashboard-chip--evidence" href=${evidence.href} target="_blank" rel="noreferrer noopener" data-hui-tooltip=${evidence.detail ?? nothing}>${evidence.label}</a>`
         : chip("evidence", evidence.label, undefined, evidence.detail))}</p></div>` : nothing}
-      ${ask.planMarkdown ? html`<div class="dashboard-ask__context-line"><span class="dashboard-ask__context-label">Plan</span><pre class="dashboard-ask__plan" data-testid="dashboard-ask-plan" tabindex="0">${ask.planMarkdown}</pre></div>` : nothing}
     </div>` : nothing}
     ${confirm ? askConfirm(ask, props) : several
       ? html`${askStepper(step, questions.length)}${askQuestionBlock(ask, questions[step]!, drafts[step]!, step, questions.length, props, pullRequests)}`
