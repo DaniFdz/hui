@@ -187,7 +187,8 @@ Every release publishes the phone app beside the CLI archive: the APK, the IPA,
 a SideStore source file and a `.sha256` for each, from the same commit as
 `hui-<version>.tgz`. The rolling `nightly` prerelease carries the same files; its
 IPA and SideStore source are attached when the macOS build finishes a few minutes
-after the archive, so a macOS runner outage delays only them.
+after the archive, so a macOS runner outage delays only them, and until they land
+the nightly SideStore address returns nothing.
 
 Sharing from another app is the quickest way to start a session on the phone:
 choose HUI in the Share sheet and New Session opens with the shared text already

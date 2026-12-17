@@ -42,16 +42,28 @@ jobs:
           set -euo pipefail
           # One API call for both the commit and its assets: the commit on the first line, then one asset name per line.
           listing="$(gh release view nightly --json targetCommitish,assets --jq '.targetCommitish, (.assets[]?.name)' 2>/dev/null || true)"
-          sha="$(printf '%s\n' "$listing" | head -1)"
-          if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then
+          # Shell builtins and a here-string, never a pipe into head or grep: under pipefail the writer's SIGPIPE
+          # becomes a failed step once the listing outgrows a pipe buffer, which would abort the job.
+          sha="${listing%%$'\n'*}"
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
             echo "No nightly release with a commit target; skipping."
             exit 0
           fi
-          # A nightly version ends in `.g<sha7>`, so the IPA of a commit is `hui-<version>.ipa` ending in `.g<sha7>.ipa`.
-          # Finding one means this commit's macOS work already landed and nothing has to be built again.
+          # A nightly version ends in `.g<sha7>`, so this commit's files are `hui-<version>.ipa` and its checksum, beside
+          # `hui-sidestore.json` and its checksum. Only the whole set means the macOS work already landed: a run
+          # interrupted mid-upload leaves the IPA without its checksum or source, and the next run repairs it.
           short="${sha:0:7}"
-          if printf '%s\n' "$listing" | tail -n +2 | grep -Eq "\.g${short}\.ipa$"; then
-            echo "The nightly for ${short} already carries its IPA; skipping."
+          ipa=0 ipa_sum=0 source=0 source_sum=0
+          while IFS= read -r name; do
+            case "$name" in
+              *".g${short}.ipa") ipa=1 ;;
+              *".g${short}.ipa.sha256") ipa_sum=1 ;;
+              hui-sidestore.json) source=1 ;;
+              hui-sidestore.json.sha256) source_sum=1 ;;
+            esac
+          done <<< "$listing"
+          if [ "$ipa" = 1 ] && [ "$ipa_sum" = 1 ] && [ "$source" = 1 ] && [ "$source_sum" = 1 ]; then
+            echo "The nightly for ${short} already carries its IPA, its checksum and the SideStore source; skipping."
             exit 0
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
@@ -84,13 +96,17 @@ jobs:
       - name: Read the version this nightly publishes
         id: version
         env:
-          # actions sets GITHUB_SHA to the revision that started this run and `scripts/nightly-version.mjs` prefers it
-          # over the checked-out commit, so it is pointed at the commit the release targets explicitly.
-          GITHUB_SHA: ${{ needs.need.outputs.sha }}
+          # actions sets GITHUB_SHA to the revision that started this run — the default branch's tip for
+          # workflow_run, schedule and workflow_dispatch — and a step env cannot override a default GITHUB_*
+          # variable. `scripts/nightly-version.mjs` prefers it over the checked-out commit, so it is unset here and
+          # the script derives the version from the commit `actions/checkout` put at HEAD, which is the target.
+          TARGET_SHA: ${{ needs.need.outputs.sha }}
         run: |
           set -euo pipefail
-          version="$(node scripts/nightly-version.mjs)"
+          version="$(env -u GITHUB_SHA node scripts/nightly-version.mjs)"
           test -n "$version"
+          # The version has to name the commit the release targets, or the IPA's name would not match the release.
+          test "${version##*g}" = "${TARGET_SHA:0:7}"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           # CFBundleVersion carries the commit time in minutes, as Android's versionCode does.
           echo "code=$(( $(git log -1 --format=%ct) / 60 ))" >> "$GITHUB_OUTPUT"
@@ -160,6 +176,8 @@ jobs:
       # The nightly may have moved on while this IPA was building: the retry runs every half hour and a newer main
       # commit publishes its own nightly. Attaching an IPA for an older commit would hand SideStore an update whose
       # version is behind the release it sits in, so the current target is read again and a stale IPA is dropped.
+      # The recheck and the upload are two API calls, so a publish landing in between can still attach a stale IPA;
+      # the next scheduled run repairs the release.
       - name: Attach the IPA while the nightly still targets this commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -168,17 +186,17 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          current="$(gh release view nightly --json targetCommitish --jq .targetCommitish)"
-          test -n "$current"
+          current="$(gh release view nightly --json targetCommitish --jq .targetCommitish 2>/dev/null || true)"
           if [ "$current" != "$TARGET_SHA" ]; then
-            echo "The nightly now targets $current, not $TARGET_SHA; this IPA is dropped instead of attached."
+            echo "The nightly now targets ${current:-nothing}, not $TARGET_SHA; this IPA is dropped instead of attached."
             exit 0
           fi
           gh release upload nightly "hui-$VERSION.ipa" "hui-$VERSION.ipa.sha256" hui-sidestore.json hui-sidestore.json.sha256 --clobber
   # The installed-package proof resolves installation paths and launches the desktop shell differently on macOS, which
   # the Linux job in `nightly.yml` never sees. Async proof, not a publish gate: it reads nothing and uploads nothing,
-  # so it inherits the workflow's read-only permissions. Gated on the need job's commit so the twice-hourly retry spends
-  # no macOS minutes once the IPA exists, and a failed proof is retried by the same cron.
+  # so it inherits the workflow's read-only permissions. It is gated on the same commit as the IPA so the twice-hourly
+  # cron spends no macOS minutes once the IPA exists; a proof that fails after the IPA landed waits for the next
+  # nightly instead of holding the release back.
   package-macos:
     needs: need
     if: needs.need.outputs.sha != ''
