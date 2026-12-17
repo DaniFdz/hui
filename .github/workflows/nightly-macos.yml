@@ -1,0 +1,200 @@
+name: Nightly macOS
+# The asynchronous macOS half of the nightly release, kept out of `nightly.yml` so a macOS runner that never arrives
+# cannot gate or freeze the rolling `nightly` prerelease `hui update --nightly` installs: `nightly.yml` proves and
+# publishes the archive and the APK on Ubuntu runners, and the unsigned IPA, the SideStore source pointing at it and the
+# macOS installed-package proof happen here, afterwards. A macOS outage delays only these files.
+#
+# Every trigger reads the commit to build from the `nightly` release's own targetCommitish, so the run after a publish,
+# the scheduled retry and a manual dispatch all decide identically, and a Nightly run that never published (or failed)
+# costs nothing here.
+on:
+  # The normal path: `nightly-publish.yml` just replaced the release, whose commit has no IPA yet.
+  workflow_run:
+    workflows: ["Nightly publish"]
+    types: [completed]
+  # The retry: a macOS job that could not get a runner, or failed, leaves that nightly without its IPA until a later
+  # run finds it missing. Twice an hour, off the hour so the retry does not queue behind a publish.
+  schedule:
+    - cron: "17,47 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  # A newer nightly supersedes one still building, and its IPA would be dropped anyway.
+  group: nightly-macos
+  cancel-in-progress: true
+jobs:
+  # Which commit still needs its macOS work, if any. No event payload is consulted: the `nightly` release's own
+  # targetCommitish is the single source of truth, so all three triggers behave the same and a Nightly run that failed
+  # or published nothing is a natural skip. The job only asks the API, so it runs on Ubuntu.
+  need:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.target.outputs.sha }}
+    steps:
+      - name: Read the commit the nightly release targets
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # One API call for both the commit and its assets: the commit on the first line, then one asset name per line.
+          listing="$(gh release view nightly --json targetCommitish,assets --jq '.targetCommitish, (.assets[]?.name)' 2>/dev/null || true)"
+          sha="$(printf '%s\n' "$listing" | head -1)"
+          if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "No nightly release with a commit target; skipping."
+            exit 0
+          fi
+          # A nightly version ends in `.g<sha7>`, so the IPA of a commit is `hui-<version>.ipa` ending in `.g<sha7>.ipa`.
+          # Finding one means this commit's macOS work already landed and nothing has to be built again.
+          short="${sha:0:7}"
+          if printf '%s\n' "$listing" | tail -n +2 | grep -Eq "\.g${short}\.ipa$"; then
+            echo "The nightly for ${short} already carries its IPA; skipping."
+            exit 0
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+  # The unsigned IPA for the nightly's commit and the SideStore source that points at it; nothing on Linux can archive
+  # for a device. CODE_SIGNING_ALLOWED=NO leaves the signature to SideStore, which signs it with the user's own Apple
+  # ID (owner decision O1). It writes to the release itself, hence the job's own write permission.
+  ios:
+    needs: need
+    if: needs.need.outputs.sha != ''
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The commit the release targets, never the revision that triggered this run.
+          ref: ${{ needs.need.outputs.sha }}
+          # The build number is the commit time, which lives in the commit object itself.
+          fetch-depth: 1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+      # Match the npm major used to generate the committed lockfile.
+      - run: npm install -g npm@11
+      - run: npm ci --ignore-scripts
+      - run: npm run mobile:build
+      - run: npx cap sync ios
+      - name: Read the version this nightly publishes
+        id: version
+        env:
+          # actions sets GITHUB_SHA to the revision that started this run and `scripts/nightly-version.mjs` prefers it
+          # over the checked-out commit, so it is pointed at the commit the release targets explicitly.
+          GITHUB_SHA: ${{ needs.need.outputs.sha }}
+        run: |
+          set -euo pipefail
+          version="$(node scripts/nightly-version.mjs)"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # CFBundleVersion carries the commit time in minutes, as Android's versionCode does.
+          echo "code=$(( $(git log -1 --format=%ct) / 60 ))" >> "$GITHUB_OUTPUT"
+      # The notes `nightly-publish.yml` wrote for the nightly release, worded the same here because the SideStore source
+      # shows them as what is new in this version.
+      - name: Write the nightly notes
+        env:
+          NIGHTLY_SHA: ${{ needs.need.outputs.sha }}
+        run: |
+          set -euo pipefail
+          printf 'Built from [%s](https://github.com/%s/commit/%s) on main. Install it with %s; it is not a stable release.\n' \
+            "${NIGHTLY_SHA:0:7}" "$GITHUB_REPOSITORY" "$NIGHTLY_SHA" "\`hui update --nightly\`" > notes.md
+      - name: Archive the app for a device, unsigned
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          CODE: ${{ steps.version.outputs.code }}
+        run: |
+          set -euo pipefail
+          xcodebuild -project mobile/ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/hui.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$CODE" \
+            archive | tee "$RUNNER_TEMP/xcodebuild-archive.log" | tail -20
+      - name: Package the unsigned IPA and check its version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          CODE: ${{ steps.version.outputs.code }}
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/hui.xcarchive/Products/Applications/App.app"
+          test -d "$app"
+          short=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Info.plist")
+          build=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$app/Info.plist")
+          echo "archive: $short ($build); the build was given $VERSION ($CODE)"
+          # SideStore repeats both in its source and refuses an IPA whose Info.plist disagrees, so a placeholder that
+          # never got overridden fails here instead of on a user's phone.
+          [ "$short" = "$VERSION" ]
+          [ "$build" = "$CODE" ]
+          # The Share Extension is what lets the app answer "Share to HUI"; an app whose appex was not embedded archives
+          # just the same, so the bundle is read here and the IPA's own listing below.
+          appex="$app/PlugIns/ShareExtension.appex"
+          test -d "$appex"
+          test "$(/usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" "$appex/Info.plist")" = "com.apple.share-services"
+          test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$appex/Info.plist")" = "$short"
+          test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$appex/Info.plist")" = "$build"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$app" "$RUNNER_TEMP/Payload/App.app"
+          (cd "$RUNNER_TEMP" && zip -qry "hui-$VERSION.ipa" Payload)
+          mv "$RUNNER_TEMP/hui-$VERSION.ipa" .
+          unzip -l "hui-$VERSION.ipa" > "$RUNNER_TEMP/ipa-listing.txt"
+          head -5 "$RUNNER_TEMP/ipa-listing.txt"
+          grep -q "Payload/App.app/PlugIns/ShareExtension.appex/" "$RUNNER_TEMP/ipa-listing.txt"
+          # macOS has no sha256sum; shasum writes the same "<hash>  <file>" line it would.
+          shasum -a 256 "hui-$VERSION.ipa" > "hui-$VERSION.ipa.sha256"
+      - name: Write the SideStore source
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          CODE: ${{ steps.version.outputs.code }}
+        run: |
+          set -euo pipefail
+          node scripts/sidestore-source.mjs \
+            --repository "$GITHUB_REPOSITORY" --tag nightly \
+            --version "$VERSION" --build "$CODE" \
+            --ipa "hui-$VERSION.ipa" --notes notes.md \
+            --out hui-sidestore.json --beta
+          shasum -a 256 hui-sidestore.json > hui-sidestore.json.sha256
+      # The nightly may have moved on while this IPA was building: the retry runs every half hour and a newer main
+      # commit publishes its own nightly. Attaching an IPA for an older commit would hand SideStore an update whose
+      # version is behind the release it sits in, so the current target is read again and a stale IPA is dropped.
+      - name: Attach the IPA while the nightly still targets this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ needs.need.outputs.sha }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          current="$(gh release view nightly --json targetCommitish --jq .targetCommitish)"
+          test -n "$current"
+          if [ "$current" != "$TARGET_SHA" ]; then
+            echo "The nightly now targets $current, not $TARGET_SHA; this IPA is dropped instead of attached."
+            exit 0
+          fi
+          gh release upload nightly "hui-$VERSION.ipa" "hui-$VERSION.ipa.sha256" hui-sidestore.json hui-sidestore.json.sha256 --clobber
+  # The installed-package proof resolves installation paths and launches the desktop shell differently on macOS, which
+  # the Linux job in `nightly.yml` never sees. Async proof, not a publish gate: it reads nothing and uploads nothing,
+  # so it inherits the workflow's read-only permissions. Gated on the need job's commit so the twice-hourly retry spends
+  # no macOS minutes once the IPA exists, and a failed proof is retried by the same cron.
+  package-macos:
+    needs: need
+    if: needs.need.outputs.sha != ''
+    runs-on: macos-latest
+    # The macOS runner is slower than the Linux one; the same proof takes up to seven minutes there, and its own budget
+    # is in e2e/package.test.ts.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.need.outputs.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+      # Match the npm major used to generate the committed lockfile.
+      - run: npm install -g npm@11
+      - run: npm ci --ignore-scripts
+      - run: npm run test:package

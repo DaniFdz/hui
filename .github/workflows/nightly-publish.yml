@@ -2,6 +2,10 @@ name: Nightly publish
 # Replaces the rolling `nightly` prerelease once a Nightly workflow run on `main` finishes green. Kept in a separate
 # workflow with `cancel-in-progress: false` so a newer `main` push superseding validation in `nightly.yml` can never
 # interrupt a publish between deleting and recreating the `nightly` release.
+#
+# Only the artifacts the Ubuntu gate produced are published here. The unsigned IPA and the SideStore source are attached
+# asynchronously by `.github/workflows/nightly-macos.yml` after this publish, so a macOS runner outage delays only them
+# and never the archive `hui update --nightly` installs.
 on:
   workflow_run:
     workflows: ["Nightly"]
@@ -33,11 +37,6 @@ jobs:
           name: nightly-apk
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: nightly-ipa
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ github.token }}
       - name: Replace the nightly prerelease
         env:
           GH_TOKEN: ${{ github.token }}
@@ -64,7 +63,5 @@ jobs:
             "${NIGHTLY_SHA:0:7}" "$GH_REPO" "$NIGHTLY_SHA" "\`hui update --nightly\`" > notes.md
           gh release create nightly "hui-$NIGHTLY_VERSION.tgz" "hui-$NIGHTLY_VERSION.tgz.sha256" \
             "hui-$NIGHTLY_VERSION.apk" "hui-$NIGHTLY_VERSION.apk.sha256" \
-            "hui-$NIGHTLY_VERSION.ipa" "hui-$NIGHTLY_VERSION.ipa.sha256" \
-            hui-sidestore.json hui-sidestore.json.sha256 \
             --prerelease --latest=false --target "$NIGHTLY_SHA" \
             --title "Nightly $NIGHTLY_VERSION" --notes-file notes.md

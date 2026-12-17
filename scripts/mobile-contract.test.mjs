@@ -253,15 +253,21 @@ test("the extension's link opens the scheme the app registers, under the host an
   assert.match(scene, /query\("url"\)/u, "reading the same query");
 });
 
-test("both workflows refuse a build whose Share Extension is missing from the app", async () => {
+test("every workflow that builds an IPA refuses a build whose Share Extension is missing from the app", async () => {
   const ios = await read(".github/workflows/ios.yml");
   assert.match(ios, /Check the Share Extension is embedded/u, "ios-smoke reads the built bundle, not only the project file");
   assert.match(ios, /test -d "\$app\/PlugIns"/u, "the app must have embedded something");
   assert.match(ios, /com\.apple\.share-services/u, "and the point identifier has to be the one the sheet lists");
-  const release = await read(".github/workflows/release.yml");
   const appex = 'appex="$app/PlugIns/ShareExtension.appex"';
-  assert.ok(release.includes(appex), "the release reads the appex out of the archive's app");
   // The check has to run before the Payload is zipped: an IPA built from an app without the appex cannot be repaired.
-  assert.ok(release.indexOf(appex) < release.indexOf('mkdir -p "$RUNNER_TEMP/Payload"'), "the appex is checked before the IPA is built");
-  assert.match(release, /grep -q "Payload\/App\.app\/PlugIns\/ShareExtension\.appex\/"/u, "and the IPA's own listing has to carry it");
+  for (const [name, expectation] of [
+    [".github/workflows/release.yml", "the release"],
+    // The nightly IPA comes from its own workflow since the macOS work moved out of the publish gate.
+    [".github/workflows/nightly-macos.yml", "the nightly"],
+  ]) {
+    const ipa = await read(name);
+    assert.ok(ipa.includes(appex), `${name} reads the appex out of the archive's app`);
+    assert.ok(ipa.indexOf(appex) < ipa.indexOf('mkdir -p "$RUNNER_TEMP/Payload"'), `the appex is checked before ${expectation} IPA is built`);
+    assert.match(ipa, /grep -q "Payload\/App\.app\/PlugIns\/ShareExtension\.appex\/"/u, `and ${expectation} IPA's own listing has to carry it`);
+  }
 });
