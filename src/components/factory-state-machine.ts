@@ -19,6 +19,7 @@ import {
   formatFactoryDuration,
   selectedStateDetail,
   stateCardPercent,
+  stateCardRect,
   type FactoryStateCard,
   type FactoryStateDetail,
   type FactoryStateEdge,
@@ -141,6 +142,21 @@ function renderEdgeDetail(
   </section>`;
 }
 
+/** The header's status pill: the lane's own status, with the stage it is at while it works. */
+function laneStatusPill(lane: FactoryLane): { label: string; tone: "accent" | "warn" | "ok" | "danger" | "muted" } {
+  const stage = lane.currentStageId ? ` · ${lane.currentStageId}` : "";
+  switch (lane.status) {
+    case "running": return { label: `Running${stage}`, tone: "accent" };
+    case "waiting_decision": return { label: `Waiting${stage}`, tone: "warn" };
+    case "queued": return { label: "Queued", tone: "muted" };
+    case "blocked": return { label: `Blocked${stage}`, tone: "danger" };
+    case "paused": return { label: "Paused", tone: "warn" };
+    case "completed": return { label: "Done", tone: "ok" };
+    case "closed": return { label: "Closed", tone: "muted" };
+    case "failed": return { label: "Failed", tone: "danger" };
+  }
+}
+
 function renderStateCard(
   model: FactoryStateMachineModel,
   state: FactoryStateCard,
@@ -155,6 +171,8 @@ function renderStateCard(
   if (active) classes.push("factory-state-machine__state--active");
   if (selected) classes.push("factory-state-machine__state--selected");
   classes.push(`factory-state-machine__state--${state.kind}`);
+  const mark = state.kind === "waiting" ? "factory-state-machine__dot factory-state-machine__waiting" : state.kind === "error" ? "factory-state-machine__dot factory-state-machine__error-mark" : "factory-state-machine__dot";
+  const tiles = state.tools.slice(0, 3);
   return html`<button
     type="button"
     class=${classes.join(" ")}
@@ -166,11 +184,16 @@ function renderStateCard(
     style=${`left:${box.left}%;top:${box.top}%;width:${box.width}%;height:${box.height}%`}
     @click=${() => handlers.onStateClick(state.id)}
   >
-    <span class="factory-state-machine__label">${state.label}</span>
-    ${state.kind === "final" ? html`<span class="factory-state-machine__bullseye" aria-hidden="true"></span>` : nothing}
-    ${state.kind === "waiting" ? html`<span class="factory-state-machine__waiting" aria-hidden="true"></span>` : nothing}
-    ${state.kind === "error" ? html`<span class="factory-state-machine__error-mark" aria-hidden="true"></span>` : nothing}
-    <span class="factory-state-machine__meta">${`${state.visits} visits · ${formatFactoryDuration(state.timeMs)} · ${state.tools.length} tools`}</span>
+    <span class="factory-state-machine__label-row">
+      <span class=${mark} aria-hidden="true"></span>
+      <span class="factory-state-machine__label">${state.label}</span>
+      ${state.kind === "final" ? html`<span class="factory-state-machine__bullseye" aria-hidden="true"></span>` : nothing}
+    </span>
+    <span class="factory-state-machine__meta-row">
+      <span class="factory-state-machine__meta">${`${formatFactoryDuration(state.timeMs)} · ${state.visits}×`}</span>
+      <span class="factory-state-machine__tools" aria-hidden="true">${tiles.map((tool) => html`<span class="factory-state-machine__tool" data-hui-tooltip=${tool}>${tool.replace(/^factory-/u, "").slice(0, 2).toUpperCase()}</span>`)}</span>
+      <span class="factory-state-machine__tool-count" aria-hidden="true">${state.tools.length === 0 ? "" : `${state.tools.length} tools`}</span>
+    </span>
   </button>`;
 }
 
@@ -199,6 +222,12 @@ export function renderFactoryStateMachine(
     edge.from === selectedState?.id ||
     edge.to === selectedState?.id;
   const badges = model.edges.filter((edge) => edge.count > 0);
+  const transitions = model.edges.reduce((total, edge) => total + edge.count, 0);
+  const status = laneStatusPill(lane);
+  const first = model.states[0];
+  const firstRect = first ? stateCardRect(model, first) : undefined;
+  const startY = firstRect ? firstRect.y + firstRect.height / 2 : model.height / 2;
+  const startEnd = firstRect ? firstRect.x : 12;
   return html`<div
     class="factory-state-machine"
     role="group"
@@ -207,7 +236,15 @@ export function renderFactoryStateMachine(
     style=${`--hui-fsm-rows:${model.rows}`}
     @keydown=${handlers.onKeydown}
   >
-    <div class="factory-state-machine__board" style=${`aspect-ratio:${model.width} / ${model.height}`}>
+    <header class="factory-state-machine__bar">
+      <span class="factory-state-machine__bar-mark" aria-hidden="true">✦</span>
+      <span class="factory-state-machine__bar-name">${lane.title}</span>
+      <span class="factory-state-machine__bar-model">${lane.pipeline.name}</span>
+      <span class="factory-state-machine__bar-spacer"></span>
+      <span class="factory-state-machine__bar-count">${transitions} ${transitions === 1 ? "transition" : "transitions"}</span>
+      <span class="factory-state-machine__bar-status" data-tone=${status.tone}>${status.label}</span>
+    </header>
+    <div class="factory-state-machine__board">
       <svg
         class="factory-state-machine__edges"
         viewBox=${`0 0 ${model.width} ${model.height}`}
@@ -220,6 +257,10 @@ export function renderFactoryStateMachine(
           data-kind=${edge.kind}
           d=${edgePath(model, edge)}
         ></path>`)}
+        <g class="factory-state-machine__start">
+          <circle cx="4" cy=${startY} r="4"></circle>
+          <path d=${`M 8 ${startY} L ${startEnd} ${startY}`}></path>
+        </g>
       </svg>
       ${model.states.map((state) => renderStateCard(model, state, view, currentId, handlers))}
       ${badges.map((edge) => {
@@ -235,7 +276,7 @@ export function renderFactoryStateMachine(
           aria-expanded=${String(selected)}
           style=${`left:${badge.left}%;top:${badge.top}%`}
           @click=${() => handlers.onEdgeClick(edge.id)}
-        >${edge.count}</button>`;
+        >${edge.count}×</button>`;
       })}
     </div>
     ${detail

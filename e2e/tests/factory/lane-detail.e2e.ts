@@ -38,7 +38,7 @@ test("the Lane Detail draws the Agent State Machine, opens a waiting state from 
   await expect(timeline).toBeVisible();
   await expect(timeline.getByLabel("Plan", { exact: true })).toBeVisible();
   await expect(timeline.getByRole("button", { name: /^Verify, Verify · attempt 2, Waiting for you/u })).toBeVisible();
-  await expect(timeline.getByText("1 task needs you")).toBeAttached();
+  await expect(timeline.getByText("1 needs you")).toBeAttached();
   await expect(screen.getByTestId("factory-agent-handoffs").getByTestId("factory-agent-handoff")).toHaveCount(3);
   // Pressing the waiting block opens its decision with Approve focused; Escape closes it and returns to the block.
   const waitingBlock = timeline.getByRole("button", { name: /^Verify, Verify · attempt 2, Waiting for you/u });
@@ -59,7 +59,7 @@ test("the Lane Detail draws the Agent State Machine, opens a waiting state from 
   // The diagram: the group names itself, one button per state, and the waiting state says so.
   const machine = screen.getByLabel("Agent State Machine");
   await expect(machine).toBeVisible();
-  const waiting = machine.getByRole("button", { name: /^Verify \d+ visits/u });
+  const waiting = machine.getByRole("button", { name: /^Verify \d/u });
   await expect(waiting).toHaveAttribute("data-kind", "waiting");
   await expect(waiting).toHaveAttribute("aria-expanded", "false");
   await expect.poll(async () => (await hui.measure("[data-state-id]")).filter((node) => node.drawn).length).toBe(6);

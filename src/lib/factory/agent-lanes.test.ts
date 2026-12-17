@@ -175,7 +175,7 @@ test("blocks sit where their times are, never narrower than a pressable sliver, 
   assert.ok(Math.abs(open.left + open.width - 100) < 0.01, "a block that has not ended reaches the right edge, now");
   assert.ok(open.width >= 20, "the wait from 6m ago is a wide block");
   const sliver = taskBlockBox(model, { start: NOW - 1000, end: NOW - 500 }, NOW);
-  assert.ok(sliver.width >= 1.5, "a one-second attempt keeps a sliver wide enough to press");
+  assert.ok(sliver.width >= 3, "a one-second attempt keeps a sliver wide enough to press");
   const outside = taskBlockBox(model, { start: NOW - 90 * 60_000, end: NOW - 80 * 60_000 }, NOW);
   assert.equal(outside.left, 0);
   assert.deepEqual(laneWindowTicks({ span: 30 * 60_000, windowStart: NOW - 30 * 60_000 }, 3).map((tick) => tick.label), ["30m", "20m", "10m", "now"]);

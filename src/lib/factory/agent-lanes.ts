@@ -18,7 +18,7 @@ export const FACTORY_LANES_MAX_SPAN_MS = 24 * 60 * 60_000;
 /** How many attempts the timeline draws at most, newest first, so a long lane draws the same elements as a short one. */
 export const FACTORY_LANES_TASK_LIMIT = 40;
 /** The narrowest block drawn, in percent of the window: a one-second attempt keeps a target a reader can press. */
-export const FACTORY_LANES_MIN_BLOCK_PERCENT = 1.5;
+export const FACTORY_LANES_MIN_BLOCK_PERCENT = 3;
 
 /** What an agent is doing now, as its lane tag says it. */
 export type AgentLaneAgentStatus = "idle" | "running" | "waiting";

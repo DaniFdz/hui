@@ -913,6 +913,12 @@ pools:
 
 ### Lane Detail
 
+- **Agent Lanes timeline:** a Lit port of affectUI's Agent Lanes drawn above the state machine from the lane's own
+  `stageRuns`: one lane per agent (the Lane Leader and each stage that ran), one block per attempt placed by its real
+  `startedAt` and `endedAt` with a running or waiting attempt reaching `now`, a hand-off curve from a settled attempt to
+  the next stage (or the stage it loops back to), a waiting block whose Enter opens its decision with Approve focused and
+  Escape closes, the `Needs you` count announced politely, and at most forty attempts over a window of the last thirty
+  minutes widened to fit the lane's earliest attempt (capped at a day).
 - **Agent State Machine:** the lane drawn from the gateway's own data as an agent state machine, Lit-native
   and inspired by affectUI's Agent State Machine, with no React dependency (HUI has none; rule R7 in
   `docs/map.md` keeps custom-element registration in `src/components/` and `src/hui-app.ts`). The pure geometry
@@ -1007,6 +1013,7 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | `src/api/factory.ts` *(new; PR 3)* | The browser's calls into `/__hui/factory/…`, using the generated types | 3 |
 | `src/lib/factory/` *(new; PR 3)* | Pure browser logic: the Control Room's lane track, the inbox's ordering and the card's view model; PR 5 adds the Agent State Machine's geometry and state model there | 3, 5 |
 | `src/components/factory-state-machine.ts` *(new; PR 5)* | The Lit-native Agent State Machine custom element the Lane Detail renders, registered where R7 allows | 5 |
+| `src/components/factory-agent-lanes.ts` *(new; PR 5)* | The Lit-native Agent Lanes timeline the Lane Detail renders, a port of affectUI's Agent Lanes over the lane's own stage runs, registered where R7 allows | 5 |
 | `src/controllers/factory-controller.ts` *(new; PR 3)* | The Control Room's state, its poll or stream, and the actions it sends | 3 |
 | `src/views/factory.ts` and `src/views/factory-*.ts` *(new; PR 3)* | The Control Room, the Decision Inbox cards, the Follow-ups section, the Lane Detail and the sidebar views | 3 |
 | `src/views/settings-factory.ts` *(new; PR 4)* | The Settings page that edits `workers.yaml` through the `worker-pools` routes, sets each node's route, and follows the settings-layout contract | 4 |

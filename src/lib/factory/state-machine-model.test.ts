@@ -185,8 +185,8 @@ test("one card per stage carries its visits, time and deduped tools, and the wai
   assert.equal(plan.timeMs, 1200);
   assert.equal(model.columns, 2);
   assert.equal(model.rows, 2);
-  assert.equal(model.width, 592);
-  assert.equal(model.height, 376);
+  assert.equal(model.width, 544);
+  assert.equal(model.height, 232);
   assertGeometry(model);
 });
 
@@ -363,7 +363,7 @@ test("a single-card model draws its self-retry without leaving the box or produc
   }));
   assert.equal(model.states.length, 1);
   assert.equal(model.rows, 1);
-  assert.equal(model.height, 180);
+  assert.equal(model.height, 108);
   assert.equal(model.edges.length, 1);
   assert.equal(model.edges[0]!.kind, "self-retry");
   assertGeometry(model);

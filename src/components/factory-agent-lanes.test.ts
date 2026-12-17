@@ -157,7 +157,7 @@ function drawn(subject: FactoryLane | undefined, options: { decisions?: readonly
 test("one list per agent, named with the agent, and one button per attempt naming agent, task, state and time", () => {
   const { html } = drawn(lane(), { decisions: [DECISION] });
   assert.match(html, /class="factory-agent-lanes" role="group" aria-label="Agent Lanes timeline"/u);
-  assert.match(html, /<h4 class="factory-agent-lanes__title">Agent Lanes<\/h4>/u);
+  assert.match(html, /<h4 class="factory-agent-lanes__title">Agents<\/h4>/u);
   assert.match(html, /<ul class="factory-agent-lanes__track" role="list" aria-label=Plan>/u);
   assert.match(html, /<ul class="factory-agent-lanes__track" role="list" aria-label=Verify>/u);
   assert.match(html, /aria-label=Plan, Plan · attempt 1, Done, 2m 00s · ended 18m ago/u);
@@ -169,13 +169,13 @@ test("one list per agent, named with the agent, and one button per attempt namin
 
 test("the bar counts what waits for the operator politely, and hand-offs draw between the agents they pass to", () => {
   const { html } = drawn(lane(), { decisions: [DECISION] });
-  assert.match(html, /role="status" aria-live="polite" data-needs=1> 1 task needs you/u);
+  assert.match(html, /role="status" aria-live="polite" data-needs=1><span class="factory-agent-lanes__needs-dot" aria-hidden="true"><\/span>1 needs you/u);
   assert.match(html, /class="factory-agent-lanes__handoff" data-testid="factory-agent-handoff" data-handoff-from=r-plan data-handoff-to=stage:implement d=M /u);
   assert.match(html, /data-handoff-from=r-impl data-handoff-to=stage:verify/u);
   assert.match(html, /<span class="factory-agent-lanes__tag" data-tone=waiting>Needs you<\/span>/u);
   assert.match(html, /<span class="factory-agent-lanes__tag" data-tone=idle>Idle<\/span>/u);
-  assert.match(html, /last 30m/u);
-  assert.match(html, /class="factory-agent-lanes__tick" style=left:100%>now</u);
+  assert.match(html, /Last 30m/u);
+  assert.match(html, /class="factory-agent-lanes__tick" data-now=true style=left:100%>now</u);
 });
 
 test("opening a waiting block shows its detail with the decision's Approve and Reject and sends the derived options", () => {
@@ -226,7 +226,7 @@ test("a lane with attempts draws the same elements whether it holds one or five 
   }));
   const small = drawn(lane({ stageRuns: many.slice(0, 1), status: "running", waitingDecisionId: undefined }));
   const large = drawn(lane({ stageRuns: many, status: "running", waitingDecisionId: undefined }));
-  assert.equal(large.html.split("factory-agent-lanes__block").length - 1, 40, "at most forty blocks are drawn");
+  assert.equal(large.html.split('class="factory-agent-lanes__block"').length - 1, 40, "at most forty blocks are drawn");
   assert.match(small.html, /factory-agent-lanes__block/u);
   assert.doesNotMatch(large.html, /r-0 data-agent-id/u, "the oldest attempts fall out of the window's tail");
 });

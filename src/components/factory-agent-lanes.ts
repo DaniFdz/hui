@@ -90,7 +90,9 @@ function renderBlock(
       aria-controls=${open ? DETAIL_ID : nothing}
       style=${`left:${box.left}%;width:${box.width}%`}
       @click=${() => handlers.onToggleTask(task.id)}
-    >${task.status === "waiting" ? html`<span class="factory-agent-lanes__block-dot" aria-hidden="true"></span>` : nothing}</button>
+    ><span class="factory-agent-lanes__block-text">${task.title}</span>${waiting
+      ? html`<span class="factory-agent-lanes__block-flag" aria-hidden="true">▲ <span>Needs you</span></span>`
+      : nothing}</button>
   </li>`;
 }
 
@@ -179,25 +181,27 @@ export function renderFactoryAgentLanes(
   }
   const openTask = model.tasks.find((task) => task.id === view.openTaskId);
   const ticks = laneWindowTicks(model);
+  const running = model.tasks.filter((task) => task.status === "running").length;
   return html`<div class="factory-agent-lanes" role="group" aria-label="Agent Lanes timeline"
     data-motion=${prefersReducedMotion() ? "reduced" : "full"}
     @keydown=${handlers.onKeydown}>
     <header class="factory-agent-lanes__bar">
-      <h4 class="factory-agent-lanes__title">Agent Lanes</h4>
-      <span class="factory-agent-lanes__span">${`last ${formatSpan(model.span)}`}</span>
-      <span class="factory-agent-lanes__needs" role="status" aria-live="polite" data-needs=${String(model.needsYou)}>
-        ${model.needsYou === 0 ? "" : `${model.needsYou} ${model.needsYou === 1 ? "task needs" : "tasks need"} you`}
-      </span>
+      <span class="factory-agent-lanes__bar-mark" aria-hidden="true">✦</span>
+      <h4 class="factory-agent-lanes__title">Agents</h4>
+      <span class="factory-agent-lanes__run" data-count=${String(running)}><span class="factory-agent-lanes__run-dot" aria-hidden="true"></span>${`${running} running`}</span>
+      <span class="factory-agent-lanes__needs" role="status" aria-live="polite" data-needs=${String(model.needsYou)}><span class="factory-agent-lanes__needs-dot" aria-hidden="true"></span>${`${model.needsYou} needs you`}</span>
+      <span class="factory-agent-lanes__bar-spacer"></span>
+      <span class="factory-agent-lanes__span">${`Last ${formatSpan(model.span)}`}</span>
     </header>
     <div class="factory-agent-lanes__board" style=${`--hui-lanes-rows:${model.agents.length}`}>
-      ${renderHandoffs(model, view.now)}
-      ${model.agents.map((agent) => renderLane(model, agent, view, handlers))}
       <div class="factory-agent-lanes__axis" aria-hidden="true">
         <span class="factory-agent-lanes__axis-spacer"></span>
         <span class="factory-agent-lanes__ticks">
-          ${ticks.map((tick) => html`<span class="factory-agent-lanes__tick" style=${`left:${tick.percent}%`}>${tick.label}</span>`)}
+          ${ticks.map((tick) => html`<span class="factory-agent-lanes__tick" data-now=${String(tick.label === "now")} style=${`left:${tick.percent}%`}>${tick.label === "now" ? "now" : `-${tick.label}`}</span>`)}
         </span>
       </div>
+      ${renderHandoffs(model, view.now)}
+      ${model.agents.map((agent) => renderLane(model, agent, view, handlers))}
     </div>
     ${openTask ? renderTaskDetail(model, openTask, view, handlers) : nothing}
   </div>`;

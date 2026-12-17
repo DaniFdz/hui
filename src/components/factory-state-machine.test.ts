@@ -195,9 +195,9 @@ test("one button is drawn per state card, never per attempt, with kind, active m
   const { html } = drawn(lane({ status: "waiting_decision", currentStageId: "verify", waitingDecisionId: "d1", stageRuns: runs }));
   assert.equal(html.match(/<button type="button" class=factory-state-machine__state /gu)?.length, 3, "three stages, never 500 attempts");
   assert.match(html, /<button type="button" class=factory-state-machine__state factory-state-machine__state--active factory-state-machine__state--waiting data-state-id=verify data-kind=waiting data-active=true aria-expanded=false aria-controls= style=left:[^;]+;top:[^;]+;width:[^;]+;height:[^%]+% /u);
-  assert.match(html, /<span class="factory-state-machine__label">Verify<\/span> <span class="factory-state-machine__waiting" aria-hidden="true"><\/span> <span class="factory-state-machine__meta">0 visits · 0ms · 1 tools<\/span>/u);
-  assert.match(html, /data-state-id=implement data-kind=normal data-active=false[\s\S]{0,400}?500 visits · 4\.8s · 1 tools/u);
-  assert.match(html, /data-state-id=plan data-kind=normal data-active=false[\s\S]{0,400}?0 visits · 0ms · 1 tools/u);
+  assert.match(html, /<span class=factory-state-machine__dot factory-state-machine__waiting aria-hidden="true"><\/span> <span class="factory-state-machine__label">Verify<\/span>[\s\S]{0,200}?factory-state-machine__meta">0ms · 0×<\/span>/u);
+  assert.match(html, /data-state-id=implement data-kind=normal data-active=false[\s\S]{0,500}?4\.8s · 500×/u);
+  assert.match(html, /data-state-id=plan data-kind=normal data-active=false[\s\S]{0,500}?0ms · 0×/u);
   assert.doesNotMatch(html, /factory-state-machine__bullseye/u, "no final bullseye while the lane waits");
   assert.doesNotMatch(html, /Attempt \d+|run-implement/u, "closed state draws no attempt row");
 });
@@ -205,21 +205,21 @@ test("one button is drawn per state card, never per attempt, with kind, active m
 test("a completed lane draws the final state's bullseye, an error lane its red mark, and paused its waiting mark", () => {
   const completed = drawn(lane({ status: "completed", currentStageId: "verify" })).html;
   assert.match(completed, /<button type="button" class=factory-state-machine__state factory-state-machine__state--active factory-state-machine__state--final data-state-id=terminal data-kind=final data-active=true aria-expanded=false aria-controls= /u);
-  assert.match(completed, /<span class="factory-state-machine__label">Complete<\/span> <span class="factory-state-machine__bullseye" aria-hidden="true"><\/span> <span class="factory-state-machine__meta">/u);
+  assert.match(completed, /<span class="factory-state-machine__label">Complete<\/span> <span class="factory-state-machine__bullseye" aria-hidden="true"><\/span> <\/span> <span class="factory-state-machine__meta-row">/u);
 
   const closed = drawn(lane({ status: "closed", currentStageId: "verify" })).html;
-  assert.match(closed, /factory-state-machine__state--final data-state-id=terminal data-kind=final [\s\S]{0,200}?<span class="factory-state-machine__label">Closed<\/span> <span class="factory-state-machine__bullseye" aria-hidden="true"><\/span>/u);
+  assert.match(closed, /factory-state-machine__state--final data-state-id=terminal data-kind=final [\s\S]{0,300}?<span class="factory-state-machine__label">Closed<\/span> <span class="factory-state-machine__bullseye" aria-hidden="true"><\/span>/u);
 
   const failed = drawn(lane({ status: "failed", currentStageId: "implement", failure: "out of retries" })).html;
   assert.match(failed, /class=factory-state-machine__state factory-state-machine__state--error data-state-id=implement data-kind=error /u);
-  assert.match(failed, /factory-state-machine__state factory-state-machine__state--active factory-state-machine__state--error data-state-id=terminal data-kind=error [\s\S]{0,200}?<span class="factory-state-machine__label">Failed<\/span> <span class="factory-state-machine__error-mark" aria-hidden="true"><\/span>/u);
+  assert.match(failed, /factory-state-machine__state factory-state-machine__state--active factory-state-machine__state--error data-state-id=terminal data-kind=error [\s\S]{0,300}?<span class=factory-state-machine__dot factory-state-machine__error-mark aria-hidden="true"><\/span> <span class="factory-state-machine__label">Failed<\/span>/u);
   assert.doesNotMatch(failed, /factory-state-machine__bullseye/u);
 
   const paused = drawn(lane({ status: "paused", pausedAt: "2026-10-02T10:05:00.000Z" })).html;
-  assert.match(paused, /factory-state-machine__state factory-state-machine__state--active factory-state-machine__state--waiting data-state-id=paused data-kind=waiting data-active=true [\s\S]{0,200}?<span class="factory-state-machine__label">Paused<\/span> <span class="factory-state-machine__waiting" aria-hidden="true"><\/span>/u);
+  assert.match(paused, /factory-state-machine__state factory-state-machine__state--active factory-state-machine__state--waiting data-state-id=paused data-kind=waiting data-active=true [\s\S]{0,300}?<span class=factory-state-machine__dot factory-state-machine__waiting aria-hidden="true"><\/span> <span class="factory-state-machine__label">Paused<\/span>/u);
 
   const blocked = drawn(lane({ status: "blocked" })).html;
-  assert.match(blocked, /data-state-id=blocked data-kind=error data-active=true [\s\S]{0,200}?<span class="factory-state-machine__label">Blocked<\/span>/u);
+  assert.match(blocked, /data-state-id=blocked data-kind=error data-active=true [\s\S]{0,300}?<span class=factory-state-machine__dot factory-state-machine__error-mark aria-hidden="true"><\/span> <span class="factory-state-machine__label">Blocked<\/span>/u);
 });
 
 test("counted forward, loop-back and self-retry edges draw their kinds and badges, and an edge touching the current state glows", () => {
@@ -240,7 +240,7 @@ test("counted forward, loop-back and self-retry edges draw their kinds and badge
       transition("implement", "implement", "retry", 3, "flaky test"),
     ],
   }));
-  assert.match(html, /<svg class="factory-state-machine__edges" viewBox=0 0 592 376 preserveAspectRatio="none" aria-hidden="true" >/u);
+  assert.match(html, /<svg class="factory-state-machine__edges" viewBox=0 0 544 232 preserveAspectRatio="none" aria-hidden="true" >/u);
   assert.match(html, /<path class=factory-state-machine__edge factory-state-machine__edge--forward factory-state-machine__edge--active data-edge-id=forward:plan:implement data-kind=forward d=M [^>]+><\/path>/u, "the edge into the current stage glows");
   assert.match(html, /<path class=factory-state-machine__edge factory-state-machine__edge--loop-back factory-state-machine__edge--active data-edge-id=transition:implement:plan:loop-back data-kind=loop-back d=M [^>]+><\/path>/u);
   assert.match(html, /<path class=factory-state-machine__edge factory-state-machine__edge--self-retry factory-state-machine__edge--active data-edge-id=transition:implement:implement:retry data-kind=self-retry d=M [^>]+><\/path>/u);
@@ -250,9 +250,9 @@ test("counted forward, loop-back and self-retry edges draw their kinds and badge
 
   const badges = html.match(/<button type="button" class="factory-state-machine__edge-count" [^>]*>[^<]*<\/button>/gu) ?? [];
   assert.equal(badges.length, 3, "one badge per edge that was taken, none for the zero-count forward edges");
-  assert.match(badges[0]!, /data-edge-id=forward:plan:implement data-kind=forward aria-label=Plan to Implement: advance, 2 aria-controls= aria-expanded=false style=left:[^;]+;top:[^;]+ [\s\S]{0,200}?>2<\/button>/u);
-  assert.match(badges[1]!, /data-edge-id=transition:implement:plan:loop-back data-kind=loop-back aria-label=Implement to Plan: loop-back, 1 [\s\S]{0,300}?>1<\/button>/u);
-  assert.match(badges[2]!, /data-edge-id=transition:implement:implement:retry data-kind=self-retry aria-label=Implement to Implement: retry, 3 [\s\S]{0,300}?>3<\/button>/u);
+  assert.match(badges[0]!, /data-edge-id=forward:plan:implement data-kind=forward aria-label=Plan to Implement: advance, 2 aria-controls= aria-expanded=false style=left:[^;]+;top:[^;]+ [\s\S]{0,200}?>2×<\/button>/u);
+  assert.match(badges[1]!, /data-edge-id=transition:implement:plan:loop-back data-kind=loop-back aria-label=Implement to Plan: loop-back, 1 [\s\S]{0,300}?>1×<\/button>/u);
+  assert.match(badges[2]!, /data-edge-id=transition:implement:implement:retry data-kind=self-retry aria-label=Implement to Implement: retry, 3 [\s\S]{0,300}?>3×<\/button>/u);
 
   const pressesFound = presses(template);
   assert.equal(pressesFound.length, 7, "four cards and three badges are the only controls drawn");

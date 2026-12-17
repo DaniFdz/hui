@@ -57,7 +57,7 @@ export type FactoryStateMachineModel = {
 };
 
 /** Logical layout units: two columns so a 390px phone never scrolls, with room for the edge arcs in the gaps. */
-export const FACTORY_STATE_LAYOUT = { cardWidth: 240, cardHeight: 132, gap: 64, pad: 24, columns: 2 } as const;
+export const FACTORY_STATE_LAYOUT = { cardWidth: 240, cardHeight: 84, gap: 40, pad: 12, columns: 2 } as const;
 
 /** A logical box in the model's own units. */
 export type FactoryRect = { x: number; y: number; width: number; height: number };
