@@ -103,7 +103,7 @@ export type FactoryWorkerSelection = Static<typeof FactoryWorkerSelection>;
 
 export const FactoryLaneStatus = Type.Union([
   Type.Literal("queued"), Type.Literal("running"), Type.Literal("waiting_decision"), Type.Literal("blocked"),
-  Type.Literal("completed"), Type.Literal("failed"), Type.Literal("closed"),
+  Type.Literal("paused"), Type.Literal("completed"), Type.Literal("failed"), Type.Literal("closed"),
 ], { $id: "FactoryLaneStatus" });
 export type FactoryLaneStatus = Static<typeof FactoryLaneStatus>;
 
@@ -248,6 +248,10 @@ export const FactoryLane = Type.Object({
   transitions: Type.Array(FactoryTransition),
   currentStageStartedAt: Type.Optional(Type.String()),
   waitingDecisionId: Type.Optional(Type.String()),
+  /** The leader conversation that leads this lane: the caller the validated tools compare against. */
+  leaderSessionId: Type.Optional(Type.String()),
+  /** When the operator paused the lane, while its status is `paused`. */
+  pausedAt: Type.Optional(Type.String()),
   worker: Type.Optional(Type.String()),
   workerPool: Type.Optional(Type.String()),
   worktree: Type.Optional(FactoryWorktreeRef),
@@ -280,6 +284,8 @@ export const FactoryLaneSummary = Type.Object({
   workerPool: Type.Optional(Type.String()),
   worktree: Type.Optional(FactoryWorktreeRef),
   waitingDecisionId: Type.Optional(Type.String()),
+  leaderSessionId: Type.Optional(Type.String()),
+  pausedAt: Type.Optional(Type.String()),
   createdAt: Type.String(),
   updatedAt: Type.String(),
   closedAt: Type.Optional(Type.String()),
@@ -382,11 +388,12 @@ export const FactoryDecision = Type.Object({
 }, { $id: "FactoryDecision" });
 export type FactoryDecision = Static<typeof FactoryDecision>;
 
-/** The seven numbers the factory's header shows. */
+/** The eight numbers the factory's header shows. */
 export const FactoryCounts = Type.Object({
   lanes: Type.Number(),
   running: Type.Number(),
   waitingDecision: Type.Number(),
+  paused: Type.Number(),
   openDecisions: Type.Number(),
   completed: Type.Number(),
   failed: Type.Number(),
@@ -410,8 +417,51 @@ export const FactoryFollowup = Type.Object({
   promotedTo: Type.Optional(Type.String()),
   /** The caller's promote request id, so a resend of it is recognised even when it names another place. */
   promoteRequestId: Type.Optional(Type.String()),
+  /** The lane the follow-up's work was handed to; absent while nobody has been assigned it. */
+  assignedTo: Type.Optional(Type.String()),
+  assignedAt: Type.Optional(Type.String()),
 }, { $id: "FactoryFollowup" });
 export type FactoryFollowup = Static<typeof FactoryFollowup>;
+
+/** One follow-up as the cross-lane Control Room list draws it: its own record plus the lane it belongs to. */
+export const FactoryFollowupEntry = Type.Object({
+  id: Type.String(),
+  laneId: Type.String(),
+  laneTitle: Type.String(),
+  group: Type.String(),
+  /** The stage whose manifest named it; absent for a `suggest_task` card raised in a conversation. */
+  stage: Type.Optional(Type.String()),
+  title: Type.String(),
+  problem: Type.String(),
+  severity: Type.String(),
+  files: Type.Array(Type.String()),
+  status: Type.Union([Type.Literal("open"), Type.Literal("promoted"), Type.Literal("dismissed")]),
+  promoted: Type.Boolean(),
+  promotedAt: Type.Optional(Type.String()),
+  promotedTo: Type.Optional(Type.String()),
+  assignedTo: Type.Optional(Type.String()),
+  createdAt: Type.String(),
+}, { $id: "FactoryFollowupEntry" });
+export type FactoryFollowupEntry = Static<typeof FactoryFollowupEntry>;
+
+/** A draft of a lane's spec: what `factory_dispatch` or Send to Factory wrote, waiting for the operator's
+ * confirmation. A draft is never a lane: it holds no worktree, no stage and no worker. */
+export const FactoryDraft = Type.Object({
+  id: Type.String(),
+  title: Type.String(),
+  spec: Type.String(),
+  group: Type.String(),
+  pipeline: Type.Optional(Type.String()),
+  pool: Type.Optional(Type.String()),
+  status: Type.Union([Type.Literal("pending"), Type.Literal("claimed"), Type.Literal("dismissed")]),
+  /** The session the draft was written from, so its UI can find the draft that belongs to it. */
+  sourceSessionId: Type.Optional(Type.String()),
+  createdAt: Type.String(),
+  updatedAt: Type.String(),
+  claimedAt: Type.Optional(Type.String()),
+  dismissedAt: Type.Optional(Type.String()),
+}, { $id: "FactoryDraft" });
+export type FactoryDraft = Static<typeof FactoryDraft>;
 
 /** The whole factory as a list draws it: lanes as summaries, the decision queue and the counts. `revision` is the
  * store's write counter, so a page that holds a snapshot asks again when it moved. */
@@ -433,10 +483,27 @@ export const FactoryLaneResponse = Type.Object({
 }, { $id: "FactoryLaneResponse" });
 export type FactoryLaneResponse = Static<typeof FactoryLaneResponse>;
 
+/** A lane `POST /__hui/factory/lanes` just started: its full detail, and — when the request named a `draftId` — the
+ * draft as the ledger now reads it. `claimed` is the recorded launch; a draft still `pending` (or `dismissed`
+ * meanwhile) is the honest report of a claim that could not be recorded, because the lane is already running and a
+ * failed claim never fails the request. Absent when the request named no draft. */
+export const FactoryLaneCreateResponse = Type.Object({
+  lane: FactoryLane,
+  decisions: Type.Array(FactoryDecision),
+  artifacts: Type.Array(FactoryArtifact),
+  draft: Type.Optional(FactoryDraft),
+}, { $id: "FactoryLaneCreateResponse" });
+export type FactoryLaneCreateResponse = Static<typeof FactoryLaneCreateResponse>;
+
+/** What `POST /__hui/factory/lanes` may carry. `title`, `prompt` and `cwd` are required unless `draftId` names a
+ * pending draft, which fills what the request leaves out (the request's own fields win); an absent `cwd` is resolved
+ * by the engine from the group's `factory.cwd`, then the group's `cwd`. */
 export const FactoryCreateLaneRequest = Type.Object({
-  title: Type.String(),
-  prompt: Type.String(),
-  cwd: Type.String(),
+  title: Type.Optional(Type.String()),
+  prompt: Type.Optional(Type.String()),
+  cwd: Type.Optional(Type.String()),
+  /** A pending draft to launch and claim; unknown is 404 and one already claimed or dismissed is 409. */
+  draftId: Type.Optional(Type.String()),
   group: Type.Optional(Type.String()),
   pipeline: Type.Optional(Type.String()),
   workerPool: Type.Optional(Type.String()),
@@ -506,6 +573,93 @@ export const FactoryError = Type.Object({
   worktree: Type.Optional(FactoryWorktreeInspection),
 }, { $id: "FactoryError" });
 export type FactoryError = Static<typeof FactoryError>;
+
+/** Every lane as a list draws it: the same summaries the state snapshot carries, in the ledger's own order. */
+export const FactoryLaneListResponse = Type.Object({
+  lanes: Type.Array(FactoryLaneSummary),
+}, { $id: "FactoryLaneListResponse" });
+export type FactoryLaneListResponse = Static<typeof FactoryLaneListResponse>;
+
+/** The Decision Inbox across every lane, priority-sorted. */
+export const FactoryDecisionListResponse = Type.Object({
+  decisions: Type.Array(FactoryDecision),
+}, { $id: "FactoryDecisionListResponse" });
+export type FactoryDecisionListResponse = Static<typeof FactoryDecisionListResponse>;
+
+/** One steer prompt into the lane leader's conversation. */
+export const FactorySteerLaneRequest = Type.Object({
+  text: Type.String(),
+}, { $id: "FactorySteerLaneRequest" });
+export type FactorySteerLaneRequest = Static<typeof FactorySteerLaneRequest>;
+
+/** The lane record as the ledger holds it after steering: steering is not lane state. */
+export const FactoryLaneSteerResponse = Type.Object({
+  lane: FactoryLane,
+}, { $id: "FactoryLaneSteerResponse" });
+export type FactoryLaneSteerResponse = Static<typeof FactoryLaneSteerResponse>;
+
+/** Where takeover navigates: the lane leader's own conversation. */
+export const FactorySessionTarget = Type.Object({
+  kind: Type.Literal("session"),
+  id: Type.String(),
+}, { $id: "FactorySessionTarget" });
+export type FactorySessionTarget = Static<typeof FactorySessionTarget>;
+
+/** Taking a lane over pauses it and answers the conversation the operator opens. */
+export const FactoryLaneTakeoverResponse = Type.Object({
+  lane: FactoryLane,
+  sessionId: Type.String(),
+  target: FactorySessionTarget,
+}, { $id: "FactoryLaneTakeoverResponse" });
+export type FactoryLaneTakeoverResponse = Static<typeof FactoryLaneTakeoverResponse>;
+
+/** What `POST /__hui/factory/draft-spec` reads: one session's transcript. */
+export const FactoryDraftSpecRequest = Type.Object({
+  sessionId: Type.String(),
+}, { $id: "FactoryDraftSpecRequest" });
+export type FactoryDraftSpecRequest = Static<typeof FactoryDraftSpecRequest>;
+
+/** A spec compiled from a session by the utility model: an editable title, spec and the session's group when it has
+ * one. Nothing starts a lane. */
+export const FactoryDraftSpecResponse = Type.Object({
+  title: Type.String(),
+  spec: Type.String(),
+  group: Type.Optional(Type.String()),
+}, { $id: "FactoryDraftSpecResponse" });
+export type FactoryDraftSpecResponse = Static<typeof FactoryDraftSpecResponse>;
+
+/** One pending draft, as the confirmation dialog reads it. */
+export const FactoryDraftResponse = Type.Object({
+  draft: FactoryDraft,
+}, { $id: "FactoryDraftResponse" });
+export type FactoryDraftResponse = Static<typeof FactoryDraftResponse>;
+
+/** Every visible lane's follow-ups in one list, the leader's promoted ones first. */
+export const FactoryFollowupListResponse = Type.Object({
+  followups: Type.Array(FactoryFollowupEntry),
+}, { $id: "FactoryFollowupListResponse" });
+export type FactoryFollowupListResponse = Static<typeof FactoryFollowupListResponse>;
+
+/** One follow-up after an operator action. */
+export const FactoryFollowupResponse = Type.Object({
+  followup: FactoryFollowup,
+}, { $id: "FactoryFollowupResponse" });
+export type FactoryFollowupResponse = Static<typeof FactoryFollowupResponse>;
+
+/** Assign a follow-up: to an existing lane, or (without `lane`) to a lane started from it. */
+export const FactoryAssignFollowupRequest = Type.Object({
+  lane: Type.Optional(Type.String()),
+  pipeline: Type.Optional(Type.String()),
+  pool: Type.Optional(Type.String()),
+}, { $id: "FactoryAssignFollowupRequest" });
+export type FactoryAssignFollowupRequest = Static<typeof FactoryAssignFollowupRequest>;
+
+/** The follow-up and the lane it now belongs to. */
+export const FactoryFollowupAssignResponse = Type.Object({
+  followup: FactoryFollowup,
+  lane: Type.Optional(FactoryLane),
+}, { $id: "FactoryFollowupAssignResponse" });
+export type FactoryFollowupAssignResponse = Static<typeof FactoryFollowupAssignResponse>;
 
 /** One repository's distilled project memory, as `GET /__hui/factory/memory/:repo` answers it: the whole Markdown
  * file and its badge. */
@@ -648,10 +802,22 @@ export type FactoryChiefResponse = Static<typeof FactoryChiefResponse>;
 
 export const routeSchemas = [
   { method: "GET", path: "/__hui/factory/state", response: FactoryStateResponse },
+  { method: "GET", path: "/__hui/factory/lanes", response: FactoryLaneListResponse },
   { method: "GET", path: "/__hui/factory/lanes/:id", response: FactoryLaneResponse },
-  { method: "POST", path: "/__hui/factory/lanes", request: FactoryCreateLaneRequest, response: FactoryLaneResponse },
+  { method: "POST", path: "/__hui/factory/lanes", request: FactoryCreateLaneRequest, response: FactoryLaneCreateResponse },
   { method: "POST", path: "/__hui/factory/lanes/:id/close", request: FactoryCloseLaneRequest, response: FactoryCloseLaneResponse },
+  { method: "POST", path: "/__hui/factory/lanes/:id/pause", response: FactoryLaneResponse },
+  { method: "POST", path: "/__hui/factory/lanes/:id/resume", response: FactoryLaneResponse },
+  { method: "POST", path: "/__hui/factory/lanes/:id/steer", request: FactorySteerLaneRequest, response: FactoryLaneSteerResponse },
+  { method: "POST", path: "/__hui/factory/lanes/:id/takeover", response: FactoryLaneTakeoverResponse },
+  { method: "GET", path: "/__hui/factory/decisions", response: FactoryDecisionListResponse },
   { method: "POST", path: "/__hui/factory/decisions/:id/answer", request: FactoryAnswerDecisionRequest, response: FactoryAnswerDecisionResponse },
+  { method: "POST", path: "/__hui/factory/draft-spec", request: FactoryDraftSpecRequest, response: FactoryDraftSpecResponse },
+  { method: "GET", path: "/__hui/factory/drafts/:id", response: FactoryDraftResponse },
+  { method: "GET", path: "/__hui/factory/followups", response: FactoryFollowupListResponse },
+  { method: "POST", path: "/__hui/factory/followups/:id/promote", response: FactoryFollowupResponse },
+  { method: "POST", path: "/__hui/factory/followups/:id/dismiss", response: FactoryFollowupResponse },
+  { method: "POST", path: "/__hui/factory/followups/:id/assign", request: FactoryAssignFollowupRequest, response: FactoryFollowupAssignResponse },
   { method: "GET", path: "/__hui/factory/pipelines", response: FactoryPipelineListResponse },
   { method: "GET", path: "/__hui/factory/worker-pools", response: FactoryWorkerPoolListResponse },
   { method: "PUT", path: "/__hui/factory/worker-pools", request: FactoryWorkerPoolsUpdateRequest, response: FactoryWorkerPoolListResponse },

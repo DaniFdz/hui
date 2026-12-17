@@ -11,7 +11,9 @@ import {
   inspectGitCheckout,
   isMergedCleanupCandidate,
   parseGitWorktreeProgress,
+  removeSessionWorktree,
   runGit,
+  WorktreeInputError,
   worktreeSlug,
 } from "./worktrees.ts";
 import type { WorktreeRow } from "../api/worktrees.ts";
@@ -110,6 +112,44 @@ test("parses Git checkout and filter progress without inventing an overall perce
     total: 50,
   });
   assert.equal(parseGitWorktreeProgress("Preparing worktree (new branch 'feature/task')"), undefined);
+});
+
+test("removing a session worktree keeps its branch only when asked", async () => {
+  const repo = await repository();
+  const root = join(repo, "..", "managed-worktrees-keep-branch");
+  const listed = async () => (await runGit(repo, ["worktree", "list", "--porcelain"])).stdout;
+  const branchResolves = async (branch: string) =>
+    (await runGit(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])).code === 0;
+
+  const kept = await createSessionWorktree({ sourceDirectory: repo, title: "Lane without a pull request", branchPrefix: "factory/", root });
+  await removeSessionWorktree({ repository: repo, path: kept.path, branch: kept.branch, keepBranch: true });
+  assert.equal(await stat(kept.path).then(() => true).catch(() => false), false, "the checkout is gone");
+  assert.equal((await listed()).includes(kept.path), false, "git no longer lists the worktree");
+  assert.equal(await branchResolves(kept.branch), true, "the local branch still resolves");
+
+  const removed = await createSessionWorktree({ sourceDirectory: repo, title: "Lane that merged", branchPrefix: "factory/", root });
+  await removeSessionWorktree({ repository: repo, path: removed.path, branch: removed.branch });
+  assert.equal(await stat(removed.path).then(() => true).catch(() => false), false, "the checkout is gone");
+  assert.equal((await listed()).includes(removed.path), false);
+  assert.equal(await branchResolves(removed.branch), false, "the branch is deleted by default");
+
+  const explicit = await createSessionWorktree({ sourceDirectory: repo, title: "Lane explicitly deleting", branchPrefix: "factory/", root });
+  await removeSessionWorktree({ repository: repo, path: explicit.path, branch: explicit.branch, keepBranch: false });
+  assert.equal(await stat(explicit.path).then(() => true).catch(() => false), false);
+  assert.equal(await branchResolves(explicit.branch), false, "keepBranch: false still deletes the branch");
+});
+
+test("a failing git removal is a WorktreeInputError whether or not the branch is kept", async () => {
+  const repo = await repository();
+  const failure = { code: 128, stdout: "", stderr: "fatal: not a working tree\n" };
+  const refusing = (cwd: string, args: readonly string[]) => args[0] === "worktree"
+    ? Promise.resolve(failure)
+    : runGit(cwd, args);
+
+  await assert.rejects(
+    () => removeSessionWorktree({ repository: repo, path: join(repo, "..", "nowhere"), branch: "factory/nowhere", keepBranch: true, git: refusing }),
+    (error: unknown) => error instanceof WorktreeInputError && /not a working tree/u.test(error.message),
+  );
 });
 
 test("creates a prefixed worktree for the selected repository subdirectory", async () => {

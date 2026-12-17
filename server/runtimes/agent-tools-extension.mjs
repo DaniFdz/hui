@@ -1,8 +1,8 @@
 /**
  * HUI's agent tools for PI conversations: shared terminals, ordinary session creation, sibling sessions and
- * subagents, media, secret requests, desktop notifications, task suggestions, the goal and its attempt log, watchers
- * and the conversation's own transcript. Each tool only declares its schema and forwards the call
- * over HUI's agent bridge; the gateway owns the state and decides what the bound caller may do.
+ * subagents, media, secret requests, desktop notifications, task suggestions, the goal and its attempt log, watchers,
+ * the conversation's own transcript, and the Software Factory's five tools. Each tool only declares its schema and
+ * forwards the call over HUI's agent bridge; the gateway owns the state and decides what the bound caller may do.
  */
 import { Type } from "typebox";
 import { invokeHuiBridge } from "./bridge-client.mjs";
@@ -52,6 +52,30 @@ export function agentsWaitTransportMs(params) {
 
 /** A day: the gateway's `QUESTIONNAIRE_WAIT_MS` (server/agent-tools/questionnaires.ts). */
 const QUESTIONNAIRE_WAIT_MS = 24 * 60 * 60_000;
+
+/** The six artifact kinds `factory_record_artifact` accepts (docs/factory-spec.md). */
+const FACTORY_ARTIFACT_KINDS = ["spec", "diff", "log", "screenshot", "note", "pr"];
+const FACTORY_EVIDENCE_KINDS = ["diff", "screenshot", "arena-option", "preview"];
+
+/** A settled Factory refusal reaches the model as a failed tool result; a success is its JSON payload. */
+function factoryResult(result) {
+  if (result && typeof result === "object" && result.ok === false) {
+    const code = typeof result.code === "string" ? result.code : "error";
+    const error = typeof result.error === "string" ? result.error : "The Factory refused the call.";
+    throw new Error(`${code}: ${error}`);
+  }
+  return output(result);
+}
+
+const factoryLaneStageFields = {
+  lane: Type.String({ minLength: 1, maxLength: 200, description: "The lane's id." }),
+  stage: Type.String({ minLength: 1, maxLength: 200, description: "The lane's current stage id." }),
+};
+
+const factoryVerdictParameters = Type.Object({
+  ...factoryLaneStageFields,
+  reason: Type.String({ minLength: 1, maxLength: 300, description: "One line naming the evidence the verdict rests on." }),
+});
 
 const questionOption = Type.Object({
   label: Type.String({ minLength: 1, maxLength: 60, description: "MAX 60 CHARACTERS. The text the user sees and selects: concise (1-5 words) and clear." }),
@@ -616,6 +640,122 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
     async execute(_toolCallId, params) {
       const result = await invoke("ack_revision", params);
       return { content: [{ type: "text", text: result?.message ?? "Revision acknowledged." }], details: result };
+    },
+  });
+
+  pi.registerTool({
+    name: "factory_advance",
+    label: "Advance Factory lane",
+    description: "Record a Software Factory lane leader's verdict that the current node's attempt passed: the gateway verifies the caller, the stage and the attempt's state.yaml, commits the node's work and opens the next stage's brief. A Factory lane leader only: the gateway refuses any other caller with wrong_caller.",
+    promptSnippet: "Advance a Factory lane's current stage when the node's evidence holds",
+    promptGuidelines: [
+      "For a Factory lane leader only: the gateway refuses any other conversation with wrong_caller.",
+      "Name the evidence in reason in one line; the gateway validates the graph and the manifest, never your judgement.",
+      "Call it only for the lane's current running stage; a stale stage is refused with stale_stage.",
+    ],
+    parameters: factoryVerdictParameters,
+    async execute(_toolCallId, params) {
+      return factoryResult(await invoke("factory_advance", params));
+    },
+  });
+
+  pi.registerTool({
+    name: "factory_loop_back",
+    label: "Loop Factory lane back",
+    description: "Record a Software Factory lane leader's verdict that the current node's attempt failed, looping the lane back along the stage's loop_to arc and re-entering the target stage from the commit the last settle left. A Factory lane leader only: the gateway refuses any other caller with wrong_caller.",
+    promptSnippet: "Loop a Factory lane's current stage back along its declared arc",
+    promptGuidelines: [
+      "For a Factory lane leader only: the gateway refuses any other conversation with wrong_caller.",
+      "The stage must declare a loop_to arc; a spent retry budget is refused with budget_spent and the gateway raises a Decision Inbox card instead.",
+      "Say why the attempt failed in reason in one line; the node's next brief carries it.",
+    ],
+    parameters: factoryVerdictParameters,
+    async execute(_toolCallId, params) {
+      return factoryResult(await invoke("factory_loop_back", params));
+    },
+  });
+
+  pi.registerTool({
+    name: "factory_record_artifact",
+    label: "Record Factory artifact",
+    description: "Record an artifact a Software Factory lane leader produced or measured against the lane's current attempt: spec, diff, log, screenshot, note or pr, with an in-checkout path, an href or inline text. A path outside the lane's checkout is refused with artifact_outside_checkout. A Factory lane leader only: the gateway refuses any other caller with wrong_caller.",
+    promptSnippet: "Record an artifact against a Factory lane's current attempt",
+    promptGuidelines: [
+      "For a Factory lane leader only: the gateway refuses any other conversation with wrong_caller.",
+      "kind is one of spec, diff, log, screenshot, note or pr; a path must sit inside the lane's checkout.",
+      "Record a tier-1 decision as a note so the lane's ledger says what was decided and why.",
+    ],
+    parameters: Type.Object({
+      ...factoryLaneStageFields,
+      kind: Type.Union(FACTORY_ARTIFACT_KINDS.map((kind) => Type.Literal(kind))),
+      label: Type.String({ minLength: 1, maxLength: 500 }),
+      path: Type.Optional(Type.String({ minLength: 1, maxLength: 500, description: "A file inside the lane's checkout." })),
+      href: Type.Optional(Type.String({ minLength: 1, maxLength: 500, description: "A link, such as the pull request." })),
+      text: Type.Optional(Type.String({ maxLength: 8_000, description: "Inline content, for a note or a small log." })),
+    }),
+    async execute(_toolCallId, params) {
+      return factoryResult(await invoke("factory_record_artifact", params));
+    },
+  });
+
+  pi.registerTool({
+    name: "factory_escalate",
+    label: "Escalate a Factory decision",
+    description: "Escalate a Software Factory decision: tier 2 runs the Arena whose winner proceeds and whose split raises a Decision Inbox card; tier 3 raises a Decision Inbox card and moves the lane to waiting_decision. Callable by a Factory lane leader or a node subagent of its current attempt; the gateway refuses every other caller with wrong_caller.",
+    promptSnippet: "Escalate a Factory decision as a tier-2 Arena or a tier-3 Decision Inbox card",
+    promptGuidelines: [
+      "For a Factory lane leader or a node subagent of its current attempt only: the gateway refuses any other conversation with wrong_caller.",
+      "tier is 2 or 3; anything else is refused with tier_not_allowed.",
+      "options is a non-empty list of { id, label, detail?, recommended?, proof? } with exactly one option carrying recommended: true; recommendation is the one sentence saying why.",
+      "Escalate anything irreversible, any security or auth boundary, a spec contradiction, a spent loop budget or any merge rather than deciding it yourself.",
+    ],
+    parameters: Type.Object({
+      ...factoryLaneStageFields,
+      tier: Type.Union([Type.Literal(2), Type.Literal(3)]),
+      title: Type.String({ minLength: 1, maxLength: 200 }),
+      question: Type.String({ minLength: 1, maxLength: 2_000 }),
+      options: Type.Array(Type.Object({
+        id: Type.String({ minLength: 1, maxLength: 100 }),
+        label: Type.String({ minLength: 1, maxLength: 200 }),
+        detail: Type.Optional(Type.String({ maxLength: 2_000 })),
+        recommended: Type.Optional(Type.Boolean()),
+        proof: Type.Optional(Type.String({ maxLength: 4_096, description: "Visual proof shown with the option on the card." })),
+      }), { minItems: 1, maxItems: 8 }),
+      recommendation: Type.String({ minLength: 1, maxLength: 2_000 }),
+      evidence: Type.Optional(Type.Array(Type.Object({
+        kind: Type.Union(FACTORY_EVIDENCE_KINDS.map((kind) => Type.Literal(kind))),
+        label: Type.String({ minLength: 1, maxLength: 500 }),
+        summary: Type.Optional(Type.String({ maxLength: 500 })),
+        href: Type.Optional(Type.String({ maxLength: 500 })),
+        path: Type.Optional(Type.String({ maxLength: 500 })),
+        optionId: Type.Optional(Type.String({ maxLength: 100 })),
+        recommended: Type.Optional(Type.Boolean()),
+      }), { maxItems: 12 })),
+    }),
+    async execute(_toolCallId, params) {
+      return factoryResult(await invoke("factory_escalate", params));
+    },
+  });
+
+  pi.registerTool({
+    name: "factory_dispatch",
+    label: "Dispatch to Software Factory",
+    description: "Write a pending draft of a Software Factory lane's spec from this conversation, for the operator to confirm: it never starts a lane. Refused while Settings → Labs → labs.factory is off (factory_disabled). Offered to every conversation; the operator confirms the draft before any lane runs.",
+    promptSnippet: "Hand the operator a Factory draft spec to confirm in one click",
+    promptGuidelines: [
+      "factory_dispatch only writes a pending draft that the operator confirms in one click; it never starts a lane or a worktree. After it answers, tell the operator the draft waits for their confirmation.",
+      "Write title and spec from the full context of this conversation; group, pipeline and pool are optional defaults the confirmation dialog pre-fills.",
+      "Refused with factory_disabled while Settings → Labs → labs.factory is off; report that the operator can turn the key on rather than retrying.",
+    ],
+    parameters: Type.Object({
+      title: Type.String({ minLength: 1, maxLength: 200 }),
+      spec: Type.String({ minLength: 1, maxLength: 16_000, description: "The lane's spec, in Markdown." }),
+      group: Type.Optional(Type.String({ maxLength: 100 })),
+      pipeline: Type.Optional(Type.String({ maxLength: 100 })),
+      pool: Type.Optional(Type.String({ maxLength: 100 })),
+    }),
+    async execute(_toolCallId, params) {
+      return factoryResult(await invoke("factory_dispatch", params));
     },
   });
 }

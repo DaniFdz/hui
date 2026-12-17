@@ -11,8 +11,10 @@
  *
  * The join is one session to at most one row, in the lane whose checkout holds that session's directory: a session
  * already joined is never handed to another row, a session from another directory joins nothing, and only an attempt
- * that is running takes one. A `brief` is carried only when the stored run holds one; the run's manifest summary is
- * the node's own report and is never used as the brief.
+ * that is running takes one. A lane whose `leaderSessionId` names a live session marks its leader row with that
+ * session and takes the leader's context bar from it: that session stands for the leader row only, never for a
+ * subagent row and never for another lane's. A `brief` is carried only when the stored run holds one; the run's
+ * manifest summary is the node's own report and is never used as the brief.
  */
 import type { FactoryPipeline } from "./pipelines.ts";
 import { FACTORY_TITLE_LIMIT } from "./state-machine.ts";
@@ -196,17 +198,23 @@ function isSubagentRecord(record: CrewSessionRecord): record is CrewSubagentReco
 }
 
 /**
- * Reduce raw session records and a usage lookup to the bounded live-session facts the crew joins on: only sessions
- * that are a subagent's (a parentId is set, and it is not an archived history record), newest `updatedAt` first and
- * capped at `CREW_MAX_LIVE_SESSIONS`, with each session's context read from the injected lookup.
+ * Reduce raw session records and a usage lookup to the bounded live-session facts the crew joins on: a subagent's
+ * session (a parentId is set, and it is not an archived history record), or a lane leader's own session named in
+ * `leaderIds` — newest `updatedAt` first and capped at `CREW_MAX_LIVE_SESSIONS`, with each session's context read
+ * from the injected lookup.
  */
 export function collectCrewSessions(options: {
   records: readonly CrewSessionRecord[];
   usage?: (sessionId: string) => { used: number; window: number } | undefined;
+  /** The lane leaders' session ids: a leader's session joins its leader row, so it is kept here too. */
+  leaderIds?: readonly string[];
 }): CrewLiveSession[] {
   const sessions: CrewLiveSession[] = [];
+  const leaders = new Set(options.leaderIds ?? []);
+  const kept = (record: CrewSessionRecord): boolean =>
+    isSubagentRecord(record) || (record.archived !== true && leaders.has(record.id));
   const newestFirst = options.records
-    .filter(isSubagentRecord)
+    .filter(kept)
     .toSorted((left, right) => stampOf(right.updatedAt).localeCompare(stampOf(left.updatedAt)) || right.id.localeCompare(left.id))
     .slice(0, CREW_MAX_LIVE_SESSIONS);
   for (const record of newestFirst) {
@@ -215,7 +223,7 @@ export function collectCrewSessions(options: {
     const model = typeof record.model === "string" && record.model !== "" ? clip(record.model, CREW_LABEL_LIMIT) : undefined;
     sessions.push({
       id: record.id,
-      parentId: record.parentId,
+      ...(isSubagentRecord(record) ? { parentId: record.parentId } : {}),
       cwd: record.cwd,
       status: clip(textOf(record.status), CREW_LABEL_LIMIT),
       ...(title !== undefined ? { title } : {}),
@@ -353,6 +361,17 @@ function laneOf(
   const rows = [...lane.stageRuns].sort(compareRows).slice(0, CREW_MAX_SUBAGENTS_PER_LANE);
   const subagents = rows.map((run) => rowOf(lane, run, options.nowMs, options.routeModel));
 
+  // A lane whose leader session is known names it on the leader row and takes that session's context bar from it when
+  // the gateway holds it. That session stands for the leader row only, so it is marked used before the subagent join
+  // and can never join a stage attempt, not even one in the same checkout.
+  const leaderSessionId = typeof lane.leaderSessionId === "string" && lane.leaderSessionId.trim() !== ""
+    ? clip(lane.leaderSessionId, CREW_LABEL_LIMIT)
+    : undefined;
+  const leaderLive = leaderSessionId === undefined
+    ? undefined
+    : options.live.find((session) => session.id === lane.leaderSessionId);
+  if (leaderLive !== undefined) options.usedSessions.add(leaderLive.id);
+
   // A live session joins the running attempt of this lane whose stage's skill its title names, else the newest
   // running attempt with no session yet. A session already joined to a row is never handed to another one.
   for (const session of options.live) {
@@ -374,8 +393,8 @@ function laneOf(
   const title = clip(textOf(lane.title), FACTORY_TITLE_LIMIT);
   const group = clip(textOf(lane.group), CREW_LABEL_LIMIT);
   const elapsedMs = sinceMs(options.nowMs, lane.currentStageStartedAt);
-  // The Leader's own row joins no live session: `collectCrewSessions` keeps the subagent sessions a gateway holds,
-  // so there is no leader session to read here.
+  // The leader's own session: the id the lane recorded, and the context bar of that live session when there is one.
+  const leaderContext = leaderLive === undefined ? undefined : contextOf(leaderLive.context);
   const leader: CrewLeaderRow = {
     id: lane.id,
     laneId: lane.id,
@@ -389,6 +408,8 @@ function laneOf(
     ...(elapsedMs !== undefined ? { elapsedMs } : {}),
     ...(lane.worker !== undefined ? { worker: clip(textOf(lane.worker), CREW_LABEL_LIMIT) } : {}),
     ...(memory !== undefined ? { memory } : {}),
+    ...(leaderSessionId !== undefined ? { sessionId: leaderSessionId } : {}),
+    ...(leaderContext !== undefined ? { context: leaderContext } : {}),
   };
   return {
     id: lane.id,

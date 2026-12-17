@@ -82,6 +82,10 @@ export type SessionRecord = {
   lead?: true;
   /** Other sessions this session watches: they become visible to its sessions_list, sessions_history and sessions_send, so a heartbeat can read and continue them. Only HUI's session tools write this field. */
   watches?: string[];
+  /** The Software Factory lane this session leads, as the lane ledger's id. Optional and
+   * additive like `parentId`, so existing version-2 registries remain valid without a
+   * migration; its prompt carries the Lane Leader rules while it holds one. */
+  factoryLane?: string;
   /** Session that spawned this one through HUI's agent tools. Kept optional so
    * existing version-2 registries remain valid without a migration. */
   parentId?: string;
@@ -157,6 +161,29 @@ export class SessionNotFoundError extends Error {
   override name = "SessionNotFoundError";
 }
 
+/** A group's Software Factory defaults for the lanes it launches: where they work, the pipeline they start on, the
+ * worker pool that picks a machine, and whether each lane gets a worktree. Absent fields fall back to the group's
+ * `cwd` and to Factory's own defaults. */
+export type SessionGroupFactoryDefaults = {
+  /** Base directory a lane works in or is cut from; absent falls back to the group's `cwd`. */
+  cwd?: string;
+  /** Pipeline name a run starts on; absent is `default-sdlc`. */
+  pipeline?: string;
+  /** Worker pool name from `workers.yaml`; absent is the pool named `default`. */
+  pool?: string;
+  /** Whether a lane gets its own git worktree. Default `true`. */
+  worktree?: boolean;
+};
+
+/** A group's Factory defaults as a request states them: an empty string clears a text field, `null` clears the
+ * worktree choice back to Factory's default, and an absent key leaves the stored value alone. */
+export type SessionGroupFactoryDefaultsPatch = {
+  cwd?: string;
+  pipeline?: string;
+  pool?: string;
+  worktree?: boolean | null;
+};
+
 export type SessionGroupConfig = {
   label: string;
   /** Defaults for sessions created from this group. HUI owns these values;
@@ -172,6 +199,8 @@ export type SessionGroupConfig = {
   autonomousMode?: AutonomousMode;
   /** This group's own supervisor setting; absent inherits Settings → Tools. */
   supervisorMode?: GroupSupervisorMode;
+  /** Software Factory defaults for the lanes this group launches; absent uses the group's `cwd` and Factory's own. */
+  factory?: SessionGroupFactoryDefaults;
 };
 
 /** A group's New session defaults as a request states them: an empty string
@@ -184,7 +213,29 @@ export type SessionGroupDefaults = {
   connectors?: Record<string, boolean>;
   autonomousMode?: AutonomousMode | "";
   supervisorMode?: GroupSupervisorMode | "";
+  /** Factory defaults as a request states them; a map left empty clears the group's Factory defaults. */
+  factory?: SessionGroupFactoryDefaultsPatch;
 };
+
+/** Merges a Factory-defaults patch onto the group's stored ones: a cleared field is dropped and a map with nothing
+ * left clears the group's Factory defaults. */
+function mergeGroupFactoryDefaults(
+  current: SessionGroupFactoryDefaults | undefined,
+  patch: SessionGroupFactoryDefaultsPatch | undefined,
+): SessionGroupFactoryDefaults | undefined {
+  if (patch === undefined) return current;
+  const cwd = patch.cwd === undefined ? current?.cwd : patch.cwd || undefined;
+  const pipeline = patch.pipeline === undefined ? current?.pipeline : patch.pipeline || undefined;
+  const pool = patch.pool === undefined ? current?.pool : patch.pool || undefined;
+  const worktree = patch.worktree === undefined ? current?.worktree : patch.worktree === null ? undefined : patch.worktree;
+  const merged: SessionGroupFactoryDefaults = {
+    ...(cwd ? { cwd } : {}),
+    ...(pipeline ? { pipeline } : {}),
+    ...(pool ? { pool } : {}),
+    ...(worktree !== undefined ? { worktree } : {}),
+  };
+  return Object.keys(merged).length ? merged : undefined;
+}
 
 /** The group with `defaults` applied; a cleared field is dropped rather than
  * stored as an empty string, so the registry keeps no unset value. */
@@ -198,6 +249,7 @@ function withGroupDefaults(group: SessionGroupConfig, defaults: SessionGroupDefa
     : defaults.connectors && Object.keys(defaults.connectors).length ? defaults.connectors : undefined;
   const autonomousMode = defaults.autonomousMode === undefined ? group.autonomousMode : defaults.autonomousMode || undefined;
   const supervisorMode = defaults.supervisorMode === undefined ? group.supervisorMode : defaults.supervisorMode || undefined;
+  const factory = mergeGroupFactoryDefaults(group.factory, defaults.factory);
   return {
     label: group.label,
     ...(cwd ? { cwd } : {}),
@@ -207,6 +259,7 @@ function withGroupDefaults(group: SessionGroupConfig, defaults: SessionGroupDefa
     ...(connectors ? { connectors } : {}),
     ...(autonomousMode ? { autonomousMode } : {}),
     ...(supervisorMode ? { supervisorMode } : {}),
+    ...(factory ? { factory } : {}),
   };
 }
 
@@ -373,6 +426,8 @@ function toRecord(raw: unknown): SessionRecord | undefined {
       : undefined;
   const runFailedAt = str(raw["runFailedAt"]).trim();
   const parentId = str(raw["parentId"]).trim();
+  const factoryLaneRaw = str(raw["factoryLane"]).trim();
+  const factoryLane = factoryLaneRaw && factoryLaneRaw.length <= 200 ? factoryLaneRaw : "";
   const bot = str(raw["bot"]).trim();
   const createdByBot = str(raw["createdByBot"]).trim();
   const botSkills = str(raw["botSkills"]).trim();
@@ -422,6 +477,7 @@ function toRecord(raw: unknown): SessionRecord | undefined {
     ...(lead ? { lead: true } : {}),
     ...(watches.length ? { watches } : {}),
     ...(parentId ? { parentId } : {}),
+    ...(factoryLane ? { factoryLane } : {}),
     ...(progress ? { progress } : {}),
     ...(subagent ? { subagent } : {}),
     ...(bot ? { bot } : {}),
@@ -469,6 +525,33 @@ function toConnectorOverrides(raw: unknown): Record<string, boolean> | undefined
   return Object.keys(out).length ? out : undefined;
 }
 
+function toGroupFactoryDefaults(raw: unknown): SessionGroupFactoryDefaults | undefined | null {
+  if (raw === undefined) return undefined;
+  if (!isRecord(raw)) return null;
+  const cwd = storedFactoryText(raw["cwd"]);
+  const pipeline = storedFactoryText(raw["pipeline"]);
+  const pool = storedFactoryText(raw["pool"]);
+  const worktree = raw["worktree"];
+  if (cwd === null || pipeline === null || pool === null) return null;
+  if (worktree !== undefined && typeof worktree !== "boolean") return null;
+  const factory: SessionGroupFactoryDefaults = {
+    ...(cwd ? { cwd } : {}),
+    ...(pipeline ? { pipeline } : {}),
+    ...(pool ? { pool } : {}),
+    ...(worktree !== undefined ? { worktree } : {}),
+  };
+  return Object.keys(factory).length ? factory : undefined;
+}
+
+/** A stored Factory text default: absent or empty is unset, another string is kept trimmed, and anything else
+ * invalidates the group record as a bad environment does. */
+function storedFactoryText(raw: unknown): string | undefined | null {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string") return null;
+  const text = raw.trim();
+  return text || undefined;
+}
+
 function toGroupConfig(raw: unknown): SessionGroupConfig | undefined {
   if (!isRecord(raw)) return undefined;
   const label = str(raw["label"]).trim();
@@ -480,14 +563,17 @@ function toGroupConfig(raw: unknown): SessionGroupConfig | undefined {
   const connectors = toConnectorOverrides(raw["connectors"]);
   const autonomousMode = raw["autonomousMode"];
   const supervisorMode = raw["supervisorMode"];
+  const factory = toGroupFactoryDefaults(raw["factory"]);
   if (workspaceMode !== undefined && workspaceMode !== "branch" && workspaceMode !== "worktree") return undefined;
   // A stored mode the registry cannot read invalidates the whole group record, as a bad environment does.
   if (autonomousMode !== undefined && !isAutonomousMode(autonomousMode)) return undefined;
   if (supervisorMode !== undefined && !isGroupSupervisorMode(supervisorMode)) return undefined;
+  if (factory === null) return undefined;
   return { label, ...(cwd ? { cwd } : {}),
     ...(workspaceMode ? { workspaceMode } : {}), ...(baseRef ? { baseRef } : {}),
     ...(worker ? { worker } : {}), ...(connectors ? { connectors } : {}),
-    ...(autonomousMode ? { autonomousMode } : {}), ...(supervisorMode ? { supervisorMode } : {}) };
+    ...(autonomousMode ? { autonomousMode } : {}), ...(supervisorMode ? { supervisorMode } : {}),
+    ...(factory ? { factory } : {}) };
 }
 
 function normalizeGroups(

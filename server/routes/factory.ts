@@ -1,19 +1,25 @@
 /**
- * The Software Factory's `/__hui/factory/…` routes: the lane state snapshot and one lane in full, creating and closing a
- * lane (its pipeline, its worker and its worktree), answering a decision card, the pipelines the factory can resolve,
- * and the worker pools file with the selector that picks a worker for a lane.
+ * The Software Factory's `/__hui/factory/…` routes: the lane state snapshot, the lane list and one lane in full,
+ * creating, closing, pausing, resuming, steering and taking over a lane, the Decision Inbox queue and answering a
+ * card, the pipelines the factory can resolve, the worker pools file with the selector that picks a worker for a
+ * lane, drafting a spec from one session's transcript, reading a pending draft, and the follow-ups every lane raised
+ * with promoting, dismissing and assigning one.
  *
- * The state machine, the store, the pipelines and the worker pools are `server/factory/`. These routes only validate
- * input, gather the live facts a decision needs (Settings, the worker stats, the lane store), and map the factory's
- * typed errors to HTTP: 404 for something unknown, 409 for a conflict or a worktree with work to lose, 400 for a body
- * the factory refuses, and 503 when no worker can take a lane. Every error carries a stable `code`. A close is the one
- * mutation that also touches disk in `server/factory/worktrees.ts`, and it commits before it deletes: the worktree is
- * inspected, the lane is closed, and only then is the checkout removed, so no failed write can take a change with it.
+ * Every `/__hui/factory/…` request is gated first: while `Settings.labs.factory` is not exactly `true` the route
+ * answers 409 `factory-disabled` naming the setting, before method or path is read. With the key on, these routes
+ * parse and validate a request, gather the live facts a read needs (Settings, the worker stats, the lane store),
+ * delegate every lane mutation to the engine (`POST /__hui/factory/lanes`, `…/close`, `…/pause`, `…/resume`,
+ * `…/steer`, `…/takeover`, `…/decisions/:id/answer`) and the draft-spec compiler, and map the factory's typed errors
+ * to HTTP: 404 for something unknown, 409 for a conflict or a worktree with work to lose, 400 for a body the factory
+ * refuses, and 503 when no worker can take a lane. Every error carries a stable `code`. A lane request that names a
+ * pending draft (`draftId`) is filled from it and claims it only after the lane exists, because a claim that cannot
+ * be recorded must not fail a lane that is already running.
  *
  * Three more routes read the factory's concierge and its memory: `POST /__hui/factory/chief` ensures General Chief's
  * one conversation exists and answers its bounded digest, and never prompts that conversation; `GET
  * /__hui/factory/crew` answers the Agent Crew's bounded summary rows; and `GET /__hui/factory/memory/:repo` answers one
- * repository's distilled memory file, or a 404 when it has none.
+ * repository's distilled memory file, or a 404 when it has none. They answer 409 `factory-disabled` while
+ * `labs.factory` is off, like every factory route: the Labs gate above runs before their path is looked at.
  */
 import { reply, type JsonResult, type RouteRequest } from "../http/route.ts";
 import {
@@ -21,8 +27,18 @@ import {
   FactoryChiefResponse,
   FactoryCloseLaneResponse,
   FactoryCrewResponse,
+  FactoryDecisionListResponse,
+  FactoryDraftResponse,
+  FactoryDraftSpecResponse,
   FactoryError,
+  FactoryFollowupAssignResponse,
+  FactoryFollowupListResponse,
+  FactoryFollowupResponse,
+  FactoryLaneCreateResponse,
+  FactoryLaneListResponse,
   FactoryLaneResponse,
+  FactoryLaneSteerResponse,
+  FactoryLaneTakeoverResponse,
   FactoryPipelineListResponse,
   FactoryProjectMemoryResponse,
   FactoryWorkerPoolListResponse,
@@ -36,7 +52,6 @@ import { FACTORY_DIR, FACTORY_MEMORY_DIR, FACTORY_WORKERS_FILE } from "../paths.
 import { PipelineValidationError, listPipelines, resolvePipeline } from "../factory/pipelines.ts";
 import type { FactoryPipeline } from "../factory/pipelines.ts";
 import {
-  DEFAULT_MAX_LANES_PER_WORKER,
   WorkerPoolUnavailableError,
   WorkerPoolValidationError,
   readWorkerPools,
@@ -44,7 +59,19 @@ import {
   validateWorkerPools,
   writeWorkerPools,
 } from "../factory/worker-pools.ts";
-import type { FactoryActiveLane, FactoryWorkerPool, FactoryWorkerView } from "../factory/worker-pools.ts";
+import type { FactoryActiveLane, FactoryWorkerView } from "../factory/worker-pools.ts";
+import type { FactoryEngine } from "../factory/engine.ts";
+import { DraftSpecError } from "../factory/draft-spec.ts";
+import {
+  aggregateFollowups,
+  assign,
+  assignToNewLane,
+  dismiss,
+  promote,
+  type FollowupActionStore,
+  type FollowupLaneStarter,
+} from "../factory/followups.ts";
+import type { TaskSuggestion } from "../api/task-suggestions.ts";
 import {
   FACTORY_LANE_ARTIFACT_LIMIT,
   FACTORY_PROMPT_LIMIT,
@@ -56,20 +83,36 @@ import {
   sortDecisionQueue,
   sortFollowups,
 } from "../factory/state-machine.ts";
-import type { FactoryLane, FactoryLaneStatus, FactoryLaneWorktree, FactoryState } from "../factory/state-machine.ts";
-import { createLaneWorktree, inspectLaneWorktree, removeLaneWorktree, WorktreeInputError } from "../factory/worktrees.ts";
-import type { FactoryLaneWorktreeCreation, FactoryLaneWorktreeInspection, FactoryLaneWorktreeRemoval } from "../factory/worktrees.ts";
+import type { FactoryDraft, FactoryLane, FactoryLaneStatus, FactoryState } from "../factory/state-machine.ts";
+import { WorktreeInputError } from "../factory/worktrees.ts";
 import type { FactoryStore } from "../factory/store.ts";
 import { CREW_ACTIVE_LANE_STATUSES, CREW_MAX_LANES, buildCrew, collectCrewSessions } from "../factory/crew.ts";
 import type { CrewContextWindow, CrewMemoryBadge } from "../factory/crew.ts";
 import { readProjectMemory } from "../factory/memory.ts";
 import type { FactoryChief } from "../factory/chief.ts";
+import { GROUP_PROJECT_MISSING } from "../sessions/group-session-defaults.ts";
+
+/** Every Factory route lives under this prefix, and the Labs gate runs before any of them. */
+const FACTORY_PREFIX = "/__hui/factory/";
+/** The 409's message while `labs.factory` is off; it names the setting the operator turns on. */
+export const FACTORY_DISABLED_MESSAGE = "The Software Factory is off. Turn on labs.factory in Settings → Labs.";
 
 const STATE_ROUTE = /^\/__hui\/factory\/state$/u;
 const LANES_ROUTE = /^\/__hui\/factory\/lanes$/u;
 const ONE_LANE_ROUTE = /^\/__hui\/factory\/lanes\/([^/]+)$/u;
 const CLOSE_LANE_ROUTE = /^\/__hui\/factory\/lanes\/([^/]+)\/close$/u;
+const PAUSE_LANE_ROUTE = /^\/__hui\/factory\/lanes\/([^/]+)\/pause$/u;
+const RESUME_LANE_ROUTE = /^\/__hui\/factory\/lanes\/([^/]+)\/resume$/u;
+const STEER_LANE_ROUTE = /^\/__hui\/factory\/lanes\/([^/]+)\/steer$/u;
+const TAKEOVER_LANE_ROUTE = /^\/__hui\/factory\/lanes\/([^/]+)\/takeover$/u;
+const DECISIONS_ROUTE = /^\/__hui\/factory\/decisions$/u;
 const ANSWER_DECISION_ROUTE = /^\/__hui\/factory\/decisions\/([^/]+)\/answer$/u;
+const DRAFT_SPEC_ROUTE = /^\/__hui\/factory\/draft-spec$/u;
+const DRAFT_ROUTE = /^\/__hui\/factory\/drafts\/([^/]+)$/u;
+const FOLLOWUPS_ROUTE = /^\/__hui\/factory\/followups$/u;
+const PROMOTE_FOLLOWUP_ROUTE = /^\/__hui\/factory\/followups\/([^/]+)\/promote$/u;
+const DISMISS_FOLLOWUP_ROUTE = /^\/__hui\/factory\/followups\/([^/]+)\/dismiss$/u;
+const ASSIGN_FOLLOWUP_ROUTE = /^\/__hui\/factory\/followups\/([^/]+)\/assign$/u;
 const PIPELINES_ROUTE = /^\/__hui\/factory\/pipelines$/u;
 const WORKER_POOLS_ROUTE = /^\/__hui\/factory\/worker-pools$/u;
 const SELECT_WORKER_ROUTE = /^\/__hui\/factory\/worker-pools\/select$/u;
@@ -84,7 +127,7 @@ const LANE_BODY_BYTES = 64_000;
 const SMALL_BODY_BYTES = 16_000;
 
 /** The lane statuses that still occupy a worker. */
-const ACTIVE_LANE_STATUSES: readonly FactoryLaneStatus[] = ["queued", "running", "waiting_decision"];
+const ACTIVE_LANE_STATUSES: readonly FactoryLaneStatus[] = ["queued", "running", "waiting_decision", "paused"];
 
 type FactoryStats = { workers: readonly FactoryWorkerView[]; activeLanes?: readonly FactoryActiveLane[] };
 
@@ -102,16 +145,18 @@ type CrewSessionRecord = {
 
 export type FactoryRouteDeps = {
   store: FactoryStore;
+  /** The Factory engine: starting a lane, closing it, answering a card and re-entering the leader all live there. */
+  engine: FactoryEngine;
   settings: () => Promise<Settings>;
   workerStats: () => Promise<FactoryStats>;
   /** The utility model call a free-text pool strategy makes, injected so a test never reaches a provider. */
   run: typeof runPiUtilityPrompt;
+  /** The follow-up routes' store, lane starter and `suggest_task` lister. */
+  followups: FactoryFollowupRouteDeps;
+  /** Compiles one session's transcript into a draft spec; injected so a test never reaches a provider. */
+  draftSpec: FactoryDraftSpecCompiler;
   factoryDir?: () => string;
   workersFile?: () => string;
-  createWorktree?: typeof createLaneWorktree;
-  /** The read-only inspection a close runs before it commits, injected so a test can stage a race. */
-  inspectWorktree?: typeof inspectLaneWorktree;
-  removeWorktree?: typeof removeLaneWorktree;
   now?: () => Date;
   /** General Chief's conversation: `createFactoryChief()` in services, a fake in a test. */
   chief: FactoryChief;
@@ -122,6 +167,18 @@ export type FactoryRouteDeps = {
   /** The distilled project memory directory; defaults to `FACTORY_MEMORY_DIR`. */
   memoryDir?: () => string;
 };
+
+/** What the follow-up routes act through: the ledger's follow-up store, the lane starter and the suggestion lister. */
+export type FactoryFollowupRouteDeps = {
+  /** The `suggest_task` store's list for one session (`TaskSuggestionStore.list`). */
+  listSuggestions?: (sessionId: string) => readonly TaskSuggestion[];
+  store: FollowupActionStore;
+  /** The lane starter a follow-up handed to a new lane runs on (the engine's `startLane`). */
+  engine: FollowupLaneStarter;
+};
+
+/** What `POST /__hui/factory/draft-spec` compiles: one session's transcript into a title, spec and group. */
+export type FactoryDraftSpecCompiler = (input: { sessionId: string }) => Promise<{ title: string; spec: string; group?: string }>;
 
 const trimmed = (value: unknown): string | undefined => (typeof value === "string" && value.trim() !== "" ? value.trim() : undefined);
 /** A stamp compared as text: a missing one sorts as the oldest, never throwing. */
@@ -156,11 +213,14 @@ function failure(error: unknown, fallback: string): JsonResult {
   const message = error instanceof Error ? error.message : fallback;
   if (error instanceof FactoryNotFoundError) return reply(FactoryError, { error: message, code: "not-found" }, 404);
   if (error instanceof FactoryConflictError) return reply(FactoryError, { error: message, code: "conflict" }, 409);
+  if (error instanceof DraftSpecError) return reply(FactoryError, { error: message, code: "draft-failed" }, 400);
   if (error instanceof PipelineValidationError) return reply(FactoryError, { error: message, code: "pipeline-invalid" }, 400);
   if (error instanceof WorkerPoolValidationError) return reply(FactoryError, { error: message, code: "worker-pool-invalid" }, 400);
   if (error instanceof FactoryValidationError) return reply(FactoryError, { error: message, code: "invalid-request" }, 400);
   if (error instanceof WorktreeInputError) return reply(FactoryError, { error: message, code: "worktree-invalid" }, 400);
   if (error instanceof WorkerPoolUnavailableError) return reply(FactoryError, { error: message, code: "worker-pool-unavailable" }, 503);
+  // A group with no directory for a lane refuses the same sentence the session routes answer with a 400.
+  if (message === GROUP_PROJECT_MISSING) return reply(FactoryError, { error: message, code: "invalid-request" }, 400);
   return reply(FactoryError, { error: message, code: "failed" }, 500);
 }
 
@@ -216,6 +276,8 @@ function laneSummary(lane: FactoryLane) {
     ...(lane.workerPool !== undefined ? { workerPool: lane.workerPool } : {}),
     ...(lane.worktree !== undefined ? { worktree: { ...lane.worktree } } : {}),
     ...(lane.waitingDecisionId !== undefined ? { waitingDecisionId: lane.waitingDecisionId } : {}),
+    ...(lane.leaderSessionId !== undefined ? { leaderSessionId: lane.leaderSessionId } : {}),
+    ...(lane.pausedAt !== undefined ? { pausedAt: lane.pausedAt } : {}),
     createdAt: lane.createdAt,
     updatedAt: lane.updatedAt,
     ...(lane.closedAt !== undefined ? { closedAt: lane.closedAt } : {}),
@@ -237,28 +299,13 @@ function occupiedLanes(state: FactoryState, injected: readonly FactoryActiveLane
 const connectedWorkerIds = (workers: readonly FactoryWorkerView[]): string[] =>
   workers.filter((worker) => worker.connected && worker.id !== "local").map((worker) => worker.id);
 
-/** A worker the caller named: it must be connected and under its pool's lane cap, or the lane is refused. */
-function pinnedWorker(options: {
-  worker: string;
-  pools: readonly FactoryWorkerPool[];
-  pool: string;
-  stats: readonly FactoryWorkerView[];
-  activeLanes: readonly FactoryActiveLane[];
-}): { id: string } {
-  const view = options.stats.find((each) => each.id === options.worker || (each.name !== undefined && each.name === options.worker));
-  if (!view) throw new WorkerPoolUnavailableError(`Unknown worker: ${options.worker}`);
-  if (view.id !== "local" && !view.connected) throw new WorkerPoolUnavailableError(`Worker "${view.id}" is not connected.`);
-  const cap = options.pools.find((each) => each.name === options.pool)?.maxLanesPerWorker ?? DEFAULT_MAX_LANES_PER_WORKER;
-  const running = options.activeLanes.filter((lane) => lane.worker === view.id || (view.name !== undefined && lane.worker === view.name)).length;
-  if (running >= cap) throw new WorkerPoolUnavailableError(`Worker "${view.id}" already runs ${running} lane(s); its pool allows ${cap}.`);
-  return { id: view.id };
-}
-
-/** The parts of a lane request the factory needs, validated before anything is created. */
+/** The parts of a lane request the factory needs, validated before anything is created. `cwd` is absent when the
+ * request named none: the engine resolves it from the group's `factory.cwd`, then the group's `cwd`, and refuses
+ * `GROUP_PROJECT_MISSING` when the group has neither. */
 type CreateLaneBody = {
   title: string;
   prompt: string;
-  cwd: string;
+  cwd?: string;
   group: string;
   pipeline?: string;
   workerPool?: string;
@@ -268,30 +315,65 @@ type CreateLaneBody = {
   baseRef?: string;
 };
 
-function parseCreateLane(body: unknown): CreateLaneBody {
+/** A lane request's own fields, before a named draft fills what it left out. Absent and blank both mean the request
+ * said nothing about that field; a value of the wrong type is refused. */
+type LaneRequestFields = {
+  title?: string;
+  prompt?: string;
+  cwd?: string;
+  draftId?: string;
+  group?: string;
+  pipeline?: string;
+  workerPool?: string;
+  worker?: string;
+  worktree?: boolean;
+  branchName?: string;
+  baseRef?: string;
+};
+
+/** The longest draft id a request may name; a real one is a UUID and an unknown one is a 404 either way. */
+const DRAFT_ID_LIMIT = 200;
+
+function parseCreateLane(body: unknown): LaneRequestFields {
   if (!isRecord(body)) throw new FactoryValidationError("A lane request is required.");
-  const title = trimmed(body["title"]);
-  if (!title) throw new FactoryValidationError("A lane needs a title.");
-  if (title.length > FACTORY_TITLE_LIMIT) throw new FactoryValidationError(`A lane title is at most ${FACTORY_TITLE_LIMIT} characters.`);
-  const prompt = typeof body["prompt"] === "string" ? body["prompt"] : "";
-  if (prompt.trim() === "") throw new FactoryValidationError("A lane needs a prompt.");
-  if (Buffer.byteLength(prompt, "utf8") > FACTORY_PROMPT_LIMIT) {
+  const title = optionalText(body, "title");
+  if (title !== undefined && title.length > FACTORY_TITLE_LIMIT) {
+    throw new FactoryValidationError(`A lane title is at most ${FACTORY_TITLE_LIMIT} characters.`);
+  }
+  const rawPrompt = body["prompt"];
+  if (rawPrompt !== undefined && rawPrompt !== null && typeof rawPrompt !== "string") {
+    throw new FactoryValidationError("prompt must be text.");
+  }
+  // The prompt is kept as written, spaces included; only a blank one counts as not said.
+  const prompt = typeof rawPrompt === "string" && rawPrompt.trim() !== "" ? rawPrompt : undefined;
+  if (prompt !== undefined && Buffer.byteLength(prompt, "utf8") > FACTORY_PROMPT_LIMIT) {
     throw new FactoryValidationError(`A lane prompt is at most ${FACTORY_PROMPT_LIMIT} bytes.`);
   }
-  const cwd = trimmed(body["cwd"]);
-  if (!cwd) throw new FactoryValidationError("A lane needs a working directory.");
+  const rawCwd = body["cwd"];
+  let cwd: string | undefined;
+  if (rawCwd !== undefined && rawCwd !== null) {
+    if (typeof rawCwd !== "string") throw new FactoryValidationError("cwd must be text.");
+    if (rawCwd.trim() === "") throw new FactoryValidationError("cwd must not be empty.");
+    cwd = rawCwd.trim();
+  }
   const worktreeValue = body["worktree"];
   if (worktreeValue !== undefined && typeof worktreeValue !== "boolean") throw new FactoryValidationError("worktree must be true or false.");
+  const draftId = optionalText(body, "draftId");
+  if (draftId !== undefined && draftId.length > DRAFT_ID_LIMIT) {
+    throw new FactoryValidationError(`draftId is at most ${DRAFT_ID_LIMIT} characters.`);
+  }
   const pipeline = optionalText(body, "pipeline");
   const workerPool = optionalText(body, "workerPool");
   const worker = optionalText(body, "worker");
   const branchName = optionalText(body, "branchName");
   const baseRef = optionalText(body, "baseRef");
+  const group = optionalText(body, "group");
   return {
-    title,
-    prompt,
-    cwd,
-    group: optionalText(body, "group") ?? "default",
+    ...(title !== undefined ? { title } : {}),
+    ...(prompt !== undefined ? { prompt } : {}),
+    ...(cwd !== undefined ? { cwd } : {}),
+    ...(draftId !== undefined ? { draftId } : {}),
+    ...(group !== undefined ? { group } : {}),
     ...(pipeline !== undefined ? { pipeline } : {}),
     ...(workerPool !== undefined ? { workerPool } : {}),
     ...(worker !== undefined ? { worker } : {}),
@@ -301,14 +383,36 @@ function parseCreateLane(body: unknown): CreateLaneBody {
   };
 }
 
+/** What a lane actually starts with: the request's own fields, and a draft's title, spec, group, pipeline and pool
+ * for whatever the request left out. A lane still needs a title and a prompt once both have spoken. */
+function laneStartBody(fields: LaneRequestFields, draft?: FactoryDraft): CreateLaneBody {
+  const title = fields.title ?? draft?.title;
+  if (!title) throw new FactoryValidationError("A lane needs a title.");
+  const prompt = fields.prompt ?? (draft !== undefined && draft.spec.trim() !== "" ? draft.spec : undefined);
+  if (prompt === undefined) throw new FactoryValidationError("A lane needs a prompt.");
+  const pipeline = fields.pipeline ?? draft?.pipeline;
+  const workerPool = fields.workerPool ?? draft?.pool;
+  return {
+    title,
+    prompt,
+    ...(fields.cwd !== undefined ? { cwd: fields.cwd } : {}),
+    group: fields.group ?? draft?.group ?? "default",
+    ...(pipeline !== undefined ? { pipeline } : {}),
+    ...(workerPool !== undefined ? { workerPool } : {}),
+    ...(fields.worker !== undefined ? { worker: fields.worker } : {}),
+    ...(fields.worktree !== undefined ? { worktree: fields.worktree } : {}),
+    ...(fields.branchName !== undefined ? { branchName: fields.branchName } : {}),
+    ...(fields.baseRef !== undefined ? { baseRef: fields.baseRef } : {}),
+  };
+}
+
 export function createFactoryRoutes(deps: FactoryRouteDeps) {
   const factoryDir = (): string => (deps.factoryDir ?? (() => FACTORY_DIR))();
   const workersFile = (): string => (deps.workersFile ?? (() => FACTORY_WORKERS_FILE))();
-  const createWorktree = deps.createWorktree ?? createLaneWorktree;
-  const inspectWorktree = deps.inspectWorktree ?? inspectLaneWorktree;
-  const removeWorktree = deps.removeWorktree ?? removeLaneWorktree;
   const memoryDir = (): string => (deps.memoryDir ?? (() => FACTORY_MEMORY_DIR))();
   const now = (): Date => (deps.now ?? (() => new Date()))();
+  const followupStore = deps.followups.store;
+  const followupEngine = deps.followups.engine;
 
   async function stateResponse() {
     const state = await deps.store.read();
@@ -325,6 +429,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
         lanes: lanes.length,
         running: count("running"),
         waitingDecision: count("waiting_decision"),
+        paused: count("paused"),
         openDecisions: decisions.filter((decision) => decision.status === "open").length,
         completed: count("completed"),
         failed: count("failed"),
@@ -333,149 +438,197 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     };
   }
 
-  async function laneResponse(id: string): Promise<JsonResult> {
+  /** The lane record, its decisions and its newest artifacts, as the one-lane route answers. */
+  async function laneBody(id: string) {
     const state = await deps.store.read();
     const lane = state.lanes.find((each) => each.id === id);
     if (!lane) throw new FactoryNotFoundError(`Unknown factory lane: ${id}`);
     const decisions = sortDecisionQueue(state.decisions.filter((decision) => decision.laneId === id));
     const artifacts = state.artifacts.filter((artifact) => artifact.laneId === id).slice(-FACTORY_LANE_ARTIFACT_LIMIT).reverse();
-    return reply(FactoryLaneResponse, { lane, decisions, artifacts });
+    return { lane, decisions, artifacts };
   }
 
-  async function createLane(request: RouteRequest): Promise<JsonResult> {
-    const body = parseCreateLane(await readBody(request, LANE_BODY_BYTES));
-    const settings = await deps.settings();
+  async function laneResponse(id: string): Promise<JsonResult> {
+    return reply(FactoryLaneResponse, await laneBody(id));
+  }
+
+  /** Every lane as the state snapshot draws its summaries, in the ledger's own order. */
+  async function laneList(): Promise<JsonResult> {
     const state = await deps.store.read();
-    const binding = groupBindingOf(state, body.group);
-    // The lane's own pipeline wins over the group's binding, which wins over the default the factory resolves.
-    const pipeline: FactoryPipeline = await resolvePipeline({
-      ...(body.pipeline !== undefined ? { name: body.pipeline } : {}),
-      ...(body.pipeline === undefined && binding?.pipeline !== undefined ? { groupBinding: binding.pipeline } : {}),
-      repoDir: body.cwd,
-      configDir: factoryDir(),
-      routeNames: settings.models.routes.map((route) => route.name),
+    return reply(FactoryLaneListResponse, { lanes: state.lanes.map(laneSummary) });
+  }
+
+  /** The Decision Inbox across every lane, priority-sorted. */
+  async function decisionList(): Promise<JsonResult> {
+    const state = await deps.store.read();
+    return reply(FactoryDecisionListResponse, { decisions: sortDecisionQueue(state.decisions) });
+  }
+
+  /** Pause a running or waiting lane; it keeps its stage run and card and starts nothing else. */
+  async function pauseLane(request: RouteRequest, id: string): Promise<JsonResult> {
+    await readOptionalBody(request, SMALL_BODY_BYTES);
+    await deps.engine.pauseLane(id);
+    return laneResponse(id);
+  }
+
+  /** Resume a paused lane and re-enter its leader from the ledger. */
+  async function resumeLane(request: RouteRequest, id: string): Promise<JsonResult> {
+    await readOptionalBody(request, SMALL_BODY_BYTES);
+    await deps.engine.resumeLane(id);
+    return laneResponse(id);
+  }
+
+  /** Prompt the lane's leader once. Steering is not lane state, so the answer is the ledger's own lane record. */
+  async function steerLane(request: RouteRequest, id: string): Promise<JsonResult> {
+    const body = await readOptionalBody(request, LANE_BODY_BYTES);
+    const text = trimmed(body["text"]);
+    if (text === undefined) throw new FactoryValidationError("A steer needs text.");
+    if (Buffer.byteLength(text, "utf8") > FACTORY_PROMPT_LIMIT) {
+      throw new FactoryValidationError(`A steer is at most ${FACTORY_PROMPT_LIMIT} bytes.`);
+    }
+    await deps.engine.steerLane(id, text);
+    const state = await deps.store.read();
+    const lane = state.lanes.find((each) => each.id === id);
+    if (!lane) throw new FactoryNotFoundError(`Unknown factory lane: ${id}`);
+    return reply(FactoryLaneSteerResponse, { lane });
+  }
+
+  /** Pause the lane and answer the leader conversation the operator opens. */
+  async function takeoverLane(request: RouteRequest, id: string): Promise<JsonResult> {
+    await readOptionalBody(request, SMALL_BODY_BYTES);
+    const taken = await deps.engine.takeoverLane(id);
+    return reply(FactoryLaneTakeoverResponse, { lane: taken.lane, sessionId: taken.sessionId, target: taken.target });
+  }
+
+  /** Compile one conversation into a draft spec; nothing starts a lane. */
+  async function draftSpecRoute(request: RouteRequest): Promise<JsonResult> {
+    const body = await readOptionalBody(request, SMALL_BODY_BYTES);
+    const sessionId = optionalText(body, "sessionId");
+    if (sessionId === undefined) throw new FactoryValidationError("A draft needs a sessionId.");
+    const drafted = await deps.draftSpec({ sessionId });
+    return reply(FactoryDraftSpecResponse, {
+      title: drafted.title,
+      spec: drafted.spec,
+      ...(drafted.group !== undefined ? { group: drafted.group } : {}),
     });
-    const stats = await deps.workerStats();
-    const activeLanes = occupiedLanes(state, stats.activeLanes);
-    const pool = body.workerPool ?? binding?.workerPool ?? pipeline.workerPool ?? "default";
-    const pools = await readWorkerPools({ file: workersFile(), connectedWorkers: connectedWorkerIds(stats.workers) });
-    // The pool is resolved by name first, whoever picks the worker: a request naming its own worker must not slip
-    // past a pool that is not there.
-    const named = pools.find((each) => each.name === pool);
-    if (!named) throw new WorkerPoolUnavailableError(`Unknown worker pool: ${pool}`);
-    let worker: string;
-    let workerPool: string;
-    let maxLanesPerWorker: number;
-    if (body.worker !== undefined) {
-      worker = pinnedWorker({ worker: body.worker, pools, pool, stats: stats.workers, activeLanes }).id;
-      workerPool = pool;
-      maxLanesPerWorker = named.maxLanesPerWorker ?? DEFAULT_MAX_LANES_PER_WORKER;
-    } else {
-      const selection = await selectFactoryWorker({
-        pools,
-        pool,
-        stats: stats.workers,
-        activeLanes,
-        settings,
-        cwd: body.cwd,
-        ...(deps.now !== undefined ? { now: deps.now } : {}),
-        run: deps.run,
-      });
-      worker = selection.worker.id;
-      workerPool = selection.pool;
-      // A fallback pool's cap is the one the lane it is about to hold answers to.
-      maxLanesPerWorker = pools.find((each) => each.name === selection.pool)?.maxLanesPerWorker ?? DEFAULT_MAX_LANES_PER_WORKER;
-    }
-    let created: FactoryLaneWorktreeCreation | undefined;
-    if (pipeline.worktree && body.worktree !== false) {
-      created = await createWorktree({
-        repository: body.cwd,
-        title: body.title,
-        ...(body.branchName !== undefined ? { branchName: body.branchName } : {}),
-        ...(body.baseRef !== undefined ? { baseRef: body.baseRef } : {}),
-      });
-    }
-    const worktree: FactoryLaneWorktree | undefined = created
-      ? { path: created.path, branch: created.branch, repository: body.cwd }
-      : undefined;
-    try {
-      const lane = await deps.store.createLane({
-        title: body.title,
-        prompt: body.prompt,
-        group: body.group,
-        repoDir: body.cwd,
-        cwd: created?.cwd ?? body.cwd,
-        pipeline,
-        worker,
-        workerPool,
-        maxLanesPerWorker,
-        ...(worktree !== undefined ? { worktree } : {}),
-      });
-      return reply(FactoryLaneResponse, { lane, decisions: [], artifacts: [] });
-    } catch (error) {
-      // The checkout's branch must not outlive a lane that was never registered.
-      if (created) await created.rollback().catch(() => undefined);
-      throw error;
-    }
+  }
+
+  /** One pending draft; reading it claims and dismisses nothing. */
+  async function draftResponse(id: string): Promise<JsonResult> {
+    const state = await deps.store.read();
+    const draft = state.drafts.find((each) => each.id === id);
+    if (!draft) throw new FactoryNotFoundError(`Unknown factory draft: ${id}`);
+    return reply(FactoryDraftResponse, { draft });
+  }
+
+  /** Every visible lane's follow-ups, the leader's promoted ones first; `group` narrows it to one group. */
+  async function followupList(request: RouteRequest): Promise<JsonResult> {
+    const group = trimmed(request.query.get("group"));
+    const state = await deps.store.read();
+    const followups = aggregateFollowups(state, group !== undefined ? { group } : {});
+    return reply(FactoryFollowupListResponse, { followups });
+  }
+
+  async function promoteFollowup(request: RouteRequest, id: string): Promise<JsonResult> {
+    await readOptionalBody(request, SMALL_BODY_BYTES);
+    const followup = await promote(followupStore, id);
+    return reply(FactoryFollowupResponse, { followup });
+  }
+
+  async function dismissFollowup(request: RouteRequest, id: string): Promise<JsonResult> {
+    await readOptionalBody(request, SMALL_BODY_BYTES);
+    const followup = await dismiss(followupStore, id);
+    return reply(FactoryFollowupResponse, { followup });
   }
 
   /**
-   * Close a lane, worktree and all. The order matters: the inspection is a precheck, the close is committed first and
-   * only then is anything deleted. A store that refuses therefore leaves the checkout and its branch exactly as they
-   * were, so a retry loses nothing; a cleanup that fails after the commit answers the closed lane with `cleanup`
-   * (`removed: false`, the risks and the error) instead of a 409, so the caller can see a half-handled cleanup and
-   * finish it by closing again with `force`. Cleanup fails both ways — it reports a refusal and it can throw, as
-   * `removeSessionWorktree` does when git refuses to delete the branch — and both answer the same 200, because the
-   * close is already on disk either way.
+   * Hand a follow-up to an existing lane when the body names one, else start a lane from it and hand it to that new
+   * lane; both answer the follow-up and the lane it belongs to.
+   */
+  async function assignFollowup(request: RouteRequest, id: string): Promise<JsonResult> {
+    const body = await readOptionalBody(request, SMALL_BODY_BYTES);
+    const laneId = optionalText(body, "lane");
+    if (laneId !== undefined) {
+      const followup = await assign(followupStore, id, laneId);
+      const state = await deps.store.read();
+      const lane = state.lanes.find((each) => each.id === laneId);
+      return reply(FactoryFollowupAssignResponse, { followup, ...(lane !== undefined ? { lane } : {}) });
+    }
+    const pipeline = optionalText(body, "pipeline");
+    const pool = optionalText(body, "pool");
+    const assigned = await assignToNewLane({
+      store: followupStore,
+      engine: followupEngine,
+      id,
+      request: {
+        ...(pipeline !== undefined ? { pipeline } : {}),
+        ...(pool !== undefined ? { workerPool: pool } : {}),
+      },
+    });
+    return reply(FactoryFollowupAssignResponse, { followup: assigned.followup, lane: assigned.lane });
+  }
+
+  /**
+   * The pending draft a lane request named, read before anything is created so an unknown, claimed or dismissed
+   * draft refuses the request without a lane or a checkout behind it. What the request itself says wins over the
+   * draft; the draft fills a title, prompt, group, pipeline or pool the request leaves out.
+   */
+  async function namedDraft(draftId: string): Promise<FactoryDraft> {
+    const state = await deps.store.read();
+    const draft = state.drafts.find((each) => each.id === draftId);
+    if (!draft) throw new FactoryNotFoundError(`Unknown factory draft: ${draftId}`);
+    if (draft.status === "claimed") throw new FactoryConflictError("That draft was already claimed.");
+    if (draft.status === "dismissed") throw new FactoryConflictError("That draft was dismissed; record it again to claim it.");
+    return draft;
+  }
+
+  /**
+   * Claim the draft a lane was started from. The lane is already committed and running by now, so a claim that cannot
+   * be recorded is never the request's failure: the answer carries the draft as the ledger now reads it — still
+   * `pending`, or `dismissed` by someone else meanwhile — and the operator sees the claim did not record.
+   */
+  async function claimDraftAfterLaunch(draftId: string): Promise<FactoryDraft | undefined> {
+    try {
+      return await deps.store.claimDraft({ draftId });
+    } catch {
+      const state = await deps.store.read();
+      return state.drafts.find((each) => each.id === draftId);
+    }
+  }
+
+  async function createLane(request: RouteRequest): Promise<JsonResult> {
+    const fields = parseCreateLane(await readBody(request, LANE_BODY_BYTES));
+    const draft = fields.draftId !== undefined ? await namedDraft(fields.draftId) : undefined;
+    const started = await deps.engine.startLane(laneStartBody(fields, draft));
+    const launched = draft !== undefined ? await claimDraftAfterLaunch(draft.id) : undefined;
+    return reply(FactoryLaneCreateResponse, {
+      lane: started.lane,
+      decisions: started.decisions,
+      artifacts: started.artifacts,
+      ...(launched !== undefined ? { draft: launched } : {}),
+    });
+  }
+
+  /**
+   * Close a lane, worktree and all, through the engine's guarded cleanup. The engine returns the risk result when the
+   * precheck refuses (409 with the risks and inspection, nothing committed or removed) or the closed lane with its
+   * cleanup outcome (a cleanup that failed after the close committed is still a 200 carrying `cleanup.error`).
    */
   async function closeLane(request: RouteRequest, id: string): Promise<JsonResult> {
     const body = await readOptionalBody(request, SMALL_BODY_BYTES);
-    const force = body["force"] === true;
-    const state = await deps.store.read();
-    const existing = state.lanes.find((lane) => lane.id === id);
-    if (!existing) throw new FactoryNotFoundError(`Unknown factory lane: ${id}`);
-    const worktree = existing.worktree;
-    // The precheck's own read, reused by a failed cleanup so the answer describes what was decided on.
-    let checked: FactoryLaneWorktreeInspection | undefined;
-    if (worktree) {
-      checked = await inspectWorktree({ repository: worktree.repository, path: worktree.path, branch: worktree.branch });
-      // Uncommitted or unpushed work is the operator's to keep: refuse before anything is committed or removed, and
-      // the answer says what was found and why nothing was touched.
-      if (checked.risks.length > 0 && !force) {
-        return reply(FactoryError, {
-          error: "The lane's worktree has uncommitted or unpushed work.",
-          code: "worktree-risk",
-          risks: checked.risks,
-          worktree: checked,
-        }, 409);
-      }
+    const result = await deps.engine.closeLane(id, { force: body["force"] === true });
+    if (result.kind === "risk") {
+      return reply(FactoryError, {
+        error: "The lane's worktree has uncommitted or unpushed work.",
+        code: "worktree-risk",
+        risks: result.risks,
+        worktree: result.worktree,
+      }, 409);
     }
-    const lane = await deps.store.closeLane({ laneId: id });
-    if (!worktree) return reply(FactoryCloseLaneResponse, { lane });
-    let cleanup: FactoryLaneWorktreeRemoval;
-    try {
-      cleanup = await removeWorktree({
-        repository: worktree.repository,
-        path: worktree.path,
-        branch: worktree.branch,
-        force,
-      });
-    } catch (error) {
-      // The lane is closed, so a removal that threw cannot make the answer a failure: it is reported as the cleanup
-      // that did not finish, and closing again with `force` retries it.
-      const inspection = checked
-        ?? await inspectWorktree({ repository: worktree.repository, path: worktree.path, branch: worktree.branch });
-      return reply(FactoryCloseLaneResponse, {
-        lane,
-        cleanup: {
-          removed: false,
-          risks: inspection.risks,
-          inspection,
-          error: error instanceof Error ? error.message : "Worktree cleanup failed.",
-        },
-      });
-    }
-    return reply(FactoryCloseLaneResponse, { lane, cleanup });
+    return reply(FactoryCloseLaneResponse, {
+      lane: result.lane,
+      ...(result.cleanup !== undefined ? { cleanup: result.cleanup } : {}),
+    });
   }
 
   async function answerDecision(request: RouteRequest, id: string): Promise<JsonResult> {
@@ -484,8 +637,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const text = trimmed(raw["text"]);
     if (optionId === undefined && text === undefined) throw new FactoryValidationError("An answer needs an option or some text.");
     const requestId = trimmed(raw["requestId"]);
-    const { decision, lane } = await deps.store.answerDecision({
-      decisionId: id,
+    const { decision, lane } = await deps.engine.answerDecision(id, {
       ...(optionId !== undefined ? { optionId } : {}),
       ...(text !== undefined ? { text } : {}),
       ...(requestId !== undefined ? { requestId } : {}),
@@ -570,7 +722,15 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const routes = settings.models.routes;
     const routeModel = (route: string): string | undefined => routes.find((each) => each.name === route)?.model;
     const records = deps.readSessions ? await deps.readSessions() : [];
-    const live = collectCrewSessions({ records, ...(deps.usage !== undefined ? { usage: deps.usage } : {}) });
+    // Each lane's recorded leader session keeps its row's live facts, so its id is handed to the join by name.
+    const leaderIds = state.lanes
+      .map((lane) => lane.leaderSessionId)
+      .filter((id): id is string => typeof id === "string" && id !== "");
+    const live = collectCrewSessions({
+      records,
+      ...(leaderIds.length > 0 ? { leaderIds } : {}),
+      ...(deps.usage !== undefined ? { usage: deps.usage } : {}),
+    });
     // One memory read per active repository, reused by every row of its lane — a miss cached too, so a repository with
     // no memory file is read once. The lanes are walked in the order the crew draws them, newest first, and only as
     // many as it draws: a long factory costs at most `CREW_MAX_LANES` reads per request.
@@ -599,12 +759,82 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
 
   async function handle(request: RouteRequest): Promise<JsonResult | undefined> {
     const { method, path } = request;
+    // The Labs gate runs before method or path is handled: while `labs.factory` is off every factory route is dormant.
+    if (!path.startsWith(FACTORY_PREFIX)) return undefined;
+    try {
+      const settings = await deps.settings();
+      if (settings.labs.factory !== true) {
+        return reply(FactoryError, { error: FACTORY_DISABLED_MESSAGE, code: "factory-disabled" }, 409);
+      }
+    } catch (error) {
+      return failure(error, "The factory settings could not be read.");
+    }
     if (STATE_ROUTE.test(path)) {
       if (method !== "GET") return notAllowed();
       try {
         return reply(FactoryStateResponse, await stateResponse());
       } catch (error) {
         return failure(error, "The factory state could not be read.");
+      }
+    }
+    if (DECISIONS_ROUTE.test(path)) {
+      if (method !== "GET") return notAllowed();
+      try {
+        return await decisionList();
+      } catch (error) {
+        return failure(error, "The factory decisions could not be read.");
+      }
+    }
+    if (DRAFT_SPEC_ROUTE.test(path)) {
+      if (method !== "POST") return notAllowed();
+      try {
+        return await draftSpecRoute(request);
+      } catch (error) {
+        return failure(error, "The spec could not be drafted.");
+      }
+    }
+    if (FOLLOWUPS_ROUTE.test(path)) {
+      if (method !== "GET") return notAllowed();
+      try {
+        return await followupList(request);
+      } catch (error) {
+        return failure(error, "The factory follow-ups could not be read.");
+      }
+    }
+    const promoting = PROMOTE_FOLLOWUP_ROUTE.exec(path);
+    if (promoting) {
+      if (method !== "POST") return notAllowed();
+      try {
+        return await promoteFollowup(request, decode(promoting[1]));
+      } catch (error) {
+        return failure(error, "The follow-up could not be promoted.");
+      }
+    }
+    const dismissing = DISMISS_FOLLOWUP_ROUTE.exec(path);
+    if (dismissing) {
+      if (method !== "POST") return notAllowed();
+      try {
+        return await dismissFollowup(request, decode(dismissing[1]));
+      } catch (error) {
+        return failure(error, "The follow-up could not be dismissed.");
+      }
+    }
+    const assigning = ASSIGN_FOLLOWUP_ROUTE.exec(path);
+    if (assigning) {
+      if (method !== "POST") return notAllowed();
+      try {
+        return await assignFollowup(request, decode(assigning[1]));
+      } catch (error) {
+        return failure(error, "The follow-up could not be assigned.");
+      }
+    }
+    const draft = DRAFT_ROUTE.exec(path);
+    if (draft) {
+      if (method !== "GET") return notAllowed();
+      try {
+        return await draftResponse(decode(draft[1]));
+      } catch (error) {
+        return failure(error, "The draft could not be read.");
       }
     }
     if (PIPELINES_ROUTE.test(path)) {
@@ -641,6 +871,13 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
       }
     }
     if (LANES_ROUTE.test(path)) {
+      if (method === "GET") {
+        try {
+          return await laneList();
+        } catch (error) {
+          return failure(error, "The factory lanes could not be read.");
+        }
+      }
       if (method !== "POST") return notAllowed();
       try {
         return await createLane(request);
@@ -655,6 +892,42 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
         return await closeLane(request, decode(closing[1]));
       } catch (error) {
         return failure(error, "The lane could not be closed.");
+      }
+    }
+    const pausing = PAUSE_LANE_ROUTE.exec(path);
+    if (pausing) {
+      if (method !== "POST") return notAllowed();
+      try {
+        return await pauseLane(request, decode(pausing[1]));
+      } catch (error) {
+        return failure(error, "The lane could not be paused.");
+      }
+    }
+    const resuming = RESUME_LANE_ROUTE.exec(path);
+    if (resuming) {
+      if (method !== "POST") return notAllowed();
+      try {
+        return await resumeLane(request, decode(resuming[1]));
+      } catch (error) {
+        return failure(error, "The lane could not be resumed.");
+      }
+    }
+    const steering = STEER_LANE_ROUTE.exec(path);
+    if (steering) {
+      if (method !== "POST") return notAllowed();
+      try {
+        return await steerLane(request, decode(steering[1]));
+      } catch (error) {
+        return failure(error, "The lane could not be steered.");
+      }
+    }
+    const takingOver = TAKEOVER_LANE_ROUTE.exec(path);
+    if (takingOver) {
+      if (method !== "POST") return notAllowed();
+      try {
+        return await takeoverLane(request, decode(takingOver[1]));
+      } catch (error) {
+        return failure(error, "The lane could not be taken over.");
       }
     }
     const answering = ANSWER_DECISION_ROUTE.exec(path);

@@ -75,7 +75,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -155,7 +159,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -235,7 +243,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -315,7 +327,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -397,7 +413,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -408,7 +428,8 @@
       "labs": {
         "denseObservability": true,
         "detailedDebug": "yes",
-        "dashboard": true
+        "dashboard": true,
+        "factory": true
       }
     },
     "expected": {
@@ -485,7 +506,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": true,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": true
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -567,7 +592,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -649,7 +678,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -731,7 +764,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -813,7 +850,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -821,7 +862,8 @@
     "input": {
       "labs": {
         "bots": false,
-        "detailedDebug": true
+        "detailedDebug": true,
+        "factory": "yes"
       }
     },
     "expected": {
@@ -898,7 +940,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": true
+        "detailedDebug": true,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -985,7 +1031,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -1067,7 +1117,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -1151,7 +1205,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -1235,7 +1293,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -1317,7 +1379,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -1399,7 +1465,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -1481,7 +1551,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -1565,7 +1639,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -1649,7 +1727,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -1733,7 +1815,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -1817,7 +1903,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -1901,7 +1991,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -1985,7 +2079,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -2069,7 +2167,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -2153,7 +2255,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -2237,7 +2343,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -2321,7 +2431,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -2408,7 +2522,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -2495,7 +2613,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -2580,7 +2702,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -2665,7 +2791,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -2752,7 +2882,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -2836,7 +2970,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -2920,7 +3058,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -3004,7 +3146,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -3088,7 +3234,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -3172,7 +3322,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -3256,7 +3410,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -3340,7 +3498,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -3427,7 +3589,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -3511,7 +3677,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -3596,7 +3766,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -3685,7 +3859,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -3770,7 +3948,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -3875,7 +4057,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -3984,7 +4170,11 @@
       ],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -4066,7 +4256,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -4148,7 +4342,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -4230,7 +4428,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -4312,7 +4514,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -4394,7 +4600,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -4476,7 +4686,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -4558,7 +4772,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -4640,7 +4858,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -4729,7 +4951,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -4813,7 +5039,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -4897,7 +5127,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -4981,7 +5215,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -5065,7 +5303,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -5149,7 +5391,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -5233,7 +5479,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -5317,7 +5567,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -5401,7 +5655,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -5485,7 +5743,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -5569,7 +5831,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -5653,7 +5919,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -5737,7 +6007,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -5821,7 +6095,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -5907,7 +6185,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -5992,7 +6274,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -6083,7 +6369,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -6174,7 +6464,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -6256,7 +6550,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -6427,7 +6725,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -6523,7 +6825,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -6607,7 +6913,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -6689,7 +6999,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -6771,7 +7085,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -6853,7 +7171,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -6935,7 +7257,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -7017,7 +7343,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -7101,7 +7431,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -7183,7 +7517,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -7267,7 +7605,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -7354,7 +7696,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -7440,7 +7786,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -7527,7 +7877,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -7613,7 +7967,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -7700,7 +8058,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -7784,7 +8146,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -7868,7 +8234,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -7950,7 +8320,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -8034,7 +8408,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -8118,7 +8496,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -8202,7 +8584,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -8286,7 +8672,11 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   },
@@ -8370,7 +8760,428 @@
       "disabledPlugins": [],
       "labs": {
         "denseObservability": false,
-        "detailedDebug": false
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
+      }
+    }
+  },
+  {
+    "input": {
+      "factory": {
+        "nodeRoutes": {
+          "plan": " planner ",
+          "implement": "worker",
+          "verify": "reviewer",
+          "review": "",
+          "bad key": "worker",
+          "bad/name": "worker",
+          "café": "worker",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": "worker",
+          "pr": "bad route",
+          "shepherd": 7
+        }
+      }
+    },
+    "expected": {
+      "chat": {
+        "toolMarks": {},
+        "toolIcons": {}
+      },
+      "profileName": "HUI Operator",
+      "profileHandle": "",
+      "name": "",
+      "branchPrefix": "feature/",
+      "browser": {
+        "enabled": true,
+        "headless": true,
+        "executablePath": "",
+        "mirrorState": false,
+        "allowedOrigins": []
+      },
+      "codemode": {
+        "enabled": true
+      },
+      "screen": {
+        "enabled": false
+      },
+      "questions": {
+        "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "off"
+      },
+      "vscode": {
+        "enabled": false,
+        "executable": "",
+        "provider": "auto",
+        "licenseAcceptedAt": ""
+      },
+      "power": {
+        "keepAwake": true
+      },
+      "notifications": {
+        "tool": false,
+        "runFinished": false,
+        "runFailed": true,
+        "needsInput": true,
+        "ntfy": {
+          "server": "https://ntfy.sh",
+          "topic": "",
+          "link": "web"
+        },
+        "push": {
+          "enabled": false,
+          "subject": ""
+        }
+      },
+      "models": {
+        "primary": "",
+        "fallback": "",
+        "utility": "",
+        "thinking": "",
+        "retryAttempts": 3,
+        "routes": []
+      },
+      "calls": {
+        "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
+      "disabledSkills": [],
+      "disabledPlugins": [],
+      "labs": {
+        "denseObservability": false,
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {
+          "plan": "planner",
+          "implement": "worker",
+          "verify": "reviewer"
+        }
+      }
+    }
+  },
+  {
+    "input": {
+      "factory": {
+        "nodeRoutes": {
+          "node-0": "worker",
+          "node-1": "worker",
+          "node-2": "worker",
+          "node-3": "worker",
+          "node-4": "worker",
+          "node-5": "worker",
+          "node-6": "worker",
+          "node-7": "worker",
+          "node-8": "worker",
+          "node-9": "worker",
+          "node-10": "worker",
+          "node-11": "worker",
+          "node-12": "worker",
+          "node-13": "worker",
+          "node-14": "worker",
+          "node-15": "worker",
+          "node-16": "worker",
+          "node-17": "worker",
+          "node-18": "worker",
+          "node-19": "worker",
+          "node-20": "worker",
+          "node-21": "worker",
+          "node-22": "worker",
+          "node-23": "worker",
+          "node-24": "worker",
+          "node-25": "worker",
+          "node-26": "worker",
+          "node-27": "worker",
+          "node-28": "worker",
+          "node-29": "worker",
+          "node-30": "worker",
+          "node-31": "worker",
+          "node-32": "worker",
+          "node-33": "worker",
+          "node-34": "worker",
+          "node-35": "worker",
+          "node-36": "worker",
+          "node-37": "worker",
+          "node-38": "worker",
+          "node-39": "worker",
+          "node-40": "worker",
+          "node-41": "worker",
+          "node-42": "worker",
+          "node-43": "worker",
+          "node-44": "worker",
+          "node-45": "worker",
+          "node-46": "worker",
+          "node-47": "worker",
+          "node-48": "worker",
+          "node-49": "worker",
+          "node-50": "worker",
+          "node-51": "worker",
+          "node-52": "worker",
+          "node-53": "worker",
+          "node-54": "worker",
+          "node-55": "worker",
+          "node-56": "worker",
+          "node-57": "worker",
+          "node-58": "worker",
+          "node-59": "worker",
+          "node-60": "worker",
+          "node-61": "worker",
+          "node-62": "worker",
+          "node-63": "worker",
+          "node-64": "worker",
+          "node-65": "worker",
+          "node-66": "worker",
+          "node-67": "worker",
+          "node-68": "worker",
+          "node-69": "worker"
+        }
+      }
+    },
+    "expected": {
+      "chat": {
+        "toolMarks": {},
+        "toolIcons": {}
+      },
+      "profileName": "HUI Operator",
+      "profileHandle": "",
+      "name": "",
+      "branchPrefix": "feature/",
+      "browser": {
+        "enabled": true,
+        "headless": true,
+        "executablePath": "",
+        "mirrorState": false,
+        "allowedOrigins": []
+      },
+      "codemode": {
+        "enabled": true
+      },
+      "screen": {
+        "enabled": false
+      },
+      "questions": {
+        "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "off"
+      },
+      "vscode": {
+        "enabled": false,
+        "executable": "",
+        "provider": "auto",
+        "licenseAcceptedAt": ""
+      },
+      "power": {
+        "keepAwake": true
+      },
+      "notifications": {
+        "tool": false,
+        "runFinished": false,
+        "runFailed": true,
+        "needsInput": true,
+        "ntfy": {
+          "server": "https://ntfy.sh",
+          "topic": "",
+          "link": "web"
+        },
+        "push": {
+          "enabled": false,
+          "subject": ""
+        }
+      },
+      "models": {
+        "primary": "",
+        "fallback": "",
+        "utility": "",
+        "thinking": "",
+        "retryAttempts": 3,
+        "routes": []
+      },
+      "calls": {
+        "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
+      "disabledSkills": [],
+      "disabledPlugins": [],
+      "labs": {
+        "denseObservability": false,
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {
+          "node-0": "worker",
+          "node-1": "worker",
+          "node-2": "worker",
+          "node-3": "worker",
+          "node-4": "worker",
+          "node-5": "worker",
+          "node-6": "worker",
+          "node-7": "worker",
+          "node-8": "worker",
+          "node-9": "worker",
+          "node-10": "worker",
+          "node-11": "worker",
+          "node-12": "worker",
+          "node-13": "worker",
+          "node-14": "worker",
+          "node-15": "worker",
+          "node-16": "worker",
+          "node-17": "worker",
+          "node-18": "worker",
+          "node-19": "worker",
+          "node-20": "worker",
+          "node-21": "worker",
+          "node-22": "worker",
+          "node-23": "worker",
+          "node-24": "worker",
+          "node-25": "worker",
+          "node-26": "worker",
+          "node-27": "worker",
+          "node-28": "worker",
+          "node-29": "worker",
+          "node-30": "worker",
+          "node-31": "worker",
+          "node-32": "worker",
+          "node-33": "worker",
+          "node-34": "worker",
+          "node-35": "worker",
+          "node-36": "worker",
+          "node-37": "worker",
+          "node-38": "worker",
+          "node-39": "worker",
+          "node-40": "worker",
+          "node-41": "worker",
+          "node-42": "worker",
+          "node-43": "worker",
+          "node-44": "worker",
+          "node-45": "worker",
+          "node-46": "worker",
+          "node-47": "worker",
+          "node-48": "worker",
+          "node-49": "worker",
+          "node-50": "worker",
+          "node-51": "worker",
+          "node-52": "worker",
+          "node-53": "worker",
+          "node-54": "worker",
+          "node-55": "worker",
+          "node-56": "worker",
+          "node-57": "worker",
+          "node-58": "worker",
+          "node-59": "worker",
+          "node-60": "worker",
+          "node-61": "worker",
+          "node-62": "worker",
+          "node-63": "worker"
+        }
+      }
+    }
+  },
+  {
+    "input": {
+      "factory": {
+        "nodeRoutes": [
+          "plan"
+        ]
+      }
+    },
+    "expected": {
+      "chat": {
+        "toolMarks": {},
+        "toolIcons": {}
+      },
+      "profileName": "HUI Operator",
+      "profileHandle": "",
+      "name": "",
+      "branchPrefix": "feature/",
+      "browser": {
+        "enabled": true,
+        "headless": true,
+        "executablePath": "",
+        "mirrorState": false,
+        "allowedOrigins": []
+      },
+      "codemode": {
+        "enabled": true
+      },
+      "screen": {
+        "enabled": false
+      },
+      "questions": {
+        "timeoutMinutes": 0
+      },
+      "sessions": {
+        "supervisorMode": "auto",
+        "autonomousDefault": "off"
+      },
+      "vscode": {
+        "enabled": false,
+        "executable": "",
+        "provider": "auto",
+        "licenseAcceptedAt": ""
+      },
+      "power": {
+        "keepAwake": true
+      },
+      "notifications": {
+        "tool": false,
+        "runFinished": false,
+        "runFailed": true,
+        "needsInput": true,
+        "ntfy": {
+          "server": "https://ntfy.sh",
+          "topic": "",
+          "link": "web"
+        },
+        "push": {
+          "enabled": false,
+          "subject": ""
+        }
+      },
+      "models": {
+        "primary": "",
+        "fallback": "",
+        "utility": "",
+        "thinking": "",
+        "retryAttempts": 3,
+        "routes": []
+      },
+      "calls": {
+        "voice": "cove"
+      },
+      "dictation": {
+        "provider": "auto",
+        "model": "",
+        "language": "",
+        "command": ""
+      },
+      "disabledSkills": [],
+      "disabledPlugins": [],
+      "labs": {
+        "denseObservability": false,
+        "detailedDebug": false,
+        "factory": false
+      },
+      "factory": {
+        "nodeRoutes": {}
       }
     }
   }

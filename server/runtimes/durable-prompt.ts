@@ -115,7 +115,7 @@ const HUI_TOOL_CONTRIBUTIONS: Record<string, Contribution> = {
  * `before_agent_start` follow PI's, already tagged, in `extension_sections`. */
 const SECTION_KEYS = [
   "preamble", "tools", "rules", "docs", "addendum", "project_context", "skills", "cwd", "extension_sections",
-  "mcp_servers", "hui_presentation", "hui_tools", "hui_tool_guidelines", "hui_chief", "hui_goal", "hui_coordination", "hui_extensions", "hui_ultra",
+  "mcp_servers", "hui_presentation", "hui_tools", "hui_tool_guidelines", "hui_chief", "hui_factory_leader", "hui_goal", "hui_coordination", "hui_extensions", "hui_ultra",
   "hui_autonomous",
 ] as const;
 const KNOWN_SECTIONS = new Set<string>(SECTION_KEYS);
@@ -255,6 +255,8 @@ export class DurablePrompt {
   mcpServersFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
   /** The PR-lead section of a session a chief created, if it is one. The Durable host answers. */
   leadFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
+  /** The Lane Leader section of a session that leads a Software Factory lane. The Durable host answers. */
+  factoryLeaderFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
   /** Whether the conversation is a Chief of Staff bot's chat, which carries `chiefSection`. The Durable host answers. */
   chiefFor: (conversationId: ConversationId) => Promise<boolean> = async () => false;
   /** Gateway extensions' static prompt text for every Durable conversation, capped when they load. */
@@ -383,6 +385,7 @@ export class DurablePrompt {
     const autonomousMode = conversationId === undefined ? undefined : this.autonomousModeFor(conversationId);
     const lead = conversationId === undefined ? undefined : await this.leadFor(conversationId);
     const chief = conversationId === undefined ? false : await this.chiefFor(conversationId);
+    const factoryLeader = conversationId === undefined ? undefined : await this.factoryLeaderFor(conversationId);
     const projectFile = conversationId === undefined ? undefined : await this.projectContextFor(conversationId);
     const base = await this.options(cwd, selectedTools, extras?.contributions, {
       ...(bot ? { bot } : {}),
@@ -400,6 +403,7 @@ export class DurablePrompt {
     if (coordination) base.sections = { ...base.sections, hui_coordination: coordination };
     if (lead) base.sections = { ...base.sections, hui_lead: lead };
     if (chief) base.sections = { ...base.sections, hui_chief: chiefSection() };
+    if (factoryLeader) base.sections = { ...base.sections, hui_factory_leader: factoryLeader };
     const gateway = await this.gatewayPrompt();
     if (gateway) base.sections = { ...base.sections, hui_extensions: gateway };
     const sections = buildSystemPromptSections(run?.options ? {

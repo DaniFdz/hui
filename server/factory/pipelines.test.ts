@@ -47,6 +47,14 @@ test("the built-in pipeline runs plan, implement, verify, review, pr and shepher
   assert.deepEqual(pipeline.stages.map((stage) => stage.skill), [
     "factory-plan", "factory-implement", "factory-verify", "factory-review", "factory-pr", "factory-shepherd",
   ]);
+  assert.deepEqual(pipeline.stages.map((stage) => stage.route), [
+    "planner", "worker", "verifier", "reviewer", "worker", "reviewer",
+  ], "every built-in stage names a route the staff pack offers, so a fresh install can spawn every node");
+  // The built-in is an ordinary pipeline: its routes survive a YAML round trip like a user file's.
+  assert.deepEqual(
+    parsePipelineYaml(pipelineToYaml(pipeline), { routeNames: ["planner", "worker", "verifier", "reviewer"] }),
+    defaultPipeline(),
+  );
   const plan = pipeline.stages[0]!;
   assert.equal(plan.silent, true, "planning runs without asking the operator anything");
   assert.equal(plan.loopTo, undefined);
@@ -70,6 +78,11 @@ test("a minimal pipeline file parses with its defaults applied", () => {
     { id: "implement", skill: "factory-implement", maxRetries: 3 },
     { id: "verify", skill: "factory-verify", loopTo: "implement", maxRetries: 2 },
   ]);
+  assert.deepEqual(
+    parsePipelineYaml(MINIMAL, { source: "quick-fix.yaml", routeNames: ["planner"] }).stages,
+    pipeline.stages,
+    "a stage that names no route is accepted, and the leader lets it inherit its own model",
+  );
 });
 
 test("every snake_case key a stage may set round-trips through YAML", () => {

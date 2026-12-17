@@ -317,8 +317,12 @@ test("a conversation without OptChat sends Durable's requests unchanged and is n
   assert.equal(blocks(second.messages[0]!)[0]!.text, "PLAIN_ONE first");
   assert.doesNotMatch(JSON.stringify(requests), /<chat>|You keep no memory between turns/u);
   assert(!toolNames(second).includes("search_chat"), "no search over a chat without a memory");
-  const offered = [...[...host.codingTools, ...host.huiTools, ...modelCallable(host.codemode)].map((tool) => tool.name).filter((name) => name !== "notify_user"), "message_bot"];
-  assert.deepEqual([toolNames(first), toolNames(second)], [offered, offered], "the coding and HUI tools but the notification tool Settings leaves off, codemode and message_bot, as before OptChat");
+  // A conversation that is not a Factory lane leader is not offered the four validated lane tools.
+  const { FACTORY_LANE_TOOLS } = await import("../agent-tools/factory.ts");
+  const offered = [...[...host.codingTools, ...host.huiTools, ...modelCallable(host.codemode)]
+    .map((tool) => tool.name)
+    .filter((name) => name !== "notify_user" && !(FACTORY_LANE_TOOLS as readonly string[]).includes(name)), "message_bot"];
+  assert.deepEqual([toolNames(first), toolNames(second)], [offered, offered], "the coding and HUI tools but the notification tool Settings leaves off, the four lane tools this non-leader conversation is not offered, codemode and message_bot, as before OptChat");
   assert.deepEqual((await session.inspect()).tools.map((tool) => tool.name), offered);
   const id = Number(session.sessionId) as ConversationId;
   const harness = await host.open();

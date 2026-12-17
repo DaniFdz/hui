@@ -7250,6 +7250,20 @@
         }
       }
     },
+    "FactoryAssignFollowupRequest": {
+      "type": "object",
+      "properties": {
+        "lane": {
+          "type": "string"
+        },
+        "pipeline": {
+          "type": "string"
+        },
+        "pool": {
+          "type": "string"
+        }
+      }
+    },
     "FactoryChiefContext": {
       "type": "object",
       "required": [
@@ -7456,6 +7470,7 @@
         "lanes",
         "running",
         "waitingDecision",
+        "paused",
         "openDecisions",
         "completed",
         "failed",
@@ -7469,6 +7484,9 @@
           "type": "number"
         },
         "waitingDecision": {
+          "type": "number"
+        },
+        "paused": {
           "type": "number"
         },
         "openDecisions": {
@@ -7487,11 +7505,6 @@
     },
     "FactoryCreateLaneRequest": {
       "type": "object",
-      "required": [
-        "title",
-        "prompt",
-        "cwd"
-      ],
       "properties": {
         "title": {
           "type": "string"
@@ -7500,6 +7513,9 @@
           "type": "string"
         },
         "cwd": {
+          "type": "string"
+        },
+        "draftId": {
           "type": "string"
         },
         "group": {
@@ -7973,6 +7989,20 @@
         }
       }
     },
+    "FactoryDecisionListResponse": {
+      "type": "object",
+      "required": [
+        "decisions"
+      ],
+      "properties": {
+        "decisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryDecision"
+          }
+        }
+      }
+    },
     "FactoryDecisionOption": {
       "type": "object",
       "required": [
@@ -8024,6 +8054,109 @@
           "items": {
             "type": "string"
           }
+        }
+      }
+    },
+    "FactoryDraft": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "spec",
+        "group",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "spec": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "pipeline": {
+          "type": "string"
+        },
+        "pool": {
+          "type": "string"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "pending"
+            },
+            {
+              "type": "string",
+              "const": "claimed"
+            },
+            {
+              "type": "string",
+              "const": "dismissed"
+            }
+          ]
+        },
+        "sourceSessionId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "claimedAt": {
+          "type": "string"
+        },
+        "dismissedAt": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryDraftResponse": {
+      "type": "object",
+      "required": [
+        "draft"
+      ],
+      "properties": {
+        "draft": {
+          "$ref": "#/$defs/FactoryDraft"
+        }
+      }
+    },
+    "FactoryDraftSpecRequest": {
+      "type": "object",
+      "required": [
+        "sessionId"
+      ],
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryDraftSpecResponse": {
+      "type": "object",
+      "required": [
+        "title",
+        "spec"
+      ],
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "spec": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
         }
       }
     },
@@ -8119,6 +8252,130 @@
         },
         "promoteRequestId": {
           "type": "string"
+        },
+        "assignedTo": {
+          "type": "string"
+        },
+        "assignedAt": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryFollowupAssignResponse": {
+      "type": "object",
+      "required": [
+        "followup"
+      ],
+      "properties": {
+        "followup": {
+          "$ref": "#/$defs/FactoryFollowup"
+        },
+        "lane": {
+          "$ref": "#/$defs/FactoryLane"
+        }
+      }
+    },
+    "FactoryFollowupEntry": {
+      "type": "object",
+      "required": [
+        "id",
+        "laneId",
+        "laneTitle",
+        "group",
+        "title",
+        "problem",
+        "severity",
+        "files",
+        "status",
+        "promoted",
+        "createdAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "laneId": {
+          "type": "string"
+        },
+        "laneTitle": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "stage": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "problem": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "open"
+            },
+            {
+              "type": "string",
+              "const": "promoted"
+            },
+            {
+              "type": "string",
+              "const": "dismissed"
+            }
+          ]
+        },
+        "promoted": {
+          "type": "boolean"
+        },
+        "promotedAt": {
+          "type": "string"
+        },
+        "promotedTo": {
+          "type": "string"
+        },
+        "assignedTo": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryFollowupListResponse": {
+      "type": "object",
+      "required": [
+        "followups"
+      ],
+      "properties": {
+        "followups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryFollowupEntry"
+          }
+        }
+      }
+    },
+    "FactoryFollowupResponse": {
+      "type": "object",
+      "required": [
+        "followup"
+      ],
+      "properties": {
+        "followup": {
+          "$ref": "#/$defs/FactoryFollowup"
         }
       }
     },
@@ -8225,6 +8482,12 @@
         "waitingDecisionId": {
           "type": "string"
         },
+        "leaderSessionId": {
+          "type": "string"
+        },
+        "pausedAt": {
+          "type": "string"
+        },
         "worker": {
           "type": "string"
         },
@@ -8245,6 +8508,48 @@
         },
         "failure": {
           "type": "string"
+        }
+      }
+    },
+    "FactoryLaneCreateResponse": {
+      "type": "object",
+      "required": [
+        "lane",
+        "decisions",
+        "artifacts"
+      ],
+      "properties": {
+        "lane": {
+          "$ref": "#/$defs/FactoryLane"
+        },
+        "decisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryDecision"
+          }
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryArtifact"
+          }
+        },
+        "draft": {
+          "$ref": "#/$defs/FactoryDraft"
+        }
+      }
+    },
+    "FactoryLaneListResponse": {
+      "type": "object",
+      "required": [
+        "lanes"
+      ],
+      "properties": {
+        "lanes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryLaneSummary"
+          }
         }
       }
     },
@@ -8293,6 +8598,10 @@
         },
         {
           "type": "string",
+          "const": "paused"
+        },
+        {
+          "type": "string",
           "const": "completed"
         },
         {
@@ -8304,6 +8613,17 @@
           "const": "closed"
         }
       ]
+    },
+    "FactoryLaneSteerResponse": {
+      "type": "object",
+      "required": [
+        "lane"
+      ],
+      "properties": {
+        "lane": {
+          "$ref": "#/$defs/FactoryLane"
+        }
+      }
     },
     "FactoryLaneSummary": {
       "type": "object",
@@ -8391,6 +8711,12 @@
         "waitingDecisionId": {
           "type": "string"
         },
+        "leaderSessionId": {
+          "type": "string"
+        },
+        "pausedAt": {
+          "type": "string"
+        },
         "createdAt": {
           "type": "string"
         },
@@ -8399,6 +8725,25 @@
         },
         "closedAt": {
           "type": "string"
+        }
+      }
+    },
+    "FactoryLaneTakeoverResponse": {
+      "type": "object",
+      "required": [
+        "lane",
+        "sessionId",
+        "target"
+      ],
+      "properties": {
+        "lane": {
+          "$ref": "#/$defs/FactoryLane"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/FactorySessionTarget"
         }
       }
     },
@@ -8739,6 +9084,38 @@
         }
       }
     },
+    "FactorySessionTarget": {
+      "type": "object",
+      "required": [
+        "kind",
+        "id"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "session"
+        },
+        "id": {
+          "type": "string"
+        }
+      }
+    },
+    "FactorySettings": {
+      "type": "object",
+      "required": [
+        "nodeRoutes"
+      ],
+      "properties": {
+        "nodeRoutes": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
     "FactoryStage": {
       "type": "object",
       "required": [
@@ -8900,6 +9277,17 @@
         },
         "counts": {
           "$ref": "#/$defs/FactoryCounts"
+        }
+      }
+    },
+    "FactorySteerLaneRequest": {
+      "type": "object",
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
         }
       }
     },
@@ -14071,6 +14459,9 @@
         "supervisorMode": {
           "$ref": "#/$defs/GroupSupervisorMode"
         },
+        "factory": {
+          "$ref": "#/$defs/SessionGroupFactoryDefaults"
+        },
         "sessions": {
           "type": "array",
           "items": {
@@ -14152,6 +14543,26 @@
               "const": ""
             }
           ]
+        },
+        "factory": {
+          "$ref": "#/$defs/SessionGroupFactoryDefaults"
+        }
+      }
+    },
+    "SessionGroupFactoryDefaults": {
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "type": "string"
+        },
+        "pipeline": {
+          "type": "string"
+        },
+        "pool": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "boolean"
         }
       }
     },
@@ -14247,6 +14658,9 @@
         },
         "supervisorMode": {
           "$ref": "#/$defs/GroupSupervisorMode"
+        },
+        "factory": {
+          "$ref": "#/$defs/SessionGroupFactoryDefaults"
         },
         "ids": {
           "type": "array",
@@ -15479,7 +15893,8 @@
         "dictation",
         "disabledSkills",
         "disabledPlugins",
-        "labs"
+        "labs",
+        "factory"
       ],
       "properties": {
         "chat": {
@@ -15827,7 +16242,8 @@
           "type": "object",
           "required": [
             "denseObservability",
-            "detailedDebug"
+            "detailedDebug",
+            "factory"
           ],
           "properties": {
             "denseObservability": {
@@ -15835,8 +16251,14 @@
             },
             "detailedDebug": {
               "type": "boolean"
+            },
+            "factory": {
+              "type": "boolean"
             }
           }
+        },
+        "factory": {
+          "$ref": "#/$defs/FactorySettings"
         }
       }
     },
@@ -19561,6 +19983,7 @@
       "AutonomousDefault",
       "BrowserSettings",
       "DictationSettings",
+      "FactorySettings",
       "NtfyLink",
       "NtfySettings",
       "PushSettings",
@@ -19653,6 +20076,7 @@
       "SessionGoalStatus",
       "SessionGroup",
       "SessionGroupCreateRequest",
+      "SessionGroupFactoryDefaults",
       "SessionJiraIssue",
       "SessionList",
       "SessionListLayoutGroup",
@@ -20091,6 +20515,7 @@
       "FactoryAnswerDecisionRequest",
       "FactoryAnswerDecisionResponse",
       "FactoryArtifact",
+      "FactoryAssignFollowupRequest",
       "FactoryChiefContext",
       "FactoryChiefDecisionDigest",
       "FactoryChiefLaneDigest",
@@ -20111,13 +20536,26 @@
       "FactoryDecisionEvidence",
       "FactoryDecisionHeader",
       "FactoryDecisionImpact",
+      "FactoryDecisionListResponse",
       "FactoryDecisionOption",
+      "FactoryDraft",
+      "FactoryDraftResponse",
+      "FactoryDraftSpecRequest",
+      "FactoryDraftSpecResponse",
       "FactoryError",
       "FactoryFollowup",
+      "FactoryFollowupAssignResponse",
+      "FactoryFollowupEntry",
+      "FactoryFollowupListResponse",
+      "FactoryFollowupResponse",
       "FactoryLane",
+      "FactoryLaneCreateResponse",
+      "FactoryLaneListResponse",
       "FactoryLaneResponse",
       "FactoryLaneStatus",
+      "FactoryLaneSteerResponse",
       "FactoryLaneSummary",
+      "FactoryLaneTakeoverResponse",
       "FactoryLoopEvent",
       "FactoryNodeManifest",
       "FactoryNodeManifestCheck",
@@ -20129,9 +20567,11 @@
       "FactoryPipelineListResponse",
       "FactoryProjectMemoryResponse",
       "FactorySelectWorkerRequest",
+      "FactorySessionTarget",
       "FactoryStage",
       "FactoryStageRun",
       "FactoryStateResponse",
+      "FactorySteerLaneRequest",
       "FactoryTransition",
       "FactoryVerdict",
       "FactoryWorkerPool",
@@ -20828,6 +21268,13 @@
       }
     },
     {
+      "method": "GET",
+      "path": "/__hui/factory/decisions",
+      "response": {
+        "$ref": "#/$defs/FactoryDecisionListResponse"
+      }
+    },
+    {
       "method": "POST",
       "path": "/__hui/factory/decisions/:id/answer",
       "request": {
@@ -20839,12 +21286,67 @@
     },
     {
       "method": "POST",
+      "path": "/__hui/factory/draft-spec",
+      "request": {
+        "$ref": "#/$defs/FactoryDraftSpecRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/FactoryDraftSpecResponse"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/factory/drafts/:id",
+      "response": {
+        "$ref": "#/$defs/FactoryDraftResponse"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/factory/followups",
+      "response": {
+        "$ref": "#/$defs/FactoryFollowupListResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/factory/followups/:id/assign",
+      "request": {
+        "$ref": "#/$defs/FactoryAssignFollowupRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/FactoryFollowupAssignResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/factory/followups/:id/dismiss",
+      "response": {
+        "$ref": "#/$defs/FactoryFollowupResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/factory/followups/:id/promote",
+      "response": {
+        "$ref": "#/$defs/FactoryFollowupResponse"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/factory/lanes",
+      "response": {
+        "$ref": "#/$defs/FactoryLaneListResponse"
+      }
+    },
+    {
+      "method": "POST",
       "path": "/__hui/factory/lanes",
       "request": {
         "$ref": "#/$defs/FactoryCreateLaneRequest"
       },
       "response": {
-        "$ref": "#/$defs/FactoryLaneResponse"
+        "$ref": "#/$defs/FactoryLaneCreateResponse"
       }
     },
     {
@@ -20862,6 +21364,37 @@
       },
       "response": {
         "$ref": "#/$defs/FactoryCloseLaneResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/factory/lanes/:id/pause",
+      "response": {
+        "$ref": "#/$defs/FactoryLaneResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/factory/lanes/:id/resume",
+      "response": {
+        "$ref": "#/$defs/FactoryLaneResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/factory/lanes/:id/steer",
+      "request": {
+        "$ref": "#/$defs/FactorySteerLaneRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/FactoryLaneSteerResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/factory/lanes/:id/takeover",
+      "response": {
+        "$ref": "#/$defs/FactoryLaneTakeoverResponse"
       }
     },
     {

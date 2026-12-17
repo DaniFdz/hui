@@ -6,6 +6,8 @@ export type BrowserSettings = { "enabled": boolean; "headless": boolean; "execut
 
 export type DictationSettings = { "provider": string; "model": string; "language": string; "command": string; };
 
+export type FactorySettings = { "nodeRoutes": Record<string, string>; };
+
 export type NtfyLink = ("web") | ("phone") | ("desktop");
 
 export type NtfySettings = { "server": string; "topic": string; "link": NtfyLink; };
@@ -14,7 +16,7 @@ export type PushSettings = { "enabled": boolean; "subject": string; };
 
 export type SessionDefaults = { "supervisorMode": SupervisorMode; "autonomousDefault": AutonomousDefault; };
 
-export type Settings = { "chat": { "toolMarks": Record<string, string>; "toolIcons": Record<string, string>; }; "profileName": string; "profileHandle": string; "name": string; "branchPrefix": string; "browser": BrowserSettings; "codemode": { "enabled": boolean; }; "questions": { "timeoutMinutes": number; }; "sessions": SessionDefaults; "screen": { "enabled": boolean; }; "vscode": VscodeSettings; "power": { "keepAwake": boolean; }; "notifications": { "tool": boolean; "runFinished": boolean; "runFailed": boolean; "needsInput": boolean; "ntfy": NtfySettings; "push": PushSettings; }; "models": { "primary": string; "fallback": string; "utility": string; "thinking": ("") | (("off") | ("minimal") | ("low") | ("medium") | ("high") | ("xhigh") | ("max")); "retryAttempts": number; "routes": Array<{ "name": string; "description": string; "model": string; "thinking"?: ("off") | ("minimal") | ("low") | ("medium") | ("high") | ("xhigh") | ("max"); }>; }; "calls": { "voice": ("cove") | ("arbor") | ("breeze") | ("ember") | ("juniper") | ("maple") | ("sol") | ("spruce") | ("vale"); }; "dictation": DictationSettings; "disabledSkills": Array<{ "name": string; "path": string; }>; "disabledPlugins": Array<{ "id": string; "name": string; "kind": ("package") | ("extension"); }>; "labs": { "denseObservability": boolean; "detailedDebug": boolean; }; };
+export type Settings = { "chat": { "toolMarks": Record<string, string>; "toolIcons": Record<string, string>; }; "profileName": string; "profileHandle": string; "name": string; "branchPrefix": string; "browser": BrowserSettings; "codemode": { "enabled": boolean; }; "questions": { "timeoutMinutes": number; }; "sessions": SessionDefaults; "screen": { "enabled": boolean; }; "vscode": VscodeSettings; "power": { "keepAwake": boolean; }; "notifications": { "tool": boolean; "runFinished": boolean; "runFailed": boolean; "needsInput": boolean; "ntfy": NtfySettings; "push": PushSettings; }; "models": { "primary": string; "fallback": string; "utility": string; "thinking": ("") | (("off") | ("minimal") | ("low") | ("medium") | ("high") | ("xhigh") | ("max")); "retryAttempts": number; "routes": Array<{ "name": string; "description": string; "model": string; "thinking"?: ("off") | ("minimal") | ("low") | ("medium") | ("high") | ("xhigh") | ("max"); }>; }; "calls": { "voice": ("cove") | ("arbor") | ("breeze") | ("ember") | ("juniper") | ("maple") | ("sol") | ("spruce") | ("vale"); }; "dictation": DictationSettings; "disabledSkills": Array<{ "name": string; "path": string; }>; "disabledPlugins": Array<{ "id": string; "name": string; "kind": ("package") | ("extension"); }>; "labs": { "denseObservability": boolean; "detailedDebug": boolean; "factory": boolean; }; "factory": FactorySettings; };
 
 export type SettingsError = { "error": string; };
 

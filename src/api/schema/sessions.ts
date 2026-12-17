@@ -43,15 +43,17 @@ export type SessionGoalRequest = ({ "action": "start"; "objective": string; }) |
 
 export type SessionGoalStatus = ("active") | ("paused") | ("blocked") | ("complete");
 
-export type SessionGroup = { "label": string; "cwd"?: string; "workspaceMode"?: ("branch") | ("worktree"); "baseRef"?: string; "worker"?: string; "connectors"?: Record<string, boolean>; "autonomousMode"?: AutonomousMode; "supervisorMode"?: GroupSupervisorMode; "sessions": Array<SessionView>; };
+export type SessionGroup = { "label": string; "cwd"?: string; "workspaceMode"?: ("branch") | ("worktree"); "baseRef"?: string; "worker"?: string; "connectors"?: Record<string, boolean>; "autonomousMode"?: AutonomousMode; "supervisorMode"?: GroupSupervisorMode; "factory"?: SessionGroupFactoryDefaults; "sessions": Array<SessionView>; };
 
-export type SessionGroupCreateRequest = { "name": string; "cwd"?: string; "worker"?: string; "workspaceMode"?: ("branch") | ("worktree") | (""); "baseRef"?: string; "autonomousMode"?: ("off") | ("plan-first") | ("full-auto") | (""); "supervisorMode"?: ("auto") | ("rules-only") | ("off") | (""); };
+export type SessionGroupCreateRequest = { "name": string; "cwd"?: string; "worker"?: string; "workspaceMode"?: ("branch") | ("worktree") | (""); "baseRef"?: string; "autonomousMode"?: ("off") | ("plan-first") | ("full-auto") | (""); "supervisorMode"?: ("auto") | ("rules-only") | ("off") | (""); "factory"?: SessionGroupFactoryDefaults; };
+
+export type SessionGroupFactoryDefaults = { "cwd"?: string; "pipeline"?: string; "pool"?: string; "worktree"?: boolean; };
 
 export type SessionJiraIssue = { "key": string; "url": string; "summary"?: string; "status"?: string; "statusCategory"?: JiraStatusCategory; "issueType"?: string; "description"?: string; };
 
 export type SessionList = { "revision": number; "groups": Array<SessionGroup>; };
 
-export type SessionListLayoutGroup = { "label": string; "cwd"?: string; "workspaceMode"?: ("branch") | ("worktree"); "baseRef"?: string; "worker"?: string; "connectors"?: Record<string, boolean>; "autonomousMode"?: AutonomousMode; "supervisorMode"?: GroupSupervisorMode; "ids": Array<string>; };
+export type SessionListLayoutGroup = { "label": string; "cwd"?: string; "workspaceMode"?: ("branch") | ("worktree"); "baseRef"?: string; "worker"?: string; "connectors"?: Record<string, boolean>; "autonomousMode"?: AutonomousMode; "supervisorMode"?: GroupSupervisorMode; "factory"?: SessionGroupFactoryDefaults; "ids": Array<string>; };
 
 export type SessionListUpdate = { "revision": number; "groups"?: Array<SessionListLayoutGroup>; "upserts": Array<SessionView>; };
 

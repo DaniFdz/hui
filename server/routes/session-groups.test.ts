@@ -122,3 +122,58 @@ test("group settings persist and clear autonomousMode and supervisorMode overrid
   assert.equal(cleared?.status, 200);
   assert.deepEqual(await readSessionGroups(), [{ label: "Payments" }]);
 });
+
+test("group Factory defaults are created, patched field by field and cleared", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "hui-group-factory-"));
+  await writeRegistry([]);
+  t.onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const created = await create({
+    name: "Factory",
+    factory: { cwd: directory, pipeline: "default-sdlc", pool: "heavy-builds", worktree: false },
+  });
+  assert.equal(created?.status, 200);
+  assert.deepEqual(await readSessionGroups(), [{
+    label: "Factory",
+    factory: { cwd: directory, pipeline: "default-sdlc", pool: "heavy-builds", worktree: false },
+  }]);
+
+  const patch = (label: string, body: Record<string, unknown>) => routes.handle({
+    method: "PATCH",
+    path: `/__hui/session-groups/${encodeURIComponent(label)}`,
+    query: new URLSearchParams(),
+    headers: {},
+    json: async () => body,
+    bytes: async () => Buffer.alloc(0),
+    stream: () => (async function* () {})() as AsyncIterable<Buffer>,
+    signal: new AbortController().signal,
+  });
+
+  const patched = await patch("Factory", { factory: { pipeline: " release ", worktree: true } });
+  assert.equal(patched?.status, 200);
+  assert.deepEqual(await readSessionGroups(), [{
+    label: "Factory",
+    factory: { cwd: directory, pipeline: "release", pool: "heavy-builds", worktree: true },
+  }], "a patch keeps fields it does not name");
+
+  const cleared = await patch("Factory", { factory: { cwd: "", pipeline: null, pool: "", worktree: null } });
+  assert.equal(cleared?.status, 200);
+  assert.deepEqual(await readSessionGroups(), [{ label: "Factory" }], "clearing every field removes the map");
+});
+
+test("a malformed Factory default refuses the group", async () => {
+  await writeRegistry([]);
+  const cases: [unknown, RegExp][] = [
+    [{ factory: "not-an-object" }, /Factory defaults must be an object/u],
+    [{ factory: [] }, /Factory defaults must be an object/u],
+    [{ factory: { cwd: 7 } }, /Working directory must be text/u],
+    [{ factory: { pipeline: 7 } }, /Factory pipeline must be text/u],
+    [{ factory: { pool: "x".repeat(201) } }, /at most 200 characters/u],
+    [{ factory: { worktree: "yes" } }, /Factory worktree must be true or false/u],
+  ];
+  for (const [defaults, error] of cases) {
+    const refused = await create({ name: "Bad factory", ...(defaults as Record<string, unknown>) });
+    assert.equal(refused?.status, 400, JSON.stringify(defaults));
+    assert.match(((await refused?.body) as { error: string }).error, error);
+  }
+  assert.deepEqual(await readSessionGroups(), []);
+});

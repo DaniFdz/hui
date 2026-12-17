@@ -1,6 +1,6 @@
 /** The factory's bounded Agent Crew telemetry: which lanes and attempts appear, the timing the rows carry, the caps,
  * the clipped text a long prompt or report can never inflate, the one-shot live-session join with its route model and
- * context bar, and the repository's memory badge. */
+ * context bar, the leader session a lane records and its own context bar, and the repository's memory badge. */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 
@@ -419,4 +419,88 @@ test("the payload's counters add up across lanes", () => {
   assert.deepEqual(payload.counts, { lanes: 2, subagents: 5, running: 2 });
   assert.equal(payload.lanes[0]!.subagents[0]!.status, "running");
   assert.equal("elapsedMs" in payload.lanes[1]!.subagents[1]!, false, "an attempt waiting on a decision carries no clock");
+});
+
+test("a lane whose leader session is live answers that id and its context bar on the leader row", () => {
+  const state = stateWith([
+    laneFixture({
+      id: "lane-a",
+      leaderSessionId: "leader-session",
+      stageRuns: [stageRun({ id: "run-1", laneId: "lane-a", status: "running", startedAt: iso(0) })],
+    }),
+  ]);
+  const payload = buildCrew({
+    state,
+    now: new Date(T0 + 5000),
+    live: [liveSession({ id: "leader-session", parentId: undefined, cwd: "/worktrees/elsewhere", status: "running", context: { used: 4200, window: 200_000 } })],
+  });
+  const leader = payload.lanes[0]!.leader;
+  assert.equal(leader.sessionId, "leader-session", "the lane's recorded leader session is the leader row's");
+  assert.deepEqual(leader.context, { used: 4200, window: 200_000 }, "the leader's bar comes from its own live session");
+
+  // The same lane with no live session for that id keeps the id and carries no bar.
+  const offline = buildCrew({ state, now: new Date(T0 + 5000), live: [] });
+  assert.equal(offline.lanes[0]!.leader.sessionId, "leader-session");
+  assert.equal("context" in offline.lanes[0]!.leader, false, "no live session, no context bar");
+});
+
+test("a leader's live session joins the leader row only, never a subagent row in the same checkout", () => {
+  const state = stateWith([
+    laneFixture({
+      id: "lane-a",
+      leaderSessionId: "leader-session",
+      cwd: "/worktrees/a",
+      currentStageId: "implement",
+      stageRuns: [stageRun({ id: "run-implement", laneId: "lane-a", stageId: "implement", skill: "factory-implement", status: "running", startedAt: iso(0) })],
+    }),
+  ]);
+  const payload = buildCrew({
+    state,
+    now: new Date(T0 + 5000),
+    // The leader's session sits in the lane's own checkout and its title names the running stage's skill: it still
+    // never joins the stage attempt.
+    live: [liveSession({ id: "leader-session", parentId: undefined, cwd: "/worktrees/a", title: "factory-implement · lane-a", context: { used: 900, window: 200_000 } })],
+  });
+  const lane = payload.lanes[0]!;
+  assert.equal(lane.leader.sessionId, "leader-session");
+  assert.deepEqual(lane.leader.context, { used: 900, window: 200_000 });
+  const row = lane.subagents.find((each) => each.id === "run-implement")!;
+  assert.equal(row.sessionId, undefined, "the leader's session never takes a subagent row");
+  assert.equal("context" in row, false);
+  assert.equal(row.model, undefined);
+  assert.equal(payload.counts.running, 1, "the attempt is still counted as running");
+});
+
+test("collectCrewSessions keeps a leader session only when leaderIds names it and still drops an unnamed top-level one", () => {
+  const records = [
+    { id: "leader", cwd: "/worktrees/hui", status: "running", title: "General Chief", updatedAt: iso(4000) },
+    { id: "top", cwd: "/worktrees/hui", status: "running", updatedAt: iso(3000) },
+    { id: "archived-leader", cwd: "/worktrees/hui", status: "complete", updatedAt: iso(2000), archived: true },
+    { id: "subagent", parentId: "parent", cwd: "/worktrees/hui", status: "running", updatedAt: iso(1000) },
+  ];
+  const withoutLeaders = collectCrewSessions({ records });
+  assert.deepEqual(withoutLeaders.map((each) => each.id), ["subagent"], "no leaderIds: only a parented session is kept");
+
+  const withLeaders = collectCrewSessions({
+    records,
+    leaderIds: ["leader", "archived-leader"],
+    usage: (sessionId) => (sessionId === "leader" ? { used: 700, window: 200_000 } : undefined),
+  });
+  assert.deepEqual(withLeaders.map((each) => each.id), ["leader", "subagent"], "the named leader joins the subagent, newest first");
+  assert.equal(withLeaders[0]!.parentId, undefined, "a top-level leader session carries no parent");
+  assert.deepEqual(withLeaders[0]!.context, { used: 700, window: 200_000 });
+  assert.equal(withLeaders[1]!.parentId, "parent");
+});
+
+test("a lane with no leaderSessionId carries neither a leader sessionId nor a context bar", () => {
+  const state = stateWith([laneFixture({ id: "lane-a", stageRuns: [stageRun({ id: "run-1", laneId: "lane-a" })] })]);
+  const payload = buildCrew({
+    state,
+    now: new Date(T0 + 5000),
+    live: [liveSession({ id: "sess-1", title: "factory-implement" })],
+  });
+  const leader = payload.lanes[0]!.leader;
+  assert.equal("sessionId" in leader, false, "no leaderSessionId, no session id on the leader row");
+  assert.equal("context" in leader, false, "and no context bar either");
+  assert.equal(payload.lanes[0]!.subagents[0]!.sessionId, "sess-1", "the subagent join is untouched");
 });

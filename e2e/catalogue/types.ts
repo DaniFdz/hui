@@ -23,5 +23,5 @@ export type UseCase = {
   phone: Status;
 };
 
-export const AREAS = ["SHELL", "SESS", "CHAT", "RICH", "AGENT", "WORK", "BOARD", "SET", "PAGE", "BOT", "CALL"] as const;
+export const AREAS = ["SHELL", "SESS", "CHAT", "RICH", "AGENT", "WORK", "BOARD", "SET", "PAGE", "BOT", "CALL", "FACTORY"] as const;
 export type Area = (typeof AREAS)[number];

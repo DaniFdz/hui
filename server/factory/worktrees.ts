@@ -8,7 +8,8 @@
  * behind), and removal refuses to touch a dirty or unpushed worktree unless the caller forces it, so a lane cleanup
  * can never be the thing that loses a change. A checkout whose directory is already gone is still inspected: its
  * branch may still carry commits no remote has, and removing the lane then prunes the stale worktree metadata and
- * deletes that branch instead of leaving it behind.
+ * deletes that branch instead of leaving it behind — unless the caller passes `keepBranch`, which keeps the local
+ * branch for a lane that opened no pull request while still removing the checkout.
  */
 import { stat } from "node:fs/promises";
 
@@ -134,15 +135,19 @@ export async function inspectLaneWorktree(options: {
  * Remove a lane's worktree and branch. A worktree with changes or unpushed commits, or a missing directory whose
  * branch still carries unpushed commits, is refused without `force`: the result says what was found and why nothing
  * was removed. A missing directory with nothing to lose prunes the stale worktree metadata and deletes the branch.
+ * With `keepBranch` the checkout is removed and the local branch is kept, in both the present and missing-directory
+ * paths, so a lane that opened no pull request leaves its branch for the operator; the risk guard is unchanged.
  */
 export async function removeLaneWorktree(options: {
   repository: string;
   path: string;
   branch: string;
   force?: boolean;
+  keepBranch?: boolean;
   git?: GitRunner;
 }): Promise<FactoryLaneWorktreeRemoval> {
   const git = options.git ?? runGit;
+  const keepBranch = options.keepBranch === true;
   const inspection = await inspectLaneWorktree({
     repository: options.repository,
     path: options.path,
@@ -153,12 +158,14 @@ export async function removeLaneWorktree(options: {
     return { removed: false, risks: inspection.risks, inspection };
   }
   if (inspection.missing) {
-    // The checkout is gone already, so there is nothing to remove: prune its stale registration and delete the branch
-    // that would otherwise outlive the lane. A branch that is already gone is tolerated, one git refuses is not.
+    // The checkout is gone already, so there is nothing to remove: prune its stale registration and, unless the
+    // caller keeps it, delete the branch that would otherwise outlive the lane. A branch that is already gone is
+    // tolerated, one git refuses is not.
     const pruned = await git(options.repository, ["worktree", "prune"]);
     if (pruned.code !== 0) {
       return { removed: false, risks: inspection.risks, inspection, error: gitMessage("Could not prune the lane's worktree", pruned) };
     }
+    if (keepBranch) return { removed: true, risks: inspection.risks, inspection };
     const ref = await git(options.repository, ["rev-parse", "--verify", "--quiet", `refs/heads/${options.branch}`]);
     if (ref.code === 0) {
       const deleted = await git(options.repository, ["branch", "-D", "--", options.branch]);
@@ -174,6 +181,7 @@ export async function removeLaneWorktree(options: {
     repository: options.repository,
     path: options.path,
     branch: options.branch,
+    ...(keepBranch ? { keepBranch } : {}),
     ...(options.git !== undefined ? { git: options.git } : {}),
   });
   return { removed: true, risks: inspection.risks, inspection };
