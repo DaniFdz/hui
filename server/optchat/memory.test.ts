@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "vitest";
-import type { Summarize } from "./compactor.ts";
+import type { Summarize, Timers } from "./compactor.ts";
 import { OptChatMemory, type OptChatOptions } from "./memory.ts";
+import { Store } from "./store.ts";
 import { localDateTime } from "./text.ts";
 import { PLACEHOLDER } from "./tree.ts";
 
@@ -74,6 +76,22 @@ test("zoom and date answer in the spec's formats, and refuse lines that do not e
   await pending.append("user", "far too long for sixteen bytes");
   await pending.append("talk", "also too long for it");
   assert.equal(pending.zoom(0, 2), `0+1|${PLACEHOLDER}\n1+1|${PLACEHOLDER}`, "lines not summarized yet say so");
+});
+
+test("search answers from the log, newest first, and never changes it", { timeout: 10_000 }, async (t) => {
+  const memory = await open(t, await directory(t), { summarize: never });
+  await memory.append("user", "the deploy window is Tuesdays");
+  await memory.append("talk", "Noted.");
+  await memory.append("echo", "deploys: Tuesdays\nfridays: frozen");
+  assert.equal(memory.search("tuesdays"), [
+    `2 lines mention "tuesdays", newest first:`,
+    `2+1|echo: deploys: Tuesdays fridays: frozen`,
+    `0+1|user: the deploy window is Tuesdays`,
+  ].join("\n"));
+  assert.equal(memory.search("Tuesdays", 1), [`1 line mentions "Tuesdays", newest first:`, `2+1|echo: deploys: Tuesdays fridays: frozen`, `[at most 1 shown]`].join("\n"));
+  assert.equal(memory.search("nothing"), `No line mentions "nothing" in the chat.`);
+  assert.equal(memory.search("  "), "No word to search for.");
+  assert.equal(memory.status().messages, 3, "a search reads the log and appends nothing to it");
 });
 
 /** Message `i` of a synthetic chat: every third one too long to be its own line. */
@@ -202,26 +220,129 @@ test("the compaction view stays between its low and high marks, and merges whene
   for (const context of contexts) assert(Buffer.byteLength(context) <= 32_000 + 20 + 400, `a compaction context of ${Buffer.byteLength(context)} bytes`);
 });
 
-test("status says when a turn waits for summaries, and closing ends the wait", { timeout: 10_000 }, async (t) => {
+test("a reopened backlog bounds every model context even while missing parents keep its view oversized", { timeout: 20_000 }, async (t) => {
+  const dir = await directory(t);
+  const { store } = await Store.open(dir, { now: () => new Date(), report: assert.fail });
+  for (let i = 0; i < 30; i++) {
+    const text = `message ${i} ${"x".repeat(100)}`;
+    await store.appendMessage({ i, kind: "user", text, size: Buffer.byteLength(`user: ${text}`), date: new Date().toISOString() });
+    const summary = `summary ${i} ${"y".repeat(70)}`;
+    await store.appendNode({ l: 0, i, text: summary, size: Buffer.byteLength(summary) });
+  }
+  const tail = `message 30 ${"x".repeat(100)}`;
+  await store.appendMessage({ i: 30, kind: "user", text: tail, size: Buffer.byteLength(`user: ${tail}`), date: new Date().toISOString() });
+  await store.close();
+  const contexts: string[] = [];
+  let releaseMerges!: () => void;
+  const held = new Promise<void>((resolve) => { releaseMerges = resolve; });
+  let leafStarted!: () => void;
+  const leaf = new Promise<void>((resolve) => { leafStarted = resolve; });
+  const memory = await open(t, dir, {
+    node: 64, context: 300, jobs: 2,
+    summarize: async (request, signal) => {
+      const blocks = request.messages[0]!.content as readonly string[];
+      contexts.push(blocks[0]!);
+      if (blocks[1]!.includes("Compress this message")) leafStarted();
+      else await new Promise<void>((resolve, reject) => {
+        const abort = () => reject(signal.reason);
+        signal.addEventListener("abort", abort, { once: true });
+        void held.then(() => { signal.removeEventListener("abort", abort); resolve(); });
+      });
+      return "merged";
+    },
+  });
+  await leaf;
+  releaseMerges();
+  await until(memory, () => memory.status().pending === 0);
+  assert(contexts.some((context) => context.includes("[Context shortened to fit the memory budget.]")), "the oversized persisted view reached a real compactor request");
+  for (const context of contexts) {
+    assert(Buffer.byteLength(context) <= 300 + Buffer.byteLength("<chat>\n\n</chat>"), `${Buffer.byteLength(context)} bytes`);
+    assert(!context.includes(PLACEHOLDER), "no request reads an unbuilt summary");
+  }
+  assert.equal(memory.message(0)?.text, `message 0 ${"x".repeat(100)}`, "the full history stays intact");
+});
+
+test("a partial block carries built summaries and the log lines of the rest, and never a placeholder", { timeout: 10_000 }, async (t) => {
+  const memory = await open(t, await directory(t), { summarize: never });
+  // Short enough to be its own line without a model call, then a message that waits for its summary.
+  await memory.append("user", "first line\nsecond line");
+  const long = `a message far too long to be its own line ${"y".repeat(600)}`;
+  await memory.append("talk", long);
+  await until(memory, () => memory.status().built === 1);
+  assert.equal(memory.settled(2), false);
+  const partial = memory.partial(2);
+  assert.deepEqual([partial.raw, partial.dropped], [1, 0]);
+  const lines = partial.text.split("\n");
+  assert.deepEqual([lines[0], lines.at(-1)], ["<chat>", "</chat>"]);
+  assert.equal(lines.length, 4, "a summary and one line per message: nothing from the log carries a newline in");
+  assert.equal(lines[1], "0+1|user: first line second line", "a built summary, flattened as the view renders it");
+  assert(lines[2]!.startsWith("1+1|talk: a message far too long to be its own line yyy"), lines[2]!);
+  assert(lines[2]!.includes("characters cut"), "a raw line is cut at a summary's size, like the line that replaces it");
+  assert(!partial.text.includes(PLACEHOLDER), "no request carries the placeholder");
+  assert.equal(await memory.zoom(1, 1), `1+0|talk: ${long}`, "the raw line names a message zoom opens whole");
+  assert.equal(memory.partial(1).text, "<chat>\n0+1|user: first line second line\n</chat>", "only what is before the input, as the freeze has it");
+});
+
+test("a partial block keeps the newest raw lines within its budget and names the ones it left out", { timeout: 10_000 }, async (t) => {
+  const memory = await open(t, await directory(t), { summarize: never, node: 32 });
+  for (let i = 0; i < 5; i++) await memory.append("user", `message ${i} ${"x".repeat(60)}`);
+  assert.deepEqual([memory.partial(5).raw, memory.partial(5).dropped], [5, 0], "nothing to drop while the block fits");
+  const bounded = memory.partial(5, 200);
+  assert(bounded.dropped > 0 && bounded.raw > 0, `${bounded.raw} raw, ${bounded.dropped} left out`);
+  assert(Buffer.byteLength(bounded.text) <= 200, `${Buffer.byteLength(bounded.text)} bytes`);
+  const lines = bounded.text.split("\n");
+  assert.deepEqual([lines[0], lines.at(-1)], ["<chat>", "</chat>"]);
+  const markers = lines.filter((line) => /not summarized yet and left out/u.test(line));
+  assert.equal(markers.length, 1, "one marker for the drop");
+  assert.match(markers[0]!, /^\[\d+ earlier messages not summarized yet and left out to fit the memory budget; zoom\(0, 1\) reads each one whole\.\]$/u);
+  assert(markers[0]!.startsWith(`[${bounded.dropped} earlier messages`), markers[0]!);
+  assert.equal(lines.indexOf(markers[0]!), 1, "the marker stands where the first line left out was");
+  const kept = lines.slice(2, -1).map((line) => Number(/^(\d+)\+/u.exec(line)![1]));
+  assert.deepEqual(kept, Array.from({ length: bounded.raw }, (_, k) => 5 - bounded.raw + k), "the newest raw lines are the ones kept");
+});
+
+test("status says the compactor is building now, and nothing while it is idle", { timeout: 10_000 }, async (t) => {
   let release!: (text: string) => void;
   const gate: Summarize = () => new Promise((resolve) => { release = resolve; });
   const memory = await open(t, await directory(t), { summarize: gate, node: 16 });
+  assert.equal(memory.status().waiting, undefined, "nothing is building yet");
   const changes: string[] = [];
   memory.onChange(() => changes.push(JSON.stringify(memory.status().waiting ?? false)));
   await memory.append("user", "far too long for sixteen bytes");
-  await memory.append("user", "ok");
-  const settled = memory.settle(2);
   assert.equal(memory.status().waiting, true);
-  assert.equal(memory.settled(2), false);
   release("short");
-  assert.equal(await settled, true);
+  await until(memory, () => memory.status().waiting === undefined);
   assert.equal(memory.status().waiting, undefined);
   assert(changes.includes("true") && changes.at(-1) === "false", changes.join(","));
-  await memory.append("user", "another one too long");
-  const late = memory.settle(3);
+  await memory.append("user", "another one too long for it");
+  assert.equal(memory.status().waiting, true, "the next message builds too");
   await memory.close();
-  assert.equal(await late, false);
   await assert.rejects(() => memory.append("user", "after close"), /closed/u);
+});
+
+test("status says a retried node is building again", { timeout: 10_000 }, async (t) => {
+  const timers: (() => void)[] = [];
+  const fake: Timers = { set: (callback) => { timers.push(callback); return callback; }, clear: (handle) => { timers.splice(timers.indexOf(handle as () => void), 1); } };
+  let release!: (text: string) => void;
+  let calls = 0;
+  const memory = await open(t, await directory(t), {
+    timers: fake, retryMs: 60_000, node: 16,
+    summarize: () => {
+      calls++;
+      return calls === 1 ? Promise.reject(new Error("provider down")) : new Promise((resolve) => { release = resolve; });
+    },
+  });
+  await memory.append("user", "far too long for sixteen bytes");
+  await until(memory, () => memory.status().failing !== undefined);
+  assert.equal(memory.status().waiting, undefined, "nothing builds while it cools down");
+  const changes: (true | undefined)[] = [];
+  memory.onChange(() => changes.push(memory.status().waiting));
+  timers.shift()!();
+  assert.equal(memory.status().waiting, true, "the retry builds again");
+  assert.deepEqual(changes, [true], "and the status it changes is announced");
+  release("short");
+  await until(memory, () => memory.status().failing === undefined);
+  await memory.close();
 });
 
 test("the browse page shows the view, every message and each level, escaped", { timeout: 10_000 }, async (t) => {
@@ -235,4 +356,45 @@ test("the browse page shows the view, every message and each level, escaped", { 
   assert(page.includes("&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt; &amp; more"));
   for (const heading of ["View · 2 lines", "ROOT · 2 messages", "Level 0 · 2 nodes", "Level 1 · 1 nodes"]) assert(page.includes(heading), heading);
   assert(page.includes("<b>0+2</b>") || page.includes("<b>0+1</b>"));
+});
+
+test("what the compactor spent is kept beside the log, and counted again after a reopen", { timeout: 15_000 }, async (t) => {
+  const dir = await directory(t);
+  const spend: Summarize = async () => ({ text: "short line", usage: { input: 10, output: 5, cacheRead: 1, cacheWrite: 2, cost: 0.5 } });
+  const first = await OptChatMemory.open(dir, { name: "Grok", summarize: spend, node: 16 });
+  await first.append("user", "a message far too long for sixteen bytes");
+  await until(first, () => first.status().usage.calls === 1 && first.status().pending === 0);
+  const spent = { calls: 1, input: 10, output: 5, cacheRead: 1, cacheWrite: 2, cost: 0.5 };
+  assert.deepEqual(first.status().usage, spent);
+  await first.close();
+  assert.deepEqual(JSON.parse(await readFile(join(dir, "usage.json"), "utf8")), { version: 1, usage: spent }, "the file holds the total, not the last call");
+
+  const reopened = await open(t, dir, { summarize: spend, node: 16 });
+  assert.deepEqual(reopened.status().usage, spent, "a restart counts the same total, not zero");
+  await reopened.append("user", "another message far too long for it");
+  await until(reopened, () => reopened.status().usage.calls > spent.calls && reopened.status().pending === 0);
+  const grown = reopened.status().usage;
+  assert(grown.calls > spent.calls, `${grown.calls} calls, was ${spent.calls}`);
+  assert.deepEqual([grown.input, grown.output, grown.cost], [grown.calls * 10, grown.calls * 5, grown.calls * 0.5], "each call adds its own tokens and cost to the saved total");
+});
+
+test("a usage file that cannot be used is reported, starts from zero, and is replaced", { timeout: 10_000 }, async (t) => {
+  const dir = await directory(t);
+  await writeFile(join(dir, "usage.json"), "{ not json");
+  const reports: string[] = [];
+  const memory = await OptChatMemory.open(dir, { name: "Grok", summarize: refuse, report: (problem) => reports.push(problem) });
+  assert.match(reports.join("\n"), /usage\.json is not valid JSON/u);
+  assert.deepEqual(memory.status().usage, { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 });
+  await memory.close();
+  assert.deepEqual(JSON.parse(await readFile(join(dir, "usage.json"), "utf8")), { version: 1, usage: { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 } }, "the bad file is replaced, so the next open reads a good one");
+});
+
+test("a memory that has bought no summary keeps no usage file and reports nothing", { timeout: 10_000 }, async (t) => {
+  const reports: string[] = [];
+  const dir = await directory(t);
+  const memory = await open(t, dir, { summarize: refuse, report: (problem) => reports.push(problem) });
+  await memory.append("user", "hi");
+  await memory.close();
+  assert.deepEqual(reports, []);
+  assert.equal(existsSync(join(dir, "usage.json")), false, "nothing spent, nothing to keep");
 });

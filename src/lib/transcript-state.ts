@@ -16,6 +16,17 @@ export function localTranscriptId(prefix: string): string {
 
 type TranscriptProjection = { streaming?: boolean };
 
+/** Which model and how much effort took part, as the page knows it when an event arrives: the model as
+ * `provider/modelId`. Passing it to `reduceTranscript` stamps the rows that event creates or changes. */
+export type TranscriptOrigin = { model?: string; thinkingLevel?: string };
+
+/** The attribution a row or an origin actually carries, so an absent field never overwrites one already recorded. */
+function attributionOf(source: { model?: unknown; thinkingLevel?: unknown } | undefined): TranscriptOrigin {
+  const model = typeof source?.model === "string" && source.model ? source.model : undefined;
+  const thinkingLevel = typeof source?.thinkingLevel === "string" && source.thinkingLevel ? source.thinkingLevel : undefined;
+  return { ...(model ? { model } : {}), ...(thinkingLevel ? { thinkingLevel } : {}) };
+}
+
 /** Keeps the reducer tolerant while an older gateway is still running. */
 export function normalizeTranscript(
   entries: readonly unknown[],
@@ -50,6 +61,7 @@ export function normalizeTranscript(
     const entry = raw as Record<string, unknown>;
     const metrics = sanitizeMetrics(entry.metrics);
     const metadata = Object.keys(metrics).length ? { metrics } : {};
+    const attribution = attributionOf(entry);
     const id =
       typeof entry.id === "string" && entry.id
         ? entry.id
@@ -59,7 +71,7 @@ export function normalizeTranscript(
             ? "streaming-thinking"
             : `history-${index}`;
     if (entry.kind === "thinking" && typeof entry.text === "string") {
-      result.push({ kind: "thinking", id, text: entry.text, ...metadata });
+      result.push({ kind: "thinking", id, text: entry.text, ...metadata, ...attribution });
       return;
     }
     if (entry.kind === "tool" && typeof entry.name === "string") {
@@ -67,6 +79,7 @@ export function normalizeTranscript(
       result.push({
         kind: "tool",
         ...metadata,
+        ...attribution,
         id,
         name: entry.name,
         ...(entry.args !== undefined ? { args: entry.args } : {}),
@@ -95,7 +108,7 @@ export function normalizeTranscript(
       return;
     }
     if (entry.kind === "error" && (typeof entry.text === "string" || typeof entry.message === "string")) {
-      result.push({ kind: "error", id, text: (entry.text ?? entry.message) as string });
+      result.push({ kind: "error", id, text: (entry.text ?? entry.message) as string, ...attribution });
       return;
     }
     const role = entry.role;
@@ -103,6 +116,7 @@ export function normalizeTranscript(
       const message: TranscriptItem = {
         kind: "message",
         ...metadata,
+        ...(role === "assistant" ? attribution : {}),
         id,
         ...(typeof entry.entryId === "string" ? { entryId: entry.entryId } : {}),
         role,
@@ -111,7 +125,8 @@ export function normalizeTranscript(
       };
       result.push(message);
       if (typeof entry.error === "string" && entry.error) {
-        result.push({ kind: "error", id: `${id}-error`, text: entry.error });
+        // The operator's own row never produced a model call; only an assistant row's failure has an attribution.
+        result.push({ kind: "error", id: `${id}-error`, text: entry.error, ...(role === "assistant" ? attribution : {}) });
       }
     }
   });
@@ -148,7 +163,9 @@ function latestToolIndex(items: readonly TranscriptItem[], id: string): number {
 export function reduceTranscript(
   items: readonly TranscriptItem[],
   event: RuntimeEvent,
+  origin?: TranscriptOrigin,
 ): TranscriptItem[] {
+  const stamp = attributionOf(origin);
   switch (event.type) {
     case "text": {
       const id = event.id ?? "streaming-assistant";
@@ -160,9 +177,11 @@ export function reduceTranscript(
         return updateAt(items, index, (item) => ({
           ...(item as Extract<TranscriptItem, { kind: "message" }>),
           text: (item as Extract<TranscriptItem, { kind: "message" }>).text + event.delta,
+          ...stamp,
+          ...attributionOf(item),
         }));
       }
-      return [...items, { kind: "message", id, role: "assistant", text: event.delta }];
+      return [...items, { kind: "message", id, role: "assistant", text: event.delta, ...stamp }];
     }
     case "thinking": {
       const id = event.id ?? "streaming-thinking";
@@ -172,9 +191,11 @@ export function reduceTranscript(
         return updateAt(items, index, (item) => ({
           ...(item as Extract<TranscriptItem, { kind: "thinking" }>),
           text: (item as Extract<TranscriptItem, { kind: "thinking" }>).text + event.delta,
+          ...stamp,
+          ...attributionOf(item),
         }));
       }
-      return [...items, { kind: "thinking", id, text: event.delta }];
+      return [...items, { kind: "thinking", id, text: event.delta, ...stamp }];
     }
     case "tool_start":
       return [
@@ -184,6 +205,7 @@ export function reduceTranscript(
           id: event.id,
           name: event.name,
           ...(event.args !== undefined ? { args: event.args } : {}),
+          ...stamp,
           status: "running",
         },
       ];
@@ -199,6 +221,7 @@ export function reduceTranscript(
             name: event.name ?? "tool",
             output: event.output,
             ...(event.details !== undefined ? { details: event.details } : {}),
+            ...stamp,
             status: "running",
           },
         ];
@@ -207,6 +230,8 @@ export function reduceTranscript(
         ...(item as Extract<TranscriptItem, { kind: "tool" }>),
         ...(event.output !== undefined ? { output: event.output } : {}),
         ...(event.details !== undefined ? { details: event.details } : {}),
+        ...stamp,
+        ...attributionOf(item),
       }));
     }
     case "tool_end": {
@@ -219,13 +244,15 @@ export function reduceTranscript(
         ...(current?.kind === "tool" && current.args !== undefined ? { args: current.args } : {}),
         ...(event.output !== undefined ? { output: event.output } : {}),
         ...(event.details !== undefined ? { details: event.details } : {}),
+        ...stamp,
+        ...(current?.kind === "tool" ? attributionOf(current) : {}),
         failed: event.failed === true,
         status: event.failed ? "failed" : "succeeded",
       };
       return current ? updateAt(items, index, () => completed) : [...items, completed];
     }
     case "error":
-      return [...items, { kind: "error", id: localTranscriptId("error"), text: event.message }];
+      return [...items, { kind: "error", id: localTranscriptId("error"), text: event.message, ...stamp }];
     default:
       return [...items];
   }

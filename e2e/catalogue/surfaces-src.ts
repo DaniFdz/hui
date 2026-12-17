@@ -1,17 +1,18 @@
 /**
  * Collects the browser's user-facing surfaces as `kind:key` strings for the use-case catalogue: routed pages,
  * Settings pages, navigation kinds, Work views, HUI's slash commands, Work pane shortcuts, session menu mnemonics,
- * transcript row and item kinds and settings keys. The gateway's surfaces are in `surfaces-server.ts`, because no
- * file may import both `src/` and `server/` (rule R12 in docs/map.md).
+ * transcript row and item kinds, settings keys and this device's appearance keys. The gateway's surfaces are in
+ * `surfaces-server.ts`, because no file may import both `src/` and `server/` (rule R12 in docs/map.md).
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HUI_PAGES } from "../../src/lib/pages.ts";
 import { ROUTABLE_SETTINGS_PAGES } from "../../src/lib/navigation.ts";
-import { HUI_COMMANDS, HUI_SESSION_COMMANDS } from "../../src/lib/composer/slash-commands.ts";
+import { HUI_COMMANDS, HUI_DRAFT_COMMANDS, HUI_SESSION_COMMANDS } from "../../src/lib/composer/slash-commands.ts";
 import { WORK_SHORTCUTS } from "../../src/lib/work-shortcuts.ts";
 import { DEFAULT_SETTINGS } from "../../src/lib/settings/settings.ts";
+import { DEFAULT_DEVICE_APPEARANCE } from "../../src/lib/appearance/store.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const read = (path: string) => readFile(join(root, path), "utf8");
@@ -42,11 +43,13 @@ export async function browserSurfaces(): Promise<string[]> {
     ...ROUTABLE_SETTINGS_PAGES.map((page) => `settings-page:${page}`),
     ...typeKinds(navigation, "NavigationTarget").map((kind) => `nav:${kind}`),
     ...typeKinds(workPane, "WorkViewRef").map((kind) => `work-view:${kind}`),
-    ...[...HUI_COMMANDS, ...HUI_SESSION_COMMANDS].map((command) => `command:${command.name}`),
+    ...[...HUI_COMMANDS, ...HUI_DRAFT_COMMANDS, ...HUI_SESSION_COMMANDS].map((command) => `command:${command.name}`),
     ...Object.keys(WORK_SHORTCUTS).map((name) => `shortcut:${name}`),
     ...mnemonics.map((action) => `shortcut:session-menu.${action}`),
     ...typeKinds(projection, "ChatProjectionRow").map((kind) => `row:${kind}`),
     ...typeKinds(transcript, "TranscriptItem").map((kind) => `item:${kind}`),
     ...leaves(DEFAULT_SETTINGS, "").map((key) => `setting:${key}`),
+    // This device's own appearance, kept in its storage rather than the gateway's settings file.
+    ...leaves(DEFAULT_DEVICE_APPEARANCE, "").map((key) => `appearance:${key}`),
   ];
 }

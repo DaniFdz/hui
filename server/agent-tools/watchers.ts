@@ -6,19 +6,25 @@
  * appends its output to a log and has the wrapper write the exit status beside
  * the log, so the watcher outlives the gateway while HUI can still report
  * running, done, failed, stopped or dead. State is derived on every refresh and
- * running is only ever claimed on proof: the recorded PID counts while it is
+ * a death is only ever claimed on proof: the recorded PID counts while it is
  * still HUI's own shell for this watcher (its command line names the script HUI
- * wrote, so a PID the kernel gave to something else reads dead), or, once that
+ * wrote, so a PID the kernel gave to something else reads dead) or, once that
  * shell was killed (`pkill -f` matches the script's path), while a process that
- * started with it still runs in its process group. A check that cannot answer
- * reads dead too: a watcher whose work is unsure is not reported as running. A
- * watcher started with `keepRunning` starts again once its death is proven. A
- * watcher that ends by itself, or is found dead, writes one automated event
- * into its conversation so the agent that waits for it learns the wait is over. */
+ * started with it still runs in its process group. Linux answers both questions
+ * from /proc, which every such machine has; macOS has no /proc and answers from
+ * `ps`, which a Nix-style PATH may not carry. A check that cannot answer ends
+ * nothing: the watcher keeps reading running, marked unconfirmed on its card,
+ * because a wait cut short by a question HUI could not ask is worse than one
+ * that keeps waiting. A watcher started with `keepRunning` starts again once its
+ * death is proven. A watcher that ends by itself, or is found dead, writes one
+ * automated event into its conversation so the agent that waits for it learns
+ * the wait is over, and an optional `onSettled(watcher, sessionId)` callback is
+ * told once per settle beside that announcement (never for a running watcher,
+ * never twice for one settle). */
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
-import { appendFile, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -127,6 +133,9 @@ export type WatcherServiceOptions = {
   sessions?: WatcherSessions;
   /** Test seam: the conversation registry, to name the session to wake. */
   readRegistry?: typeof readRegistry;
+  /** Called once when a watcher settles (`done`, `failed` or `dead`), beside the conversation's own event: the
+   * gateway's hook for what a settled wait means. Never called for a running watcher, and a failure is ignored. */
+  onSettled?: (watcher: Watcher, sessionId: string) => void | Promise<void>;
 };
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
@@ -185,26 +194,156 @@ function etimeSeconds(text: string): number | undefined {
   return Number(days) * 86_400 + Number(hours) * 3_600 + Number(minutes) * 60 + Number(seconds);
 }
 
+/** Whether the recorded PID is still the shell HUI started for `script`, or, once
+ * that shell is gone, whether a process that started with it runs in its group.
+ * `undefined` means neither could be established; it is never read as a death. */
 async function ownsProcess(pid: number, startedAtMs: number, script: string): Promise<boolean | undefined> {
-  const startedWith = (age: number | undefined) => age !== undefined && Math.abs(age - (Date.now() - startedAtMs) / 1_000) <= OWN_TOLERANCE_SECONDS;
   try {
-    if (signalAlive(pid)) {
-      // HUI wrote the script this watcher runs, so its path in the command line
-      // is proof of identity; an age match would also fit a process the kernel
-      // gave the same PID after a restart.
-      const { stdout } = await execFileAsync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { timeout: 5_000 });
-      return stdout.includes(script);
-    }
-    // The shell is gone; what started with it may still run in its group.
-    if (!signalGroupAlive(pid)) return false;
-    const { stdout } = await execFileAsync("ps", ["-A", "-o", "pgid=,etime="], { timeout: 5_000, maxBuffer: 8 * 1024 * 1024 });
-    return stdout.split("\n").some((line) => {
-      const [group, etime = ""] = line.trim().split(/\s+/u);
-      return Number(group) === pid && startedWith(etimeSeconds(etime));
-    });
+    // Linux keeps a process's identity in /proc, which needs no tool from PATH;
+    // other machines, macOS included, answer from `ps`.
+    return process.platform === "linux"
+      ? await procOwnsProcess(pid, startedAtMs, script)
+      : await psOwnsProcess(pid, startedAtMs, script);
   } catch {
     return undefined;
   }
+}
+
+/** Where the kernel keeps a process, on a machine that has /proc. */
+const PROC = "/proc";
+/** A /proc file: its text, that it is not there, or that it could not be read.
+ * Only "not there" is evidence of anything; a refused read is no answer. */
+type ProcFile = { text: string } | "missing" | "unknown";
+
+async function readProcFile(path: string): Promise<ProcFile> {
+  try {
+    return { text: await readFile(path, "utf8") };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ESRCH" ? "missing" : "unknown";
+  }
+}
+
+/** What /proc/<pid>/stat says about which process this is: its process group, its
+ * start time in kernel ticks, and whether it is already a defunct shell whose
+ * only remaining state is its exit status. */
+type ProcStat = { pgid: number; startTicks: number; defunct: boolean };
+
+/** The fields are counted from the last `)`, because `comm` may itself carry
+ * spaces and parentheses: field 3 (state) follows it, field 5 is the process
+ * group and field 22 the start time. */
+function parseProcStat(text: string): ProcStat | undefined {
+  const close = text.lastIndexOf(")");
+  if (close < 0) return undefined;
+  const fields = text.slice(close + 1).trim().split(/\s+/u);
+  const pgid = Number(fields[2]);
+  const startTicks = Number(fields[19]);
+  if (!Number.isSafeInteger(pgid) || !Number.isFinite(startTicks)) return undefined;
+  return { pgid, startTicks, defunct: fields[0] === "Z" };
+}
+
+async function readProcStat(pid: number): Promise<ProcStat | "missing" | "unknown"> {
+  const file = await readProcFile(`${PROC}/${pid}/stat`);
+  if (typeof file === "string") return file;
+  const stat = parseProcStat(file.text);
+  return stat ?? "unknown";
+}
+
+/** Kernel ticks turned into wall-clock time, once, from this gateway's own start:
+ * /proc/uptime counts from boot and `process.uptime()` from this process, so the
+ * difference is how long the machine had been up when HUI started. Undefined
+ * while the machine cannot say, which is no answer rather than a death. */
+type ProcClock = { bootMs: number; ticksPerSecond: number };
+let procClockCache: ProcClock | undefined;
+let procClockPending: Promise<ProcClock | undefined> | undefined;
+
+function procClock(): Promise<ProcClock | undefined> {
+  if (procClockCache) return Promise.resolve(procClockCache);
+  procClockPending ??= calibrateProcClock().then((clock) => {
+    procClockPending = undefined;
+    if (clock) procClockCache = clock;
+    return clock;
+  }, () => {
+    procClockPending = undefined;
+    return undefined;
+  });
+  return procClockPending;
+}
+
+async function calibrateProcClock(): Promise<ProcClock | undefined> {
+  const uptime = await readProcFile(`${PROC}/uptime`);
+  if (typeof uptime === "string") return undefined;
+  const self = await readProcStat(process.pid);
+  if (typeof self === "string") return undefined;
+  const uptimeSeconds = Number(uptime.text.trim().split(/\s+/u)[0]);
+  if (!Number.isFinite(uptimeSeconds) || uptimeSeconds <= 0) return undefined;
+  // Seconds from boot to this gateway's own start. A machine whose boot is still
+  // seconds old cannot divide by it and answers nothing for now; the next check
+  // asks again, since an uncalibrated clock is not cached.
+  const bootAge = uptimeSeconds - process.uptime();
+  if (!(bootAge > 0) || !(self.startTicks > 0)) return undefined;
+  const ticksPerSecond = self.startTicks / bootAge;
+  if (!(ticksPerSecond >= 1) || !(ticksPerSecond <= 1_000_000)) return undefined;
+  return { bootMs: Date.now() - uptimeSeconds * 1_000, ticksPerSecond };
+}
+
+async function procOwnsProcess(pid: number, startedAtMs: number, script: string): Promise<boolean | undefined> {
+  const stat = await readProcStat(pid);
+  if (stat === "unknown") return undefined;
+  // A defunct shell has already exited; only what it left in its group can run.
+  if (typeof stat !== "string" && !stat.defunct) {
+    // HUI wrote the script this watcher runs, so its path in the command line is
+    // proof of identity; an age match would also fit a process the kernel gave
+    // the same PID after a restart.
+    const cmdline = await readProcFile(`${PROC}/${pid}/cmdline`);
+    if (cmdline === "unknown") return undefined;
+    if (typeof cmdline !== "string") return cmdline.text.includes(script);
+  }
+  // The shell is gone; what started with it may still run in its group.
+  if (!signalGroupAlive(pid)) return false;
+  return procGroupStartedWith(pid, startedAtMs);
+}
+
+/** A live process in the watcher's own process group whose start time fits when
+ * HUI launched that watcher. A reused group id belongs to processes that started
+ * at another time, so it is never taken for the watcher. */
+async function procGroupStartedWith(pgid: number, startedAtMs: number): Promise<boolean | undefined> {
+  const clock = await procClock();
+  if (!clock) return undefined;
+  const names = await readdir(PROC).catch(() => undefined);
+  if (!names) return undefined;
+  let unanswered = false;
+  for (const name of names) {
+    const pid = Number(name);
+    if (!Number.isSafeInteger(pid) || pid <= 0) continue;
+    const stat = await readProcStat(pid);
+    // Gone since the directory was read, or already exited: neither is the work.
+    if (stat === "missing" || stat === "unknown") {
+      if (stat === "unknown") unanswered = true;
+      continue;
+    }
+    if (stat.defunct || stat.pgid !== pgid) continue;
+    const startedMs = clock.bootMs + (stat.startTicks / clock.ticksPerSecond) * 1_000;
+    if (Math.abs(startedMs - startedAtMs) <= OWN_TOLERANCE_SECONDS * 1_000) return true;
+  }
+  return unanswered ? undefined : false;
+}
+
+/** macOS and other machines without /proc: `ps` names the recorded PID's command
+ * line, and lists each process's group with its age. */
+async function psOwnsProcess(pid: number, startedAtMs: number, script: string): Promise<boolean | undefined> {
+  const startedWith = (age: number | undefined) => age !== undefined && Math.abs(age - (Date.now() - startedAtMs) / 1_000) <= OWN_TOLERANCE_SECONDS;
+  if (signalAlive(pid)) {
+    const { stdout } = await execFileAsync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { timeout: 5_000 });
+    return stdout.includes(script);
+  }
+  // The shell is gone; what started with it may still run in its group.
+  if (!signalGroupAlive(pid)) return false;
+  const { stdout } = await execFileAsync("ps", ["-A", "-o", "pgid=,etime="], { timeout: 5_000, maxBuffer: 8 * 1024 * 1024 });
+  return stdout.split("\n").some((line) => {
+    const [group, etime = ""] = line.trim().split(/\s+/u);
+    return Number(group) === pid && startedWith(etimeSeconds(etime));
+  });
 }
 
 function launchDetached(scriptPath: string, cwd: string, logPath: string): number {
@@ -295,6 +434,9 @@ export class WatcherService {
   readonly #ownsProcess: (pid: number, startedAtMs: number, script: string) => Promise<boolean | undefined>;
   readonly #sessions: WatcherSessions;
   readonly #readRegistry: typeof readRegistry;
+  readonly #onSettled: ((watcher: Watcher, sessionId: string) => void | Promise<void>) | undefined;
+  /** Watchers whose settle was handed to `onSettled`, by watcher id and the settle it fired for: one call per settle. */
+  #settled = new Map<string, string>();
   #records = new Map<string, WatcherRecord>();
   #views = new Map<string, Watcher>();
   /** One mutation chain per watcher, so a card and an agent cannot stop,
@@ -323,6 +465,7 @@ export class WatcherService {
     this.#ownsProcess = options.ownsProcess ?? ownsProcess;
     this.#sessions = options.sessions ?? liveSessions;
     this.#readRegistry = options.readRegistry ?? readRegistry;
+    this.#onSettled = options.onSettled;
   }
 
   /** Loads the registry, reconciles it with reality and starts polling. A
@@ -338,7 +481,10 @@ export class WatcherService {
       // A settle from before this start was announced by the gateway that watched
       // it end; one that happened while HUI was stopped carries `interrupted` and
       // is announced by the first poll.
-      if (REPORTED_STATES.has(view.state) && !record.interrupted) record.reportedAt = new Date(this.#now()).toISOString();
+      if (REPORTED_STATES.has(view.state) && !record.interrupted) {
+        record.reportedAt = new Date(this.#now()).toISOString();
+        this.#settled.set(record.id, this.#settleKey(view));
+      }
     }
     this.#started = true;
     this.#timer = setInterval(() => void this.#poll(), this.#pollMs);
@@ -501,6 +647,7 @@ export class WatcherService {
 
   async #relaunch(record: WatcherRecord): Promise<void> {
     await rm(this.#exitPath(record.id), { force: true });
+    this.#settled.delete(record.id);
     delete record.stoppedAt;
     delete record.reportedAt;
     delete record.interrupted;
@@ -522,6 +669,7 @@ export class WatcherService {
       this.#records.delete(id);
       this.#views.delete(id);
       this.#versions.delete(id);
+      this.#settled.delete(id);
       await Promise.all([
         rm(this.#exitPath(record.id), { force: true }),
         rm(this.#scriptPath(record.id), { force: true }),
@@ -559,6 +707,7 @@ export class WatcherService {
         this.#records.delete(record.id);
         this.#views.delete(record.id);
         this.#versions.delete(record.id);
+        this.#settled.delete(record.id);
         await Promise.all([
           rm(this.#exitPath(record.id), { force: true }),
           rm(this.#scriptPath(record.id), { force: true }),
@@ -628,14 +777,38 @@ export class WatcherService {
       // and a removed record must not be resurrected.
       if (this.#records.get(record.id) !== record || (this.#versions.get(record.id) ?? 0) !== version) continue;
       this.#views.set(record.id, view);
-      // The card shows the latest line too, so new output is a change.
-      if (view.state !== before?.state || view.lastLine !== before?.lastLine) changed.add(record.sessionId);
+      // The card shows the latest line too, so new output is a change, and a
+      // check that lost its answer changes what the card says about the process.
+      if (view.state !== before?.state || view.lastLine !== before?.lastLine || view.liveness !== before?.liveness) changed.add(record.sessionId);
       // A keep-running watcher found dead starts again instead of ending, so
       // only one that stays dead tells its conversation.
       const revived = view.state === "dead" && record.keepRunning ? await this.#revive(record) : false;
-      if (!revived) await this.#report(record, view);
+      if (!revived) {
+        await this.#report(record, view);
+        if (this.#records.get(record.id) === record) this.#notifySettled(record, view);
+      }
     }
     for (const sessionId of changed) this.#onChange(sessionId);
+  }
+
+  /** One settle's identity: its state and the moment it ended (or started, for a death found with no exit record). */
+  #settleKey(view: Watcher): string {
+    return `${view.state}:${view.endedAt ?? view.startedAt}`;
+  }
+
+  /** Tell `onSettled` about one settle, once: a running watcher never fires it, and a relaunched watcher's next
+   * settle is a settle of its own. */
+  #notifySettled(record: WatcherRecord, view: Watcher): void {
+    if (!REPORTED_STATES.has(view.state)) return;
+    const key = this.#settleKey(view);
+    if (this.#settled.get(record.id) === key) return;
+    this.#settled.set(record.id, key);
+    if (!this.#onSettled) return;
+    try {
+      void Promise.resolve(this.#onSettled(view, record.sessionId)).catch(() => undefined);
+    } catch {
+      // A callback's own failure never breaks the poll.
+    }
   }
 
   /** Tells the conversation once that this watcher ended. HUI reports a settle it
@@ -688,6 +861,7 @@ export class WatcherService {
     const lastLine = await this.#lastLine(record.logPath);
     let state: WatcherState;
     let endedAt: string | undefined;
+    let liveness: Watcher["liveness"];
     if (record.stoppedAt) {
       state = "stopped";
       endedAt = record.stoppedAt;
@@ -695,10 +869,13 @@ export class WatcherService {
       state = exit.code === 0 ? "done" : "failed";
       endedAt = exit.at;
     } else {
-      // Only a proven process counts, or one HUI itself just launched: a check
-      // that could not answer is not evidence that the work goes on.
+      // Only a definite "the process is not there" ends the wait, or one HUI
+      // itself just launched. A check that could not answer is not evidence of
+      // anything: the wait keeps running and says it could not be confirmed.
+      const owns = await this.#owns(record);
       const settling = this.#now() - Date.parse(record.startedAt) < this.#settleMs;
-      state = (await this.#owns(record)) === true || settling ? "running" : "dead";
+      state = owns === false && !settling ? "dead" : "running";
+      if (state === "running" && owns === undefined && !settling) liveness = "unconfirmed";
     }
     return {
       id: record.id,
@@ -713,6 +890,7 @@ export class WatcherService {
       startedAt: record.startedAt,
       ...(endedAt ? { endedAt } : {}),
       lastLine,
+      ...(liveness ? { liveness } : {}),
       ...(record.keepRunning ? { keepRunning: true as const } : {}),
     };
   }

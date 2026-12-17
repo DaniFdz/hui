@@ -93,6 +93,7 @@ function rule(from, to, specifier, type) {
   const production = !TEST.test(from);
   if (to === undefined) {
     if (under(from, "src") && production && builtin(specifier)) return "R1";
+    if (under(from, "src") && /^@capacitor\//u.test(specifier)) return "R18";
     if (under(from, "server/api") && !/^typebox(?:\/|$)/u.test(specifier)) return "R15";
     return undefined;
   }
@@ -108,6 +109,7 @@ function rule(from, to, specifier, type) {
   if (under(from, "server/optchat") && !under(to, "server/optchat")) return "R9";
   if (under(from, "server/api") && !under(to, "server/api")) return "R15";
   if (production && under(from, "server/runtimes", "server/sessions") && under(to, "server/bots")) return "R8";
+  if (under(from, "server/coordination") && under(to, "server/bots", "server/routes")) return "R19";
   if (under(from, "server", "cli") && !under(to, "server", "cli")) return "R4";
   if (under(from, "desktop") && !under(to, "desktop")) return "R4";
   if (under(from, "bin") && !under(to, "bin", "cli", "server", "desktop", "build")) return "R4";
@@ -194,12 +196,12 @@ test.each([
   ["src/lib/theme/shadcn-theme.fixture.json", "server/themes.fixture.json"],
   ["src/lib/composer/slash-commands.fixture.json", "server/sessions/slash-commands.fixture.json"],
   ["src/lib/composer/command-references.fixture.json", "server/runtimes/command-references.fixture.json"],
+  ["src/lib/attachments.fixture.json", "server/sessions/attachments.fixture.json"],
   ["src/lib/session/tree.fixture.json", "server/sessions/session-tree.fixture.json"],
   ["src/lib/subagent-completion.fixture.json", "server/agent-tools/subagent-completion.fixture.json"],
   ["src/lib/markdown/github-links.fixture.json", "server/integrations/github-links.fixture.json"],
   ["src/lib/markdown/datadog-links.fixture.json", "server/integrations/datadog-links.fixture.json"],
   ["src/lib/run-error.fixture.json", "server/sessions/digest.fixture.json"],
-  ["src/lib/session-stages.fixture.json", "server/sessions/session-stages.fixture.json"],
   ["src/lib/transcript-metrics.fixture.json", "server/runtimes/transcript-metrics.fixture.json"],
   ["src/api/session-list.fixture.json", "server/sessions/list.fixture.json"],
   ["src/api/files.fixture.json", "server/files.fixture.json"],
@@ -207,9 +209,8 @@ test.each([
   ["src/lib/diff/view-state.fixture.json", "server/git/diff.fixture.json"],
   ["src/lib/bots/facts.fixture.json", "server/bots/facts.fixture.json"],
   ["src/lib/bots/triggers.fixture.json", "server/bots/triggers-format.fixture.json"],
-  ["src/api/backlog.fixture.json", "server/backlog.fixture.json"],
   ["src/lib/task-suggestions.fixture.json", "server/agent-tools/task-suggestions.fixture.json"],
-  ["src/lib/backlog-start.fixture.json", "server/git/branch-names.fixture.json"],
+  ["src/lib/branch-names.fixture.json", "server/git/branch-names.fixture.json"],
   ["src/lib/worktrees.fixture.json", "server/git/worktrees.fixture.json"],
   ["src/lib/thinking.fixture.json", "server/sessions/thinking.fixture.json"],
   ["src/lib/bots/templates.fixture.json", "server/bots/templates/formats.fixture.json"],
@@ -218,6 +219,7 @@ test.each([
   ["src/lib/voice/calls.fixture.json", "server/calls-format.fixture.json"],
   ["src/lib/voice/languages.fixture.json", "server/bots/voice-languages.fixture.json"],
   ["src/lib/widgets.fixture.json", "server/agent-tools/widget-sandbox.fixture.json"],
+  ["src/lib/appearance/look.fixture.json", "cli/desktop-appearance-seed.fixture.json"],
 ])("runtime fixtures stay byte-identical: %s and %s", async (browser, server) => {
   assert.equal(await readFile(join(root, browser), "utf8"), await readFile(join(root, server), "utf8"));
 });

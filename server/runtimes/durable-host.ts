@@ -14,8 +14,8 @@ import { mkdir, stat } from "node:fs/promises";
 import { uptime } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { Models } from "@earendil-works/pi-ai";
-import { CompactionTask, createRegistry, defineExtension, GenerationTask, Harness, hook, UsageDoc, type Conversation, type ConversationId, type DocumentReader, type EntryId, type EnvTarget, type Extension, type HarnessSettings, type HookApi, type Registry, type ToolRegistration } from "@earendil-works/pi-durable";
+import type { Models, Usage } from "@earendil-works/pi-ai";
+import { CompactionTask, createRegistry, defineExtension, GenerationTask, Harness, hook, UsageDoc, type Conversation, type ConversationId, type DocumentReader, type EntryId, type EnvTarget, type Extension, type HarnessSettings, type HookApi, type Registry, type ToolRegistration, type Tx } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
@@ -23,19 +23,30 @@ import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { SettingsManager, type ModelRuntime, type ResourceLoader, type Skill } from "@earendil-works/pi-coding-agent";
 import { recordDiagnosticEvent } from "../observability.ts";
+import type { ExtensionsService } from "../extensions/service.ts";
+import { gatewayDurableExtension } from "../extensions/durable.ts";
 import { CONFIG_DIR } from "../paths.ts";
 import { resolvePiAgentDir } from "../pi/paths.ts";
 import { readHuiSettings } from "../hui-settings.ts";
 import { createSessionModelRuntime } from "./hui-models.ts";
 import { withFastMode } from "./model-controls.ts";
-import { DurablePrompt, type PromptSettings } from "./durable-prompt.ts";
-import { huiDurableTools, type DurableToolInvoker } from "./durable-tools.ts";
+import { DurablePrompt, projectContextFile, type PromptSettings } from "./durable-prompt.ts";
+import { huiDurableTools, type DurableToolInvoker, type FactoryLaneRole } from "./durable-tools.ts";
 import type { Contribution, DurableExtensions, ExtensionHost } from "./durable-extensions.ts";
 import { OptChatManager, type OptChatTuning } from "./durable-optchat.ts";
 import { ImageLimits } from "./durable-images.ts";
 import type { BotChat, OfferedTool, ToolOrigin } from "./durable-offer.ts";
 import { invokeAgentTool } from "../agent-tools/bridge.ts";
 import { sessionGoalSection } from "../sessions/goals.ts";
+import { DurableConnectors } from "../mcp/durable.ts";
+import { McpManager } from "../mcp/manager.ts";
+import { resolveEffectiveConnectorIds } from "../mcp/store.ts";
+import { sessionLeadSection } from "../sessions/lead.ts";
+import type { AutonomousMode } from "../api/sessions.ts";
+
+const { recordUsage } = await import(new URL("./harness/usage.js", import.meta.resolve("@earendil-works/pi-durable")).href) as {
+  recordUsage(tx: Tx, conversationId: ConversationId, bucket: "models" | "tools", key: string, usage: Usage): Promise<void>;
+};
 
 /** The tools of `extension` the model may call: not the ones only other tools call, such as codemode's `models.*`. */
 export const modelCallable = (extension: Extension): ToolRegistration[] =>
@@ -56,9 +67,11 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 // with every other HUI subsystem. Provider requests use Node's fetch, whose
 // 5-minute body timeout matches PI's default HTTP idle timeout.
 
+export type HarnessRetry = { attempts: () => number; hint: () => { at: number; ms: number } | undefined };
+
 /** Harness policy read at every use, so PI settings edits apply to the next turn. `extensions` is the default
  * selection: each session's PI extensions are installed beside it and only that session's conversation adds them. */
-function harnessSettings(settings: SettingsManager, extensions: readonly Extension[]): HarnessSettings {
+export function harnessSettings(settings: SettingsManager, extensions: readonly Extension[], retry: HarnessRetry): HarnessSettings {
   return {
     extensions,
     get stream() {
@@ -71,7 +84,18 @@ function harnessSettings(settings: SettingsManager, extensions: readonly Extensi
       };
     },
     get compaction() { return settings.getCompactionSettings(); },
-    get retry() { return settings.getRetrySettings(); },
+    get retry() {
+      const policy = settings.getRetrySettings();
+      const hint = retry.hint();
+      // A provider's requested wait belongs to the failure that just happened; never
+      // hand it to an unrelated session after the retry has been scheduled.
+      const fresh = hint !== undefined && Date.now() - hint.at <= 5_000 ? hint.ms : undefined;
+      return {
+        ...policy,
+        maxRetries: retry.attempts(),
+        ...(fresh === undefined ? {} : { baseDelayMs: Math.max(policy.baseDelayMs, fresh), maxAgentDelayMs: fresh }),
+      };
+    },
     // Every steer waiting at a boundary is placed with the others: a watcher, a subagent and a bot report at once.
     steeringMode: "all",
     get followUpMode() { return settings.getFollowUpMode(); },
@@ -120,8 +144,10 @@ const CLIENT_SESSION_ENV = "PI_CLIENT_SESSION_ID";
 /** pi-ai model calls whose third argument is the request options. */
 const REQUEST_CALLS = new Set<PropertyKey>(["stream", "streamSimple", "complete", "completeSimple", "streamDeferred", "fetchDeferred", "cancelDeferred"]);
 type ProviderResponse = { status: number; headers: Record<string, string> };
+/** The buckets of one conversation's `pi.usage` ledger. */
+type UsageBuckets = { models?: Record<string, Record<string, unknown>>; tools?: Record<string, Record<string, unknown>> };
 /** One conversation's `pi.usage` ledger, as `conversationUsage` copies it out. */
-type ConversationSpend = { models?: Record<string, Record<string, unknown>>; tools?: Record<string, Record<string, unknown>>; lastEntryId: EntryId | null };
+type ConversationSpend = UsageBuckets & { lastEntryId: EntryId | null };
 type RequestCallbacks = {
   onPayload?: (payload: unknown, model: unknown) => unknown;
   onResponse?: (response: ProviderResponse, model: unknown) => void | Promise<void>;
@@ -187,6 +213,9 @@ export type DurableHostOptions = {
   dir: string;
   /** PI agent directory: settings, skills, models.json, auth. */
   agentDir: string;
+  /** Skill directories this host keeps outside the agent dir and the home PI discovers, such as a worker's mirror of the
+   * gateway's `~/.agents/skills`; read whenever a loader is built. */
+  hostSkillPaths?: () => readonly string[];
   readSettings?: () => Promise<PromptSettings>;
   /** In-process HUI agent tool handler; defaults to the gateway's bridge handler. */
   invokeTool?: DurableToolInvoker;
@@ -194,13 +223,26 @@ export type DurableHostOptions = {
   lookupCaller?: (conversationId: ConversationId) => Promise<string | undefined>;
   /** The goal section a session's next prompt carries; the gateway answers from its registry, workers have none. */
   goalFor?: (sessionId: string) => Promise<string | undefined>;
+  /** The PR-lead section a session's next prompt carries; the gateway answers from its registry. */
+  leadFor?: (sessionId: string) => Promise<string | undefined>;
+  /** The Lane Leader section a Software Factory leader's next prompt carries; the gateway answers from its registry. */
+  factoryLeaderFor?: (sessionId: string) => Promise<string | undefined>;
+  /** What a HUI session is to the Software Factory: a lane's leader, a node subagent of a lane, or neither. Injected
+   * by the gateway: no host imports the factory modules. Absent, `none`, or a failing lookup keeps the four validated
+   * lane tools out of a conversation's offer. */
+  factoryLaneRoleFor?: (sessionId: string) => Promise<FactoryLaneRole>;
+  /** The `## Coordination` section a chief's chat or an Autonomous session carries on every request; the gateway
+   * answers from its coordination store, and a host without one leaves it out. */
+  coordinationFor?: (sessionId: string) => Promise<string | undefined>;
   /** Resume interrupted runs when the store opens (default). `hui doctor` opens it without running any work. */
   resume?: boolean;
   /** OptChat constants a test changes (docs/optchat.md). */
   optchat?: OptChatTuning;
+  /** Shared MCP connector pool; defaults to `~/.config/hui/connectors.json`. */
+  mcp?: McpManager;
   /**
    * HUI's utility model (Settings → Models), the memory compactor's model where a memory names none: a bot's utility
-   * model defaults to it (HUI-18). Defaults to HUI's settings unless `readSettings` is given.
+   * model defaults to it. Defaults to HUI's settings unless `readSettings` is given.
    */
   utilityModel?: () => Promise<string | undefined>;
   /**
@@ -225,8 +267,20 @@ export type DurableBots = {
   state(reader: DocumentReader, conversationId: ConversationId): Promise<DurableBotState | undefined>;
   /** Whether a bot's chat may call the HUI tool `action`, whatever it was offered. */
   mayCall(state: DurableBotState, action: string): boolean;
+  /** Whether the bot is a chief of staff, as its title says (`bots/chief-title.ts`): only a chief's chat carries the
+   * `hui_chief` prompt section. */
+  isChief(state: DurableBotState): Promise<boolean>;
   /** The bot's own skill folder on this host; undefined on a host that keeps no bots' homes. */
   skillsDir(state: DurableBotState): string | undefined;
+  /** The own skill folder of the bot `botId`, for a subagent that loads a bot's skills. */
+  skillsDirForBot(botId: string): string | undefined;
+  /** The bot a subagent's conversation loads skills from (`hui.botSkills`); undefined for every other conversation. */
+  skillsBot(reader: DocumentReader, conversationId: ConversationId): Promise<string | undefined>;
+  /** The project directory of the bot's group, whose context file its chat carries beside its own folder's; undefined
+   * for a bot of no group, and on a host that keeps no session groups. */
+  projectDir(state: DurableBotState): Promise<string | undefined>;
+  /** Marks a subagent's conversation as loading `botId`'s skills, in its creating commit. */
+  writeSkills(tx: Tx, conversationId: ConversationId, botId: string): Promise<void>;
   /** The skills of `skills` a bot's chat has: all but the ones the operator turned off. */
   skills<T extends { readonly name: string; readonly filePath: string }>(skills: readonly T[], state: DurableBotState): T[];
   /** A bot's chat's offer: the tools the operator can turn off, described, and the ones its chat goes without. */
@@ -237,6 +291,9 @@ export type DurableBots = {
   promptContributions: Readonly<Record<string, Contribution>>;
   /** The `skills` section of a bot's chat that loads its skills with `load_skill`; undefined while PI's own lists them. */
   skillsPrompt(skills: readonly Skill[], selectedTools: readonly string[]): string | undefined;
+  /** Gives up a conversation a rewind left behind: it stops being a bot's chat (no bot sections, tools or skills), so
+   * deleting the bot later leaves nothing that still names it. A conversation that is not a bot's chat is untouched. */
+  release?(conversationId: ConversationId): Promise<void>;
 };
 
 /** Registry fallback: the HUI session whose resume reference names this conversation. */
@@ -256,8 +313,12 @@ export class DurableHost implements ExtensionHost {
   readonly gatewayOnlyTools: readonly string[];
   /** OptChat memories of the conversations that enable it; a no-op for every other conversation. */
   readonly optchat: OptChatManager;
+  /** HUI-owned MCP connector pool and its Durable extensions/namespaces. */
+  readonly connectors: DurableConnectors;
   #invokeTool: DurableToolInvoker;
   #lookupCaller: (conversationId: ConversationId) => Promise<string | undefined>;
+  /** What a HUI session is to the Software Factory: the gateway's registry lookup, defaulting to `none`. */
+  #factoryLaneRole: (sessionId: string) => Promise<FactoryLaneRole> = async () => "none";
   #tools: Extension;
   /** Bots on this host (`configureDurableBots`); undefined until configured, while the store refuses to open. */
   #bots: DurableBots | null | undefined;
@@ -277,16 +338,23 @@ export class DurableHost implements ExtensionHost {
   #chatWaiters = new Set<{ conversationId: ConversationId; resolve(chat: BotChat): void }>();
   #readyChats = new WeakSet<BotChat>();
   #models = new CurrentModels((options) => this.#requestEnv(options), (options) => this.#requestCallbacks(options));
+  /** HUI's retry budget for a failed model turn (`Settings.models.retryAttempts`). */
+  #retryAttempts = 3;
+  /** The last provider-requested retry wait, for the harness retry scheduled right after it. */
+  #retryHint: { at: number; ms: number } | undefined;
   #registry: Registry = createRegistry();
   /** PI's `codemode` tool and its prompt section, selected by default; Settings → Tools → Codemode off removes it.
    * Each script runs in a worker thread of its own, which closing the store stops by aborting the call. */
-  readonly codemode = createCodemodeExtension({ sandbox: new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 }) });
+  readonly codemode: Extension;
   /** Each live session's PI extensions, by HUI session. */
   #extensions = new Map<string, DurableExtensions>();
   /** HUI sessions whose requests ask for fast mode (`withFastMode`). */
   #fast = new Set<string>();
   /** HUI sessions on Ultra, whose prompt asks the agent to plan, delegate and verify. */
   #ultra = new Set<string>();
+  /** HUI sessions in Autonomous mode, by the three-way mode they run in: a session absent from it is off. Its prompt
+   * makes the agent the lead of its own task, as a plan-first or a full-auto one. */
+  #autonomous = new Map<string, Exclude<AutonomousMode, "off">>();
   /** Each attributed request's identity, by its task invocation's abort signal. */
   #requestIdentities = new WeakMap<AbortSignal, string>();
   /** Each attributed request's HUI session, for its PI extensions' provider callbacks. */
@@ -309,6 +377,11 @@ export class DurableHost implements ExtensionHost {
   #envs = new Map<string, NodeExecutionEnv>();
   /** Durable conversation → HUI session, the only caller identity HUI tools accept. */
   #callers = new Map<ConversationId, string>();
+  /** Gateway extensions' prompt text and tools; unset on a host that runs none. */
+  #gateway?: ExtensionsService;
+  #gatewayProblems = new Set<string>();
+  #gatewayExtension?: Extension;
+  #gatewaySignature = "";
   /** The current open, settled or not; a close takes it. */
   #opening: Promise<Harness> | undefined;
   /** The latest close, until it has released the store. */
@@ -328,24 +401,39 @@ export class DurableHost implements ExtensionHost {
     this.dir = options.dir;
     this.agentDir = options.agentDir;
     this.#resume = options.resume !== false;
-    this.settings = options.readSettings ?? readHuiSettings;
+    const readSettings = options.readSettings ?? readHuiSettings;
+    this.settings = async () => {
+      const value = await readSettings();
+      this.#retryAttempts = value.models.retryAttempts;
+      return value;
+    };
     this.gatewayOnlyTools = options.gatewayOnlyTools ?? [];
+    this.connectors = new DurableConnectors(options.mcp ?? new McpManager({ seedDefaults: true }));
+    this.codemode = createCodemodeExtension({
+      sandbox: new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 }),
+    });
+    this.connectors.manager.onChange(() => {
+      this.connectors.syncExtensions();
+      void this.applyTools();
+    });
     this.optchat = new OptChatManager({
       dir: options.dir, models: () => this.models,
-      // A bot's utility model defaults to Settings' (HUI-18): memory summaries are quick work.
+      // A bot's utility model defaults to Settings': memory summaries are quick work.
       ...(options.utilityModel ? { utilityModel: options.utilityModel }
         : options.readSettings ? {} : { utilityModel: async () => (await readHuiSettings()).models.utility || undefined }),
       ...(options.optchat ? { tuning: options.optchat } : {}),
     });
-    this.prompt = new DurablePrompt(options.agentDir, this.settings);
+    this.prompt = new DurablePrompt(options.agentDir, this.settings, options.hostSkillPaths);
     this.prompt.extras = (conversationId) => {
       const extensions = this.#extensionsOf(conversationId);
-      if (!extensions) return undefined;
-      const run = extensions.runPrompt();
-      return { contributions: extensions.contributions(), ...(run ? { run } : {}) };
+      const gateway = this.#gateway?.contributions() ?? {};
+      if (!extensions && Object.keys(gateway).length === 0) return undefined;
+      const run = extensions?.runPrompt();
+      return { contributions: { ...gateway, ...(extensions?.contributions() ?? {}) }, ...(run ? { run } : {}) };
     };
     this.#invokeTool = options.invokeTool ?? invokeAgentTool;
     this.#lookupCaller = options.lookupCaller ?? registryCaller;
+    if (options.factoryLaneRoleFor) this.#factoryLaneRole = options.factoryLaneRoleFor;
     const invoke = (conversationId: ConversationId, action: string, params: Record<string, unknown>, signal?: AbortSignal) =>
       this.#invokeAs(conversationId, action, params, signal);
     this.#tools = huiDurableTools({ invoke });
@@ -356,7 +444,24 @@ export class DurableHost implements ExtensionHost {
       return bots && state ? { skills: (skills) => bots.skills(skills, state), section: (skills, selectedTools) => bots.skillsPrompt(skills, selectedTools) } : undefined;
     };
     this.prompt.skillDirsFor = (conversationId) => this.skillDirsFor(conversationId);
+    // A chief works in its own folder, so its group's project lends the prompt its context file beside the folder's own.
+    this.prompt.projectContextFor = async (conversationId) => {
+      const bots = this.#bots;
+      if (!bots) return undefined;
+      const state = await this.botStateFor(conversationId).catch(() => undefined);
+      const dir = state ? await bots.projectDir(state).catch(() => undefined) : undefined;
+      return dir ? await projectContextFile(dir).catch(() => undefined) : undefined;
+    };
     this.prompt.ultraFor = (conversationId) => this.#ultra.has(this.#callers.get(conversationId) ?? "");
+    this.prompt.autonomousModeFor = (conversationId) => this.#autonomous.get(this.#callers.get(conversationId) ?? "");
+    // A Chief of Staff's chat carries its delegation rule on every request, never a skill body it must choose to read;
+    // an ordinary bot's chat, a session's and a subagent's carry none.
+    this.prompt.chiefFor = async (conversationId) => {
+      const bots = this.#bots;
+      if (!bots) return false;
+      const state = await this.botStateFor(conversationId).catch(() => undefined);
+      return state ? bots.isChief(state) : false;
+    };
     const goalFor = options.goalFor;
     if (goalFor) {
       this.prompt.goalFor = async (conversationId) => {
@@ -364,6 +469,53 @@ export class DurableHost implements ExtensionHost {
         return sessionId ? goalFor(sessionId).catch(() => undefined) : undefined;
       };
     }
+    this.prompt.mcpServersFor = async (conversationId) => {
+      await this.connectors.manager.ready();
+      const { codemode } = await this.settings();
+      const live = this.chatFor(conversationId);
+      const ids = live?.enabledConnectorIds?.() ?? resolveEffectiveConnectorIds(this.connectors.manager.entries().map((entry) => entry.record));
+      return this.connectors.promptSection(ids, codemode.enabled);
+    };
+    const coordinationFor = options.coordinationFor;
+    if (coordinationFor) {
+      this.prompt.coordinationFor = async (conversationId) => {
+        const sessionId = this.#callers.get(conversationId) ?? await this.#lookupCaller(conversationId).catch(() => undefined);
+        return sessionId ? coordinationFor(sessionId).catch(() => undefined) : undefined;
+      };
+    }
+    const leadFor = options.leadFor;
+    if (leadFor) {
+      this.prompt.leadFor = async (conversationId) => {
+        const sessionId = this.#callers.get(conversationId) ?? await this.#lookupCaller(conversationId).catch(() => undefined);
+        return sessionId ? leadFor(sessionId).catch(() => undefined) : undefined;
+      };
+    }
+    const factoryLeaderFor = options.factoryLeaderFor;
+    if (factoryLeaderFor) {
+      this.prompt.factoryLeaderFor = async (conversationId) => {
+        const sessionId = this.#callers.get(conversationId) ?? await this.#lookupCaller(conversationId).catch(() => undefined);
+        return sessionId ? factoryLeaderFor(sessionId).catch(() => undefined) : undefined;
+      };
+    }
+  }
+
+  /** Wires the gateway extensions an operator enables: their static prompt text, tool contributions and tools. */
+  configureGatewayExtensions(service: ExtensionsService): void {
+    this.#gateway = service;
+    this.prompt.gatewayPrompt = async () => service.promptText();
+  }
+
+  /** The installed Durable extension carrying every enabled gateway extension's tool, rebuilt when the tools change. */
+  gatewayExtension(): Extension | undefined {
+    const source = this.#gateway;
+    if (!source) return undefined;
+    const signature = JSON.stringify(source.agentTools().map((entry) => [entry.extensionId, entry.name, entry.tool.description]));
+    if (signature === this.#gatewaySignature) return this.#gatewayExtension;
+    if (this.#gatewayExtension) this.uninstall(this.#gatewayExtension);
+    this.#gatewayExtension = gatewayDurableExtension(source, { problems: this.#gatewayProblems });
+    this.#gatewaySignature = signature;
+    if (this.#gatewayExtension) this.install(this.#gatewayExtension);
+    return this.#gatewayExtension;
   }
 
   /** Sets the bots this host runs, once, before its store opens: `null` on a host that never runs bot work. */
@@ -418,10 +570,13 @@ export class DurableHost implements ExtensionHost {
   }
 
   /** A bot's own skill folder (`skills/` in its home on this host, `bots/skills.ts`), which only its chat loads, once it exists
-   * (PI's loader warns about a missing one); none for every other conversation, or on a host that keeps no bots' homes. */
+   * (PI's loader warns about a missing one); a subagent of its chat loads it too (`hui.botSkills`). None for every other
+   * conversation, or on a host that keeps no bots' homes. */
   async skillDirsFor(conversationId: ConversationId): Promise<readonly string[]> {
     const bot = await this.botStateFor(conversationId);
-    const dir = bot ? this.#bots?.skillsDir(bot) : undefined;
+    const bots = this.#bots;
+    const skillsBot = bot || !bots || !this.#harness ? undefined : await bots.skillsBot(this.#harness, conversationId);
+    const dir = bot ? bots?.skillsDir(bot) : skillsBot ? bots?.skillsDirForBot(skillsBot) : undefined;
     return dir && await stat(dir).then((info) => info.isDirectory(), () => false) ? [dir] : [];
   }
 
@@ -526,6 +681,54 @@ export class DurableHost implements ExtensionHost {
     else this.#ultra.delete(huiSessionId);
   }
 
+  isAutonomous(huiSessionId: string): boolean { return this.#autonomous.has(huiSessionId); }
+
+  /** The mode this session's prompt asks for, or undefined while it is off. */
+  autonomousMode(huiSessionId: string): Exclude<AutonomousMode, "off"> | undefined { return this.#autonomous.get(huiSessionId); }
+
+  /** The older toggle: on keeps a mode that is still on, and means plan-first otherwise. */
+  setAutonomous(huiSessionId: string, on: boolean): void {
+    if (on) this.#autonomous.set(huiSessionId, this.#autonomous.get(huiSessionId) ?? "plan-first");
+    else this.#autonomous.delete(huiSessionId);
+  }
+
+  /** The three-way mode, which decides whether the session's prompt submits a plan and stops or carries on. */
+  setAutonomousMode(huiSessionId: string, mode: AutonomousMode): void {
+    if (mode === "off") this.#autonomous.delete(huiSessionId);
+    else this.#autonomous.set(huiSessionId, mode);
+  }
+
+  /** The gateway's `## Coordination` section, wired once its services exist: the default host is built before the
+   * coordination store is. A conversation nobody attributed yet is asked for its HUI session, so a resumed run carries
+   * the section too. */
+  setCoordinationBrief(read: (sessionId: string) => Promise<string | undefined>): void {
+    this.prompt.coordinationFor = async (conversationId) => {
+      const sessionId = this.#callers.get(conversationId) ?? await this.#lookupCaller(conversationId).catch(() => undefined);
+      return sessionId ? read(sessionId).catch(() => undefined) : undefined;
+    };
+  }
+
+  /** The Software Factory Lane Leader section, wired once the factory engine exists: a conversation whose HUI session
+   * leads a lane carries the leader rules and the staff pack's playbooks. A resumed run is asked for its session too. */
+  setFactoryLeaderBrief(read: (sessionId: string) => Promise<string | undefined>): void {
+    this.prompt.factoryLeaderFor = async (conversationId) => {
+      const sessionId = this.#callers.get(conversationId) ?? await this.#lookupCaller(conversationId).catch(() => undefined);
+      return sessionId ? read(sessionId).catch(() => undefined) : undefined;
+    };
+  }
+
+  /** What a HUI session is to the Software Factory. Wired once the factory engine exists to the session registry's
+   * `factoryLane` and `parentId` records; a host with no lookup, or a failing one, answers `none` so no ordinary
+   * conversation is offered the four validated lane tools. */
+  async factoryLaneRoleFor(sessionId: string): Promise<FactoryLaneRole> {
+    return this.#factoryLaneRole(sessionId).then((role) => (role === "leader" || role === "node" ? role : "none"), () => "none");
+  }
+
+  /** Sets the Factory lane-role lookup: the gateway answers from its registry once the factory state exists. */
+  setFactoryLaneRoleLookup(lookup: (sessionId: string) => Promise<FactoryLaneRole>): void {
+    this.#factoryLaneRole = lookup;
+  }
+
   #extensionsOf(conversationId: ConversationId): DurableExtensions | undefined {
     const caller = this.#callers.get(conversationId);
     return caller === undefined ? undefined : this.#extensions.get(caller);
@@ -552,18 +755,25 @@ export class DurableHost implements ExtensionHost {
     this.#release = acquireStoreLock(join(this.dir, "harness.lock"));
     try {
       const settings = SettingsManager.create(this.agentDir, this.agentDir);
-      this.#models.target = await createSessionModelRuntime(this.agentDir);
+      await this.settings();
+      const onRetryHint = (ms: number) => { this.#retryHint = { at: Date.now(), ms }; };
+      this.#models.target = await createSessionModelRuntime(this.agentDir, undefined, { onRetryHint });
       // OptChat's hooks come before every session's PI extensions: its compaction decline is the first decision, and its
       // request is what their context handlers see. OptChat's tools and bots' tools are installed but not in the default
       // selection: only an OptChat conversation, or a bot's chat, adds them.
       // Codemode is in the default selection, last, so a conversation stores nothing while Settings keep it on.
       const bots = this.#botExtensions;
+      await this.connectors.manager.reopen();
+      this.connectors.attach(this.#registry);
       const base = [CodingTools, this.#tools, this.prompt.extension, this.#identity, this.optchat.extension, ImageLimits, ...(bots ? [bots.section] : []), this.codemode];
       for (const extension of [...base, this.optchat.toolsExtension, ...(bots ? [bots.tools, bots.tag] : [])]) this.#registry.install(extension);
       const harness = await Harness.open(await openNodeSqliteStorage(join(this.dir, "harness.sqlite")), {
         models: this.#models.view,
         registry: this.#registry,
-        settings: harnessSettings(settings, base),
+        settings: harnessSettings(settings, base, {
+          attempts: () => this.#retryAttempts,
+          hint: () => this.#retryHint,
+        }),
         env: (target) => this.#env(target),
         onReport: (error) => recordDiagnosticEvent({
           area: "runtime", level: "warning", action: "durable_report",
@@ -707,7 +917,9 @@ export class DurableHost implements ExtensionHost {
 
   /** Re-read HUI and PI provider configuration for the next model request. */
   async refreshModels(): Promise<void> {
-    this.#models.target = await createSessionModelRuntime(this.agentDir);
+    this.#models.target = await createSessionModelRuntime(this.agentDir, undefined, {
+      onRetryHint: (ms) => { this.#retryHint = { at: Date.now(), ms }; },
+    });
   }
 
   bindCaller(conversationId: ConversationId, huiSessionId: string | undefined): void {
@@ -728,6 +940,41 @@ export class DurableHost implements ExtensionHost {
     return harness.commit(async (tx) => {
       const lastEntryId = (await tx.scanEntries({ conversationId, order: "descending" }, 1)).items[0]?.id ?? null;
       return JSON.parse(JSON.stringify({ ...await tx.doc(UsageDoc, conversationId), lastEntryId })) as ConversationSpend;
+    }, durableContext);
+  }
+
+  /** `pi.appendUsage`: add extension-reported model usage to the conversation's Durable ledger. */
+  async recordExtensionUsage(conversationId: ConversationId, provider: string, model: string, usage: Usage): Promise<void> {
+    const harness = this.#harness;
+    if (!harness) throw new Error("The Durable store is not open.");
+    await harness.commit(async (tx) => {
+      await recordUsage(tx, conversationId, "models", `${provider}/${model}`, usage);
+    }, durableContext);
+  }
+
+  /** What every model call of one conversation cost, summed from its ledger alone: compaction summaries and tool-side
+   * calls included, which no entry holds. `usd` is null when no call carried a price, and `reported` is false while the
+   * ledger holds no call. */
+  async conversationSpend(conversationId: ConversationId): Promise<{ tokens: number; usd: number | null; reported: boolean } | undefined> {
+    const harness = this.#harness;
+    if (!harness) return undefined;
+    return harness.commit(async (tx) => {
+      const ledger = await tx.doc(UsageDoc, conversationId) as UsageBuckets;
+      let tokens = 0;
+      let usd = 0;
+      let priced = false;
+      let reported = false;
+      for (const bucket of [ledger.models, ledger.tools]) {
+        for (const spend of Object.values(bucket ?? {})) {
+          reported = true;
+          const counted: unknown = spend["totalTokens"];
+          if (typeof counted === "number" && Number.isFinite(counted)) tokens += counted;
+          const cost: unknown = spend["cost"];
+          const total = typeof cost === "object" && cost !== null ? (cost as Record<string, unknown>)["total"] : cost;
+          if (typeof total === "number" && Number.isFinite(total) && total >= 0) { usd += total; priced = true; }
+        }
+      }
+      return { tokens, usd: priced ? usd : null, reported };
     }, durableContext);
   }
 
@@ -756,6 +1003,7 @@ export class DurableHost implements ExtensionHost {
       for (const env of envs) await env.cleanup(durableContext);
     } finally {
       // Its files are covered by the store lock: closed before the lock is released.
+      await this.connectors.manager.close().catch(() => undefined);
       await this.optchat.close().catch(() => undefined);
       this.#release?.();
       this.#release = undefined;
@@ -771,6 +1019,6 @@ let defaultHost: DurableHost | undefined;
 
 /** The gateway's store: HUI's configuration directory and PI's agent directory. */
 export function durableHost(): DurableHost {
-  defaultHost ??= new DurableHost({ dir: DURABLE_DIR, agentDir: resolvePiAgentDir(), goalFor: sessionGoalSection });
+  defaultHost ??= new DurableHost({ dir: DURABLE_DIR, agentDir: resolvePiAgentDir(), goalFor: sessionGoalSection, leadFor: sessionLeadSection });
   return defaultHost;
 }

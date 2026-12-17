@@ -1,4 +1,4 @@
-/** Public task suggestion cards and dismiss, start and save-to-backlog payloads. */
+/** Public task suggestion cards and the dismiss and start payloads. */
 import { Type, type Static } from "typebox";
 import { SessionView } from "./sessions.ts";
 
@@ -24,16 +24,10 @@ export const TaskSuggestionStartResponse = Type.Object({
 }, { $id: "TaskSuggestionStartResponse" });
 export type TaskSuggestionStartResponse = Static<typeof TaskSuggestionStartResponse>;
 
-export const TaskSuggestionBacklogResponse = Type.Object({
-  taskId: Type.String(), suggestions: Type.Array(TaskSuggestion),
-}, { $id: "TaskSuggestionBacklogResponse" });
-export type TaskSuggestionBacklogResponse = Static<typeof TaskSuggestionBacklogResponse>;
-
 export const TaskSuggestionError = Type.Object({ error: Type.String() }, { $id: "TaskSuggestionError" });
 export type TaskSuggestionError = Static<typeof TaskSuggestionError>;
 
 export const routeSchemas = [
   { method: "DELETE", path: "/__hui/sessions/:id/suggestions/:sid", response: TaskSuggestionsResponse },
   { method: "POST", path: "/__hui/sessions/:id/suggestions/:sid/start", request: TaskSuggestionStartRequest, response: TaskSuggestionStartResponse },
-  { method: "POST", path: "/__hui/sessions/:id/suggestions/:sid/backlog", response: TaskSuggestionBacklogResponse },
 ];

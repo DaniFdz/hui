@@ -137,7 +137,7 @@ test("starting an investigation opens a session in the history's project and sen
       },
       waitForSessionReady: async () => {},
     },
-    views: { toView: (record) => ({ id: record.id, title: record.title, group: record.group, cwd: record.cwd, displayCwd: record.cwd, tool: record.tool, status: "running", stage: "investigation", stageOrigin: "default", createdAt: record.createdAt, updatedAt: record.updatedAt }) },
+    views: { toView: (record) => ({ id: record.id, title: record.title, group: record.group, cwd: record.cwd, displayCwd: record.cwd, tool: record.tool, status: "running", createdAt: record.createdAt, updatedAt: record.updatedAt }) },
     directoryExists: async (path) => path === "/work/checkout-api",
     costSkillEnabled: async () => true,
   });
@@ -163,7 +163,7 @@ test("a disabled method skill is written into the prompt instead of invoked", as
       createSession: async () => ({ id: "investigation", title: "x", group: "", cwd: "/work/checkout-api", tool: "durable", createdAt: "2026-06-01T00:00:00.000Z", updatedAt: "2026-06-01T00:00:00.000Z" }),
       waitForSessionReady: async () => {},
     },
-    views: { toView: (record) => ({ id: record.id, title: record.title, group: record.group, cwd: record.cwd, displayCwd: record.cwd, tool: record.tool, status: "running", stage: "investigation", stageOrigin: "default", createdAt: record.createdAt, updatedAt: record.updatedAt }) },
+    views: { toView: (record) => ({ id: record.id, title: record.title, group: record.group, cwd: record.cwd, displayCwd: record.cwd, tool: record.tool, status: "running", createdAt: record.createdAt, updatedAt: record.updatedAt }) },
     directoryExists: async () => true,
     costSkillEnabled: async () => false,
   });
@@ -196,7 +196,7 @@ test("a target HUI already explained opens that report instead of starting a sec
       },
       waitForSessionReady: async () => {},
     },
-    views: { toView: (record) => ({ id: record.id, title: record.title, group: record.group, cwd: record.cwd, displayCwd: record.cwd, tool: record.tool, status: "idle", stage: "investigation", stageOrigin: "default", createdAt: record.createdAt, updatedAt: record.updatedAt }) },
+    views: { toView: (record) => ({ id: record.id, title: record.title, group: record.group, cwd: record.cwd, displayCwd: record.cwd, tool: record.tool, status: "idle", createdAt: record.createdAt, updatedAt: record.updatedAt }) },
     directoryExists: async () => true,
   });
   const answer = await investigation.investigate({ target: { kind: "session", id: "expensive" }, range: { from: range.from, to: range.to, timeZone: range.timeZone } });

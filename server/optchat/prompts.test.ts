@@ -19,7 +19,7 @@ test("the prompts are the spec's, for the agent's name, and name no user", () =>
   assert(masterPrompt("Grok").startsWith("You are Grok, an AI agent that works for one user in a single chat that\nnever ends."));
   const doc = viewDoc("Grok");
   assert(doc.includes("before\nyou act, guess or ask. date(id) gives the date and time of message id."), "zoom before you act, guess or ask");
-  assert(doc.includes("A message not summarized yet shows as \"(not summarized yet: zoom it)\"."));
+  assert(doc.includes("A message not summarized yet is a line of its own too, id+1|kind: text,\ncut at a summary's size."), "an unsummarized message is the line the view carries");
   assert(!masterPrompt("Grok").includes("OptChat") && !doc.includes("OptChat"));
   assert.equal(compactPrompt("A$&B").split("A$&B").length - 1, 11, "a name is literal text, never a replacement pattern");
 });

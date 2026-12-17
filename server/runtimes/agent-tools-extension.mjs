@@ -1,14 +1,16 @@
 /**
- * HUI's agent tools for PI conversations: shared terminals, sibling sessions and subagents, media, secret
- * requests, desktop notifications, task suggestions, the stage and watchers. Each tool only declares its schema and forwards the call
- * over HUI's agent bridge; the gateway owns the state and decides what the bound caller may do.
+ * HUI's agent tools for PI conversations: shared terminals, ordinary session creation, sibling sessions and
+ * subagents, media, secret requests, desktop notifications, task suggestions, the goal and its attempt log, watchers,
+ * the conversation's own transcript, and the Software Factory's five tools. Each tool only declares its schema and
+ * forwards the call over HUI's agent bridge; the gateway owns the state and decides what the bound caller may do.
  */
 import { Type } from "typebox";
 import { invokeHuiBridge } from "./bridge-client.mjs";
 
 // A send may spend 30 seconds booting its target before its own 120-second
 // reply window starts. Keep the transport ceiling above both bounds.
-const invoke = (action, params) => invokeHuiBridge(action, params, { timeoutMs: 160_000 });
+const INVOKE_TIMEOUT_MS = 160_000;
+const invoke = (action, params, signal) => invokeHuiBridge(action, params, { timeoutMs: INVOKE_TIMEOUT_MS, signal });
 
 function output(result) {
   return {
@@ -51,10 +53,35 @@ export function agentsWaitTransportMs(params) {
 /** A day: the gateway's `QUESTIONNAIRE_WAIT_MS` (server/agent-tools/questionnaires.ts). */
 const QUESTIONNAIRE_WAIT_MS = 24 * 60 * 60_000;
 
+/** The six artifact kinds `factory_record_artifact` accepts (docs/factory-spec.md). */
+const FACTORY_ARTIFACT_KINDS = ["spec", "diff", "log", "screenshot", "note", "pr"];
+const FACTORY_EVIDENCE_KINDS = ["diff", "screenshot", "arena-option", "preview"];
+
+/** A settled Factory refusal reaches the model as a failed tool result; a success is its JSON payload. */
+function factoryResult(result) {
+  if (result && typeof result === "object" && result.ok === false) {
+    const code = typeof result.code === "string" ? result.code : "error";
+    const error = typeof result.error === "string" ? result.error : "The Factory refused the call.";
+    throw new Error(`${code}: ${error}`);
+  }
+  return output(result);
+}
+
+const factoryLaneStageFields = {
+  lane: Type.String({ minLength: 1, maxLength: 200, description: "The lane's id." }),
+  stage: Type.String({ minLength: 1, maxLength: 200, description: "The lane's current stage id." }),
+};
+
+const factoryVerdictParameters = Type.Object({
+  ...factoryLaneStageFields,
+  reason: Type.String({ minLength: 1, maxLength: 300, description: "One line naming the evidence the verdict rests on." }),
+});
+
 const questionOption = Type.Object({
   label: Type.String({ minLength: 1, maxLength: 60, description: "MAX 60 CHARACTERS. The text the user sees and selects: concise (1-5 words) and clear." }),
   description: Type.String({ maxLength: 500, description: "What this option means or what choosing it does: its trade-offs." }),
-  preview: Type.Optional(Type.String({ maxLength: 2_500, description: "Optional Markdown shown beside the options while this one is focused: a mockup, code snippet, diagram or config to compare. Single-select only." })),
+  preview: Type.Optional(Type.String({ maxLength: 2_500, description: "Optional Markdown shown beside the options while this one is focused: a snippet, diagram or config to compare. Single-select only; do not also set previewHtml." })),
+  previewHtml: Type.Optional(Type.String({ maxLength: 2_500, description: "Optional self-contained HTML or SVG fragment (at most 2500 characters) shown beside the options while this one is focused, in a sandboxed frame: a visual mockup of how something would look. Use this instead of ASCII art. Single-select only; do not also set preview." })),
 });
 
 export default function agentToolsExtension(pi) {
@@ -63,11 +90,12 @@ export default function agentToolsExtension(pi) {
     label: "Ask user question",
     description: `Ask the user one or more structured questions in a card in this HUI conversation and wait for the answers, or until the operator's question timeout ends the call. Use it to gather preferences or requirements, clarify ambiguous instructions, get decisions on implementation choices, or offer choices of direction.
 
-Every question also offers a free-text answer the card adds itself, and the user can cancel the whole card. Previews are Markdown shown beside the options of a single-select question while one is focused; use them only when the user needs to compare concrete artifacts (mockups, code, diagrams, configs).`,
+A question takes one of three inputs: options (2-4 choices, radios or checkboxes), a slider over a numeric range (a budget, hours, a percentage) or a long text the user writes. An options question also offers a free-text answer the card adds itself. The user can cancel the whole card. Previews are shown beside the options of a single-select question while one is focused, for concrete artifacts to compare: Markdown (\`preview\`) for a snippet, diagram or config, or a self-contained HTML/SVG fragment (\`previewHtml\`) for a visual mockup, rendered in a sandboxed frame. Use \`previewHtml\` rather than ASCII art when showing how something would look.`,
     promptSnippet: "Ask the user up to 4 structured questions (2-4 options each) when requirements are ambiguous",
     promptGuidelines: [
       "Use ask_user_question whenever the user's request is underspecified and you cannot proceed without concrete decisions. Group all clarifying questions into one call, up to 4; do not stack calls back-to-back.",
-      "Each question needs a header (≤16 characters), the full question and 2-4 options, each with a concise label and a description of what it means. The card adds a free-text answer to every question: never author \"Other\", \"Type something.\" or \"Next\" options.",
+      "Each question needs a header (≤16 characters), the full question and one input: 2-4 options, each with a concise label and a description of what it means (the default); a slider with min, max and an optional step and unit; or a long text with an optional placeholder. An options question also gets a free-text answer from the card: never author \"Other\", \"Type something.\" or \"Next\" options.",
+      "When an option should show how something would look, give it previewHtml: a small, self-contained HTML or SVG fragment (no full document, external files or network). Never draw a mockup in ASCII art or a code fence. Use preview for Markdown snippets, diagrams and config; set only one of the two on an option.",
       "Set multiSelect: true when several answers can apply. If you recommend an option, put it first and end its label with \"(Recommended)\".",
       "If the user declines, do not ask the same questions again in chat; continue with sensible defaults or ask what they want.",
       "If the call times out, the operator may be away: continue with your recommended option, finish the rest of the work, and list the decisions that still need the operator in your final reply.",
@@ -76,8 +104,14 @@ Every question also offers a free-text answer the card adds itself, and the user
       questions: Type.Array(Type.Object({
         question: Type.String({ minLength: 1, maxLength: 500, description: "The complete question, ending with a question mark." }),
         header: Type.String({ minLength: 1, maxLength: 16, description: "MAX 16 CHARACTERS. A very short tag for the question, such as \"Auth method\" or \"Library\"." }),
-        options: Type.Array(questionOption, { minItems: 2, maxItems: 4, description: "2-4 distinct choices. Mutually exclusive unless multiSelect is set." }),
+        input: Type.Optional(Type.Union([Type.Literal("options"), Type.Literal("slider"), Type.Literal("text")], { description: "How the answer is given: options (the default), a numeric slider, or long text." })),
+        options: Type.Optional(Type.Array(questionOption, { minItems: 2, maxItems: 4, description: "For an options question: 2-4 distinct choices. Mutually exclusive unless multiSelect is set." })),
         multiSelect: Type.Optional(Type.Boolean({ description: "Let the user choose several options." })),
+        min: Type.Optional(Type.Number({ description: "For a slider: the lowest value." })),
+        max: Type.Optional(Type.Number({ description: "For a slider: the highest value." })),
+        step: Type.Optional(Type.Number({ description: "For a slider: how far one move goes; 1 by default." })),
+        unit: Type.Optional(Type.String({ maxLength: 16, description: "For a slider: what the value counts in, such as € or hours." })),
+        placeholder: Type.Optional(Type.String({ maxLength: 200, description: "For a long-text question: the field's hint." })),
       }), { minItems: 1, maxItems: 4, description: "1-4 questions, asked together in one card." }),
     }),
     async execute(_toolCallId, params, signal) {
@@ -124,7 +158,7 @@ Every question also offers a free-text answer the card adds itself, and the user
       route: Type.Optional(Type.String({
         minLength: 1,
         maxLength: 40,
-        description: "Name of a model route the prompt lists; the route already names the provider and model.",
+        description: "Name of a model route the prompt lists; a route without a model inherits the caller's model and thinking, and one with a model already names the provider and model.",
       })),
       model: Type.Optional(Type.String({ minLength: 3, maxLength: 200, description: "A raw `provider/id` model, only when no route fits." })),
       thinking: Type.Optional(Type.Union([
@@ -133,9 +167,98 @@ Every question also offers a free-text answer the card adds itself, and the user
       ])),
       runTimeoutSeconds: Type.Optional(Type.Number({ minimum: 0, maximum: 3_600 })),
       collect: Type.Optional(Type.Boolean({ description: "Collect the result with agents_wait instead of having it reported back to this conversation. Queues when 32 are already running." })),
+      worktree: Type.Optional(Type.Boolean({ description: "Start the child in a fresh Git worktree off the caller's checkout, so parallel workers never share one working tree. Its cwd is the new worktree; a spawn that cannot make one is refused before a child exists." })),
     }),
     async execute(_toolCallId, params) {
       return output(await invoke("sessions_spawn", params));
+    },
+  });
+
+  pi.registerTool({
+    name: "create_session",
+    label: "Create session",
+    description: "Create an ordinary top-level session: its own chat in the sidebar, in a group, optionally in a new Git worktree and on a worker. The target group's New session defaults decide its directory, machine, Git environment and base ref. It becomes the PR lead: HUI gives it the phase protocol, and it delegates investigation, implementation, verification and review to subagents rather than doing them itself. Only a Chief of Staff bot may call this; every other agent is refused and uses sessions_spawn for a fast child.",
+    promptSnippet: "Create a new session for a task that will take more than a quick reply",
+    promptGuidelines: [
+      "Only a Chief of Staff bot may create a session. A normal agent must use sessions_spawn for a fast child; a writing task it cannot delegate is reported to the operator instead.",
+      "Use sessions_spawn only for fast iteration: a read-only probe, one command, one small check, one reply.",
+      "Pass the whole brief as prompt. HUI marks it as coming from you, so write the brief itself, with no header of your own. Name the group; a group chief's own group is the default. The group's New session defaults decide the directory, machine, Git environment and base ref, so pass worker or worktree only for a group that sets none. Pass branchName with a worktree, or let HUI name it.",
+      "The session is top-level and owns its work. It is not in your subagent tree, so sessions_list and sessions_history do not show it; the operator can open it in the sidebar.",
+      "The session is the PR lead, not a worker. It gets HUI's phase protocol and must spawn explorer, worker, verifier and reviewer subagents; create the lead on the selected model; never name a raw model, and never create another session for a phase.",
+    ],
+    parameters: Type.Object({
+      prompt: Type.String({ minLength: 1, maxLength: 20_000, description: "The session's brief and first message: goal, scope, evidence, paths, forbidden actions and when it is done." }),
+      cwd: Type.Optional(Type.String({ minLength: 1, maxLength: 4_096, description: "Project directory. Defaults to the group's directory, then the caller's." })),
+      title: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+      group: Type.Optional(Type.String({ maxLength: 200, description: "Sidebar group. Defaults to the calling bot's group, then the caller's." })),
+      worker: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: "Worker id or name, or local for this machine. A group's stored worker wins; otherwise defaults to the caller's worker, or this machine." })),
+      worktree: Type.Optional(Type.Boolean({ description: "Create a fresh Git worktree and branch. A group's stored Environment wins; otherwise defaults to the current checkout." })),
+      watch: Type.Optional(Type.Boolean({ description: "Watch the new session so you can list, read and continue it; true unless false." })),
+      branchName: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: "Worktree branch; HUI generates one when omitted." })),
+      baseRef: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: "Base branch or commit. A group's stored base ref wins." })),
+      model: Type.Optional(Type.String({ minLength: 3, maxLength: 200, description: "A `provider/id` model Settings selects: the primary, the fallback, the utility or a configured route's model. Any other raw model is refused; omit it to start on the primary." })),
+      route: Type.Optional(Type.String({ minLength: 1, maxLength: 40, description: "A named route from HUI's Settings → Models → Subagent routes. Resolves to that route's model and thinking level." })),
+      thinking: Type.Optional(Type.Union(["off", "minimal", "low", "medium", "high", "xhigh", "max"].map((level) => Type.Literal(level)))),
+    }),
+    async execute(_toolCallId, params) {
+      const result = await invoke("create_session", params);
+      return {
+        content: [{ type: "text", text: `Created session ${JSON.stringify(result?.title ?? "Untitled")} (${result?.id}). It is a separate chat${result?.worktree ? " in a new Git worktree" : ""}; its work continues there.` }],
+        details: result,
+      };
+    },
+  });
+
+  pi.registerTool({
+    name: "watch_session",
+    label: "Watch session",
+    description: "Watch other sessions in your group: list them with their status and watchers, add one, or remove it. A watched session becomes visible to sessions_list, sessions_history and sessions_send, so a heartbeat can read it and continue it when it stops.",
+    promptSnippet: "Watch another session and continue it when it stops",
+    promptGuidelines: [
+      "Use watch_session add for a session you want a heartbeat to supervise; create_session watches the sessions it starts unless watch is false.",
+      "The watched session must be in your group, not archived and not a bot's chat. A bot's chat is reached with message_bot instead.",
+      "A running session or one with a running watcher is not stopped: leave it. A dead or failed watcher, or an idle session with an open task and no watcher, is the case to continue.",
+    ],
+    parameters: Type.Object({
+      action: Type.Union(["list", "add", "remove"].map((action) => Type.Literal(action))),
+      session: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: "add and remove: the session id. list needs none." })),
+    }),
+    async execute(_toolCallId, params) {
+      const result = await invoke("watch_session", params);
+      const sessions = Array.isArray(result?.sessions) ? result.sessions : [];
+      return {
+        content: [{ type: "text", text: `Watching ${sessions.length} session${sessions.length === 1 ? "" : "s"}: ${sessions.map((entry) => `${entry.title} (${entry.status})`).join(", ") || "none"}.` }],
+        details: result,
+      };
+    },
+  });
+
+  pi.registerTool({
+    name: "worker_stats",
+    label: "Worker stats",
+    description: "Show this machine and every configured worker with CPU, memory, disk, GPU, connection state and running sessions, plus the least loaded connected choice. Use it before create_session to choose where the work runs.",
+    promptSnippet: "See this machine and every worker's load before choosing where to run",
+    promptGuidelines: [
+      "Call worker_stats before create_session when more than one machine is available. Prefer a connected machine with low CPU, memory and disk use and few running sessions.",
+      "The local machine is id local; a worker's id or name is what create_session accepts as worker.",
+      "A disconnected or erroring worker has no metrics; do not send it work until it connects. The recommended entry uses the samples from this call.",
+    ],
+    parameters: Type.Object({}),
+    async execute() {
+      const result = await invoke("worker_stats", {});
+      const machines = Array.isArray(result?.machines) ? result.machines : [];
+      const summary = machines.map((machine) => {
+        const parts = [machine.name + (machine.current ? " (current)" : ""), machine.state];
+        if (typeof machine.cpuPercent === "number") parts.push(`CPU ${machine.cpuPercent}%`);
+        if (machine.memory?.percent !== undefined) parts.push(`memory ${machine.memory.percent}%`);
+        if (machine.disk?.percent !== undefined) parts.push(`disk ${machine.disk.percent}%`);
+        if (machine.sessions) parts.push(`${machine.sessions.running} running of ${machine.sessions.total}`);
+        return parts.join(", ");
+      }).join("; ");
+      const pick = result?.recommended
+        ? ` Recommended: ${result.recommended.name} (${result.recommended.reason}).`
+        : result?.leastLoaded ? ` No machine is within headroom; least loaded is ${result.leastLoaded.name}.` : "";
+      return { content: [{ type: "text", text: `${summary || "No machines reported."}.${pick}` }], details: result };
     },
   });
 
@@ -248,6 +371,29 @@ Every question also offers a free-text answer the card adds itself, and the user
   });
 
   pi.registerTool({
+    name: "session_transcript",
+    label: "Search your transcript",
+    description: "Read this conversation's own transcript, including the turns a compaction dropped from the summary you were given. `search` finds the newest turns whose text holds a phrase and returns their ids; `read` returns one of them by that id. It only ever reads the conversation you are in: it can never read another session's history.",
+    promptSnippet: "Search your own transcript, including turns a compaction dropped",
+    promptGuidelines: [
+      "Use session_transcript when you need something from before a compaction summary: search with a distinctive phrase (an identifier, a path, a name) rather than trying to read everything, then read the turn whose id the search returned.",
+      "It reads only this conversation's transcript, at any point since its last /clear; it can never read another session's history, and another session's turns are not in it.",
+      "Search results are newest first and end at the limit; `more: true` says older matching turns exist. A read is capped at 4000 characters and says so with `truncated`.",
+      "`partial: true` says the search stopped at the newest turns it reads without reaching the start of the conversation, so an older turn was not searched at all: narrow the phrase rather than expecting the whole history.",
+    ],
+    parameters: Type.Object({
+      action: Type.Union([Type.Literal("search"), Type.Literal("read")]),
+      query: Type.Optional(Type.String({ minLength: 2, maxLength: 200, description: "search: the phrase to look for, at least 2 characters. A distinctive one finds its turn." })),
+      limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 10, description: "search: how many turns to return, 1-10 (default 5)." })),
+      id: Type.Optional(Type.String({ minLength: 1, maxLength: 100, description: "read: the id a search returned." })),
+    }, { additionalProperties: false }),
+    async execute(_toolCallId, params, signal) {
+      // Stop ends a long transcript scan too: the same transport ceiling, with the call's own abort.
+      return output(await invoke("session_transcript", params, signal));
+    },
+  });
+
+  pi.registerTool({
     name: "sessions_send",
     label: "Send to session",
     description: "Send a message to another session in the current agent tree. Set timeoutSeconds to 0 for fire-and-forget.",
@@ -304,25 +450,6 @@ Every question also offers a free-text answer the card adds itself, and the user
   });
 
   pi.registerTool({
-    name: "set_stage",
-    label: "Set development stage",
-    description: "Move this conversation's card on the HUI Kanban board to the development stage its work is in: investigation, implementation, testing or done. (The board's Backlog column holds backlog items, never conversations.) If the operator placed the card themselves, their placement wins and the tool reports it.",
-    promptSnippet: "Report this conversation's development stage on the HUI Kanban board",
-    promptGuidelines: [
-      "Call set_stage when the work in this conversation enters a new development stage: investigation while reading code or researching, implementation while changing code, testing while running checks or waiting on review, done once the requested outcome is delivered and verified.",
-      "Report the stage the work is actually in, not the one you plan next. Do not call it again when the stage has not changed.",
-      "Pull requests also advance the card (open → testing, merged → done); an operator placement always wins over both.",
-    ],
-    parameters: Type.Object({
-      stage: Type.Union(["investigation", "implementation", "testing", "done"].map((stage) => Type.Literal(stage))),
-    }),
-    async execute(_toolCallId, params) {
-      const result = await invoke("set_stage", params);
-      return { content: [{ type: "text", text: result?.message ?? "Stage updated." }], details: result };
-    },
-  });
-
-  pi.registerTool({
     name: "update_goal",
     label: "Update goal",
     description: "Report this conversation's goal as complete or blocked. Only valid while the operator's goal is active; HUI refuses and tells you to carry on when there is none.",
@@ -341,6 +468,38 @@ Every question also offers a free-text answer the card adds itself, and the user
         content: [{ type: "text", text: `${result?.status === "updated" ? `Goal ${result.goal?.status}.` : result?.error ?? "The goal was not updated."} ${result?.nextAction ?? ""}`.trim() }],
         details: result,
       };
+    },
+  });
+
+  pi.registerTool({
+    name: "record_goal_attempt",
+    label: "Record goal attempt",
+    description: "Record one attempt at this conversation's goal. The first call is the baseline and carries the metric; every later call records one hypothesis with the value it measured and whether it was kept or reverted. Attempts cannot be edited or deleted.",
+    promptSnippet: "Record one measured attempt at this conversation's goal",
+    promptGuidelines: [
+      "Measure one metric: the first `record_goal_attempt` is the baseline and sets it; every later attempt measures that same metric.",
+      "Record one hypothesis per attempt with the value it measured: `kept` when the change stays in the work, `reverted` when it was undone, `discarded` when the measurement did not settle it, `running` while it is still going.",
+      "Attempts are append only and a refused call says what to correct; do not retry it unchanged, and continue the turn to give the operator their reply.",
+    ],
+    parameters: Type.Object({
+      hypothesis: Type.String({ minLength: 1, maxLength: 200 }),
+      value: Type.Optional(Type.Number()),
+      decision: Type.Union(["baseline", "kept", "reverted", "discarded", "running"].map((decision) => Type.Literal(decision))),
+      metric: Type.Optional(Type.Object({
+        label: Type.String({ minLength: 1, maxLength: 80 }),
+        unit: Type.Optional(Type.String({ maxLength: 8 })),
+        direction: Type.Union([Type.Literal("lower"), Type.Literal("higher")]),
+      })),
+      note: Type.Optional(Type.String({ maxLength: 200 })),
+      commit: Type.Optional(Type.String({ maxLength: 40 })),
+    }),
+    async execute(_toolCallId, params) {
+      const result = await invoke("record_goal_attempt", params);
+      const attempt = result?.attempt;
+      const text = result?.status === "recorded"
+        ? `Attempt ${attempt?.n} recorded: ${attempt?.decision}${attempt?.value !== undefined ? ` at ${attempt.value}` : ""}.`
+        : `${result?.error ?? "The attempt was not recorded."} ${result?.nextAction ?? ""}`.trim();
+      return { content: [{ type: "text", text }], details: result };
     },
   });
 
@@ -383,6 +542,220 @@ Every question also offers a free-text answer the card adds itself, and the user
     }),
     async execute(_toolCallId, params) {
       return output(await invoke("watcher", params));
+    },
+  });
+
+  pi.registerTool({
+    name: "submit_plan",
+    label: "Submit plan",
+    description: "Put this session's plan for its task on the operator's dashboard and return at once. In plan-first it raises a card with three answers (hand off to the Chief, approve and keep this session, request changes) and the answer arrives later as a message; in full-auto the plan is recorded without waiting. A plan is Markdown: what changes, what stays, how it will be proven and where you will stop.",
+    promptSnippet: "Submit this session's plan for its task and let the dashboard answer it",
+    promptGuidelines: [
+      "Call submit_plan once, after the investigation and before any code changes. Pass the title, a summary a person can judge in one screen, and the plan itself as Markdown.",
+      "In plan-first, end your turn after the call and change nothing until the answer arrives: a subagent's result or the passing of time is not approval.",
+      "In full-auto, the call records the plan and returns; carry on with the plan you submitted.",
+      "Name the files you expect to touch and the sessions this work builds on, so nobody else reserves the same files.",
+    ],
+    parameters: Type.Object({
+      title: Type.String({ minLength: 1, maxLength: 200, description: "The plan's title, as the dashboard card shows it." }),
+      summary: Type.String({ minLength: 1, maxLength: 2_000, description: "One screen: the goal, what changes and what proves it." }),
+      plan: Type.String({ minLength: 1, maxLength: 32_768, description: "The plan in Markdown, up to 32 KiB." }),
+      risks: Type.Optional(Type.Array(Type.String({ maxLength: 400 }), { maxItems: 20, description: "What could go wrong and what makes it unlikely." })),
+      files: Type.Optional(Type.Array(Type.String({ maxLength: 400 }), { maxItems: 40, description: "The files this plan reserves." })),
+      dependsOn: Type.Optional(Type.Array(Type.String({ maxLength: 200 }), { maxItems: 40, description: "Session ids whose work this builds on." })),
+    }),
+    async execute(_toolCallId, params) {
+      const result = await invoke("submit_plan", params);
+      return { content: [{ type: "text", text: result?.message ?? "Plan submitted." }], details: result };
+    },
+  });
+
+  pi.registerTool({
+    name: "read_coordination",
+    label: "Read coordination",
+    description: "Read the shared status of this session's group: each session as planning, executing, blocked or ready, the plan it submitted, what it depends on, and the requirement revisions in flight. Use it to answer what needs attention without reading every session's transcript.",
+    promptSnippet: "Read the group's shared status: sessions, plans, blockers and revisions",
+    promptGuidelines: [
+      "Read coordination before a status answer and before dispatching more work: one session's plan may already cover the file another is about to touch.",
+      "A revision a session has not acknowledged is work the supervisor is still waiting on; send it with sessions_send before reading the same status again.",
+    ],
+    parameters: Type.Object({}),
+    async execute(_toolCallId, params) {
+      return output(await invoke("read_coordination", params));
+    },
+  });
+
+  pi.registerTool({
+    name: "answer_ask",
+    label: "Answer an ask",
+    description: "Answer one card on the operator's dashboard through HUI's own answer path, so answering here and answering in the dashboard are one decision. A chief may answer any card in its group; a session answers its own.",
+    promptSnippet: "Answer a dashboard card in this chat",
+    promptGuidelines: [
+      "Answer with the option id the card offers (its optionId) and, when the card takes an answer typed by a person, the words this chat would use (its text).",
+      "A card the operator must decide is theirs: answer only what the operator already decided, and leave the rest for them.",
+    ],
+    parameters: Type.Object({
+      askId: Type.String({ minLength: 1, maxLength: 200 }),
+      optionId: Type.Optional(Type.String({ maxLength: 120 })),
+      text: Type.Optional(Type.String({ maxLength: 4_000 })),
+    }),
+    async execute(_toolCallId, params) {
+      const result = await invoke("answer_ask", params);
+      return { content: [{ type: "text", text: result?.message ?? "Answer recorded." }], details: result };
+    },
+  });
+
+  pi.registerTool({
+    name: "record_revision",
+    label: "Record a requirement revision",
+    description: "State a change to what the group must deliver, as a numbered revision (r1, r2, ...) that every affected session's contract moves to. Send it to those sessions with sessions_send; the supervisor counts it as in flight until each acknowledges it.",
+    promptSnippet: "Record a numbered requirement revision for the group",
+    promptGuidelines: [
+      "Record the operator's change or your own scope decision verbatim in the statement, and give the reason in the note.",
+      "Name the sessions it affects; naming none applies it to the whole group. Send the revision to each affected session with sessions_send, starting the message with its name.",
+    ],
+    parameters: Type.Object({
+      statement: Type.String({ minLength: 1, maxLength: 2_000 }),
+      note: Type.Optional(Type.String({ maxLength: 500 })),
+      affectedSessionIds: Type.Optional(Type.Array(Type.String({ maxLength: 200 }), { maxItems: 100, description: "The sessions it applies to; none means the whole group." })),
+    }),
+    async execute(_toolCallId, params) {
+      const result = await invoke("record_revision", params);
+      return { content: [{ type: "text", text: result?.message ?? "Revision recorded." }], details: result };
+    },
+  });
+
+  pi.registerTool({
+    name: "ack_revision",
+    label: "Acknowledge a revision",
+    description: "Say that a requirement revision handed to this session has been applied, so the supervisor stops counting it as waiting on this session.",
+    promptSnippet: "Acknowledge a requirement revision you applied",
+    promptGuidelines: [
+      "Call ack_revision with the revision's name (r3) once the change it states is in this session's work, not when you have only read it.",
+      "A revision you cannot apply is a blocker only your supervisor can clear: say so in your reply instead of acknowledging it.",
+    ],
+    parameters: Type.Object({
+      revision: Type.String({ minLength: 2, maxLength: 20, description: "The revision's name, such as r3." }),
+    }),
+    async execute(_toolCallId, params) {
+      const result = await invoke("ack_revision", params);
+      return { content: [{ type: "text", text: result?.message ?? "Revision acknowledged." }], details: result };
+    },
+  });
+
+  pi.registerTool({
+    name: "factory_advance",
+    label: "Advance Factory lane",
+    description: "Record a Software Factory lane leader's verdict that the current node's attempt passed: the gateway verifies the caller, the stage and the attempt's state.yaml, commits the node's work and opens the next stage's brief. A Factory lane leader only: the gateway refuses any other caller with wrong_caller.",
+    promptSnippet: "Advance a Factory lane's current stage when the node's evidence holds",
+    promptGuidelines: [
+      "For a Factory lane leader only: the gateway refuses any other conversation with wrong_caller.",
+      "Name the evidence in reason in one line; the gateway validates the graph and the manifest, never your judgement.",
+      "Call it only for the lane's current running stage; a stale stage is refused with stale_stage.",
+    ],
+    parameters: factoryVerdictParameters,
+    async execute(_toolCallId, params) {
+      return factoryResult(await invoke("factory_advance", params));
+    },
+  });
+
+  pi.registerTool({
+    name: "factory_loop_back",
+    label: "Loop Factory lane back",
+    description: "Record a Software Factory lane leader's verdict that the current node's attempt failed, looping the lane back along the stage's loop_to arc and re-entering the target stage from the commit the last settle left. A Factory lane leader only: the gateway refuses any other caller with wrong_caller.",
+    promptSnippet: "Loop a Factory lane's current stage back along its declared arc",
+    promptGuidelines: [
+      "For a Factory lane leader only: the gateway refuses any other conversation with wrong_caller.",
+      "The stage must declare a loop_to arc; a spent retry budget is refused with budget_spent and the gateway raises a Decision Inbox card instead.",
+      "Say why the attempt failed in reason in one line; the node's next brief carries it.",
+    ],
+    parameters: factoryVerdictParameters,
+    async execute(_toolCallId, params) {
+      return factoryResult(await invoke("factory_loop_back", params));
+    },
+  });
+
+  pi.registerTool({
+    name: "factory_record_artifact",
+    label: "Record Factory artifact",
+    description: "Record an artifact a Software Factory lane leader produced or measured against the lane's current attempt: spec, diff, log, screenshot, note or pr, with an in-checkout path, an href or inline text. A path outside the lane's checkout is refused with artifact_outside_checkout. A Factory lane leader only: the gateway refuses any other caller with wrong_caller.",
+    promptSnippet: "Record an artifact against a Factory lane's current attempt",
+    promptGuidelines: [
+      "For a Factory lane leader only: the gateway refuses any other conversation with wrong_caller.",
+      "kind is one of spec, diff, log, screenshot, note or pr; a path must sit inside the lane's checkout.",
+      "Record a tier-1 decision as a note so the lane's ledger says what was decided and why.",
+    ],
+    parameters: Type.Object({
+      ...factoryLaneStageFields,
+      kind: Type.Union(FACTORY_ARTIFACT_KINDS.map((kind) => Type.Literal(kind))),
+      label: Type.String({ minLength: 1, maxLength: 500 }),
+      path: Type.Optional(Type.String({ minLength: 1, maxLength: 500, description: "A file inside the lane's checkout." })),
+      href: Type.Optional(Type.String({ minLength: 1, maxLength: 500, description: "A link, such as the pull request." })),
+      text: Type.Optional(Type.String({ maxLength: 8_000, description: "Inline content, for a note or a small log." })),
+    }),
+    async execute(_toolCallId, params) {
+      return factoryResult(await invoke("factory_record_artifact", params));
+    },
+  });
+
+  pi.registerTool({
+    name: "factory_escalate",
+    label: "Escalate a Factory decision",
+    description: "Escalate a Software Factory decision: tier 2 runs the Arena whose winner proceeds and whose split raises a Decision Inbox card; tier 3 raises a Decision Inbox card and moves the lane to waiting_decision. Callable by a Factory lane leader or a node subagent of its current attempt; the gateway refuses every other caller with wrong_caller.",
+    promptSnippet: "Escalate a Factory decision as a tier-2 Arena or a tier-3 Decision Inbox card",
+    promptGuidelines: [
+      "For a Factory lane leader or a node subagent of its current attempt only: the gateway refuses any other conversation with wrong_caller.",
+      "tier is 2 or 3; anything else is refused with tier_not_allowed.",
+      "options is a non-empty list of { id, label, detail?, recommended?, proof? } with exactly one option carrying recommended: true; recommendation is the one sentence saying why.",
+      "Escalate anything irreversible, any security or auth boundary, a spec contradiction, a spent loop budget or any merge rather than deciding it yourself.",
+    ],
+    parameters: Type.Object({
+      ...factoryLaneStageFields,
+      tier: Type.Union([Type.Literal(2), Type.Literal(3)]),
+      title: Type.String({ minLength: 1, maxLength: 200 }),
+      question: Type.String({ minLength: 1, maxLength: 2_000 }),
+      options: Type.Array(Type.Object({
+        id: Type.String({ minLength: 1, maxLength: 100 }),
+        label: Type.String({ minLength: 1, maxLength: 200 }),
+        detail: Type.Optional(Type.String({ maxLength: 2_000 })),
+        recommended: Type.Optional(Type.Boolean()),
+        proof: Type.Optional(Type.String({ maxLength: 4_096, description: "Visual proof shown with the option on the card." })),
+      }), { minItems: 1, maxItems: 8 }),
+      recommendation: Type.String({ minLength: 1, maxLength: 2_000 }),
+      evidence: Type.Optional(Type.Array(Type.Object({
+        kind: Type.Union(FACTORY_EVIDENCE_KINDS.map((kind) => Type.Literal(kind))),
+        label: Type.String({ minLength: 1, maxLength: 500 }),
+        summary: Type.Optional(Type.String({ maxLength: 500 })),
+        href: Type.Optional(Type.String({ maxLength: 500 })),
+        path: Type.Optional(Type.String({ maxLength: 500 })),
+        optionId: Type.Optional(Type.String({ maxLength: 100 })),
+        recommended: Type.Optional(Type.Boolean()),
+      }), { maxItems: 12 })),
+    }),
+    async execute(_toolCallId, params) {
+      return factoryResult(await invoke("factory_escalate", params));
+    },
+  });
+
+  pi.registerTool({
+    name: "factory_dispatch",
+    label: "Dispatch to Software Factory",
+    description: "Write a pending draft of a Software Factory lane's spec from this conversation, for the operator to confirm: it never starts a lane. Refused while Settings → Labs → labs.factory is off (factory_disabled). Offered to every conversation; the operator confirms the draft before any lane runs.",
+    promptSnippet: "Hand the operator a Factory draft spec to confirm in one click",
+    promptGuidelines: [
+      "factory_dispatch only writes a pending draft that the operator confirms in one click; it never starts a lane or a worktree. After it answers, tell the operator the draft waits for their confirmation.",
+      "Write title and spec from the full context of this conversation; group, pipeline and pool are optional defaults the confirmation dialog pre-fills.",
+      "Refused with factory_disabled while Settings → Labs → labs.factory is off; report that the operator can turn the key on rather than retrying.",
+    ],
+    parameters: Type.Object({
+      title: Type.String({ minLength: 1, maxLength: 200 }),
+      spec: Type.String({ minLength: 1, maxLength: 16_000, description: "The lane's spec, in Markdown." }),
+      group: Type.Optional(Type.String({ maxLength: 100 })),
+      pipeline: Type.Optional(Type.String({ maxLength: 100 })),
+      pool: Type.Optional(Type.String({ maxLength: 100 })),
+    }),
+    async execute(_toolCallId, params) {
+      return factoryResult(await invoke("factory_dispatch", params));
     },
   });
 }

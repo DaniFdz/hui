@@ -1,11 +1,22 @@
 name: Nix
 on:
   workflow_call:
+    inputs:
+      concurrency_group:
+        description: "Names the caller's group so a called run does not cancel a direct Nix run on the same ref"
+        type: string
+        required: false
+        default: ""
   pull_request:
   push:
     branches: [main]
 permissions:
   contents: read
+concurrency:
+  # A newer push to the same branch or pull request supersedes a run in progress. A release's called job passes its
+  # own concurrency_group, so it shares no group with a direct run on the same ref.
+  group: nix-${{ inputs.concurrency_group || 'direct' }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   package:
     runs-on: ubuntu-latest

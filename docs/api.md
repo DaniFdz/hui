@@ -1,11 +1,47 @@
 # Session API contract
 
-The interface between the backend and the browser. Change it deliberately: it is
-the seam the whole app is built across.
+The interface between the backend and the browser. The phone apps load the
+gateway's own UI at its origin ("Phone apps" below), so they speak this contract
+as the browser does. Change it deliberately: it is the seam the whole app is
+built across.
 
-Gateway API routes live under `/__hui/` and require the `x-hui: 1` header. Expected
-client errors use `{ "error": "message worth showing the user" }` with a 4xx
-status; storage/backend failures use the same shape with 500.
+Gateway API routes live under `/__hui/` and require the `x-hui: 1` header. A page
+on any site can reach localhost, but it cannot set a custom header without a
+preflight, and only one route answers one: `GET /__hui/update` (see [Adding a
+gateway](#adding-a-gateway)). Every other route refuses a preflight with 403 and
+carries no CORS header. Expected client errors use `{ "error": "message worth
+showing the user" }` with a 4xx status; storage/backend failures use the same
+shape with 500.
+
+## Phone apps
+
+The Android app is a Capacitor shell around this contract, not a second client:
+it remembers one gateway address and loads that gateway's own web UI at its
+origin, as the Electron renderer uses the desktop gateway's origin ("Desktop
+shell boundary" below), so every route, event and payload here is what a phone
+sends and receives, and no route is phone-specific. The iOS shell keeps to the
+same contract when it lands (WP5, `mobile/AGENTS.md`).
+
+- **Requests** are the same `/__hui/` routes with `x-hui: 1`. The app's page comes
+  from the gateway it calls, so its requests are same-origin and never
+  preflighted; the gateway still answers an `OPTIONS` with 403.
+- **Sockets** are same-origin as well. Every WebSocket upgrade in this document
+  (`POST /__hui/sessions/:id/connect`, `/__hui/terminal-stream`, the browser and
+  VS Code streams) requires an `Origin` that names the gateway's `Host`, and the
+  app's page is that origin, so its sockets pass the same check a browser's page
+  passes.
+- **The address check** made before any UI loads is `GET /__hui/update` with
+  `x-hui: 1`: a 200 `UpdateSnapshot` is a HUI gateway, and a `currentVersion` of
+  `null` (a development checkout) earns "Development gateway: its version is
+  unverified." (SPEC.md, "The iOS app connects to one gateway"); anything else
+  reads "This address doesn't answer as a HUI gateway." The page runs at the
+  shell's own origin (`https://localhost`), where a `fetch` would preflight and be
+  refused, so on a device that one check goes through Capacitor's native HTTP and
+  the gateway is unchanged by it.
+- **The version notice** a running app shows is the web's own, from the same
+  `GET /__hui/update` and `GET /__hui/update/check` ("Browser updates" below):
+  updating the gateway updates the phone's UI, and the shell holds only the
+  Connect page.
 
 ## Published schema
 
@@ -43,7 +79,10 @@ and ordering.
 Production builds emit `/offline-build.json` with `{ "build": "<build id>" }`,
 `/offline-inventory.json` with the complete static-file URLs and SHA-384
 integrities, and `/offline-worker.js`. These are static build files, not API
-routes, and are served with `Cache-Control: no-store`. The browser checks the
+routes, and are served with `Cache-Control: no-store`. So is the app's manifest,
+`/manifest.webmanifest`, which is served as `application/manifest+json`: a
+browser installs HUI to a Home Screen from that type instead of downloading the
+file, and Web Push asks for the installed copy on iOS. The browser checks the
 fresh build marker before mutations and connection tickets. A different or
 invalid build marker disables live actions and offers **Reload HUI**.
 
@@ -72,7 +111,15 @@ running gateway address only after the existing CLI identity checks. It uses
 that gateway's origin rather than exposing control credentials to the renderer.
 Window close and application quit do not stop the shared gateway. Existing
 stop/restart/update busy-work checks remain unchanged; no desktop HTTP endpoints
-or alternate persisted gateway state are introduced.
+or alternate persisted gateway state are introduced. The window's native color
+mode is the device's own: a sandboxed preload exposes only
+`huiDesktop.reportThemeMode(mode)`, `huiDesktop.appearanceSeed()` and
+`huiDesktop.markAppearanceSeedConsumed()`. The page reports the mode it stored in
+its `hui.appearance.v1` storage, and the shell keeps the last one in its
+`userData` so the next launch paints its window before the page loads. The shell
+never asks the gateway what appearance to use: the one look it hands over is the
+seed `hui doctor --fix` writes (see [HUI-owned presentation
+state](#hui-owned-presentation-state)).
 
 ### Desktop notifications
 
@@ -83,10 +130,11 @@ sound, normal plays the default sound, and high also bounces HUI's Dock icon
 until the operator opens HUI. It is offered only while
 `Settings.notifications.tool` is `true` (default `false`); a call reaching the
 gateway while it is off fails. The gateway binds it to the authenticated caller,
-using a stable bot URL when that caller is a bot's chat. The initial
-implementation requires the managed macOS gateway and a current HUI-owned
-desktop bundle. Unsupported or outdated installations fail instead of falling
-back to Script Editor. No public browser API is added.
+using a stable bot URL when that caller is a bot's chat. On the managed macOS
+gateway it goes through the current HUI-owned desktop bundle; anywhere else, and
+as well as the bundle, it can go through the ntfy relay described below. With
+neither channel it fails and names both, instead of falling back to Script
+Editor. No public browser API is added.
 
 The native app receives a validated same-gateway chat URL and a one-use
 loopback acknowledgement address in a `hui-notification:` URL, which the
@@ -101,22 +149,95 @@ output.
 Clicking the banner opens its originating conversation, creating a window if
 needed. Delivery alone does not change focus. macOS settings may suppress the
 banner, and queued is not proof the operator read it. Notification calls are
-not replayed after a crash. Browser and iPhone push are outside this version.
+not replayed after a crash. The phone channels are the ntfy relay and Web Push to
+a device that subscribed, described below; HUI has no APNs.
 
 `Settings.notifications` also chooses HUI's own notifications, sent through the
-same app on a macOS gateway: `runFinished` (default `false`) and `runFailed`
+same delivery: `runFinished` (default `false`) and `runFailed`
 (default `true`) for a run the operator started, and `needsInput` (default
 `true`) when any conversation starts waiting for the operator. Their title is
 the chat's name, their subtitle `Finished`, `Run failed` or `Needs your input`,
 and a waiting chat's body is its first question's title. Needs-your-input
-banners are `normal` priority and the others `low`. A notification the app
-can't show is skipped and recorded as a `notification_skipped` diagnostic.
+banners are `normal` priority and the others `low`. A channel that can't show a
+notification is skipped and recorded as a `notification_skipped` diagnostic; a
+Web Push that only some of its devices accepted is carried, and diagnostics
+records `notification_push_partial` with how many of how many were reached.
+
+#### The ntfy relay for phones
+
+`Settings.notifications.ntfy` (`{ server, topic, link }`) adds a second channel:
+HUI publishes the same notification as one JSON message to `{server}/{topic}`, and
+the ntfy app on the operator's phone shows it even when the HUI app is closed or
+the phone is locked. `server` defaults to `https://ntfy.sh` and accepts only an
+`http(s)` base address with no credentials, query or fragment; `topic` is
+`[-_A-Za-z0-9]{1,64}` and an empty topic turns the relay off. `link` is what the
+message's `click` opens: `web` (the default) is the chat's address on this
+gateway; `phone` is `hui://open?path=/sessions/<id>`, the phone shell's deep
+link; `desktop` is `hui://sessions/<id>`, the desktop app's. An app link carries
+no address, so the app opens it on the gateway it is connected to, and one
+without that gateway ignores it. A gateway with
+`HUI_NTFY_TOKEN` in its environment sends it as a bearer token; the token never
+enters settings or any `/__hui/` payload. The topic is a capability: HUI never
+prints it in an error or diagnostic.
+
+A notification is `queued` when at least one channel accepted it, `in-view` only
+when the desktop app is the sole channel and it reports the chat already in
+front, and a failure only when every configured channel failed. The desktop
+app's failure does not stop the relay, and vice versa. HUI's own events are
+skipped entirely when no channel exists; `notify_user` asks explicitly, so its
+caller gets the reason instead.
+
+#### Web Push to a device
+
+`Settings.notifications.push` (`{ enabled, subject }`) adds a third channel: the
+devices that subscribed through this gateway and the VAPID key it owns. `enabled`
+is `false` by default, so no existing gateway starts pushing; a device
+subscribing through Settings → Notifications → *This device* turns it on.
+`subject` is VAPID's `sub` claim, normalized to a `mailto:` address or an
+`https:` URL with a host and no credentials in it, of at most 512 characters and
+without a space or control character; anything malformed, including `https://`
+and an address carrying a user and a password, becomes empty. An empty
+`subject`, the default, omits the claim.
+
+The gateway generates one P-256 VAPID keypair into its config directory
+(`notifications/vapid.json`, mode 0600) and serves only the public half
+(`PushStatusResponse.publicKey`, the uncompressed 65-byte point as base64url).
+Its subscriptions live beside it in `notifications/push-subscriptions.json`
+(mode 0600, at most 20, the oldest dropped past that), and a screen names each
+one by `PushStatusResponse.devices[].id`, a digest of its endpoint. A
+subscription's endpoint is a capability URL and its `p256dh`/`auth` values are
+secrets, so no payload, error or diagnostic repeats either; the private key
+never leaves the config directory.
+
+A push message is one `aes128gcm` record (RFC 8291) sealed per subscription, so
+each push service carries a body only its own device can read, and posted with
+an `Authorization: vapid t=<ES256 JWT>,k=<public key>` header (RFC 8292) whose
+`sub` is `subject` when it is set and whose `aud` is the endpoint's origin. The
+plaintext is the notification's JSON: `title`, an optional `body` (the
+subtitle, then the message), the chat's relative in-app `path` (`/sessions/<id>`,
+or `/bots/<handle>` for a bot chat), an optional `tag` (`hui-<chat id>`, so a
+device replaces its own banner instead of stacking one) and an optional
+`priority` that becomes the request's `urgency`. `public/offline-worker.js`
+shows it and, on a tap, focuses a window of this origin or opens one and sends
+it to that path.
+
+A push service that answers 404 or 410 has forgotten its subscription: the
+gateway prunes it, and the page offers to enable the device again. A refusal no
+device's service took is a `notification_skipped` diagnostic; when some services
+took the notification and others refused it, the notification is carried and
+`notification_push_partial` names how many of how many devices it reached. iOS
+fires no reliable
+`pushsubscriptionchange`, so a rotated subscription is only ever pruned, never
+replaced. A loopback `http:` endpoint (`127.0.0.1` or `[::1]`) is the one
+endpoint that is not `https:`: it exists so HUI's own tests can stand a push
+service up on the gateway's machine, and every other `http:` endpoint is
+refused. ntfy stays the fallback for a browser that cannot subscribe.
 
 ## Gateway lifecycle boundary
 
 The standalone production gateway and Vite development plugin share the same
 `/__hui/` middleware. Production serves compiled `dist/` assets with GET/HEAD,
-safe route fallbacks (single-segment page routes such as `/skills` or `/kanban`,
+safe route fallbacks (single-segment page routes such as `/skills` or `/activity`,
 plus `/sessions/…`, `/bots/…` and `/settings/…` deep links) and realpath containment; it never serves source files or
 escaping symlinks. Text files of at least 1 KiB (scripts, styles, HTML, JSON,
 SVG) are sent with `Content-Encoding: br`, or `gzip` when that is all the
@@ -181,7 +302,7 @@ routes expose `UpdateSnapshot` from `server/api/updates.ts`:
 
 | Route | Behavior |
 | --- | --- |
-| `GET /__hui/update` | Running package version, last in-process check and latest updater receipt; no remote request |
+| `GET /__hui/update` | The gateway's own name, running package version, last in-process check and latest updater receipt; no remote request. The one route another origin may read |
 | `GET /__hui/update/check` | Background discovery; use the gateway's one-hour in-memory check cache, shared across browsers |
 | `POST /__hui/update/check` | Check latest stable GitHub release; never install or restart |
 | `POST /__hui/update` | Accept only `{ version: "x.y.z" }` matching an installable check; return 202 after detached updater starts |
@@ -192,6 +313,8 @@ routes expose `UpdateSnapshot` from `server/api/updates.ts`:
 ### `POST /__hui/update`
 
 The table above describes these routes. Their response is `UpdateSnapshot`; the install request is `UpdateRequest`.
+`name` is the name `GET /__hui/health` reports, so a client can add a gateway by
+address without opening health to another origin.
 
 Malformed input returns 400; absent/stale checks, active sessions a restart
 would interrupt, or concurrent operations return 409. Pi Durable runs do not
@@ -376,7 +499,14 @@ PI's. `/compact [focus]` and **Compact now** start its compaction task
 threshold, and after a context overflow, always keeping `keepRecentTokens`
 verbatim. A summary at the conversation's thinking level may use the model's
 whole output cap, not Durable's `0.8 × reserveTokens`: adaptive and
-effort-based models spend their thinking from that cap too.
+effort-based models spend their thinking from that cap too. Every summary ends,
+both in the model's request and in the `compaction` entry the transcript shows,
+with one line naming the `session_transcript` tool, which reads the turns that
+summary dropped; the stored `CompactionEntry` keeps the model's summary alone.
+The line is unconditional: a conversation on a worker, and a bot's chat that
+turned the tool off, still carry it — a call on a worker answers with the host
+that holds the store instead, and a turned-off tool is offered again with
+`request_access`.
 
 - Only a blocking compaction (the threshold one above the line, or an overflow
   one) holds anything: its own run waits for the summary, and input meanwhile
@@ -431,7 +561,7 @@ working directory, transcript and model travel in the private
 tools start: endpoint security agents can SIGKILL a script launch whose working
 directory plus one argument reaches `MAXPATHLEN` (1024 bytes).
 
-The worker pins `@earendil-works/pi-coding-agent@1.2.0` and uses its public
+The worker pins `@earendil-works/pi-coding-agent@1.10.0` and uses its public
 `runRpcMode`. `HUI_PI_BACKEND=cli` opts into the previous adapter;
 `HUI_PI_CLI` optionally pins its executable (otherwise HUI runs the bundled SDK
 CLI with Node, without relying on a global `pi` or npm's PATH). PI package
@@ -455,8 +585,9 @@ returned. When the short-lived catalog cache expires, the model catalog is
 obtained through a single-flight ephemeral worker with an in-memory session,
 empty resource settings and extensions/skills/context disabled, so concurrent
 reads share one probe and it neither creates a transcript nor executes
-workspace/package code or installs packages. CLI fallback probes use the legacy
-`--no-session --no-extensions --no-skills --no-context-files` flags.
+workspace/package code or installs packages. The probe's own PI process can make
+the pi.dev catalog requests any PI model runtime makes. CLI fallback probes use
+the legacy `--no-session --no-extensions --no-skills --no-context-files` flags.
 
 The `tools` field reports shipped PI/HUI definitions (`kind: builtin | hui`), not
 configured packages. Package labels remain under `settings.packages` and
@@ -469,6 +600,22 @@ HUI-bundled skills add `origin: "hui"`, `tags: ["good practices"]` and
 `path` is still the readable file; `preferencePath` is the stable opt-out key.
 The inventory includes HUI defaults even when PI has no configured skills and
 even when the default is disabled. It does not add them to PI's configured roots.
+
+### `GET /__hui/pi/commands?cwd=…`
+
+Lists what a directory's PI setup registers before its session exists, so New
+Session offers the same command menu a started session does: `{ commands }`
+with each entry's `name`, `description` and `source`, where `source` is
+`extension` (a command a PI extension registers) or `prompt` (a prompt
+template). Skills are not repeated here; `GET /__hui/pi` already lists them.
+
+`cwd` is the directory the session would start in, `~` included. The read
+applies HUI's own plugin switches, as a session does, and loads the extension
+code it needs to learn its commands. Extensions cannot call back into a session
+while they load (PI provides stubs that refuse), and one directory's answer is
+cached for a minute and shared by concurrent reads; `refresh=1` drops that cached
+answer, which is what `/reload` on New Session sends. A directory whose
+extensions fail to load answers with the commands that did register.
 
 ### `GET /__hui/pi/resources/:kind/:id`
 
@@ -538,20 +685,85 @@ chooses its first entry. With no catalog it retains PI-default startup behavior.
 Model search matches all whitespace-separated terms across display name, provider,
 ID and full `provider/id` reference, case-insensitively.
 
+The catalog is PI's pinned model data plus a newer pi.dev catalog. HUI fetches it
+in the background, only for providers that hold a credential. The pass a session's
+runtime starts never fetches a provider PI's `models.json` configures, so neither
+its `!command` key nor its `!command` header runs for the catalog; a provider HUI
+connects itself is composed from HUI's configuration, so it is fetched like any
+other. Settings → Models runs its own pass, which loads no `models.json`, and
+fetches every provider whose credential — HUI's or the environment's — it can
+resolve. A `models.json` HUI cannot read as plain JSON turns a session runtime's
+pass off, because PI's own parser may see a command HUI does not. A pass starts
+when a model runtime is built: opening Settings → Models, starting a session or
+reopening one, and pi.dev's four-hour window then bounds the requests those
+passes make. The result is kept in the HUI
+providers directory, and a list read of a runtime built without `models.json` — a
+session that has a HUI connection — only restores what a pass already saved, and
+never while a pass of the same gateway is running, without a network. A session
+runtime that loads PI's `models.json` keeps the catalog it started with until it
+is reopened, since refreshing it would reload that file under the session. Either
+way, models released upstream appear without a HUI release. HUI-managed providers
+still show only the models ticked for them, and nothing is selected
+automatically.
+
+For HUI-managed providers whose own `models` endpoint HUI knows (OpenCode Go
+today), each background catalog pass also fetches that provider's model list
+once per pass for the account that answers (bounded by the 60-second pass
+throttle and one overall time budget, and skipped when `PI_OFFLINE` is set) and
+overlays its metadata onto the pi.dev catalog. That provider fetch runs during
+each pass and is not governed by pi.dev's four-hour request window.
+The overlay matches model ids pi.dev already lists; upstream-only ids are never
+added to the catalog or picker. For a matching model the provider wins for the
+display name, context/output limits and cost (the nested provider cost maps into
+PI's flat `input`/`output`/`cacheRead`/`cacheWrite`, dropping pi.dev's
+`cost.tiers` so old threshold rates cannot override provider pricing, while
+`cacheWrite` is kept when the provider omits it), and merged `maxTokens` is
+clamped to a lowered `contextWindow` so the persisted entry stays callable;
+PI's callable fields (`api`, `baseUrl`, `compat`, `thinkingLevelMap`, `headers`)
+stay PI's. The merge is applied on every store write of the pass and then to the
+existing stored entry when pi.dev's four-hour window skips its own write, so
+restarts and restores read an already-merged entry, while later pi.dev 304 or
+200 writes are re-merged only when that pass's overlay fetch succeeded. A
+failed overlay leaves pi.dev's own refresh unaffected: only the overlay is
+skipped. A restored stored catalog applies when the entry's `lastModified` is
+newer than the pinned data, as a fetched pi.dev catalog is. A runtime that may
+restore the catalog (one built without `models.json`, including HUI-managed
+connections and the Durable host) re-reads the merged store offline before the
+pass ends, so the merged name and limits are visible in the live runtime
+immediately; a runtime that loads PI's `models.json` keeps its existing reopen
+rule. A partial provider
+entry keeps pi.dev's value for each field it omits. Any failure —
+401/403/429/5xx, timeout, network, a malformed payload (non-JSON, missing or
+non-array `data`, or no usable entries), an oversized body or an unreadable
+credential — leaves the pi.dev catalog unchanged and logs one bounded line
+naming the provider and the status or reason. The stored key goes only to
+`https://opencode.ai` (never pi.dev), GET only with redirects refused; no quota or
+inference call is made for the overlay and a custom provider's URL is never
+fetched. Accounts cooling down are skipped, a 401/403/429 tries the next
+connected account within one overall time budget, then the pass falls back to
+pi.dev. The provider quota reader calls `https://opencode.ai/zen/go/v1/usage`
+while the overlay reads the model list from
+`https://opencode.ai/inference/go/openai/v1/models`.
+`HUI_MODEL_CATALOG_URL` points the refresh at another catalog server.
+
 ### HUI-managed model providers
 
 Settings → Models owns built-in connections separately from PI custom providers.
-The add-provider modal offers OpenCode Go, OpenAI (ChatGPT account or API key),
-and Claude (Pro/Max or API key). The generic routes retain
+The setup wizard offers OpenAI (ChatGPT account or API key), Claude (Pro/Max or
+API key), OpenCode Go and Mistral, in that order. It moves through a provider
+list, that provider's methods, the sign-in, a single-model choice and a model
+check; the sign-in's flow (`browser`, `device_code` or `copy_code`) is chosen by
+the UI and can be switched. The generic routes retain
 existing providers for backwards compatibility; custom setup UI is deferred.
 Only added connections have cards, inside Provider configuration, closed on each
-page visit with a provider count. Add provider and status/error messages stay
-outside; a confirmed connection save opens the group. Folding preserves model
+page visit with a provider count. Connect a provider and status/error messages
+stay outside; a confirmed connection save opens the group. Folding preserves model
 drafts and changes no settings. Unauthenticated cards expose sign-in only;
 authenticated cards load quotas independently and keep model lists collapsed.
 All routes retain the `x-hui` guard and `no-store` responses. Metadata never
 includes saved credentials; a login response may contain a short-lived device
-code, sign-in URL and input prompt for this local user's active login.
+code, its `expiresAt` (epoch ms, taken from PI's own `expiresInSeconds`), a
+sign-in URL and an input prompt for this local user's active login.
 
 ### `GET /__hui/providers`
 
@@ -559,7 +771,16 @@ Built-in names, supported login methods, configured/auth-available flags, select
 
 ### `POST /__hui/providers/:provider/login`
 
-`{ method: "api_key" or "oauth", name?: string, accountId?: string }`; a new account by default, or reconnect exactly `accountId`; starts PI's provider-owned login; returns opaque login ID and pending state.
+`{ method: "api_key" or "oauth", name?: string, accountId?: string, flow?: "browser" | "device_code" | "copy_code" }`;
+a new account by default, or reconnect exactly `accountId`; starts PI's provider-owned login; returns opaque
+login ID, pending state, the requested `flow` and, for a device code, the code and the `expiresAt` the provider gave
+it. A requested flow answers the sign-in's first prompt when that
+prompt is a select offering the flow, so a provider's own choice of browser or device code is made for it and never
+reaches the browser; a first prompt that is not a select, one that does not offer the flow, and any later prompt are
+surfaced as before. An unknown flow is a `400`. The
+Settings → Models wizard asks for `browser` when the page is served from a loopback address, so the provider can
+hand control back to this machine, and for the provider's code flow otherwise; **Use a code instead** restarts a
+waiting sign-in with the other flow.
 
 ### `POST /__hui/providers/login/:id`
 
@@ -593,11 +814,125 @@ Account-specific quota with the same response shape below.
 
 `{ status, checkedAt, windows, plan?, email?, access?, message? }`; status is `available`, `unsupported` or `unavailable`; windows contain measured `usedPercent`, `scope` (`account`, `scoped`, `spend`) and optional epoch-ms `resetAt`.
 
+### `POST /__hui/providers/:provider/test`
+
+`{ model: string, accountId?: string }`; `model` must be in that provider's catalog and `accountId`, when given,
+one of its accounts. Without one it tests the first connected account that is not waiting out a cooldown, so a
+rate-limited account does not decide every check, and the first connected one when they all are; an explicitly named
+account is tested whatever its cooldown. It sends one small request asking for the
+single word `OK` through that account's own runtime — never a session or the CLI fallback — with a 45-second cap,
+and returns `{ ok: true, latencyMs }` or `{ ok: false, reason, message }`. `reason` is `auth`, `rate_limit`,
+`billing`, `timeout`, `format` (no readable text), `unavailable` or `unknown`, decided from the HTTP status and
+PI's own error text but never carrying either back: `message` is one sentence naming the provider. An unknown
+model or account is a `400`.
+### Local model servers
+
+A custom provider in PI's `models.json` may live on a machine that is asleep or
+whose server is stopped. Under Settings → Models → Model providers, the folded
+**Local model servers** group lists every such provider HUI does not manage (a
+HUI connection with the same id wins) as a compact row and shows **Online**,
+**Offline**, **Starting…**, **Failed** or **Unknown**. **Set up start command**
+or **Edit command** opens a dialog for the command, health URL and timeout.
+
+Each provider can save one start command, an optional health URL and a ready
+timeout. The command is HUI-owned state in `providers/local-providers.json`
+(mode 0600), never in PI's configuration. Start runs it once as the gateway's
+user, in the user's home directory, with the gateway's environment and stdin
+closed; it must not prompt. HUI does not stop or restart what the command
+starts. The health check requests the saved URL, else the provider's `baseUrl`
+from `models.json`, without its userinfo; any HTTP answer counts as ready except
+502, 503 and 504. Without either URL the command still runs, but the result is
+**Unknown** because HUI cannot confirm readiness. A server that already answers
+is not started again.
+
+Starting is manual: a model request never runs the command. While a start is in
+progress, a model request for that provider waits for it and the chat shows
+**Waiting for <name> to start…**; a failed start fails the waiting request with
+its reason. PI's base URL and credentials never leave the gateway; the snapshot
+reports only whether an endpoint exists.
+
+### `GET /__hui/local-providers`
+
+Every custom provider in PI's `models.json` that HUI does not manage, plus any provider with a saved command whose PI entry is gone. Each entry has its id, display name, model count, `inPi`, `hasEndpoint`, `configured`, the saved command, health URL and ready timeout when present, and a status: `online`, `offline`, `starting`, `failed` or `unknown`; `checkedAt` is epoch ms. The PI base URL, credentials and transport details are never returned.
+
+### `PUT /__hui/local-providers/:provider`
+
+`{ startCommand: string, healthUrl?: string, readyTimeoutMs?: number }`; the provider must exist in PI's `models.json`. `startCommand` is trimmed, 1–4000 characters and cannot contain NUL. `healthUrl` must be HTTP(S) without a username or password. `readyTimeoutMs` defaults to 180000 and must be a whole number from 10000 to 900000. Writes are atomic at mode 0600. Returns the provider's current view.
+
+### `DELETE /__hui/local-providers/:provider`
+
+Removes only HUI's saved start command; PI's provider and models are untouched. Returns `{ ok: true }`.
+
+### `POST /__hui/local-providers/:provider/start`
+
+Runs the saved command unless the health endpoint already answers. Returns at once with status `starting`; the start continues in the background and a later `GET` reports `online`, `unknown` (no endpoint) or `failed` with a message. A failure kills the command's process group at the ready timeout. Starting is idempotent while one start runs.
+
+### Model metrics
+
+HUI measures every completed model request in a Durable conversation: the
+request start PI records on the message to the first content token HUI sees
+(`ttftMs`), that token to completion (`generationMs`), output throughput
+(`tokensPerSecond`) whose denominator is `generationMs`, or the whole request
+when HUI only saw the answer whole, and the input/output and cache counts PI
+reports. `promptTokensPerSecond` divides new input tokens by the time to first
+token, so it includes request queueing and prefill and is an estimate; it is
+labelled as such in the UI. A request's cache hit share is its cache reads over
+new input plus cache reads and cache writes; the provider summary's
+`cacheHitRate` covers it, and a request that reports no cache counts contributes
+none rather than a miss. Older PI SDK-worker sessions do not produce these
+measurements.
+
+Durable persists a streaming partial only once it holds a token, and only every
+progress interval, so the partial HUI first sees usually holds the first token
+already: counting from that sight would always measure zero, which is why
+`ttftMs` counts from the request start PI recorded instead, and includes the
+progress interval and commit latency before that partial (about 0.1–0.2 s). A
+response that streams within one interval reaches HUI whole: its sample carries
+PI's own request duration and no `ttftMs`, and the composer shows `—` for the
+time to first token.
+
+The latest 5,000 samples persist in `$XDG_CONFIG_HOME/hui/model-metrics.jsonl`
+(default `~/.config/hui/model-metrics.jsonl`, mode 0600). A sample carries the
+session id only so the composer can recover after a reload; public payloads omit
+it. The **Metrics** action on a local model server row opens its last 24 hours,
+and a completed request updates the composer's context popover, whose last model
+request reads its decode speed, time to first token, prefill and cache, through
+the session stream. The session stream's snapshot carries the session's latest
+sample too, so a page that attaches after the request was measured still draws
+it; both carry it only when the session has one, and neither invents a zeroed
+sample.
+
+### `GET /__hui/model-metrics/providers/:provider`
+
+A provider's measurements in the window (default 24 hours, at most 7 days):
+`requests`, the latest `last` sample, `average`, `p50` and `p95` for
+`tokensPerSecond`, `ttftMs`, `promptTokensPerSecond` and `cacheHitRate`, and up
+to 80 recent `samples` oldest first. `cacheHitRate` covers each request's
+cache-read share of its prompt tokens: `average` is the mean of those shares and
+`p50`/`p95` their percentiles. Samples have `at` (epoch ms), `provider`, `model`,
+`status` (`ok` or `error`), optional token counts and the timings above.
+Each Durable answer's transcript entry also carries that request's `ttftMs` and
+`tokensPerSecond`, so the row itself names both.
+
+### `GET /__hui/model-metrics/sessions/:session`
+
+The session's latest sample as `{ metric?: ModelMetric }`; empty when no request
+has completed. The same sample also arrives on the session stream as an event
+`{ type: "model_metric", metric }`, and every session snapshot carries it as
+`modelMetric`, absent when the session has measured none.
+
 Credentials use PI's locked auth storage at `$XDG_CONFIG_HOME/hui/providers/auth.json`
 (default `~/.config/hui/providers/auth.json`, mode 0600). Selections use a separate
 0600 `models.json` mapping provider IDs to `{ models: string[] }`; writes are
 serialized and atomic. Account order, names and optional `cooldownUntil` are a
-0600 `accounts.json` mapping provider IDs to ordered account arrays. The legacy
+0600 `accounts.json` mapping provider IDs to ordered account arrays. PI's ChatGPT
+all-models sign-in identifies the installation it was granted on, so a 0600
+`device.json` holding `{ "id": "<uuid>" }` is created for that provider's OAuth
+sign-in on first use and reused by every later one, including after a restart; a
+missing or corrupt file yields a fresh id. No other sign-in, an API key included,
+creates the file or is handed the id. The id never enters an error message or a
+log, and the only payload that carries it is that pending sign-in's authorization
+URL, where PI embeds it as `ext_agent_host_id`. The legacy
 `auth.json` remains in place as account `default` (fallback label Account 1); new accounts
 use `accounts/<opaque-uuid>/auth.json`, with PI's locks/refresh, never raw secrets in
 metadata. Existing model selection and auth formats remain readable unchanged.
@@ -608,13 +943,24 @@ endpoints, transport options and credentials remain configured through PI.
 A built-in explicitly added to HUI takes precedence over a PI provider of the
 same ID. Removing it reveals the PI configuration again, if present.
 
-Login permits one pending flow, expires after ten minutes and rejects stale
-prompt IDs. Prompt values are bounded to 16 KiB. Completing login stores auth;
-the browser then calls `PUT` with the existing selection or an empty list to
-add the connection. If that separate write fails, sign-in remains saved and the
-modal offers **Use this connection** to retry. **Save models** in each card
-commits its dropdown selection. Auth availability means
-credentials are configured, not that a live request or subscription is verified.
+Login permits one pending flow, expires after ten minutes or sixteen for a
+`device_code` flow (those codes last fifteen), and rejects stale prompt IDs. A
+stopped login keeps a plain sentence for older clients and adds `reason`:
+`cancelled` when the operator stopped it, `expired` when that deadline passed,
+`stale_link`, `port_in_use`, `network` or `unknown`.
+PI's own error text is logged once on the gateway and never returned. Prompt
+values are bounded to 16 KiB. Completing login stores auth;
+the wizard then continues on a model step with one model preselected, and its
+`PUT` saves that model when the step is left — the dialog closes, the
+check starts, or another method is chosen. A new connection saves exactly that
+one; a reconnect keeps the models the provider already had and adds it. A
+provider with an empty catalog
+writes no empty selection. If that separate write fails, sign-in remains saved
+and the dialog stays on the model step with the write error to retry.
+**Save models** in each card
+commits its checked models. Auth availability means
+credentials are configured, not that a live request or subscription is verified;
+the model test route is the explicit check of one model on one account.
 Models expose the pinned SDK's catalog metadata, not invented limits or aliases.
 
 The SDK composes these connections into ordinary PI sessions, including utility
@@ -627,11 +973,16 @@ than silently using a different account. No transcript format changes.
 Within an already managed provider, account order and cooldowns are re-read for
 each SDK request. Credentials are pinned per async request across OAuth refresh;
 parallel sessions never change a shared active key. Both `stream` and
-`streamSimple` (including their completion helpers) route accounts. SDK request
-retries are disabled for these calls so rotation is bounded to one attempt per
-ready account. A 429 or explicit quota/usage-limit error before content triggers
-the next account; no replay after content/thinking/tool events, on Stop, auth or
-server/network errors. Exhaustion is an explicit error, not a retry loop.
+`streamSimple` (including their completion helpers) route accounts. Provider-SDK
+retries inside one account are disabled so rotation stays bounded to one attempt
+per ready account. A 429 that reports quota/rate exhaustion, or an explicit
+quota/usage-limit error, before content triggers the next account; a 429 that
+reports the provider's own capacity (an overloaded upstream, not this account's
+allowance) keeps the account ready so the Durable harness can retry the same model
+and cached context up to `models.retryAttempts`, waiting for the provider's retry
+hint; only after that budget is spent does the provider's error surface. No replay
+after content/thinking/tool events, on Stop, auth or server/network errors. Account
+exhaustion is an explicit error, not an unbounded retry loop.
 `Retry-After`/`retry-after-ms`, or a Codex-reported retry time, determine cooldown;
 without them HUI retries the account after 60 seconds. Account quota reads can
 extend cooldown to the reported reset of an exhausted global window, but never
@@ -750,23 +1101,36 @@ Disabling a HUI default excludes only that fallback, not a same-name override.
 An empty opt-out list enables the default without writing PI configuration.
 Read-only catalog probes never load bundled skills.
 
-The same settings document includes `models: { primary, fallback, utility, thinking }`.
+The same settings document includes `models: { primary, fallback, utility, thinking, retryAttempts }`.
 Each non-empty model value is a canonical `provider/id` from PI's filtered catalog.
-Primary is the default for new sessions; fallback is an automatic one-time retry
-when a primary turn fails before text, thinking, or tool activity, after which
-the session switches back to its own model; utility is a
-cheap, fast, tool-free route for generated session titles and `/btw`. Example:
+Primary is the default for new sessions; fallback is derived from the primary: the
+fallback model is always whatever `models.primary` is, kept in the document only
+for compatibility. A read never returns a fallback of its own: a stored value that
+diverges from the primary is ignored on read and overwritten with the primary on
+the next settings write, and `hui doctor --fix` removes the key. The
+model-switch retry that once handed a failed turn to a second
+model is retired: a primary turn that fails before text, thinking, or tool
+activity is reported to the chat instead. Utility is a cheap, fast, tool-free
+route for generated session titles and `/btw`. Example:
 
 ```json
-{ "models": { "primary": "openai/gpt-6-astra", "fallback": "anthropic/claude-sonnet-4-6", "utility": "openai/gpt-5.6-luna", "thinking": "high", "routes": [{ "name": "fast", "description": "Cheap and quick.", "model": "openai/gpt-5.6-luna", "thinking": "low" }] } }
+{ "models": { "primary": "openai/gpt-6-astra", "fallback": "openai/gpt-6-astra", "utility": "openai/gpt-5.6-luna", "thinking": "high", "retryAttempts": 3, "routes": [{ "name": "fast", "description": "Cheap and quick.", "model": "openai/gpt-5.6-luna", "thinking": "low" }] } }
 ```
+
+`retryAttempts` is the number of provider-error retries on the same model before
+the error reaches the run, from 0 to 5 (default 3). A retry keeps the same model
+and account, so the provider can reuse its cached context; a provider-supplied
+`Retry-After` or retry hint decides the wait, with PI's exponential backoff when
+it gives none. A
+capacity 429 is not account exhaustion and never cools the account down; the
+retry budget is spent first.
 
 `thinking` is the reasoning level new sessions and new bots start on, and the
 level the New Session form is seeded with: one of PI's levels from `off` through
 `max`, or `""` (the default) to follow PI's own `defaultThinkingLevel`. A level
 the chosen model does not offer is fitted to its closest supported one. HUI's
 `ultra` is a session's own delegation mode, never a saved default. A session
-started without a level (a suggestion or backlog item) takes this default; one
+started without a level (a suggestion) takes this default; one
 that names a level, as the New Session form always does, keeps that instead.
 
 The same block carries `routes`: the named models a `sessions_spawn` call can pass
@@ -783,16 +1147,129 @@ The settings document also holds `questions: { timeoutMinutes }`, the question t
 [Structured questions](#structured-questions), `0` (Off) unless 5, 10, 15, 30
 or 60 is saved.
 
-It also includes `calls: { voice }` (Settings → Models → Calls, HUI-18): the GPT-Live
+It also holds `sessions: { supervisorMode, autonomousDefault }` (Settings → Tools → Supervisor): `supervisorMode` is
+`"auto"` unless the operator saves `"rules-only"`, which makes HUI's supervisor resume a lost run and raise its cards
+without spending a model call ([The supervisor](#the-supervisor)); `autonomousDefault` is `"off"` unless the operator
+saves `"plan-first"` or `"full-auto"`, and is the mode New session opens on for a session nobody picks one for
+([Autonomous mode](#post-__huisessionsidautonomous)).
+
+It also includes `calls: { voice }` (Settings → Models → Calls): the GPT-Live
 voice of a bot without one of its own ([GPT-Live calls](#gpt-live-calls)).
 Anything else normalizes to the default, `{ "voice": "cove" }`. A file saved while
 HUI also had VoiceStudio may hold `calls.engine` and `voice.sendNotesImmediately`:
 neither is read, and the next `PUT` leaves them out.
 
+It also includes `dictation: { provider, model, language, command }`: which provider a
+recording goes to (`auto`, or one of PI's provider ids), the model (`""` for `whisper-1`), the language
+(`""` for whatever the provider detects, otherwise one of the codes the transcription status offers), and the
+local command the `whisper-cpp` provider runs (read only then). Anything else normalizes to
+`{ "provider": "auto", "model": "", "language": "", "command": "" }`.
+
 ### `GET /__hui/health`
 
-Returns gateway uptime, `HTTP + SSE`, the fixed `Full Access` product mode and
-registered/live PI runtime counts per session status. This endpoint is diagnostic and read-only.
+Returns the gateway's `name`, its uptime, `HTTP + SSE`, the fixed `Full Access`
+product mode and registered/live PI runtime counts per session status. `name` is
+the operator's name for this gateway (`name` in `Settings`), or the hostname of
+the machine it runs on when none is saved; a machine that reports no hostname
+falls back to `HUI`. The saved setting is never filled in with that fallback.
+This endpoint is diagnostic and read-only.
+
+### Adding a gateway
+
+A client that keeps several gateways probes one before it adds it
+(SPEC.md "A device keeps a list of gateways"). The probe is `GET /__hui/update`
+with `x-hui: 1`: it needs the header, so a browser sends a preflight first, and
+this route — and only this route — answers one. The name a client shows is the one
+typed in its Add dialog, or the `name` in this answer when that field is empty; a
+saved gateway can be renamed on the device without asking this route again, and a
+later probe refreshes only when it was last reached.
+
+- `OPTIONS /__hui/update` answers 204 with `access-control-allow-origin: *`,
+  `access-control-allow-methods: GET`, `access-control-allow-headers: x-hui`,
+  `access-control-max-age: 600` and `vary: origin`. No other route answers a
+  preflight; they all keep the 403 the `x-hui` gate gives them.
+- `GET /__hui/update` carries `access-control-allow-origin: *` and
+  `vary: origin` as well, so the answer is readable from another origin.
+
+The wildcard is deliberate and narrow: `UpdateSnapshot` there carries the
+gateway's name, its package version and an updater receipt with a job id — no
+session, setting, credential or transcript. The name comes from the same rule
+`GET /__hui/health` uses, so the two agree, and health stays same-origin. A
+gateway older than this handshake cannot be added from the page: it answers the
+preflight with 403, so the probe fails and nothing is stored. The route takes no
+credentials and sends no cookies; `*` is refused by a browser for a request made
+with them, which is why it is safe here.
+
+Switching loads the chosen gateway's own UI; it does not make the old page a
+cross-origin API client. A browser navigates that page. The address it opens
+carries this device's rows in its fragment (`#hui-gateways=…`, a percent-encoded
+array of `[url, name, lastSeen]`), and the page adopts them into its own list and
+replaces the fragment out of its address, so the gateway it left is one tap away.
+The fragment is never sent to a gateway: a fragment is not part of an HTTP
+request. Writing it is this device teaching itself its own list, so a page whose
+storage refuses the write still shows the rows for as long as it is open. The
+phone calls its existing `HuiGateway.connect({ url })` handoff with the plain
+address — its native chooser lists the gateways, and a WebView rebuilt on a new
+origin has no use for the fragment. An unavailable or refused handoff reports an
+error in HUI instead of silently opening an external browser. A refused probe
+says what the browser or the address determined: an `https://` page refuses an
+`http://` gateway that is not loopback before asking it, and a loopback address
+that answers nothing says that `127.0.0.1` and `localhost` are the device
+running the app. The phone still remembers one connected address; its native
+saved-gateway chooser is separate from the page's origin-local list.
+
+### Dictation
+
+Dictation turns one recording into text on the gateway, with a provider PI already holds. The provider is the first
+one with a base URL and configured auth, or the one `Settings.dictation.provider` names; a local model server
+(`/__hui/local-providers`) and the AI gateway are never asked. The credential stays in the gateway: the gateway reads
+it from PI's credential store for its one upstream call, never sends it to the browser and never repeats it in an
+answer. The recording is never written to a file, and never appears in a log or an error body.
+
+`Settings.dictation.provider` set to `whisper-cpp` is the explicit opt-in to a local program instead: `auto` never
+picks it and nothing is detected. `Settings.dictation.command` is that program with its arguments, written as one line
+the gateway splits into an argv itself (whitespace separates, single or double quotes and a backslash keep a
+character or space inside one argument; no expansion, and no shell ever runs it), for example
+`whisper-cli -m /path/ggml-base.en.bin -f - -nt`. Nothing is appended to it and a request never changes it. The
+recording's bytes are the program's stdin, its stdout is the transcript, and the browser's audio type is in the
+environment variable `HUI_AUDIO_MIME`. The gateway converts nothing and needs no ffmpeg: `whisper-cli` reads WAV, so a
+recording in webm, ogg or mp4 needs the command to be a script of the operator's that decodes it first. The run is
+asynchronous and bounded: stdout is read to 256 KB and the child is killed past that, its stderr is kept to 8 KB and
+never reported, and it is killed after 60 seconds or when the request is aborted. One attempt; no retry.
+
+### `GET /__hui/transcriptions`
+### `POST /__hui/transcriptions`
+
+`GET` answers `TranscriptionStatus`: `{ available, provider?, model?, reason, maxBytes, languages }`. `reason` is a
+sentence for the operator exactly when `available` is false, and never names a credential; `provider` is the
+protocol, `"openai-compatible"` or `"whisper-cpp"`; `model` is `Settings.dictation.model`, or `whisper-1`, and for `whisper-cpp` the program's file name; `maxBytes` is
+the decoded recording cap, 2 MB; and `languages` is Whisper's codes, which a request may name. The route starts no
+process, calls no provider and reads no network, so a device can ask before it records anything. With `whisper-cpp`
+it only looks at the file system: an empty command is unavailable with "Set the whisper.cpp command in Settings →
+Tools → Dictation.", and a program that is not found or not executable (a bare name is looked up through `PATH`)
+with "The whisper.cpp command could not be started: <program name>…".
+
+`POST` takes `TranscriptionRequest`: `audio: { mimeType, data }`, where `data` is canonical base64 of the recording
+and `mimeType` is one of `audio/webm`, `audio/ogg`, `audio/mp4`, `audio/mpeg` or `audio/wav`. An optional
+`language` comes from the status's `languages`, and an optional advisory `provider` names `auto` or the provider the
+status offered; it never chooses a different one. The answer is `TranscriptionResult`: `{ text, language?, durationMs? }`,
+the text trimmed and cut at 8,000 characters, and `durationMs` the audio's length when the provider reports one.
+
+- 400 for a body that is not JSON, audio that is missing or of an unlisted type, base64 that is not canonical, or a
+  language or provider the status did not offer.
+- 413 for a body past 3 MB, which is the base64 envelope of the 2 MB cap plus headroom; the route reads no further.
+  A decoded recording past 2 MB is a 400.
+- 409 when no provider can answer, carrying the status's own `reason`.
+- 502 when the provider refuses, answers without text, or does not answer within a minute. The message is the
+  provider's own, and nothing else — no header, no key, no audio. For `whisper-cpp` it is a fixed sentence naming
+  the program and its exit code, or that it printed too much, did not answer in time or was cancelled, and never its
+  stderr.
+- Any other method is 405.
+
+One POST is at most one upstream request: `POST {baseUrl}/audio/transcriptions` with `file`, `model` and
+`language` as multipart form data, where the base URL is the provider's own from PI's configuration. The gateway does
+not retry; the browser owns the one retry (SPEC.md "Dictation is the operator's microphone and a provider the gateway
+already holds").
 
 ### macOS power
 
@@ -812,8 +1289,8 @@ Staying awake with the lid closed is never saved: it lasts one gateway run.
   `{ power: { keepAwake, lidAwake, lidOn } }`. `keepAwake` and `lidAwake` are
   `{ state: "off" | "pending" | "active" | "error", detail }`, what the gateway
   actually holds; `lidOn` is the lid switch. The UI polls it every three seconds
-  while visible and shows a top notice while `lidOn` is true and `lidAwake` is
-  active.
+  while visible and draws a notice in the open conversation, below its chat
+  header, while `lidOn` is true and `lidAwake` is active.
 - `PUT /__hui/power` with `{ "lidAwake": boolean }` sets the switch and returns
   the status at once; the outcome of a password prompt appears in later reads.
   JSON without a boolean `lidAwake` is 400, and off macOS it is 404.
@@ -856,8 +1333,8 @@ runs `open -a ~/Applications/HUI.app hui://<kind>/<id>`.
 ### `GET /__hui/host-metrics`
 
 Read-only resource use of the machine the gateway runs on, for the Dashboard
-page (Labs → Dashboard). It answers whether or not the page is on: it reads
-nothing private and starts nothing until it is asked.
+page. It answers whether or not the page is open: it reads nothing private and
+starts nothing until it is asked.
 
 ```ts
 {
@@ -942,7 +1419,12 @@ acknowledged risks. `merged` rejects any `acknowledged` and requires a
 HUI-created worktree with no risk, a merged pull request and no active session (every
 linked session archived), all
 re-read at removal time, and never forces. The local branch is deleted only when
-a merged pull request's head equals the branch's commit. Returns
+a merged pull request's head equals the branch's commit. `removeSessionWorktree`
+(`server/git/worktrees.ts`) is what removes a checkout, and it takes an optional
+`keepBranch`: with it the checkout goes and the local branch stays, which is how a
+Factory lane that opened no pull request is cleaned up (`removeLaneWorktree` in
+`server/factory/worktrees.ts`); without it the branch is force-deleted with the
+checkout, as this route and the session rollback have always done. Returns
 `{ results: [{ path, removed, branchDeleted, error? }], inventory }` once every
 path is done, which can take minutes for a large checkout; poll `GET` meanwhile.
 The browser sends one removal request at a time. Refused items are reported per
@@ -958,9 +1440,9 @@ describes the folder the session will actually work in; an unreachable worker
 answers unavailable rather than this machine's view. The base ref
 prefers the locally recorded `origin/HEAD` (using the remote-tracking ref when no
 local branch exists), then local `main`/`master`, then the current branch or `HEAD`.
-The backlog dialog uses one shared searchable Branch picker in both checkout
-modes and accepts custom branch/commit refs. Both modes initially select this
-default base ref.
+New Session uses one shared searchable Branch picker in both checkout modes and
+accepts custom branch/commit refs. Both modes initially select this default
+base ref.
 Discovery never fetches or mutates a remote or checkout. Failure to enumerate
 refs keeps worktree creation available and marks suggestions unavailable; in
 that case the base falls back to `origin/HEAD`’s target, the current branch or `HEAD`.
@@ -988,21 +1470,26 @@ type SessionView = {
     bootDurationMs?: number;
   };
   model?: string;       // "provider/id"
+  question?: {          // the first pending question, for a session that waits
+    id: string;
+    method: "select" | "confirm" | "input" | "editor" | "secret" | "questionnaire";
+    title: string;      // one line, at most 200 characters
+    options?: string[]; // only for "select": the runtime's own strings, at most 8 of them; omitted
+                        // when any option is over 120 characters, so no button renames a choice
+  };
+  failure?: string;     // why a failed run ended: one line, at most 240 characters; absent when nothing names it
   pinned?: true;
   parentId?: string;
   subagent?: Omit<SubagentRecord, "task" | "summary">; // the task and report stay out of lists: see SubagentTaskView
   bot?: { id: string; handle: string; name: string }; // the bot whose forever chat this is; see Bots
+  createdBy?: { id: string; handle: string; name: string }; // the bot that started this session with
+                        // create_session; absent on a bot's own chat and on sessions created before it was recorded
   pullRequests?: SessionPullRequest[]; // oldest first, at most 20
   jiraIssues?: SessionJiraIssue[];     // oldest first, at most 20
-  stage: SessionStage;                 // effective Kanban column
-  stageOrigin: "operator" | "agent" | "pullRequest" | "default";
   goal?: SessionGoal;                  // the objective this conversation pursues, if any
   createdAt: string;
   updatedAt: string;
 };
-
-type SessionStage = "investigation" | "implementation" | "testing" | "done";
-// The board's first column, "backlog", holds backlog items, never sessions.
 
 type SessionGoal = {
   objective: string;
@@ -1011,7 +1498,27 @@ type SessionGoal = {
   updatedAt: string;
   note?: string;         // why it is paused or blocked, when one was given
   continuations: number; // automatic turns spent pursuing it
+  metric?: SessionGoalMetric;      // what its attempts measure; absent until the baseline records it
+  attempts?: SessionGoalAttempt[]; // the baseline plus the newest 49, in recorded order
 };
+
+type SessionGoalMetric = {
+  label: string;                 // what is measured, at most 80 characters
+  unit?: string;                 // printed once on the goal's metric line, at most 8 characters: "s", "tok/s"
+  direction: "lower" | "higher"; // which way a value improves: "lower" when less is better
+};
+
+type SessionGoalAttempt = {
+  n: number;          // stable 1-based run number: 1 is the baseline, and it stays 1 when older rows are dropped
+  hypothesis: string; // what the run tried, at most 200 characters
+  value?: number;     // what it measured; absent when nothing was measured: only a running attempt may leave it
+                      // out, and a running one may carry the value so far
+  decision: "baseline" | "kept" | "reverted" | "discarded" | "running";
+  at: string;
+  note?: string;      // at most 200 characters
+  commit?: string;    // at most 40 characters
+};
+// Attempts are append only: no route or tool edits, deletes or reorders one.
 
 type SubagentStatus =
   | "starting" | "running" | "completed" | "failed"
@@ -1035,6 +1542,34 @@ type SubagentTaskView = Omit<SubagentRecord, "status" | "task"> & {
   sessionId: string;
   parentSessionId: string;
   title: string;
+  // The facts a child's Agent Monitor card draws live. They come from the
+  // child's own session stream and live in gateway memory only: never saved to
+  // the registry, and absent when unknown (a cost of 0 is a fact, not an
+  // absence). After a gateway restart a finished child keeps only its registry
+  // card above. No task or report text is ever added here.
+  model?: string;      // the runtime's model name, else its provider/id
+  provider?: string;   // the runtime provider id, for the card's provider mark
+  costUsd?: number;    // what the child spent so far in USD
+  waiting?: string;    // the question a waiting child holds, at most 120 characters, while it waits
+  steps?: readonly SubagentStep[]; // its newest tool calls, oldest first, at most 8
+};
+// One tool call of a helper as its card draws it. Every word is bounded: the tool name
+// 48 characters, its mark 32, the label about 80, the detail 160 and the one-line
+// output preview 200; a waiting child's question title is at most 120.
+// `label` is in the tense `state` calls for ("Reading foo.ts" while running,
+// "Read foo.ts" once it settled). `mark` is the CLI binary a command runs ("gh",
+// "npm") or the lowercased tool name; `kind` groups the row for its icon.
+type SubagentStep = {
+  id: string;
+  tool: string;        // the raw tool name ("bash", "read_file", "fixture_echo")
+  kind: "read" | "search" | "edit" | "run" | "think" | "web" | "other";
+  mark?: string;
+  label: string;
+  detail?: string;     // what it touched: a path, the whole command, a pattern, a url or a browser action
+  output?: string;     // a one-line preview of what came back
+  state: "running" | "done" | "failed";
+  startedAt?: number;  // epoch milliseconds, when known
+  tookMs?: number;     // milliseconds, when finished and known
 };
 
 // `url` is present for images whose bytes the gateway can serve:
@@ -1053,15 +1588,39 @@ type SubagentTaskView = Omit<SubagentRecord, "status" | "task"> & {
 type TranscriptAttachment = { name: string; kind: "image" | "file"; mimeType?: string; url?: string };
 
 type TranscriptEntry =
-  | { kind: "message"; role: "user" | "assistant"; text: string; entryId?: string; attachments?: readonly TranscriptAttachment[] }
+  | { kind: "message"; role: "user" | "assistant"; text: string; entryId?: string; attachments?: readonly TranscriptAttachment[]; model?: string; thinkingLevel?: string }
   // The record of a GPT-Live call with a bot (CallRecord, GPT-Live calls below): one card; no turn ran for it.
   | ({ kind: "call" } & CallRecord)
   | { kind: "compaction"; summary: string; tokensBefore: number }
-  | { kind: "thinking"; text: string }
-  | { kind: "tool"; id: string; name: string; args?: unknown; output?: string; failed?: boolean }
-  | { kind: "error"; message: string };
+  | { kind: "thinking"; text: string; model?: string; thinkingLevel?: string }
+  | { kind: "tool"; id: string; name: string; args?: unknown; output?: string; failed?: boolean; model?: string; thinkingLevel?: string }
+  | { kind: "error"; message: string; model?: string; thinkingLevel?: string };
+// `model` (`provider/modelId`) and `thinkingLevel` are additive and optional on every entry an assistant message
+// produced — its answer, the reasoning and calls it carried, and the error it stopped on. A user message carries
+// neither, nor does an entry from a runtime that could not attribute it; nothing persisted changes shape.
 
-type RuntimeQueue = { steering: readonly string[]; followUp: readonly string[] };
+type RuntimeQueue = {
+  steering: readonly string[];
+  followUp: readonly string[];
+  // HUI's own editable follow-ups in the order they will be sent: the rows the
+  // browser can edit, move, remove or steer, and the only ones that carry
+  // attachments. Absent when none waits.
+  items?: readonly QueuedMessage[];
+};
+// One queued follow-up as its row draws it. `attachments` are facts, never
+// bytes or paths: a queue_update goes out on every queue change, so an image
+// carries its MIME type but no dataBase64, and a file its name but no path.
+// Only `items` carries them: a follow-up a runtime holds itself (a worker's
+// streaming run, or a tracked prompt) is reported as text in `followUp`, so its
+// row draws no chips. A steer's row draws none either, though steering does hand
+// its attachments to the runtime.
+type QueuedMessage = {
+  id: string;
+  text: string;
+  mode: "followUp";
+  attachments?: readonly QueuedAttachment[];
+};
+type QueuedAttachment = { name: string; kind: "image" | "file"; mimeType?: string };
 type RuntimeModel = {
   provider: string; id: string; name: string; contextWindow?: number; maxTokens?: number;
   // The reasoning levels PI sends this model, cheapest first (PI's
@@ -1095,6 +1654,9 @@ type SessionSnapshot = {
   // Fast mode on or off; absent when the runtime cannot change speed (only
   // Durable sessions can).
   fast?: boolean;
+  // Autonomous mode on or off; absent when the session cannot carry it (a bot's
+  // chat, a PI SDK session, a worker on an older release).
+  autonomous?: boolean;
   queue: RuntimeQueue;
   questions: readonly RuntimeQuestion[];
   subagents: readonly SubagentTaskView[];
@@ -1126,7 +1688,7 @@ type RuntimeEvent =
   | { type: "error"; message: string };
 ```
 
-A `notice` with `recovery: true` (a provider retry, the model fallback) narrates
+A `notice` with `recovery: true` (a provider retry) narrates
 recovery inside the run, so the browser closes it once the run settles or fails;
 any other notice stays until it is dismissed or replaced.
 
@@ -1174,30 +1736,607 @@ nothing open and refreshes the history itself when it ends.
 Durable sessions follow Durable's compaction semantics; see
 [Durable runtime binding](#durable-runtime-binding).
 
-## Session stages
+## Shared status board
 
-Every session has a development stage shown as its Kanban column. Sessions
-never sit in the Backlog column, which holds [backlog items](#kanban-backlog).
-The effective `stage` in a view is resolved by `effectiveSessionStage`
-(`server/sessions/session-stages.ts`) with this precedence:
+One board for the whole gateway: every session a group works on, what it is doing, and every decision waiting on the
+operator. The gateway owns it (`server/coordination/`), so an ask outlives a browser tab, a session's own process and
+a gateway restart. Nothing here is written into `sessions.json`.
 
-1. An **operator** placement (`PATCH … { stage }`) wins until the operator
-   sends `stage: null`. Neither the agent nor pull requests can move it.
-2. Otherwise the stored **agent** stage (from `set_stage`) or previously
-   persisted pull-request stage.
-3. **Pull-request** evidence from the session's transcript advances — never
-   regresses — that stage: any open or draft PR proves `testing`; otherwise a
-   merged PR proves `done`. Closed-unmerged and unconfirmed PRs prove nothing.
-   PRs that already existed at the last explicit placement (operator or agent)
-   are recorded in `stagePullRequests` and ignored, so a PR merged in an earlier
-   iteration does not drag new work back to Done.
-4. With nothing stored, `investigation` (`stageOrigin: "default"`). A legacy
-   stored `backlog` is dropped when the registry is read, so it resolves the
-   same way.
+**A session row** is derived, never stored as such: each non-archived, non-subagent, non-bot session in the registry
+gets one. Its `state` is `blocked` while an open ask or a failed run waits on the operator. Otherwise the state the
+shared status store already holds for it stands — `merged` when a chief recorded the merge, `ready` as a board recorded
+it, `planning` or `executing` as a chief or the gateway last wrote it (switching Autonomous mode on writes `executing`,
+off writes `planning`, and an approved plan handoff writes `executing`) — and a row nothing wrote is `executing` when the
+session is autonomous and `planning` otherwise. A session's goal status is the only fact that settles it: `complete` and
+`paused` are finished work, and nothing else derives a settled state for the row. What a chief or HUI's supervisor
+records about it — `dependsOn`, `files`, `contractRev`, `appliedRev`,
+`planSummary`, `planDigest`, `branch`, `prLabel`, `prUrl`, `supervisorAttempts`, `supervisorBudget`,
+`totalContinuations`, `noProgressStreak`, `lastFingerprint`, `lastArtifactHash`, `autoAnsweredCount`, `paused` and
+`lastSupervisorNote` — is merged from `coordination.json` and kept when the derivation changes.
 
-Pull-request facts are only visible while a transcript is loaded, so the
-session list persists an inferred advance as `stageSource: "pullRequest"`.
-Only a changed stage writes; polling an unchanged board stays read-only.
+Every row also states **who keeps it moving**, in `driver`: `supervisor` for a session that runs Autonomous, which HUI's
+supervisor continues when it stops (and `paused` says when it has stopped doing so), and `operator` for every other
+session, which waits for them. It is derived from the session's own record on every read, never stored as a decision, so
+a chief reading `read_coordination` or its `## Coordination` brief sees a session the operator approved and kept beside
+one that was handed off, and can tell whose move each one is.
+
+**An ask** (`DurableAsk`) is one thing the operator must decide. Its `id` is also the pending question's id when the ask
+came from a live `ask_user_question` or `secret_request` card, so answering it in the chat and answering it on the board
+settle one card: a card the chat no longer shows marks its ask `delivered`. `state` is `open`, `answered` (committed and
+not yet delivered), `delivered`, `dismissed` or `expired`. An `open` ask whose session moved on is `expired` by the
+gateway: the mirrored `question` or `secret` card carrying the question's own `questionId` once its session shows no
+such question — a session HUI has not opened shows none, so its card settles too — every card without one on any write
+to its session's record after it (a prompt, a model change or a compaction end, never the turn that raised the card),
+and any card whose session the registry no longer has, which nothing can deliver. An `answered` ask is never expired
+this way — its answer is still being delivered. An ask whose card expired is `open` again, timed from then, when it is
+raised again; one the operator dismissed stays dismissed.
+An ask mirrored from a questionnaire carries every question the card draws in `questions` — each with its own
+`header`, `question`, `input`, `multiSelect` and `options`, plus the `min`, `max`, `step` and `unit` a `slider` question
+takes its number within and the `placeholder` a `text` question puts in its
+field — while its own `question`, `options` and `freeText` stay the first question's, which the lane row and every other
+ask kind read. An answered ask keeps the per-question answer it committed in `answerAnswers`, so a card whose delivery
+failed draws the operator's answer back.
+
+An answer is **committed before it is delivered**. A session that still holds the pending question settles it in
+process; any other (a gateway that restarted, a plan nobody is blocked on, an escalated ask) receives one prompt,
+`[hui: answer <askId>] <title>`, followed by the answer. A delivery that fails leaves the ask `answered` with
+`deliveryError`, so the card stays on the board and the operator may answer it again with another choice. A repeated
+`requestId` is answered with the first outcome and never records a second answer; once that answer reached the session
+nothing is delivered again, and one whose delivery failed is tried once more. A different answer to a delivered ask, or
+an answer whose `expectedPlanDigest` is not the plan on the card, is refused with 409.
+
+### `GET /__hui/coordination`
+
+The whole board: `revision`, the `groups` with their rows and requirement revisions, every `ask`, and the `counts`
+(`needsYou`, `openPlans`, `openQuestions`, `inFlight`, `ready`). `revision` is the store's write counter, so a browser
+that holds a snapshot asks again when it moved. Other methods return 405.
+
+### `GET /__hui/asks`
+
+The asks and the counts alone — `{ revision, asks, counts }` — for a page that draws the queue of decisions. The asks
+that still want the operator come first, newest first within each half. Other methods return 405.
+
+### `POST /__hui/asks/:id/answer`
+
+Answers one ask. The body is `{ requestId, optionId?, text?, answers?, confirmed?, expectedPlanDigest? }`:
+`requestId` is required and makes a resend idempotent, `optionId` names one of the ask's `options`, `text` is the
+operator's own words, `answers` is an `AskAnswer[]` with one entry per question the card draws — `selected` labels and
+`custom` words, index-aligned with the ask's `questions` — and `confirmed` answers a yes-or-no. For a live questionnaire
+`answers` is what the session receives: it is forwarded entry for entry to the session's own question route, and
+`optionId` and `text` only shape the card's own answer text when no `answers` were sent. The session refuses an answer
+whose entries do not match its questions (`Answer each question, or cancel.`), which leaves the ask `answered` with
+that `deliveryError` rather than answering half a questionnaire.
+It answers `{ ask }` with the ask as it stands, `404` for an unknown ask, `409` for a stale plan, a second different
+answer or an ask that expired, and `400` for a body with nothing to answer with or for an `answers` that is not a list of
+`{ selected?, custom? }` entries, with a message naming the entry at fault.
+
+A `kind: "plan"` ask is what `submit_plan` raised, and it offers `approve` and `reject` plus the box for anything
+else the operator wants to say. Answering `approve` moves the session's row to `executing` before the message reaches
+it, then delivers `[hui: plan approved] Execute the approved plan.` with the operator's words under it when they typed
+any. Answering `reject` changes nothing and delivers `[hui: plan rejected] <the operator's words>`, so the session
+reworks the plan. Typing words without choosing an option delivers them as any other answer and starts nothing.
+Autonomy is not part of the answer: the session keeps the mode it was started with, and the row's `driver` reports
+whether HUI's supervisor continues it or the operator does. A card raised before this answer set changed still settles:
+`approve-handoff` is read as `approve` and `changes` as `reject`. A write that fails
+while doing either leaves the card `answered` with `deliveryError`, so the operator can answer it again.
+
+### `POST /__hui/asks/:id/dismiss`
+
+Takes a card off the board: `{ ask }` with `state: "dismissed"`, and the same outcome when it is dismissed twice. A
+delivered ask is history, so dismissing it is a `409`; an unknown ask is a `404`.
+
+### The coordination tools
+
+Five agent tools read and write the same board the dashboard draws, so a chief or a session never has to leave its chat
+to keep the group's status true.
+
+| Tool | Who | What it does |
+|---|---|---|
+| `submit_plan` | a Durable session | `{ title, summary, plan, risks?, files?, dependsOn? }` writes `planSummary`, `planDigest` (`sha256` of the title, the plan and the sorted file and dependency lists), `files`, `dependsOn` and `contractRev` into the session's row and returns at once. In `off` and `plan-first` it raises one `kind: "plan"` ask — the plan's Markdown, its digest, `freeText: true` and the options `approve-handoff` (recommended), `approve` and `changes` — and the session ends its turn; the answer arrives as a message and the ask survives a restart. Identical plans share one card, because the ask's id and fingerprint carry the digest. In `full-auto` it records the plan with no card. A plan longer than 32 KiB, a title over 200 characters or a session with no group is refused |
+| `read_coordination` | a chief or a session | The group's live board as a short summary: each session's state, plan, pull request, dependencies and contract/applied revision; the cards still waiting on the operator; and the last revisions. Capped at 25 sessions, 12 cards and 8 revisions, so a long-running group never floods a turn |
+| `answer_ask` | a chief, or a session answering its own card | `{ askId, optionId?, text? }` answers through `POST /__hui/asks/:id/answer`, so answering here and answering on the dashboard are one decision, with the same delivery and the same refusal of a second, different answer |
+| `record_revision` | a chief only | `{ statement, note?, affectedSessionIds? }` appends one `RequirementRevision` (`seq`, the statement verbatim, the note, `by: "chief"`, the affected sessions — the whole group when none are named) and moves each affected session's `contractRev` to it. It answers with the revision's name (`r3`) and the chief sends it on with `sessions_send` starting `[Revision r3]` |
+| `ack_revision` | an Autonomous session | `{ revision: "r3" }` sets its own `appliedRev` once the change is in its work, so the supervisor no longer counts the revision as waiting on it. An unknown revision, or one this session is not affected by, is refused |
+
+A chief's chat and every Autonomous session also carry a `## Coordination` prompt section, composed again for each
+request from the live board (`server/coordination/brief.ts`, capped at 2 KiB): the group's requirement revision, every
+session with what it waits on and which revisions it has not applied, the cards that need the operator, and the
+revisions in flight. It is never remembered by the conversation, so a compacted history still knows what the group is
+doing. A chief's section names the three tools that act on the board; a session's names the revision it owes an
+acknowledgement for.
+
+A new Chief of Staff bot starts without `write`, `edit`, `bash` and `terminal` (`CHIEF_DISABLED_TOOLS`), so its chat
+delegates, steers and reports instead of writing the code itself; the operator can turn any of them back on in Tools &
+skills.
+
+### The supervisor
+
+HUI continues an Autonomous session that stopped, with nobody watching, and writes nothing into any bot's chat. One
+pass per stopped session, in three tiers:
+
+1. **The rules, for free.** HUI leaves the session alone when it is not Autonomous, a bot's chat, a subagent, archived,
+   `planning`, `paused`, its goal `complete` or `paused` — a settled goal is the only fact that settles a session — a
+   turn is going (`starting`, `running`, `reconnecting`, `disconnected`), a watcher or a subagent still works, an
+   absolute ask (a credential, a plan) is open, a screen reported an unsent composer draft in the last 10 minutes (the
+   gateway sees no draft of its own), the last prompt this gateway handed the session is less than 60 seconds old, or
+   the stop's own fingerprint is the one it last acted on. A run HUI lost
+   (`runStartedAt` with no turn going) or one it is retrying after a failure is resumed mechanically, with
+   `interruptedRunPrompt`, and no model is asked.
+2. **The judgment.** With Settings → Tools → Supervisor on `auto`, one strict-JSON verdict comes from the `supervisor`
+   route (Settings → Models → Subagent routes), else the utility model, over a compact digest: the goal, the Task
+   progress card's steps, the group's other rows, the newest assistant reply (at most 1 200 characters) and the git and
+   pull-request facts. It is not a transcript and keeps no memory, so the call's cost does not grow with the
+   conversation. `continue` sends one step, `wait_external` records a note, `done` records the report and stops
+   driving the session, and `ask_operator` raises a card and stops too. A call that came back with nothing — HUI's own
+   25 s timeout, an empty answer or a reasoning-only one — is asked once more with the same digest, because a stalled
+   provider has decided nothing; any other failure, a refusal or a rejected key among them, fails closed at once.
+3. **The work.** A continuation is one prompt prefixed `[Supervisor] `, whose turn is nobody's voice but HUI's: it is
+   not the operator's, and a bot's `write_soul`, `update_user`, `update_memory` and `set_profile` refuse it. A
+   technical question the session stopped on is answered by HUI itself, through the session's own question route, and
+   the card says so with `[Supervisor answered]` and `autoAnsweredCount`.
+
+**One action list.** Every action only the operator may take is one entry of `OPERATOR_ONLY_CATEGORIES`
+(`server/coordination/supervisor-guards.ts`): merging a change, deploying, publishing, deleting something shared,
+spending money or billing, handling credentials, touching production, and a product or taste call, each with the words
+that hint at it. Tier 0, both judge prompts and the verdict post-check read that one list, so they cannot drift.
+
+**A hint, not a verdict.** A question the session is stopped on is never decided by its words. A `secret` question and
+a `plan` are absolute: they stay on `/dashboard` for the operator, always. So does a questionnaire of more than one
+question — HUI's own answer carries one entry where the session wants one per question, so that card is the operator's
+alone and the session waits with it open. Every other question goes to the judge, with the categories its own words
+hinted at, and the judge is told to answer only when the result is demonstrably local and recoverable and to escalate
+otherwise. A verdict that would take one of those actions anyway is refused: a `continue` whose next step would take
+one becomes `ask_operator`, and an `answer_technical` whose text would take one becomes `escalate_dashboard`. The check
+reads the words of what the gateway would do, so an answer that merely talks about merging is escalated too. An option
+a verdict picks is not itself read: the options are the session's own words, and the judge was told which categories
+applied. An escalated question is not judged again until its stop moves: the fingerprint is recorded with it.
+
+**Completion has to be provable.** A `done` verdict is settled only when the digest can point at something the session
+produced and HUI can check: a branch, a pull request, or a Task progress card whose steps are all completed. The newest
+reply is the claim, not the proof, so it does not count. Without one of those three, HUI does not record a success: it
+raises one `question` ask saying what is unproven, sets `paused`, and waits for the operator exactly as `ask_operator`
+does. A session whose work really leaves nothing behind, such as a read-only investigation, records its steps on the
+progress card, or settles through the operator's answer to that card.
+
+The supervisor stops driving a session whose continuations run out: two in a row that changed nothing
+(`noProgressStreak`), five without finishing the work (`supervisorAttempts`), or twenty over its whole life
+(`totalContinuations`). It then raises one durable `stalled` ask and sets `paused`, and only the operator starts it
+again. Its counters live in `coordination.json`, beside the session's row, so a restart remembers what it already
+tried. One scan runs at a time, at most four sessions are judged or continued at once, a run end is the usual trigger
+and a two-minute sweep is the fallback; a started gateway opens each Autonomous session it drives once, so a run this
+machine lost mid-turn is recovered even when nobody has that chat open. Sessions on a worker are left to that machine.
+
+### `POST /__hui/coordination/sessions/:id/supervisor`
+
+The operator's hand on it, for one session: `{ "action": "pause" | "resume" | "continue-now" }`. `pause` stops HUI
+driving the session and keeps the reason in `lastSupervisorNote`; `resume` clears the stalls, the no-progress streak
+and the stop it last acted on, then lets it go on; `continue-now` does the same and judges the session at once instead
+of waiting for the next sweep. Answers `{ row }` with the session's row as it stands. 400 for another action, 404 for
+an unknown session, and 409 for one that does not run Autonomous.
+
+## Software Factory
+
+The gateway core of the Software Factory: lanes that walk a pipeline of stages, the worker pools a lane is placed on,
+the decision cards a lane waits on, the `state.yaml` each node reports and the verdict the Leader records about it, the
+follow-ups a node leaves for a later lane, the git worktree each lane may own, General Chief's one conversation, the
+Agent Crew's bounded rows and each repository's distilled project memory. The state, the pipelines, the pools, the
+worktrees, the memory and Chief's record live in `server/factory/`; the routes are `server/routes/factory.ts` and the
+five agent tools are `server/agent-tools/factory.ts`. No screen reads these routes yet, so the runtime, the CLI and the
+route tests are their callers.
+
+**The Labs gate.** The Software Factory is a preview behind one Labs key, `labs.factory`, off unless Settings holds it as
+exactly `true`. While it is off, every request whose path starts with `/__hui/factory/` answers 409 with
+`{ error, code: "factory-disabled" }`, the message naming `labs.factory`, whatever its method and whether or not a route
+matches: the check reads the request path before method or route handling, and reads Settings per request, so turning
+the key on takes effect on the next request. Nothing a lane stored is deleted or rewritten while the gate is closed,
+and turning the key back on restores every lane, decision, artifact and follow-up as it was.
+
+**Pipelines** are an ordered, non-empty list of stages, each naming the skill that does the work and optionally the
+route it runs on, the earlier or same stage a failure loops back to (`loopTo`), its retry budget (`maxRetries`, 0..10),
+the paths the Leader hands the node to read (`reads`, at most 64 paths of at most 500 characters each) and its
+`fanout`/`arena` hints. `arena` and `fanout` are hints for the Leader's judgment and never gates: nothing in the state
+machine reads them, the Leader opens an Arena whenever it judges a fork real, and an implement node is always one
+worker with no slice fan-out. The built-in `default-sdlc` always exists: plan, implement, verify, review, pr and
+shepherd, with verify and review looping back to implement, and each stage naming one of the routes the staff pack
+offers — `plan` on `planner`, `implement` and `pr` on `worker`, `verify` on `verifier`, `review` and `shepherd` on
+`reviewer` — so a fresh install's lane leader has a valid route to spawn every node on. A stage that names no route is
+accepted and inherits the leader's own model. A YAML file under `~/.hui/factory/pipelines/` replaces a
+built-in of the same name, and a repository's `.hui/factory.yaml` replaces both; a group's binding and a per-run choice
+pick what one lane actually runs, with the per-run choice highest. YAML is snake_case on disk (`max_retries`, `loop_to`,
+`worker_pool`, `max_lanes_per_worker`, `reads`) and camelCase in payloads, and validation is strict, so a typo names
+the file instead of a stage that silently does nothing. A stage's `route`/`routes` must be one of the model routes
+Settings holds, and all node wiring lives in the pipeline file: a skill's own frontmatter carries nothing but its name
+and description.
+
+**The state root** is `~/.hui/factory/`, not a child of the config directory, because it holds work data rather than
+settings: `factory.json` (the state document), `workers.yaml` (the pools), `pipelines/` (the operator's pipelines),
+`artifacts/` (the logs, screenshots and diffs a lane recorded), `memory/` (what a node learned and the next should
+inherit) and `runs/` (one directory per lane run: the Leader's brief, the node's `report.md` and `state.yaml`).
+`HUI_FACTORY_DIR` replaces the whole root, the way a worker host points it at its mirror of the gateway's. The one
+repository-level override stays `<repo>/.hui/factory.yaml`.
+
+**Worker pools** live in `~/.hui/factory/workers.yaml`. A missing file is not an error: it reads as the
+implicit `default` pool over `local` and every connected worker, three lanes each. A pool lists the worker ids that
+break ties, the strategy that picks among them — `least-loaded`, `split-evenly`, `round-robin`, `pinned`,
+`prefer:<worker>` (the prefix is case-insensitive; the worker is matched by id or display name, exactly first), or free
+text — and optionally `maxLanesPerWorker` (1..50) and a `fallback` pool to try when none is
+eligible. Every built-in strategy is deterministic and never calls a model. Only an operator's own strategy text asks
+the utility model (`settings.models.utility`, else the primary) to choose; its answer must name an eligible worker, so
+an offline, unknown or capped worker is refused whoever named it, and a failed or unusable answer falls back to
+`least-loaded` with the reason recorded. A lane that names its own worker is checked against the same eligibility: it
+must be connected and under its pool's cap.
+
+**Group bindings** are what a group lends its new lanes: a `pipeline` and a `workerPool`, keyed by the group name in the
+state document. A name that would reach an object's prototype instead of becoming an entry of its own (`__proto__`,
+`constructor`, `prototype`) is refused rather than assigned, and such a key found in a stored document is skipped, so a
+binding can never mutate a prototype or be read from one.
+
+**Persistence** is one file each, written atomically through a temporary file and a rename: the state document is
+`factory.json` in the state root (`~/.hui/factory/factory.json`, which `HUI_FACTORY_DIR` moves), and it is written
+one transition at a time behind a queue, so every committed event describes state that is already on disk.
+A state file that is missing, unparseable or written by another format version reads as an empty state, and a lane's
+strings are clipped to their caps rather than refused. A file that is there but cannot be parsed or read as a
+version this build knows is never dropped by the next write: the store first renames it to a unique
+`factory.json.corrupt-<timestamp>` sibling and only then writes the fresh document, so what it could not understand
+stays on disk beside it (a file that was simply absent has nothing to preserve). A state file that exists but cannot
+be read at all — permissions, or a directory where the file belongs — is an error rather than an empty state, so an
+unreadable file is never replaced by the next write. The document keeps every lane still in
+hand (`queued`, `running`, `waiting_decision`, `blocked`) and only the newest 50 terminal ones (`completed`, `failed`,
+`closed`), newest by `closedAt` else `updatedAt`; a pruned lane takes its artifacts, its decisions and its unpromoted
+follow-ups with it, and a transition that emitted nothing and changed nothing writes nothing.
+
+**State an upgrade leaves behind** is a `hui doctor` check (`cli/doctor-factory.ts`, registered in `doctorChecks`).
+It reads the same ledger and reports four things: a `factory.json` it cannot parse or does not know the version of
+(`--fix` moves that file aside as `factory.json.corrupt-<timestamp>`, the same rename the store makes, so nothing is
+deleted and the gateway starts on a fresh ledger); a lane still in hand (`queued`, `running`, `waiting_decision`,
+`blocked` or `paused`) whose recorded worktree checkout is gone from disk (blocked: the lane record is kept and
+closing the lane or restoring the checkout is the operator's call, and a finished or closed lane's cleaned-up
+checkout is never reported); a Decision Inbox card still open for a lane that is closed or no longer in the ledger
+(blocked: answering it can put nothing back to work, and nothing in the check deletes a card); and drafts nobody
+confirmed, which are a note only because they wait on the operator. `--fix` changes only what the report listed as an
+issue.
+
+**What a node reports, and who decides.** A node writes its own `report.md` and `state.yaml`. The manifest's keys are
+`node`, `attempt`, `status` (`ok`, `failed` or `blocked`), `summary`, `artifacts`, `checks` (`cmd`, `exit`, optional
+`ref`), `findings` (`severity: blocking|nit`, `title`, `files`), `blocked_by`, `escalations` (`tier`, `reason`,
+`proposed_resolution`), `followups` (`title`, `problem`, `severity`, `files`) and `memory_notes`; unknown keys and wrong
+types are refused and every field is bounded, so a runaway node cannot grow the document. Those bounds are also added up:
+a manifest carries at most 32000 characters of text in total, nested paths, notes and commands included, so a document
+whose every field is legal on its own is still refused when it is too big to keep. The manifest is stored on the stage
+run it finished. The Leader's verdict on it — `advance`, `loop_back` or `escalate`, with a one-line reason — lives
+only in the lane ledger (`verdicts`), never in the node's file, so what the node said and what the Leader decided are
+always distinguishable. The advance gate reads graph legality (the lane is running, the stage is the one in hand) and the
+manifest's shape, never whether an artifact happens to be there.
+
+**Decisions** are cards the operator answers. A card carries its header (project, lane, stage, loop), its impact
+(headline and detail), bounded evidence, its options, whether it takes free text, and its status (`open`, `answered` or
+`dismissed`). An option may carry its own visual proof for a tier 2 choice: `previewHtml` (at most 4096 characters),
+`metrics` (at most 12 name/value pairs, each value a string or a number), `diffSize`, `openRisk` and `artifactIds` (at
+most 20), so the operator compares two rendered options instead of two paragraphs. A metric name that would reach an
+object's prototype instead of becoming an entry of its own (`__proto__`, `constructor`, `prototype`) is refused rather
+than dropped, so the numbers the card draws are never silently short. A lane waiting on a card is
+`waiting_decision`; answering the card the lane waits on puts both back to work. An escalation's `abort` option closes
+the lane instead of resuming it, dismissing the cards it left open. The queue order is every open card first by priority
+(highest first) then oldest first, followed by the settled ones newest first. An answer is `{ optionId?, text?,
+requestId? }`; a resend of the same `requestId` or the same choice is idempotent and a different answer to an already
+answered card is refused with 409. A caller that sends a `requestId` makes its retries safe through a lost response.
+
+**Follow-ups** are work a node saw that belongs to a later lane: it records the title, the problem, a severity and the
+files, the follow-up inherits its lane's group, and nothing is done about it in this lane. Recording the same title on
+the same lane twice is the same follow-up, so a retried report cannot duplicate one. A follow-up is `open` until it is
+`promoted` (it became a task, a pull-request note or a new lane, with `promotedTo` naming what and `promoteRequestId`
+the caller's request) or `dismissed`. Assigning one to a lane records `assignedTo` and `assignedAt` and leaves its
+status alone: an assignment says where the work should run, and only promoting or dismissing settles it. The cap keeps
+every open follow-up of a lane the document still holds and only the newest 200 settled ones, so the file cannot grow
+with the gateway's history; pruning a terminal lane drops its unpromoted follow-ups with it, while a promoted one
+stays, because it now belongs to whatever it became.
+
+**Drafts** are specs waiting for the operator's confirmation, written by `factory_dispatch` or by the Send to Factory
+button's `POST /__hui/factory/draft-spec`. A draft carries its `id`, `title`, `spec`, `group` and optional `pipeline`
+and `pool`, the `sourceSessionId` it was written from, and a `status` of `pending`, `claimed` (a launch took it) or
+`dismissed`, with `createdAt`, `updatedAt` and the stamp that settled it. A draft is never a lane: it holds no stage
+run, no worker and no checkout, and nothing starts until the operator confirms one. Confirming it is
+`POST /__hui/factory/lanes` with `draftId`, which fills the lane from the draft and claims it once the lane exists.
+Reading a draft with `GET /__hui/factory/drafts/:id` claims and dismisses nothing. The document keeps the newest 100
+pending drafts and the newest 100 settled ones beside them. The store can dismiss a draft (`dismissDraft`, which drops
+one the operator does not want and refuses one already claimed), but no route exposes dismissal yet: a draft is settled
+through the ledger's own store until the confirmation dialog that dismisses one lands with the Factory UI.
+
+**A paused lane, and who leads it.** A lane's status is `queued`, `running`, `waiting_decision`, `blocked`, `paused`,
+`completed`, `failed` or `closed`. Pausing a `running` or `waiting_decision` lane sets `paused` and `pausedAt` and
+keeps its stage run and the card it waits on; resuming clears `pausedAt` and puts the lane back to `waiting_decision`
+while that card is still open and to `running` otherwise, re-entering its leader from the ledger. Every lane records
+`leaderSessionId`, the Pi Durable conversation that leads it: it is the caller the validated tools compare against, the
+conversation a steer prompts and the session a takeover opens. Steering writes no lane state at all.
+
+**Progress a detail view draws.** A lane keeps aggregates instead of requiring a replay of its history: `stageVisits`
+(how many times each stage was attempted, retries and loop-backs included), `stageTimeMs` (the added time of each
+stage's settled attempts), `transitions` (each edge the lane took, aggregated by from/to/label with its count and last
+detail) and `currentStageStartedAt`. A transition's label is `advance`, `complete`, `loop-back`, `retry`, `escalate`,
+`resume`, `abort`, `fail` or `close`; the same edge counts up rather than adding rows, and the list is capped at 100. A
+stage run also carries `durationMs`, measured from its start to the end that settled it, so an attempt that waited on a
+card and resumed is counted once.
+
+**Worktrees.** A lane whose pipeline has `worktree: true` gets its own git checkout on a `factory/` branch off the
+requested repository, created with the same rollback contract a new session's worktree has: the rollback removes the
+checkout and branch when the lane's state write fails. Closing a lane inspects the checkout first: uncommitted changes
+(`dirty`) or commits no remote has (`unpushed`, which is every commit in a repository with no remote) refuse the close
+with 409 and the risks, without touching the lane or the checkout, unless `force: true` is sent. The close itself is
+committed before anything is removed, so a refused or failed store write can never lose a checkout. A checkout whose
+directory is already gone risks nothing by itself, but its branch is still inspected: unpushed commits on that branch
+refuse the close the same way, and otherwise the close prunes the stale worktree metadata and deletes the branch.
+
+**Bounded payloads.** The state snapshot draws each lane as a summary (id, title, group, pipeline name, status, stage
+count, loop total, the visit/timing/transition aggregates, the current attempt's start, `leaderSessionId`, `pausedAt`,
+worker, pool, worktree and timestamps) with no prompt, no stage runs, no verdicts and no artifacts, so a snapshot's
+cost does not grow with a conversation; one lane's full detail and its newest artifacts arrive from its own route, and
+only when a page asks for it.
+
+### `GET /__hui/factory/state`
+
+The whole factory as a list draws it: `{ revision, lanes, decisions, followups, counts }`. `lanes` holds the summaries
+(never a lane's prompt or stage runs), `decisions` is the queue in its order, `followups` is every open follow-up first
+and newest first, then the settled ones, and `counts` holds `lanes`, `running`, `waitingDecision`, `paused`,
+`openDecisions`, `completed`, `failed` and `closed`. `revision` is the store's write counter, so a client that holds a
+snapshot knows when it is stale. Other methods return 405.
+
+### `GET /__hui/factory/lanes`
+
+Every lane the ledger holds, in the ledger's own order: `{ lanes }` of the same summaries `GET /__hui/factory/state`
+carries, each with its `stageVisits`, `stageTimeMs`, `transitions`, its status (`paused` included), `leaderSessionId`
+and `pausedAt`, and never its prompt, its stage runs or its artifacts. Other methods return 405.
+
+### `GET /__hui/factory/lanes/:id`
+
+One lane in full: `{ lane, decisions, artifacts }`. The lane carries its prompt, its pipeline snapshot, every stage
+run (with `durationMs` and, when the node wrote one, its `manifest`), its loop events and counts, its Leader `verdicts`,
+its `stageVisits`, `stageTimeMs` and `transitions`, its worker, pool and worktree. `decisions` are that lane's cards in
+queue order and `artifacts` are its newest 100, newest first. 404 for an unknown lane; other methods return 405.
+
+### `POST /__hui/factory/lanes`
+
+Create a lane: `{ title?, prompt?, cwd?, draftId?, group?, pipeline?, workerPool?, worker?, worktree?, branchName?, baseRef? }`.
+`title` is at most 200 characters and `prompt` at most 16000 bytes, and a lane still needs both once a named draft has
+filled what the request left out. `cwd` is the repository the lane works in; when the request names none the engine
+takes the group's `factory.cwd`, then the group's `cwd`, and refuses with 400 `invalid-request` carrying
+`GROUP_PROJECT_MISSING`'s sentence when the group has neither — the same sentence the session routes answer, and a
+request that names its own `cwd` needs no group project. `group` defaults to `default`; the group's binding lends
+a pipeline and a worker pool when the request names neither, and the request's own choice wins over the binding.
+
+`draftId` launches a pending draft: the request is filled from it — its `title`, `spec` (as the prompt), `group`, and
+its `pipeline` and `pool` — while every field the request states itself wins over the draft's. An unknown draft is 404,
+one already `claimed` or `dismissed` is 409 with a message saying which, and either refusal happens before a lane or a
+checkout exists. The draft is claimed (`claimDraft`) only after the lane has started, because the lane is already
+running by then: a claim that cannot be recorded never fails the request — it answers 200 with the lane and `draft`
+carrying the record as the ledger now reads it, still `pending` (or `dismissed` meanwhile).
+
+The pipeline resolves from the built-in, user files and the repository's `.hui/factory.yaml`, a worker is selected
+from the pool (or validated when the request names one, which still requires the named pool to exist), and a
+`worktree: true` pipeline checks out a worktree unless `worktree: false` is sent. Answers `{ lane, decisions: [],
+artifacts: [], draft? }` with the lane's full detail, and `draft` only when the request named one. 400 for a refused
+body (including a non-string or blank `cwd` or `prompt`, and a `draftId` over 200 characters), an invalid pipeline
+name, an unreadable repository or a worktree that cannot be made; 404 for an unknown draft; 409 for a draft that is not
+pending; 503 when the pool is unknown or no worker can take the lane.
+
+### `POST /__hui/factory/lanes/:id/pause`
+
+Pause a lane: an empty body, or `{}`. A `running` or `waiting_decision` lane becomes `paused` with `pausedAt` saying
+when, keeping its stage run and the card it waits on; nothing else is started or prompted. Answers `{ lane, decisions,
+artifacts }` with the lane's full detail, exactly as `GET /__hui/factory/lanes/:id` returns it. 404 for an unknown
+lane; 409 when the lane is not pausable (a queued, blocked, paused or terminal one).
+
+### `POST /__hui/factory/lanes/:id/resume`
+
+Resume a paused lane: an empty body, or `{}`. It goes back to `waiting_decision` while it still holds the card it waits
+on and to `running` otherwise, `pausedAt` is cleared, and a lane back at `running` re-enters its leader from the ledger.
+Answers `{ lane, decisions, artifacts }`. 404 for an unknown lane; 409 when the lane is not paused, so a resume never
+restarts a lane that is already at work or finished.
+
+### `POST /__hui/factory/lanes/:id/steer`
+
+Steer a lane's leader: `{ text }`, trimmed and non-empty, at most 16000 bytes, sent as one prompt into the
+leader's Pi Durable conversation. Steering is not lane state, so nothing is written to the ledger and the answer's
+`lane` is the lane record as the ledger reads it: `{ lane }`. 400 for a blank or missing `text` or one over its bound,
+404 for an unknown lane, and 409 for a finished lane or one with no leader session yet.
+
+### `POST /__hui/factory/lanes/:id/takeover`
+
+Take over a lane's leader conversation: an empty body, or `{}`. The lane is paused when it is `running` or
+`waiting_decision`, and the answer is `{ lane, sessionId, target }`, where `sessionId` is the lane's `leaderSessionId`
+and `target` is `{ kind: "session", id: sessionId }`: the navigation target that opens the leader's conversation as an
+ordinary session. 404 for an unknown lane; 409 for a lane with no leader session yet.
+
+### `POST /__hui/factory/lanes/:id/close`
+
+Close a lane: `{ force? }`. The worktree is inspected first and nothing is written or deleted while its checkout carries
+uncommitted (`dirty`) or unpushed (`unpushed`) work — or its missing directory's branch does — unless `force` is `true`:
+that answer is 409 with `{ error, code: "worktree-risk", risks, worktree }` and the lane stays open with its worktree
+untouched. Otherwise the close is committed first and the cleanup runs after it, so a store that refuses a close leaves
+the checkout and its branch exactly as they were and a retry loses nothing. The answer is `{ lane, cleanup? }`, where
+`cleanup` says whether the worktree was removed (a missing directory prunes its stale worktree metadata and deletes its
+branch), what was risked and what the inspection found. A cleanup that fails after the close committed still answers 200
+with the closed lane and a `cleanup` of `removed: false` carrying the risks, the inspection and the error, so nothing
+half-done is silent: closing again with `force: true` retries the cleanup. Closing an already closed lane commits
+nothing, while a closed lane whose checkout still holds work keeps answering 409 to a retry without `force`. A lane
+without a worktree answers `{ lane }`. 404 for an unknown lane.
+
+### `GET /__hui/factory/decisions`
+
+Every decision card the ledger holds, in the queue's own order: `{ decisions }`, every open card first by priority
+(highest first) then oldest first, followed by the settled ones newest first. Other methods return 405.
+
+### `POST /__hui/factory/decisions/:id/answer`
+
+Answer one decision card: `{ optionId?, text?, requestId? }`, with at least one of `optionId` or `text` (trimmed).
+Answers `{ decision, lane }`: the answered card and its lane, back to `running` when the card was the one it waited on,
+or `closed` when an escalation was answered with its `abort` option, which also dismisses the lane's other open cards.
+A resend of the same `requestId` or the same choice returns the recorded answer unchanged; a different answer to an
+already answered card is 409 and an unknown decision is 404. A body with neither field, or one naming an option the
+card does not offer, is 400, and answering a dismissed card is 409.
+
+### `GET /__hui/factory/pipelines`
+
+Every pipeline the factory can resolve, lowest precedence first: `{ pipelines }`, each entry a pipeline plus its
+`source` (`builtin`, `user` or `repo`). `cwd` adds that repository's `.hui/factory.yaml`; `group` checks that the
+group's binding still names a pipeline and refuses with 400 when it does not. A bad pipeline file is 400 naming the
+file. Other methods return 405.
+
+### `GET /__hui/factory/worker-pools`
+
+The configured pools: `{ pools }`. A missing workers file answers the implicit `default` pool over `local` and each
+connected worker. An unreadable or invalid file is 400 naming it. Other methods return 405.
+
+### `PUT /__hui/factory/worker-pools`
+
+Replace the pools: `{ pools }`, written atomically to `workers.yaml` (mode 0600) and answered as `{ pools }` with the
+normalized result. Validation is strict: pool names are unique slugs, every pool lists at least one distinct worker,
+the cap is an integer 1..50, strategies are non-empty, and a `fallback` names another pool in the same file without a
+cycle. 400 for a refused body.
+
+### `POST /__hui/factory/worker-pools/select`
+
+Pick the worker one lane would run on: `{ pool?, pipeline?, group?, cwd? }`. The pool is the request's own, else the
+group's binding, else the resolved pipeline's `workerPool`, else `default`. A named pipeline (or a `cwd`, for the
+repository's own file) is resolved first, so a pipeline that cannot be resolved is 400. Answers the selection directly:
+`{ pool, worker: { id, name? }, strategy, reason, candidates, fallbackUsed }`. 503 with code
+`worker-pool-unavailable` when the pool is unknown or no worker in it or its fallback chain is eligible.
+
+### `POST /__hui/factory/draft-spec`
+
+Compile one session's transcript into a draft spec with HUI's utility model: `{ sessionId }`. The digest is the one
+`sessionDigest` makes — the operator's first request, the later refinements, the files the agent changed and the recent
+conversation — quoted as source material and never obeyed, and the answer is normalized and bounded: `{ title, spec,
+group? }`, where `group` is the session's group when it has one. Nothing starts a lane and nothing is written to the
+ledger: the draft is for the operator to edit and confirm with `POST /__hui/factory/lanes`. A missing `sessionId` is
+400, an unknown session is 404, and a draft that cannot be compiled — no transcript yet, a session running on a remote
+worker, no utility model configured, a timeout after 45 seconds, a provider error or an answer that holds no spec — is
+400 with code `draft-failed` and a message already reading `Could not draft: <reason>`. Other methods return 405.
+
+### `GET /__hui/factory/drafts/:id`
+
+One pending draft written by `factory_dispatch` or `POST /__hui/factory/draft-spec`: `{ draft }`. Reading it claims,
+dismisses and counts nothing; the draft keeps its `status` until a launch claims it. 404 for an unknown draft id.
+Other methods return 405.
+
+### `GET /__hui/factory/followups`
+
+Every visible lane's follow-ups in one list, the leader's promoted ones first: `{ followups }`, each entry carrying its
+own record plus the `laneTitle` of the lane it belongs to, the `stage` whose manifest named it (absent for a
+`suggest_task` card, which came from a conversation) and, once one was handed to a lane, its `assignedTo`. `group`
+narrows the list to one session group and an unknown group is not an error: the answer is simply empty. A follow-up
+whose lane the document no longer holds is dropped rather than drawn with no lane. Other methods return 405.
+
+### `POST /__hui/factory/followups/:id/promote`
+
+Promote one follow-up into what it became: an empty body, or `{}`. Answers `{ followup }` with `status: "promoted"` and
+`promotedAt`. Promoting an already promoted follow-up answers the recorded promotion unchanged, while a promotion of a
+dismissed one is 409, and an unknown follow-up is 404.
+
+### `POST /__hui/factory/followups/:id/dismiss`
+
+Dismiss one follow-up the operator does not want: an empty body, or `{}`. Answers `{ followup }` with
+`status: "dismissed"`, and a dismissal of a dismissed follow-up answers unchanged. An unknown follow-up is 404 and a
+promoted one is 409, because it now belongs to whatever it became.
+
+### `POST /__hui/factory/followups/:id/assign`
+
+Hand one follow-up to a lane: `{ lane?, pipeline?, pool? }`. With `lane` naming an existing lane the follow-up is
+assigned to it — `assignedTo` and `assignedAt` are recorded and its `status` is left alone, so only promoting or
+dismissing settles it — and the answer is `{ followup, lane }` with that lane in full. Without `lane` a new lane is
+started from the follow-up: its title, a spec built from its problem, severity and files, its own group and the
+repository of the lane that raised it, with the body's optional `pipeline` and `pool` choosing the pipeline and worker
+pool; the follow-up is then assigned to that lane and promoted with it as what it became, and the answer carries the
+new lane. A follow-up already promoted somewhere else keeps that record and the new lane still runs. Nothing is
+started for an unknown follow-up (404), assigning to a closed lane is 409 and an unknown one is 404, and a lane that
+fails to start answers with the same 400 or 503 codes `POST /__hui/factory/lanes` gives, leaving the follow-up
+untouched.
+
+### The Software Factory tools
+
+Five agent tools join HUI's one tool offer through `huiToolDefinitions` (`server/runtimes/hui-tools.ts`), so
+`shippedTools()` (`server/runtimes/tool-catalog.ts`) lists them for the Tools page and the use-case catalogue collects
+them as `tool:` surfaces; `server/agent-tools/factory.ts` is the gateway's dispatch boundary for them and
+`server/factory/engine.ts` owns every refusal. Four of them are the validated lane tools a lane leader's conversation
+calls, and the Durable runtime offers them to that conversation alone: `applyTools` (`server/runtimes/durable.ts`) drops
+them from every other conversation's offer, `isFactoryLaneLeader` (`server/runtimes/durable-host.ts`) being the predicate
+that decides, and a PI worker session is offered them and refused by the handler. `factory_dispatch` is offered to every
+conversation. A Factory tool is marked `unsafe` by `replayPolicy`, so an interrupted call is reported to the model rather
+than replayed after a crash and never rerun. A refused call changes no state and reaches the model as a failed tool
+result carrying the code and the message.
+
+| Tool | Arguments | What the gateway does with it |
+|---|---|---|
+| `factory_advance` | `{ lane, stage, reason }` | Records the lane leader's `advance` verdict — that the current node's attempt passed — and commits the node's work, so `HEAD` is a known commit. Verifies that the caller leads the lane, that `stage` is the lane's current running stage and that the graph allows an advance from it, and validates the attempt's `state.yaml` against the manifest schema; it never re-judges the evidence the leader read and never refuses an advance for a missing artifact. Answers `{ laneId, stageId, verdict, commit, nextStage?, nextAttempt?, laneStatus }` |
+| `factory_loop_back` | `{ lane, stage, reason }` | Records the `loop_back` verdict: verifies the stage's `loop_to` arc and its budget, counts the arc in the ledger, and opens a fresh attempt at the target stage from the commit the last settle left. At `max_retries` it is refused with `budget_spent` and the gateway raises a Decision Inbox card straight away, with no extra attempt and no Arena. Answers `{ laneId, from, to, attempt, verdict, loop: { count, max } }` |
+| `factory_record_artifact` | `{ lane, stage, kind, label, path?, href?, text? }` — `kind` is one of `spec`, `diff`, `log`, `screenshot`, `note` or `pr` | Records an artifact the leader itself produced or measured against the lane's current attempt, such as an Arena comparison: copies or measures it, records it against that attempt, and refuses a `path` that does not sit inside the lane's checkout (its worktree, or the group's directory when `worktree: false`) with `artifact_outside_checkout`. A tier-1 decision is recorded as a `note`. Answers `{ laneId, artifactId, kind, path?, shepherd? }`, and a `pr` artifact whose `href` is a GitHub pull request URL also makes sure the lane has its detached shepherd watcher |
+| `factory_escalate` | `{ lane, stage, tier, title, question, options, recommendation, evidence? }` — `tier` is `2` or `3`; `options` is a non-empty array of `{ id, label, detail?, recommended?, proof? }` with exactly one option carrying `recommended: true`; `evidence` is a list of `{ kind, label, summary?, href?, path?, optionId?, recommended? }` over `diff`, `screenshot`, `arena-option` and `preview` | Callable by the lane's leader **and** by a node subagent of the lane's current attempt: a subagent's call bubbles to the leader, which resolves it or forwards it. A tier-2 call runs an Arena (`server/factory/arena.ts`): a clear winner is applied to the lane's checkout and recorded as a note, a split raises a tier-3 card whose options carry the candidates' own proof, and an Arena that cannot run falls back to the same card. A tier-3 call raises a Decision Inbox card and moves the lane to `waiting_decision`. Answers `{ tier, winner?, artifactId?, decisionId?, laneStatus }` |
+| `factory_dispatch` | `{ title, spec, group?, pipeline?, pool? }` — `title` at most 200 characters, `spec` at most 16000 | Writes one pending draft through the store and answers `{ ok, draftId, title, group, pipeline?, pool?, status: "pending", message }` telling the model nothing has started. It never starts a lane, a worktree or a worker; the operator confirms the draft with `POST /__hui/factory/lanes`. Refused with `factory_disabled` while Settings → Labs holds `labs.factory` off, and refused with `invalid_request` for an empty field or one over its bound |
+
+The refusal codes, each of which is a settled result the model reads as `code: message`: `unknown_lane` (no lane has
+that id), `wrong_caller` (the calling conversation is not the lane's leader, or, for `factory_escalate`, neither its
+leader nor a node subagent of its current attempt), `stale_stage` (the named stage is not the lane's current one),
+`invalid_manifest` (the attempt's `state.yaml` matches no valid manifest), `verdict_not_allowed` (the graph does not
+allow that transition from the stage), `budget_spent` (the loop arc's retries are used up), `artifact_outside_checkout`
+(a `path` outside the lane's checkout), `tier_not_allowed` (an escalation tier other than 2 or 3) and `factory_disabled`
+(`factory_dispatch` while `labs.factory` is off, naming `labs.factory`). A malformed call answers `invalid_request`
+before the engine is asked, and a tool name that is not one of the five answers `unknown_action`.
+
+**General Chief, Agent Crew and project memory.** General Chief is one conversation per gateway, an ordinary HUI
+session rather than a chat of its own, and the Agent Crew draws the lanes still in hand with one summary row per stage
+attempt. Project memory is distilled, not accumulated: `~/.hui/factory/memory/<repo>.md` holds one Markdown file per
+repository, keyed by repository rather than by group, so two groups working in one repository share a file. What keys
+a file is the repository's identity rather than the path a caller happens to hold: the `owner/name` its origin remote
+carries, else the base name of its root directory, slugified by `repoSlug` — lowercased, its non-alphanumerics
+collapsed to `-`, capped at 64 characters — so the same repository at two paths, or in a worktree, reads one file. The
+file opens with a `<!-- repo: … -->` naming the repository it belongs to, then one entry per line —
+`- [<id8>] <text> (YYYY-MM-DD)` — whose `<id8>` is the first eight hex characters of the sha256 of that entry's own
+text, so a repeated note is stored once and a card or an answer can cite the entry it read. It is written only through
+the `memory_notes` an accepted node `state.yaml` carries: nothing else appends to it, a note listed twice is the same
+entry, the file is capped at 16384 bytes with the oldest entries dropped first, and a write goes through a temporary
+file and a rename, with every read-modify-write of one file serialized behind the previous one.
+
+### `POST /__hui/factory/chief`
+
+Ensure General Chief's conversation exists and answer it with the bounded digest it reads: `{ sessionId, created,
+context }`. The conversation is one HUI-owned Pi Durable session created through the ordinary session path, OptChat
+behind it so its history stays bounded, and its session id is kept in `runs/chief.json` (mode 0600, written through a
+temporary file and a rename) as soon as the session exists, before its runtime is waited on and before OptChat is
+turned on, so a wait or an enable that fails never costs the conversation: the next call answers that same id and
+tries the enable again. `created` is true only for the call that made the conversation: a second call answers the
+same id without creating another, and a record whose session was deleted is replaced. `context` is the digest Chief
+answers from — `revision`, `lanes` (at most 8, the lanes in hand first; each lane's `repo` is that repository's memory
+key, so it lines up with the `memory` list), `decisions { open, cards }` (the store's own priority order, at most 5 open
+cards), `memory` (at most 6 repositories, each with its badge and the head of its file) and `text`, their Markdown
+rendering, at most 8000 bytes. No body is read and nothing is prompted: an escalation never enters Chief's context on
+its own, and no lane event starts a turn in its conversation. While Settings → Labs holds `labs.factory` off, every
+`/__hui/factory/…` request answers 409 with `{ error, code: "factory-disabled" }` naming `labs.factory`, this route
+included. Other methods return 405.
+
+### `GET /__hui/factory/crew`
+
+Agent Crew telemetry: `{ lanes, counts }`. One lane stands for each lane in hand (`queued`, `running`,
+`waiting_decision`, `blocked`, at most 24, newest first), carrying its `leader` row, its `subagents` rows (at most 12,
+the running attempts first) and its repository's memory badge `{ repo, bytes, updatedAt }` when that repository has a
+memory file. A subagent row is one stage attempt: `id`, `laneId`, `stage`, `attempt`, `role` (the stage's skill),
+`route`, `model`, `status`, `visits`, `elapsedMs`, `label`, `brief`, `returned`, `context` (the live session's
+`{ used, window }` when one is joined to the row) and `sessionId`. A leader row carries the lane's `status`, `group`,
+the current `stage`, its `label`, its `visits` and `timeMs` totals, `elapsedMs` since the stage started, `worker` and
+the memory badge, and, when the lane has a leader session (`leaderSessionId`), that session's `sessionId` and its
+`context` bar when the gateway holds that session. `counts` holds `lanes`, `subagents` and `running`. Every field is a
+summary: labels at most 120 characters, `brief` and `returned` at most 400, and no prompt, transcript, report or
+manifest text ever reaches the payload. While Settings → Labs holds `labs.factory` off, every `/__hui/factory/…`
+request answers 409 with `{ error, code: "factory-disabled" }` naming `labs.factory`, this route included. Other
+methods return 405.
+
+### `GET /__hui/factory/memory/:repo`
+
+One repository's distilled memory file: `{ repo, text, bytes, updatedAt }`. `:repo` may be the memory key, an
+`owner/name` or a directory path (a `/` in it may arrive literally or percent-encoded — the route takes the rest of
+the path and decodes it as one value), and it is slugified by `repoSlug` — lowercased, its non-alphanumerics collapsed
+to `-`, capped at 64 characters, with a short digest suffix when two names slugify alike — so the answer's `repo` is
+the key that names the file the answer came from. 404 with code `not-found` when the repository has no memory file;
+while Settings → Labs holds `labs.factory` off, every `/__hui/factory/…` request answers 409 with
+`{ error, code: "factory-disabled" }` naming `labs.factory`, this route included. Other methods return 405.
 
 ## Persisted ownership
 
@@ -1207,18 +2346,26 @@ Only a changed stage writes; polling an unchanged board stays read-only.
 | `title`, `group`, `pinned`, `archived`, `unread`, `icon` | HUI | Writable organizer metadata; changing it never renames or rewrites a PI file. Sidebar drag/drop and **Move to group** both update `group` through the session PATCH route. |
 | `cwd`, `tool`, `createdAt`, `source` | HUI | Fixed when registered |
 | `updatedAt` | HUI | Advanced when PI accepts a prompt; drives recency ordering |
-| `model`, `thinking`, `fast` | HUI | Session preference passed back to the runtime on reopen; `fast` is optional and only `true` is stored, so no registry version bump |
+| `model`, `thinking`, `fast`, `autonomous`, `autonomousMode` | HUI | Session preference passed back to the runtime on reopen; `fast` and `autonomous` are optional and only `true` is stored, and `autonomousMode` (`plan-first` or `full-auto`, absent when the mode is off) rides beside `autonomous`, so no registry version bump. A record carrying only the older `autonomous: true` reads as `plan-first` |
 | `parentId`, `subagent` | HUI | Optional additive lineage/task state for `sessions_spawn`; PI still owns the child transcript |
 | `bot` | HUI | Optional id of the bot whose forever chat this record is (see [Bots](#bots)); set at creation, never changed. No registry version bump. The bot registry decides: a record whose bot is gone is an ordinary session |
-| `stage`, `stageSource`, `stagePullRequests` | HUI | Optional Kanban stage and who placed it (`operator`, `agent`, `pullRequest`); absent means Investigation. A session started from a backlog item is created with an operator placement in the target column. See [Session stages](#session-stages). `stagePullRequests` is server-only and never returned in views. |
-| `goal` | HUI | Optional objective the conversation pursues: objective, status, timestamps, a note and how many automatic turns it spent. Only the operator starts, pauses, resumes and clears it (`POST …/goal`, `/goal`); the agent may only report `complete` or `blocked` through `update_goal`. |
+| `createdByBot` | HUI | Optional id of the bot (bots.json) that started this session with `create_session`, shown as `createdBy` in views. Written only there, additive with no registry version bump; a session created before the field existed, and a bot's own chat, have none, and one whose bot is gone is an ordinary session. A `lead` session with no `createdByBot` (one that predates the field) is credited by reading its first prompt's `[from @handle] ` bot tag instead, derived at read time from the transcript it already keeps, never written back. |
+| `goal` | HUI | Optional objective the conversation pursues: objective, status, timestamps, a note and how many automatic turns it spent. Only the operator starts, pauses, resumes and clears it (`POST …/goal`, `/goal`); the agent may only report `complete` or `blocked` through `update_goal`. The goal also carries the metric its runs measure and an append-only log of measured attempts, written only by the agent's `record_goal_attempt` and never by a browser route, bounded to the baseline plus the newest 49. Both are dropped with the goal and replaced when a new goal starts, so no registry version bump is needed. |
 | `progress` | HUI | Optional Task progress card `{ markdown, steps }` that HUI's utility model last wrote. Additive, so existing registries need no migration; absent means no card yet. See [Task progress](#task-progress). |
 | `piSessionFile` | Runtime identity, HUI pointer | PI: learned from `get_state`, then stored by HUI for `--session` resume. Durable: `durable:<conversationId>`, replaced by a rewind's fork; a fork's session starts on its copy |
 | messages and tool results | PI | PI's JSONL only; never copied into `sessions.json` |
 | `status` | HUI process | Derived live state; never persisted |
 | `~/.config/hui/bots.json` | HUI | Bots, separate from `sessions.json`: `{ version: 1, bots: BotRecord[] }`, mode 0600. Serialized mutations, atomic rename. A record that does not validate is skipped, reported once in Logs and written back untouched; a file with a newer `version` or invalid JSON is refused and never overwritten. See [Bots](#bots). |
-| `~/.config/hui/backlog.json` | HUI | Kanban backlog, separate from `sessions.json`: `{ version: 1, tasks: BacklogLocalTask[], jira: { [KEY]: { group } } }`. A task is `{ id, title, problem, fix, cwd?, group, createdAt, jira?: { key, url } }`. Per Jira key only non-default HUI metadata (its group) is stored, never Jira facts. Serialized mutations, atomic rename; a file with a newer `version` or invalid JSON is refused and never overwritten. See [Kanban backlog](#kanban-backlog). |
 | `~/.config/hui/datadog.json` | HUI | Datadog orgs for link previews: `{ version: 1, orgs: [{ name, site }] }`, mode 0600, atomic rename. Names and sites only; pup keeps the tokens. A file HUI cannot read, or with another `version`, is reported and never overwritten. See [Datadog orgs](#datadog-orgs). |
+| `~/.config/hui/usage-cache.json` | HUI | What the Usage report already counted, per time zone: `{ version: 1, store, zones: { [zone]: { writtenAt, sessions, readings, marks, claimed, recordedSpend, pullRequests, reportedCost, unplacedSpend, undatedRecords, unavailable, registeredSessions, readSessions } } }`, mode 0600, atomic rename, at most two zones. Counters, the registry snapshot they were counted from and created pull-request references; no transcript body. It is a cache: a file HUI cannot read, or one another store or another `version` wrote, is ignored and rebuilt. See [Usage reporting](#usage-reporting). |
+| `~/.config/hui/coordination.json` | HUI | The shared status board: `{ version: 1, revision, groups: { [label]: { revision, rows, revisions } }, asks }`, mode 0600. Serialized writes, atomic rename. Settled asks are capped at the newest 200 while every `open` and `answered` one is kept, so the file cannot grow with the gateway's history. The supervisor's counters sit in each session's row. See [Shared status board](#shared-status-board) and [The supervisor](#the-supervisor); `hui doctor` reports and, under `--fix`, expires asks whose session is gone or archived, drops a watch on a session that no longer exists and removes the `Heartbeat` routines a previous build gave chiefs. |
+| `~/.hui/factory/factory.json` | HUI | The Software Factory's lanes, decisions, artifacts, follow-ups, drafts and group bindings: `{ version: 1, revision, lanes, decisions, artifacts, followups, drafts, groupBindings }`, mode 0600. One transition at a time behind a queue, written through a temporary file and a rename, so an event a subscriber sees describes state already on disk. A missing file reads as empty, and an unparseable or other-version file reads as empty too but is preserved beside the fresh document the next write commits: the store renames it to `factory.json.corrupt-<timestamp>` (bounded and unique) before writing, so nothing it could not read is ever destroyed; a lane stored before visits, timing, transitions, verdicts or follow-ups existed reads with them empty. A lane keeps the `leaderSessionId` that leads it and, while its status is `paused`, the `pausedAt` the operator paused it at; a follow-up keeps the `assignedTo` and `assignedAt` of the lane it was handed to without that settling it, and a draft keeps its `pending`, `claimed` or `dismissed` status beside the newest 100 pending ones. `HUI_FACTORY_DIR` moves the whole state root. `hui doctor` reports a ledger it cannot parse or does not know the version of — and under `--fix` moves it aside the same way — a lane still in hand whose recorded worktree checkout is gone, and a Decision Inbox card still open for a lane that is closed or no longer stored. See [Software Factory](#software-factory). |
+| `~/.hui/factory/workers.yaml` | HUI | The factory's worker pools: `{ version: 1, pools: [{ name, workers, strategy, max_lanes_per_worker, fallback? }] }`, mode 0600, atomic rename. A missing file reads as the implicit `default` pool over `local` and the connected workers; a file that exists but does not validate is refused, never overwritten. See [Software Factory](#software-factory). |
+| `~/.hui/factory/pipelines/*.yaml` | HUI | The operator's pipeline files, read-only to the factory: each is one pipeline, snake_case on disk, overriding a built-in pipeline of the same name. A bad file is an error naming the file. Written by the operator, not by HUI. See [Software Factory](#software-factory). |
+| `~/.hui/factory/artifacts/`, `~/.hui/factory/memory/`, `~/.hui/factory/runs/` | HUI | A lane's own work data, one lane directory each: the logs, screenshots and diffs an artifact record points at, what a node learned that the next should inherit, and the Leader's brief beside each node's `report.md` and `state.yaml`. The state document keeps the artifact record, never its body. Under `HUI_FACTORY_DIR` when it is set. See [Software Factory](#software-factory). |
+| `<repo>/.hui/factory.yaml` | Repository owner | A repository's own pipeline, overriding every built-in and user pipeline of the same name. Read-only to the factory and never written by HUI. See [Software Factory](#software-factory). |
+| `~/.hui/factory/memory/<repo>.md` | HUI | One repository's distilled project memory, keyed by the repository's identity: a `<!-- repo: … -->` header then one `- [<id8>] <text> (YYYY-MM-DD)` line per entry, mode 0600, atomic rename, at most 16384 bytes with the oldest entries dropped first. Written only from the `memory_notes` an accepted node manifest carries. See [Software Factory](#software-factory). |
+| `~/.hui/factory/runs/chief.json` | HUI | General Chief's conversation record `{ sessionId, createdAt, updatedAt, memoryEnabled? }`, mode 0600, atomic rename; `memoryEnabled` records that OptChat was turned on for the conversation so a failed enable is retried by the next `POST /__hui/factory/chief`. See [Software Factory](#software-factory). |
 
 Registry mutations are serialized inside the gateway and written with an
 atomic rename. This prevents a boot-time `piSessionFile` save, a rename and a
@@ -1233,13 +2380,17 @@ session-tool contract (see also [Suggested tasks](#suggested-tasks)):
 
 | Tool | Contract |
 |---|---|
-| `sessions_spawn` | Persist and start one isolated child session; accepts task, optional label/route or model/thinking, a bounded run timeout and `collect`; a `route` resolves to its model and pinned reasoning level from HUI settings before the child exists, and a route that is unknown, sent together with `model`, or whose model is missing from the caller's available models is rejected before any child is created, naming the route to fix or the configured route names; a raw `model` missing from that catalog names close matches (an unavailable or empty catalog does not block); returns immediately with task and child session ids, plus `queued: true` when a collected child waits for a slot |
+| `create_session` | Only a Chief of Staff bot may call this; a normal agent is refused and uses `sessions_spawn`. `{ prompt, cwd?, title?, group?, worker?, worktree?, branchName?, baseRef?, route?, model?, thinking? }`: create an ordinary top-level session in a group, optionally in a new Git worktree and on a worker (its id, its name, or `local` for this machine). The target group's stored New session defaults decide its directory, machine, Git environment (`workspaceMode`) and base ref; the call fills in only what the group leaves unset. A group chief's own group is the default, then the caller's directory, group and worker. The lead starts on a `route`'s model and reasoning level, or on a raw `model` only when HUI's Settings selects it (the primary, the fallback, the utility or a configured route's model; any other raw model is refused, naming the selected ones), else on `settings.models.primary`; its reasoning is the call's own level, then the route's pinned level, then the saved default (`settings.models.thinking`), never the calling chat's model or level, and a call may pass PI's levels through `max` but not Ultra, which is the operator's own per-session choice. A group never lends a session the chief's own bot folder: with neither the group's directory nor one in the call, the call is refused with "This group has no project directory. Set it in the group's New session defaults." The brief is the session's first prompt, tagged from the calling bot like every message a bot sends into a chat; it becomes the PR lead, with HUI's phase protocol, and is not a child, so `sessions_list` and `sessions_history` do not show it. A chief has a ceiling, refused before the session exists: 8 of the sessions it started working at once (starting, running or waiting on an answer) and 12 started in a rolling hour, with the refusal naming the limit and the count |
+| `watch_session` | `{ action: "list" | "add" | "remove", session? }`: list the sessions the caller watches with their status, goal and watchers; add a session in the caller's group; or remove it. A watched session becomes visible to the caller's `sessions_list`, `sessions_history` and `sessions_send`; HUI's supervisor continues an Autonomous one when it stops ([The supervisor](#the-supervisor)), and the caller reads any session's stop through `sessions_history`. An archived session, a bot's chat and a session in another group cannot be watched |
+| `worker_stats` | `{}`: this machine and every configured worker with CPU, memory, disk, GPU, connection state and running session counts, plus the least loaded connected machine within headroom (CPU under 70%, memory under 80%, disk under 85%, fewer running sessions than half its cores). A disconnected or erroring worker has no metrics and is not recommended; when every machine is over a limit the reply carries `leastLoaded` instead; `local` is the gateway's machine |
+| `sessions_spawn` | Persist and start one isolated child session; accepts task, optional label/route or model/thinking, a bounded run timeout and `collect`; a `route` resolves to its model and pinned reasoning level from HUI settings before the child exists, and a route that is unknown, sent together with `model`, or whose model is missing from the caller's available models is rejected before any child is created, naming the route to fix or the configured route names; a raw `model` missing from that catalog names close matches (an unavailable or empty catalog does not block); a child of a group chief's chat takes the group's stored directory as its own and for a `worktree`, and the group's machine (`worker`), refusing like `create_session` when the group names no directory; returns immediately with task and child session ids, plus `queued: true` when a collected child waits for a slot |
 | `agents_wait` | `{ ids, timeoutSeconds? }`: 1-100 task (or child session) ids of the caller's own children; any other id rejects the call. Resolves when all have finished, at the timeout (default 600, 1-3600 s), or as soon as a message is steered to the caller (once per change of its steering queue in a tool round), with `{ completed: [{ taskId, sessionKey, label, status, result?, error? }], pending: [taskId], interrupted?: string }`; `interrupted` says a steered message ended the wait while tasks were pending. An abort rejects it. Returned results count as delivered. Replayed after a Durable crash |
 | `sessions_list` | Return metadata for at most 100 sessions in the caller's parent/child tree |
 | `sessions_history` | Return at most 100 recent structured entries from a visible session; tool entries are opt-in and the UTF-8 serialized result is capped at 80 KiB. A single entry larger than the cap becomes an explicit omission error entry |
+| `session_transcript` | Read the caller's **own** transcript, including the turns a compaction dropped from the summary the model was given. `{ action: "search", query, limit? }` returns `{ query, matches: [{ id, role: "user" \| "assistant", excerpt }], more, partial }`: matching turns newest first, `query` 2-200 characters (trimmed), `limit` 1-10 with 5 by default, an excerpt of about 160 characters around the match with the `…` convention, `more: true` when at least one older matching turn exists beyond the ones returned, and `partial: true` when the scan stopped at the newest 2,000 turns without reaching the conversation's start (or the call was aborted first), so older turns were not searched at all; `more` and `partial` are independent, and a search that returned its `limit` before either bound covered what it was asked for. `{ action: "read", id }` returns `{ id, role, text, truncated }`: that turn's text capped at 4,000 characters, `truncated: true` when it was cut. It reads the transcript of the caller's own registry record, a Durable conversation or a PI session file, at any point since the conversation's latest `/clear`; the caller is the HUI session the runtime bound the call to, never an argument, so another session's turns are never in it and its ids are unknown to it. A `read` scans the same newest 2,000 turns, so it finds only ids a search could have returned. A session imported from PI keeps the context edits its transcript recorded: a turn PI hid from the chat is still in the stored history and still findable here, as the Sessions page search has always read it. An unknown action, a query under 2 characters or over 200, a `limit` outside 1-10, an unknown id, a caller with no registry record, and a session on a remote worker ("This conversation runs on <machine>; its transcript cannot be read here.") are errors the model reads. The summary's line naming the tool is unconditional — a conversation on a worker, or a bot's chat that turned the tool off, still carries it — and this call is where a worker conversation says why it cannot answer here, while a turned-off tool is offered again with `request_access`. Replayed after a Durable crash |
 | `sessions_send` | Prompt or queue a message to a visible session; `timeoutSeconds: 0` is fire-and-forget, otherwise waits up to 120 seconds for the correlated reply |
 | `subagents` | List visible spawned tasks, steer a running child, or cancel an active child |
-| `set_stage` `{ stage }` | Set the caller's own Kanban stage: `investigation`, `implementation`, `testing` or `done` (Backlog holds backlog items, never conversations, and is rejected). Refused (reported, not thrown) while an operator placement stands. See [Session stages](#session-stages) |
+| `record_goal_attempt` `{ hypothesis, value?, decision, metric?, note?, commit? }` | Append one measured attempt to the caller's own goal, and return it with the run number the log gave it. The first call is the baseline and must carry `metric` `{ label, unit?, direction: "lower" \| "higher" }`; that metric is fixed from then on. Every later call records one hypothesis with the value it measured — required on every decision except `running` — and a `decision` of `baseline`, `kept`, `reverted`, `discarded` or `running`. Refused with text naming what to correct, never thrown: no goal, a complete goal, an empty hypothesis, an unknown decision, a non-finite value, a settled attempt without a value, a second baseline, a settled attempt before the baseline, a metric on a later call, and text over its bound (hypothesis 200 characters, note 200, commit 40, metric label 80, unit 8). A paused or blocked goal still accepts attempts, and each recorded one advances the goal's `updatedAt`. Append only: nothing edits, deletes or reorders an attempt, and the log keeps the baseline plus the newest 49, numbering each run in sequence so the baseline stays run 1 |
 
 The tools do not use `/__hui/` browser routes. Each PI child inherits an
 immutable HUI session id plus a process-local random bearer token for a private
@@ -1261,24 +2412,37 @@ running collected children with `completionDelivery: "delivered"`. A child has
 its own PI process/session file and receives `[Subagent Task]` as its first user
 turn. On settlement HUI persists the terminal lifecycle and bounded summary,
 then prompts an idle parent or attempts steering on a running/waiting parent.
+A run that settles after a runtime error with no later answer is persisted
+`failed` with that error, or with `The subagent finished without a reply.`
+when it reported none; a stored `completed` record that kept neither a
+non-blank summary nor an error is reported `failed` in its completion event
+and in `agents_wait`.
 If steering fails or is unsupported, HUI queues the result as a follow-up;
 if the parent settled during that attempt, HUI prompts it directly instead.
 Successful steering does not also enqueue a follow-up or abort the parent.
-Active tasks left by a gateway restart become `interrupted`; HUI never reconstructs a false
-live process from persisted metadata. Once a terminal result has been delivered,
+A gateway restart leaves an active task running when its runtime continues the run
+itself: a Pi Durable child keeps its status, HUI waits for the resumed run to end
+and reports its answer as any other, without the run timeout its spawn passed. Any
+other active task becomes `interrupted`, a PI SDK worker's included, because its
+process is gone with the gateway; HUI never reconstructs a false live process from
+persisted metadata. A queued collected
+child starts again in spawn order. Once a terminal result has been delivered,
 HUI closes the child's runtime process without deleting its registry row or PI
 transcript. Cleanup waits for an active browser reader to leave; later navigation
 reopens the same durable session normally.
 
 ## Rich Markdown embeds
 
-Assistant Markdown has six bounded rich forms in addition to CommonMark/GFM:
+Assistant Markdown has six bounded rich forms in addition to CommonMark/GFM;
+other fenced code blocks render through the code-block presentation described
+below:
 
 - A fenced `mermaid` block becomes a `<hui-mermaid>` presentation element. The
   Mermaid runtime is a lazy browser chunk, uses strict security, and receives
   escaped source through a template child. Rendering is serialized because
   Mermaid configuration is process-global. Parse/render failures stay inside
-  the element; ordinary fenced code keeps HUI's copy, wrap and reveal controls.
+  the element; other fenced code blocks keep HUI's copy, wrap and reveal
+  controls described under the code-block format below.
 - Fenced `chart`, `vega-lite` or `vegalite` JSON becomes a
   `<hui-vega-chart>`. HUI rejects specifications above 100 KiB, excessive
   nesting and every `url`/`href` key before lazy-loading Vega/Vega-Lite. Data
@@ -1301,6 +2465,45 @@ Assistant Markdown has six bounded rich forms in addition to CommonMark/GFM:
   in a user message. HUI performs no Slack request, stores no Slack credential
   and never implies that the agent has read the private conversation. Labeled,
   mixed-prose, HTTP and non-canonical Slack URLs remain ordinary text or links.
+
+Fenced code blocks other than the rich forms above (a `mermaid`, `chart`,
+`vega-lite` or `vegalite` fence) render through the code-block presentation,
+which reads optional attributes from the fence's info string after the
+language. `filename="agents/reviewer.ts"` (`title` is an alias)
+labels the header instead of the language; `showLineNumbers` is a flag that
+draws sticky line numbers; `highlightLines="3,4-6"` (`highlight` is an alias)
+marks 1-based lines given as a comma/range list; `wrap` starts the block
+word-wrapped; `maxHeight="320"` limits the block's height (a positive integer or
+decimal with unit `px`, `rem`, `em`, `vh`, `dvh`, `svh`, `lvh`, `vw`, `vmin`,
+`vmax`, `ch` or `pt`; a bare number means `px`; `%`, zero, negative values,
+`calc()` and unknown units are ignored), so short code is not padded and taller
+code scrolls inside the block; `copyable=false` hides the copy button. Keys are
+case-insensitive and kebab-case or snake_case spellings are accepted (aliases
+such as `linenumbers` and `highlight` map to the same fields); a flag with an
+empty value (`wrap=`, `copyable=`) keeps its default; whitespace around `=` and
+around range hyphens is accepted; an attribute-only fence info string works
+with an empty language; and unknown attributes are ignored. The header shows
+the filename when set, otherwise the language's friendly name when known,
+otherwise the raw tag, otherwise `code`.
+
+HUI colours TypeScript/JavaScript, JSON, Bash and Python with its own syntax
+tokens and shows any other language as plain text; a source over 100,000
+characters after newline normalisation renders as plain text without colour
+tokens. `text`, `md` and `markdown` fences never fold. Other blocks fold to
+seven lines behind the reveal control unless `maxHeight` is set or a
+highlighted line lies past the seven-line preview; highlighted lines stay
+visible, and `highlightLines` whose marked lines all lie within the first seven
+lines, or match no line, do not suppress the fold. `maxHeight` scrolls instead
+of folding. Copying keeps the **Copy code** / **Copied** / **Copy failed**
+contract and copies the bare code without line numbers or the fence's trailing
+newline, preserving intentional trailing blank lines. Every Markdown surface —
+the transcript, Files Rendered preview, hovercards (including the session
+hovercard's Agent notepad), the resource reader, side chat, questionnaire
+preview, call summary and run-plan note — gets this code-block behavior, so the
+wrap control and a focusable scrolling region with an accessible label work
+everywhere, including blocks added later in a portal. The format adds no route
+and no persisted format: attributes travel in the Markdown HUI already stores
+and streams.
 
 In the transcript, X and Slack cards, like [GitHub](#github-link-previews) and
 [Datadog](#datadog-link-previews) link previews, appear only on the latest user
@@ -1512,8 +2715,10 @@ direction, plus pushed `session.event` and `session.exit` frames. A requester
 that gives up on a request (its caller aborted, or it timed out) sends
 `{t:"cancel",id}`, which aborts the handler's signal; a closed connection
 aborts them all. Peers that predate it ignore the frame.
-Gateway requests: `hello` (the host's protocol version and release; a
-mismatch replaces an idle host), `shutdown` (only when idle and no other
+Gateway requests: `hello` (the host's protocol version, release and features;
+a `trigger-hooks` feature and the `hookPort` beside it name the loopback port
+that host serves the trigger endpoint on, and both are absent when it could not
+bind; a mismatch replaces an idle host), `shutdown` (only when idle and no other
 gateway is connected; running Durable work does not count, it resumes in the
 new host), `session.start {key,tool,launch}` (start or reattach the `durable`
 or `pi` runtime for one HUI session id; replies `{state,seq,transcript,methods}`
@@ -1545,7 +2750,7 @@ cannot read answers `{unavailable}`) and `bot.memory.watch {references}`, after
 which it pushes `bot.memory.status {reference,status}` frames to that gateway
 as each memory changes, starting with the current status. `state` is the runtime's
 synchronous view (`sessionId`, `sessionFile`, `isStreaming`,
-`resumesInterruptedRuns`, `model`, `usage`, `thinking`, `queue` and
+`resumesInterruptedRuns`, `model`, `usage`, `thinking`, `fast` and `autonomous` when on, `queue` and
 `questions`). Every reply and every `session.event {key,event,state,seq}`
 carries it, plus the whole `transcript` after `settled` and `compaction_end`
 and after `clear`, `rewind`, `reload`, `abort` and `continueRun` calls. `seq`
@@ -1573,15 +2778,30 @@ not on that worker, and refuses `watcher`, the `GATEWAY_ONLY_TOOLS` of
 `secret-request`; the terminal and the browser are not one of them: a worker
 conversation's terminals live in the gateway but open that worker's own shell,
 and its browser runs on the host),
-`bot.section {botId}` (`{ section: string | null }`, the `bots` prompt section of
-a bot whose chat runs on that worker; any other bot is refused) and
+`bot.section {botId}` (`{ section: string | null, chief: boolean }`, the
+`bots` prompt section of a bot whose chat runs on that worker, and whether it is
+a Chief of Staff by its record or, on a record from before the field, its title;
+any other bot is refused),
+`bot.project {botId}` (`{ cwd: string | null }`, the project directory of that
+Chief of Staff's group, whose context file its chat's prompt carries; any other
+bot is refused, a bot the operator filed under a group is of none, and a bot of
+no group gets `null`; a directory typed from that machine's home (`~/work`) is
+expanded by the host against its own home) and
 `secret-request {key,params}`, whose answer `{status:"provided",label,value}`
 (or `cancelled`/`expired`) only the host sees: it writes the value to its own
-private file and gives the agent the path. The gateway answers it only for a
-session on that worker, a bot's chat there included, and a secret request from
-anywhere else for a worker's session is refused. A Stop on the worker cancels
-the request and closes the card. With no gateway connected a `bridge` or
-`secret-request` call fails at once, and one in flight fails when the
+private file and gives the agent the path. It also asks `hooks.report {token,
+body}`: one report of a listener running on that machine, its body unparsed and
+at most 64 KiB, answered with the trigger decision the gateway's own route
+makes (`{status,body}`, 202, 400, 404, 409 or 413), which the endpoint gives the
+listener as it came. A host sends it as soon as its socket is up, before the
+gateway has finished registering the connection, and the gateway waits for that
+connection, and for the sessions of that worker to reattach, instead of
+refusing it or waking a bot's chat that still says it is reconnecting; only a
+connected worker's own peer can make it. The gateway answers `secret-request`
+only for a session on that worker, a bot's chat there included, and a secret
+request from anywhere else for a worker's session is refused. A Stop on the
+worker cancels the request and closes the card. With no gateway connected a
+`bridge` or `secret-request` call fails at once, and one in flight fails when the
 connection drops. `read` and `list` answers are cached in host memory
 until the credential's `expires` (API keys: while the host runs) and served
 while no gateway is connected; nothing is written to disk. Without a cached
@@ -1688,9 +2908,44 @@ a `connect` or `sync`); any successful `connect` (automatic or this route)
 reattaches them. Prompts and
 other runtime requests to them return 409 with a message saying why.
 
+### A host that keeps serving
+
+`main connect` starts a plain `daemon`, and that daemon stops when it has
+nothing left to do: no sessions, no gateway attached, and idle for thirty
+minutes. A worker whose listeners report to it must not stop like that, since
+reports that waited for a gateway are only worth keeping while it runs:
+`daemon --serve` (or `HUI_WORKER_SERVE=1` in its environment) keeps the host up
+with no gateway attached, until it is stopped. The endpoint's port is
+`HUI_WORKER_HOOK_PORT` (default 4180, `0` for any free one). Under the worker
+user's own home, a systemd user unit can run it without HUI ever connecting:
+
+```ini
+# ~/.config/systemd/user/hui-worker.service
+[Unit]
+Description=HUI worker host
+After=network-online.target
+
+[Service]
+# The newest release HUI installed under this worker's data directory. A
+# release installed from a package carries its entry at
+# build/server/worker/main.js; one installed by a gateway running in a checkout
+# carries it at server/worker/main.ts.
+ExecStart=/bin/sh -c 'D="${XDG_DATA_HOME:-$HOME/.local/share}/hui-worker"; R=$(ls -1dt "$D/releases"/*/ | head -n 1); E="$R/build/server/worker/main.js"; [ -f "$E" ] || E="$R/server/worker/main.ts"; exec node "$E" daemon --serve'
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+```
+
+`systemctl --user enable --now hui-worker` starts it, and `loginctl
+enable-linger` keeps it up while nobody is logged in. A gateway that connects
+shows the release it found under `host.release` (`GET /__hui/workers`) and
+replaces an idle host with its own, as it does for a daemon a `connect` started.
+
 ## Bots
 
-A bot (HUI-18) is a named, persistent agent with one forever chat. The chat is
+A bot is a named, persistent agent with one forever chat. The chat is
 an ordinary local Durable session (`tool: "durable"`, `group: ""`, title = the
 bot's name) registered through `createSession`, New Session's path; its record
 carries `bot`. The bot routes below never duplicate the session API: the chat's
@@ -1705,6 +2960,7 @@ type BotRecord = {
   handle: string;              // unique; lowercase [a-z0-9-], 1–32, no leading/trailing dash; "events" and "import" are reserved
   name: string;                // 1–60, one line
   title?: string;              // role, ≤ 80, one line
+  chief?: true;                // it is a Chief of Staff: written with a chief title and kept across a rename (below)
   description?: string;        // ≤ 500; what it does and when to tag it, as a skill's description (below)
   tagging?: "mention" | "nobody"; // who may tag it (below); absent: anyone
   cwd: string;                 // absolute existing directory (on a worker, a directory there); the persona is not here but SOUL.md (below)
@@ -1719,6 +2975,7 @@ type BotRecord = {
   archived?: boolean;
   disabledTools?: string[];    // tools the operator turned off in its chat; absent: none (below)
   disabledSkills?: BotSkillRef[]; // skills turned off; absent: none
+  shipped?: string;            // HUI's own mark on a bot it ships (`defaults.ts`): that bot's key. Internal: never in `BotView`, never set by a request (below)
   sessionId: string;           // HUI session record of the chat
   createdAt: string;
   updatedAt: string;
@@ -1741,18 +2998,20 @@ type BotMemoryStatus = {
   messages: number;            // lines of OptChat's log
   built: number; pending: number; // summary nodes built, and complete ones not built yet
   viewBytes: number; viewLines: number; // the current view
-  waiting?: boolean;           // a turn waits for the compactor ("Summarizing memory…")
+  waiting?: boolean;           // the compactor is building a summary now ("Summarizing memory…"); a turn never waits on one
   failing?: { node: string; error: string; since: string }; // a node OptChat keeps retrying
-  usage: BotMemoryUsage;       // the compactor's spend since the gateway (on a worker, its host) opened this memory; not persisted
+  usage: BotMemoryUsage;       // the compactor's spend in this memory, in total across restarts
 };
 
-type BotMemoryUsage = { calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; cost: number }; // tokens; cost in USD as providers report it
+type BotMemoryUsage = { calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; cost: number }; // token totals and PI's USD estimate from available usage
 
 type BotSoul = { soul: string | null }; // GET/PUT /__hui/bots/:id/soul: SOUL.md's text, null while there is none
 
+type BotOwnSkill = { name: string; text: string }; // GET/PUT /__hui/bots/:id/skills/:name: one of its own SKILL.md files
+
 type BotCatalog = {             // GET /__hui/bots/:id/catalog
   tools: BotCatalogTool[];      // what the operator can turn off, in offer order
-  skills: (BotSkillRef & { description: string; source: string /* "HUI defaults" or the directory holding it */; enabled: boolean })[];
+  skills: (BotSkillRef & { description: string; source: string /* "HUI defaults" or the directory holding it */; enabled: boolean; own?: boolean /* in the bot's home folder, so the operator may edit it */ })[];
   alwaysOn: { name: string; description: string }[]; // never offered: the bot's own tools and OptChat's memory
   disabledTools: string[];
   disabledSkills: BotSkillRef[];
@@ -1774,7 +3033,28 @@ its creating commit, every turn starts fresh from the memory's view, and
 Durable's compactions are declined. The gateway reads it through
 `DurableHost.optchat` (`optChatBotMemory` in `server/bots/memory.ts`); a chat
 whose conversation has no OptChat, or a store this process does not own, has no
-memory to read.
+memory to read. `memory.usage` counts the usage returned to the compactor; failed
+or aborted provider attempts may be billed without being counted. PI estimates
+cost from its model pricing, not the provider's bill. Earlier missing usage is
+not recovered; a clear or rewind starts the replacement memory's counter over.
+
+### Chief of Staff
+
+A bot is a Chief of Staff because its record says so. `chief` is written when
+the bot is created with the title `Chief of Staff` or `Chief of Staff · <group>`,
+and when the operator gives it such a title, and it stays when the bot is
+renamed: the role never rides on the words in `title` again. It is what gives
+that chat `create_session`, its group's project directory and machine, and the
+chief an Autonomous session of its group is handed to. A record written before
+the field existed reads from its title instead, so an existing chief keeps
+working; `hui doctor` reports those records and `--fix` writes the field.
+
+What one chief may start is capped: 8 of the sessions it started working at once
+(starting, running, or waiting on an answer) and 12 started in a rolling hour.
+Past either, `create_session` is refused with the limit and the count, and the
+chief lets one finish, reuses a running session or waits. A place frees when that
+session's turn ends, and the hour frees itself as it rolls; archiving a session
+never gives a start back.
 
 ### Prompt files
 
@@ -1922,6 +3202,78 @@ top-level `bots` object (`bots.showTab`, older still). Nothing reads either key,
 and the next settings save drops them. Session views keep naming a bot's chat
 (`bot`), so the browser keeps it out of every session list.
 
+### HUI's own bots
+
+HUI ships one bot of its own, **Steve** (`@steve`, *Bot maker*,
+`SHIPPED_BOTS` in `server/bots/defaults.ts`). It is an ordinary bot of the
+operator's once it exists: same record, same routes, same chat, and the operator
+renames, hides, archives or deletes it like any other. A bot record it made
+carries `shipped: "steve"`; that mark is internal to `bots.json`, is never in
+`BotView`, and no request can set it (`POST /__hui/bots` answers 400 to
+`shipped`, and the create path that writes it is the gateway's own).
+
+Seeding runs at a gateway's start, after the Durable store opens, and once per
+key:
+
+```
+<CONFIG_DIR>/bot-defaults.json
+{ "version": 1, "seeded": { "steve": { "at": "2026-11-04T09:00:00.000Z", "botId": "…", "handle": "steve" } } }
+```
+
+- **Once, ever.** A key the marker holds is never created again: archiving or
+deleting Steve does not resurrect him, and `hui doctor` does not put him back.
+  A record that already carries its mark while the marker lost it (a crash
+  between the create and its marker write) is adopted into the marker instead of
+  being created a second time.
+- **A unique handle.** "Steve" becomes `steve`; when the operator already had a
+  `@steve`, the new bot gets `steve-2` (`-3`… on collision, as any derived handle
+  does), the marker remembers the handle it got, and the start reports that it
+  was renamed.
+- **A marker it cannot use is left alone.** An unreadable, invalid or
+  newer-version `bot-defaults.json` skips that boot's seeding and is never
+  overwritten, so a newer HUI's marker survives a downgrade and an unknown key is
+  kept as it is. Keys this HUI does not know are kept too.
+- **Not a template.** A bot carrying `shipped` is refused by
+  `POST /__hui/bots/:id/export/review` and `/export` with 409: its instructions
+  rely on HUI's own capabilities, which a new owner's HUI may not have.
+
+### The bot maker's `bot_admin` tool
+
+`bot_admin` is the one tool that makes and changes bots, and only HUI's bot maker
+has it: a bot's chat is offered it while its record carries `shipped: "steve"`
+and it is not archived, and no other bot's chat ever is. It is one of a bot's
+own tools (`BOT_OWN_TOOLS`), so it is never a switch, and its catalog shows it
+under `alwaysOn` for Steve alone. The rules live in `server/bots/admin.ts` and
+the tool in `server/bots/durable-admin.ts`, which reaches them through HUI's
+agent-tool bridge as the calling chat's session, so they are the same on this
+gateway and on a worker's host.
+
+| `action` | What it does | Arguments |
+| --- | --- | --- |
+| `list` | Every bot, archived ones included, with its handle, name, title and what is off in its chat | `includeArchived` |
+| `show` | One bot as stored: profile, model and thinking, directory and worker, what is off, its SOUL.md and BOOTSTRAP.md | `bot` |
+| `create` | A new bot, with the SOUL.md it starts from when one is given | `name`, and any of `handle`, `title`, `description`, `tagging`, `soul`, `bootstrap`, `emoji`, `shape`, `ears`, `color`, `model`, `thinking`, `cwd`, `disabledTools`, `disabledSkills` |
+| `edit` | Its profile | `bot`, and any of `name`, `handle`, `title`, `description`, `tagging`, `emoji`, `shape`, `ears`, `color`, `model`, `thinking`, `hidden`, `cwd` |
+| `write` | Replaces `SOUL.md` or `BOOTSTRAP.md` whole (`""` removes it) | `bot`, `file` (`soul` or `bootstrap`), `text` |
+| `tools`, `skills` | Turns what its chat offers on (`on`) and off (`off`) by name | `bot`, `on`, `off` |
+| `archive`, `restore` | The reversible off switch | `bot` |
+
+- **The operator's own turns.** Every action that changes something (`create`,
+  `edit`, `write`, `tools`, `skills`, `archive`, `restore`) needs the operator's
+  turn, or HUI's kickoff: a turn a routine, a trigger, another bot, a session or
+  an import started is refused, naming what started it, as `set_profile` and
+  `write_soul` are. `list` and `show` change nothing and read in any turn.
+- **Never itself.** `bot_admin` does not change the bot calling it: Steve edits
+  himself with `set_profile` and `write_soul`, and the operator sets his own
+  tools and skills in Settings → Bots. USER.md and MEMORY.md are the bot's own
+  and are not writable here.
+- **No permanent delete.** `action: "delete"` is refused, with where the real
+  delete lives (Settings → Bots). Archive is the tool's way to retire a bot.
+- **Every field is checked.** A field given to the wrong action, an unknown
+  field, an unknown bot, a taken handle or a name that is not a tool its chat
+  offers is a refusal the model reads and takes to the operator, never a silent
+  no-op.
+
 ### Routes
 
 All under `/__hui/bots`, with the usual `x-hui` guard (the memory page also
@@ -1984,6 +3336,10 @@ Query `id=&n=`.
 
 200 `{ text }`. OptChat's `zoom(id, n)` output: the two lines under line `id+n`, `n = 1` the whole message (`id+0\|kind: text`), or its own "No line id+n."; `id`/`n` must be whole numbers (400)
 
+### `POST /__hui/staff/chiefs`
+
+201 `BotResponse`. `{ group }`, nothing else: the custom session group's label (1-200 characters, trimmed as `POST /__hui/session-groups` trims it), which must name a configured group that states a project directory. Creates one bot named `Chief of Staff · <group>`, with the staff pack's SOUL.md and skills in its own folder, its `group` set, and its chat in that folder (`<HUI config>/bots/<id>`) on the machine the group runs on: the group's `worker` when it names one, this gateway otherwise. The group's project directory is where the sessions its chief creates run, not where the chief's own chat works; the chief's prompt carries the project's context file (the first of `AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md`, `CLAUDE.MD` there) beside its own folder's. The pack's routes are added to Settings when missing. The pack's skills are written in the bot's own folder on the host that keeps it: its group's worker, or this gateway; a worker that keeps no bot skills gets no write. Asking again for the same group answers 200 with that chief, restoring it first if it was archived, so a group never has two. 400 for a missing group, an unknown group, a group with no project directory ("This group has no project directory. Set it in the group's New session defaults.") or an unknown field. A group that already has its chief still answers it, whatever its directory
+
 ### `GET /__hui/bots/:id/catalog`
 
 200 `BotCatalog`. What the operator can turn off in the bot's chat and what is off, read from its `hui.bot` document; a roster copy that differs is repaired. It opens the chat (as a message would), so an extension's tools are listed; an archived bot's chat, or one that can't start, gets only the tools every chat has (`live: false`). An access request the chat waits on comes along as `request`. Archived bots too
@@ -1999,6 +3355,14 @@ Query `id=&n=`.
 ### `PUT /__hui/bots/:id/soul`
 
 200 `BotSoul`. `{ soul }`, nothing else: text of at most 20,000 characters after trimming (line ends become `\n`), written atomically (a temporary file and a rename, mode 0600) in the bot's home folder; `""` removes SOUL.md, which brings the first conversation back at the bot's next turn (no kickoff). Answers what was stored. The bot's `updatedAt` moves, so every screen reads it again. Archived bots are 409
+
+### `GET /__hui/bots/:id/skills/:name`
+
+200 `BotOwnSkill`. One of the bot's own skills: the `SKILL.md` in `skills/<name>/` in its home folder. 404 for a name it does not have. Local bots only; a bot on a worker is 409 (edit its files on that worker's Files view), as on a gateway that keeps no bot homes. Archived bots too
+
+### `PUT /__hui/bots/:id/skills/:name`
+
+200 `BotOwnSkill`. `{ text }`, nothing else: the whole `SKILL.md`, at most 256 KiB after reading, with frontmatter whose `name` equals the folder's name (400 otherwise); the files beside it stay. Written atomically in the bot's home folder. Archived bots and bots on a worker are 409. The body applies from the bot's next read; the prompt's name and description list refreshes with the next request
 
 ### `GET /__hui/bots/:id/files/:file`
 
@@ -2207,7 +3571,7 @@ everything on by default: a bot restricted by hand gains newly installed tools.
 - **A bot's own tools** are always on and never offered: `write_soul`,
   `set_profile`, `request_access` (offered while anything is off) and
   `load_skill` (offered while it has a skill and neither `read` nor `bash`), plus
-  OptChat's `zoom` and `date`. Turning one off is a 400.
+  OptChat's `zoom`, `date` and `search_chat`. Turning one off is a 400.
 - **Skills.** The prompt lists only the skills that are on: PI's own `skills`
   section while the chat has `read` or `bash`, otherwise one of HUI's that loads
   them with `load_skill`. `/skill:name` commands expand and list only those
@@ -2219,6 +3583,23 @@ everything on by default: a bot restricted by hand gains newly installed tools.
   while something is off: it lists what is off (powerful tools marked) and how to
   ask for it, and tells the bot not to work around a turned-off tool through
   other tools, bots or sessions.
+- **`hui_chief`**, a prompt section only a Chief of Staff bot's chat carries, on
+  every request: quick work is a child's (`sessions_spawn`: a read-only probe,
+  one command, one small independent check, one reply, and a child never owns a
+  branch or a pull request), every real task gets its own session
+  (`create_session`: anything with more than one step, any change that writes
+  code, a long build, test or e2e run), that session is the lead for one pull
+  request, and the chief writes no code a worker or a session can write. It is
+  HUI's section, not the pack's `chief-mode` skill body: nothing opens a skill
+  body by itself, so the routing rule reaches the model without a `read`. A new
+  chief's chat also starts without `write`, `edit`, `bash` and `terminal`
+  (`CHIEF_DISABLED_TOOLS`), so the operator's Tools & skills page lists them off.
+- **`hui_coordination`**, the `## Coordination` section a chief's chat and every
+  Autonomous session carry on each request, composed from the live board
+  ([The coordination tools](#the-coordination-tools)) and capped at 2 KiB: the group and its
+  requirement revision, each session with what it waits on and which revisions it has not
+  applied, the cards that need the operator and the revisions in flight. It sits between
+  `hui_goal` and the gateway's own sections. A conversation that is neither carries none.
 
 **Asking for more.** `request_access({ tools?, skills?, reason })` asks the
 operator to turn back on tools or skills that are off. It raises a session
@@ -2272,12 +3653,15 @@ API included. Real isolation means running the bot on a worker in a container.
 
 ### A forever chat
 
-Bot chats refuse what would reset, shorten, fork or delete them, with 409 and a
-message naming the bot: `POST /__hui/sessions/:id/clear`, `POST …/compact`,
-`POST …/rewind`, `POST …/fork` and `DELETE /__hui/sessions/:id` (archive the bot instead, or
-delete it with `DELETE /__hui/bots/:id?permanent=1`).
-Model and thinking changes stay allowed. The prompt route already refuses
-`/clear` and `/compact` text for every session.
+Bot chats refuse what would shorten, fork or delete them, with 409 and a message
+naming the bot: `POST /__hui/sessions/:id/compact`, `POST …/fork` and
+`DELETE /__hui/sessions/:id` (archive the bot instead, or delete it with
+`DELETE /__hui/bots/:id?permanent=1`). `POST …/clear` and `POST …/rewind` succeed
+on a bot's chat: a clear empties its transcript and its OptChat memory, and a
+rewind keeps the bot and its memory to the kept branch (see the clear and rewind
+routes). Model and thinking changes stay allowed. The prompt route already
+refuses `/clear` and `/compact` text for every session, and the bot message
+route refuses `/clear`, so a routine or another bot cannot clear the chat.
 
 A bot's chat has several writers: its routines, other bots, the bot messages
 route and every client of the session routes. So that each sees a message
@@ -2410,15 +3794,52 @@ be read is reported as blocked and left as it is; the other files still go.
 
 **The URL.** `POST /__hui/hooks/<token>` on the gateway, with a token of 32
 random bytes in base64url: creating a trigger answers it once as
-`hook: { token, path }`, as does `POST …/:trigger/token`, which replaces it (the
-old URL stops working at once). HUI stores only its SHA-256 and shows
-`tokenHint`, its first four characters. The route takes no `x-hui` (its callers
-are other programs; the token is the credential) and answers only callers on
-this machine or Tailscale's addresses (127.0.0.0/8, ::1, 100.64.0.0/10,
-fd7a:115c:a1e0::/48), else 403; the gateway's Host check applies as everywhere.
+`hook: { token, path, worker? }`, as does `POST …/:trigger/token`, which
+replaces it (the old URL stops working at once). HUI stores only its SHA-256
+and shows `tokenHint`, its first four characters. `worker` is left out for a bot
+whose chat runs on this machine: its URL is `path` on the origin the request
+came to. It is there for a bot whose chat runs on a worker (Settings → Workers)
+as `{ id, name, url?, error? }`: `url` is that machine's own address for the
+trigger, `http://127.0.0.1:<hookPort>/__hui/hooks/<token>` (what a listener
+running there reports to, below), and `error` is one sentence for the operator
+when the machine has none to give (HUI is not connected to it, it runs a
+release from before the endpoint, or the endpoint could not bind). The route
+takes no `x-hui` (its callers are other programs; the token is the credential)
+and answers only callers on this machine or Tailscale's addresses
+(127.0.0.0/8, ::1, 100.64.0.0/10, fd7a:115c:a1e0::/48), else 403; the gateway's
+Host check applies as everywhere.
 Only `POST` (405). The gateway stays on the tailnet: exposing the route to the
 internet with Tailscale Funnel is the operator's choice, never on by default,
 and then the token is all that guards it.
+
+**A worker's endpoint.** A worker's host whose `hello` lists `trigger-hooks`
+serves the same `POST /__hui/hooks/<token>` on its own machine, bound to
+`127.0.0.1` only: port 4180 unless `HUI_WORKER_HOOK_PORT` names another (`0`
+binds any free one), the port it bound in the host's `hello` as `hookPort`. It
+takes the same body, the same Content-Type rule and answers with the same
+decision as the gateway's route, relayed to the gateway that owns the trigger
+(`hooks.report { token, body }` → `{ status, body }`). With no gateway that can
+take a report (none attached, one from before the relay, a link that failed or
+timed out) it answers `202 { "status": "queued" }` and keeps the report,
+unparsed, in its state directory; `503` when 500 reports already wait there, so
+the listener sends that one again later. What waited is relayed, in order, when
+the next gateway attaches, and a report that arrives while older ones wait goes
+behind them rather than past the queue. A queued report is dropped once the
+gateway answered definitively (202, 400, 404, 409, 413) and kept on a transport
+failure, a timeout or a 5xx; sending it again is harmless, since the ids HUI
+keeps wake each event once. While a gateway is still attached, a drain that
+stopped that way offers the queue again by itself after 15 seconds; one a
+gateway from before the relay refused waits for a gateway that can take it.
+
+Several gateways may be attached to one worker: its host asks the newest first,
+and a 404 (a trigger that gateway does not own) falls through to the next, so a
+report reaches the gateway holding the token.
+
+On the relayed path the worker reads the body before the gateway checks the
+token, since it carries the bytes: unlike the route, which refuses an unknown
+token without reading it. The 64 KiB cap bounds what it reads, and the token is
+the only credential on both paths — the worker's endpoint binds loopback on
+that machine, as the route's caller rule is this machine and the tailnet.
 
 **A report.** JSON (`application/json` or `…+json`, else 400; 400 too for a body
 that isn't the JSON it claims) of at most 64 KiB (413):
@@ -2489,8 +3910,9 @@ a line with what was cut said. What `gh` can't read is said instead. A bot
 reviews from the delivery alone, without a shell. The whole text is cut at
 40,000 characters. It goes through the bot's message path like an operator's
 message without `wait`: a prompt while the chat is idle, a follow-up while it
-works, and for a bot on a worker its remote session there (the listener reports
-to the gateway). A name is 1–60 characters on one line without `[`, `]` or `·`,
+works, and for a bot on a worker its remote session there (the gateway's route
+or that worker's own endpoint relays the listener's report here). A name is
+1–60 characters on one line without `[`, `]` or `·`,
 unique per bot in any case; a summary carries no brackets of its own.
 `botTurnOrigin` reads a turn started this way as `{ kind: "trigger", name }`:
 `set_profile`, `write_soul` and the `routines` tool's `add` and `update` refuse
@@ -2543,7 +3965,7 @@ an unknown bot or trigger, 409 for a state that refuses it, 500 for storage.
 
 ### `POST /__hui/bots/:id/triggers`
 
-201 `BotTriggerCreated`. `{ name, source?, filter?, prompt?, delivery?, enabled?, cooldownSeconds? }` (`prompt` ≤ 4,000 characters; `source`, when given, is `listener`: another is 400). Its `hook` comes this once. Archived bots are 409
+201 `BotTriggerCreated`. `{ name, source?, filter?, prompt?, delivery?, enabled?, cooldownSeconds? }` (`prompt` ≤ 4,000 characters; `source`, when given, is `listener`: another is 400). Its `hook` comes this once, with `worker` for a bot whose chat runs on a worker (`url`, that machine's own endpoint, or its `error`). Archived bots are 409
 
 ### `PATCH /__hui/bots/:id/triggers/:trigger`
 
@@ -2683,7 +4105,9 @@ names them; an unknown or shared name is 400). It is chosen once: a `PATCH`
 naming `worker` is 400, "A bot stays on the machine it was created on.", since
 the bot's conversation and memory live in that machine's store. The record
 keeps the worker's id; views carry `worker: { id, name }` like session views,
-and HUI shows its folder as `<worker>:<path>` (`botDisplayCwd`).
+and HUI shows its folder as `<worker>:<path>` (`botDisplayCwd`). Its triggers
+are the gateway's, as any bot's are, and their listeners report to that
+machine's own endpoint, which relays them here ([Triggers](#triggers)).
 
 Creating one needs a live connection to the worker (503 naming it otherwise:
 "HUI is not connected to <worker>. Connect it in Settings → Workers, then
@@ -2722,14 +4146,22 @@ at once after a create or a `PUT`), never a request per list.
 
 The host's `bots` prompt section comes from this gateway: the host asks it
 (`bot.section`), which answers only for a bot that runs on that worker, so a
-bot on a worker knows the whole roster and `message_bot` crosses both ways. A
+bot on a worker knows the whole roster and `message_bot` crosses both ways. That
+answer also says whether the bot is a Chief of Staff (`chief`), so
+a chief's chat hosted on a worker carries its `hui_chief` section as a local
+chief's does. A
 session on the worker gets its list of the bots it may tag the same way (`bot.section`
 without `botId`, asked of its own gateway), and is offered `hui-bot-tag` as every
 Durable session is;
 its tags reach the gateway the same way
 (its tool call reaches the gateway through the agent-tool bridge, as any HUI
 tool of a remote session). With no gateway attached the section is left out,
-as `message_bot` could not deliver anything then either. OptChat's compactor
+as `message_bot` could not deliver anything then either. A chief's group is this
+gateway's too: the host asks `bot.project` for the directory of the group the bot
+works for, and the chat's prompt carries that project's context file beside its
+own folder's, as a local chief's does; a bot of no group carries none, and with
+no gateway attached it is left out, as a gateway that keeps no groups leaves it.
+OptChat's compactor
 runs on the worker with the bot's utility model, else the utility model of the
 Settings the gateway mirrors there, else the chat's own model, as locally.
 
@@ -3052,8 +4484,12 @@ arrive turned off), the previous owner's own onboarding body when there was one,
 that its memory never travels, and the instructions the imported bot follows in its
 first conversation (`## How to run this`: greet, go through the points one or two at
 a time, ask rather than answer for them, write the answers to USER.md, MEMORY.md and
-SOUL.md). It is bounded (`BOT_SETUP_CHARACTERS`, 8,000): over it items are left out
-and counted, never cut. Then `bot.json`, `SOUL.md` and `skills/<name>/…`, scripts
+SOUL.md). It is bounded (`BOT_SETUP_CHARACTERS`, the bot's own `BOOTSTRAP.md`
+limit, 6,000): over it items are left out
+and counted, never cut, and the previous owner's own onboarding body goes
+first, so the points, needs and schedules stay. The build says how full it is
+and what it left out (`setup: { characters, limit, dropped }`), which the dialog
+shows. Then `bot.json`, `SOUL.md` and `skills/<name>/…`, scripts
 picked `remove` left out. No export date: every entry is
 dated 1980-01-01 (a local date would tell the time zone), and the file is named
 from the bot's final name (`botExportFileName`, `{{user}}` left out).
@@ -3139,11 +4575,28 @@ expose custom-group mutations; their New Session action preselects `cwd` only.
 
 ### `POST /__hui/session-groups`
 
-Creates an empty HUI group. Body: `{ "name": "Research" }`. Group names are
-trimmed, limited to 200 characters and unique; `ungrouped` is reserved.
-The sidebar's permanent New Group button uses this route even when no custom
-groups exist. On confirmed creation the UI reveals the empty group by clearing
-search/status filters and selecting custom groups with default empty visibility.
+Creates an empty HUI group, with its New session defaults when it is given some.
+Body: `{ "name": "Research" }`, or:
+
+```json
+{ "name": "Research", "cwd": "/abs/path", "worker": "1f718aa4-b8b4-4284-957c-d59b716e8d9d", "workspaceMode": "worktree", "baseRef": "main", "factory": { "pipeline": "default-sdlc", "pool": "heavy-builds", "worktree": true } }
+```
+
+Group names are trimmed, limited to 200 characters, carry no control
+characters and are unique; `ungrouped` is reserved. The optional defaults are
+validated and stored exactly as
+[`PATCH /__hui/session-groups/:name`](#patch-__huisession-groupsname) defines
+them (`cwd` must be an existing local directory, or an absolute or `~/` path
+when a `worker` is named; the worker must exist; `workspaceMode` is `branch`,
+`worktree` or an empty string; `baseRef` is trimmed text of up to 200
+characters; `factory` is the object of optional `cwd`, `pipeline`, `pool` and
+`worktree` defaults that route describes), and an empty string leaves that default unset. The group and its
+defaults are written in one registry write, so a rejected name or default
+creates no group at all. Responds with the refreshed list. The sidebar's
+permanent New Group button uses this route even when no custom groups exist.
+On confirmed creation the UI reveals the empty group by clearing
+search/status filters and selecting custom groups with default empty
+visibility.
 
 ### `PUT /__hui/session-groups`
 
@@ -3181,6 +4634,15 @@ that group's sessions start on. Because that directory is on another machine,
 `~/`), and its Git choices are read there rather than here. `workspaceMode` and
 `baseRef` apply to a worker group exactly as to a local one.
 
+A group also carries optional Software Factory defaults under `factory`, an object
+of `cwd`, `pipeline`, `pool` and `worktree` that a lane the group launches resolves
+before Factory's own defaults (`default-sdlc`, the `default` pool, a worktree):
+`cwd` is checked like the group's `cwd`, `pipeline` and `pool` are trimmed text of
+up to 200 characters without control characters, and `worktree` is a boolean. An
+empty string or `null` clears a text field, `null` clears `worktree` back to its
+default, an omitted key leaves a field alone, and a group left with no Factory
+fields drops `factory`.
+
 The group menu's **New session defaults** shows Run on, Environment and Base
 branch once they apply: Run on offers Local and every remote worker, and
 Environment and Base branch appear once the group's directory is recognized as
@@ -3191,6 +4653,9 @@ The worktree suffix belongs to each new session, not the group. Non-Git or empty
 directories clear the group's Git defaults. A saved ref is resolved by Git only
 when a session starts; stale/missing refs produce the ordinary launch error.
 Direct session API calls continue to use their explicit inputs, not group defaults.
+A Chief of Staff's `create_session` call is the exception: the target group's
+stored defaults win over the tool's arguments (see
+[PI session coordination tools](#pi-session-coordination-tools)).
 
 ### `DELETE /__hui/session-groups/:name`
 
@@ -3233,24 +4698,24 @@ worktree session is named before Git starts, because its branch depends on it.
 When `worktree` is true and `branchName` is absent, HUI also names the branch
 itself. With an `initialPrompt`, the same utility call (or a branch-only call
 when `title` was supplied) returns a 2–4 word kebab-case description,
-normalized like the backlog branch-name suggestion (prefix, path segments,
+normalized like the branch names New Session makes (prefix, path segments,
 quotes and leading type words such as `feature`/`fix` removed, at most 40
 characters). Without a prompt, without a utility model, on failure or on an
 empty answer, the branch uses the first meaningful words of the operator
 `title` or the first prompt line. This step is reported as the `naming`
 worktree phase before any Git progress. An operator `title` is never replaced.
 
-`model`, `thinking` and `fast` are optional initial session preferences selected in New
-Session. `model` uses canonical `provider/id` form: the first slash separates the
+`model`, `thinking`, `fast` and `autonomous` are optional initial session preferences selected in New
+Session, and so is `autonomousMode` (`off`, `plan-first` or `full-auto`, which wins over `autonomous`). `model` uses canonical `provider/id` form: the first slash separates the
 provider from the complete model ID, which may contain further slashes (for
 example, `vercel-ai-gateway/anthropic/claude-opus-5.5`). Neither part may be empty
 or contain whitespace. `thinking` accepts `off`,
 `minimal`, `low`, `medium`, `high`, `xhigh`, `max` or `ultra`; PI clamps it to the levels
 the model has (see `POST /__hui/sessions/:id/thinking` for `ultra`). `fast` is a boolean (default false; see
-`POST /__hui/sessions/:id/fast`). Without `model`, the session
-uses `settings.models.primary` when one is set, otherwise PI's default. All are persisted before the
-runtime starts; `model` and `thinking` are passed to PI on its first launch as well as later reopen,
-and HUI turns `fast` on as soon as the runtime has started.
+`POST /__hui/sessions/:id/fast`), and so is `autonomous` (see `POST /__hui/sessions/:id/autonomous`). Without
+`model`, the session uses `settings.models.primary` when one is set, otherwise PI's default. All are persisted before
+the runtime starts; `model` and `thinking` are passed to PI on its first launch as well as later reopen, and HUI turns
+`fast` and `autonomous` on as soon as the runtime has started, so the first prompt already runs in the mode.
 
 `worktree` is optional and defaults to false. `baseRef` optionally selects any
 local branch, known remote branch or commit resolvable by Git. When `worktree`
@@ -3267,9 +4732,9 @@ uses the matching subdirectory in that checkout. If session persistence fails, H
 rolls back only the branch and worktree created by this request, there. Deleting
 the session preserves both.
 
-The backlog start dialog defaults to Branch as soon as repository inspection
-completes. Both modes share a ref picker initialized to `defaultBranch`; switching
-modes preserves the ref. Only Worktree asks for and submits `branchName`.
+New Session starts in Branch unless its group selects a mode. Both modes share
+a ref picker initialized to `defaultBranch`; switching modes preserves the ref.
+Only Worktree asks for and submits `branchName`.
 
 `branchName` is an optional human-entered suffix; when absent it is generated as
 described above. HUI normalizes it and applies the configured branch prefix.
@@ -3424,9 +4889,10 @@ incoming frame reconnects only the event socket. The HTTP send keeps its own
 outcome and is never cancelled or replayed by that check. On a duplicate it
 drops its local copies of the message. The ids live in the gateway's memory: a
 resend that arrives after a gateway restart is sent again. Output arrives over the event stream. Prompts are rejected while a turn
-is pending or streaming, with a 409 and a message saying so. Images may form a
-prompt by themselves. Other files are stored under HUI's config directory and
-passed to PI as paths; they require prompt text.
+is pending or streaming, with a 409 and a message saying so. An accepted
+attachment of any kind may form a prompt by itself: an image goes to the model
+natively, a file is stored under HUI's config directory and passed to PI as a
+path. Only a prompt with neither text nor attachments is refused.
 
 PI extension commands delay their prompt RPC acknowledgement while waiting for
 interactive input. Receiving `extension_ui_request` is treated as acceptance so
@@ -3442,10 +4908,13 @@ and the decoded total to 16 MB. Base64 must be canonical; image MIME types are
 PNG, JPEG, GIF or WebP. Display names may contain Unicode and spaces, but must
 be 1–128 characters, cannot be `.` or `..`, and cannot contain `/`, `\\` or
 control characters. The browser enforces the same count, byte, type and name
-limits before upload. File uploads receive immutable UUID-backed paths, so a
-later upload with the same display name cannot replace bytes PI is still
-reading. If prompt or queue acceptance fails, only files created for that
-rejected request are removed.
+limits before upload, and its refusal names the limit it broke: a size refusal
+points at the Files pane, which takes up to 2 GB per file, except in a
+conversation on a remote worker, which has no Files pane and gets the same
+sentence alone, while a ninth attachment says to send the rest in another
+message. File uploads receive immutable UUID-backed paths, so a later upload with
+the same display name cannot replace bytes PI is still reading. If prompt or
+queue acceptance fails, only files created for that rejected request are removed.
 
 Because PI's image content does not carry filenames, HUI appends a versioned,
 base64url attachment manifest to the message sent through PI RPC. PI persists
@@ -3463,8 +4932,9 @@ it returns `409`. HUI invokes PI's native `new_session` RPC, refreshes the new
 runtime identity and empty history, then stores the replacement `piSessionFile`
 in the existing HUI registry row. Title, group, cwd, model and thinking
 preferences remain attached to that row. PI's previous JSONL is left untouched,
-and `/clear` itself is not added to either transcript. A bot's chat answers 409
-([a forever chat](#a-forever-chat)). A registry persistence
+and `/clear` itself is not added to either transcript. A bot's chat clears too:
+its OptChat memory starts over at the reset and stays empty after a restart
+(`cutoff.json`). A registry persistence
 failure is explicit because the live runtime has already moved to the fresh
 session and a later reopen may otherwise resume the previous pointer.
 
@@ -3524,7 +4994,14 @@ Returns `{ ok: true }` after the operation, or the existing 400 or 409 error.
 ### `POST /__hui/sessions/:id/follow-up`
 
 Uses the prompt body and attachment rules. Queues work for after the current
-agent run has completely settled.
+agent run has completely settled. A message in HUI's own editable queue keeps
+its attachments and sends them with its text when HUI hands it to the runtime,
+so `event: queue_update` and the snapshot's `queue.items` carry each one's name
+and kind (`QueuedAttachment`) for the row to draw as a chip; the image's bytes
+and the file's path stay in the gateway. Editing a queued row changes only its
+text, and steering it delivers its attachments too. A follow-up a runtime holds
+itself — a worker's streaming run, or a tracked prompt — is reported as text in
+`queue.followUp` alone, so its row draws no chips.
 
 ### `POST /__hui/sessions/:id/goal`
 
@@ -3539,6 +5016,12 @@ running). `resume` flips the status back to `active` and, when the session is
 idle, queues HUI's continuation turn. `pause` and `clear` never start work.
 Pausing a goal that is not active, resuming one that is neither paused nor
 blocked, and changing a goal on a worker's session are `400`.
+
+The returned `SessionView.goal` carries the goal's `metric` and its `attempts`.
+`start` replaces the goal and its log with the new goal; `clear` removes both.
+This route never records an attempt: only the agent's `record_goal_attempt` tool
+appends one. A paused or blocked goal still accepts attempts, while a complete
+one refuses them and keeps its log as it was.
 
 While a goal is `active`, each request's system prompt carries a `hui_goal`
 section with the objective. When such a turn settles cleanly, HUI queues
@@ -3562,7 +5045,8 @@ persists the session preference. The composer offers only the model's
 `thinkingLevels`. Switching to a model without the level fits it to that model
 (the next level up it has, else its highest; `event: thinking_level` says which).
 The registry keeps the chosen level, and a Durable session switched back to a
-model that has it uses it again.
+model that has it uses it again. It works while a turn is running: the level
+applies from the session's next model request onward.
 
 `ultra` is HUI's, after OpenClaw: the model is sent its highest level (PI's
 `max`, clamped), and while the session stays on it each request's system prompt
@@ -3589,12 +5073,56 @@ mode: Anthropic's `speed: "fast"` with the `fast-mode-2026-02-01` beta, or
 OpenAI's `service_tier: "priority"` (a tier the request already names is kept).
 Requests to other models are unchanged, and a run Durable resumes by itself
 while the store opens sends its first request before HUI turns fast mode back
-on. A provider or proxy that does not offer
+on. It works while a turn is running: the speed applies from the session's next
+model request onward. A provider or proxy that does not offer
 the mode may refuse the request or serve it at standard speed; PI prices
 OpenAI's priority tier, but HUI's cost estimate does not include Anthropic's
 fast-mode premium. 400 when the runtime cannot change speed (PI SDK sessions)
 or the session is not running; 500 when the registry write fails, after the
 session went back to its previous speed.
+
+### `POST /__hui/sessions/:id/autonomous`
+
+Accepts `{ "mode": "off" | "plan-first" | "full-auto" }`, or the older `{ "autonomous": boolean }` whose `true` keeps a
+mode that is still on and means `plan-first` otherwise. It applies the mode live, persists it with the session
+(`autonomous: true` and `autonomousMode` in the registry, both absent when it is off) and answers
+`{ "autonomous": boolean, "mode": "off" | "plan-first" | "full-auto" }`; every viewer gets `event: autonomous` with the
+same pair. A session whose registry record carries only the older `autonomous: true` reads as `plan-first`
+(`resolveAutonomousMode`). Autonomous mode is independent of the reasoning level and of fast mode.
+
+While it is on, each request's system prompt carries a `hui_autonomous` section naming the mode, and the session loads the
+staff pack's own skills (`staff/skills`): `chief-mode`, its playbooks, `delegate`, `verify`, `review`, `plan`, `decision`,
+`principles` and `ship`. It follows `chief-mode` inside its own session, in its own checkout, with its own subagents, and
+never creates another session for a phase. It plans first and submits the plan with `submit_plan`
+([The coordination tools](#the-coordination-tools)), written with the `technical-writing` skill (the goal, what changes,
+what stays, the evidence, the risks and where it will stop). In `plan-first` nothing is implemented before the answer: the
+call raises one card on the group's dashboard and the session ends its turn until the answer arrives as a message. In
+`full-auto` the plan is recorded on the dashboard with no card to wait on and the session carries on. A chief cannot see a
+widget, so a session a Chief of Staff supervises writes its plan as text.
+
+Where `sessions_spawn` is offered it then gives every step to a subagent, one task each, and spawns them without
+`worktree: true` so they share its own checkout, branch and pull request (an `explorer` or `planner` for the
+investigation, a `worker` per change, a fresh `verifier` for the checks, a `reviewer` for the diff, a fresh worker per fix
+round). It verifies, opens the pull request as a draft, and keeps it moving until its checks pass and no review comment is
+open. It never marks the draft ready for review, merges it or deploys: the operator does.
+
+A session a Chief of Staff starts with `create_session` carries `plan-first` from its creation, and its chief is the Chief
+of Staff of its group, else the Chief of Staff of no group (not an archived bot); a chief that already watches the session
+keeps it, and that watch is what makes it visible to the chief's `sessions_list`, `sessions_history` and
+`sessions_send`. HUI's own supervisor continues the session when it stops ([The supervisor](#the-supervisor)): nothing is
+written into a chief's chat and no bot turn is spent. A session the operator started is not given to a chief: its stops
+are reported in its own chat. Not continued at once: a stop while the session's subagents or watchers still work, a run
+the operator stopped, and a run that failed (it retries or shows its error). An active goal does not continue by itself in
+this mode: the session's supervisor takes the next step. Turning the mode off removes the section and takes back the watch
+HUI gave the chief; a chief's own watch stays, and so does one given before the gateway last restarted. A fork starts on
+`off`.
+
+Every Autonomous session also carries the shared `## Coordination` section composed for each request
+([The coordination tools](#the-coordination-tools)), so a compacted history never loses what its group is doing.
+
+400 when the session cannot carry the mode (a bot's chat, a subagent, a PI SDK session, a worker on an older release) or
+the body names none, or is not running; 500 when the registry write fails, after the session went back to its previous
+mode. `POST /__hui/sessions` takes `autonomousMode` the same way, and keeps it only for a Durable session.
 
 ### `POST /__hui/sessions/:id/question`
 
@@ -3620,13 +5148,8 @@ the gateway.
 Rename or regroup. Body carries only what changes:
 
 ```json
-{ "title": "new name", "group": "my-sessions", "pinned": true, "archived": false, "unread": true, "icon": "🚀", "stage": "testing" }
+{ "title": "new name", "group": "my-sessions", "pinned": true, "archived": false, "unread": true, "icon": "🚀" }
 ```
-
-`stage` is an operator placement and must be one of the four session stages, or
-`null` to clear it and hand the column back to the agent and pull-request
-signals (starting again from Investigation). `backlog` is a 400 ("Sessions
-cannot be moved to Backlog"), as is any other value.
 
 Title is trimmed and must be 1–200 characters. Group is trimmed and limited to
 200 characters; `pinned`, `archived` and `unread` must be booleans. `icon` is
@@ -3687,6 +5210,9 @@ data: { "level": "high" }
 
 event: fast
 data: { "fast": true }
+
+event: autonomous
+data: { "autonomous": true }
 ```
 
 While a turn is live, HUI keeps a replay projection of user messages, thinking,
@@ -3703,6 +5229,21 @@ and tool results (PI attributes nested tool and model calls to the calling tool'
 result). Prompt-cache refreshes are PI `usage` entries outside the conversation;
 they count toward the observability totals, not this per-run figure. Missing context or
 cost remains `null`/absent rather than being estimated by HUI.
+`usage.breakdown` is the one estimated figure, and only a Durable session reports it: its
+`system` prompt and the `tools` its context declares, the `toolResults` tool outputs, the `conversation` and the `summary`
+compaction left, each with its estimated `tokens` and, for tools, tool outputs and messages, the `count` it
+covers. A chat whose memory rewrites its request reports `memory` where the others report a
+conversation: what the prompt and the tools leave of the context is the view the request carries. The prompt and tools come from the system entries the conversation's context stores,
+so a conversation a restarted gateway or a fork reopened still splits, and a model that takes
+system messages mid-conversation reads every one of them where another reads only the replayed
+prompt. `usage.sessionTotal` is Durable's own ledger, summed: every model call the conversation made, each compaction summary
+and tool-side call included, since no entry holds those. `tokens` and `usd` are that sum (`usd` is null when no call
+carried a price), `reported` is false while neither ledger bucket holds a call, and `asOf` is when the view last read
+the ledger, which it does when the ledger changes during the run, after a run settles and after a compaction ends,
+never while drawing a snapshot.
+The browser fits those estimates to the reported `contextTokens` and labels them as estimates. A runtime that cannot split its context omits the field and
+the meter draws the plain bar. A bot's chat reads the bot's cost beside the session's through
+`GET /__hui/bots/:id/usage`, the same total its panel shows.
 `usage.sessionCost` is separate from that per-run figure: an extension that measured
 the whole session's cost from a source HUI cannot price reports it by appending a
 `hui.session-cost` entry with `{ usd, source, asOf }`, and the session's `usage`
@@ -3712,10 +5253,24 @@ stream receives a fresh snapshot as soon as a report is written outside a run; i
 never replaces the per-message or per-run figures, and an unreadable entry is
 skipped rather than shown as a zero. `GET /__hui/usage` treats it as the session's
 cost where the range covers that session.
+A snapshot also carries HUI's own latest measured model request for the session,
+`modelMetric`: decode speed, time to first token, prefill and cache. It is present only
+when the session has measured one, absent otherwise, never an empty or zeroed sample, so
+a page that attaches after the request was measured still draws the composer's last
+request.
 `historyRefreshed` is omitted/true on that path. When PI cannot refresh history,
 the adapter emits `settled` with `historyRefreshed: false`; HUI still returns to
 the runtime's reported status but retains and snapshots the live projection so
 the just-completed turn does not disappear.
+
+A snapshot's `subagents` carry each child's card (`SubagentTaskView`): the registry's own
+facts plus the live `model`, `costUsd`, `waiting` and `steps` of a child the gateway is
+following, read from the child's own session stream and kept in gateway memory only. A
+child's tool call or question sends its parent a state snapshot without a transcript
+change (`transcriptUnchanged`, so a `slim=1` stream leaves the transcript out), coalesced
+per turn of the event loop and never sent for an output delta; the monitor's own facts
+are bounded (at most eight steps). No task or report text is added, and a gateway restart
+leaves a finished child with only its registry card.
 
 The stream stays open across turns, sends a comment heartbeat so proxies do not
 close it, and ends with `event: closed` when the runtime exits.
@@ -3755,7 +5310,7 @@ browsers allow only six HTTP/1.1 connections per origin and a few split panes
 would otherwise stall every other request. Like terminal and browser streams,
 the upgrade also requires a same-origin `Origin` and an allowed `Host`, and it
 is refused with 403 otherwise. Each text message is
-`{ "event": "snapshot" | "transcript" | "event" | "status" | "model" | "thinking_level" | "fast" | "heartbeat" | "closed", "data": … }`
+`{ "event": "snapshot" | "transcript" | "event" | "status" | "model" | "thinking_level" | "fast" | "autonomous" | "heartbeat" | "closed", "data": … }`
 with the SSE payloads above, beginning with the snapshot. An upgrade URL with
 `&slim=1` asks for snapshots without `transcript` when it has not changed: one
 that only updates watchers, task suggestions, questions or subagents. With
@@ -3798,6 +5353,19 @@ recent request the same way, because a failed answer stays out of the model's
 context and a bare nudge leaves it nothing to resume. Any other session returns
 400. Running, queued or waiting sessions return 409.
 
+### `GET /__hui/sessions/:id/time-split`
+
+Returns `SessionTimeSplit`: `{ "workingMs": number, "toolMs": number, "waitingMs": number, "idleMs": number }` for the session's current Durable conversation, read newest first in pages (20, then 200) with a macrotask yield between pages. Only user, assistant and tool-result messages with a finite non-negative timestamp are read; system, compaction, reset, call and extension entries are skipped, so earlier work stays counted across a `/clear`. A rewind continues in a new conversation and reads only its history.
+
+The four parts are disjoint and sum to the recorded span, from the first counted timestamp to the last entry's end (an answer's `timestamp + durationMs` when that is later). There is no trailing wait after the last entry.
+
+- **workingMs** is the sum of assistant message `durationMs`. When an answer that used tools has no duration, it runs to the earliest start its declared tool results prove (`timestamp - durationMs`, or the result's timestamp without one); an answer with no duration and no tool result adds no working time.
+- **toolMs** is the union of `[timestamp - durationMs, timestamp]` over tool results, so overlapping parallel calls count once. A result without a duration runs from the end of the answer that declared it to its own timestamp.
+- **waitingMs** is the time from the end of a finished non-tool answer to the next operator message. HUI control prompts, subagent completion events, supervisor continuations, routines, triggers, other bots and other agents' messages are not the operator; the pause before one of those is idle.
+- **idleMs** is the rest of the span, including gaps no recorded duration proves and pauses before non-operator input. Where intervals overlap, Working wins over Tool calls, which wins over Waiting on you.
+
+Sessions on a remote worker, or still on PI's worker without a `durable:<id>` reference, return 409 with `SessionError` and are not read here; a PI session appears once `hui doctor --fix` moves it. An unknown session returns 404 and an unreadable Durable store returns 502. Nothing is cached or persisted.
+
 ### `GET /__hui/sessions/:id/models`
 
 Returns `{ "models": RuntimeModel[] }` from the live runtime. A session that is
@@ -3815,6 +5383,8 @@ the live switch but HUI cannot write the choice, HUI first restores PI to the
 previous model and returns 500. If PI also refuses that compensation, HUI emits
 the actual live `model` plus an explicit SSE `error`, then returns 500; this
 prevents the UI from continuing to display the durable-but-no-longer-live model.
+It works while a turn is running: the model applies from the session's next
+model request onward.
 
 ### `POST /__hui/sessions/:id/abort`
 
@@ -3838,8 +5408,11 @@ branch, where PI persisted that prompt when it accepted it. A prompt PI refused
 offers no rewind. The abandoned branch remains in PI's
 append-only tree. An active run is stopped
 before the branch changes; queued or waiting sessions return 409, and an
-unknown entry, or a rewind while PI is still compacting, returns 400. A bot's
-chat answers 409 ([a forever chat](#a-forever-chat)).
+unknown entry, or a rewind while PI is still compacting, returns 400. On a Pi
+Durable bot's chat the rewind keeps the bot: the fork carries the bot's document
+and OptChat, its memory is rebuilt from the kept branch, and the abandoned
+branch's memory is forgotten ([a forever chat](#a-forever-chat)). A rewind to
+before the chat's first message clears it instead (the chat stays the bot's).
 
 A compaction only applies while its entry is on the active branch. Rewinding
 behind it to a point inside the window PI kept verbatim appends the same
@@ -3868,8 +5441,9 @@ exists removes it. Remote workers refuse worktrees (400). The new record takes t
 source's `cwd` (or the worktree), `worker`,
 `group`, `tool`, `model` and `thinking`, is titled `<title> (fork)` and
 carries none of its organizer fields (`pinned`, `unread`, `icon`,
-`jiraIssues`, `stage`). The copy keeps the Durable agent as of the fork entry
-and starts without OptChat; without a worktree no Git state changes. A malformed body, an entry
+`jiraIssues`). The copy keeps the Durable agent as of the fork entry
+and carries its documents, so a copy of a conversation with OptChat keeps it (a bot's chat itself answers 409, below). Without a worktree no Git state changes.
+A malformed body, an entry
 that is unknown or still waiting on its tool calls, or a session whose runtime
 cannot fork (PI) returns 400. A bot's chat answers 409
 ([a forever chat](#a-forever-chat)).
@@ -3890,9 +5464,12 @@ continues, including a compaction summary that is the whole context after a
 rewind. When the tail is a normally
 completed assistant response, HUI instead sends one explicit continuation
 prompt ("Continue from where you left off…") as a normal user turn. Running, queued or waiting sessions return 409.
-A runtime without prompt-free continuation, such as Pi Durable, returns 400 with
-the reason; the error notice and the interrupted banner resume it through
-`POST /__hui/sessions/:id/continue`.
+A runtime without a prompt-free continuation, such as Pi Durable, takes that
+prompt path for every resume: HUI sends its continuation prompt ("Continue from
+where you left off.") as a normal user turn, so Resume works on the default
+runtime and the user message it appends is what the transcript shows. The error
+notice and the interrupted banner in the conversation resume such a session
+through `POST /__hui/sessions/:id/continue`.
 
 ### Subagent completion events
 
@@ -3915,7 +5492,37 @@ Accepts `{ "question": "which file are we editing?" }` and returns
 `{ "question", "answer", "model" }`. HUI sends at most 12,000 characters of
 visible session context through a separate in-memory utility-model call with
 tools and thinking disabled. Nothing is written to PI's transcript. The browser
-renders the result in an ephemeral side rail; `/side` is an alias for `/btw`.
+renders the result in the conversation's Side chat Work view; `/side` is an alias
+for `/btw`.
+
+### `POST /__hui/prompt/improve`
+
+The composer's rewrite button: the utility model deepens the draft prompt the
+operator is still writing and returns that text, never an answer to it.
+
+- The body is `{ "prompt": "<the draft>" }`, plus `{ "sessionId": "<id>" }` from
+a draft written inside a conversation. The model is Settings' utility model, with
+the `/btw` fallback to the primary; a client never names one.
+- It answers `{ "prompt": "<the rewritten draft>", "model": "provider/id" }`.
+The prompt says to keep the operator's intent, language, file paths, code,
+commands, identifiers and numbers exactly as written, to add no requirement they
+did not ask for, and to state the goal, the constraints that matter and what
+evidence would prove it done; only that text comes back.
+- With a known `sessionId`, the call also carries the session's working directory
+(its home directory for a remote session, as `/btw` does) and at most the last
+12,000 characters of the transcript the live snapshot already holds. It never
+reads the durable store or a transcript file, so the call costs what one side
+question costs whatever the conversation's length. It goes through a separate
+in-memory utility-model call with tools and thinking disabled, written nowhere.
+A `sessionId` this gateway does not know, or none at all, sends no context: the
+call runs with the gateway's home directory and no transcript, and answers 200.
+A session that has just started can lag the registry, so an unknown id is never
+an error the composer would show.
+- An empty or whitespace-only prompt is 400 before any model call, and so is a
+draft over 32,000 bytes; no utility model is 412 with `Choose a utility model in
+Settings → Models before rewriting a prompt.`; a method other than POST is 405. A
+failing utility call is 502 with its message, and a client that goes away ends
+the call instead of answering it. The call has a 30-second ceiling.
 
 ### `GET /__hui/directories?q=<prefix>[&worker=<id>]`
 
@@ -3941,9 +5548,10 @@ Returns the whole scheduler snapshot:
 The scheduler and its store are HUI-owned (`~/.config/hui/automation.json`); PI
 has no scheduler contract to reuse. A malformed store is reported and never
 replaced by a later mutation. Each task (`AutomationTask` in `server/api/automation.ts`) has
-`id`, `name`, `description`, `sessionId`, `prompt`, `schedule`, `enabled`,
-`timeoutSeconds`, `createdAt`, `updatedAt` and `nextRunAt`, and three optional
-fields, absent from tasks written before them (which load unchanged; a value
+`id`, `name`, `description`, `sessionId`, `prompt`, `kind`, `schedule`, `enabled`,
+`timeoutSeconds`, `createdAt`, `updatedAt` and `nextRunAt`, one optional field of
+its own (`script`, on a `"script"` task), and three optional fields, absent from
+tasks written before them (which load unchanged; a value
 that isn't valid is left out rather than failing the store):
 
 - `createdBy`: `{ "kind": "operator" }` for a task made through these routes (the
@@ -3955,14 +5563,50 @@ that isn't valid is left out rather than failing the store):
 
 Runs retain their existing statuses. Optional additive fields are `attempt`
 (one-based), `deadlineAt` (ISO), `retryAt` (ISO while safely waiting for another
-attempt), `failure: { kind, needsAttention }`, and `delivery: { text, before,
-requestId? }` (the persisted dispatch checkpoint, not a public mutation input).
+attempt), `failure: { kind, needsAttention }`, `delivery: { text, before,
+requestId? }` (the persisted dispatch checkpoint, not a public mutation input),
+`kind` (what the task that produced the run does, `"prompt"` or `"script"`) and
+`output` (what a script run printed, at most 8000 characters).
 Old records remain readable without these fields. The store version remains 1;
 there is no separate scheduler, migration or abandoned state.
 
+`kind` is `"prompt"` or `"script"` and decides what a run does. A **prompt**
+task sends `prompt` and its run completes when that turn settles. A **script**
+task holds `script` (JavaScript run in the gateway's codemode sandbox, 1–20000
+characters) and an empty `prompt`; its run executes the script, reports what it
+printed through `text()` or `console` as `output`, and completes at dispatch, not
+when the model settles. What a script is handed is `tools.bash` and
+`hui.prompt` (plus the sandbox's own `text`, `console`, `store` and `load`);
+`tools.bash` is a shell, so a script reaches what its shell reaches. A script
+that sends nothing delivers nothing and spends no model turn, and a script that
+calls `hui.prompt(text)` sends that one prompt (1–20000 characters; a second
+call is refused), or skips the run when the target session is busy. A bot's chat
+keeps its own routine delivery, which waits for the turn. A failing script
+records its error and the output it printed first. A task written before
+scripts, or by hand without `kind`, is a `"prompt"` task and loads unchanged.
+`script` is absent from every prompt task.
+
+Script tasks need Settings → Tools → Codemode on. With it off, creating one,
+changing its script or turning a prompt task into one is a 400 ("Settings →
+Tools → Codemode is off. Turn it on to run a script automation."); editing a
+script task without touching its kind or script (pausing it, say) is allowed,
+and a run of one already stored fails with the same words recorded as its error.
+A script runs in the gateway's own shell, so its target must be a session this
+machine runs: a worker session is a 400 ("A script runs on the gateway, so it
+needs a session on this machine."), and a run of such a task already stored
+fails with the same words. A script run that produced a prompt is never run
+again: a gateway that restarts mid-run ends it `failed` with `failure.kind`
+`"interrupted"` and `needsAttention`, and its error names the prompt and says
+the chat has to be checked before running it again. A script run that sent
+nothing is marked `failed` like any other interrupted run and may be run again.
+
 ### `POST /__hui/automation/tasks`
 
-Body: `{ "name", "description"?, "sessionId", "prompt", "schedule", "enabled"?, "timeoutSeconds"? }`.
+Body: `{ "name", "description"?, "sessionId", "prompt", "kind"?, "script"?, "schedule", "enabled"?, "timeoutSeconds"? }`.
+`kind` is `"prompt"` (the default when absent) or `"script"`. A prompt task needs
+`prompt`; a script task needs `script` and leaves `prompt` empty or omitted — a
+non-empty one is refused ("A script task sends what its script asks for; leave
+the prompt empty.").
 `schedule` is one of `{ "kind": "at", "at": ISO }`,
 `{ "kind": "every", "everyMs": number }` (one minute minimum) or
 `{ "kind": "cron", "expression": "m h dom mon dow", "timezone": IANA }`.
@@ -4003,6 +5647,8 @@ returns 404; deleting a task whose run is still in flight returns 409 (a bot
 removing its own routine from that routine's turn is the one exception, above).
 Changing an in-flight task's target, name or prompt also returns 409: stop its
 run first, so a pending retry cannot silently become a different occurrence.
+Changing what it does (`kind` or `script`) is refused the same way while a run is
+in flight.
 Pausing or changing future scheduling/limits remains allowed.
 
 `hui schedule` (alias `schedules`) drives these routes from a terminal for every
@@ -4010,7 +5656,10 @@ task: `list [--bot <bot> | --session <session>]`, `show`, `add`, `edit` (only th
 flags given; `--bot` or `--session` moves a task, `--until ""` and `--runs ""`
 clear the limits), `pause`, `resume`, `run` and `remove`, naming a task by id or
 exact name and a session by id or exact title (from `GET /__hui/sessions`).
-`hui bot routine …` runs on the same code.
+Every update it sends carries the task's own `kind` (and `script`), so pausing or
+rescheduling a script task keeps it one. It never rewrites what a script task
+says: `edit --prompt` or `--description` on one is refused, pointing at Settings →
+Automation. `hui bot routine …` runs on the same code.
 
 ### `POST /__hui/automation/tasks/:id/run`
 
@@ -4086,9 +5735,11 @@ entries already counted stay counted, so a fork made afterwards does not add its
 inherited history again. Newer local Durable sessions can reuse the scan when
 existing sources and their order remain unchanged and the new sources were not
 already represented through inherited history. Removals, changed sources, older
-claimants and ambiguous additions require a full read. Visible metadata is
-refreshed even without a newer activity clock. `refresh=1`, and the first read in
-a zone after the gateway starts, read every history. Concurrent requests share
+claimants, ambiguous additions and a smaller registry require a full read.
+Visible metadata is refreshed even without a newer activity clock. `refresh=1`
+always reads every history. The counters a scan produced are kept per time zone
+in `usage-cache.json`, so the first read in a zone after the gateway starts
+resumes from them and reads only newer entries. Concurrent requests share
 compatible registry snapshots and full reads; a forced refresh waits for an
 incremental scan and then reads in full. Compaction completion updates activity
 even when no dated entry was added.
@@ -4263,27 +5914,204 @@ fields unchanged. Mapping and contrast adjustment happen when HUI applies the th
 ### `GET /__hui/settings`
 
 Returns the normalized HUI `Settings` document, including `BrowserSettings`
-and `VscodeSettings`. Missing or malformed saved settings use the defaults.
+and `VscodeSettings`. Missing or malformed saved settings use the defaults. The
+document holds only what the gateway owns: it carries no style, theme, color mode,
+accent, typeface, text size or chat preference, because those belong to the
+device that shows them (see [HUI-owned presentation state](#hui-owned-presentation-state)).
 
 ### `PUT /__hui/settings`
 
 Normalizes and saves the supplied settings, then returns the saved `Settings`.
 Missing or invalid fields use their defaults rather than the previous values.
 The gateway applies the settings to its running services. Neither route changes
-PI's configuration.
+PI's configuration, and neither carries this device's appearance.
+
+### `POST /__hui/notifications/test`
+
+Publishes one test message to `Settings.notifications.ntfy` and answers
+`NotificationTestResponse` (`{ "sent": true }`). A blank or malformed topic, an
+unreachable server, or a refusal answers 400 `{ "error": string }`; the message
+never names the topic. Any method but POST is 405.
+
+### `GET /__hui/notifications/push`
+
+Returns `PushStatusResponse`: `publicKey`, the gateway's VAPID public key as the
+uncompressed 65-byte P-256 point in base64url, and `devices`, each
+`{ id, createdAt, device? }` where `id` is a digest of that subscription's
+endpoint and `device` the label the browser gave itself. No endpoint, no
+subscription key and no private key is ever in the answer. Any method but GET
+answers 405 `PushError` (`{ "error": string }`).
+
+### `POST /__hui/notifications/push/subscribe`
+
+Accepts `PushSubscribeRequest` (`{ "endpoint": string, "keys": { "p256dh":
+string, "auth": string }, "device"?: string }`) and answers
+`PushSubscribeResponse` (`{ "subscribed": true, "id": string }`). The endpoint
+must be an `https:` URL with a host and no credentials in it, or the loopback
+`http:` one a push service on this machine has; any other address answers 400
+`{ "error": "A push subscription endpoint must be an https: URL." }`, and neither
+an endpoint nor a key is ever repeated in a refusal. The same endpoint again
+replaces its key set, which is what a browser's rotation is, and past 20
+devices the oldest is dropped. A body that is not JSON, or that lacks `p256dh`
+or `auth`, answers 400 with the shape it needs. Any method but POST is 405.
+
+### `POST /__hui/notifications/push/unsubscribe`
+
+Accepts `PushUnsubscribeRequest` (`{ "endpoint": string }`) and answers
+`PushUnsubscribeResponse` (`{ "removed": boolean }`), `false` for an endpoint
+that was not subscribed: forgetting an unknown device is not an error. A
+malformed body is 400. Any method but POST is 405.
+
+### `POST /__hui/notifications/push/test`
+
+Seals one test message per stored subscription, publishes it, prunes the
+subscriptions a push service answered 404 or 410 for, and answers
+`PushTestResponse` (`{ "sent": number, "devices": number }`): how many push
+services accepted of how many devices are subscribed. The route answers 200
+with those counts whenever Web Push is on and at least one device is
+subscribed, including when no push service accepted any of them; a refusal that
+only some services made, or all of them, is recorded in diagnostics and is not
+the route's answer. 400 `PushError` (`{ "error": string }`, naming no endpoint
+or key) is for exactly three cases: Web Push switched off (`Turn on Web Push in
+Settings → Notifications → This device, then send the test again.`), no
+subscribed device (`Subscribe this device in Settings → Notifications → This
+device, then send the test again.`), and a malformed request. Any method but
+POST is 405.
+
+### `GET /__hui/ext`
+
+Returns `ExtensionsResponse`: every directory under `$XDG_CONFIG_HOME/hui/extensions`
+plus every id the enable store lists, sorted by id. Each `ExtensionStatus` carries
+the extension's `id`, `name`, `description`, `enabled`, its `routes` metadata, `panel`
+(`title` and `entry`) when it ships a sandboxed panel, its declared `prompt` sections
+and agent `tools` (with each tool's declared and `ext_<id>_<name>` runtime name) when
+it declares them, its `version` and `engines`, its `mode` (`in-process` or `process`) and
+`restarts` count, and a `state` of `loaded`, `disabled`, `failed` or `missing`;
+`error` explains a failure. `reloadedAt` marks a successful reload.
+`storeError` appears when `extensions.json` cannot be read; the list then behaves as
+if nothing is enabled. Listing rescans the directory, but it never imports an
+extension: a disabled extension stays `disabled` and its module is never loaded.
+
+### `PUT /__hui/ext/:id`
+
+Accepts `ExtensionToggleRequest` (`{ "enabled": boolean }`), persists the choice to
+`extensions.json` (atomic write, mode 0600) and reconciles the running set before
+answering `ExtensionStatus`. Enabling imports the module and registers its routes
+without a restart; disabling removes them immediately, although Node keeps the
+module cached. The choice is recorded, not a promise it loaded: an extension whose
+manifest or import fails answers 200 with `state: "failed"` and its `error`. An id
+with no directory returns 404, a malformed body 400, any other method 405.
+
+### `POST /__hui/ext/:id/reload`
+
+Re-imports the extension's entry module with a cache-busting URL and returns
+`ExtensionStatus` with `reloadedAt`. Its routes and panel files use the new table at
+once, its prompt text on the next assembly and its tools on the next new Durable
+session. A failed reload answers 200 with `state: "failed"` and the error, and
+withdraws the routes; an unknown id is 404. `reload` is a reserved path for an
+extension's own routes.
+
+### Process-mode extensions
+
+A manifest may set `mode: "process"`; the extension then runs in one child process
+the gateway supervises (at most eight at once). Its routes and streams are forwarded
+over a newline-framed, versioned protocol, its prompt text travels at start, and its
+tools are refused (`tools require in-process mode`). A crash restarts it after 1, 2
+and 4 seconds, answering `503 { "error": "extension process is restarting" }` while
+it is down; three crashes in five minutes leave it `failed` until a reload. This is
+crash isolation, not a security sandbox: the child runs as the same user with the
+same file access.
+
+### Extension panel files
+
+An extension with a `ui` manifest entry ships its panel's files under the gateway
+prefix `/__hui/ext-ui/<id>/<path>`, mapped to the extension's `ui/` directory. They
+are served **before** the `x-hui` gate, like the widget sandbox page, because an
+iframe cannot send that header; they are public to anyone who can reach the gateway
+and must hold no secrets. Only files inside that `ui/` directory are served
+(realpath containment; symlinks that leave it are refused), only these types:
+`html`, `js`, `mjs`, `css`, `json`, `svg`, `png`, `webp`, `jpg`, `jpeg`,
+`woff2`; at most 10 MiB each; `GET` and `HEAD` only. Every response carries
+`no-store`, `nosniff`, cross-origin CORP (the sandboxed frame's opaque origin is
+cross-origin to the gateway), no referrer, a restrictive permissions policy, and a CSP whose `sandbox` makes the document an opaque origin, whose
+sources are limited to that extension's own prefix, and whose `connect-src 'none'`
+blocks every network call: a panel's only channel is its parent bridge. Files are
+served only while the extension is enabled and loaded.
+
+### Extension routes
+
+An installed extension answers under `/__hui/ext/<id>/<path>`, where `<path>` is one
+to four `/`-separated segments it declares. Any of the five JSON methods is allowed.
+The `x-hui` gate applies unchanged: a request without the header is rejected before
+extension code runs, and the same diagnostics hook records the outcome. Each answer
+is a `PluginPayload` (a JSON object HUI does not type) or a `PluginError`
+(`{ "error": string }`); extension payloads are deliberately absent from
+`docs/api.schema.json` because they exist only at runtime. Request bodies are the
+ordinary 64 KiB JSON body; an answer is at most 256 KiB and cannot set headers,
+stream, redirect or return a file. Unknown ids and paths return 404, a wrong method
+405, invalid JSON 400, an oversized request 413, and a handler that throws or
+returns something other than a JSON object 500 `{ "error": "extension failed" }`.
+
+A route declared `stream: true` answers `text/event-stream` instead: its handler
+returns `{ events }`, an async iterable of JSON objects, and each object becomes one
+unnamed `data:` event, with a heartbeat comment while it waits. Caps: ten minutes,
+5 000 events, 256 KiB per event and 5 MiB in total; a throw, an oversized event or a
+cap ends the stream with one `event: error` carrying the reason (and one
+diagnostic), and a client that leaves aborts the handler's `signal`. A streaming
+route's metadata carries `stream: true`.
+
+Extensions are trusted local code: they run in the gateway process with the
+gateway's access to the machine, its credentials and its data, exactly like a PI
+extension. There is no sandbox, no permission prompt and no timeout. The manifest's
+`apiVersion` must be `1`; any other value refuses to load with a named reason. HUI
+ships packaged extensions beside `skills/`; their page defaults are enabled until
+the operator's `extensions.json` exists, and a config extension with the same id
+overrides one. Extensions the operator installs start disabled.
 
 ### HUI-owned presentation state
 
-`PUT /__hui/settings` also persists the validated `#rrggbb` accent override,
-independent `fontUi` and `fontChat` choices from HUI's bounded OpenClaw font
-catalogue, a `fontTerminal` local family name (1–128 characters, default
-`JetBrains Mono`; blank or invalid values reset to default), the shared `textScale`,
-OpenClaw-compatible HUI chat preferences (`messageWidth`,
-`collapseTaskProgress`, `sendShortcut` and `githubEmbeds`),
-[`power`](#macos-power), the Git workspace `branchPrefix` (`feature/` by default),
-Profile presentation fields and reversible Labs flags (`labs`:
-`denseObservability`, `detailedDebug` and `dashboard`, each off unless
-explicitly `true`).
+The gateway's `settings.json` keeps what a gateway owns, not what a screen owns.
+It holds [`power`](#macos-power), the Git workspace `branchPrefix` (`feature/` by
+default), Profile presentation fields, the gateway's own `name` (trimmed, at most 60
+characters, `""` by default; empty means this machine's hostname, which is what
+`GET /__hui/health` and the browser show), reversible Labs flags (`labs`:
+`denseObservability`, `detailedDebug` and `factory`, each off unless explicitly `true`;
+`factory` is the Software Factory preview opt-in that Labs → *Software Factory (Preview)*
+saves) plus the top-level Factory settings object (`factory`: `nodeRoutes`, a map from a
+pipeline node id to the subagent route name its attempts run on, both short identifiers and
+at most 64 entries, empty `{}` by default) and
+one `chat` object holding a tool's own mark and icon file per CLI or tool name
+(`toolMarks`, `toolIcons`; the icon files live in the gateway's config directory,
+so every device reads the same maps).
+
+Appearance is not there. A style, theme, color mode, accent, interface, chat-prose or
+terminal typeface, text size and the chat preferences (`messageWidth`,
+`sendShortcut`, `githubEmbeds`, `datadogEmbeds`) belong to
+the client that shows them, and are kept in that client's own storage under the
+versioned `hui.appearance.v1` key: one gateway serves many screens and people, so
+two clients must be able to disagree, and a phone's WebView keeps its own copy per
+app install. A device that stored nothing starts from HUI's defaults rather than
+from the gateway's old values, and corrupt or absent storage reads as those
+defaults. The desktop app's native window chrome follows the mode the page reports
+to it over a preload bridge and keeps the last one in its own `userData`.
+`hui doctor` reports a `settings.json` that still carries the moved keys and
+rewrites it without them under `--fix`, after writing the look alone (no chat
+preference: those are habits, not a screen) to `desktop-appearance.json` in the
+gateway's config directory as `{ format: 1, gateway, exportedAt, appearance }`.
+HUI's desktop app hands that seed to its page, which applies it only to a device
+that stored no appearance of its own and then marks it consumed; nothing is
+written when the look is only HUI's defaults. The seed is written on the
+gateway's machine, so a desktop app running elsewhere takes the file by hand.
+
+The style is `"hui"` (the default: today's look) or `"grok"`, and the page applies it as
+`data-style` on the document element. It changes type, geometry and label voice and
+no color. A record written before it existed has none, and a stored value this build
+does not know reads as `"hui"`, so the key and the version are unchanged. Choosing
+`"grok"` also writes the interface and chat-prose typefaces it pairs (`space-grotesk`
+and `geist`) into the same record, and leaving it for `"hui"` returns a typeface to
+HUI's default (`instrument-sans`) only if it still holds that value. A settings file
+never carries a style: the look `hui doctor` exports names none.
+
 These values affect HUI only. They never change PI configuration, provider
 identity, runtime permissions or transcripts.
 
@@ -4301,9 +6129,10 @@ merged back ahead of anything typed after it. This state never enters
 The OpenClaw-style layout is browser presentation state, not an HTTP resource or
 registry format. `hui.chat-split-layout.v1` in localStorage and browser history
 contain columns, pane IDs/session IDs, positive column/row weights and the active
-pane ID. `/sessions/:id` follows the active pane; query strings are dropped.
-Malformed records are ignored and deleted sessions are removed after registry
-loading.
+pane ID. `/sessions/:id` follows the active pane; a session's address focuses the
+pane that already shows it, and a session no pane shows replaces the active
+pane's; query strings are dropped. Malformed records are ignored and deleted
+sessions are removed after registry loading.
 
 ### Browser-owned Work pane
 
@@ -4452,16 +6281,70 @@ panes saved before the Work pane may still include `terminalId` (or
 `browser: true`); they still parse, and loading moves them into their
 conversation's Work pane. No HUI registry or PI transcript format changes.
 
+### Screen tool
+
+A session looks at the gateway host's own display with HUI's `screen` tool, and
+only while Settings → Tools → Screen is on (`settings.screen.enabled`, off by
+default); a call that arrives while it is off fails with the sentence that says
+where to turn it on, and a conversation whose tools run on a worker is refused
+with the sentence naming that worker, because the picture would be the wrong
+machine's. `screen {}` returns one still; `screen { waitMs }` (100–30000) holds
+until the screen changes and answers the frame that differed, or the newest one
+and a note that nothing changed. A call is a viewer of the device-wide capture:
+it starts the loop when nothing else watches and the last one stops it, and a
+call that fails releases its viewer in a `finally`, so no capture outlives it.
+The result is one JPEG plus `{ width, height, seq, capturedAt, backend }`; the
+still stays in the conversation it was taken in, like any image the agent
+presents. Nothing is stored, and read-only means no pointer, key or click.
+
 ### Managed browser API and tool
 
-`settings.json` gains `browser: { enabled, headless, executablePath }`
-(defaults `true`, `true`, `""`). Both switches are opt-out; the path is kept as
+`settings.json` gains `browser: { enabled, headless, executablePath, mirrorState, allowedOrigins }`
+(defaults `true`, `true`, `""`, `false`, `[]`). Both switches are opt-out; the path is kept as
 typed (bounded, no control characters) and validated by the gateway, which
 expands `~/` and a macOS `.app` bundle. An empty path auto-detects Chrome, Brave,
 Edge, then Chromium in the standard install locations and on `PATH`. Saving a
 changed mode or executable, or turning the tool off, stops a running browser.
 
 All routes use the `x-hui` guard.
+
+### `GET /__hui/screen`
+
+`ScreenStatus` `{ available, backend?, permission, reason?, display?, maxWidth,
+intervalMs }`: whether this gateway can capture its own screen and with which
+backend (`screencapture`, `grim`, `x11grab` or `gdigrab`), the platform's
+permission where it can be read (`granted`, `denied` or `unknown`; macOS only),
+the sentence to show when it cannot capture (`reason`), the captured display's
+size, the width frames are scaled to, and the shortest interval between them.
+Nothing is started by reading it. A headless gateway answers `available: false`
+with the reason that says so.
+
+### `POST /__hui/screen`
+
+`ScreenControl` `{ action: "start" | "stop" }` → `ScreenStatus`. `start` starts
+the capture loop if a viewer is connected and is a no-op otherwise; `stop` ends it
+for every viewer and is idempotent. An unavailable backend is 409 with the same
+`reason` the status route gives.
+
+### `POST /__hui/screen/connect`
+
+`ScreenViewConnection` `{ url: "/__hui/screen-stream?ticket=…" }`: a single-use
+ticket that expires after 15 seconds, bound to no conversation, because a screen
+belongs to the device.
+
+### `WS /__hui/screen-stream`
+
+The upgrade checks same-origin and the allowed Host, like terminal and browser
+streams. The server sends only `ScreenViewState`
+`{ type: "state", capturing, backend?, permission, reason?, display?, intervalMs, viewers }`,
+on connect and whenever it changes, then binary frames in the managed browser's
+own layout: a big-endian `u32` header length, the JSON header
+`{ tabId: "screen", width, height, seq }` the browser encoder writes for a device
+with no tab, and the JPEG bytes. A
+frame is sent only when the screen changed, at most every `intervalMs` (250 ms)
+and at most four times a second, scaled to at most `maxWidth` (1280 px). A slow
+client skips frames and then receives the newest. The client sends nothing; a
+read-only view has no control messages. Frames are never stored.
 
 ### `GET /__hui/browser`
 
@@ -4471,13 +6354,54 @@ Returns `BrowserStatus`.
 
 `BrowserControl` `{ action: "start" | "stop" }`, then `BrowserStatus`.
 
+### `POST /__hui/browser/cookies`
+
+`BrowserCookieImport` `{ path }` reads the operator's exported login from that
+absolute path and returns `BrowserCookieImportReport`
+`{ imported, expired, domains, applied, message }`. The file is a Playwright
+`storageState` document or a bare list of cookies, at most 4 MiB; only its
+cookies are imported, and `origins` and every other field are ignored. A session
+cookie is kept, one already expired is dropped and counted in `expired`, and a
+merge never replaces an unrelated cookie. `domains` is sorted and deduplicated;
+`applied` is `now` when the running browser took the cookies, or `next-start`
+when they wait in `browser/pending-import.json` (mode 0600) for the next launch,
+which pushes them once and deletes the file. Counts and domains are all an
+answer carries: a cookie's name or value is never returned, in `message` or
+anywhere else. A cookie whose name is not an RFC 6265 token, or whose value
+holds a `;` or a control character, returns 400 by its number and field and is
+never repeated back. A relative path, `-`, a path with a NUL, a missing path, a
+directory or a file over 4 MiB returns 400 with the reason, as does a body that
+is not JSON. An import that would not fit beside what already waits in
+`browser/pending-import.json` returns 409 and leaves that file as it was; a
+running browser that refuses the cookies answers 502. Any other method returns
+405, and any other failure returns 500.
+
+### `GET /__hui/browser/secrets`
+
+`BrowserSecrets` `{ secrets: [{ name, origin, createdAt }] }`: the operator's
+stored site secrets. A value never appears here, in a tool result or in a log;
+the file holding them (`browser-secrets.json`, mode 0600) is separate from
+`settings.json` because that one is mirrored to workers and echoed by the API.
+
+### `POST /__hui/browser/secrets`
+
+`BrowserSecretInput` `{ name, origin, value }` stores or replaces one and returns
+`BrowserSecrets`. `name` is 1–60 letters, digits, dots, dashes or underscores;
+`origin` is an exact http(s) origin (`https://app.example.com`, path and query
+dropped); `value` is at most 8 000 characters and is kept as typed. Malformed
+input returns 400 with the reason.
+
+### `POST /__hui/browser/secrets/remove`
+
+`BrowserSecretRemoval` `{ name }` deletes one and returns `BrowserSecrets`.
+
 ### `GET /__hui/browser/tabs/:tab/preview`
 
 `BrowserPreview` `{ image: "data:image/jpeg;base64,…" }` for one open tab.
 
 ### `POST /__hui/sessions/:id/browser/connect`
 
-`BrowserViewConnection` `{ url: "/__hui/browser-stream?ticket=…" }` for that conversation's live view.
+`BrowserViewConnection` `{ url: "/__hui/browser-stream?ticket=…", protoMin: 2, protoMax: 2 }` for that conversation's live view. A client must validate the integer supported range and append its chosen `proto` to the URL. A missing range is incompatible, not a legacy fallback.
 
 `BrowserStatus` (`server/api/browser.ts`, generated browser types in `src/api/schema/browser.ts`) reports the saved `enabled`, `headless`
 and `executablePath`, the resolved `executable` (`path`, `name`, `source:
@@ -4495,26 +6419,77 @@ without switching to it returns 409.
 The live-view ticket is single-use, expires after 15 seconds and is bound to
 one conversation (unknown conversations return 404). The WebSocket upgrade at
 `/__hui/browser-stream` also checks same-origin and the allowed Host, like
-terminal streams. The server sends JSON text messages:
+terminal streams. The gateway requires exactly one supported integer `proto` query parameter (currently `2`); a missing or unsupported protocol closes the upgraded socket with code `4406`, before attaching a viewer. The client treats this and a missing or disjoint advertised range as incompatible, disables input and offers a reload instead of retrying. The server sends JSON text messages:
 
-- `{ type: "state", running, mode?, tabs: [{ id, title, url }], current, watching, following }`
+- `{ type: "state", running, mode?, tabs: [{ id, title, url, quarantined?, inputOutcome? }], current, watching, following, handoff }`
   on connect and whenever the conversation's tabs, the agent's current tab or
   the process change. `watching` is the tab whose frames follow; `following` is
-  false while the viewer watches a tab other than the agent's.
+  false while the viewer watches a tab other than the agent's. `handoff` is
+  `null`, or `{ tabId, message, since, by, inputDeadline? }` while that tab waits for the
+  operator: `by` is `agent` while the agent waits on it and `operator` while they
+  hold a tab they took. `inputDeadline`, when present, is the ISO timestamp of the
+  pre-release margin. Each tab's `quarantined` says whether input may still
+  execute; `inputOutcome`, when present, is `{ cancelled, dropped, uncertain, releaseUnconfirmed }`.
+  The pane reports this outcome in its existing notice, independently per tab.
 - `{ type: "action", tabId, text, point?, at }` for each agent browser action.
   `text` summarizes it (for example `Clicked e2 (button "Greet")`) and never
   contains typed text; `point` is the viewport CSS pixel of a click or hover.
   On connect, the conversation's latest action is sent once right after the
   first state and before any frame, without `point`.
+- `{ type: "clipboard", text }` is the page's selected text, sent only to the
+  view that asked to copy it. The pane writes it to the device's clipboard; it is
+  never stored in the conversation.
 
 Frames are binary messages: a big-endian `u32` header length, a JSON header
 `{ tabId, width, height, seq }` (`width`/`height` are the viewport in CSS
-pixels) and the JPEG bytes. A frame is sent only when the watched page repaints,
-at most about every 100 ms; a slow client skips frames and then receives the
-newest. Switching tabs sends that tab's last frame at once. The only client
-message is `{ action: "select", tabId }`: a tab of the same conversation to
-watch, or `null` (or the agent's current tab) to follow the agent. The stream is
-view-only and never launches the browser.
+pixels), then two big-endian `u32` values `id` and `dropped`, then the JPEG bytes.
+These eight additive bytes hold a socket-wide frame ID wrapping at 2³² and the
+number of pending frames replaced since the previous sent frame or tab switch,
+saturated at 2³²−1. On receiving a valid frame message, the client sends the JSON
+text acknowledgement `{ "f": id }` (at most 16 UTF-8 bytes). A valid outstanding
+ID cumulatively acknowledges that frame and all earlier outstanding frames on
+the current tab; unknown and stale IDs do nothing. At most two frames are
+unacknowledged, with one newest pending frame retained. Switching tabs discards
+pending frames and old credit; IDs continue across switches. Closing discards all
+credit. The existing input `seq` acknowledgements are independent. Chromium's frame acknowledgements are paced at 33 ms
+while a handoff holds the watched tab and 100 ms otherwise. An acknowledgement
+allows a later frame only if the page repaints; it does not force a capture. A
+slow client skips frames and then receives the newest. Receipt acknowledgements bound unacknowledged network messages, not image decoding or painting: a slow decoder can still fall behind, and a corrupt JPEG can fail to paint after its receipt was acknowledged. Switching tabs sends that
+tab's last frame at once. After two seconds without a new frame for a live watched tab, the pane shows one accessible `No new browser frame` status while keeping the last frame visible. A static or quiet page may naturally send no frames; the notice does not mean an error. It clears on a new frame or when the tab closes.
+
+The client sends `BrowserViewControl`; anything else is ignored. `{ action:
+"select", tabId }` watches a tab of the same conversation, or `null` to follow
+the agent. `{ action: "takeover", tabId }` takes the conversation's own tab for
+the operator: their view stops the agent's run once, keeps the tab open and
+shows it, and asks again without stopping anything a second time. The rest
+reach the page only while that tab belongs to the operator, only for the
+conversation that owns it. Pointer, wheel, key, insert, copy and continue controls must
+also carry the `since` and `by` values from the current `handoff`; controls
+naming an earlier lease are refused even if it held the same tab. Lease `since`
+timestamps are distinct for successive leases within the running manager.
+A lease-bound control may also carry a nonnegative safe-integer `seq`. The gateway answers
+once with `{ type: "input", seq, accepted, reason? }` at admission, with refusal
+reason `congested`, `stale`, `closed`, or `invalid`. A client must handle unknown reason codes as a generic refusal and show the code. A malformed JSON object carrying
+such a sequence is refused as `invalid`; select and takeover do not take a sequence.
+Malformed JSON or an invalid sequence cannot be acknowledged. This acknowledges queue
+admission, not successful delivery to the page. Unsequenced controls remain supported
+and refusals are reported as actions. The gateway bounds queued input per lease and viewer;
+each accepted pointer press reserves capacity for its matching release from the
+same viewer. A disconnected viewer's undispatched controls, including Continue,
+are cancelled and its delivered held pointer is released when possible.
+Takeover does not carry lease identity. Accepted input is processed in order before settlement; settlement releases any held mouse button before returning control when the tab and browser are still available. A hard drain deadline cancels input not yet dispatched; already dispatched input may still execute. A tab with an unconfirmed Chromium input is quarantined from agent actions and takeover until Chromium answers or the tab ends. An unconfirmed mouse or key release is never retried: its late success clears its quarantine once other pending input settles, but a release error or tracking overflow keeps quarantine until the tab ends. Errors on other late input clear when it settles. A retired lease never resumes, even after quarantine clears. The handoff result reports `cancelled`, `dropped`, `uncertain`, `releaseUnconfirmed` on settlement, and `quarantined` reports the tab's current status. The input controls are: `{ action: "pointer", tabId, kind: "move" | "down" |
+"up", x, y, button: "left" | "right", clickCount? }` (a press, its moves and its
+release become the click, drag or double/triple click the page sees). The HUI view defers mouse and pen primary down until movement exceeds four screen CSS pixels or the pointer lifts; a stationary long press instead sends a right-button pair. Immediate-down and hold-to-repeat behavior are not preserved. Once a primary press is delivered, it cannot be cancelled or its page effects undone. A second touch after a sent press, or an input reset while the handoff is still active, releases the held press at its last sent position; that release can activate a page control and is not a cancellation. If a handoff ends before the view learns of it, the server releases a held press as it settles, provided the tab and browser still exist. The view also sends
+`{ action: "wheel", tabId, x, y, deltaX, deltaY }` (page CSS pixels, from the
+view's scaled frame; a two-finger touch pan sends accumulated midpoint displacement, with the opposite sign, at most once per animation frame). The view bounds its pending event count and pauses new input visibly when the socket stays congested, resuming after it drains; accepted releases and Continue remain ordered behind accepted input. A voluntary tab switch waits for this local queue to drain, no longer than five seconds or the handoff's input deadline, and reports locally queued controls cancelled at that limit. `{ action: "key", tabId, key }` (a key name such as
+`Enter`, `Tab`, `Backspace` or `a`, or a chord such as `Control+a`), `{ action:
+"insert", tabId, text }` for text the operator pasted into the page's focused
+element (1–1024 UTF-16 code units; it is never echoed in a state or action
+message; if the page has no editable focus, the field at the last press is
+focused first), `{ action: "copy", tabId }` to read the page's selected text and
+answer with a `clipboard` message and
+`{ action: "continue", tabId, since, by }`, which ends that lease. Every other message leaves the
+view untouched, and a view that never selects a tab can only watch.
 
 The PI tool `browser` uses the authenticated agent bridge in both SDK and CLI
 backends and is registered only while `browser.enabled` is on. Caller identity
@@ -4522,21 +6497,85 @@ comes from the per-conversation token. `action` is one of:
 
 | Action | Contract |
 | --- | --- |
-| `status`, `tabs` | Process state and this conversation's tabs; never launch the browser |
+| `status`, `tabs` | Process state and this conversation's tabs; never launch the browser, and `tabs` marks one left blank by the allowlist `(blocked: not in the allowed origins)` |
 | `open` | Launch lazily, open a tab, load `url` and return a snapshot |
-| `navigate`, `back`, `forward`, `reload` | Change the current (or `tabId`) tab's document and return a snapshot |
+| `navigate`, `back`, `forward`, `reload` | Change the current (or `tabId`) tab's document and return a snapshot; with an origin allowlist set, a page outside it is refused with 403 |
 | `focus`, `close` | Select or close one of this conversation's tabs |
-| `snapshot` | Accessibility outline; `interactive`, `query` and `maxChars` (500–40 000, default 12 000; 8 000 for page loads) narrow it |
-| `act` | `kind`: `click` (`double`), `type` (`text`, `append`, `submit`), `press` (`key`, optional `ref`), `hover`, `select` (`values`), `scroll` (`ref` or `deltaY`), `wait` (`text`, `textGone`, `selector`, `url`) |
+| `snapshot` | Accessibility outline; `interactive`, `query`, `maxChars` (500–40 000, default 12 000; 8 000 for page loads), `selector` to start at one element and `depth` (1–40) to stop after some levels; one level of child frames is inlined under its Iframe node; `diff: true` returns only what changed since the tab's previous whole snapshot |
+| `act` | `kind`: `click` (`double`), `type` (`text`, `append`, `submit`), `press` (`key`, optional `ref`), `hover`, `select` (`values`), `upload` (`files`, or `selector` for a hidden input), `scroll` (`ref` or `deltaY`), `wait` (`text`, `textGone`, `selector`, `url`, `state` with a selector) |
 | `text` | Visible text of `selector`, else the first article, main or body (default 12 000, at most 40 000 characters) |
-| `screenshot` | PNG image content for the model, the viewport, `fullPage` (at most 4096×8192) or one `ref`; `path` also saves the PNG (relative to the session directory) |
+| `screenshot` | PNG image content for the model, the viewport, `fullPage` (at most 4096×8192) or one `ref`; `path` also saves the PNG (relative to the session directory); `annotate` numbers each ref of the latest snapshot over the viewport or full page |
 | `console` | The latest 50 of up to 200 recorded console, exception, log and dialog entries; `errorsOnly`, `clear` |
 | `resize` | Viewport `width`/`height` (200–4096) or, without both, the default |
+| `get` | One property of one element (`ref` or `selector`): `text`, `html`, `value`, `attr` with `attribute`, `box`, or page-level `title`, `url` and `count` with `selector`; a password field's value is refused with 409 |
+| `is` | One state of one element (`ref` or `selector`): `visible`, `hidden`, `enabled`, `disabled`, `checked`, `focused`, `editable`, `attached` |
+| `storage` | What the page keeps, by name: `what` `cookies` for the tab's URL (flags, SameSite, expiry, size, path) or `local`/`session` for storage keys and value sizes; `filter` by name; values are never read |
+| `performance` | What the page costs: `operation` `metrics` (renderer counters: heap, nodes, documents, frames, listeners, layouts, style recalcs, script and task time) or `timings` (navigation entry, paints, subresource count and weight, slowest resources) |
+| `network` | Capture the tab's requests: `operation` `start`/`stop`/`clear`, `requests` with `filter`, `type`, `method` and `status` (`2xx`, `400-499` or an exact code), `request` with `id` such as `n3`, and `har` with `path` (must end in `.har`) |
+| `handoff` | Give the current (or `tabId`) tab to the operator and wait: `message` (at most 500 characters) and `timeoutMs` (5000–1 800 000, default 600 000) |
+| `secret` | Type the operator's stored secret `name` into `ref` on the secret's own origin, optionally `submit`; the value never appears in the result |
+| `steps` | 1–20 `act` steps in order on one tab (`kind`, `ref`, and the same fields `act` takes), each with its own `timeoutMs` or the call's; the result lists each step and a failure names the step and what already ran |
 
 Tab handles are `t1`, `t2`…; element refs are `e1`, `e2`… from the latest
 snapshot of that tab. A ref stays bound to its DOM node within one document; a
 new document retires every ref and numbering never restarts, so a stale ref
-fails instead of addressing another element. Clicks check that the element is
+fails instead of addressing another element. A ref whose node was replaced
+keeps its number when exactly one laid-out element still has its role and name;
+with none or several it fails and asks for a new snapshot. A ref from an
+inlined frame carries the frame it belongs to: its origin is that frame's, its
+coordinates are shifted by the frame's content box, and the overlay check is
+skipped because the frame element, not the node, sits at that page point. A
+frame the browser isolates in another process is not inlined. A click on a
+disabled or hidden target fails with the reason, and one covered by another
+element fails naming the cover.
+
+A network log holds at most 200 requests (the oldest dropped) with method, URL,
+status, type, bytes and timing; bodies are never captured. Credential headers
+(`authorization`, `proxy-authorization`, `cookie`, `set-cookie`, `x-api-key`,
+`x-auth-token`) and query values named like a secret (`token`, `code`, `key`,
+`password`, `secret`, …) are `[redacted]` in `network requests`,
+`network request` and the HAR. The HAR is JSON 1.2 with one page and its
+entries, written wherever `path` names (relative to the session directory).
+`screenshot` with `annotate: true` asks Chrome for each ref's content quad,
+clips them to what the capture covers, and injects a numbered overlay (a div
+with `pointer-events: none` and inline styles, so no page stylesheet or CSP
+applies) before capturing. The overlay carries a per-call marker and is removed
+in a `finally`, so a failed capture cannot leave it behind; the call reports how
+many numbers it drew. At most 40 refs are labelled, and `annotate` cannot be
+combined with a single-element `ref`.
+`storage` enables the Network domain once per tab and reads `Network.getCookies`
+for the URL, or evaluates one fixed expression that lists `localStorage` or
+`sessionStorage` keys and the length of each value. Cookie `size` is Chrome's,
+so it counts name and value; expiry prints as `session`, `in 3 days` or
+`expired 2 h ago`. No value ever leaves the page: this is the debugging view for
+a lost session or a 401 that must not put a token in the transcript.
+`performance` reads CDP `Performance.getMetrics` after enabling the domain once
+per tab, so the counters accumulate from that first call rather than resetting
+per read; durations arrive in seconds and are printed in ms, s or min. The
+`timings` operation evaluates one fixed expression on the page (navigation,
+paint and resource entries) and prints the document's marks, its paints when
+the browser reports them, and the slowest resources over 500 ms.
+`act` `kind: "upload"` takes `files` (1–10 paths, relative to the session
+directory or absolute, at most 25 MB each) and `ref` to the file input or its
+label, or `selector` for an input the page hides; it sets the input's files
+with CDP `DOM.setFileInputFiles`, which fires the page's `input` and `change`
+events, then reports the names the input kept. A directory, a missing path, a
+non-input target, a disabled input and more files than a single-file input
+accepts are refused before the page is touched.
+
+`snapshot` with `diff: true` compares the tab's current whole snapshot with the
+last whole snapshot it took in the same document: changed lines are prefixed
+`+`/`-` with two context lines, unchanged lines keep their refs, and the result
+starts with a count. Without a baseline, after a navigation, or when more than
+600 lines changed in the middle, it says so and returns the whole snapshot; 400
+diff lines are printed at most. A diff cannot be combined with `query`,
+`selector`, `interactive` or `depth`, because then the two sides would differ in
+what they cover.
+Every result that carries page-sourced text (a snapshot, `text`, console
+entries, `get text|html`) wraps it in
+`--- HUI_PAGE_CONTENT nonce=<16 hex> origin=<origin> ---` …
+`--- END_HUI_PAGE_CONTENT nonce=<same> ---`, with a nonce minted per result; the
+result's `details.boundary` repeats `nonce` and `origin`. Clicks check that the element is
 not covered by an overlay, and an action that starts a same-tab navigation waits
 for the new document (`timeoutMs`, 1000–60 000, default 30 000). Alerts and
 `beforeunload` dialogs are accepted and confirm/prompt dialogs dismissed unless
@@ -4556,6 +6595,176 @@ it. The tool result stores
 model-facing text, a PNG image for `screenshot`, and small `details` (`action`,
 tab id/title/URL and outcome flags) in PI's transcript; no route or registry
 format changes.
+
+An antibot challenge is reported, not left to look like an empty page. `open`,
+`navigate`, `back`, `forward` and `reload` judge what they committed
+(`server/browser/antibot.ts`) from the document one `Runtime.evaluate` in
+`server/browser/antibot-probe.ts` reads — its URL, its HTTP status and its
+leading markup, never a navigation of its own — and, when it is a challenge,
+the result carries `Blocked by antibot challenge (<kind>): <what HUI saw>` above
+the page snapshot, after the `Tab …` and `URL:` header lines, followed by
+`Do not reload or retry in a loop; hand off once to the operator or use a
+non-browser source.` and a second line saying to call `handoff` once with one
+sentence for the operator, that HUI's browser keeps the cookies of the challenge
+they clear so later calls pass, and that a second block on the same attempt is
+reported and not retried. `kind` is `cloudflare`, `datadome`,
+`perimeterx`, `google`, `akamai` or `captcha`, and `details.antibot` carries
+`{ kind, signal }`, where `signal` is HUI's own fixed token for what matched
+(`cf-mitigated-header`, `challenge-platform-script`, `just-a-moment-title`,
+`datadome-captcha-host`, `px-captcha`, `google-sorry-url`,
+`akamai-reference-number`, `captcha-widget` and the like) and never page text.
+A live navigation supplies no response headers: CDP reports them only while a
+request log is capturing, and the browser tool reads no log, so on this path
+Cloudflare is recognised from its markup and title — one of its orchestrated
+`/cdn-cgi/challenge-platform/…/orchestrate/…` bundles (not the JS-detections
+script an ordinary page behind it loads), `__cf_chl_opt`, and a `Just a moment…`
+title — and `cf-mitigated-header` is the rule for a caller that supplies recorded
+headers, as `server/browser/antibot.test.ts` does. The generic `captcha` kind counts only on
+a 400–599 response, because a 200 page that draws a reCAPTCHA is a page that
+embeds one — a sign-in or contact form — not a page a challenge replaced; a
+document whose status the caller never learned keeps its widget as ordinary
+markup and reports no block.
+Because the managed browser keeps the cookies a handoff obtains, a later call
+passes without another challenge; nothing else is remembered between calls, so
+each result is judged on what that navigation saw.
+
+An origin allowlist (`browser.allowedOrigins`, empty by default) bounds where a
+tab may go. Patterns are `host`, `host:port`, `http(s)://host[:port]` or
+`*.host` (subdomains only); a bare host accepts either scheme and any port, a
+pattern without a port keeps every port, and patterns are matched lowercase.
+`open`, `navigate` and a back or forward entry outside the list fail with 403
+before a tab moves; a top-level document a link, redirect, script or popup
+lands on outside the list is stopped, the tab is left on `about:blank`, and the
+next result says so once (the browser also reports it as an action to live
+viewers). With a list set, `file:` URLs and any other scheme are refused, and
+a private, loopback or link-local host needs an exact entry: a wildcard never
+matches one. The list does not cover subresources, and names are not resolved
+against DNS rebinding; both are known limits.
+
+`steps` is a sequence of `act` calls under one result: every step is validated
+and watched the same way, steps stay on the call's tab (`tabId` is ignored
+inside a step), and a navigation between steps retires the refs the earlier
+snapshot handed out. The text lists `1. kind: what it did` per step; a failing
+step throws with the steps that already ran in its message.
+
+A `secret` call types a value the operator stored (see `POST
+/__hui/browser/secrets`) and never returns it: the field's own frame is resolved
+from `DOM.describeNode` and `Page.getFrameTree`, the call is refused with 409
+unless that page's origin equals the secret's, and an unknown name returns 404
+with the stored names. Refs only name nodes of the tab's own document: a field
+inside an iframe (same or another origin) has none, so it cannot be typed into. Success reports the name, the field and the origin in
+text and in `details` (`name`, `origin`, `typed`, `submitted`), nothing more; the
+live view's action line names the secret, never the value.
+
+A handoff makes the agent wait for the operator in one tab: the call runs in
+`server/browser/manager.ts`, keeps the browser and that tab alive, and refuses
+every other agent action with 409 until it settles. The operator acts through
+the live view, so a view must be open (the chat's preview card says so and opens
+it). It settles as `continued` (the result carries the page as it is now: title,
+URL and a fresh snapshot, at most 8 000 characters, whose refs the agent acts on
+next), `timeout` (the operator may be away; the tab returns to the agent),
+`closed` (the tab went away under them) or `stopped` (the browser did). Input
+from the live view is applied to the handed-over tab only and is ignored once
+the handoff settles. The bridge waits `timeoutMs` plus 30 seconds, and an ordinary
+Stop settles the handoff with `closed`; a takeover's stop keeps the tab until
+the operator continues.
+
+The operator can also take a tab without waiting for an agent: `takeover` stops
+the conversation's run once (a second takeover only asks for the tab again), and
+the tab survives the stop, so their click or paste still lands in it. Every
+other agent action is refused with 409 and told the operator has control. Their
+`insert` pastes into the page's focused element and is never echoed in a state,
+action or log. A takeover's Continue releases the tab without resuming
+anything: the view says the agent is stopped and that the operator writes in
+chat to continue. A lease lasts until the operator continues, the tab closes or
+the browser stops, and the ordinary Stop still closes the conversation's tabs.
+
+### Web search and fetch tools
+
+A session looks things up and reads pages with two HUI-owned agent tools,
+`web_search` and `web_fetch`, so reading the web no longer needs the managed
+browser. Each is one action on the same loopback bridge every HUI tool uses
+(`server/agent-tools/bridge.ts`): the caller's identity comes from the runtime's
+own session binding, never from a tool parameter. Both are registered through
+`huiToolDefinitions()`, so `GET /__hui/tools` lists them on their own with
+`source: "HUI"` and Settings → Tool catalog draws them like any other shipped
+tool. Nothing under `/__hui/` serves them: they are agent tools, not a browser
+contract.
+
+| Tool | Contract |
+|---|---|
+| `web_search { queries, category?, site?, lang?, after?, count? }` | `queries` is 1–4 strings of at most 300 characters each. `category` is `general` (the default), `news` or `tech`; `site` keeps one host such as `example.com` and its subdomains, never a pattern; `lang` is two letters, or two and a region such as `en-GB`, and is `en` when unset; `after` is `YYYY-MM-DD`, keeping what is not provably older, so a result no engine dated stays; `count` is 1–20, 8 by default. `details` carries `{ results, engines, skipped, cached }`: each result is `{ title, url, date, snippet, engines }`, fused and deduped, with `date` null when no engine stated one; `engines` are the sources that answered, in the order they were asked; `skipped` is `{ engine, reason }` each, for every source that failed in this call or is inside its cooldown, once per source in source order — a source that answered one query and failed another is listed here too, and its text reason is printed under `Incomplete:` beside its own results, while `Skipped:` names only the sources that contributed nothing; `cached` says the whole answer came from the TTL cache. The text is HUI's own summary line (queries, how many results, from which engines, `(cached)`), the sources it skipped or left incomplete with their reasons, then every result between the markers. A value that cannot be what it claims (a fifth query, a 301-character query, `category: "shopping"`, `site: "*.example.com"`, `after: "last week"`) fails the call by the parameter's name, and no engine is asked |
+| `web_fetch { url, find?, count?, maxChars? }` | Reads one `http(s)` URL with the gateway's own HTTP client, no browser, and answers its `publishedAt` when it states one and the main content as Markdown within `maxChars` (500–60000, 20000 by default), saying when the call was cut there. HUI's own first line names the address that served the page, its publication day, the size of the copy HUI holds and how old that copy is; the page's own `title` is page text, so it travels inside the markers above the Markdown and never on HUI's first line. `find` (1–200 characters) searches the stored copy of that URL instead and answers `count` (1–10) matching passages, each the matching line and the two lines after it, clipped, with its 1-based line number; a URL the session has not read is fetched first and then searched. `details` carries `{ url, finalUrl, title, publishedAt, markdownChars, returnedChars, cut, truncated, cached }` — the address asked for, the address that served the page after any redirect, the page's title, its publication day, the stored copy's length, how many characters of page text this answer returned (the Markdown for a page, the passage texts for a `find`, without HUI's own line labels or the `title:` line), whether `maxChars` cut that, whether the stored copy is shorter than the page, and whether the copy came from the page cache — plus `find: { query, total, lines }` for a `find`, and `challenge` or `shell: true` when that was the verdict |
+
+The sources need no key, no account and no configured credential. `general`
+asks Bing's RSS endpoint, Wikipedia's search API and Hacker News' Algolia API;
+`news` asks Bing News over RSS; `tech` asks Wikipedia and Hacker News.
+DuckDuckGo is not among them: both its `lite/` (POST) and its `html/` (GET)
+endpoints answer 202 with a challenge page from this machine. Google News is
+not among them either: its RSS article links answer a consent interstitial or
+Google's bot block, so a result would not be a page HUI could fetch. Every
+request carries one HUI user agent, and neither tool sends a cookie: one agent
+reads every page, so no page answers as the person reading the conversation.
+
+**A source that refuses is skipped, not retried in the same call.** An engine
+answering 202, 403 or 429 or serving a challenge page — which an engine may
+serve as a 200 — is left alone for 12 minutes; one that fails twice in a row
+with a network error or a 5xx is left alone for 2 minutes. The call answers
+from the sources that did answer and names each source that failed in this call
+or is inside its cooldown, once, in source order, and why — a hard status, a
+challenge, any other non-2xx, a transport error, or a query the engine's own
+request refused — so a short answer says why it is short; a source still in
+flight when the call's deadline ends is neither an engine of the answer nor a
+failure. A repeat of the same search inside 10 minutes is answered from a cache
+of the last 200 searches with `cached: true`, and no engine is asked; neither an
+answer no source answered nor one in which a source served a challenge page is
+cached.
+
+**Caps on a fetch.** 20 seconds per request, at most 4 MiB read, at most three
+redirects, and `http(s)` only; a document over the byte cap is truncated at the
+cap and reported as truncated. A refusal is a named failure, not a transport
+error: a malformed or non-`http(s)` URL, a non-text content type, a response
+the caps reject and an HTTP error status each say which rule they broke. A
+non-2xx that is no challenge — a plain 403, a 429, a 202 or a 404 — is a named
+`http-status` failure carrying the address that answered and the status, never
+a page.
+
+**The SSRF guard refuses this machine's own addresses.** Every hop, the first
+one included, is resolved and checked before a socket opens, and the address it
+checked is the one the request uses, so a redirect cannot answer publicly once
+and privately the next time. Loopback, private, carrier-grade NAT, link-local
+(the cloud metadata endpoints included), documentation, benchmark, multicast,
+reserved and broadcast ranges are refused, and so is any name that resolves to
+one. The IPv6 table refuses `::/96`, `::ffff:0:0:0/96`, `64:ff9b::/96` and
+`2002::/16` as the IPv4 address they wrap, and refuses `64:ff9b:1::/48`
+(local-use NAT64), `2001::/32`, `2001:db8::/32`, `100::/64`, `fec0::/10`,
+`fc00::/7`, `fe80::/10` and `ff00::/8` whole. The refusal names the host and
+HUI's reason and never repeats what the target sent.
+
+**A challenge or a script shell is a verdict.** A page that is an antibot
+challenge, decided by the same detection a browser navigation uses
+(`server/browser/antibot.ts`), or that is a script shell rather than prose
+(fewer than 400 characters of prose, and an empty `#root`, `#app`, `__next` or
+`___gatsby` mount, a `<noscript>` that mentions JavaScript, or more than three
+scripts with fewer than three paragraphs) is
+reported as such once, with the `browser` tool named as what reads it. The
+fetch is not retried.
+
+**Page text is marked.** Text a page or a feed supplied travels between
+`--- HUI_PAGE_CONTENT nonce=<16 hex> origin=<host> ---` and
+`--- END_HUI_PAGE_CONTENT nonce=<same> ---`, with a nonce minted per result,
+the same framing the `browser` tool uses, so a caller can tell HUI's own words
+from a page's; `origin` is the host that served the page, and `web-search` for a
+search answer, which mixes engines. A `find` answer searches the Markdown of a
+page the session already read, kept per session for its 8 most recently used
+pages (the least recently used one evicted first), at most 512 000 characters
+of any one page and 1 000 000 characters of a session, holding at most 32
+sessions, so a long page never lands whole in the conversation; a copy it
+answers from says how old it is. The copy
+kept is 512 000 characters whatever `maxChars` returns, since `maxChars` bounds
+only what one call hands back, so a `find` reads past the returned budget; a
+`find` that matches nothing in a copy the cache had to cut says how far the copy
+reached instead of claiming the page lacks the words.
 
 ### Files view API
 
@@ -4932,10 +7141,6 @@ scoped to the owning session; unknown session or card → 404):
 
 Dismisses the card, returns `{ suggestions }`
 
-### `POST /__hui/sessions/:id/suggestions/:sid/backlog`
-
-Saves the card as a local [backlog](#kanban-backlog) task (title, problem, fix, `cwd`, group OTHER), removes the card and returns `{ taskId, suggestions }`. Refused while the card is starting
-
 ### `POST /__hui/sessions/:id/suggestions/:sid/start`
 
 Body: `{ mode? }`.
@@ -4943,12 +7148,11 @@ Body: `{ mode? }`.
 `mode` is `session` (default), `worktree` or `current`, matching OpenClaw's start menu. `session` creates a session in the card's `cwd` with its title, the source session's group and runtime; `worktree` does the same through *Create in workspace* (requires a Git checkout; the branch uses the configured prefix); `current` sends the card to the recording session itself (prompt when idle, otherwise steer, falling back to a queued follow-up) and returns that session. A new session waits up to 30 seconds for the runtime to be idle, prompts it with `# <title>`, `## Problem` and `## Proposed fix` sections (an unknown fix asks the session to confirm the root cause before changing code), then removes the card and returns `{ session, suggestions }`. A concurrent start or agent dismissal is refused while one is in flight. On failure the card stays pending; a session that was already created is kept, not deleted
 
 
-The card shows **Create Jira task** with a ▾ menu (Create Jira task, Add to
-backlog) while Jira is connected, and a single **Add to backlog** otherwise.
-The Jira routes accept `suggestionId` to file a card as a work item; the
-dialog prefills summary from `title` and description from `## Problem` plus,
-when known, `## Proposed fix` (the local `cwd` is not sent), and the
-utility model only proposes a parent.
+The card shows **Create Jira task** while Jira is connected; without one it
+offers only Start, Copy and Dismiss. The Jira routes accept `suggestionId` to
+file a card as a work item; the dialog prefills summary from `title` and
+description from `## Problem` plus, when known, `## Proposed fix` (the local
+`cwd` is not sent), and the utility model only proposes a parent.
 
 ### Background watchers
 
@@ -5003,18 +7207,21 @@ Removes a settled watcher, its log and its exit record; returns `{ watchers }`
 
 The session snapshot/SSE `snapshot` event carries an optional `watchers: Watcher[]`
 (omitted when empty). The view is `{ id, purpose, target, outcome, command,
-logPath, state, pid, exitCode?, startedAt, endedAt?, lastLine, keepRunning? }`;
-`state` is `running`, `done`, `failed`, `stopped` or `dead`. The registry is
+logPath, state, pid, exitCode?, startedAt, endedAt?, lastLine, liveness?,
+keepRunning? }`; `state` is `running`, `done`, `failed`, `stopped` or `dead`, and
+`liveness: "unconfirmed"` qualifies a running one. The registry is
 `~/.config/hui/watchers.json` (records carry `keepRunning: true` when set);
 logs and exit records live under `~/.config/hui/watchers/`. State is derived on
 read and on the gateway's poll, which re-emits the session snapshot when a
-watcher's state or latest log line changes. `running` means HUI can prove its
-shell is the recorded PID — `ps` reports the watcher's own script in that
-process's command line — or that process is gone and a process of its group
-whose age matches still runs. A check that cannot answer, or a PID the kernel
-gave to another process, reads `dead`; only the seconds right after `start` or
-`restart` count as proof by themselves. `stop` still ends what a failed check
-could not rule out, and `restart` refuses while death is unproven.
+watcher's state, latest log line or liveness changes. `running` means HUI can
+prove its shell is the recorded PID — its command line, which `/proc/<pid>/cmdline`
+supplies on Linux and `ps` on macOS, names the watcher's own script — or that the
+process is gone and a process of its group whose start time matches still runs.
+A PID the kernel gave to another process reads `dead`; a check that cannot answer
+keeps the watcher `running` with `liveness: "unconfirmed"`, because no answer is
+not a death. Only the seconds right after `start` or `restart` count as proof by
+themselves. `stop` still ends what a failed check could not rule out, and
+`restart` refuses while death is unproven.
 A `keepRunning` watcher read `dead` on a poll, the first of which runs ten
 seconds after the gateway starts, starts again in place with a new PID and
 start time once its death is proven, then its log gets `[HUI] Started again at
@@ -5055,11 +7262,18 @@ A session asks the operator structured questions with the HUI
 
 | Tool | Contract |
 |---|---|
-| `ask_user_question { questions }` | 1–4 questions `{ header ≤16, question ≤500, options, multiSelect? }`, each with 2–4 options `{ label ≤60, description ≤500, preview? ≤2500 }` (so four full questions fit the PI child bridge's 64 KiB request). Text is trimmed; header, question and label are required. Question texts and option labels within a question are unique; `Other`, `Type something.` and `Next` are reserved labels; previews are for single-select questions only. A call breaking these fails with a reason and shows nothing. Waits until the operator answers or cancels, the question timeout passes, or the call is aborted (Stop, a PI child that went away, a gateway stop, a transport giving up after 24 hours). Returns `QuestionnaireResult`; the tool text reads `User has answered your questions: "<question>"="<answers>". … You can now continue with the user's answers in mind.`, with `selected preview: <markdown>` after a chosen option that has one, `User declined to answer questions`, or after a timeout `No answer within <N> minutes; the operator may be away. Continue with your recommended option, keep going with the rest of the work, and in your final reply list the decisions that still need the operator.` |
+| `ask_user_question { questions }` | 1–4 questions `{ header ≤16, question ≤500, input?, options?, multiSelect?, min?, max?, step?, unit?, placeholder? }`, each taking one input: `options` (the default) with 2–4 options `{ label ≤60, description ≤500, preview? ≤2500, previewHtml? ≤2500 }` (so four full questions fit the PI child bridge's 64 KiB request); `slider` with `min` and `max`, an optional `step` (positive, at most 1000 positions) and `unit` (≤16); or `text` with an optional `placeholder` (≤200). `preview` is Markdown; `previewHtml` is a self-contained HTML or SVG fragment the browser renders beside the options in the same opaque-origin sandbox as an agent widget. An option takes one of the two, never both, and previews are for single-select questions only. Text is trimmed; header, question and option labels are required. Question texts and option labels within a question are unique; `Other`, `Type something.` and `Next` are reserved labels; a slider or text question takes no options and not `multiSelect`. A call breaking these fails with a reason and shows nothing. Waits until the operator answers or cancels, the question timeout passes, or the call is aborted (Stop, a PI child that went away, a gateway stop, a transport giving up after 24 hours). Returns `QuestionnaireResult`; the tool text reads `User has answered your questions: "<question>"="<answers>". … You can now continue with the user's answers in mind.`, with `selected preview: <markdown>` after a chosen option that has one (an HTML mockup is not echoed), `User declined to answer questions`, or after a timeout `No answer within <N> minutes; the operator may be away. Continue with your recommended option, keep going with the rest of the work, and in your final reply list the decisions that still need the operator.` |
 
 ```ts
-type QuestionnaireQuestion = { header: string; question: string; multiSelect: boolean; options: { label: string; description: string; preview?: string }[] };
-// One answered question: chosen labels in option order, then the typed text.
+type QuestionnaireQuestion = {
+  header: string; question: string; multiSelect: boolean;
+  options: { label: string; description: string; preview?: string; previewHtml?: string }[];
+  input: "options" | "slider" | "text";
+  min?: number; max?: number; step?: number; unit?: string; // slider
+  placeholder?: string;                                      // text
+};
+// One answered question: chosen labels in option order, then the typed text; a
+// slider's value as it reads (5,050 €) or a long-text answer.
 type QuestionnaireAnswer = { header: string; question: string; selected: string[]; preview?: string };
 // cancelled: the operator declined, or answered nothing. timedOut: nobody answered
 // within the question timeout, timeoutMinutes; such a result is also cancelled,
@@ -5084,87 +7298,16 @@ after the runtime's questions, making the session report `waiting` like a
 secret request. It is answered through
 [`POST /__hui/sessions/:id/question`](#post-__huisessionsidquestion) with
 `{ id, answers: { selected: string[]; custom?: string }[] }`, index-aligned
-with the questions, or `{ id, cancelled: true }`. `selected` holds option
-labels; `custom` (≤4000) is the operator's own text. A single-select question
-takes one of the two. A blank question is left out of the result. An answer
+with the questions, or `{ id, cancelled: true }`. For an options question
+`selected` holds option labels and `custom` (≤4000) is the operator's own text;
+a single-select question takes one of the two. A slider answer is its number in
+`custom`, within `min`–`max` and on a `step`; a long-text answer is the text in
+`custom`. A blank question is left out of the result. An answer
 the card could not have sent (another length, an unknown label, two answers to
 a single-select question) is refused with a 400 and leaves the card open. A
 bot's chat reports it as `BotQuestion { method: "questionnaire", title,
 options: ["<header>: <question>", …] }`; `hui bot chat` sends only `/cancel`
 for it and asks for the answers in HUI.
-
-### Kanban backlog
-
-The Kanban Backlog column lists backlog items, not sessions:
-
-```ts
-type BacklogItem = {
-  id: string;               // "jira:<KEY>" or "local:<uuid>"
-  kind: "jira" | "local";
-  title: string;
-  group: string;            // HUI-owned; "" is OTHER
-  cwd?: string;             // local tasks
-  problem?: string; fix?: string; createdAt?: string; // local tasks
-  jira?: SessionJiraIssue;  // the item itself, or a key attached to a local task
-};
-type BacklogView = {
-  items: BacklogItem[];     // local tasks newest first, then Jira in Jira's order
-  jira: { status: "ok" } | { status: "unconfigured" } | { status: "unavailable"; message: string };
-};
-```
-
-Jira items come from `assignee = currentUser() AND statusCategory = "To Do"
-ORDER BY updated DESC` (100 results, summary/status/type/description) on the
-connected site, cached for 60 seconds (failures 15 seconds, in-flight requests
-shared). Keys linked to any session (registry `jiraIssues` or a creation in a
-loaded transcript) or attached to a local task are skipped. An unconfigured or
-failing Jira yields local items plus the `jira` state; it is never an error
-response. All routes require `x-hui`; unknown items are 404.
-
-### `GET /__hui/backlog`
-
-`BacklogView`; `refresh=1` bypasses the Jira cache
-
-### `PATCH /__hui/backlog/items/:id`
-
-Body: `{ group }`.
-
-Changes only the item's group (a Jira item must still be listed) and returns the `BacklogView`
-
-### `DELETE /__hui/backlog/items/:id`
-
-Removes a local task, returns the `BacklogView`. Jira items cannot be deleted (405)
-
-### `POST /__hui/backlog/items/:id/start`
-
-Body: `{ cwd, worktree, branchName?, baseRef?, stage, group }`.
-
-`stage` is a session stage (not `backlog`). Creates a session through the same path as `POST /__hui/sessions` (title = item title, runtime PI, optional worktree/base ref) with an operator placement in `stage`, waits up to 30 seconds for the runtime, prompts it with `# KEY: summary`, the Jira link and `## Description` (Jira) or `# title`, `## Problem`, `## Proposed fix` (local), then links the Jira key to the session and removes a local task. Returns `{ session, backlog }`. A concurrent start of the same item is refused; on failure the item stays and a created session is kept
-
-### `POST /__hui/backlog/items/:id/branch-name`
-
-Body: `{ cwd }`.
-
-Suggests the part of a new worktree branch after the configured `branchPrefix` and returns `{ name, source }`. `cwd` must be an existing directory (resolved like the start route; 400 otherwise). With a utility model (`settings.models.utility`, 20-second timeout) the task's title, Jira summary and description or problem and fix (at most 4,000 characters) become a 2–4 word kebab-case description; the answer is normalized (prefix, path segments, Jira keys, quotes and leading type words such as `feature`/`fix`/`chore` removed, at most 40 characters) and `source` is `model`. Without a utility model, on failure or an empty answer, `source` is `fallback` and `name` is the title's first meaningful words. Creates nothing
-
-### `POST /__hui/backlog/items/:id/jira/draft`
-
-Body: `{ project? }`.
-
-Parent candidates and a draft from the task's problem and fix, like the session draft route
-
-### `POST /__hui/backlog/items/:id/jira`
-
-Body: `{ project, parent, summary, description, assignToMe? }`.
-
-Creates and assigns a work item like the session route, attaches its key to the task and returns `{ issue, backlog, warning? }`
-
-### `POST /__hui/backlog/items/:id/jira/link`
-
-Body: `{ key }`.
-
-Verifies the item with Jira, attaches it to the task and returns `{ issue, backlog }`. A task already holding a key is a 400
-
 
 ### Task progress
 
@@ -5188,6 +7331,26 @@ One refresh runs at a time, and a session with a refresh still waiting keeps
 only its newest transcript, so a slow model call delays cards without piling
 work up. A changed card is published to open browsers as
 `SessionStatusUpdate.progress`; an unchanged one writes nothing.
+
+### `POST /__hui/sessions/:id/progress`
+
+Recompute the Task progress card through HUI's own utility writer, from the
+session's current transcript; never send an agent prompt or start a turn.
+The central `x-hui` guard applies. Available while idle or running.
+Returns `{ ok: true }` once the refresh has answered and any generated card
+has been stored/published. A refresh already waiting or running for this session
+returns 409 without queueing another. A failed refresh returns 502 with the
+error and leaves the previous card untouched. The Plan section stays open as
+an affectUI Agent Plan-style card — the session title, summary, numbered marker
+rail and a status tray reading Paused, Running or Done with done-of-total.
+Recompute sits in that tray, reads Recomputing… and is disabled while pending
+(and disabled without a live connection). A notes-only card with no steps keeps
+the title, summary and Recompute only, without a status tray or invented count.
+A failure shows a small alert in Plan and allows retry without discarding the
+old card.
+The closed pill and panel head show unit-bearing live goal/helper/session/watcher detail
+(the browser counts running, unarchived ordinary children from the existing session list),
+not plan completion; the Plan section alone carries done-of-total.
 
 ### Session-list progress
 
@@ -5358,14 +7521,15 @@ called without `--show-token` and only `login`, `host`, `scopes` and
 
 ### GitHub contributions
 
-The Contributions page (`/contributions`) charts a year of commits and pull
-requests of every account `gh auth status` lists for github.com.
+The gateway extension capability `context.hui.github.contributions(year)` and
+`GET /__hui/github/contributions` serve a year of commits and pull requests of
+every account `gh auth status` lists for github.com.
 
 ### `GET /__hui/github/contributions`
 
 Optional query parameters are `year=YYYY` and `refresh=1`.
 
-`GitHubContributions`; 400 for a year outside 2008 to the current year at UTC+14 (the latest any browser can be in); 502 with `gh`'s message when the account list cannot be read (for example "GitHub CLI (gh) is required")
+`GitHubContributions`; 400 for a year outside 2008 to the current year at UTC+14 (the latest any time zone can be in); 502 with `gh`'s message when the account list cannot be read (for example "GitHub CLI (gh) is required")
 
 ```ts
 type GitHubContributions = {
@@ -5375,9 +7539,9 @@ type GitHubContributions = {
 
 Without `year`, searches cover the 372 UTC days ending today, enough for 53
 local calendar weeks. With it, they cover Dec 31 of the previous year through
-Jan 1 of the next (or today), so every browser time zone sees the whole local
+Jan 1 of the next (or today), so a caller in any time zone gets the whole local
 year. `createdAt` is `gh api user`'s `created_at` (omitted when that call
-fails); the page lists years back to the oldest one. `commits` are author dates from `search/commits` (`author:<login>
+fails), so callers offer years back to the oldest account's `createdAt`. `commits` are author dates from `search/commits` (`author:<login>
 author-date:<from>..<to>`, default branches only), sorted by that date so later
 pages continue page one. The first call per range prints `total_count` and page
 one; up to 100 results need no more calls, more than 1000 (GitHub's search cap)
@@ -5397,65 +7561,7 @@ unchanged; every other account runs with `GH_TOKEN` from `gh auth token --user
 returned. One account's failure becomes its `error` with empty lists. Results
 are cached in gateway memory per range for 15 minutes and shared by concurrent requests;
 `refresh=1` bypasses the cache, and a result with a failed account or no
-account is not cached. The browser buckets timestamps into local days and Sunday-first weeks.
-
-### Session activity
-
-The Contributions page's Calendar tab lays out when each HUI session was
-worked on, as a week or a selected day. Both views use the same endpoint:
-Week requests seven local activity days and Day requests one, each starting at
-5 AM and ending at 5 AM after the last date. Date arithmetic uses local calendar
-days, not fixed 24-hour offsets, to retain those boundaries across clock changes.
-
-### `GET /__hui/session-activity`
-
-Query parameters are `from=<ms>` and `to=<ms>`.
-
-`SessionActivity` for `[from, to)`, epoch milliseconds; 400 unless both are decimal digit strings (at most 15) with `to` after `from` and at most 31 days apart
-
-```ts
-type SessionActivity = {
-  sessions: {
-    id: string; title: string; group: string; project: string; archived?: boolean;
-    blocks: { start: number; end: number; model?: string; firstMessage?: string }[];
-  }[];
-};
-```
-
-Every registry session with a `durable:<id>` reference and no `parentId`,
-created before `to`, is read through its Durable conversation's history,
-newest entry first. The timestamps of its user, assistant and tool-result
-entries (not system, compaction or reset entries) split into blocks wherever
-more than 30 minutes pass between two; `start` and `end` are a block's first
-and last message. An answer is stamped when it starts, so a final long answer
-adds no time, and a tool call or wait of over 30 minutes splits the work. A
-session is listed with its blocks that overlap the range: they end at or after
-`from` and start before `to`. The scan stops at the first such silence before
-`from`, so a block that began earlier keeps its real start without reading the
-whole history. `model` is the `provider/model` of the block's last answer;
-`project` names the session's repository: the parent of Git's absolute common
-directory (`rev-parse --git-common-dir`) for a `.git` directory, else that
-directory without `.git`, so a repository's worktrees and subdirectories share
-it. The home directory is always `~`, without asking Git. When Git cannot
-answer, a directory under HUI's worktrees directory is checked against its
-siblings or the checkout it was made from (its parent is `<checkout>-<hash>`).
-Candidates are queried with Git, never recursively resolved; if none can
-answer, the checkout name is used. Other directories use their own name.
-Git queries use the existing command runner's 15-second timeout. Answers are
-kept in gateway memory per directory. `firstMessage` is the operator's first message in the block (user entries only,
-HUI's control prompts excluded, at most 400 characters). Sessions without a
-block in the range, and sessions on PI's worker, are omitted. Only the
-session's current conversation is read: after a rewind that is a fork holding
-the history before the rewound message, so the abandoned branch's time is not
-counted. Entries are read in pages (20, then 200) with a macrotask yield
-between pages. Activity is neither cached nor persisted. The browser computes
-the week, days, lanes and totals in local time. Project/group blocks may join
-across gaps of at most 30 minutes for display, but those gaps never add to the
-recorded activity totals. Per-item, daily and weekly totals count overlapping
-session blocks once, and the selected period's total is independent of grouping.
-Day view clips counts, peak concurrency and summary/member times to the same
-one-day range; returning to Week requests the containing week's range. Date
-selection is browser-only state and does not change the API response shape.
+account is not cached.
 
 ### GitHub link previews
 
@@ -5687,7 +7793,7 @@ last line pup printed (ANSI removed, ≤ 300 characters). HUI stops a sign-in af
 
 ### GPT-Live calls
 
-A call with a bot (HUI-18) is a full-duplex WebRTC session between the browser and GPT-Live
+A call with a bot is a full-duplex WebRTC session between the browser and GPT-Live
 (`gpt-live-1-codex`), over the ChatGPT login HUI keeps for the `openai-codex`
 provider. Calls are with bots only. This is the route ChatGPT's own voice mode uses, not a public API: it may
 change. The gateway sets each call up and keeps the credential; the browser
@@ -5733,7 +7839,7 @@ call ends as **one record** in the chat.
 
 Request `{ sdp }`.
 
-201 `CallStarted`. Refused with 409 for an archived bot. The offer is at most 64 KB, a session description with audio and no video (400 otherwise). The gateway builds the session (below), posts `{ sdp, session }` to `https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas` with `Authorization: Bearer <access>`, `chatgpt-account-id`, `OpenAI-Alpha: quicksilver=v2`, fresh `session-id`, `thread-id` and `x-session-id`, and `originator: pi` (30 s timeout, no redirects), and returns only the answer SDP and HUI's own call id. A 401, 403 or 429 hands the call to the next account; when every account refuses, or ChatGPT fails, the answer is 502 `{ error, upstreamStatus }` with a message written for the browser (401: sign in again; 403: not available on this account or plan, or the voice refused; 429: the voice limit reached). ChatGPT's own body goes only to diagnostics, redacted. No ChatGPT login, or every account waiting, is 409; a third concurrent call is 429
+201 `CallStarted`. Refused with 409 for an archived bot. The offer is at most 64 KB, a session description with audio and no video (400 otherwise). The gateway first writes the call's **handoff note**: the bot's utility model, from its SOUL.md, its OptChat view, the newest messages of its chat verbatim and its saved knowledge, in at most 6 s (`CALL_LIMITS.handoffSeconds`; when no model answers in time the call starts without it), bounded to 1,600 characters. The session's instructions carry that note and the newest chat messages (its newest 4 KB) after the memory, so a handoff given minutes before the call is still there. It then posts `{ sdp, session }` to `https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas` with `Authorization: Bearer <access>`, `chatgpt-account-id`, `OpenAI-Alpha: quicksilver=v2`, fresh `session-id`, `thread-id` and `x-session-id`, and `originator: pi` (30 s timeout, no redirects), and returns only the answer SDP and HUI's own call id. A 401, 403 or 429 hands the call to the next account; when every account refuses, or ChatGPT fails, the answer is 502 `{ error, upstreamStatus }` with a message written for the browser (401: sign in again; 403: not available on this account or plan, or the voice refused; 429: the voice limit reached). ChatGPT's own body goes only to diagnostics, redacted. No ChatGPT login, or every account waiting, is 409; a third concurrent call is 429
 
 ### `POST /__hui/bots/:id/calls/:callId/lines`
 
@@ -5745,7 +7851,7 @@ Request `{ lines: [{ role, text, at? }] }`.
 
 Request `{ id, request }`.
 
-`CallDelegationResult`. `id` is GPT-Live's delegation item, `request` its text (≤ 4,000 characters, one line). The request goes through one seam (`CallDelegate` in `server/routes/calls.ts`, implemented in `server/bots/call-helper.ts`): the bot's **call helper**, one completion on the bot's utility model at low thinking (below), from the bot's SOUL.md (or a note that it has none yet), its OptChat view (its newest 16 KB), the call so far and the request. It never waits for or queues behind the bot's own turn. `answered`: `speak` is its answer (≤ 1,800 characters). When the request needs tools, files, current information or an action, the helper hands it off: `[call task] <task>` goes to the bot's chat as any message (a prompt, or a follow-up behind a running turn) on the bot's own model, and the result is `handed-off` with the task's id. The helper has 25 s per question (`timeout` past it: GPT-Live says it is taking long and offers to hand it off) and answers 6 questions per call; past them every request is handed off, and a call hands off at most 4 tasks (`limit`). `failed` says why no model answered. A client that leaves ends the wait
+`CallDelegationResult`. `id` is GPT-Live's delegation item, `request` its text (≤ 4,000 characters, one line). The request goes through one seam (`CallDelegate` in `server/routes/calls.ts`, implemented in `server/bots/call-helper.ts`): the bot's **call helper**, one completion on the bot's utility model at low thinking (below), from the bot's SOUL.md (or a note that it has none yet), its OptChat view (its newest 16 KB), the newest messages of its chat verbatim (its newest 4 KB, read again at every question), its saved knowledge, the call so far and the request. It never waits for or queues behind the bot's own turn. `answered`: `speak` is its answer (≤ 1,800 characters). When the request needs tools, files, current information or an action, or the answer is not in what it reads, the helper hands it off: `[call task] <task>` goes to the bot's chat as any message (a prompt, or a follow-up behind a running turn) on the bot's own model, and the result is `handed-off` with the task's id. The helper is told never to answer that it does not know: an unknown is a hand-off. It has 25 s per question (`timeout` past it: GPT-Live says it is taking long and offers to hand it off). A call keeps no per-call count: every question is answered or handed off, and the call's 15-minute limit ends the talk. `failed` says why no model answered. A client that leaves ends the wait
 
 ### `POST /__hui/bots/:id/calls/:callId/tasks/:task`
 
@@ -5813,6 +7919,78 @@ arrives during the call) and `session.close`. A request waits (at most 2 s)
 for the end of the user's turn that asked for it, whose line is written first, so
 the record reads in order.
 
+### Live voice for a conversation
+
+The same GPT-Live call for a conversation that is not a bot's chat, addressed by HUI's
+session id (`server/api/sessions-live.ts`, `server/routes/sessions-live.ts`). The audio
+goes browser ↔ ChatGPT exactly as a bot's call does: the gateway sets the call up, keeps
+the credential and never sees the audio. The identity is the conversation's own, not a
+bot's: its title, the directory it runs in and the newest messages of its transcript, so
+there is no SOUL.md, no OptChat memory and no utility-model helper.
+
+```ts
+type LiveSessionRequest = { sdp: string };
+type LiveSessionStarted = {
+  sessionId: string; callId: string; answer: string; model: string; voice: GptLiveVoice; account: { name: string };
+  instructionsBytes: number; contextBytes: number;   // the instructions, and the conversation context inside them
+};
+```
+
+### `POST /__hui/sessions/:id/live`
+
+Request `LiveSessionRequest`.
+
+201 `LiveSessionStarted`: the same call the bot route places, for a conversation. The offer
+is checked and the session built exactly as a bot's call is, and the answer SDP and HUI's
+own call id are all that comes back. The instructions are the conversation's own context:
+what it is (its title), where it runs (its tool and directory), when it is, how to speak on
+a call, and the newest messages of its transcript verbatim (its newest 4 KB, quoted inside
+`<recent>`), plus the contract that anything needing tools, files or actions is delegated to
+the conversation itself. 404 `unknown session: <id>`; 409 without a usable ChatGPT login,
+with the sentence the calls status gives; 409 for a conversation whose turns run on a remote
+worker (the delegated turn would have to cross machines and nothing proves that yet); 429 for
+a third concurrent call; 400 for an offer that is not audio-only.
+
+### `POST /__hui/sessions/:id/live/:callId/lines`
+
+Request `{ lines: [{ role, text, at? }] }`.
+
+`{ kept }`, with the bot route's bounds and its 400s. The lines stay with the call in the
+gateway (its newest 400) until it ends.
+
+### `POST /__hui/sessions/:id/live/:callId/delegations`
+
+Request `{ id, request }`.
+
+`CallDelegationResult`. `id` is GPT-Live's delegation item and `request` its text (≤ 4,000
+characters, one line). The request becomes an **ordinary turn of the conversation** through
+the same path the composer uses: `prompt` when it is idle, a `follow-up` behind a running
+turn, and the `settled` event that ends the turn answering it. The answer is `handed-off`
+with the task's id, because the turn runs in the conversation rather than inside the call:
+GPT-Live is told it is being worked on there, so it keeps talking meanwhile. 404 when the
+call ended.
+
+### `POST /__hui/sessions/:id/live/:callId/tasks/:task`
+
+`CallTaskResult` once the conversation's turn ends: its last assistant message, without
+markdown and at most 1,800 characters, or what to tell the user when the runtime failed or
+the turn passed 600 s. The browser gives it to GPT-Live as the delegation's speakable
+answer while the call is up. 404 once the call ended, or for a task it never had.
+
+### `POST /__hui/sessions/:id/live/:callId/heartbeat`
+
+`{ ok: true }`. A live session that sends nothing for 90 s ends and is recorded; 404
+afterwards.
+
+### `DELETE /__hui/sessions/:id/live/:callId`
+
+`{ ended }`: the slot frees and the call's record is written. **The record.** The `CallRecord`
+— every line in the order things happened, the hand-offs included — becomes one passive
+`hui.call` entry of that conversation, the same entry a bot's call writes, so the transcript
+draws the same card. No summary is written (`summaryUnavailable: true`), because a
+conversation's own model answers its own turns and the card keeps what was said. A call where
+nothing was said leaves no record.
+
 ## Constraints
 
 - Only one runtime per session id. Opening twice returns the same runtime.
@@ -5852,8 +8030,16 @@ background child execution is resumed by this mechanism. No new route is exposed
 
 Transcript entries may carry optional `metrics`: `timestamp`, `completedAt`
 (Unix milliseconds), `durationMs`, `inputTokens`, `outputTokens`,
-`cacheReadTokens`, `cacheWriteTokens`, and `costUsd`. Only finite nonnegative
-values are exposed. Zero is a reported value, not missing data.
+`cacheReadTokens`, `cacheWriteTokens`, `costUsd`, `ttftMs` and `tokensPerSecond`.
+Only finite nonnegative values are exposed. Zero is a reported value, not
+missing data.
+
+`ttftMs` and `tokensPerSecond` are the answer's own model request as the
+`ModelMetric` of the same call measured them: the wait to its first content
+token and the output throughput the metrics dialog shows. A runtime that
+measures no separate first token, or a row written before HUI timed one, omits
+them and keeps its summary as it read before; the fields never carry a
+fabricated zero, and an older stored transcript needs no migration.
 
 The transcript is PI's whole active branch, root to leaf, not the model
 context. A PI compaction therefore hides nothing: its `compaction` entry sits
@@ -5877,3 +8063,70 @@ PI transcript is changed. Existing clients can ignore the additive metadata.
 Reply is browser-owned: it appends a Markdown blockquote to the existing draft
 and focuses the editor. The ordinary prompt/queue route sends that text only
 when the user submits; there is no new reply transport or thread identity.
+
+---
+
+## MCP Connectors
+
+HUI manages its own Model Context Protocol (MCP) connectors in `~/.config/hui/connectors.json`,
+with literal header/env secrets stored in `~/.config/hui/connectors-secrets.json` (mode `0600`,
+never returned to the browser) and OAuth 2.1 tokens in `~/.config/hui/connectors-auth.json` (mode `0600`).
+Each `DurableHost` (on the gateway and on synced remote workers) owns one shared MCP connection pool.
+Effective enablement for normal chats resolves `Global default → Group default → Chat + toggle`;
+bot chats configure connectors exclusively through **Bot → Tools**. New configs seed GitHub, Atlassian
+(`https://mcp.atlassian.com/v2/mcp`), Datadog and Figma, all off by default; `hui doctor --fix` moves saved
+Atlassian v1 connectors to v2, turns an untouched seeded Atlassian off by default and clears cached v1 OAuth state
+for a fresh sign-in.
+
+### `GET /__hui/connectors`
+
+Returns `{ connectors: ConnectorView[], login?: ConnectorLogin }` with each connector's masked configuration,
+live connection state (`idle`, `connecting`, `connected`, `needs-auth`, `failed`, `disconnected`), OAuth status,
+and cached tools.
+
+### `POST /__hui/connectors`
+
+Creates a new HTTP or stdio connector (`ConnectorInput`) and returns `201` `{ connector: ConnectorView }`.
+
+### `PATCH /__hui/connectors/:id`
+
+Updates an existing connector's configuration, `defaultEnabled`, `exposure`, `toolExposure`, or secret patches
+(`{ value }` to set, `{ keep: true }` to retain, omit to clear) and returns `{ connector: ConnectorView }`.
+
+### `DELETE /__hui/connectors/:id`
+
+Removes a connector, deletes its stored secrets and OAuth tokens, closes its live connection, and returns `{ ok: true }`.
+
+### `POST /__hui/connectors/:id/probe`
+
+Connects or reconnects the connector immediately (clearing failure backoff), refreshes its tools and resources,
+and returns `{ connector: ConnectorView }`.
+
+### `POST /__hui/connectors/:id/oauth/start`
+
+Starts an OAuth 2.1 PKCE sign-in flow for an HTTP connector with a loopback callback listener and returns
+`ConnectorLogin` carrying the authorization `url` (and `redirectUrl` for remote/phone paste fallback).
+For GitHub's hosted MCP server (`api.githubcopilot.com`) without an explicit `Authorization` header or custom
+OAuth `clientId`, HUI reuses `GITHUB_TOKEN` / `GH_TOKEN` or `gh auth token --hostname github.com` directly;
+if signed out, this endpoint starts `gh auth login --web` and returns a pending `ConnectorLogin` with `url`
+(`https://github.com/login/device`) and `userCode`, then automatically probes the connector once approved.
+
+### `POST /__hui/connectors/oauth/:loginId/redirect`
+
+Submits a pasted redirect URL (`{ redirectUrl }`) to finish an active OAuth sign-in when the operator's browser
+cannot reach the gateway's loopback callback, returning the settled `ConnectorLogin`.
+
+### `POST /__hui/connectors/oauth/:loginId/cancel`
+
+Cancels an active OAuth sign-in and closes its loopback listener, returning `{ ok: true }`.
+
+### `DELETE /__hui/connectors/:id/oauth`
+
+Clears stored OAuth tokens for a connector, disconnects it, and returns `{ connector: ConnectorView }`.
+
+### `POST /__hui/sessions/:id/connectors`
+
+Sets per-session MCP connector overrides (`{ connectors: Record<string, boolean> }`) for a normal chat,
+applies them to the live runtime from the next turn, and returns `{ session: SessionView }`.
+Refused with `409` for a bot's forever chat.
+

@@ -2,26 +2,37 @@
  * `SessionsController` owns the session registry and the sidebar's reading state outside `hui-app.ts`: the gateway's
  * session list with its revision, loading and error, the one status stream that keeps every session's status and
  * unread mark current, the collapsed groups (`COLLAPSED_KEY`), the subagent trees toggled open and the open group
- * menu, and the shell's action toast and session archive toast with their timers. It also owns the Sessions page
+ * menu, and the shell notices it reports: an action's outcome and a session's archive with its Restore, both shown
+ * through the page's toast seam (`components/ui-sdk/toast.ts`). It also owns the Sessions page
  * (state, filters, selection, bulk delete and transcript search) and the Settings → Worktrees inventory with its
- * removal queue and the poll that runs while facts are pending. The shell decides when the stream starts and follows
- * each list into its layout and selection.
+ * removal queue and the poll that runs while facts are pending. It also publishes the registry the chat's
+ * `session:<id>` chips resolve against (`lib/session/session-reference-store.ts`), so every list and status change
+ * reaches them. The shell decides when the stream starts and follows each list into its layout and selection.
  */
 import type { ReactiveControllerHost } from "lit";
 import { applySessionListUpdate } from "../api/session-list.ts";
 import type { SessionListUpdate } from "../api/schema/sessions.ts";
 import { deleteSession, loadSessions, renameSession, searchSessionTranscripts, subscribeSessionStatuses, type SessionGroup, type SessionStatus, type SessionStatusUpdate, type SessionView } from "../api/sessions.ts";
 import { loadWorktrees, removeWorktrees } from "../api/worktrees.ts";
-import { isGatewayUnavailable } from "../api/request.ts";
+import { GatewayHttpError, isGatewayUnavailable } from "../api/request.ts";
+import { reconnectDelay } from "../lib/event-stream.ts";
 import { forgetConversation, reconcileSavedConversations, savedConversationGroups } from "../lib/session/offline-store.ts";
 import { closeModal } from "../lib/modal-dialog.ts";
+import { navigationPath } from "../lib/navigation.ts";
+import { nativeShell, type NativeShell } from "../lib/native-shell.ts";
 import { mergeSessionStatuses } from "../lib/session/ui-state.ts";
+import { publishSessionReferences } from "../lib/session/session-reference-store.ts";
 import { sessionTreeIds } from "../lib/session/tree.ts";
 import { worktreesOnlyUsedBy, type WorktreeInventory, type WorktreeRemovalResult, type WorktreeRisk } from "../lib/worktrees.ts";
+import type { ToastLevel, ToastOptions, ToastPort } from "../components/ui-sdk/toast.ts";
 import { DEFAULT_SESSIONS_PAGE_FILTERS, type SessionsPageFilters, type SessionsPageProps, type SessionsPageState, type TranscriptSearchState } from "../views/sessions.ts";
 import type { WorktreeFilter, WorktreesPageProps } from "../views/worktrees.ts";
 
 const COLLAPSED_KEY = "hui.collapsed-groups";
+/** The archive notice's dismiss button says what it dismisses: the notice is the only undo the operator gets. */
+const DISMISS_ARCHIVE = "Dismiss archive notification";
+/** An archived session's undo waits this long untouched, and the whole time again once a pointer or focus leaves it. */
+const ARCHIVE_TOAST_MS = 15_000;
 
 /** Collapsed groups are a reading preference, so they stay in the browser. */
 function readCollapsed(): Set<string> {
@@ -45,12 +56,29 @@ type SessionsDeps = {
   refreshSessions: () => Promise<void>;
   sessionsDeleted: (ids: ReadonlySet<string>) => void;
   worktreesShown: () => boolean;
+  /** The page's one notice: this controller draws none of its own. */
+  toast: ToastPort;
 };
 
 export class SessionsController {
-  groups: readonly SessionGroup[] = [];
+  /** The registry as the shell reads it; every assignment publishes it, so no list or status path can miss the chat's
+   * session chips. */
+  #groups: readonly SessionGroup[] = [];
+
+  get groups(): readonly SessionGroup[] {
+    return this.#groups;
+  }
+
+  set groups(groups: readonly SessionGroup[]) {
+    this.#groups = groups;
+    publishSessionReferences(groups);
+  }
+
   loading = true;
   error = "";
+  /** The gateway this page came from is not answering: the sidebar's footer says Offline and keeps a way to another
+   * one. A successful list read, a live status stream or its first snapshot clears it. */
+  unreachable = false;
   /** Revision of the gateway session list in `groups`; older lists lose. */
   revision = 0;
   statuses = new Map<string, SessionStatus>();
@@ -58,9 +86,6 @@ export class SessionsController {
   collapsed: ReadonlySet<string> = readCollapsed();
   toggledSessionTrees: ReadonlySet<string> = new Set();
   groupMenuFor = "";
-  /** Outcome of a sidebar, Kanban, Sessions or bot action, shown as the shell toast. */
-  actionToast: { message: string; failed: boolean } | undefined;
-  archiveToast: { session: SessionView; restoring: boolean; error?: string } | undefined;
   pageState: SessionsPageState = "all";
   pageFilters: SessionsPageFilters = { ...DEFAULT_SESSIONS_PAGE_FILTERS };
   pageSelected: ReadonlySet<string> = new Set();
@@ -86,10 +111,19 @@ export class SessionsController {
   #streamWanted = false;
   /** One lightweight connection keeps background session lifecycle visible. */
   #statusStreamStop: (() => void) | undefined;
-  #archiveToastTimer: ReturnType<typeof setTimeout> | undefined;
-  #actionToastTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The phone shell's notification slot per session, handed out in the order sessions announce themselves: a session
+   * that settles twice replaces its own notification, and two sessions can never land in one slot. */
+  #notificationSlots = new Map<string, number>();
+  /** The archived session whose notice is on screen, with the id that notice was shown under: a restore only acts on
+   * this one and only updates or dismisses this id, so a newer notice is never mistaken for it. */
+  #archived: { sessionId: string; title: string; toastId: number } | undefined;
+  /** The action notice on screen, with the id it was shown under: clearing it closes that one only, never an archive or
+   * a chat note that took the corner instead. */
+  #actionToast = 0;
   #worktreePoll: ReturnType<typeof setTimeout> | undefined;
   #worktreeRemovalQueue: Promise<unknown> = Promise.resolve();
+  #listRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  #listRetryAttempt = 0;
 
   constructor(host: SessionsHost, deps: SessionsDeps) {
     this.#host = host;
@@ -102,18 +136,27 @@ export class SessionsController {
   }
 
   #openStatusStream(): void {
-    this.#statusStreamStop ??= subscribeSessionStatuses({
+    if (this.#statusStreamStop) return;
+    let stop: (() => void) | undefined;
+    stop = subscribeSessionStatuses({
       onSnapshot: this.#applyStatusSnapshot,
       onStatus: this.#applyStatusUpdate,
       onSessions: this.#applyListChange,
+      onStop: () => {
+        if (this.#statusStreamStop === stop) this.#statusStreamStop = undefined;
+      },
+      onConnection: (state: "live" | "lost") => this.#setUnreachable(state === "lost"),
       heldRevision: () => this.revision,
     });
+    this.#statusStreamStop = stop;
   }
 
   stop(): void {
     this.#streamWanted = false;
+    this.#listRetryAttempt = 0;
+    clearTimeout(this.#listRetryTimer);
+    this.#listRetryTimer = undefined;
     clearTimeout(this.#worktreePoll);
-    clearTimeout(this.#actionToastTimer);
     this.#statusStreamStop?.();
     this.#statusStreamStop = undefined;
   }
@@ -123,7 +166,12 @@ export class SessionsController {
   }
 
   async refresh(background = false): Promise<void> {
-    if (!background) {
+    clearTimeout(this.#listRetryTimer);
+    this.#listRetryTimer = undefined;
+    // A refresh that already has a list on screen keeps it: swapping the sidebar's rows for placeholders collapses
+    // its scroll and loses the reader's place. Only a read with nothing behind it waits with placeholders.
+    const firstRead = !background && !this.revision;
+    if (firstRead) {
       this.loading = true;
       this.#host.requestUpdate();
     }
@@ -140,17 +188,22 @@ export class SessionsController {
     try {
       const { revision, groups } = await pending;
       settled = true;
+      this.#listRetryAttempt = 0;
       // The status stream may have delivered newer changes while this loaded.
       this.receive(revision, this.#hasStatusSnapshot ? mergeSessionStatuses(groups, this.statuses) : groups);
       this.error = "";
+      this.#setUnreachable(false);
     } catch (error) {
       settled = true;
       if (isGatewayUnavailable(error)) {
+        this.#setUnreachable(true);
         const groups = await saved;
         if (!this.revision) this.groups = [];
         showSaved(groups);
-      } else if (!this.revision) {
-        this.groups = [];
+      } else {
+        // Any HTTP answer — a refusal included — is the gateway being reachable, so the footer stops offering a switch.
+        if (error instanceof GatewayHttpError) this.#setUnreachable(false);
+        if (!this.revision) this.groups = [];
       }
       const message = error instanceof Error ? error.message : "Could not read sessions.";
       if (this.groups.length === 0) {
@@ -158,8 +211,19 @@ export class SessionsController {
       } else if (this.revision) {
         this.#deps.reportError(error, message);
       }
+      // A gateway that never answered may answer shortly; a refusal will not. Keep asking while the shell wants its
+      // list, so a transient stall no longer needs a page reload.
+      if (this.#streamWanted && isGatewayUnavailable(error)) {
+        this.#listRetryAttempt += 1;
+        this.#listRetryTimer = setTimeout(() => {
+          this.#listRetryTimer = undefined;
+          if (this.#streamWanted) void this.refresh(this.revision > 0);
+        }, reconnectDelay(this.#listRetryAttempt + 1));
+      } else {
+        this.#listRetryAttempt = 0;
+      }
     } finally {
-      if (!background) this.loading = false;
+      if (firstRead) this.loading = false;
       this.#host.requestUpdate();
       this.#deps.listSettled();
       if (this.#streamWanted) this.#openStatusStream();
@@ -224,59 +288,87 @@ export class SessionsController {
     this.#host.requestUpdate();
   }
 
-  /** Replaces the action toast; an empty message clears it. Successes clear
-   * after 6 s, while failures and progress ("…") stay until replaced or dismissed. */
-  notify(message: string, failed = false): void {
-    clearTimeout(this.#actionToastTimer);
-    this.actionToast = message ? { message, failed } : undefined;
-    this.#host.requestUpdate();
-    if (message && !failed && !message.endsWith("…")) this.#actionToastTimer = setTimeout(() => this.notify(""), 6_000);
+  /** Shows an action's outcome through the page's toast seam, and answers the id it showed; an empty message clears
+   * the notice it showed, and only that one, and answers 0 because it drew nothing. A success clears itself after 6 s,
+   * while a failure and a progress ("…") stay until replaced or dismissed. */
+  notify(message: string, failed = false): number {
+    if (!message) {
+      // An id of 0 names no notice, so a caller with nothing to clear leaves whatever holds the corner alone.
+      this.#deps.toast.dismiss(this.#actionToast);
+      this.#actionToast = 0;
+      return 0;
+    }
+    this.#actionToast = this.#deps.toast.show({ kind: "action", level: failed ? "error" : message.endsWith("…") ? "info" : "success", message });
+    return this.#actionToast;
   }
 
   showArchived(session: SessionView): void {
-    this.archiveToast = { session, restoring: false };
-    this.#host.requestUpdate();
-    this.scheduleArchiveToast();
+    this.#showArchived(session.id, session.title, {
+      level: "info",
+      message: `Archived “${session.title}”.`,
+      action: { label: "Restore", onSelect: this.restoreArchivedSession },
+      timeoutMs: ARCHIVE_TOAST_MS,
+    });
   }
 
-  pauseArchiveToast = () => {
-    if (this.#archiveToastTimer) clearTimeout(this.#archiveToastTimer);
-    this.#archiveToastTimer = undefined;
-  };
-
-  dismissArchiveToast = () => {
-    this.pauseArchiveToast();
-    this.archiveToast = undefined;
-    this.#host.requestUpdate();
-  };
-
-  scheduleArchiveToast = () => {
-    this.pauseArchiveToast();
-    if (!this.archiveToast || this.archiveToast.restoring || this.archiveToast.error) return;
-    const element = this.#host.querySelector(".session-archive-toast");
-    if (element?.matches(":hover") || element?.contains(document.activeElement)) return;
-    this.#archiveToastTimer = setTimeout(this.dismissArchiveToast, 15_000);
-  };
+  /** Closes this session's archive notice, if it still has one, before the caller reports the restore itself: whatever
+   * waited behind the archive then follows the report instead of persisting it. */
+  dismissArchivedSession(sessionId: string): void {
+    if (this.#archived?.sessionId === sessionId) this.#dismissArchived({ keepPending: true });
+  }
 
   restoreArchivedSession = async () => {
-    const toast = this.archiveToast;
-    if (!toast || toast.restoring) return;
-    this.pauseArchiveToast();
-    this.archiveToast = { session: toast.session, restoring: true };
-    this.#host.requestUpdate();
+    const archived = this.#archived;
+    if (!archived) return;
+    const { sessionId, title, toastId } = archived;
+    // The notice stays in place while the request runs: the same archive, its undo disabled and no countdown to lose it
+    // to. The archived wording returns, so a retry after a refusal never leaves the failure's text in the notice.
+    this.#deps.toast.update(toastId, {
+      level: "info",
+      message: `Archived “${title}”.`,
+      action: { label: "Restoring…", disabled: true, onSelect: this.restoreArchivedSession },
+      timeoutMs: undefined,
+    });
     try {
-      await renameSession(toast.session.id, { archived: false });
-      if (this.archiveToast?.session.id === toast.session.id) this.dismissArchiveToast();
+      await renameSession(sessionId, { archived: false });
+      // Only this session's own archive closes. Another archive that took the slot meanwhile keeps its undo, and the
+      // report below waits behind it rather than pushing it out.
+      if (this.#archived?.toastId === toastId) this.#dismissArchived({ keepPending: true });
       this.notify("Session restored.");
       await this.#deps.refreshSessions();
     } catch (error) {
-      if (this.archiveToast?.session.id === toast.session.id) {
-        this.archiveToast = { session: toast.session, restoring: false,
-          error: error instanceof Error ? error.message : "Could not restore that session." };
-        this.#host.requestUpdate();
-      }
+      // The failure belongs to the notice that asked for the restore: a notice that is gone (dismissed, or replaced by
+      // another archive) is not brought back by a late answer.
+      this.#deps.toast.update(toastId, {
+        level: "error",
+        message: error instanceof Error ? error.message : "Could not restore that session.",
+        timeoutMs: undefined,
+        action: { label: "Restore", onSelect: this.restoreArchivedSession },
+      });
     }
   };
+
+  /** Shows one state of an archived session's notice and remembers it; the notice and the session it is about are one. */
+  #showArchived(sessionId: string, title: string, notice: { level: ToastLevel; message: string; action: NonNullable<ToastOptions["action"]>; timeoutMs?: number }): void {
+    const toastId = this.#deps.toast.show({
+      ...notice,
+      kind: "archive",
+      dismissLabel: DISMISS_ARCHIVE,
+      // Dismissed, timed out or replaced by another archive: this controller keeps no record of a notice that is gone.
+      onClose: (closed) => {
+        if (this.#archived?.toastId === closed) this.#archived = undefined;
+      },
+    });
+    this.#archived = { sessionId, title, toastId };
+  }
+
+  /** Closes the archive notice this controller showed, and lets anything that waited behind it show. */
+  #dismissArchived(options: { keepPending?: boolean } = {}): void {
+    const archived = this.#archived;
+    if (!archived) return;
+    this.#archived = undefined;
+    this.#deps.toast.dismiss(archived.toastId, options);
+  }
 
   #set(next: Partial<Pick<SessionsController, "pageState" | "pageFilters" | "pageSelected" | "deleteConfirm" | "deleting"
     | "worktreeInventory" | "worktreesLoading" | "worktreesError" | "worktreeQuery" | "worktreeFilter" | "worktreeConfirm"
@@ -462,14 +554,16 @@ export class SessionsController {
     const notice = `Deleted ${count} session${count === 1 ? "" : "s"}.${failures.length ? ` Failed: ${failures.join("; ")}` : ""}`;
     // A message ending in "…" stays until replaced.
     const shown = worktrees?.length ? `${notice} Removing ${worktrees.length} worktree${worktrees.length === 1 ? "" : "s"}…` : notice;
-    this.notify(shown, failures.length > 0);
+    const progress = this.notify(shown, failures.length > 0);
     this.#set({ pageSelected: new Set([...this.pageSelected].filter((id) => !deleted.has(id))), deleting: false });
     this.closeDeleteDialog();
     void this.#deps.refreshSessions();
     if (!worktrees) return;
 
     const results = await Promise.all(worktrees.map((path) => this.#requestWorktreeRemoval([path], "single").then(([result]) => result)));
-    if (this.actionToast?.message !== shown) return; // Dismissed or replaced meanwhile.
+    // The report replaces the progress notice where it was shown or where it still waits behind an archive; once that
+    // notice is gone (dismissed, or replaced by an action's own outcome) the report has nowhere to go.
+    if (!this.#deps.toast.has(progress)) return;
     const removed = results.filter((result) => result?.removed).length;
     const kept = results.filter((result) => !result?.removed).map((result) => result?.label ?? "");
     this.notify(`${notice} Removed ${removed} worktree${removed === 1 ? "" : "s"}.${kept.length
@@ -480,6 +574,7 @@ export class SessionsController {
   #applyStatusSnapshot = (updates: readonly SessionStatusUpdate[]) => {
     // The status stream has just (re)connected, so the gateway is reachable
     // again: a list that failed to load earlier is worth asking for once more.
+    this.#setUnreachable(false);
     if (this.error && !this.loading) void this.refresh();
     this.statuses = new Map(updates.map(({ id, status }) => [id, status]));
     const unread = new Map(updates.flatMap((update) =>
@@ -501,6 +596,11 @@ export class SessionsController {
   #applyStatusUpdate = (update: SessionStatusUpdate) => {
     const { id, status, unread, creating, creationError, title } = update;
     const presented = this.#deps.presented(id);
+    // Only a phone shell has anything to say about a settled turn, so a browser pays for neither lookup an announcement
+    // needs. The row is read once here and handed to the announcement rather than looked up a second time.
+    const shell = nativeShell();
+    const session = shell ? this.listed(id) : undefined;
+    const previous = shell ? this.statuses.get(id) ?? session?.status : undefined;
     this.statuses.set(id, status);
     if (unread !== undefined) this.unread.set(id, unread);
     // A settled worktree session now has its real title and directory, or its error.
@@ -522,8 +622,38 @@ export class SessionsController {
     }));
     this.#host.requestUpdate();
     if (created) void this.refresh(true);
+    if (shell) this.#announceActivity(shell, update, previous, session);
     this.#deps.statusApplied(update);
   };
+
+  /** A phone in the background cannot show a turn that settled or a question that waits: the shell says it. The seam
+   * is silent while the shell is in the foreground, and a browser never gets here, so nothing changes the web. */
+  #announceActivity(shell: NativeShell, update: SessionStatusUpdate, previous: SessionStatus | undefined, session: SessionView | undefined): void {
+    if (previous === undefined || previous === update.status) return;
+    const waiting = update.status === "waiting";
+    const finished = update.status === "idle" && (previous === "running" || previous === "waiting");
+    if (!waiting && !finished) return;
+    // A subagent's own turn is its parent's news, not a notification of its own.
+    if (session?.parentId) return;
+    const path = session?.bot
+      ? navigationPath({ kind: "bot", id: session.bot.id })
+      : navigationPath({ kind: "session", id: update.id });
+    void shell.notify({
+      id: this.#notificationSlot(update.id),
+      title: update.title ?? session?.title ?? "HUI",
+      body: waiting ? "Waiting for your answer" : "Its turn finished",
+      path,
+    });
+  }
+
+  /** This session's notification slot, allocated the first time it announces itself so no two sessions can collide. */
+  #notificationSlot(id: string): number {
+    const existing = this.#notificationSlots.get(id);
+    if (existing !== undefined) return existing;
+    const slot = this.#notificationSlots.size + 1;
+    this.#notificationSlots.set(id, slot);
+    return slot;
+  }
 
   #applyListChange = (update: SessionListUpdate) => {
     if (update.revision <= this.revision) return;
@@ -533,4 +663,11 @@ export class SessionsController {
     this.error = "";
     this.#deps.listSettled();
   };
+
+  /** Assigns only when the answer changed: a stream that keeps failing must not redraw the shell for each attempt. */
+  #setUnreachable(unreachable: boolean): void {
+    if (this.unreachable === unreachable) return;
+    this.unreachable = unreachable;
+    this.#host.requestUpdate();
+  }
 }

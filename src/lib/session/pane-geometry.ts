@@ -10,7 +10,7 @@ export const PANE_DIVIDER_SIZE = 6;
 export const PANE_COLUMN_MIN_WIDTH = 320;
 export const PANE_ROW_MIN_HEIGHT = 200;
 /** `minRatio`/`maxRatio`: how far the divider may move so that neither side drops below its minimum; `ratio` is the
- * current split within that range. */
+ * share the tracks actually give the side before the divider, which the group a divider draws is placed by. */
 export type PaneDivider = PaneRect & { id: string; columnId?: string; index: number; ratio: number; extent: number; minRatio: number; maxRatio: number };
 
 /** The narrowest each of `columns` chat columns may be in `width`: `preferred` (420px beside an open Work pane) when
@@ -23,14 +23,23 @@ export function paneColumnMinimum(width: number, columns: number, preferred = PA
   return Math.max(base, Math.min(preferred, share));
 }
 
-/** A divider between two tracks spanning `extent` whose weights split `weightRatio`: the range it may be dragged across,
- * keeping each track at `minimum` (within the divider's usual 15–85% limits; a pair too narrow for both minimums stays
- * at the middle), and its ratio within that range, since a track held at its minimum is wider than its weight says. */
-function dividerSplit(weightRatio: number, extent: number, minimum: number) {
+/** A divider between two tracks spanning `extent` whose laid-out sizes give the first `share` of them: the range it may
+ * be dragged across, keeping each track at `minimum` (within the divider's usual 15–85% limits; a pair too narrow for both
+ * minimums stays at the middle), and the share those tracks really show. A pair nothing has measured yet — the first
+ * render of a workspace whose width and height are still zero — gives no share at all: 0/0 is not one, so it stays at
+ * the middle rather than handing `NaN` to every reader of the ratio.
+ *
+ * The share is reported as it is, never narrowed to the drag range: the tracks may sit outside 15–85% while no minimum
+ * binds (closing a column re-normalizes the survivors' weights), and a control that draws the pair from the share has to
+ * span the pair the layout drew. The range widens to include it, so the reported share is always inside it and the
+ * divider can still be dragged, back inside the usual limits when it sits outside them. */
+function dividerSplit(share: number, extent: number, minimum: number) {
   const edge = extent > 0 ? minimum / extent : 0.5;
-  const minRatio = Math.min(0.5, Math.max(0.15, edge));
-  const maxRatio = Math.max(0.5, Math.min(0.85, 1 - edge));
-  return { ratio: Math.min(maxRatio, Math.max(minRatio, weightRatio)), extent, minRatio, maxRatio };
+  // `Math.max(0, NaN)` is still `NaN`, which a length and an `aria-valuenow` would both carry out of here.
+  const slot = Number.isFinite(share) ? Math.min(1, Math.max(0, share)) : 0.5;
+  const limit = Math.min(0.5, Math.max(0.15, edge));
+  const other = Math.max(0.5, Math.min(0.85, 1 - edge));
+  return { ratio: slot, extent, minRatio: Math.min(limit, slot), maxRatio: Math.max(other, slot) };
 }
 
 /** Flex-like allocation, honoring the original 320px columns / 200px rows.
@@ -73,8 +82,9 @@ export function sessionPaneGeometry(layout: SessionLayout, width: number, height
       for (const tab of pane.tabs ?? []) panes.set(tab.id, rect);
       top += paneHeight;
       if (paneIndex < column.panes.length - 1) {
+        // The share those two rows really show, which is the split's own when neither is held at its minimum.
         dividers.push({ id: `${column.id}:${paneIndex}`, columnId: column.id, index: paneIndex,
-          ...dividerSplit(column.paneWeights[paneIndex]! / (column.paneWeights[paneIndex]! + column.paneWeights[paneIndex + 1]!),
+          ...dividerSplit(paneHeight / (paneHeight + heights[paneIndex + 1]!),
             paneHeight + heights[paneIndex + 1]!, PANE_ROW_MIN_HEIGHT),
           left, top, width: columnWidth, height: PANE_DIVIDER_SIZE });
         top += PANE_DIVIDER_SIZE;
@@ -84,7 +94,7 @@ export function sessionPaneGeometry(layout: SessionLayout, width: number, height
     left += columnWidth;
     if (columnIndex < layout.columns.length - 1) {
       dividers.push({ id: `columns:${columnIndex}`, index: columnIndex,
-        ...dividerSplit(layout.columnWeights[columnIndex]! / (layout.columnWeights[columnIndex]! + layout.columnWeights[columnIndex + 1]!),
+        ...dividerSplit(columnWidth / (columnWidth + widths[columnIndex + 1]!),
           columnWidth + widths[columnIndex + 1]!, minimumWidth),
         left, top: 0, width: PANE_DIVIDER_SIZE, height });
       left += PANE_DIVIDER_SIZE;

@@ -185,6 +185,22 @@ openclaw-select-picker {
   max-width: calc(100vw - 24px);
 }
 
+/* The list arrives instead of blinking. Both paths take their menu out of the box between openings — the fallback's popup
+   loses `active`, the library's content goes back into `hidden` — so the animation restarts on every open. The exit is the
+   library's: it removes the menu from layout at once, leaving no state to animate from. */
+@keyframes picker-menu-in {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+    scale: 0.97;
+  }
+}
+
+wa-popup[active] > .picker-select__menu,
+hui-select-picker ui-select-content.picker-select__menu:not([hidden]) {
+  animation: picker-menu-in var(--duration-fast) var(--ease-spring);
+}
+
 .picker-select__search {
   flex: 0 0 auto;
   width: 100%;

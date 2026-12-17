@@ -1,84 +1,226 @@
-/* The Dashboard page: the sessions summary, stage pipeline and lists, and the host metric cards. */
+/*
+ * The Dashboard page: its two views behind one tab strip, the Work view's filter bar, count line, three lanes of rows and
+ * the decision cards answered in place, each row opening its own status on its head's toggle, and the activity
+ * monitor's machines, one chart and host metric cards. The view that is in front owns the whole width, and every
+ * control and card works at 360px.
+ */
 .dashboard-page { font-size: var(--text-base); }
-.dashboard-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--dashboard-status, var(--muted)); }
-:is(.dashboard-dot, .dashboard-summary__segment)[data-status="waiting"] { --dashboard-status: var(--warn); }
-:is(.dashboard-dot, .dashboard-summary__segment):is([data-status="error"], [data-status="disconnected"]) { --dashboard-status: var(--danger); }
-:is(.dashboard-dot, .dashboard-summary__segment)[data-status="reconnecting"] { --dashboard-status: var(--warn-muted); }
-:is(.dashboard-dot, .dashboard-summary__segment)[data-status="running"] { --dashboard-status: var(--ok); }
-:is(.dashboard-dot, .dashboard-summary__segment)[data-status="starting"] { --dashboard-status: var(--info); }
-:is(.dashboard-dot, .dashboard-summary__segment)[data-status="idle"] { --dashboard-status: color-mix(in srgb, var(--muted) 45%, transparent); }
-.dashboard-session .dashboard-dot[data-status="running"] { animation: dashboard-pulse 1.6s ease-in-out infinite; }
+.dashboard-page__work, .dashboard-page__activity { min-width: 0; }
+.dashboard-page__activity { container-type: inline-size; }
+
+/* --- The strip: Work and Host metrics, drawn by <hui-tabs> in either of its phases --- */
+.dashboard-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; margin-block-end: var(--space-3); overflow-x: auto; border-block-end: 1px solid var(--border); scrollbar-width: none; }
+.dashboard-tab { display: flex; flex: 0 0 auto; align-items: center; min-height: 40px; padding: 0 var(--space-3); border: 1px solid transparent; border-block-end: 2px solid transparent; border-radius: var(--radius-sm) var(--radius-sm) 0 0; color: var(--muted); font-size: var(--control-ui-text-sm); }
+.dashboard-tab:hover { color: var(--text); background: var(--bg-hover); }
+.dashboard-tab--active { border-block-end-color: var(--accent); color: var(--text-strong); }
+.dashboard-tab__select { display: flex; align-items: center; gap: var(--space-2); min-width: 0; height: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.dashboard-tab__select:focus-visible { border-radius: var(--radius-sm); outline: 2px solid var(--ring); outline-offset: 2px; }
+.dashboard-tab__label { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
+.dashboard-tab__count { background: var(--warn-subtle); color: var(--warn); }
+
+/* --- Filters: the search field over the four pickers, wrapping as the column narrows --- */
+.dashboard-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
+.dashboard-filters__search { flex: 1 1 100%; min-width: 0; }
+.dashboard-filters__search input { height: var(--settings-control-height, 32px); box-sizing: border-box; }
+.dashboard-filters__field { flex: 1 1 132px; min-width: 0; max-width: 240px; }
+.dashboard-filters__clear { flex: 0 0 auto; margin-inline-start: auto; }
+
+.dashboard-count { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); margin: 0; min-width: 0; color: var(--muted); font-size: var(--control-ui-text-sm); }
+.dashboard-count__matched { color: var(--text-strong); font-variant-numeric: tabular-nums; }
+.dashboard-count__asks { white-space: nowrap; }
+.dashboard-count__updating { font-size: var(--control-ui-text-xs); }
+
+/* --- Stat strip: what each lane holds, in lane order; nothing there reads muted --- */
+.dashboard-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--border); overflow: hidden; }
+.dashboard-stat { display: grid; align-content: start; gap: 2px; min-width: 0; padding: var(--space-2) var(--space-3); background: var(--card); }
+.dashboard-stat__count { color: var(--text-strong); font-size: 1.25em; font-variant-numeric: tabular-nums; }
+.dashboard-stat__label { color: var(--muted); font-size: var(--control-ui-text-xs); overflow-wrap: anywhere; }
+.dashboard-stat--zero .dashboard-stat__count { color: var(--muted); }
+.dashboard-stat[data-lane="needs-you"]:not(.dashboard-stat--zero) .dashboard-stat__count { color: var(--warn); }
+.dashboard-stat[data-lane="flight"]:not(.dashboard-stat--zero) .dashboard-stat__count { color: var(--ok); }
+
+/* --- Lanes --- */
+.dashboard-lane { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); }
+.dashboard-lane__head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.dashboard-lane__title { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; margin: 0; color: var(--text-strong); font-size: var(--control-ui-text-sm); font-weight: 600; }
+.dashboard-lane__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--dashboard-lane-tone, color-mix(in srgb, var(--muted) 55%, transparent)); }
+.dashboard-lane[data-lane="needs-you"] { --dashboard-lane-tone: var(--warn); }
+.dashboard-lane[data-lane="flight"] { --dashboard-lane-tone: var(--ok); }
+.dashboard-lane[data-lane="flight"] .dashboard-lane__dot { animation: dashboard-pulse 1.6s ease-in-out infinite; }
 @keyframes dashboard-pulse { 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .dashboard-session .dashboard-dot[data-status="running"] { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .dashboard-lane[data-lane="flight"] .dashboard-lane__dot { animation: none; } }
+.dashboard-lane[data-lane="needs-you"] .settings-count { color: var(--warn); }
 
-.dashboard-summary { display: grid; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); }
-.dashboard-summary__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); }
-.dashboard-summary__total { color: var(--text-strong); font-size: var(--text-xl); font-variant-numeric: tabular-nums; }
-.dashboard-summary__finished { color: var(--muted); font-size: var(--text-base); font-weight: 400; white-space: nowrap; }
-.dashboard-summary__state { color: var(--ok); font-weight: 600; }
-.dashboard-summary__state--attention { color: var(--warn); }
-.dashboard-summary__bar { display: flex; gap: 2px; height: 10px; border-radius: var(--radius-full); overflow: hidden; }
-.dashboard-summary__segment { flex-basis: 0; min-width: 4px; background: var(--dashboard-status); }
-.dashboard-legend { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
-.dashboard-legend li { display: inline-flex; align-items: center; gap: var(--space-2); padding: 2px var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-full); color: var(--text); font-size: var(--control-ui-text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
-
-.dashboard-stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--border); overflow: hidden; }
-.dashboard-stage { position: relative; display: grid; gap: var(--space-1); padding: var(--space-3) var(--space-4); background: var(--card); border-block-start: 3px solid var(--stage-color); }
-.dashboard-stage[data-stage="investigation"] { --stage-color: var(--stage-investigation); }
-.dashboard-stage[data-stage="implementation"] { --stage-color: var(--stage-implementation); }
-.dashboard-stage[data-stage="testing"] { --stage-color: var(--stage-testing); }
-.dashboard-stage[data-stage="done"] { --stage-color: var(--stage-done); }
-.dashboard-stage + .dashboard-stage::before { content: "›" / ""; position: absolute; inset-inline-start: -1px; top: 50%; translate: -50% -50%; z-index: 1; display: grid; place-items: center; width: 18px; height: 18px; border: 1px solid var(--border); border-radius: 50%; background: var(--card); color: var(--muted); font-size: 14px; line-height: 1; }
-.dashboard-stage strong { color: var(--text-strong); font-size: 1.5em; font-variant-numeric: tabular-nums; }
-.dashboard-stage span { color: var(--muted); font-size: var(--control-ui-text-xs); }
-.dashboard-stage--zero { border-block-start-color: var(--border); }
-.dashboard-stage--zero strong { color: var(--muted); }
-
-.dashboard-subheading { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-2); font-size: var(--control-ui-text-sm); }
-.dashboard-subheading__count { padding: 0 var(--space-2); border-radius: var(--radius-full); background: var(--secondary); color: var(--muted); font-size: var(--control-ui-text-xs); font-variant-numeric: tabular-nums; }
-.dashboard-needs-you { padding: var(--space-3) var(--space-3) var(--space-1); border: 1px solid color-mix(in srgb, var(--warn) 34%, var(--border)); border-inline-start: 3px solid var(--warn); border-radius: var(--radius-lg); background: var(--warn-subtle); }
-.dashboard-needs-you .dashboard-subheading { color: var(--warn); }
-.dashboard-needs-you .dashboard-subheading__count { background: var(--warn-subtle); color: var(--warn); }
-.dashboard-groups { display: grid; margin-block-start: var(--space-2); }
-.dashboard-groups .dashboard-subheading:not(:first-child) { margin-block-start: var(--space-4); }
-.dashboard-more { justify-self: start; margin-block-start: var(--space-1); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font: inherit; font-size: var(--control-ui-text-xs); cursor: pointer; min-height: 32px; }
-.dashboard-more:hover { background: var(--bg-hover); color: var(--text); }
-.dashboard-more:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-.dashboard-needs-you .dashboard-more { margin-block-end: var(--space-2); }
-.dashboard-empty { color: var(--muted); margin: 0; }
-
-.dashboard-sessions { list-style: none; margin: 0; padding: 0; }
-.dashboard-session { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-3); color: inherit; text-decoration: none; border-block-end: 1px solid var(--border); }
-.dashboard-sessions li:last-child .dashboard-session { border-block-end: 0; }
-.dashboard-session:hover { background: var(--bg-hover); }
-.dashboard-session:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-.dashboard-needs-you .dashboard-session { padding-inline: var(--space-1); border-block-end-color: color-mix(in srgb, var(--warn) 20%, transparent); }
-.dashboard-session__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.dashboard-session__time { color: var(--muted); font-size: var(--control-ui-text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.dashboard-session__meta { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: var(--space-1); min-width: 0; }
-.dashboard-chip { display: inline-block; max-width: 100%; padding: 0 var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-full); color: var(--muted); font-size: var(--control-ui-text-xs); line-height: 1.6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dashboard-chip--stage { border-color: color-mix(in srgb, var(--stage-color) 45%, var(--border)); color: var(--text); }
-.dashboard-chip--stage[data-tone="investigation"] { --stage-color: var(--stage-investigation); }
-.dashboard-chip--stage[data-tone="implementation"] { --stage-color: var(--stage-implementation); }
-.dashboard-chip--stage[data-tone="testing"] { --stage-color: var(--stage-testing); }
-.dashboard-chip--stage[data-tone="done"] { --stage-color: var(--stage-done); }
-.dashboard-chip--status[data-tone="waiting"] { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); color: var(--warn); }
-.dashboard-chip--status:is([data-tone="error"], [data-tone="disconnected"]) { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); color: var(--danger); }
+/* --- Rows: a title, the reason it is listed, its meta line, chips and actions --- */
+.dashboard-rows { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.dashboard-row { display: grid; gap: var(--space-1); min-width: 0; padding: var(--space-3) var(--space-2); border-block-start: 1px solid var(--border); }
+.dashboard-rows > .dashboard-row:first-child { border-block-start: 0; }
+/* The head's line centres, not baselines: the title and the why-chip share it with the two icon controls, and a
+ * baseline would hang those controls below a one-line title. */
+.dashboard-row__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0; }
+.dashboard-row__title { min-width: 0; color: var(--text-strong); font-weight: 600; line-height: 1.35; text-decoration: none; }
+.dashboard-row__title:hover .dashboard-row__title-text { text-decoration: underline; }
+.dashboard-row__title:focus-visible { border-radius: var(--radius-sm); outline: 2px solid var(--ring); outline-offset: 2px; }
+.dashboard-row__title-text { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.dashboard-row__why { color: var(--warn); font-size: var(--control-ui-text-xs); }
+.dashboard-row__why[data-tone="info"] { color: var(--info); }
+.dashboard-row__failure, .dashboard-row__progress { display: -webkit-box; margin: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; font-size: var(--control-ui-text-sm); }
+.dashboard-row__failure { color: var(--danger); }
+.dashboard-row__progress { color: var(--text); }
+.dashboard-row__line { margin: 0; min-width: 0; color: var(--muted); font-size: var(--control-ui-text-xs); overflow-wrap: anywhere; }
+.dashboard-row__time { font-variant-numeric: tabular-nums; }
+.dashboard-row__chips { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0; min-width: 0; }
+.dashboard-chip { display: inline-block; max-width: 100%; padding: 0 var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-full); color: var(--muted); font-size: var(--control-ui-text-xs); line-height: 1.6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
 .dashboard-chip--unread { border-color: color-mix(in srgb, var(--info) 45%, var(--border)); color: var(--info); }
 .dashboard-chip--pr[data-tone="open"] { color: var(--ok); }
 .dashboard-chip--pr[data-tone="merged"] { color: var(--pr-merged); }
 .dashboard-chip--pr[data-tone="closed"] { color: var(--danger); }
+.dashboard-chip--state[data-tone="planning"] { border-color: color-mix(in srgb, var(--info) 45%, var(--border)); color: var(--info); }
+.dashboard-chip--state[data-tone="executing"] { border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); color: var(--ok); }
+.dashboard-chip--state[data-tone="blocked"] { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); color: var(--warn); }
+.dashboard-chip--pending { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); color: var(--warn); }
+.dashboard-chip--supervisor, .dashboard-chip--auto { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); color: var(--accent); }
+.dashboard-chip--depends { border-style: dashed; }
+.dashboard-row__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block-start: var(--space-1); min-width: 0; }
+.dashboard-row__actions .btn { max-width: 100%; height: auto; min-height: 32px; padding-block: var(--space-1); text-align: start; white-space: normal; overflow-wrap: anywhere; }
+.dashboard-action--link { display: inline-flex; align-items: center; min-height: 32px; color: var(--accent); font-size: var(--control-ui-text-sm); text-decoration: none; }
+.dashboard-action--link:hover { text-decoration: underline; }
+.dashboard-action--link:focus-visible { border-radius: var(--radius-sm); outline: 2px solid var(--ring); outline-offset: 2px; }
 
-@media (max-width: 640px) {
-  .dashboard-summary { padding: var(--space-3); }
-  .dashboard-stages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .dashboard-stage { padding: var(--space-2) var(--space-3); }
-  .dashboard-stage:nth-child(odd)::before { content: none; }
-  .dashboard-session { gap: var(--space-1) var(--space-2); padding: var(--space-2) var(--space-3); }
-}
+/* --- A row's own status: the head's tools, the toggle that opens the panel, and the panel itself --- */
+.dashboard-row__tools { display: flex; align-items: center; gap: var(--space-1); margin-inline-start: auto; }
+/* One icon per control, the size of a word: the archive button Ready & Parked rows carry and the toggle every row has. */
+.dashboard-row__toggle, .dashboard-row__archive { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); cursor: pointer; }
+.dashboard-row__toggle svg, .dashboard-row__archive svg { width: 16px; height: 16px; }
+.dashboard-row__toggle:hover, .dashboard-row__archive:hover { background: var(--bg-hover); color: var(--text); }
+.dashboard-row__toggle:focus-visible, .dashboard-row__archive:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+/* Neither control has a disabled state: archiving sets a flag a second press asks for again, and a toggle always toggles. */
+/* A finger gets the same 44px every other coarse rule in HUI gives it. */
+@media (pointer: coarse) { .dashboard-row__toggle, .dashboard-row__archive { width: 44px; height: 44px; } }
+.dashboard-detail { display: grid; gap: var(--space-2); min-width: 0; padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-elevated); }
+.dashboard-detail__section { display: grid; gap: var(--space-1); min-width: 0; }
+.dashboard-detail__heading { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.dashboard-detail__state { margin: 0; min-width: 0; color: var(--text-strong); font-size: var(--control-ui-text-sm); font-weight: 600; overflow-wrap: anywhere; }
+.dashboard-detail__value { margin: 0; color: var(--text); font-size: var(--control-ui-text-sm); overflow-wrap: anywhere; }
+.dashboard-detail__note { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); overflow-wrap: anywhere; }
+.dashboard-detail__flag { color: var(--danger); }
+.dashboard-detail__failure { margin: 0; color: var(--danger); font-size: var(--control-ui-text-sm); overflow-wrap: anywhere; }
+.dashboard-detail__metric { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-1); margin: 0; min-width: 0; color: var(--text); font-size: var(--control-ui-text-sm); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.dashboard-detail__metric-label { color: var(--muted); font-size: var(--control-ui-text-xs); }
+/* The change a measured goal moved by carries no verdict: a number that fell is a win only where the metric says it
+ * is, so it reads in the same muted colour as the chat's own goal line rather than painted green. */
+.dashboard-detail__change { color: var(--muted); }
+.dashboard-detail__steps { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.dashboard-detail__step { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; color: var(--text); font-size: var(--control-ui-text-sm); overflow-wrap: anywhere; }
+.dashboard-detail__mark { flex: none; display: inline-flex; color: currentColor; }
+.dashboard-detail__mark svg { width: 14px; height: 14px; }
+.dashboard-detail__step[data-status="completed"] .dashboard-detail__mark { color: var(--ok); }
+.dashboard-detail__step[data-status="in_progress"] .dashboard-detail__mark { color: var(--info); }
+/* The step in hand is a filled dot, so "doing" reads apart from an empty "still to do" ring at a glance. */
+.dashboard-detail__step[data-status="in_progress"] .dashboard-detail__mark svg circle { fill: currentColor; }
+.dashboard-detail__step[data-status="pending"] .dashboard-detail__mark { color: var(--muted); }
+/* The step in hand reads stronger than a completed one: the marks keep their own colour, the step's own text carries the weight. */
+.dashboard-detail__step[aria-current="step"] { color: var(--text-strong); font-weight: 600; }
+.dashboard-detail__helpers { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.dashboard-detail__child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); min-width: 0; color: var(--text-strong); font-size: var(--control-ui-text-sm); overflow-wrap: anywhere; text-decoration: none; }
+.dashboard-detail__child-title { min-width: 0; overflow-wrap: anywhere; }
+.dashboard-detail__child:hover .dashboard-detail__child-title { text-decoration: underline; }
+.dashboard-detail__child:focus-visible { border-radius: var(--radius-sm); outline: 2px solid var(--ring); outline-offset: 2px; }
+.dashboard-detail__child-status { color: var(--muted); font-size: var(--control-ui-text-xs); }
 
-/* The machines the monitor shows, the one chart over them, and their cards (three to a row, so they always form
- * whole rows). */
+/* --- A decision: the card that is answered where it is written --- */
+.dashboard-ask { display: grid; gap: var(--space-2); min-width: 0; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-elevated); }
+.dashboard-ask--focused { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+/* A delivered card confirms itself where it stands and folds away from the height it was read at, which the card
+ * measured as the press that answered it landed. `max-height` alone would let the shorter confirmed card sit at its
+ * own height and jump, so `height` holds the box at the height it was read at and the fold starts there. */
+.dashboard-ask[data-resolved="true"] { height: var(--dashboard-ask-height, 36rem); max-height: var(--dashboard-ask-height, 36rem); overflow: hidden; pointer-events: none; animation: dashboard-ask-fold var(--duration-slow, 300ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)) both; }
+@keyframes dashboard-ask-fold { 55% { opacity: 1; } 100% { height: 0; max-height: 0; padding-block: 0; border-width: 0; opacity: 0; transform: translateY(-6px); } }
+@media (prefers-reduced-motion: reduce) { .dashboard-ask[data-resolved="true"] { height: auto; max-height: none; animation: none; } }
+.dashboard-ask__resolved { display: flex; align-items: center; gap: var(--space-2); min-width: 0; margin: 0; color: var(--muted); font-size: var(--control-ui-text-sm); }
+.dashboard-ask__resolved-mark { display: inline-flex; flex: none; color: var(--ok); }
+.dashboard-ask__resolved-mark svg { width: 16px; height: 16px; }
+.dashboard-ask__resolved-label { color: var(--text-strong); font-weight: 600; }
+.dashboard-ask__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0; color: var(--muted); font-size: var(--control-ui-text-xs); }
+.dashboard-chip--kind { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); color: var(--warn); font-weight: 600; }
+.dashboard-chip--kind[data-kind="plan"] { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); color: var(--accent); }
+.dashboard-chip--kind[data-kind="secret"] { border-color: color-mix(in srgb, var(--info) 45%, var(--border)); color: var(--info); }
+.dashboard-chip--kind[data-kind="failed"], .dashboard-chip--kind[data-kind="conflict"] { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); color: var(--danger); }
+.dashboard-chip--kind[data-kind="report"] { border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); color: var(--ok); }
+.dashboard-ask__session { min-width: 0; overflow: hidden; color: var(--text-strong); font-size: var(--control-ui-text-sm); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
+.dashboard-ask__session:hover { text-decoration: underline; }
+.dashboard-ask__session:focus-visible { border-radius: var(--radius-sm); outline: 2px solid var(--ring); outline-offset: 2px; }
+.dashboard-ask__group { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A chip that is a link is a way out of the card, so it answers the pointer and the keyboard where a plain chip cannot. */
+a.dashboard-chip:hover { border-color: var(--border-strong); color: var(--text-strong); }
+a.dashboard-chip:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.dashboard-ask time { font-variant-numeric: tabular-nums; }
+.dashboard-ask__context-toggle { min-height: 28px; margin-inline-start: auto; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--accent); font: inherit; font-size: var(--control-ui-text-xs); cursor: pointer; }
+.dashboard-ask__context-toggle:hover { background: var(--bg-hover); }
+.dashboard-ask__context-toggle:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.dashboard-ask__title { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); font-weight: 600; }
+.dashboard-ask__question { margin: 0; color: var(--text-strong); font-size: var(--text-base); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+/* A number the question names that its session opened reads as a way to read that pull request before answering. */
+.dashboard-ask__link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.dashboard-ask__link:hover { color: var(--text-strong); }
+.dashboard-ask__link:focus-visible { border-radius: var(--radius-sm); outline: 2px solid var(--ring); outline-offset: 2px; }
+/* A questionnaire's card draws the question it is on in its own block, so a choice never reads as the answer to the
+ * question before or after it. */
+.dashboard-ask__question-block { display: grid; gap: var(--space-2); min-width: 0; }
+/* Where the card is among its questions: the step it reads in small caps, and one segment per question under it, so a
+ * phone's narrow card still says how far it has to go. */
+.dashboard-ask__stepper { display: grid; gap: var(--space-1); min-width: 0; }
+.dashboard-ask__step-label { margin: 0; color: var(--muted); font-family: var(--mono); font-size: var(--control-ui-text-xs); letter-spacing: .06em; }
+.dashboard-ask__progress { display: flex; gap: 4px; min-width: 0; }
+.dashboard-ask__segment { flex: 1 1 0; min-width: 0; height: 4px; border-radius: var(--radius-full); background: color-mix(in srgb, var(--text-strong) 14%, transparent); }
+.dashboard-ask__segment:is([data-state="done"], [data-state="current"]) { background: var(--accent); }
+/* A question's header and its question read as one head, which its own fieldset and words box name themselves by; the
+ * wrapper keeps the rhythm the two paragraphs had as siblings of the card. */
+.dashboard-ask__question-head { display: grid; gap: var(--space-2); min-width: 0; }
+.dashboard-ask__question-header { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; overflow-wrap: anywhere; }
+.dashboard-ask__answered, .dashboard-ask__note { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); }
+.dashboard-ask__error { margin: 0; color: var(--danger); font-size: var(--control-ui-text-sm); overflow-wrap: anywhere; }
+.dashboard-ask__context { display: grid; gap: var(--space-2); padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); }
+.dashboard-ask__context-line { display: grid; gap: 2px; min-width: 0; }
+.dashboard-ask__context-label { color: var(--muted); font-size: var(--control-ui-text-xs); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.dashboard-ask__context-value { margin: 0; color: var(--text); font-size: var(--control-ui-text-sm); overflow-wrap: anywhere; }
+.dashboard-ask__chips { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0; min-width: 0; }
+/* The plan is the longest thing on a card: it scrolls in its own box, so the option it decides stays in reach. */
+.dashboard-ask__plan { max-height: 40vh; min-height: 0; margin: 0; padding: var(--space-2); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-elevated); color: var(--text); font-family: var(--mono); font-size: var(--control-ui-text-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dashboard-ask__plan:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+
+/* --- The card's answer: one radio card per option, the words box, then the one send --- */
+.dashboard-ask__choices { display: grid; gap: var(--space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
+.dashboard-ask__legend { padding: 0; color: var(--muted); font-size: var(--control-ui-text-xs); }
+.dashboard-option { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; min-height: 40px; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); cursor: pointer; }
+.dashboard-option:hover { border-color: var(--border-strong); background: var(--bg-hover); }
+.dashboard-option--selected { border-color: var(--accent); background: var(--accent-subtle); }
+.dashboard-option:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 1px; }
+.dashboard-option input { flex: none; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--accent); }
+.dashboard-option__body { display: grid; gap: 2px; min-width: 0; }
+.dashboard-option__line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; color: var(--text-strong); font-size: var(--control-ui-text-sm); font-weight: 600; overflow-wrap: anywhere; }
+.dashboard-option__badge { padding: 0 var(--space-2); border-radius: var(--radius-full); background: var(--ok-subtle); color: var(--ok); font-size: var(--control-ui-text-xs); font-weight: 600; white-space: nowrap; }
+.dashboard-option__description { color: var(--text); font-size: var(--control-ui-text-sm); overflow-wrap: anywhere; }
+.dashboard-option__consequence { color: var(--muted); font-size: var(--control-ui-text-xs); overflow-wrap: anywhere; }
+.dashboard-ask__confirm { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.dashboard-ask__text { display: grid; gap: var(--space-1); min-width: 0; }
+.dashboard-ask__text-label { color: var(--muted); font-size: var(--control-ui-text-xs); }
+.dashboard-ask__text input { min-width: 0; min-height: 36px; padding: 0 var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font: inherit; font-size: var(--control-ui-text-sm); }
+.dashboard-ask__text input:focus-visible { border-color: var(--accent); outline: 2px solid var(--ring); outline-offset: 1px; }
+.dashboard-ask__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
+.dashboard-ask__actions .btn { max-width: 100%; min-height: 32px; white-space: normal; overflow-wrap: anywhere; }
+.dashboard-ask__dismiss { color: var(--muted); }
+
+.dashboard-more { align-self: start; min-height: 32px; margin-block-start: var(--space-1); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font: inherit; font-size: var(--control-ui-text-xs); cursor: pointer; }
+.dashboard-more:hover { background: var(--bg-hover); color: var(--text); }
+.dashboard-more:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+
+.dashboard-empty { margin: 0; color: var(--muted); }
+.dashboard-empty-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-4); border: 1px dashed var(--border); border-radius: var(--radius-lg); }
+.dashboard-callout .btn { margin-inline-start: var(--space-3); }
+.dashboard-archived { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-2) 0 0; color: var(--muted); font-size: var(--control-ui-text-xs); }
+
+/* --- The machines the activity monitor shows, the one chart over them, and their cards --- */
 .dashboard-machines { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-block-end: var(--space-3); }
 .dashboard-machine { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-full); background: transparent; color: var(--muted); font: inherit; font-size: var(--control-ui-text-xs); cursor: pointer; }
 .dashboard-machine--on { border-color: var(--border-strong); background: var(--card); color: var(--text); }
@@ -103,6 +245,7 @@
 .dashboard-chart__tip li { display: flex; align-items: center; gap: var(--space-2); white-space: nowrap; }
 .dashboard-chart__tip li strong { margin-inline-start: auto; color: var(--text-strong); }
 .dashboard-chart__top { position: absolute; inset-block-start: -14px; inset-inline-start: 0; translate: 0 -50%; color: var(--muted); font-size: var(--control-ui-text-xs); font-variant-numeric: tabular-nums; pointer-events: none; }
+.dashboard-legend { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 .dashboard-legend--chart { gap: var(--space-1) var(--space-4); margin-block-start: var(--space-3); }
 .dashboard-chart__key { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--control-ui-text-xs); }
 .dashboard-chart__key strong { color: var(--text-strong); font-variant-numeric: tabular-nums; }
@@ -111,11 +254,9 @@
 .dashboard-host__name { margin: 0; color: var(--text-strong); font-size: var(--text-base); }
 .dashboard-host__note { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); }
 .dashboard-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
-@media (max-width: 1100px) { .dashboard-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 640px) {
-  .dashboard-metrics { grid-template-columns: minmax(0, 1fr); }
-  .dashboard-chart__plot { height: 190px; }
-}
+/* The cards follow the column they sit in, not the window. */
+@container (max-width: 720px) { .dashboard-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (max-width: 360px) { .dashboard-metrics { grid-template-columns: minmax(0, 1fr); } }
 .dashboard-metric { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); color: var(--info); }
 .dashboard-metric--high { border-color: var(--danger); color: var(--danger); }
 .dashboard-metric__head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-2); min-block-size: 1.25lh; }
@@ -127,4 +268,19 @@
 .dashboard-metric__detail { color: var(--muted); overflow-wrap: anywhere; }
 .dashboard-metric__path { display: block; overflow: hidden; direction: rtl; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .dashboard-metric__unavailable { margin: 0; color: var(--muted); }
-.dashboard-callout .btn { margin-inline-start: var(--space-3); }
+
+/* --- Narrow screens: one column, thumbs of 44px, and the chart grows --- */
+@media (max-width: 640px) {
+  .dashboard-stat { padding: var(--space-2) var(--space-1); }
+  .dashboard-lane { padding: var(--space-2); }
+  .dashboard-row { padding: var(--space-3) var(--space-1); }
+  .dashboard-ask { padding: var(--space-2); }
+  .dashboard-option { min-height: 44px; align-items: center; }
+  .dashboard-option input { width: 20px; height: 20px; margin-block-start: 0; }
+  /* The action row's own rule sets 32px at a higher specificity than a bare class, so the thumb size is set there. */
+  .dashboard-ask__actions .btn, .dashboard-ask__confirm .btn { min-height: 44px; padding-inline: var(--space-3); }
+  .dashboard-ask__context-toggle { min-height: 44px; }
+  /* The head's two icon controls become thumb-sized targets where the pointer is a finger. */
+  .dashboard-row__toggle, .dashboard-row__archive { min-height: 44px; min-width: 44px; }
+  .dashboard-chart__plot { height: 190px; }
+}

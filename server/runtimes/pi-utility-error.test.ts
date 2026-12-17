@@ -83,3 +83,53 @@ test("a utility call reports the provider's error instead of an empty answer", {
     (error) => /Fixture provider refused the request/u.test(String(error)) && !isRetryableUtilityError(error),
   );
 });
+
+test("a cancelled utility call aborts its throwaway session and rejects, while a call without a signal still reports its timeout", { timeout: 90_000 }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "hui-utility-cancel-"));
+  const agentDir = join(dir, "agent");
+  await mkdir(agentDir);
+  /** Requests this provider received, so the test cancels the call the provider is actually holding. */
+  const received: (() => void)[] = [];
+  const holding = new Promise<void>((resolve) => received.push(resolve));
+  const server = createServer(async (request, response) => {
+    for await (const _ of request) { /* Consume the model request. */ }
+    // Never answered: the call stays open until its caller gives up on it.
+    received.shift()?.();
+    response.on("close", () => undefined);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const previous = { ...process.env };
+  t.onTestFinished(async () => {
+    process.env = previous;
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    await rm(dir, { recursive: true, force: true });
+  });
+  delete process.env["HUI_PI_CLI"];
+  process.env["HOME"] = dir;
+  process.env["PI_CODING_AGENT_DIR"] = agentDir;
+  process.env["XDG_CONFIG_HOME"] = join(dir, "config");
+  process.env["HUI_PI_BACKEND"] = "sdk";
+  await writeFile(join(agentDir, "models.json"), JSON.stringify({ providers: { fixture: {
+    baseUrl: "http://127.0.0.1:" + address.port, api: "anthropic-messages", apiKey: "fixture-key",
+    models: [{ id: "mini", name: "Fixture Mini", reasoning: false, input: ["text"], contextWindow: 32000, maxTokens: 1024, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+  } } }));
+
+  const gone = new AbortController();
+  const running = runPiUtilityPrompt({ cwd: dir, agentDir, model: "fixture/mini", prompt: "Say hello", signal: gone.signal });
+  await holding;
+  const cancelledAt = Date.now();
+  gone.abort();
+  await assert.rejects(running, (error) => error instanceof DOMException
+    && error.name === "AbortError"
+    && /The utility model call was cancelled\./u.test(error.message));
+  assert.ok(Date.now() - cancelledAt < 5_000, "the call ends when the client goes away, not when its ceiling passes");
+
+  // The same entry point without a signal still waits for its own ceiling and reports it.
+  await assert.rejects(
+    runPiUtilityPrompt({ cwd: dir, agentDir, model: "fixture/mini", prompt: "Say hello", timeoutMs: 2_000 }),
+    (error) => /The utility model timed out\./u.test(String(error)) && isRetryableUtilityError(error),
+  );
+});

@@ -9,7 +9,8 @@
  * `durable-extensions.ts` hands them to PI's extensions. Nothing here reads storage: a view carries every field the
  * events used to.
  */
-import type { Context, WatchCall, WatchEnd } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
+import type { WatchCall, WatchEnd } from "@earendil-works/chord/watch";
 import type { AssistantMessage, Message, Usage } from "@earendil-works/pi-ai";
 import type {
   AgentState, CompactionReason, CompactionStatus, ConversationId, ConversationView, EntryId,
@@ -68,6 +69,8 @@ export type AgentEvent =
     } & ToolEventCall)
   | ({ type: "tool_execution_end"; entry?: EntryRecord; result?: NestedResult } & ToolEventCall)
   | { type: "inbox_update"; items: readonly QueuedItem[] }
+  /** The conversation's `pi.usage` ledger holds a new commit: an answer's spend, or a call of its own. */
+  | { type: "usage_changed" }
   | { type: "auto_retry_start"; attempt: number; at: number; errorMessage: string }
   | { type: "entry_appended"; entry: EntryRecord }
   | { type: "agent_changed"; agent: AgentState }
@@ -89,10 +92,14 @@ type Shown = {
   args: Map<string, JsonObject>;
   tools: Map<string, ToolSlot>;
   nested: Map<string, NestedToolSlot>;
+  /** Live calls whose `tool_execution_start` was already emitted or stood in the snapshot. */
+  startedTools: Set<string>;
+  startedNested: Set<string>;
   compactions: Set<string>;
   live: LiveState;
   inbox: unknown;
   agent: unknown;
+  usage: JsonObject | undefined;
 };
 
 const live = (view: ConversationView): LiveState => (view.docs["pi.live"] ?? {}) as LiveState;
@@ -166,10 +173,13 @@ function shown(view: ConversationView): Shown {
     args: new Map(),
     tools: new Map((live(view).tools ?? []).map((slot) => [slot.callId, slot])),
     nested: new Map((live(view).nestedTools ?? []).map((slot) => [slot.callId, slot])),
+    startedTools: new Set((live(view).tools ?? []).filter((slot) => slot.status !== "pending").map((slot) => slot.callId)),
+    startedNested: new Set((live(view).nestedTools ?? []).filter((slot) => slot.status !== "pending").map((slot) => slot.callId)),
     compactions: new Set((live(view).compactions ?? []).map((status) => String(status.taskId))),
     live: live(view),
     inbox: view.docs["pi.inbox"],
     agent: view.docs["pi.agent"],
+    usage: view.docs["pi.usage"],
   };
   for (const entry of view.entries) readArgs(entry, state.args);
   return state;
@@ -225,10 +235,12 @@ function translate(after: ConversationView, state: Shown): AgentEvent[] {
   const slots = now.tools ?? [];
   const nested = now.nestedTools ?? [];
   for (const slot of [...slots, ...nested]) {
-    const previous = "parentCallId" in slot ? state.nested.get(slot.callId) : state.tools.get(slot.callId);
-    if (slot.status !== "running" || previous?.status === "running") continue;
-    const args = "parentCallId" in slot ? slot.arguments : state.args.get(slot.callId) ?? {};
+    const isNested = "parentCallId" in slot;
+    const started = isNested ? state.startedNested : state.startedTools;
+    if (slot.status !== "running" || started.has(slot.callId)) continue;
+    const args = isNested ? slot.arguments : state.args.get(slot.callId) ?? {};
     events.push({ type: "tool_execution_start", ...callOf(slot), args });
+    started.add(slot.callId);
   }
   if (now.generation?.retry !== undefined && was.generation?.retry === undefined) {
     const { at, error } = now.generation.retry;
@@ -301,6 +313,8 @@ function translate(after: ConversationView, state: Shown): AgentEvent[] {
   }
   if (after.docs["pi.inbox"] !== state.inbox) events.push({ type: "inbox_update", items: queued(after) });
   if (after.docs["pi.agent"] !== state.agent) events.push({ type: "agent_changed", agent: (after.docs["pi.agent"] ?? {}) as AgentState });
+  // A usage doc is tiny and its object identity is no contract of the store's: compare what it holds.
+  if (!isDeepStrictEqual(after.docs["pi.usage"], state.usage)) events.push({ type: "usage_changed" });
   for (const status of now.compactions ?? []) {
     if (!state.compactions.has(String(status.taskId))) {
       events.push({ type: "compaction_start", taskId: status.taskId, reason: status.trigger, blocking: status.blocking });
@@ -310,9 +324,12 @@ function translate(after: ConversationView, state: Shown): AgentEvent[] {
   state.live = now;
   state.tools = new Map(slots.map((slot) => [slot.callId, slot]));
   state.nested = new Map(nested.map((slot) => [slot.callId, slot]));
+  state.startedTools = new Set(slots.map((slot) => slot.callId).filter((id) => state.startedTools.has(id)));
+  state.startedNested = new Set(nested.map((slot) => slot.callId).filter((id) => state.startedNested.has(id)));
   state.compactions = new Set((now.compactions ?? []).map((status) => String(status.taskId)));
   state.inbox = after.docs["pi.inbox"];
   state.agent = after.docs["pi.agent"];
+  state.usage = after.docs["pi.usage"];
   return events;
 }
 

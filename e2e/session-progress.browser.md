@@ -16,10 +16,10 @@ Verified on branch `dani.fernandez/session-status-fallback-updates` through
 
 - `e2e/tests/chat/task-progress.e2e.ts` passed (AGENT-053, SESS-043): the card
   appears after the first turn (`1 of 2`), a second turn rewrites it (`2 of 3`
-  and a new summary), folding shows the current step with `2/3`, a reload keeps
-  it, Collapse task progress starts it folded, and the session row's hovercard
+  and a new summary), the Plan section kept `2 of 3` (it now draws as the Agent Plan card
+  described in AGENT-053), a reload keeps its steps visible, and the session row's hovercard
   shows the stored step/count and summary without opening the session.
-- Driven by hand at 1440 × 900 and 390 × 844: the card renders above the composer
+- Driven by hand at 1440 × 900 and 390 × 844: the plan renders in the Run status popover
   with its summary and steps, the session row's hovercard shows the same
   step/count and summary without opening the session, and mobile reports no
   horizontal document overflow. Desktop, hovercard and mobile captures are
@@ -41,7 +41,7 @@ configuration uses the existing `hui-e2e` / `fixture` fixture model. Start the
 provider with `HUI_E2E_WORKSPACE`, `HUI_E2E_PROVIDER_LOG` and
 `HUI_E2E_PROVIDER_PORT`; start `npm run dev` with the isolated `XDG_CONFIG_HOME`,
 `PI_AGENT_DIR`, `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR` and `PI_OFFLINE=1`.
-Keep fresh screenshots outside Git and include them in the PR description.
+Keep fresh captures outside Git, publish them in a pull request artifact, and link it from the PR description.
 
 ## Observed journey
 

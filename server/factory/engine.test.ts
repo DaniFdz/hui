@@ -1,0 +1,1475 @@
+/** The Software Factory engine against a temp ledger, fake sessions, git, worktrees, arena and clock: lane start,
+ * the four validated tools and their refusals, operator controls, stall detection and crash recovery. */
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, test } from "vitest";
+import { FactoryStore } from "./store.ts";
+import {
+  FACTORY_IDLE_BUDGET_MS,
+  chooseLanePipeline,
+  chooseLanePool,
+  chooseLaneWorktree,
+  composeRecoveryPrompt,
+  createFactoryEngine,
+  storeArtifactKind,
+  whenFactoryPreviewEnabled,
+  type FactoryArenaPort,
+  type FactoryArenaRequest,
+  type FactoryArenaResult,
+  type FactoryEngine,
+  type FactoryGitPort,
+  type FactorySessionPort,
+  type FactoryShepherdPort,
+  type FactoryShepherdWatchResult,
+  type FactoryTimers,
+  type FactoryWorktreePort,
+  type FactorySessionRecord,
+  type FactoryFollowupPort,
+} from "./engine.ts";
+import { attemptOutputDir, laneSpecPath } from "./leader.ts";
+import { collectFollowups } from "./followups.ts";
+import type { TaskSuggestion } from "../api/task-suggestions.ts";
+import { GROUP_PROJECT_MISSING } from "../sessions/group-session-defaults.ts";
+import type { FactoryLane } from "./state-machine.ts";
+import type { FactoryLaneWorktreeInspection, FactoryWorktreeRisk } from "./worktrees.ts";
+import { normalizeSettings, type Settings } from "../hui-settings.ts";
+import type { SessionGroupConfig } from "../sessions/sessions.ts";
+import type { FactoryWorkerView } from "./worker-pools.ts";
+import type { runPiUtilityPrompt } from "../runtimes/pi.ts";
+
+const root = await mkdtemp(join(tmpdir(), "hui-factory-engine-"));
+afterAll(() => rm(root, { recursive: true, force: true }));
+
+const START = Date.parse("2026-03-01T12:00:00.000Z");
+
+type Harness = Awaited<ReturnType<typeof setup>>;
+
+type SetupOptions = {
+  settings?: Settings;
+  /** Whether `labs.factory` is on for this engine; on unless a test turns the preview off. */
+  factoryPreview?: boolean;
+  workers?: FactoryWorkerView[];
+  groups?: SessionGroupConfig[];
+  arena?: FactoryArenaPort;
+  shepherd?: FactoryShepherdPort;
+  idleBudgetMs?: number;
+  /** A real follow-up collection run through the injected port, so a test can prove what reaches the ledger. */
+  onCollect?: (laneId: string, store: FactoryStore) => Promise<void>;
+};
+
+let harnesses = 0;
+
+async function setup(options: SetupOptions = {}) {
+  harnesses += 1;
+  const dir = join(root, `case-${harnesses}`);
+  const factoryDir = join(dir, "factory");
+  const repoDir = join(dir, "repo");
+  const worktreesDir = join(dir, "worktrees");
+  await mkdir(repoDir, { recursive: true });
+  await mkdir(worktreesDir, { recursive: true });
+  let clock = START;
+  const now = () => new Date(clock);
+  let seq = 0;
+  const uuid = () => `id-${(seq += 1)}`;
+  const store = new FactoryStore({ file: join(dir, "factory.json"), now, uuid });
+
+  const prompts: Array<{ sessionId: string; text: string }> = [];
+  const createLeaderCalls: Array<{ laneId: string; title: string; cwd: string; group: string; prompt: string }> = [];
+  let leaderSeq = 0;
+  let createLeaderError: Error | undefined;
+  let promptError: { sessionId?: string; error: Error } | undefined;
+  const sessions: FactorySessionPort & {
+    prompts: typeof prompts;
+    createLeaderCalls: typeof createLeaderCalls;
+    liveIds: Set<string>;
+    missingIds: Set<string>;
+    records: Map<string, FactorySessionRecord>;
+    setCreateLeaderError(error: Error | undefined): void;
+    setPromptError(sessionId: string | undefined, error: Error | undefined): void;
+  } = {
+    prompts,
+    createLeaderCalls,
+    liveIds: new Set<string>(),
+    missingIds: new Set<string>(),
+    records: new Map<string, FactorySessionRecord>(),
+    setCreateLeaderError(error) { createLeaderError = error; },
+    setPromptError(sessionId, error) { promptError = error === undefined ? undefined : { ...(sessionId !== undefined ? { sessionId } : {}), error }; },
+    createLeader: async (input) => {
+      createLeaderCalls.push(input);
+      if (createLeaderError) throw createLeaderError;
+      leaderSeq += 1;
+      return { id: `leader-${leaderSeq}` };
+    },
+    prompt: async (sessionId, text) => {
+      if (promptError !== undefined && (promptError.sessionId === undefined || promptError.sessionId === sessionId)) {
+        throw promptError.error;
+      }
+      prompts.push({ sessionId, text });
+    },
+    live: async (sessionId) => sessions.liveIds.has(sessionId),
+    exists: async (sessionId) => !sessions.missingIds.has(sessionId),
+    sessionOf: async (sessionId) => sessions.records.get(sessionId),
+  };
+
+  const commits: Array<{ cwd: string; message: string }> = [];
+  const commitError = { value: undefined as string | undefined };
+  const git: FactoryGitPort & { commits: typeof commits; commitError: typeof commitError } = {
+    commits,
+    commitError,
+    commitAll: async (cwd, message) => {
+      commits.push({ cwd, message });
+      return commitError.value !== undefined ? { error: commitError.value } : { commit: `commit-${commits.length}` };
+    },
+  };
+
+  const removed: Array<{ repository: string; path: string; branch: string; force?: boolean; keepBranch?: boolean }> = [];
+  const rolledBack: string[] = [];
+  let inspectResult: FactoryLaneWorktreeInspection | undefined;
+  let removeError: Error | undefined;
+  let wtSeq = 0;
+  const cleanInspection = (options: { repository: string; path: string; branch: string }): FactoryLaneWorktreeInspection => ({
+    path: options.path, branch: options.branch, repository: options.repository, dirty: false, changedFiles: [], unpushedCommits: 0, risks: [],
+  });
+  const worktrees: FactoryWorktreePort & {
+    removed: typeof removed;
+    rolledBack: typeof rolledBack;
+    setInspect(result: FactoryLaneWorktreeInspection | undefined): void;
+    setRemoveError(error: Error | undefined): void;
+    inspectOptions(options: { repository: string; path: string; branch: string }): FactoryLaneWorktreeInspection;
+  } = {
+    removed,
+    rolledBack,
+    setInspect(result) { inspectResult = result; },
+    setRemoveError(error) { removeError = error; },
+    inspectOptions: cleanInspection,
+    create: async (options) => {
+      wtSeq += 1;
+      const path = join(worktreesDir, `wt-${wtSeq}`);
+      await mkdir(path, { recursive: true });
+      return {
+        repository: options.repository,
+        branch: options.branchName ?? `factory/${options.title.toLowerCase().replace(/[^a-z0-9]+/gu, "-")}`,
+        path,
+        cwd: path,
+        rollback: async () => { rolledBack.push(path); },
+      };
+    },
+    inspect: async (options) => inspectResult ?? cleanInspection(options),
+    remove: async (options) => {
+      removed.push(options);
+      if (removeError) throw removeError;
+      return { removed: true, risks: [] as FactoryWorktreeRisk[], inspection: inspectResult ?? cleanInspection(options) };
+    },
+  };
+
+  const intervals: Array<{ handler: () => void; ms: number }> = [];
+  const cleared: unknown[] = [];
+  const timers: FactoryTimers = {
+    setInterval: (handler, ms) => { intervals.push({ handler, ms }); return intervals.length; },
+    clearInterval: (handle) => { cleared.push(handle); },
+  };
+
+  const arenaCalls: FactoryArenaRequest[] = [];
+  const arenaResult: { value: FactoryArenaResult | Error } = { value: { kind: "error", message: "no arena configured" } };
+  const arenaPort: FactoryArenaPort = {
+    run: async (request) => {
+      arenaCalls.push(request);
+      if (arenaResult.value instanceof Error) throw arenaResult.value;
+      return arenaResult.value;
+    },
+  };
+
+  const shepherdCalls: Array<{ laneId: string; sessionId: string; prUrl: string }> = [];
+  const shepherdResult: { value: FactoryShepherdWatchResult | Error } = { value: { ok: true, action: "started", watcherId: "w-1" } };
+  const shepherdPort: FactoryShepherdPort = {
+    ensureWatcher: async ({ lane, sessionId, prUrl }) => {
+      shepherdCalls.push({ laneId: lane.id, sessionId, prUrl });
+      if (shepherdResult.value instanceof Error) throw shepherdResult.value;
+      return shepherdResult.value;
+    },
+  };
+
+  const settings = options.settings ?? normalizeSettings({
+    models: { routes: [{ name: "worker", model: "p/m" }, { name: "reviewer", model: "p/m" }] },
+    labs: { factory: options.factoryPreview ?? true },
+  });
+
+  const skillCalls: Array<{ skill: string; repoDir: string }> = [];
+  let skillOverride: ((skill: string, repoDir: string) => { text: string; path: string } | undefined) | undefined;
+
+  const followupCollections: string[] = [];
+  let followupError: Error | undefined;
+  const followupPort: FactoryFollowupPort = {
+    collect: async (laneId) => {
+      followupCollections.push(laneId);
+      if (followupError !== undefined) throw followupError;
+      if (options.onCollect) await options.onCollect(laneId, store);
+    },
+  };
+
+  const engine: FactoryEngine = createFactoryEngine({
+    store,
+    settings: async () => settings,
+    sessions,
+    git,
+    worktrees,
+    workerStats: async () => ({ workers: options.workers ?? [{ id: "local", name: "gateway-host", connected: true, cpuPercent: 10 }] }),
+    run: (async () => "{}") as unknown as typeof runPiUtilityPrompt,
+    readNodeSkill: async (skill, repoDir) => {
+      skillCalls.push({ skill, repoDir });
+      if (skillOverride) return skillOverride(skill, repoDir);
+      return { text: `SKILL BODY ${skill}`, path: `/skills/${skill}/SKILL.md` };
+    },
+    readSessionGroups: async () => options.groups ?? [],
+    ...(options.arena !== undefined ? { arena: options.arena } : { arena: arenaPort }),
+    ...(options.shepherd !== undefined ? { shepherd: options.shepherd } : { shepherd: shepherdPort }),
+    followups: followupPort,
+    factoryDir,
+    workersFile: join(factoryDir, "workers.yaml"),
+    now,
+    ...(options.idleBudgetMs !== undefined ? { idleBudgetMs: options.idleBudgetMs } : {}),
+    timers,
+  });
+
+  async function writePipeline(name: string, yaml: string): Promise<void> {
+    await mkdir(join(factoryDir, "pipelines"), { recursive: true });
+    await writeFile(join(factoryDir, "pipelines", `${name}.yaml`), yaml, "utf8");
+  }
+
+  async function writeWorkers(yaml: string): Promise<void> {
+    await mkdir(factoryDir, { recursive: true });
+    await writeFile(join(factoryDir, "workers.yaml"), yaml, "utf8");
+  }
+
+  function advanceClock(ms: number): void {
+    clock += ms;
+  }
+
+  function setSkills(fn: ((skill: string, repoDir: string) => { text: string; path: string } | undefined) | undefined): void {
+    skillOverride = fn;
+  }
+
+  function setFollowupError(error: Error | undefined): void {
+    followupError = error;
+  }
+
+  return {
+    engine, store, dir, factoryDir, repoDir, worktreesDir, sessions, git, worktrees, timers, intervals, cleared,
+    arenaCalls, arenaResult, shepherdCalls, shepherdResult, shepherdPort, settings, skillCalls, prompts, commits, removed, rolledBack,
+    followupCollections, now, advanceClock, writePipeline, writeWorkers, setSkills, setFollowupError,
+  };
+}
+
+async function startLane(harness: Harness, input: Partial<Parameters<FactoryEngine["startLane"]>[0]> = {}): Promise<FactoryLane> {
+  const started = await harness.engine.startLane({
+    title: "Fix the form",
+    prompt: "Fix the login form and open a pull request.",
+    cwd: harness.repoDir,
+    group: "default",
+    worktree: false,
+    ...input,
+  });
+  return started.lane;
+}
+
+/** Write one attempt's `state.yaml` into its attempt output directory. */
+async function writeManifest(harness: Harness, lane: FactoryLane, stageId: string, attempt: number, yaml: string): Promise<string> {
+  const dir = attemptOutputDir(harness.factoryDir, lane.id, stageId, attempt);
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, "state.yaml");
+  await writeFile(file, yaml, "utf8");
+  return file;
+}
+
+const leaderOf = (lane: FactoryLane): string => {
+  assert.ok(lane.leaderSessionId, "the lane has a recorded leader session");
+  return lane.leaderSessionId!;
+};
+
+test("the pure resolvers pick the pipeline, pool and worktree with the documented precedence", () => {
+  assert.equal(chooseLanePipeline({}), undefined);
+  assert.equal(chooseLanePipeline({ binding: "bound", groupFactory: "grouped", request: "asked" }), "asked");
+  assert.equal(chooseLanePipeline({ binding: "bound", groupFactory: "grouped" }), "grouped");
+  assert.equal(chooseLanePipeline({ binding: "bound" }), "bound");
+
+  assert.equal(chooseLanePool({}), "default");
+  assert.equal(chooseLanePool({ request: "r", pipeline: "p", groupFactory: "g", binding: "b" }), "r");
+  assert.equal(chooseLanePool({ pipeline: "p", groupFactory: "g", binding: "b" }), "p");
+  assert.equal(chooseLanePool({ groupFactory: "g", binding: "b" }), "g");
+  assert.equal(chooseLanePool({ binding: "b" }), "b");
+
+  assert.equal(chooseLaneWorktree({ pipeline: true }), true);
+  assert.equal(chooseLaneWorktree({ pipeline: true, request: false }), false);
+  assert.equal(chooseLaneWorktree({ pipeline: true, groupFactory: false }), false);
+  assert.equal(chooseLaneWorktree({ pipeline: false, request: true }), false);
+  assert.equal(chooseLaneWorktree({ pipeline: true, request: true }), true);
+
+  assert.equal(storeArtifactKind("spec"), "plan");
+  assert.equal(storeArtifactKind("log"), "test-report");
+  assert.equal(storeArtifactKind("diff"), "diff");
+  assert.equal(storeArtifactKind("screenshot"), "screenshot");
+  assert.equal(storeArtifactKind("note"), "note");
+  assert.equal(storeArtifactKind("pr"), "pr");
+  assert.equal(storeArtifactKind("unknown"), undefined);
+});
+
+test("starting a lane resolves its pipeline, pool and worker, records its leader and prompts the first brief", async () => {
+  const withBox: FactoryWorkerView[] = [
+    { id: "local", connected: true, cpuPercent: 10 },
+    { id: "box", name: "build box", connected: true, cpuPercent: 5 },
+  ];
+  const harness = await setup({
+    workers: withBox,
+    groups: [{ label: "ops", factory: { pipeline: "quick", pool: "builders", worktree: false } }],
+  });
+  await harness.writePipeline("quick", [
+    "name: quick",
+    "worktree: false",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "    route: worker",
+    "",
+  ].join("\n"));
+  await harness.writeWorkers("version: 1\npools:\n  - name: builders\n    workers: [box]\n    strategy: pinned\n");
+
+  const started = await harness.engine.startLane({
+    title: "Group-bound lane",
+    prompt: "Do the quick work.",
+    cwd: harness.repoDir,
+    group: "ops",
+  });
+  const lane = started.lane;
+  assert.equal(lane.pipeline.name, "quick");
+  assert.equal(lane.worker, "box");
+  assert.equal(lane.workerPool, "builders");
+  assert.equal(lane.worktree, undefined, "the group's factory default turned the worktree off");
+  assert.equal(lane.status, "running");
+  assert.equal(lane.leaderSessionId, "leader-1");
+  assert.deepEqual(started.decisions, []);
+  assert.deepEqual(started.artifacts, []);
+  assert.equal(harness.sessions.createLeaderCalls.length, 1);
+  assert.equal(harness.sessions.createLeaderCalls[0]!.laneId, lane.id);
+  assert.equal(harness.prompts.length, 1);
+  const first = harness.prompts[0]!;
+  assert.equal(first.sessionId, "leader-1");
+  assert.match(first.text, /stage "implement", attempt 1/u);
+  assert.match(first.text, /SKILL BODY factory-implement/u);
+  assert.match(first.text, new RegExp(laneSpecPath(harness.factoryDir, lane.id).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"));
+  assert.match(first.text, /Route: worker/u);
+  // The lane's spec file was written beside its artifacts.
+  assert.equal((await harness.store.read()).lanes.length, 1);
+});
+
+test("starting a lane cuts a worktree by default and rolls it back when the store refuses the lane", async () => {
+  const h = await setup();
+  const started = await startLane(h, { worktree: undefined });
+  assert.ok(started.worktree, "the default pipeline checks out a worktree");
+  assert.match(started.worktree!.branch, /^factory\//u);
+  assert.equal(started.cwd, started.worktree!.path);
+
+  const second = await setup();
+  const originalCreate = second.store.createLane.bind(second.store);
+  second.store.createLane = async () => { throw new Error("disk full"); };
+  await assert.rejects(
+    () => second.engine.startLane({ title: "Doomed", prompt: "Will not persist.", cwd: second.repoDir, group: "default" }),
+    /disk full/u,
+  );
+  assert.equal(second.rolledBack.length, 1, "the checkout is rolled back when the lane record is refused");
+  assert.equal(second.sessions.createLeaderCalls.length, 0);
+  second.store.createLane = originalCreate;
+});
+
+test("a lane whose leader conversation cannot be started waits on an escalation card naming the failure", async () => {
+  const h = await setup();
+  h.sessions.setCreateLeaderError(new Error("the Durable store refused the conversation"));
+  const started = await h.engine.startLane({ title: "No leader", prompt: "Fix it.", cwd: h.repoDir, group: "default", worktree: false });
+  assert.equal(started.lane.status, "waiting_decision");
+  assert.equal(started.lane.leaderSessionId, undefined);
+  const state = await h.store.read();
+  assert.equal(state.lanes.length, 1, "the lane stays recorded with its card");
+  const card = state.decisions.find((decision) => decision.laneId === started.lane.id);
+  assert.ok(card);
+  assert.equal(card!.kind, "escalation");
+  assert.match(card!.impact.detail, /leader conversation could not be started: the Durable store refused the conversation/u);
+});
+
+test("advanceStage commits, records the verdict, completes the stage and prompts the next node's brief", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const leader = leaderOf(lane);
+  await writeManifest(h, lane, "plan", 1, [
+    "node: plan",
+    "attempt: 1",
+    "status: ok",
+    "summary: planned the change",
+    "checks:",
+    "  - cmd: npm run typecheck",
+    "    exit: 0",
+    "",
+  ].join("\n"));
+  const order: string[] = [];
+  const originalCommit = h.git.commitAll;
+  h.git.commitAll = async (cwd, message) => { order.push("commit"); return originalCommit(cwd, message); };
+  const originalVerdict = h.store.recordVerdict.bind(h.store);
+  h.store.recordVerdict = async (input) => { order.push("verdict"); return originalVerdict(input); };
+  const originalComplete = h.store.completeStage.bind(h.store);
+  h.store.completeStage = async (input) => { order.push("complete"); return originalComplete(input); };
+  const originalPrompt = h.sessions.prompt;
+  h.sessions.prompt = async (sessionId, text) => { order.push("prompt"); return originalPrompt(sessionId, text); };
+
+  const result = await h.engine.advanceStage(leader, { lane: lane.id, stage: "plan", reason: "The plan is right and the typecheck passed." });
+  assert.equal(result.ok, true);
+  assert.deepEqual(order, ["commit", "verdict", "complete", "prompt"]);
+  assert.equal(h.commits.length, 1);
+  assert.equal(h.commits[0]!.cwd, lane.worktree!.path);
+  assert.match(h.commits[0]!.message, /lane .* stage plan attempt 1 — The plan is right/u);
+  const state = await h.store.read();
+  const updated = state.lanes[0]!;
+  assert.equal(updated.currentStageId, "implement");
+  assert.equal(updated.stageRuns[0]!.manifest?.summary, "planned the change");
+  assert.deepEqual(updated.verdicts.map((verdict) => [verdict.stageId, verdict.decision]), [["plan", "advance"]]);
+  assert.equal(result.stageId, "plan");
+  assert.equal(result.nextStage, "implement");
+  assert.equal(result.nextAttempt, 1);
+  const lastPrompt = h.prompts[h.prompts.length - 1]!;
+  assert.equal(lastPrompt.sessionId, leader);
+  assert.match(lastPrompt.text, /stage "implement", attempt 1/u);
+  assert.match(lastPrompt.text, /SKILL BODY factory-implement/u);
+});
+
+test("advanceStage allows a missing state.yaml but refuses a malformed manifest without touching state", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const leader = leaderOf(lane);
+  // A malformed manifest is refused invalid_manifest, and nothing is committed or recorded.
+  await writeManifest(h, lane, "plan", 1, "node: plan\nattempt: 1\nstatus: ok\nunknown_key: boom\n");
+  const before = await h.store.read();
+  const refused = await h.engine.advanceStage(leader, { lane: lane.id, stage: "plan", reason: "Looks fine." });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, "invalid_manifest");
+  assert.match(refused.ok ? "" : refused.error, /unknown key "unknown_key"/u);
+  assert.equal(h.commits.length, 0);
+  const after = await h.store.read();
+  assert.equal(after.revision, before.revision, "a refusal changes no state");
+  assert.equal(after.lanes[0]!.verdicts.length, 0);
+  assert.equal(after.lanes[0]!.currentStageId, "plan");
+
+  // A missing manifest is legal: the gate allows an attempt that wrote none.
+  await rm(attemptOutputDir(h.factoryDir, lane.id, "plan", 1), { recursive: true, force: true });
+  const advanced = await h.engine.advanceStage(leader, { lane: lane.id, stage: "plan", reason: "No manifest, still sound." });
+  assert.equal(advanced.ok, true);
+  assert.equal((await h.store.read()).lanes[0]!.currentStageId, "implement");
+});
+
+test("advanceStage, loopBack and recordArtifact refuse unknown lanes, wrong callers and stale stages", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  const before = await h.store.read();
+
+  for (const call of [
+    () => h.engine.advanceStage(leader, { lane: "missing", stage: "plan", reason: "x" }),
+    () => h.engine.loopBack(leader, { lane: "missing", stage: "plan", reason: "x" }),
+    () => h.engine.recordArtifact(leader, { lane: "missing", stage: "plan", kind: "note", label: "x" }),
+    () => h.engine.escalate(leader, { lane: "missing", stage: "plan", tier: 3, title: "t", question: "q", recommendation: "r", options: [{ id: "a", label: "A", recommended: true }] }),
+  ]) {
+    const refused = await call();
+    assert.equal(refused.ok, false);
+    assert.equal(refused.code, "unknown_lane");
+  }
+
+  const wrongCaller = await h.engine.advanceStage("stranger", { lane: lane.id, stage: "plan", reason: "x" });
+  assert.equal(wrongCaller.code, "wrong_caller");
+  const wrongArtifact = await h.engine.recordArtifact("stranger", { lane: lane.id, stage: "plan", kind: "note", label: "x" });
+  assert.equal(wrongArtifact.code, "wrong_caller");
+  const wrongLoop = await h.engine.loopBack("stranger", { lane: lane.id, stage: "plan", reason: "x" });
+  assert.equal(wrongLoop.code, "wrong_caller");
+
+  const stale = await h.engine.advanceStage(leader, { lane: lane.id, stage: "implement", reason: "x" });
+  assert.equal(stale.code, "stale_stage");
+  const staleArtifact = await h.engine.recordArtifact(leader, { lane: lane.id, stage: "implement", kind: "note", label: "x" });
+  assert.equal(staleArtifact.code, "stale_stage");
+  const notCurrent = await h.engine.loopBack(leader, { lane: lane.id, stage: "implement", reason: "x" });
+  assert.equal(notCurrent.code, "stale_stage");
+
+  // No refusal wrote anything (both lanes share one ledger change: only the first lane's creation).
+  const after = await h.store.read();
+  assert.equal(after.revision, before.revision);
+  assert.equal(after.lanes[0]!.verdicts.length, 0);
+  assert.equal(after.artifacts.length, 0);
+  assert.equal(h.commits.length, 0);
+});
+
+test("a lane with no worktree of its own skips the commit when it advances", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  assert.equal(lane.worktree, undefined);
+  const result = await h.engine.advanceStage(leaderOf(lane), { lane: lane.id, stage: "plan", reason: "Fine." });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.commit, { skipped: true });
+  assert.equal(h.commits.length, 0);
+});
+
+test("loopBack counts the arc, records the verdict and prompts the target brief with a loop-back line", async () => {
+  const h = await setup();
+  await h.writePipeline("loop", [
+    "name: loop",
+    "worktree: false",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "  - id: verify",
+    "    skill: factory-verify",
+    "    loop_to: implement",
+    "    max_retries: 2",
+    "",
+  ].join("\n"));
+  const lane = await startLane(h, { pipeline: "loop", group: "default" });
+  const leader = leaderOf(lane);
+  await h.store.completeStage({ laneId: lane.id, stageId: "implement", outcome: "passed" });
+  const promptsBefore = h.prompts.length;
+
+  const result = await h.engine.loopBack(leader, { lane: lane.id, stage: "verify", reason: "login.test.ts failed: expected 200" });
+  assert.equal(result.ok, true);
+  assert.equal(result.from, "verify");
+  assert.equal(result.to, "implement");
+  assert.equal(result.attempt, 2);
+  assert.deepEqual(result.loop, { count: 1, max: 2 });
+  const state = await h.store.read();
+  const updated = state.lanes[0]!;
+  assert.equal(updated.currentStageId, "implement");
+  assert.equal(updated.loopCounts["verify->implement"], 1);
+  assert.equal(updated.loopEvents.length, 1);
+  assert.deepEqual(updated.verdicts.map((verdict) => [verdict.stageId, verdict.decision]), [["verify", "loop_back"]]);
+  assert.equal(updated.loopEvents[0]!.reason, "login.test.ts failed: expected 200");
+  assert.equal(h.prompts.length, promptsBefore + 1);
+  const prompt = h.prompts[h.prompts.length - 1]!;
+  assert.match(prompt.text, /stage "implement", attempt 2/u);
+  assert.match(prompt.text, /Loop-back: stage "verify" attempt 1 failed/u);
+  assert.match(prompt.text, /login\.test\.ts failed/u);
+  assert.match(prompt.text, /loop budget 1\/2/u);
+  assert.match(prompt.text, /SKILL BODY factory-implement/u);
+});
+
+test("loopBack refuses a stage with no arc as verdict_not_allowed and a spent budget as budget_spent with a card", async () => {
+  const h = await setup();
+  const noArc = await startLane(h, { worktree: false });
+  const refused = await h.engine.loopBack(leaderOf(noArc), { lane: noArc.id, stage: "plan", reason: "Failed." });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, "verdict_not_allowed");
+  assert.match(refused.ok ? "" : refused.error, /declares no loop_to arc/u);
+
+  const h2 = await setup();
+  await h2.writePipeline("tight", [
+    "name: tight",
+    "worktree: false",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "  - id: verify",
+    "    skill: factory-verify",
+    "    loop_to: implement",
+    "    max_retries: 1",
+    "",
+  ].join("\n"));
+  const lane = await startLane(h2, { pipeline: "tight", group: "default" });
+  const leader = leaderOf(lane);
+  await h2.store.completeStage({ laneId: lane.id, stageId: "implement", outcome: "passed" });
+  const first = await h2.engine.loopBack(leader, { lane: lane.id, stage: "verify", reason: "Checks failed." });
+  assert.equal(first.ok, true);
+  await h2.store.completeStage({ laneId: lane.id, stageId: "implement", outcome: "passed" });
+  const implementRunsBefore = (await h2.store.read()).lanes[0]!.stageRuns.filter((run) => run.stageId === "implement").length;
+  const promptsBefore = h2.prompts.length;
+  const spent = await h2.engine.loopBack(leader, { lane: lane.id, stage: "verify", reason: "Still failing." });
+  assert.equal(spent.ok, false);
+  assert.equal(spent.code, "budget_spent");
+  assert.ok(spent.decisionId);
+  const state = await h2.store.read();
+  const updated = state.lanes[0]!;
+  assert.equal(updated.status, "waiting_decision");
+  assert.equal(updated.waitingDecisionId, spent.decisionId);
+  assert.equal(updated.loopCounts["verify->implement"], 1, "no extra loop was counted");
+  assert.equal(updated.stageRuns.filter((run) => run.stageId === "implement").length, implementRunsBefore, "no extra attempt was started");
+  assert.equal(updated.loopEvents.length, 1);
+  assert.equal(h2.arenaCalls.length, 0, "a spent budget raises no Arena");
+  const card = state.decisions.find((decision) => decision.id === spent.decisionId);
+  assert.ok(card);
+  assert.equal(card!.kind, "escalation");
+  assert.match(card!.impact.detail, /used all 1 loop\(s\) back to "implement"/u);
+  assert.equal(h2.prompts.length, promptsBefore, "the leader is not prompted with a new attempt");
+});
+
+test("recordArtifact maps the six YAML kinds, keeps paths inside the checkout and refuses paths outside", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const leader = leaderOf(lane);
+  const checkout = lane.worktree!.path;
+
+  const spec = await h.engine.recordArtifact(leader, { lane: lane.id, stage: "plan", kind: "spec", label: "Spec", path: join(checkout, "spec.md") });
+  assert.equal(spec.ok, true);
+  assert.equal(spec.kind, "plan", "spec maps to the ledger's plan kind");
+  const log = await h.engine.recordArtifact(leader, { lane: lane.id, stage: "plan", kind: "log", label: "Typecheck log", text: "exit 0\n" });
+  assert.equal(log.kind, "test-report", "log maps to the ledger's test-report kind");
+  const note = await h.engine.recordArtifact(leader, { lane: lane.id, stage: "plan", kind: "note", label: "Tier 1 note", text: "Chose the helper file." });
+  assert.equal(note.kind, "note");
+  const state = await h.store.read();
+  assert.deepEqual(state.artifacts.map((artifact) => artifact.kind), ["plan", "test-report", "note"]);
+
+  // A symlink inside the checkout that points outside is refused, as is a plain outside path.
+  const outside = join(h.dir, "outside.txt");
+  await writeFile(outside, "secret\n", "utf8");
+  await symlink(outside, join(checkout, "escape.txt"));
+  const before = await h.store.read();
+  const escaped = await h.engine.recordArtifact(leader, { lane: lane.id, stage: "plan", kind: "note", label: "Escape", path: join(checkout, "escape.txt") });
+  assert.equal(escaped.ok, false);
+  assert.equal(escaped.code, "artifact_outside_checkout");
+  const outsidePath = await h.engine.recordArtifact(leader, { lane: lane.id, stage: "plan", kind: "note", label: "Outside", path: outside });
+  assert.equal(outsidePath.code, "artifact_outside_checkout");
+  assert.equal((await h.store.read()).artifacts.length, before.artifacts.length, "a refused artifact is not recorded");
+
+  const badKind = await h.engine.recordArtifact(leader, { lane: lane.id, stage: "plan", kind: "video", label: "Nope" });
+  assert.equal(badKind.ok, false);
+  assert.equal(badKind.code, "invalid_artifact");
+});
+
+test("recording a pull request artifact ensures the lane's shepherd watcher and a watcher failure leaves a lane note", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  const prUrl = "https://github.com/acme/hui/pull/42";
+
+  const pr = await h.engine.recordArtifact(leader, { lane: lane.id, stage: lane.currentStageId, kind: "pr", label: "PR #42", href: prUrl });
+  assert.equal(pr.ok, true);
+  assert.equal(pr.kind, "pr");
+  assert.deepEqual(pr["shepherd"], { ok: true, action: "started", watcherId: "w-1" });
+  assert.deepEqual(h.shepherdCalls, [{ laneId: lane.id, sessionId: leader, prUrl }]);
+
+  // Only a `pr` artifact whose href is a GitHub pull request URL asks for a watcher.
+  await h.engine.recordArtifact(leader, { lane: lane.id, stage: lane.currentStageId, kind: "note", label: "Not a PR", href: prUrl });
+  await h.engine.recordArtifact(leader, { lane: lane.id, stage: lane.currentStageId, kind: "pr", label: "Elsewhere", href: "https://example.com/pull/42" });
+  await h.engine.recordArtifact(leader, { lane: lane.id, stage: lane.currentStageId, kind: "pr", label: "No link" });
+  assert.equal(h.shepherdCalls.length, 1, "only the pull request artifact ensures a watcher");
+
+  // A shepherd port that throws never fails the artifact record: the artifact is stored and a lane note names why.
+  h.shepherdResult.value = new Error("The watcher service is unavailable.");
+  const failed = await h.engine.recordArtifact(leader, { lane: lane.id, stage: lane.currentStageId, kind: "pr", label: "PR #43", href: "https://github.com/acme/hui/pull/43" });
+  assert.equal(failed.ok, true, "a shepherd failure does not fail the artifact record");
+  assert.equal(failed.kind, "pr");
+  assert.deepEqual(failed["shepherd"], { ok: false, error: "The watcher service is unavailable." });
+  const state = await h.store.read();
+  assert.equal(state.artifacts.filter((artifact) => artifact.kind === "pr").length, 4, "the pull request itself is recorded");
+  const note = state.artifacts.find((artifact) => artifact.kind === "note" && artifact.label === "Shepherd watcher not started");
+  assert.ok(note, "the failure is recorded as a lane note");
+  assert.match(note!.content ?? "", /watcher service is unavailable/iu);
+  assert.match(note!.content ?? "", /\/pull\/43/u);
+
+  // A port that answers a settled failure is recorded the same way.
+  h.shepherdResult.value = { ok: false, error: "The conversation already has 10 watchers." };
+  const refused = await h.engine.recordArtifact(leader, { lane: lane.id, stage: lane.currentStageId, kind: "pr", label: "PR #44", href: "https://github.com/acme/hui/pull/44" });
+  assert.equal(refused.ok, true);
+  assert.deepEqual(refused["shepherd"], { ok: false, error: "The conversation already has 10 watchers." });
+  const later = await h.store.read();
+  assert.ok(later.artifacts.some((artifact) => artifact.label === "Shepherd watcher not started" && /watchers/u.test(artifact.content ?? "")));
+});
+
+test("factory_escalate tier 3 raises a Decision Inbox card and moves the lane to waiting_decision", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  const tierOne = await h.engine.escalate(leader, {
+    lane: lane.id, stage: "plan", tier: 1, title: "Small", question: "?", recommendation: "Decide it yourself.",
+    options: [{ id: "a", label: "A", recommended: true }],
+  });
+  assert.equal(tierOne.code, "tier_not_allowed");
+  const result = await h.engine.escalate(leader, {
+    lane: lane.id,
+    stage: "plan",
+    tier: 3,
+    title: "Spec contradicts the code",
+    question: "Which one wins?",
+    recommendation: "Follow the code and note the spec gap.",
+    options: [{ id: "spec", label: "Spec" }, { id: "code", label: "Code", recommended: true, detail: "Keep behaviour." }],
+    evidence: [{ kind: "diff", label: "The contradiction", path: "src/login.ts" }],
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.tier, 3);
+  assert.ok(result.decisionId);
+  const state = await h.store.read();
+  const updated = state.lanes[0]!;
+  assert.equal(updated.status, "waiting_decision");
+  assert.equal(updated.waitingDecisionId, result.decisionId);
+  const card = state.decisions.find((decision) => decision.id === result.decisionId)!;
+  assert.equal(card.kind, "escalation");
+  assert.equal(card.impact.headline, "Spec contradicts the code");
+  assert.equal(card.impact.detail, "Which one wins?");
+  assert.equal(card.recommendation, "Follow the code and note the spec gap.");
+  assert.deepEqual(card.options.map((option) => [option.id, option.recommended]), [["spec", undefined], ["code", true]]);
+  assert.deepEqual(card.evidence, [{ kind: "diff", label: "The contradiction", path: "src/login.ts" }]);
+
+  // A second call on the lane that now waits on its card is stale, and a wrong tier is not allowed.
+  const stale = await h.engine.escalate(leader, {
+    lane: lane.id, stage: "plan", tier: 3, title: "Again", question: "Again?", recommendation: "No.",
+    options: [{ id: "a", label: "A", recommended: true }],
+  });
+  assert.equal(stale.code, "stale_stage");
+});
+
+test("factory_escalate accepts the leader and a node subagent created for the current attempt, and refuses a stale attempt's subagent and everyone else", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  const params = {
+    lane: lane.id,
+    stage: "plan",
+    tier: 3,
+    title: "A node asks",
+    question: "Which approach?",
+    recommendation: "Approach A.",
+    options: [{ id: "a", label: "A", recommended: true }, { id: "b", label: "B" }],
+  };
+  const stranger = await h.engine.escalate("stranger", params);
+  assert.equal(stranger.code, "wrong_caller");
+  assert.equal((await h.store.read()).decisions.length, 0);
+
+  // A subagent spawned for the current attempt: its record is a child of the leader and was created after the run
+  // started, so it may escalate.
+  const runStarted = (await h.store.read()).lanes[0]!.stageRuns[0]!.startedAt!;
+  h.sessions.records.set("child-1", { parentId: leader, createdAt: runStarted });
+  h.sessions.records.set("grandchild-1", { parentId: "child-1", createdAt: runStarted });
+  const child = await h.engine.escalate("grandchild-1", params);
+  assert.equal(child.ok, true);
+  assert.equal(child.tier, 3);
+  assert.equal((await h.store.read()).lanes[0]!.status, "waiting_decision");
+
+  // A descendant of the leader that predates the current attempt — a subagent of a settled earlier attempt, or an
+  // Arena candidate — is refused wrong_caller and raises no card.
+  const stale = await setup();
+  const staleLane = await startLane(stale, { worktree: false });
+  const staleLeader = leaderOf(staleLane);
+  const staleStarted = (await stale.store.read()).lanes[0]!.stageRuns[0]!.startedAt!;
+  stale.sessions.records.set("old-child", { parentId: staleLeader, createdAt: "2026-02-01T09:00:00.000Z" });
+  stale.sessions.records.set("old-grandchild", { parentId: "old-child", createdAt: "2026-02-01T09:05:00.000Z" });
+  stale.sessions.records.set("arena-candidate", { parentId: staleLeader, createdAt: "2026-02-28T23:59:59.999Z" });
+  for (const caller of ["old-child", "old-grandchild", "arena-candidate"]) {
+    const refused = await stale.engine.escalate(caller, { ...params, lane: staleLane.id });
+    assert.equal(refused.ok, false, caller);
+    assert.equal(refused.code, "wrong_caller", caller);
+  }
+  assert.equal((await stale.store.read()).decisions.length, 0, "a refused caller raises no card");
+  assert.equal((await stale.store.read()).lanes[0]!.status, "running");
+  // The leader itself still escalates on the same lane.
+  const byLeader = await stale.engine.escalate(staleLeader, { ...params, lane: staleLane.id });
+  assert.equal(byLeader.ok, true);
+  const after = await stale.store.read();
+  assert.equal(after.lanes[0]!.status, "waiting_decision");
+  assert.equal(after.decisions.length, 1);
+
+  // A session the leader never spawned is refused, and the ledger's current run start is what the check reads: the
+  // grandchild that was admitted above would be refused had its record been created before this attempt started.
+  const other = await setup();
+  const otherLane = await startLane(other, { worktree: false });
+  other.sessions.records.set("unrelated", { createdAt: staleStarted });
+  const refusedOther = await other.engine.escalate("unrelated", { ...params, lane: otherLane.id });
+  assert.equal(refusedOther.code, "wrong_caller");
+  // A parentId cycle is walked once and refused, never looped on.
+  other.sessions.records.set("cycle-a", { parentId: "cycle-b", createdAt: staleStarted });
+  other.sessions.records.set("cycle-b", { parentId: "cycle-a", createdAt: staleStarted });
+  const refusedCycle = await other.engine.escalate("cycle-a", { ...params, lane: otherLane.id });
+  assert.equal(refusedCycle.code, "wrong_caller");
+  assert.equal((await other.store.read()).decisions.length, 0);
+});
+
+test("factory_escalate tier 2 uses the Arena port for a winner, a split card, and falls back without one", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  const params = {
+    lane: lane.id,
+    stage: "plan",
+    tier: 2,
+    title: "Two shapes",
+    question: "Which shape?",
+    recommendation: "Shape A is simpler.",
+    options: [{ id: "a", label: "Shape A", recommended: true }, { id: "b", label: "Shape B" }],
+  };
+  h.arenaResult.value = { kind: "winner", optionId: "a", reason: "Smaller diff and no new dependency." };
+  const promptsBefore = h.prompts.length;
+  const winner = await h.engine.escalate(leader, params);
+  assert.equal(winner.ok, true);
+  assert.equal(winner.tier, 2);
+  assert.equal(winner.winner, "a");
+  assert.equal(h.arenaCalls.length, 1);
+  assert.equal(h.arenaCalls[0]!.title, "Two shapes");
+  const state = await h.store.read();
+  assert.equal(state.lanes[0]!.status, "running");
+  assert.equal(state.decisions.length, 0, "a clear winner raises no card");
+  const note = state.artifacts.find((artifact) => artifact.kind === "note")!;
+  assert.match(note.label, /Arena winner: Shape A/u);
+  assert.match(note.content ?? "", /Smaller diff/u);
+  assert.equal(h.prompts.length, promptsBefore + 1, "the lane is re-entered with the current stage's brief");
+
+  // A split becomes a tier-3 card whose options are the candidates side by side, carrying the arena's proof.
+  const h2 = await setup();
+  const lane2 = await startLane(h2, { worktree: false });
+  h2.arenaResult.value = { kind: "split", options: [{ id: "a", previewHtml: "<b>A</b>", metrics: { bundleKb: 12 }, diffSize: "+120 −40" }] };
+  const split = await h2.engine.escalate(leaderOf(lane2), { ...params, lane: lane2.id });
+  assert.equal(split.ok, true);
+  assert.equal(split.tier, 3);
+  assert.equal(split.arena, "split");
+  const splitCard = (await h2.store.read()).decisions.find((decision) => decision.id === split.decisionId)!;
+  assert.equal(splitCard.options[0]!.previewHtml, "<b>A</b>");
+  assert.deepEqual(splitCard.options[0]!.metrics, { bundleKb: 12 });
+  assert.equal(splitCard.options[0]!.diffSize, "+120 −40");
+  assert.equal(splitCard.options[1]!.id, "b");
+  assert.equal((await h2.store.read()).lanes[0]!.status, "waiting_decision");
+
+  // An Arena that fails falls back to a tier-3 card carrying the escalation content.
+  const h4 = await setup();
+  h4.arenaResult.value = new Error("the arena provider refused");
+  const lane4 = await startLane(h4, { worktree: false });
+  const failed = await h4.engine.escalate(leaderOf(lane4), { ...params, lane: lane4.id });
+  assert.equal(failed.ok, true);
+  assert.equal(failed.tier, 3);
+  assert.equal(failed.fallback, "arena_failed");
+  assert.equal((await h4.store.read()).lanes[0]!.status, "waiting_decision");
+  assert.equal((await h4.store.read()).decisions.length, 1);
+  assert.match(h.arenaCalls[0]!.recommendation, /Shape A/u);
+});
+
+test("factory_escalate refuses malformed options and evidence as invalid_request", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  const base = { lane: lane.id, stage: "plan", tier: 3, title: "T", question: "Q", recommendation: "R" };
+  const noneRecommended = await h.engine.escalate(leader, { ...base, options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] });
+  assert.equal(noneRecommended.code, "invalid_request");
+  const twoRecommended = await h.engine.escalate(leader, { ...base, options: [{ id: "a", label: "A", recommended: true }, { id: "b", label: "B", recommended: true }] });
+  assert.equal(twoRecommended.code, "invalid_request");
+  const noOptions = await h.engine.escalate(leader, { ...base, options: [] });
+  assert.equal(noOptions.code, "invalid_request");
+  const badEvidence = await h.engine.escalate(leader, { ...base, options: [{ id: "a", label: "A", recommended: true }], evidence: [{ kind: "video", label: "x" }] });
+  assert.equal(badEvidence.code, "invalid_request");
+  assert.equal((await h.store.read()).decisions.length, 0);
+});
+
+test("factory_escalate with no Arena port raises a tier-3 card carrying the escalation content", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  // A second engine over the same store whose deps leave `arena` out entirely.
+  const engine = createFactoryEngine({
+    store: h.store,
+    settings: async () => h.settings,
+    sessions: h.sessions,
+    git: h.git,
+    worktrees: h.worktrees,
+    workerStats: async () => ({ workers: [{ id: "local", connected: true }] }),
+    run: (async () => "{}") as unknown as typeof runPiUtilityPrompt,
+    readNodeSkill: async (skill) => ({ text: `SKILL BODY ${skill}`, path: `/skills/${skill}/SKILL.md` }),
+    readSessionGroups: async () => [],
+    factoryDir: h.factoryDir,
+    workersFile: join(h.factoryDir, "workers.yaml"),
+    now: h.now,
+  });
+  const result = await engine.escalate(leader, {
+    lane: lane.id, stage: "plan", tier: 2, title: "A fork", question: "Which way?", recommendation: "Way A.",
+    options: [{ id: "a", label: "Way A", recommended: true }, { id: "b", label: "Way B" }],
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.tier, 3);
+  assert.equal(result.fallback, "no_arena");
+  const state = await h.store.read();
+  assert.equal(state.lanes[0]!.status, "waiting_decision");
+  const card = state.decisions.find((decision) => decision.id === result.decisionId)!;
+  assert.equal(card.impact.headline, "A fork");
+  assert.equal(card.impact.detail, "Which way?");
+  assert.equal(card.options.length, 2);
+});
+
+test("operator controls: pause, resume, steer and takeover", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+
+  const paused = await h.engine.pauseLane(lane.id);
+  assert.equal(paused.status, "paused");
+  assert.ok(paused.pausedAt);
+  const promptsWhilePaused = h.prompts.length;
+  const entered = await h.engine.enterLane(lane.id, { reason: "resume" });
+  assert.equal(entered.prompted, false, "a paused lane starts nothing");
+  assert.equal(h.prompts.length, promptsWhilePaused);
+
+  const resumed = await h.engine.resumeLane(lane.id);
+  assert.equal(resumed.status, "running");
+  assert.equal(resumed.pausedAt, undefined);
+  assert.equal(h.prompts.length, promptsWhilePaused + 1, "resuming re-enters the leader from the ledger");
+  assert.match(h.prompts[h.prompts.length - 1]!.text, /stage "plan", attempt 1/u);
+
+  // Steering is one prompt into the conversation and writes no ledger state.
+  const beforeSteer = await h.store.read();
+  const steered = await h.engine.steerLane(lane.id, "Check the failing login test first.");
+  assert.deepEqual(steered, { laneId: lane.id, sessionId: leader });
+  assert.equal(h.prompts[h.prompts.length - 1]!.text, "Check the failing login test first.");
+  const afterSteer = await h.store.read();
+  assert.equal(afterSteer.revision, beforeSteer.revision, "steering writes no lane state");
+  assert.equal(afterSteer.lanes[0]!.updatedAt, beforeSteer.lanes[0]!.updatedAt);
+
+  const takeover = await h.engine.takeoverLane(lane.id);
+  assert.equal(takeover.sessionId, leader);
+  assert.deepEqual(takeover.target, { kind: "session", id: leader });
+  assert.equal(takeover.lane.status, "paused", "takeover pauses the lane");
+
+  // A lane with no leader cannot be taken over or steered.
+  const leaderless = await h.store.createLane({
+    title: "No leader yet", prompt: "x", repoDir: h.repoDir, cwd: h.repoDir,
+    pipeline: { name: "one", worktree: false, stages: [{ id: "plan", skill: "factory-plan", maxRetries: 1 }] },
+  });
+  await assert.rejects(() => h.engine.takeoverLane(leaderless.id), /no leader session/u);
+  await assert.rejects(() => h.engine.steerLane(leaderless.id, "hello"), /no leader session/u);
+  await assert.rejects(() => h.engine.steerLane(lane.id, "   "), /needs text/u);
+});
+
+test("closing a lane behind the dirty guard refuses, raises one card and removes nothing; force closes and keeps the branch", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const checkout = lane.worktree!.path;
+  h.worktrees.setInspect({
+    path: checkout,
+    branch: lane.worktree!.branch,
+    repository: lane.worktree!.repository,
+    dirty: true,
+    changedFiles: ["src/login.ts"],
+    unpushedCommits: 0,
+    risks: ["dirty"],
+  });
+  const risk = await h.engine.closeLane(lane.id, {});
+  assert.equal(risk.kind, "risk");
+  assert.deepEqual(risk.risks, ["dirty"]);
+  assert.equal(h.removed.length, 0);
+  const afterRisk = await h.store.read();
+  assert.equal(afterRisk.lanes[0]!.status, "waiting_decision", "the guard refusal moves the lane to its card");
+  assert.equal(afterRisk.lanes[0]!.closedAt, undefined);
+  const cards = afterRisk.decisions.filter((decision) => decision.impact.headline === "Lane worktree has work to lose");
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0]!.kind, "escalation");
+
+  // A second close without force raises no second card.
+  const riskAgain = await h.engine.closeLane(lane.id, {});
+  assert.equal(riskAgain.kind, "risk");
+  const afterSecondRisk = await h.store.read();
+  assert.equal(afterSecondRisk.decisions.filter((decision) => decision.impact.headline === "Lane worktree has work to lose").length, 1);
+
+  // Forcing closes the lane and removes the checkout, keeping the branch because no pull request was opened.
+  h.worktrees.setInspect(undefined);
+  const closed = await h.engine.closeLane(lane.id, { force: true });
+  assert.equal(closed.kind, "closed");
+  if (closed.kind !== "closed") return;
+  assert.equal(closed.lane.status, "closed");
+  assert.ok(closed.lane.closedAt);
+  assert.deepEqual(closed.cleanup, { removed: true, risks: [], inspection: h.worktrees.inspectOptions({ repository: lane.worktree!.repository, path: checkout, branch: lane.worktree!.branch }) });
+  assert.equal(h.removed.length, 1);
+  assert.equal(h.removed[0]!.keepBranch, true);
+  assert.equal(h.removed[0]!.force, true);
+  const stateAfterClose = await h.store.read();
+  assert.ok(stateAfterClose.artifacts.some((artifact) => artifact.kind === "note" && artifact.label === "Lane closed"), "the dismissal is recorded in the ledger");
+  assert.equal(stateAfterClose.decisions.find((decision) => decision.impact.headline === "Lane worktree has work to lose")?.status, "dismissed");
+
+  // A lane that recorded a pull-request artifact deletes its branch on close.
+  const second = await setup();
+  const prLane = await startLane(second, { worktree: undefined });
+  await second.store.recordArtifact({ laneId: prLane.id, stageId: "plan", kind: "pr", label: "Draft PR", href: "https://example.invalid/pr/1" });
+  const prClosed = await second.engine.closeLane(prLane.id, {});
+  assert.equal(prClosed.kind, "closed");
+  assert.equal(second.removed[0]!.keepBranch, undefined, "a lane with a pull request deletes its branch");
+
+  // A cleanup that throws after the close committed answers the closed lane with its cleanup error.
+  const third = await setup();
+  const throwing = await startLane(third, { worktree: undefined });
+  third.worktrees.setRemoveError(new Error("Could not delete branch"));
+  const failedCleanup = await third.engine.closeLane(throwing.id, {});
+  assert.equal(failedCleanup.kind, "closed");
+  if (failedCleanup.kind !== "closed") return;
+  assert.equal(failedCleanup.lane.status, "closed");
+  assert.equal(failedCleanup.cleanup?.removed, false);
+  assert.equal(failedCleanup.cleanup?.error, "Could not delete branch");
+
+  await assert.rejects(() => h.engine.closeLane("missing", {}), /Unknown factory lane/u);
+});
+
+test("a closed lane whose checkout is gone retries idempotently without the guard refusing its kept branch", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const checkout = lane.worktree!.path;
+  const first = await h.engine.closeLane(lane.id, {});
+  assert.equal(first.kind, "closed");
+  // The kept branch still carries commits; the checkout directory is gone.
+  h.worktrees.setInspect({
+    path: checkout,
+    branch: lane.worktree!.branch,
+    repository: lane.worktree!.repository,
+    missing: true,
+    dirty: false,
+    changedFiles: [],
+    unpushedCommits: 2,
+    risks: ["unpushed"],
+  });
+  const again = await h.engine.closeLane(lane.id, {});
+  assert.equal(again.kind, "closed");
+  assert.equal(again.kind === "closed" ? again.lane.status : "", "closed");
+});
+
+test("stall detection nudges once, then raises one Lane stalled card, and never for a paused, waiting or finished lane", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS - 1);
+  assert.deepEqual(await h.engine.checkStalls(), []);
+  assert.equal(h.prompts.length, 1, "no nudge before the budget");
+
+  h.advanceClock(1);
+  const first = await h.engine.checkStalls();
+  assert.deepEqual(first, [{ laneId: lane.id, action: "nudged", prompted: true }]);
+  assert.equal(h.prompts.length, 2);
+  assert.equal(h.prompts[1]!.sessionId, leader);
+  assert.match(h.prompts[1]!.text, /Stall check for lane/u);
+  assert.match(h.prompts[1]!.text, /stage "plan", attempt 1/u);
+  assert.deepEqual(await h.engine.checkStalls(), [], "one nudge per budget, never two");
+
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS - 1);
+  assert.deepEqual(await h.engine.checkStalls(), []);
+  h.advanceClock(1);
+  const escalated = await h.engine.checkStalls();
+  assert.equal(escalated.length, 1);
+  assert.equal(escalated[0]!.action, "escalated");
+  const decisionId = escalated[0]!.decisionId!;
+  const state = await h.store.read();
+  assert.equal(state.lanes[0]!.status, "waiting_decision");
+  const card = state.decisions.find((decision) => decision.id === decisionId)!;
+  assert.equal(card.impact.headline, "Lane stalled");
+  assert.match(card.impact.detail, /no progress for \d+ minutes/u);
+  assert.match(card.impact.detail, /stage "plan", attempt 1/u);
+  assert.match(card.impact.detail, /no verdict yet/u);
+  assert.deepEqual(await h.engine.checkStalls(), [], "one stall card only");
+  assert.equal((await h.store.read()).decisions.filter((decision) => decision.impact.headline === "Lane stalled").length, 1);
+
+  // Paused, waiting_decision and closed lanes are never nudged.
+  const h2 = await setup();
+  await h2.writeWorkers("version: 1\npools:\n  - name: default\n    workers: [local]\n    strategy: pinned\n    max_lanes_per_worker: 10\n");
+  const running = await startLane(h2, { worktree: false });
+  const paused = await startLane(h2, { worktree: false });
+  await h2.engine.pauseLane(paused.id);
+  const waiting = await startLane(h2, { worktree: false });
+  await h2.store.escalate({ laneId: waiting.id, reason: "Waiting on the operator." });
+  const closed = await startLane(h2, { worktree: false });
+  await h2.store.closeLane({ laneId: closed.id });
+  const promptsBefore = h2.prompts.length;
+  h2.advanceClock(FACTORY_IDLE_BUDGET_MS * 3);
+  const outcomes = await h2.engine.checkStalls();
+  assert.deepEqual(outcomes.map((outcome) => [outcome.laneId, outcome.action]), [[running.id, "nudged"]]);
+  assert.equal(h2.prompts.length, promptsBefore + 1);
+});
+
+test("steering resets the stall clock, so a steered lane is nudged again before any card", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS);
+  assert.equal((await h.engine.checkStalls())[0]!.action, "nudged");
+  await h.engine.steerLane(lane.id, "I am working on it.");
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS);
+  const second = await h.engine.checkStalls();
+  assert.deepEqual(second, [{ laneId: lane.id, action: "nudged", prompted: true }], "steering counted as progress");
+  assert.equal((await h.store.read()).decisions.length, 0);
+});
+
+test("recovery re-enters a lane whose leader has no live run, skips a live one, and is idempotent", async () => {
+  const h = await setup();
+  const dead = await startLane(h, { worktree: false });
+  const live = await startLane(h, { worktree: false });
+  h.sessions.liveIds.add(leaderOf(live));
+  await h.store.recordVerdict({ laneId: dead.id, stageId: "plan", decision: "advance", reason: "Evidence looks right." });
+  const promptsBefore = h.prompts.length;
+  const runsBefore = (await h.store.read()).lanes.find((each) => each.id === dead.id)!.stageRuns.length;
+
+  const recovered = await h.engine.recover();
+  assert.deepEqual(recovered, [{ laneId: dead.id, action: "re-entered" }]);
+  assert.equal(h.prompts.length, promptsBefore + 1);
+  const prompt = h.prompts[h.prompts.length - 1]!;
+  assert.equal(prompt.sessionId, leaderOf(dead));
+  assert.match(prompt.text, new RegExp(`Lane ${dead.id} `, "u"));
+  assert.match(prompt.text, /Current stage: "plan", attempt 1/u);
+  assert.match(prompt.text, /Last recorded verdict: advance on stage "plan" — Evidence looks right\./u);
+  assert.match(prompt.text, /attempt that already committed is not repeated/u);
+  const state = await h.store.read();
+  assert.equal(state.lanes.find((each) => each.id === dead.id)!.stageRuns.length, runsBefore, "the committed attempt is not repeated");
+  assert.equal(state.lanes.find((each) => each.id === dead.id)!.currentStageId, "plan");
+
+  // Idempotent: a second recovery prompts nothing and reports nothing.
+  const again = await h.engine.recover();
+  assert.deepEqual(again, []);
+  assert.equal(h.prompts.length, promptsBefore + 1);
+
+  // Recovery also matches the pure prompt composer.
+  assert.equal(
+    composeRecoveryPrompt((await h.store.read()).lanes.find((each) => each.id === dead.id)!),
+    prompt.text,
+  );
+});
+
+test("recovery raises one card for a lane with no leader session or a gone conversation, and skips paused lanes", async () => {
+  const h = await setup();
+  const leaderless = await h.store.createLane({
+    title: "Leaderless", prompt: "x", repoDir: h.repoDir, cwd: h.repoDir,
+    pipeline: { name: "one", worktree: false, stages: [{ id: "plan", skill: "factory-plan", maxRetries: 1 }] },
+  });
+  const gone = await startLane(h, { worktree: false });
+  h.sessions.missingIds.add(leaderOf(gone));
+  const paused = await startLane(h, { worktree: false });
+  await h.engine.pauseLane(paused.id);
+
+  const recovered = await h.engine.recover();
+  assert.deepEqual(recovered.map((outcome) => [outcome.laneId, outcome.action]), [
+    [leaderless.id, "leader_missing"],
+    [gone.id, "leader_missing"],
+  ]);
+  const state = await h.store.read();
+  const cards = state.decisions.filter((decision) => decision.impact.headline === "Lane has no leader");
+  assert.equal(cards.length, 2);
+  assert.match(cards.find((card) => card.laneId === leaderless.id)!.impact.detail, /has no leader conversation recorded/u);
+  assert.match(cards.find((card) => card.laneId === gone.id)!.impact.detail, /no longer exists/u);
+  assert.equal(h.prompts.length, 2, "only the two started lanes prompted at creation; recovery prompted none");
+
+  const again = await h.engine.recover();
+  assert.deepEqual(again, [], "a second recovery raises no second card and re-enters nothing");
+  assert.equal((await h.store.read()).decisions.filter((decision) => decision.impact.headline === "Lane has no leader").length, 2);
+});
+
+test("answering the card a lane waits on resumes it, while a paused lane stays paused", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const card = await h.store.escalate({ laneId: lane.id, reason: "Need a call." });
+  const promptsBefore = h.prompts.length;
+  const answered = await h.engine.answerDecision(card.id, { optionId: "retry" });
+  assert.equal(answered.decision.status, "answered");
+  assert.equal(answered.lane.status, "running");
+  assert.equal(h.prompts.length, promptsBefore + 1, "the answered lane re-enters its leader with the stage brief");
+  assert.match(h.prompts[h.prompts.length - 1]!.text, /stage "plan", attempt 1/u);
+
+  const second = await startLane(h, { worktree: false });
+  const card2 = await h.store.escalate({ laneId: second.id, reason: "Another call." });
+  await h.engine.pauseLane(second.id);
+  const promptsPaused = h.prompts.length;
+  const answeredPaused = await h.engine.answerDecision(card2.id, { optionId: "retry" });
+  assert.equal(answeredPaused.lane.status, "paused", "answering a paused lane's card does not resume it");
+  assert.equal(h.prompts.length, promptsPaused);
+});
+
+test("start() recovers then arms the stall timer with the idle budget, and stop() clears it", async () => {
+  const h = await setup({ idleBudgetMs: 1_000 });
+  const lane = await startLane(h, { worktree: false });
+  const promptsBefore = h.prompts.length;
+  const recovered = await h.engine.start();
+  assert.deepEqual(recovered, [{ laneId: lane.id, action: "re-entered" }]);
+  assert.equal(h.prompts.length, promptsBefore + 1);
+  assert.equal(h.intervals.length, 1);
+  assert.equal(h.intervals[0]!.ms, 1_000);
+  h.engine.stop();
+  assert.deepEqual(h.cleared, [1]);
+  h.engine.stop();
+  assert.deepEqual(h.cleared, [1], "stopping twice clears no second handle");
+});
+
+test("stall detection leaves a lane whose leader is live alone past two budgets, so a healthy long attempt is never carded", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  h.sessions.liveIds.add(leader);
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS * 2 + 1);
+  assert.deepEqual(await h.engine.checkStalls(), [], "a live leader is progress: no nudge and no card");
+  assert.equal(h.prompts.length, 1, "the only prompt is the lane's first brief");
+  const state = await h.store.read();
+  assert.equal(state.lanes[0]!.status, "running", "the lane is never moved to waiting_decision while its leader works");
+  assert.deepEqual(state.decisions, [], "no Lane stalled card is raised");
+  // Two more budgets with the leader still live: still nothing.
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS * 2);
+  assert.deepEqual(await h.engine.checkStalls(), []);
+  assert.equal((await h.store.read()).decisions.length, 0);
+});
+
+test("a lane whose leader goes live after a nudge is never carded, and is nudged again a full budget after it went quiet", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS);
+  assert.deepEqual((await h.engine.checkStalls()).map((outcome) => outcome.action), ["nudged"]);
+  // The leader wakes up: its run is progress, so the nudge phase resets and no card follows.
+  h.sessions.liveIds.add(leader);
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS);
+  assert.deepEqual(await h.engine.checkStalls(), []);
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS);
+  assert.deepEqual(await h.engine.checkStalls(), [], "still live, well past the second budget");
+  const state = await h.store.read();
+  assert.equal(state.lanes[0]!.status, "running");
+  assert.equal(state.decisions.length, 0, "no Lane stalled card was raised");
+  // It goes quiet again: one budget from the last live observation passes before it is nudged again.
+  h.sessions.liveIds.delete(leader);
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS - 1);
+  assert.deepEqual(await h.engine.checkStalls(), []);
+  h.advanceClock(1);
+  assert.deepEqual((await h.engine.checkStalls()).map((outcome) => outcome.action), ["nudged"]);
+  assert.equal((await h.store.read()).decisions.length, 0);
+});
+
+test("while labs.factory is off the engine recovers nothing, stalls nothing, arms no timer and touches no lane", async () => {
+  const h = await setup({ factoryPreview: false });
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS * 3);
+  const before = await h.store.read();
+  const promptsBefore = h.prompts.length;
+  assert.deepEqual(await h.engine.recover(), [], "recovery does nothing while the preview is off");
+  assert.deepEqual(await h.engine.checkStalls(), [], "stall detection does nothing while the preview is off");
+  assert.deepEqual(await h.engine.start(), [], "start neither recovers nor arms its timer while the preview is off");
+  assert.deepEqual(h.intervals, [], "no stall timer was armed");
+  const after = await h.store.read();
+  assert.equal(after.revision, before.revision, "no store write happened");
+  assert.equal(after.lanes[0]!.status, "running");
+  assert.deepEqual(after.decisions, []);
+  assert.equal(h.prompts.length, promptsBefore, "no leader was prompted");
+  assert.equal(after.lanes[0]!.leaderSessionId, leader);
+});
+
+test("the shepherd settle gate runs its action only while labs.factory is on", async () => {
+  const off = normalizeSettings({ labs: { factory: false } });
+  const on = normalizeSettings({ labs: { factory: true } });
+  let ran = 0;
+  const skipped = await whenFactoryPreviewEnabled(async () => off, async () => { ran += 1; return "settled"; });
+  assert.equal(skipped, undefined);
+  assert.equal(ran, 0, "the settle hook is not invoked while the preview is off");
+  const settled = await whenFactoryPreviewEnabled(async () => on, async () => { ran += 1; return "settled"; });
+  assert.equal(settled, "settled");
+  assert.equal(ran, 1);
+  const unreadable = await whenFactoryPreviewEnabled(async () => { throw new Error("settings unreadable"); }, async () => { ran += 1; return "settled"; });
+  assert.equal(unreadable, undefined, "a settings read that fails counts as off");
+  assert.equal(ran, 1);
+});
+
+test("settling a stage collects the lane's follow-ups into the ledger from its manifest and its suggest_task cards", async () => {
+  const suggestions: Record<string, TaskSuggestion[]> = {};
+  let sessionIds: string[] = [];
+  const h = await setup({
+    onCollect: async (laneId, store) => {
+      await collectFollowups({ store, laneId, sessionIds, listSuggestions: (sessionId) => suggestions[sessionId] ?? [] });
+    },
+  });
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  sessionIds = [leader];
+  await writeManifest(h, lane, "plan", 1, [
+    "node: plan",
+    "attempt: 1",
+    "status: ok",
+    "summary: planned the change",
+    "checks:",
+    "  - cmd: npm run typecheck",
+    "    exit: 0",
+    "followups:",
+    "  - title: Cover the recovery-code path",
+    "    problem: The login tests never exercise a recovery code.",
+    "    severity: major",
+    "    files:",
+    "      - src/login.test.ts",
+    "",
+  ].join("\n"));
+  suggestions[leader] = [{
+    id: "sug-1",
+    title: "Tidy the login form",
+    problem: "The form repeats a helper.",
+    fix: "Extract it into lib/form.ts.",
+    cwd: h.repoDir,
+    createdAt: "2026-03-01T12:00:00.000Z",
+  }];
+  const advanced = await h.engine.advanceStage(leader, { lane: lane.id, stage: "plan", reason: "Plan is sound." });
+  assert.equal(advanced.ok, true);
+  assert.ok(h.followupCollections.includes(lane.id), "the engine asked its follow-up collector to collect");
+  const state = await h.store.read();
+  assert.deepEqual(state.followups.map((each) => [each.laneId, each.title]).sort(), [
+    [lane.id, "Cover the recovery-code path"],
+    [lane.id, "Tidy the login form"],
+  ]);
+  const fromManifest = state.followups.find((each) => each.title === "Cover the recovery-code path")!;
+  assert.equal(fromManifest.severity, "major");
+  assert.deepEqual(fromManifest.files, ["src/login.test.ts"]);
+  assert.equal(fromManifest.status, "open");
+  const fromSuggestion = state.followups.find((each) => each.title === "Tidy the login form")!;
+  assert.match(fromSuggestion.problem, /Extract it into lib\/form\.ts\./u);
+  assert.equal(fromSuggestion.severity, "suggestion");
+});
+
+test("an escalation and recovery also collect the lane's follow-ups, and a failing collector never fails the tool", async () => {
+  const suggestions: Record<string, TaskSuggestion[]> = {};
+  let sessionIds: string[] = [];
+  const h = await setup({
+    onCollect: async (laneId, store) => {
+      await collectFollowups({ store, laneId, sessionIds, listSuggestions: (sessionId) => suggestions[sessionId] ?? [] });
+    },
+  });
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  sessionIds = [leader];
+  suggestions[leader] = [{
+    id: "sug-1",
+    title: "Name the retry budget",
+    problem: "The budget is a bare number.",
+    fix: "Read it from Settings.",
+    cwd: h.repoDir,
+    createdAt: "2026-03-01T12:00:00.000Z",
+  }];
+  const escalated = await h.engine.escalate(leader, {
+    lane: lane.id,
+    stage: "plan",
+    tier: 3,
+    title: "A question",
+    question: "Which way?",
+    recommendation: "Way A.",
+    options: [{ id: "a", label: "Way A", recommended: true }, { id: "b", label: "Way B" }],
+  });
+  assert.equal(escalated.ok, true);
+  const collected = (await h.store.read()).followups;
+  assert.deepEqual(collected.map((each) => each.title), ["Name the retry budget"]);
+
+  // Recovery collects the cards a leader conversation raised while the gateway was down.
+  const h2 = await setup({
+    onCollect: async (laneId, store) => {
+      await collectFollowups({ store, laneId, sessionIds, listSuggestions: (sessionId) => suggestions[sessionId] ?? [] });
+    },
+  });
+  const lane2 = await startLane(h2, { worktree: false });
+  const leader2 = leaderOf(lane2);
+  sessionIds = [leader2];
+  suggestions[leader2] = [{
+    id: "sug-2",
+    title: "Document the lane flags",
+    problem: "No lane flag is written down.",
+    fix: "",
+    cwd: h2.repoDir,
+    createdAt: "2026-03-01T12:00:00.000Z",
+  }];
+  await h2.engine.recover();
+  assert.deepEqual((await h2.store.read()).followups.map((each) => each.title), ["Document the lane flags"]);
+
+  // A collector that throws is recorded as a lane note and never fails the settle.
+  const h3 = await setup();
+  const lane3 = await startLane(h3, { worktree: false });
+  h3.setFollowupError(new Error("the suggestion store is unreadable"));
+  const advanced = await h3.engine.advanceStage(leaderOf(lane3), { lane: lane3.id, stage: "plan", reason: "Fine." });
+  assert.equal(advanced.ok, true, "the collector's failure never fails the tool");
+  assert.equal((await h3.store.read()).lanes[0]!.currentStageId, "implement");
+  const note = (await h3.store.read()).artifacts.find((artifact) => artifact.label === "Follow-up collection failed");
+  assert.ok(note, "the failure is recorded as a lane note");
+  assert.match(note!.content ?? "", /suggestion store is unreadable/u);
+});
+
+test("a stage whose work could not be committed is refused commit_failed with no verdict, no completed stage and no prompt", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const leader = leaderOf(lane);
+  h.git.commitError.value = "git commit failed: Author identity unknown";
+  const promptsBefore = h.prompts.length;
+  const refused = await h.engine.advanceStage(leader, { lane: lane.id, stage: "plan", reason: "Looks fine." });
+  assert.equal(refused.ok, false);
+  if (refused.ok === false) {
+    assert.equal(refused.code, "commit_failed");
+    assert.match(refused.error, /Author identity unknown/u);
+    assert.match(refused.error, /stage "plan" was not settled/u);
+  }
+  const state = await h.store.read();
+  const updated = state.lanes[0]!;
+  assert.equal(updated.verdicts.length, 0, "no verdict is recorded on work that is not committed");
+  assert.equal(updated.currentStageId, "plan");
+  assert.equal(updated.stageRuns[0]!.status, "running", "the stage is not completed");
+  assert.equal(updated.verdicts.filter((verdict) => verdict.decision === "advance").length, 0);
+  assert.equal(h.prompts.length, promptsBefore, "nobody is prompted with the next node's brief");
+
+  // Once git succeeds the same verdict settles the stage as before.
+  h.git.commitError.value = undefined;
+  const advanced = await h.engine.advanceStage(leader, { lane: lane.id, stage: "plan", reason: "Looks fine." });
+  assert.equal(advanced.ok, true);
+  assert.equal((await h.store.read()).lanes[0]!.currentStageId, "implement");
+});
+
+test("answering a card the lane does not wait on delivers the choice into the leader conversation and keeps the lane as it was", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  const first = await h.store.escalate({ laneId: lane.id, reason: "First call." });
+  const second = await h.store.escalate({ laneId: lane.id, reason: "Second call." });
+  assert.notEqual(first.id, second.id);
+
+  const promptsBefore = h.prompts.length;
+  const answered = await h.engine.answerDecision(first.id, { optionId: "retry" });
+  assert.equal(answered.decision.status, "answered");
+  assert.deepEqual(answered.delivery, { delivered: true, sessionId: leader });
+  assert.equal(h.prompts.length, promptsBefore + 1, "exactly one prompt carries the answer");
+  assert.equal(h.prompts[h.prompts.length - 1]!.sessionId, leader);
+  assert.equal(h.prompts[h.prompts.length - 1]!.text, `[hui: factory decision ${first.id}] retry`);
+  const afterFirst = await h.store.read();
+  assert.equal(afterFirst.lanes[0]!.status, "waiting_decision", "the lane still waits on its own card");
+  assert.equal(afterFirst.lanes[0]!.waitingDecisionId, second.id);
+
+  // A resend of the same answer is replayed by the store and delivered once, never twice.
+  const resent = await h.engine.answerDecision(first.id, { optionId: "retry" });
+  assert.equal(resent.decision.status, "answered");
+  assert.equal(resent.delivery, undefined);
+  assert.equal(h.prompts.length, promptsBefore + 1);
+
+  // A free-text answer travels the same way, and a third card the lane waits on replaces the second.
+  const third = await h.store.escalate({ laneId: lane.id, reason: "Third call." });
+  const textAnswer = await h.engine.answerDecision(second.id, { text: "Use the helper." });
+  assert.deepEqual(textAnswer.delivery, { delivered: true, sessionId: leader });
+  assert.equal(h.prompts[h.prompts.length - 1]!.text, `[hui: factory decision ${second.id}] Use the helper.`);
+  const afterText = await h.store.read();
+  assert.equal(afterText.lanes[0]!.waitingDecisionId, third.id);
+});
+
+test("a decision answer that cannot reach the leader keeps the card answered, records a note and reports the failure", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  const first = await h.store.escalate({ laneId: lane.id, reason: "First call." });
+  const second = await h.store.escalate({ laneId: lane.id, reason: "Second call." });
+  h.sessions.setPromptError(leader, new Error("the conversation is gone"));
+  const answered = await h.engine.answerDecision(first.id, { optionId: "retry" });
+  assert.equal(answered.decision.status, "answered", "the answer itself is never lost");
+  assert.deepEqual(answered.delivery, { delivered: false, sessionId: leader, error: "the conversation is gone" });
+  const state = await h.store.read();
+  assert.equal(state.decisions.find((decision) => decision.id === first.id)!.status, "answered");
+  assert.equal(state.lanes[0]!.waitingDecisionId, second.id);
+  const note = state.artifacts.find((artifact) => artifact.kind === "note" && artifact.label === "Decision answer not delivered");
+  assert.ok(note, "the failed delivery is recorded as a lane note");
+  assert.match(note!.content ?? "", /the conversation is gone/u);
+  assert.ok((note!.content ?? "").includes(first.id), "the note names the card that was answered");
+});
+
+test("a lane's repository directory comes from the request, then the group's factory.cwd, then the group's cwd, and none refuses", async () => {
+  const h = await setup({ groups: [{ label: "ops", cwd: "/group/cwd", factory: { cwd: "/group/factory" } }] });
+  const byRequest = await h.engine.startLane({ title: "Request", prompt: "p", cwd: h.repoDir, group: "ops", worktree: false });
+  assert.equal(byRequest.lane.repoDir, h.repoDir, "the request's own directory wins");
+  const byFactory = await h.engine.startLane({ title: "Factory", prompt: "p", group: "ops", worktree: false });
+  assert.equal(byFactory.lane.repoDir, "/group/factory", "the group's factory.cwd is read when the request names none");
+  assert.equal(byFactory.lane.cwd, "/group/factory");
+
+  const h2 = await setup({ groups: [{ label: "plain", cwd: "/group/plain" }] });
+  const byGroup = await h2.engine.startLane({ title: "Group", prompt: "p", group: "plain", worktree: false });
+  assert.equal(byGroup.lane.repoDir, "/group/plain", "the group's own cwd is the last fallback");
+  assert.equal(byGroup.lane.cwd, "/group/plain");
+
+  const h3 = await setup({ groups: [{ label: "empty", factory: { worktree: false } }] });
+  await assert.rejects(
+    () => h3.engine.startLane({ title: "Nowhere", prompt: "p", group: "empty" }),
+    (error: unknown) => error instanceof Error && error.message === GROUP_PROJECT_MISSING,
+  );
+  assert.equal((await h3.store.read()).lanes.length, 0, "no lane is recorded for a group that names no directory");
+});

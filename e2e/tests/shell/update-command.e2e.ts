@@ -32,7 +32,7 @@ test("/upd offers /update in the New Session composer, and sending it creates th
 
   await screen.getByRole("button", "Close").tap();
   await expect(screen.getByText("Update HUI", { exact: true })).toBeHidden();
-  await expect(screen.getByLabel("Message")).toHaveValue("/update");
+  await expect(screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown")).toHaveValue("/update");
 
   await screen.getByLabel("Message").fill("/upd");
   await expect(commands.getByText("/update", { exact: true })).toBeVisible();
@@ -59,12 +59,14 @@ test("/update --check opens the dialog with what the check found, says it only c
   await expect(screen.getByRole("button", /^Update to /u)).toHaveCount(0);
   expect(await hui.providerRequests()).toBe(before);
   await screen.getByRole("button", "Close").tap();
-  await expect(screen.getByLabel("Message", { visible: true })).toHaveValue("/update --check");
+  await expect(screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown")).toHaveValue("/update --check");
 });
 
 test("an argument or an attachment on /update is refused with the error toast, and nothing reaches the model", { tags: ["SHELL-037"], platforms: ["web"] }, async ({ screen, hui }) => {
   const session = await hui.createSession({ title: "Refuse the update" });
   const message = screen.getByLabel("Message");
+  // The draft's source: the form field keeps the refused command while the visible editor draws markers away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const transcript = screen.getByTestId("transcript");
   const before = await hui.providerRequests();
 
@@ -84,6 +86,6 @@ test("an argument or an attachment on /update is refused with the error toast, a
   await screen.getByRole("button", "Send message").tap();
   await expect(screen.getByText(refused)).toBeVisible();
   await expect(screen.getByLabel("Attached files").getByText("notes.txt")).toBeVisible();
-  await expect(message).toHaveValue("/update");
+  await expect(wire).toHaveValue("/update");
   expect(await hui.providerRequests()).toBe(before);
 });
