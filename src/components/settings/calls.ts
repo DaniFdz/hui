@@ -1,5 +1,5 @@
 /**
- * Settings → Models → Calls (HUI-18): calls with bots run on GPT-Live; this sets its default voice and says which
+ * Settings → Models → Calls: calls with bots run on GPT-Live; this sets its default voice and says which
  * ChatGPT login calls use. The page passes the setting in and saves it; the login status comes from `/__hui/calls` and
  * never carries a token.
  */
@@ -9,14 +9,14 @@ import type { CallsStatus } from "../../api/schema/calls.ts";
 import type { GptLiveVoice } from "../../api/schema/bots.ts";
 import type { Settings } from "../../lib/settings/settings.ts";
 import { loadCallsStatus } from "../../api/calls.ts";
-import { renderSettingsPicker } from "../../views/settings-picker.ts";
+import { renderSettingsAction, renderSettingsChoice, renderSettingsRow, renderSettingsSection } from "../../views/settings-layout.ts";
 
 /** "Signed in as Account 2 (dani@example.com)", or why calls cannot use ChatGPT now. */
 export function chatGptLoginSummary(status: CallsStatus["chatgpt"] | undefined, now = Date.now()): string {
   if (!status) return "Checking the ChatGPT login…";
   if (status.account) return `Calls use ${status.account.name}${status.account.email ? ` (${status.account.email})` : ""}, the first ChatGPT account not waiting for its quota.`;
   if (status.signedIn && status.waitingUntil && status.waitingUntil > now) return `Every ChatGPT account is waiting for its quota until ${new Date(status.waitingUntil).toLocaleString()}.`;
-  return "No ChatGPT login yet. Sign in under Providers above: OpenAI Codex, with your ChatGPT Plus or Pro account.";
+  return "No ChatGPT login yet. Sign in under Providers above: OpenAI → ChatGPT account.";
 }
 
 export class HuiCallSettings extends LitElement {
@@ -68,24 +68,22 @@ export class HuiCallSettings extends LitElement {
     const calls = this.#calls;
     const chatgpt = this.#status?.chatgpt;
     const options = GPT_LIVE_VOICES.map((voice) => ({ value: voice, label: `${gptLiveVoiceLabel(voice)}${voice === "cove" ? " (GPT-Live's default)" : ""}` }));
-    return html`<section class="settings-section hui-call-settings">
-      <div class="settings-section__header"><div class="settings-section__copy">
-        <h2 class="settings-section__heading">Calls</h2>
-        <p class="settings-section__desc">Calls with bots talk in real time through GPT-Live, made for phone calls and quick to respond, over your ChatGPT subscription. The bot's utility model answers its quick questions and real work goes to the bot's chat. GPT-Live's audio goes to OpenAI under your ChatGPT account; each call ends as one card in the bot's chat.</p>
-      </div></div>
-      <div class="settings-group">
-        <div class="settings-row">
-          <div class="settings-row__text"><span class="settings-row__title">Default GPT-Live voice</span>
-            <span class="settings-row__desc">For bots without a call voice of their own (set one on a bot's Settings page).</span></div>
-          <div class="settings-row__control">${renderSettingsPicker("Default GPT-Live voice", calls.voice, options, (value) => this.#set({ voice: value as GptLiveVoice }))}</div>
-        </div>
-        <div class="settings-row">
-          <div class="settings-row__text"><span class="settings-row__title">ChatGPT login</span>
-            <span class="settings-row__desc hui-call-settings__login" data-ready=${String(Boolean(chatgpt?.account))} role=${this.#error ? "alert" : nothing}>${this.#error || chatGptLoginSummary(chatgpt)}</span></div>
-          <div class="settings-row__control"><button type="button" class="btn btn--sm" @click=${this.#refresh}>Check again</button></div>
-        </div>
-      </div>
-    </section>`;
+    return renderSettingsSection({
+      className: "hui-call-settings",
+      heading: "Calls",
+      description: "Calls with bots talk in real time through GPT-Live, made for phone calls and quick to respond, over your ChatGPT subscription. The bot's utility model answers its quick questions and real work goes to the bot's chat. GPT-Live's audio goes to OpenAI under your ChatGPT account; each call ends as one card in the bot's chat.",
+      body: html`
+        ${renderSettingsRow({
+          title: "Default GPT-Live voice",
+          description: "For bots without a call voice of their own (set one on a bot's Settings page).",
+          control: renderSettingsChoice({ label: "Default GPT-Live voice", value: calls.voice, options, onChange: (value) => this.#set({ voice: value as GptLiveVoice }) }),
+        })}
+        ${renderSettingsRow({
+          title: "ChatGPT login",
+          description: html`<span class="hui-call-settings__login" data-ready=${String(Boolean(chatgpt?.account))} role=${this.#error ? "alert" : nothing}>${this.#error || chatGptLoginSummary(chatgpt)}</span>`,
+          control: renderSettingsAction({ label: "Check again", size: "sm", onClick: this.#refresh }),
+        })}`,
+    });
   }
 }
 

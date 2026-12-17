@@ -15,4 +15,4 @@
 ## Evidence
 
 Follow the [visual verification skill](../.agents/skills/hui-visual-verification/SKILL.md)
-for fresh desktop/mobile evidence in the PR description, outside Git history.
+for fresh desktop/mobile evidence in a pull request artifact linked from the PR description, outside Git history.

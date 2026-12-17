@@ -1,4 +1,4 @@
-/** A run that ends on a provider error keeps the error in its folded activity and shows a card above the composer to copy, dismiss or continue from (CHAT-020). */
+/** A run that ends on a provider error keeps the error in its Reasoning Summary Steps and shows a card above the composer to copy, dismiss or continue from (CHAT-020). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
@@ -22,7 +22,8 @@ test("a failed run's error card copies the error, comes back after a dismiss and
   await expect(screen.getByRole("button", "Copy error")).toBeVisible();
   await expect(continueRun).toBeVisible();
   await expect(transcript.getByText("see the fixture for why", { exact: false })).toBeHidden();
-  await transcript.getByText("Run details").tap();
+  await transcript.getByTestId("activity-trail").last().tap();
+  await transcript.getByRole("button", /^400 /u).tap();
   await expect(transcript.getByText("see the fixture for why", { exact: false })).toBeVisible();
 
   await screen.getByText("Details", { exact: true }).tap();
@@ -34,7 +35,8 @@ test("a failed run's error card copies the error, comes back after a dismiss and
   await expect(summary).toBeHidden();
   await hui.reload();
   await expect(summary).toBeVisible();
-  await transcript.getByText("Run details").tap();
+  await transcript.getByTestId("activity-trail").last().tap();
+  await transcript.getByRole("button", /^400 /u).tap();
   await expect(transcript.getByText("see the fixture for why", { exact: false })).toBeVisible();
 
   await continueRun.tap();

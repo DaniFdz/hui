@@ -9,8 +9,8 @@ test("pane views are keyed independently of session and retain hidden session vi
   assert.doesNotMatch(view, /repeat\(column\.panes/);
   assert.ok(view.includes('repeat(slots.get(pane.id)'));
   assert.ok(view.includes('?inert=${!visible || !current}'));
-  assert.ok(view.includes('@pointerdown=${() => this.onFocusPane(pane.id)}'));
-  assert.ok(view.includes('@focusin=${() => this.onFocusPane(pane.id)}'));
+  assert.ok(view.includes('@pointerdown=${() => { if (!this.narrow) this.onFocusPane(pane.id); }}'));
+  assert.ok(view.includes('@focusin=${() => { if (!this.narrow) this.onFocusPane(pane.id); }}'));
 });
 
 test("duplicate-session controls use pane-scoped ids", () => {

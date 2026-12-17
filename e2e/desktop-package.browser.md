@@ -16,11 +16,11 @@ unverified; browser images are not screenshots of an Electron/macOS window.
    in the transcript, completion metadata, model selection and composer.
 5. Resize to 390×844 and inspect the same transcript and usable composer without
    horizontal overflow. Inspect actual desktop/mobile rendered screenshots.
-6. Both page-error and console-error inventories are empty. Include fresh
-   screenshots in the PR description using the
-   [visual verification skill](../.agents/skills/hui-visual-verification/SKILL.md);
-   never commit the images. Close the labeled tab and stop only the fixture
-   gateway/provider.
+6. Both page-error and console-error inventories are empty. Publish fresh captures
+   in a pull request artifact using the
+   [visual verification skill](../.agents/skills/hui-visual-verification/SKILL.md)
+   and link it from the PR description; never commit or embed the images. Close
+   the labeled tab and stop only the fixture gateway/provider.
 
 Earlier pre-integration checks also verified npm's script policy: for a local
 archive, `--allow-scripts` must name its absolute tarball path, not `hui`. An
@@ -46,7 +46,12 @@ Non-macOS automatic registration is intentionally a no-op.
   shell/policy code, icon/metadata and opt-out/global-install gating.
 - Mocked Electron tests cover managed-gateway startup, single-instance focus,
   window-close/quit independence, visible startup failure, renderer isolation,
-  external navigation and local clipboard permissions.
+  external navigation and local clipboard permissions. They also cover the
+  window following a switch between gateways, a link to a gateway this device
+  lists or to one that answers the identity handshake on its own network, a
+  `hui://` chat link followed inside the window, and a public site left to the
+  browser without any probe; no Electron binary runs on this host, so the
+  window itself is no rendered proof.
 
 ## Native release gate
 

@@ -4,6 +4,8 @@ import { test } from "../../fixtures/hui.ts";
 
 test("Enter sends and steers, Shift+Enter breaks a line, Command or Ctrl+Enter queues, and the modifier-Enter preference makes Enter a line break", { tags: ["CHAT-002"], platforms: ["web"] }, async ({ screen, hui }) => {
   const message = screen.getByLabel("Message");
+  // The draft's source: the form field keeps it while the visible editor draws the Slack markers away.
+  const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const queue = screen.getByLabel("Queued messages");
   const transcript = screen.getByTestId("transcript");
   const idle = screen.getByLabel("Session status: Idle");
@@ -14,11 +16,11 @@ test("Enter sends and steers, Shift+Enter breaks a line, Command or Ctrl+Enter q
   await message.fill("First line");
   await message.press("Shift+Enter");
   await message.pressSequentially("second line");
-  await expect(message).toHaveValue("First line\nsecond line");
+  await expect(wire).toHaveValue("First line\nsecond line");
   await message.press("Enter");
   await expect(transcript.getByText(/^First line\s+second line$/u)).toBeVisible();
   await expect(transcript.getByText("Fixture response.")).toBeVisible();
-  await expect(message).toHaveValue("");
+  await expect(wire).toHaveValue("");
   await expect(idle).toBeVisible();
 
   await message.fill("E2E_REPLAY");
@@ -36,13 +38,12 @@ test("Enter sends and steers, Shift+Enter breaks a line, Command or Ctrl+Enter q
   await expect(transcript.getByText("Fixture response.")).toHaveCount(3);
   await expect(idle).toBeVisible();
 
-  const settings = await hui.api<{ chat: Record<string, unknown> }>("GET", "/__hui/settings");
-  await hui.api("PUT", "/__hui/settings", { ...settings, chat: { ...settings.chat, sendShortcut: "modifierEnter" } });
+  await hui.saveAppearance({ chat: { sendShortcut: "modifierEnter" } });
   await hui.reload();
   await message.fill("Line one");
   await message.press("Enter");
   await message.pressSequentially("line two");
-  await expect(message).toHaveValue("Line one\nline two");
+  await expect(wire).toHaveValue("Line one\nline two");
   await message.press("ControlOrMeta+Enter");
   await expect(transcript.getByText(/^Line one\s+line two$/u)).toBeVisible();
   await expect(transcript.getByText("Fixture response.")).toHaveCount(4);

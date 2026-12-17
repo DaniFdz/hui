@@ -409,6 +409,31 @@ test("history preserves ordered message, thinking, tool and error entries", () =
   ]);
 });
 
+test("an assistant message attributes its reasoning, answer, calls and error to its model and effort", () => {
+  assert.deepEqual(transcriptFrom([
+    // A user message carries neither, whatever the raw row holds.
+    { role: "user", content: "hello", provider: "gw", model: "opus", thinkingLevel: "high" },
+    { role: "assistant", provider: "gw", model: "opus-5", thinkingLevel: "high", content: [
+      { type: "thinking", thinking: "consider" },
+      { type: "text", text: "running" },
+      { type: "toolCall", id: "call-1", name: "bash", arguments: { command: "ls" } },
+    ] },
+    { role: "toolResult", toolCallId: "call-1", toolName: "bash", content: [{ type: "text", text: "file.ts" }], isError: false },
+    { role: "assistant", provider: "gw", model: "sonnet", thinkingLevel: "low", content: [], stopReason: "error", errorMessage: "model unavailable" },
+    // A message naming only its model keeps just that, and one naming nothing carries no attribution.
+    { role: "assistant", model: "bare", content: [{ type: "text", text: "no provider" }] },
+    { role: "assistant", content: [{ type: "text", text: "unattributed" }] },
+  ]), [
+    { kind: "message", role: "user", text: "hello" },
+    { kind: "thinking", text: "consider", model: "gw/opus-5", thinkingLevel: "high" },
+    { kind: "message", role: "assistant", text: "running", model: "gw/opus-5", thinkingLevel: "high" },
+    { kind: "tool", id: "call-1", name: "bash", args: { command: "ls" }, output: "file.ts", failed: false, model: "gw/opus-5", thinkingLevel: "high" },
+    { kind: "error", message: "model unavailable", model: "gw/sonnet", thinkingLevel: "low" },
+    { kind: "message", role: "assistant", text: "no provider", model: "bare" },
+    { kind: "message", role: "assistant", text: "unattributed" },
+  ]);
+});
+
 test("history preserves structured HUI tool presentation details", () => {
   assert.deepEqual(transcriptFrom([
     { role: "assistant", content: [{ type: "toolCall", id: "media", name: "present_media", arguments: { paths: ["demo.mp4"] } }] },

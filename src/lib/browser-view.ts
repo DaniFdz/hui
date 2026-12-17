@@ -1,9 +1,9 @@
 /**
  * Pure presentation rules for the browser live view and the chat's browser preview: fitting a frame, placing
- * the agent's pointer, tab options and the status and placeholder text. No sockets or DOM; the controller and
- * views supply the state.
+ * the agent's pointer, tab options, the status and placeholder text, and the words a handoff, a takeover or a
+ * pasted insert uses. No sockets or DOM; the controller and views supply the state.
  */
-import type { BrowserViewState } from "../api/schema/browser.ts";
+import type { BrowserHandoff, BrowserViewState } from "../api/schema/browser.ts";
 import type { PickerOption } from "./picker-options.ts";
 
 export type Size = { width: number; height: number };
@@ -30,14 +30,16 @@ export function browserTabOptions(state: BrowserViewState): PickerOption[] {
 }
 
 /** `idle`: not connected on purpose (hidden, off screen or a finished snapshot). */
-export type BrowserViewConnection = "idle" | "connecting" | "live" | "reconnecting" | "disconnected";
+export type BrowserViewConnection = "idle" | "connecting" | "live" | "reconnecting" | "disconnected" | "incompatible";
 
 export function browserViewStatus(state: BrowserViewState | undefined, connection: BrowserViewConnection): string {
   if (connection === "idle") return "Paused";
   if (connection === "connecting") return "Connecting…";
   if (connection === "reconnecting") return "Reconnecting…";
   if (connection === "disconnected") return "Disconnected";
+  if (connection === "incompatible") return "Incompatible";
   if (!state?.running) return "Browser stopped";
+  if (operatorDriving(state)) return state.handoff?.by === "operator" ? "You have control" : "Your turn";
   const mode = state.mode === "windowed" ? "visible window" : "headless";
   return state.watching ? `Live · ${mode}` : `Idle · ${mode}`;
 }
@@ -46,6 +48,7 @@ export function browserViewEmptyMessage(state: BrowserViewState | undefined, con
   if (!enabled) return "The browser tool is off. Turn it on in Settings → Tools → Browser.";
   if (connection !== "live" || !state) {
     if (connection === "disconnected") return "The live view is disconnected.";
+    if (connection === "incompatible") return "The browser view is incompatible with the gateway.";
     return connection === "idle" ? "The live view is paused." : "Connecting to the browser…";
   }
   if (!state.running || state.tabs.length === 0) {
@@ -100,4 +103,99 @@ export function relativeTime(iso: string, now = Date.now()): string {
   if (seconds < 60) return `${seconds}s ago`;
   const minutes = Math.round(seconds / 60);
   return minutes < 60 ? `${minutes}m ago` : `${Math.round(minutes / 60)}h ago`;
+}
+
+/** True when the view is showing the tab waiting for its operator, whoever opened the wait. */
+export function operatorDriving(state: BrowserViewState | undefined): boolean {
+  return Boolean(state?.handoff && state.watching === state.handoff.tabId);
+}
+
+/**
+ * True when the operator may take the watched tab: a live view of a running browser with a tab and no wait
+ * already holding it. The agent need not be running — an idle tab is theirs to take too.
+ */
+export function takeoverAvailable(state: BrowserViewState | undefined, connection: BrowserViewConnection): boolean {
+  return connection === "live" && Boolean(state?.running && state.watching && !state.handoff && !state.tabs.find((tab) => tab.id === state.watching)?.quarantined);
+}
+
+/**
+ * A handoff's own words: what leads the strip or the card, and the sentence after it. A lease the operator took
+ * has a fixed sentence of its own — the agent is stopped, so its message is not the one to show.
+ */
+export function handoffNotice(handoff: BrowserHandoff): { lead: string; detail: string } {
+  return handoff.by === "operator"
+    ? { lead: "You have control.", detail: "The agent is stopped." }
+    : { lead: "Your turn.", detail: handoff.message };
+}
+
+/** The activity line while the operator drives the tab, and the tooltip that says the same at length. */
+export function drivingActivity(handoff: BrowserHandoff): { line: string; tooltip: string } {
+  return handoff.by === "operator"
+    ? { line: "You have control; the agent is stopped.", tooltip: "You have control of this tab; the agent is stopped." }
+    : { line: "You have control; the agent waits.", tooltip: "You have control of this tab; the agent waits." };
+}
+
+/** What the frame announces while the operator drives it. */
+export function drivingLabel(handoff: BrowserHandoff): string {
+  return handoff.by === "operator" ? "You have control of the page" : "Your turn: the agent is waiting";
+}
+
+/**
+ * The text one insert to the page carries: at most 1024 code units, and nothing at all when there is nothing to
+ * send. The value itself never leaves the input it was read from.
+ */
+export function insertableText(value: string): string | undefined {
+  const text = value.slice(0, 1024);
+  return text === "" ? undefined : text;
+}
+
+
+/** A pointer position in the operator's view as a page coordinate in the frame. */
+export function operatorPoint(
+  event: { clientX: number; clientY: number },
+  rect: { left: number; top: number; width: number; height: number },
+  frame: Size,
+): { x: number; y: number } | undefined {
+  if (!(rect.width > 0 && rect.height > 0 && frame.width > 0 && frame.height > 0)) return undefined;
+  const clamp = (value: number, maximum: number) => Math.min(maximum, Math.max(0, Math.round(value)));
+  return {
+    x: clamp(((event.clientX - rect.left) / rect.width) * frame.width, frame.width),
+    y: clamp(((event.clientY - rect.top) / rect.height) * frame.height, frame.height),
+  };
+}
+
+/** Touch movement is measured in screen CSS pixels, before scaling to the remote page. */
+export function touchMoved(start: { clientX: number; clientY: number }, at: { clientX: number; clientY: number }): boolean {
+  return Math.hypot(at.clientX - start.clientX, at.clientY - start.clientY) > 4;
+}
+
+/** Midpoint and page-pixel wheel displacement for a two-finger pan. */
+export function touchWheel(
+  before: readonly [{ clientX: number; clientY: number }, { clientX: number; clientY: number }],
+  after: readonly [{ clientX: number; clientY: number }, { clientX: number; clientY: number }],
+  rect: { left: number; top: number; width: number; height: number }, frame: Size,
+): { x: number; y: number; deltaX: number; deltaY: number } | undefined {
+  const midpoint = (pair: typeof before) => ({ clientX: (pair[0].clientX + pair[1].clientX) / 2, clientY: (pair[0].clientY + pair[1].clientY) / 2 });
+  const from = midpoint(before), to = midpoint(after);
+  const point = operatorPoint(to, rect, frame);
+  if (!point) return undefined;
+  return { ...point, deltaX: (from.clientX - to.clientX) * frame.width / rect.width, deltaY: (from.clientY - to.clientY) * frame.height / rect.height };
+}
+
+/** Keys a page never sees as a keystroke: modifiers alone, dead keys and IME in progress. */
+const INVISIBLE_KEYS: ReadonlySet<string> = new Set([
+  "Shift", "Control", "Alt", "Meta", "CapsLock", "NumLock", "ScrollLock", "AltGraph", "Fn", "Dead", "Unidentified", "Process",
+]);
+
+/**
+ * A KeyboardEvent as the key name the browser tool understands, or undefined
+ * when the pane should leave the key alone. Modified keys become the tool's
+ * chord form ("Control+a"); Shift is already in a printable character.
+ */
+export function operatorKey(event: { key: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; isComposing?: boolean }): string | undefined {
+  const { key } = event;
+  if (event.isComposing || !key || INVISIBLE_KEYS.has(key)) return undefined;
+  const modifier = event.ctrlKey ? "Control+" : event.metaKey ? "Meta+" : event.altKey ? "Alt+" : "";
+  if (!modifier) return key;
+  return key.length === 1 ? `${modifier}${key.toLowerCase()}` : `${modifier}${key}`;
 }

@@ -362,6 +362,7 @@ export function transcriptFrom(messages: readonly unknown[], timings = new Runti
       };
       const index = tools.get(id);
       if (id && index !== undefined) {
+        // The call's own entry comes first, so the attribution its assistant message gave it survives the patch.
         entries[index] = { ...entries[index] as Extract<TranscriptEntry, { kind: "tool" }>, ...patch };
       } else {
         if (id) tools.set(id, entries.length);
@@ -413,7 +414,19 @@ export function transcriptFrom(messages: readonly unknown[], timings = new Runti
     });
     const metricsPart = normalizedParts.findLast(part => (part.type === "text" && part.text) || (part.type === "thinking" && part.thinking))
       ?? normalizedParts.findLast(part => part.type === "toolCall");
+    // The message's own start and finish, which every reasoning and call it carries shares: a trail spans from the
+    // reasoning it opened with to the call that finished it, so a part without them cannot be measured at all. The
+    // duration, tokens and cost stay with `metricsPart`, the one part the message's own measurement is about.
+    const partTimestamp = sanitizeMetrics({ timestamp: raw["timestamp"] }).timestamp;
+    const partCompletedAt = metrics.completedAt;
+    const sharedMetrics = {
+      ...(partTimestamp !== undefined ? { timestamp: partTimestamp } : {}),
+      ...(partCompletedAt !== undefined ? { completedAt: partCompletedAt } : {}),
+    };
     const entryId = typeof raw["entryId"] === "string" ? { entryId: raw["entryId"] } : {};
+    // Which model answered and with how much effort, for every entry this message produced: its answer, the reasoning
+    // and calls it carried, and the error it stopped on. A user message carries none of it.
+    const attribution = role === "assistant" ? modelAttribution(raw) : {};
     let firstMessagePart = true;
     for (const part of normalizedParts) {
       if (part.type === "text" && typeof part.text === "string" && part.text) {
@@ -422,40 +435,68 @@ export function transcriptFrom(messages: readonly unknown[], timings = new Runti
           role,
           text: part.text,
           ...entryId,
+          ...attribution,
           ...(part === metricsPart && Object.keys(metrics).length ? { metrics } : {}),
           ...(firstMessagePart && attachments.length ? { attachments } : {}),
         });
         firstMessagePart = false;
       } else if (part.type === "thinking" && typeof part.thinking === "string" && part.thinking) {
-        entries.push({ kind: "thinking", text: part.thinking, ...(part === metricsPart && Object.keys(metrics).length ? { metrics } : {}) });
+        entries.push({ kind: "thinking", text: part.thinking, ...attribution,
+          ...(part === metricsPart && Object.keys(metrics).length ? { metrics } : Object.keys(sharedMetrics).length ? { metrics: sharedMetrics } : {}) });
       } else if (
         part.type === "toolCall" &&
         typeof part.id === "string" &&
         typeof part.name === "string"
       ) {
-        const { durationMs: _modelDuration, completedAt: _modelCompleted, ...callUsage } = metrics;
-        const toolMetrics = { ...(part === metricsPart ? callUsage : {}), ...timings.get("tool", part.id, raw["timestamp"]) };
+        // A call card is not a model request: the message's own span and the first-token wait and decode rate its
+        // request measured stay with the answer, never with the call the answer declared.
+        const {
+          durationMs: _modelDuration, completedAt: _modelCompleted,
+          ttftMs: _modelTtft, tokensPerSecond: _modelRate, ...callUsage
+        } = metrics;
+        // The call's own measurement when one was observed, and the message's start under every call the message
+        // declared: a call that reported no end still proves when its turn began. Its completion stays its own, never
+        // the message's.
+        const toolMetrics = {
+          ...(part === metricsPart ? callUsage : partTimestamp !== undefined ? { timestamp: partTimestamp } : {}),
+          ...timings.get("tool", part.id, raw["timestamp"]),
+        };
         tools.set(part.id, entries.length);
         entries.push({
           kind: "tool",
           id: part.id,
           name: part.name,
+          ...attribution,
           ...(Object.keys(toolMetrics).length ? { metrics: toolMetrics } : {}),
           ...(part.arguments !== undefined ? { args: part.arguments } : {}),
         });
       }
     }
     if (firstMessagePart && attachments.length) {
-      entries.push({ kind: "message", role, text: "", ...entryId, attachments });
+      entries.push({ kind: "message", role, text: "", ...entryId, ...attribution, attachments });
     }
     const failed = message.stopReason === "error";
     const error =
       failed && typeof message.errorMessage === "string" && message.errorMessage.trim()
         ? message.errorMessage.trim()
         : undefined;
-    if (error) entries.push({ kind: "error", message: error });
+    if (error) entries.push({ kind: "error", message: error, ...attribution });
   }
   return entries;
+}
+
+/** The model and effort an assistant message names, as `provider/modelId` (or the bare model id when its provider is
+ * absent). An entry from a message that names neither carries no attribution at all. */
+function modelAttribution(raw: Record<string, unknown>): { model?: string; thinkingLevel?: string } {
+  const provider = nonEmptyString(raw["provider"]);
+  const modelId = nonEmptyString(raw["model"]);
+  const model = provider && modelId ? `${provider}/${modelId}` : modelId;
+  const thinkingLevel = nonEmptyString(raw["thinkingLevel"]);
+  return { ...(model ? { model } : {}), ...(thinkingLevel ? { thinkingLevel } : {}) };
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value ? value : undefined;
 }
 
 /** Root-to-leaf entries of PI's active branch, from a `get_entries` response. */
@@ -1313,9 +1354,12 @@ export class PiSession implements RuntimeSession {
 
 export type HostLaunch = {
   disabledSkills: { name: string; path: string }[];
+  /** The gateway's `~/.agents/skills`, as this host's mirror holds it. */
+  hostSkillPaths: string[];
   bundledSkillPaths: string[];
   disabledPluginIds: string[];
   browserTool: boolean;
+  screenTool: boolean;
   fallbackAuth: string;
 };
 
@@ -1346,10 +1390,15 @@ async function startPi(options: {
   const hostLaunch = options.hostLaunch;
   const huiSettings = options.safeProbe ? undefined : await readHuiSettings();
   const browserTool = !options.safeProbe && (hostLaunch ? hostLaunch.browserTool : huiSettings?.browser.enabled !== false);
+  // The screen tool photographs this machine's own desktop: off unless the operator turned it on.
+  const screenTool = !options.safeProbe && (hostLaunch ? hostLaunch.screenTool === true : huiSettings?.screen.enabled === true);
   if (!options.safeProbe) {
     args.push("--extension", fileURLToPath(new URL("./agent-tools-extension.mjs", import.meta.url)));
     args.push("--extension", fileURLToPath(new URL("./show-widget-extension.mjs", import.meta.url)));
+    // HUI's own web tools need no process and no setting: they are the plain-HTTP path beside the browser's.
+    args.push("--extension", fileURLToPath(new URL("./web-search-tool-extension.mjs", import.meta.url)));
     if (browserTool) args.push("--extension", fileURLToPath(new URL("./browser-tool-extension.mjs", import.meta.url)));
+    if (screenTool) args.push("--extension", fileURLToPath(new URL("./screen-tool-extension.mjs", import.meta.url)));
     args.push("--extension", fileURLToPath(new URL("./skill-policy-extension.mjs", import.meta.url)));
   }
   if (options.noSession) {
@@ -1374,8 +1423,10 @@ async function startPi(options: {
   // Bundled opt-out controls only the fallback. A PI/user/project skill with
   // the same name remains independently configurable through its own path.
   const disabledSkills = hostLaunch?.disabledSkills ?? disabled.filter((entry) => !isBundledSkillPreference(entry));
+  const hostSkillPaths = options.safeProbe ? [] : hostLaunch?.hostSkillPaths ?? [];
   const bundledSkillPaths = options.safeProbe ? [] : hostLaunch?.bundledSkillPaths ?? enabledBundledSkillPaths(disabled);
-  for (const path of bundledSkillPaths) args.push("--skill", path);
+  // Host paths first, then HUI's bundled skills: PI keeps the first of a shared name.
+  for (const path of [...hostSkillPaths, ...bundledSkillPaths]) args.push("--skill", path);
   const disabledPluginIds = hostLaunch?.disabledPluginIds ?? huiSettings?.disabledPlugins.map((plugin) => plugin.id) ?? [];
   const agentToolEnv = options.huiSessionId && !options.safeProbe
     ? await agentToolEnvironment(options.huiSessionId)
@@ -1399,7 +1450,7 @@ async function startPi(options: {
   const child = backend === "sdk"
     ? spawn(process.execPath, [fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./pi-sdk-worker.ts" : "./pi-sdk-worker.js", import.meta.url))], {
         cwd: options.cwd, stdio: ["pipe", "pipe", "pipe", "ipc"],
-        env: { ...env, HUI_PI_WORKER_LAUNCH: JSON.stringify({ ...withoutHostLaunch(options), agentDir, disabledPluginIds, bundledSkillPaths, browserTool }) },
+        env: { ...env, HUI_PI_WORKER_LAUNCH: JSON.stringify({ ...withoutHostLaunch(options), agentDir, disabledPluginIds, hostSkillPaths, bundledSkillPaths, browserTool, screenTool }) },
       }) as ChildProcessWithoutNullStreams
     : spawn(cli.command, cli.args, { cwd: options.cwd, stdio: ["pipe", "pipe", "pipe"], env });
   if (hostLaunch && backend === "sdk") relayCredentials(child);
@@ -1453,6 +1504,9 @@ export async function runPiUtilityPrompt(options: {
    * thinking-level.ts). Any other value is passed to PI as-is; evals use
    * `off` to reproduce the plain request. */
   thinking?: string;
+  /** A caller that goes away ends the call: the throwaway session is aborted and the
+   * promise rejects with an `AbortError`. */
+  signal?: AbortSignal;
 }): Promise<string> {
   const thinking = options.thinking ?? "auto";
   const session = await startPi({
@@ -1466,15 +1520,21 @@ export async function runPiUtilityPrompt(options: {
     ...(options.agentDir ? { agentDir: options.agentDir } : {}),
   });
   const timeoutMs = options.timeoutMs ?? 30_000;
+  const signal = options.signal;
   const sentAt = Date.now();
   try {
     return await new Promise<string>((resolve, reject) => {
       let finished = false;
+      const onAbort = () => {
+        void session.abort?.().catch(() => undefined);
+        finish(new DOMException("The utility model call was cancelled.", "AbortError"));
+      };
       const finish = (error?: Error) => {
         if (finished) return;
         finished = true;
         clearTimeout(timer);
         unsubscribe();
+        signal?.removeEventListener("abort", onAbort);
         if (error) {
           reject(error);
           return;
@@ -1514,6 +1574,12 @@ export async function runPiUtilityPrompt(options: {
         finish(retryable("The utility model timed out."));
       }, timeoutMs);
       timer.unref?.();
+      signal?.addEventListener("abort", onAbort, { once: true });
+      // A signal that already fired never calls the listener again.
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
       void session.prompt(options.prompt).catch((error: unknown) => {
         finish(error instanceof Error ? error : new Error("The utility model call failed."));
       });

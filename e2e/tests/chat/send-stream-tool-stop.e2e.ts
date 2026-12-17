@@ -26,19 +26,24 @@ test("a reply streams, its tool card opens, and Stop ends the next run", { tags:
   await send.tap();
   await expect(transcript.getByText("Tool complete")).toBeVisible();
   await expect(status("Idle")).toBeVisible();
-  await expect(transcript.getByText("Used 1 tool")).toBeVisible();
-  // A live activity row may already be open; only fold it open when the row is not there yet.
-  const readRow = transcript.getByRole("button", /Read fixture\.txt/u);
-  if (!(await readRow.isVisible())) await transcript.getByText("Used 1 tool").tap();
+  await expect(transcript.getByTestId("activity-trail")).toBeVisible();
+  // The Reasoning Summary card draws no step row until Steps opens: open it when the row is not there yet.
+  const readRow = transcript.getByRole("button", /^Read fixture\.txt/u);
+  if (!(await readRow.isVisible())) await transcript.getByTestId("activity-trail").tap();
   await readRow.tap();
   await expect(readRow.getByLabel("Done")).toBeVisible();
-  // Reasoning keeps its own fold now: opening the tool card must not unfold it.
-  await expect(transcript.getByText("Inspecting the fixture.")).toBeHidden();
-  await transcript.getByText("Reasoning").last().tap();
-  await expect(transcript.getByText("Inspecting the fixture.")).toBeVisible();
+  // One card per stretch: the reasoning is the row beside the call it shares that stretch with, and its own body
+  // draws the Markdown the model thought.
+  const reasoningRow = transcript.getByRole("button", /^Inspecting the fixture\./u);
+  await expect(transcript.getByText("Inspecting the fixture.")).toHaveCount(1);
+  await reasoningRow.tap();
+  await expect(reasoningRow).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => hui.drawn(".chat-activity-message")).toBe(true);
+  await expect(transcript.getByText("Inspecting the fixture.")).toHaveCount(2);
   await expect(transcript.getByText(/^from .+\/fixture\.txt$/u)).toBeVisible();
   await expect(transcript.getByText("Real SDK browser fixture", { exact: false })).toBeVisible();
-  await expect(transcript.getByText("Completed")).toBeVisible();
+  // The card's own outcome, not a footer's model metrics, which also read "Completed in …".
+  await expect(screen.getByTestId("tool-call-body").getByText(/^Completed(?: in .*)?$/u)).toBeVisible();
   await app.screenshot("tool-card-open");
 
   await message.fill("E2E_ABORT");

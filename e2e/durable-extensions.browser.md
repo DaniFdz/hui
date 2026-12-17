@@ -42,11 +42,11 @@ produce `Summarization attempted to call a tool`; it is not a runtime result.
 
 ## Evidence and limits
 
-Run launcher doctor before interaction and final capture. Keep screenshots,
+Run launcher doctor before interaction and final capture. Keep captures,
 receipt, commit identity and observed outcomes outside Git; publish desktop
-and mobile question screenshots with the local review. Check the browser
-console and inspect the rendered screens rather than treating successful
-HTTP requests as UI proof.
+and mobile question captures in a pull request artifact linked from the PR
+description. Check the browser console and inspect the rendered screens rather
+than treating successful HTTP requests as UI proof.
 
 Automated boundary tests in `server/runtimes/durable.test.ts` own extension
 isolation, disabled packages, hooks, stored custom state, Stop, rewind, reload,

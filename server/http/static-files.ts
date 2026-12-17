@@ -16,7 +16,7 @@ const PAGE = /^\/[a-z][a-z0-9-]*$/u;
 const DEEP_LINK = new RegExp(`^/(?:${DEEP_LINK_SECTIONS.join("|")})/[^.]*$`, "u");
 
 /** Whether a decoded pathname is an app route: Home, a top-level page (`/skills`,
- * `/kanban`) or a deep link. A deep link with a dot in it is a file request. */
+ * `/usage`) or a deep link. A deep link with a dot in it is a file request. */
 export function isAppRoutePath(path: string): boolean {
   return path === "/" || PAGE.test(path) || DEEP_LINK.test(path);
 }
@@ -25,6 +25,8 @@ const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
   ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg", ".webp": "image/webp", ".ico": "image/x-icon", ".woff2": "font/woff2", ".woff": "font/woff",
+  // The web app manifest: a browser installs the app only when it is served as this type, never as a download.
+  ".webmanifest": "application/manifest+json",
   // The terminal's Ghostty VT; browsers compile WebAssembly while it streams only when served with this type.
   ".wasm": "application/wasm",
 };

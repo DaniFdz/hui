@@ -6,6 +6,7 @@
  */
 import { html, nothing } from "lit";
 import { renderMarkdown } from "../lib/markdown/markdown.ts";
+import { markdownBlocks } from "../lib/markdown/blocks.ts";
 import { brandIcons } from "../lib/brand-icons.ts";
 import { BadgeHovercardController } from "./badge-hovercard.ts";
 import { jiraStatusLabel } from "../lib/jira.ts";
@@ -28,7 +29,7 @@ export function renderJiraCard({ issue, others }: JiraBadgeData) {
     </div>
     ${issue.summary ? html`<div class="pr-hovercard__title">${issue.summary}</div>` : nothing}
     ${issue.description
-      ? html`<div class="pr-hovercard__body sidebar-markdown">${renderMarkdown(issue.description)}</div>`
+      ? html`<div class="pr-hovercard__body sidebar-markdown" ${markdownBlocks()}>${renderMarkdown(issue.description)}</div>`
       : html`<div class="pr-hovercard__empty">${issue.status
         ? "No description provided."
         : "Jira details are unavailable. Open the work item to view it."}</div>`}

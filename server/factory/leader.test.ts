@@ -1,0 +1,241 @@
+/** The Lane Leader's prompt, its staff-pack playbooks, layered node-skill resolution and the pure node brief composer. */
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, test } from "vitest";
+import {
+  FACTORY_LANE_LINEAGE_DEPTH,
+  FACTORY_TOOL_REFUSAL_CODES,
+  FactoryToolRefusal,
+  LANE_LEADER_PROMPT,
+  attemptOutputDir,
+  composeNodeBrief,
+  factoryLaneRoleOf,
+  factoryLeaderSection,
+  laneSpecPath,
+  loopBackLine,
+  readStaffPlaybooks,
+  resolveNodeRoute,
+  resolveNodeSkill,
+  stripFrontmatter,
+} from "./leader.ts";
+import type { SessionRecord } from "../sessions/sessions.ts";
+
+const root = await mkdtemp(join(tmpdir(), "hui-factory-leader-"));
+afterAll(() => rm(root, { recursive: true, force: true }));
+
+const record = (id: string, extra: Partial<SessionRecord> = {}): SessionRecord => ({
+  id,
+  title: id,
+  group: "default",
+  cwd: "/repo",
+  tool: "pi",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+  ...extra,
+});
+
+test("the leader prompt states the delegation playbook, the four tools, the tiers and that it never writes or merges", () => {
+  assert.match(LANE_LEADER_PROMPT, /never write product code/u);
+  assert.match(LANE_LEADER_PROMPT, /sessions_spawn/u);
+  assert.match(LANE_LEADER_PROMPT, /fresh subagent/u);
+  assert.match(LANE_LEADER_PROMPT, /`verify` is the one exception/u);
+  assert.match(LANE_LEADER_PROMPT, /one worker, never a slice fan-out/u);
+  for (const tool of ["factory_advance", "factory_loop_back", "factory_record_artifact", "factory_escalate"]) {
+    assert.match(LANE_LEADER_PROMPT, new RegExp(tool, "u"));
+  }
+  assert.match(LANE_LEADER_PROMPT, /tier-1/u);
+  assert.match(LANE_LEADER_PROMPT, /tier-2/u);
+  assert.match(LANE_LEADER_PROMPT, /tier-3/u);
+  assert.match(LANE_LEADER_PROMPT, /never merge/u);
+});
+
+test("the refusal vocabulary is the eight published codes and the typed refusal carries its code", () => {
+  assert.deepEqual([...FACTORY_TOOL_REFUSAL_CODES], [
+    "unknown_lane", "wrong_caller", "stale_stage", "invalid_manifest", "verdict_not_allowed", "budget_spent",
+    "artifact_outside_checkout", "tier_not_allowed",
+  ]);
+  const refusal = new FactoryToolRefusal("stale_stage", "Stage is not current.");
+  assert.equal(refusal.code, "stale_stage");
+  assert.equal(refusal.message, "Stage is not current.");
+  assert.equal(refusal.name, "FactoryToolRefusal");
+});
+
+test("the staff pack's delegate and verify playbooks are read from its root without front matter", async () => {
+  const packRoot = join(root, "pack");
+  await mkdir(join(packRoot, "skills", "delegate"), { recursive: true });
+  await mkdir(join(packRoot, "skills", "verify"), { recursive: true });
+  await writeFile(join(packRoot, "skills", "delegate", "SKILL.md"), "---\nname: delegate\n---\n\n# Delegate\n\nWrite the brief.\n", "utf8");
+  await writeFile(join(packRoot, "skills", "verify", "SKILL.md"), "---\nname: verify\n---\n\n# Verify\n\nProve the claim.\n", "utf8");
+  const playbooks = await readStaffPlaybooks(packRoot);
+  assert.equal(playbooks.delegate, "# Delegate\n\nWrite the brief.");
+  assert.equal(playbooks.verify, "# Verify\n\nProve the claim.");
+  assert.equal(stripFrontmatter("no front matter\n"), "no front matter");
+});
+
+test("the real staff pack ships the delegate and verify playbooks", async () => {
+  const playbooks = await readStaffPlaybooks();
+  assert.match(playbooks.delegate, /## The brief/u);
+  assert.ok(playbooks.verify.length > 0);
+});
+
+test("factoryLeaderSection answers the leader prompt for a session that leads a lane, and undefined otherwise", async () => {
+  const records = [record("leader-1", { factoryLane: "lane-7" }), record("ordinary")];
+  const playbooks = { delegate: "DELEGATE BODY", verify: "VERIFY BODY" };
+  const section = await factoryLeaderSection("leader-1", {
+    registry: async () => records,
+    playbooks: async () => playbooks,
+    laneFor: async (laneId) => (laneId === "lane-7" ? { title: "Fix the form", specPath: "/factory/artifacts/lane-7/spec.md" } : undefined),
+  });
+  assert.ok(section);
+  assert.match(section!, /lane-7/u);
+  assert.match(section!, /Fix the form/u);
+  assert.match(section!, /\/factory\/artifacts\/lane-7\/spec\.md/u);
+  assert.match(section!, /DELEGATE BODY/u);
+  assert.match(section!, /VERIFY BODY/u);
+  assert.match(section!, /never write product code/u);
+
+  // Without the caller resolving the lane, the section still names the lane it leads.
+  const bare = await factoryLeaderSection("leader-1", { registry: async () => records, playbooks: async () => playbooks });
+  assert.match(bare!, /lane-7/u);
+  assert.equal(bare!.includes("spec file"), false);
+
+  assert.equal(await factoryLeaderSection("ordinary", { registry: async () => records }), undefined);
+  assert.equal(await factoryLeaderSection("missing", { registry: async () => records }), undefined);
+
+  // A pack that cannot be read leaves the leader rules in place instead of failing the prompt.
+  const noPack = await factoryLeaderSection("leader-1", {
+    registry: async () => records,
+    playbooks: async () => { throw new Error("pack missing"); },
+  });
+  assert.match(noPack!, /Lane Leader/u);
+  assert.equal(noPack!.includes("## Delegate"), false);
+
+  assert.equal(await factoryLeaderSection("leader-1", { registry: async () => { throw new Error("bad registry"); } }), undefined);
+});
+
+test("node skills layer operator, then repository, then bundled, and strip front matter", async () => {
+  const factoryDir = join(root, "skills-factory");
+  const repoDir = join(root, "skills-repo");
+  const bundled = join(root, "skills-bundled");
+  await mkdir(join(factoryDir, "pipelines", "skills", "factory-plan"), { recursive: true });
+  await mkdir(join(factoryDir, "pipelines", "skills", "shared"), { recursive: true });
+  await mkdir(join(repoDir, ".hui", "factory", "skills", "factory-plan"), { recursive: true });
+  await mkdir(join(repoDir, ".hui", "factory", "skills", "shared"), { recursive: true });
+  await mkdir(join(bundled, "factory-plan"), { recursive: true });
+  await mkdir(join(bundled, "factory-review"), { recursive: true });
+  await writeFile(join(factoryDir, "pipelines", "skills", "factory-plan", "SKILL.md"), "---\nname: factory-plan\n---\nOPERATOR PLAN\n", "utf8");
+  await writeFile(join(repoDir, ".hui", "factory", "skills", "factory-plan", "SKILL.md"), "REPO PLAN\n", "utf8");
+  await writeFile(join(bundled, "factory-plan", "SKILL.md"), "BUNDLED PLAN\n", "utf8");
+  await writeFile(join(repoDir, ".hui", "factory", "skills", "shared", "SKILL.md"), "REPO SHARED\n", "utf8");
+  await writeFile(join(bundled, "factory-review", "SKILL.md"), "---\nname: factory-review\n---\nBUNDLED REVIEW\n", "utf8");
+
+  const operator = await resolveNodeSkill("factory-plan", { factoryDir, repoDir, bundledRoot: bundled });
+  assert.deepEqual(operator, { text: "OPERATOR PLAN", path: join(factoryDir, "pipelines", "skills", "factory-plan", "SKILL.md") });
+
+  const repo = await resolveNodeSkill("shared", { factoryDir, repoDir, bundledRoot: bundled });
+  assert.deepEqual(repo, { text: "REPO SHARED", path: join(repoDir, ".hui", "factory", "skills", "shared", "SKILL.md") });
+
+  const bundledFound = await resolveNodeSkill("factory-review", { factoryDir, repoDir, bundledRoot: bundled });
+  assert.deepEqual(bundledFound, { text: "BUNDLED REVIEW", path: join(bundled, "factory-review", "SKILL.md") });
+
+  assert.equal(await resolveNodeSkill("absent", { factoryDir, repoDir, bundledRoot: bundled }), undefined);
+  assert.equal(await resolveNodeSkill("../escape", { factoryDir, repoDir, bundledRoot: bundled }), undefined);
+});
+
+test("the node route takes the operator's per-node override, then the stage's route, then its first routes entry, else nothing", () => {
+  assert.equal(resolveNodeRoute({ id: "verify", route: "verifier" }, { verify: "reviewer" }), "reviewer");
+  assert.equal(resolveNodeRoute({ id: "verify", route: "verifier" }, { other: "reviewer" }), "verifier");
+  assert.equal(resolveNodeRoute({ id: "calc", routes: ["planner", "worker"] }, {}), "planner");
+  assert.equal(resolveNodeRoute({ id: "calc" }, {}), undefined, "a stage that names no route resolves to nothing, never a made-up default");
+  assert.equal(resolveNodeRoute({ id: "calc", route: "  " }, {}), undefined, "a blank route names nothing either");
+  // An override that names a route still wins over a stage that names none.
+  assert.equal(resolveNodeRoute({ id: "calc" }, { calc: "worker" }), "worker");
+  // Only an own override counts: a node id that names a prototype property gets no override.
+  assert.equal(resolveNodeRoute({ id: "toString", route: "worker" }, {}), "worker");
+});
+
+test("composeNodeBrief carries the skill body, spec path, reads, checkout, attempt dir, route and an optional loop-back line", () => {
+  const outputDir = attemptOutputDir("/factory", "lane-1", "implement", 2);
+  assert.equal(outputDir, "/factory/artifacts/lane-1/implement/2");
+  assert.equal(laneSpecPath("/factory", "lane-1"), "/factory/artifacts/lane-1/spec.md");
+  const brief = composeNodeBrief({
+    lane: { id: "lane-1", title: "Fix the form", repoDir: "/repo", cwd: "/worktrees/lane-1", specPath: "/factory/artifacts/lane-1/spec.md" },
+    stage: { id: "implement", skill: "factory-implement", route: "worker", reads: ["spec"] },
+    attempt: { number: 2, outputDir },
+    skill: { text: "Implement the change.", path: "/skills/factory-implement/SKILL.md" },
+    reads: [{ name: "spec", path: "/factory/artifacts/lane-1/plan/1/plan.md" }],
+    route: "worker",
+  });
+  assert.match(brief, /Node brief: implement \(factory-implement\) — lane lane-1 "Fix the form"/u);
+  assert.match(brief, /Attempt: 2/u);
+  assert.match(brief, /Route: worker/u);
+  assert.match(brief, /Write your report\.md and state\.yaml here: \/factory\/artifacts\/lane-1\/implement\/2/u);
+  assert.match(brief, /Lane spec: \/factory\/artifacts\/lane-1\/spec\.md/u);
+  assert.match(brief, /\/worktrees\/lane-1 \(repository \/repo\)/u);
+  assert.match(brief, /## Node skill\nImplement the change\./u);
+  assert.match(brief, /- spec: \/factory\/artifacts\/lane-1\/plan\/1\/plan\.md/u);
+  assert.equal(brief.includes("Loop-back:"), false);
+
+  const looped = composeNodeBrief({
+    lane: { id: "lane-1", title: "Fix the form", repoDir: "/repo", cwd: "/worktrees/lane-1", specPath: "/spec.md" },
+    stage: { id: "implement", skill: "factory-implement", reads: ["spec", "diff"] },
+    attempt: { number: 3, outputDir },
+    skill: { text: "Body.", path: "/skill.md" },
+    reads: [{ name: "spec" }, { name: "diff", path: "/wt/change.diff" }],
+    route: "worker",
+    loopBack: { fromStageId: "verify", fromAttempt: 2, reason: "Check test failed: login.test.ts", count: 1, max: 2 },
+  });
+  const line = loopBackLine({ fromStageId: "verify", fromAttempt: 2, reason: "Check test failed: login.test.ts", count: 1, max: 2 });
+  assert.match(line, /Looped back|Loop-back/u);
+  assert.ok(looped.includes(line));
+  assert.match(looped, /verify/u);
+  assert.match(looped, /login\.test\.ts/u);
+  assert.match(looped, /1\/2/u);
+  assert.match(looped, /- spec: \(not recorded yet\)/u);
+  assert.match(looped, /- diff: \/wt\/change\.diff/u);
+});
+
+test("a node whose stage names no route inherits the leader's own model and the brief says to omit the route argument", () => {
+  const brief = composeNodeBrief({
+    lane: { id: "lane-1", title: "Fix the form", repoDir: "/repo", cwd: "/worktrees/lane-1", specPath: "/spec.md" },
+    stage: { id: "implement", skill: "factory-implement" },
+    attempt: { number: 1, outputDir: attemptOutputDir("/factory", "lane-1", "implement", 1) },
+    skill: { text: "Body.", path: "/skill.md" },
+    reads: [],
+  });
+  assert.match(brief, /Route: none named \u2014 spawn this node with `sessions_spawn` and omit its `route` argument, so it runs on the leader's own model/u);
+  assert.equal(brief.includes("Route: default"), false, "no brief ever names a route called default");
+  assert.equal(brief.includes("Route: undefined"), false);
+});
+
+test("a session's Factory role is its registry lane, a lane's node subagent, or neither, walked cycle-safe and bounded", () => {
+  const records = [
+    record("leader-1", { factoryLane: "lane-7" }),
+    record("node-1", { parentId: "leader-1" }),
+    record("grandchild-1", { parentId: "node-1" }),
+    record("ordinary"),
+    record("orphan", { parentId: "gone" }),
+    record("cycle-a", { parentId: "cycle-b" }),
+    record("cycle-b", { parentId: "cycle-a" }),
+    record("self", { parentId: "self" }),
+  ];
+  assert.equal(factoryLaneRoleOf(records, "leader-1"), "leader");
+  assert.equal(factoryLaneRoleOf(records, "node-1"), "node");
+  assert.equal(factoryLaneRoleOf(records, "grandchild-1"), "node");
+  assert.equal(factoryLaneRoleOf(records, "ordinary"), "none");
+  assert.equal(factoryLaneRoleOf(records, "orphan"), "none", "a missing ancestor is not a lane");
+  assert.equal(factoryLaneRoleOf(records, "missing"), "none");
+  assert.equal(factoryLaneRoleOf(records, "cycle-a"), "none", "a parentId cycle is refused, never looped on");
+  assert.equal(factoryLaneRoleOf(records, "self"), "none");
+
+  // A chain reaching a leader past the depth bound is not this leader's subagent.
+  const deep: SessionRecord[] = [record("deep-leader", { factoryLane: "lane-9" })];
+  for (let step = 0; step < FACTORY_LANE_LINEAGE_DEPTH + 2; step += 1) {
+    deep.push(record(`hop-${step}`, step === 0 ? { parentId: "deep-leader" } : { parentId: `hop-${step - 1}` }));
+  }
+  const last = `hop-${FACTORY_LANE_LINEAGE_DEPTH + 1}`;
+  assert.equal(factoryLaneRoleOf(deep, last), "none", "the walk stops at FACTORY_LANE_LINEAGE_DEPTH");
+  assert.equal(factoryLaneRoleOf(deep, `hop-${FACTORY_LANE_LINEAGE_DEPTH - 1}`), "node");
+});

@@ -1,0 +1,304 @@
+/**
+ * The Software Factory's Lane Leader: the prompt a lane's leader conversation carries, the staff pack's
+ * `delegate` and `verify` playbooks it reads, each node attempt's brief, the layered node-skill reader and the
+ * refusal vocabulary of the four validated Factory tools.
+ *
+ * A lane's leader is one Pi Durable conversation that plans, delegates and judges and never writes product code.
+ * Its prompt is assembled per request from the lane's own skill record (`server/sessions/sessions.ts`,
+ * `factoryLane`), the staff pack's two playbooks under `STAFF_PACK_ROOT` (`server/staff/pack.ts`) and the lane's
+ * spec path when the caller can resolve it. Nothing here reads a provider, opens a session or touches a lane
+ * store: the registry lookup, the pack root and the lane lookup are all injected, so tests run on a temp folder or
+ * the real pack. Node skills layer by name: the operator's `FACTORY_DIR/pipelines/skills/`, then the repository's
+ * `.hui/factory/skills/`, then the bundled `skills/` folder (copied to `build/skills/` by `scripts/build.mjs`).
+ *
+ * `composeNodeBrief` is a pure string builder: a node attempt reads the skill body, the lane spec's path, the
+ * artifact paths its YAML `reads` list names, the checkout it works in, the attempt directory it writes
+ * `report.md` and `state.yaml` into, the route it runs on (or a line saying to omit it and inherit the leader's own
+ * model when no route is named) and, on a loop-back, one line naming where it came back from and how much of the
+ * retry budget is spent. `FactoryToolRefusal` is the typed refusal the gateway answers a validated tool call with:
+ * the eight published codes plus `invalid_artifact` for an artifact kind outside the six the pipeline YAML names, and
+ * `invalid_request` for a malformed argument the caller can fix.
+ *
+ * `factoryLaneRoleOf` reads one session's Factory role from the registry: the leader of a lane (its `factoryLane`
+ * record), a node subagent of a lane (a `parentId` chain reaching one, bounded and cycle-safe), or neither. It is the
+ * role the Durable host offers the four validated lane tools by (`server/runtimes/durable-tools.ts`).
+ */
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { STAFF_PACK_ROOT } from "../staff/pack.ts";
+import { readRegistry } from "../sessions/sessions.ts";
+import type { SessionRecord } from "../sessions/sessions.ts";
+
+/** The bundled skills folder beside the source module; copied to `build/skills/` in an installed package. */
+export const BUNDLED_SKILL_ROOT = fileURLToPath(new URL("../../skills/", import.meta.url));
+
+/** The eight refusal codes the validated Factory tools publish (docs/factory-spec.md, "The four validated tools"). */
+export const FACTORY_TOOL_REFUSAL_CODES = [
+  "unknown_lane",
+  "wrong_caller",
+  "stale_stage",
+  "invalid_manifest",
+  "verdict_not_allowed",
+  "budget_spent",
+  "artifact_outside_checkout",
+  "tier_not_allowed",
+] as const;
+
+/** A refusal code: the eight published ones, plus the two gateway-side validation refusals a malformed tool call gets. */
+export type FactoryToolRefusalCode = (typeof FACTORY_TOOL_REFUSAL_CODES)[number] | "invalid_artifact" | "invalid_request";
+
+/** A validated tool call the gateway refuses. The caller is handed the code and a sentence naming why. */
+export class FactoryToolRefusal extends Error {
+  override name = "FactoryToolRefusal";
+  readonly code: FactoryToolRefusalCode;
+
+  constructor(code: FactoryToolRefusalCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** What one attempt's brief says about the loop-back that re-entered its stage. */
+export type FactoryLoopBackContext = {
+  fromStageId: string;
+  fromAttempt: number;
+  reason: string;
+  /** How many times the arc has now been taken, and the stage's budget. */
+  count: number;
+  max: number;
+};
+
+/** Everything `composeNodeBrief` reads; every value is supplied by the engine from the ledger and the pipeline. */
+export type ComposeNodeBriefInput = {
+  lane: { id: string; title: string; repoDir: string; cwd: string; specPath: string };
+  stage: { id: string; skill: string; route?: string; routes?: string[]; reads?: string[] };
+  attempt: { number: number; outputDir: string };
+  /** The node skill's body and the file it came from. */
+  skill: { text: string; path: string };
+  /** The artifact paths the node's YAML `reads` list names, as the ledger resolved them. */
+  reads: ReadonlyArray<{ name: string; path?: string }>;
+  /** The route the node runs on: the operator's per-node override, the stage's own route or the stage's first
+   * `routes` entry. Undefined when the pipeline names none and no override exists: the node then inherits the
+   * leader's own model, so the brief tells the leader to spawn it with no `route` argument. */
+  route?: string;
+  loopBack?: FactoryLoopBackContext;
+};
+
+/** The one-line loop-back note a node entered on an arc carries. */
+export function loopBackLine(loopBack: FactoryLoopBackContext): string {
+  return `Loop-back: stage "${loopBack.fromStageId}" attempt ${loopBack.fromAttempt} failed — ${loopBack.reason} (loop budget ${loopBack.count}/${loopBack.max}).`;
+}
+
+/**
+ * The brief one node attempt receives: its skill body, the path of the lane's spec, the artifact paths its `reads`
+ * list names, the checkout it works in, the attempt directory it writes `report.md` and `state.yaml` into, the route
+ * it runs on and, on a loop-back, the one line naming where it came back from. Pure: every value is named by the
+ * caller.
+ */
+export function composeNodeBrief(input: ComposeNodeBriefInput): string {
+  const { lane, stage, attempt, skill, reads, route, loopBack } = input;
+  const namedRoute = route?.trim();
+  const lines: string[] = [
+    `# Node brief: ${stage.id} (${stage.skill}) — lane ${lane.id} "${lane.title}"`,
+    `Attempt: ${attempt.number}`,
+    namedRoute !== undefined && namedRoute !== ""
+      ? `Route: ${namedRoute}`
+      : "Route: none named — spawn this node with `sessions_spawn` and omit its `route` argument, so it runs on the leader's own model",
+    `Write your report.md and state.yaml here: ${attempt.outputDir}`,
+    `Lane spec: ${lane.specPath}`,
+    `Work only in the lane's checkout: ${lane.cwd} (repository ${lane.repoDir})`,
+    `Node skill: ${stage.skill} (${skill.path})`,
+  ];
+  if (loopBack) lines.push(loopBackLine(loopBack));
+  lines.push("", "## Node skill", skill.text.trim());
+  if (reads.length > 0) {
+    lines.push("", "## Read these artifacts first");
+    for (const read of reads) {
+      lines.push(`- ${read.name}: ${read.path ?? "(not recorded yet)"}`);
+    }
+  }
+  lines.push(
+    "",
+    "## What the gateway expects",
+    `- Write \`report.md\` and \`state.yaml\` (node: ${stage.id}, attempt: ${attempt.number}) into ${attempt.outputDir}.`,
+    "- Record every check you ran with its command and exit status; a skipped check is recorded as skipped, never as green.",
+    "- You do not decide the verdict: the Lane Leader judges your evidence and records advance, loop_back or escalate.",
+    "- Work that belongs to a later lane goes in `followups`, not in this lane.",
+  );
+  return lines.join("\n");
+}
+
+/** The lane's own spec file under the Factory state root's artifacts folder. */
+export function laneSpecPath(factoryDir: string, laneId: string): string {
+  return join(factoryDir, "artifacts", laneId, "spec.md");
+}
+
+/** An attempt's output directory: `FACTORY_DIR/artifacts/<lane>/<stage>/<attempt>/`. */
+export function attemptOutputDir(factoryDir: string, laneId: string, stageId: string, attempt: number): string {
+  return join(factoryDir, "artifacts", laneId, stageId, String(attempt));
+}
+
+/** Strip a leading YAML front matter block (`---` … `---`) from a skill document, leaving its body trimmed. */
+export function stripFrontmatter(text: string): string {
+  if (!text.startsWith("---")) return text.trim();
+  const end = text.indexOf("\n---", 3);
+  if (end === -1) return text.trim();
+  const rest = text.slice(end + 4);
+  return (rest.startsWith("\n") || rest.startsWith("\r\n") ? rest.replace(/^\r?\n/u, "") : rest).trim();
+}
+
+/** A skill folder name that can never escape the skills directory. */
+const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/u;
+
+/**
+ * Resolve one node's skill through the layers, first match wins: the operator's
+ * `FACTORY_DIR/pipelines/skills/<skill>/SKILL.md`, then the repository's `.hui/factory/skills/<skill>/SKILL.md`,
+ * then the bundled `skills/<skill>/SKILL.md`. Returns the SKILL.md body without front matter and the file it came
+ * from; undefined when nothing resolves or the skill name is not a valid folder name.
+ */
+export async function resolveNodeSkill(
+  skill: string,
+  options: { factoryDir: string; repoDir?: string; bundledRoot?: string } = { factoryDir: "" },
+): Promise<{ text: string; path: string } | undefined> {
+  if (!SKILL_NAME.test(skill)) return undefined;
+  const candidates: string[] = [join(options.factoryDir, "pipelines", "skills", skill, "SKILL.md")];
+  if (options.repoDir !== undefined) candidates.push(join(options.repoDir, ".hui", "factory", "skills", skill, "SKILL.md"));
+  candidates.push(join(options.bundledRoot ?? BUNDLED_SKILL_ROOT, skill, "SKILL.md"));
+  for (const path of candidates) {
+    let source: string;
+    try {
+      source = await readFile(path, "utf8");
+    } catch {
+      continue;
+    }
+    return { text: stripFrontmatter(source), path };
+  }
+  return undefined;
+}
+
+/**
+ * The route a node runs on: the operator's per-node Settings override wins, then the stage's own `route`, then the
+ * first of its `routes`. Undefined when none of the three names one: the node then inherits the leader's own model,
+ * so the brief tells the leader to omit `sessions_spawn`'s `route` argument rather than naming a route that does not
+ * exist (`default` resolved to nothing and made `sessions_spawn` refuse the call).
+ */
+export function resolveNodeRoute(
+  stage: { id: string; route?: string; routes?: string[] },
+  nodeRoutes: Readonly<Record<string, string>> = {},
+): string | undefined {
+  const override = Object.hasOwn(nodeRoutes, stage.id) ? nodeRoutes[stage.id] : undefined;
+  if (typeof override === "string" && override.trim() !== "") return override.trim();
+  if (stage.route !== undefined && stage.route.trim() !== "") return stage.route.trim();
+  const first = stage.routes?.find((route) => route.trim() !== "");
+  return first?.trim();
+}
+
+/** The Lane Leader's own rules: it plans, delegates, judges and records verdicts through the four gateway tools. */
+export const LANE_LEADER_PROMPT = [
+  "## Lane Leader",
+  "You lead one Software Factory lane: you plan, delegate and judge, and you never write product code. A leader that finds itself typing a patch has broken the contract: spawn a `worker` with a brief instead.",
+  "- Compose each node attempt's brief with the node's `SKILL.md` body, the lane spec's path, the artifact paths its YAML `reads` list names, the lane's checkout, the attempt's output directory and the route the node runs on.",
+  "- Spawn a fresh subagent with `sessions_spawn` on the node's route for every attempt. A retry spawns a new subagent rather than resuming the one that failed, so a failed attempt's context never leaks into its replacement. `verify` is the one exception: the lane's worker runs it on your word and keeps fixing while checks are red.",
+  "- `implement` is always one worker, never a slice fan-out. Work discovered along the way is a follow-up (`state.yaml`'s `followups` or `suggest_task`), not a second worker inside the same attempt.",
+  "- Judge the evidence, never the prose: read the attempt's `report.md` and `state.yaml`, the command logs and screenshots in the lane's artifacts, and the pull request through `gh`. \"The tests passed\" in a report is not evidence; a recorded check with its command and exit status is. A skipped check is skipped, never green.",
+  "- Record every state change only through the four validated gateway tools: `factory_advance { lane, stage, reason }`, `factory_loop_back { lane, stage, reason }`, `factory_record_artifact { lane, stage, kind, label, path|href|text }` and `factory_escalate { lane, stage, tier, title, question, options, recommendation, evidence? }`. A verdict names the evidence in one line. The gateway validates graph legality, the manifest schema and the loop budget; it never re-judges your evidence.",
+  "- Tiers: a tier-1 decision is a reversible detail — decide it and record a lane note (`factory_record_artifact` with kind `note`). A tier-2 fork is an Arena: call `factory_escalate` with `tier: 2`. A tier-3 decision — anything irreversible, any security or auth boundary, a spec contradiction, a spent loop budget, a stall, any merge — raises a Decision Inbox card with `factory_escalate` `tier: 3`.",
+  "- The gateway commits each node's work as the node settles, so a loop-back resumes from a known `HEAD` and fixes forward from it.",
+  "- You never merge and never mark a pull request ready for review: the operator decides both. Escalate anything irreversible rather than doing it.",
+  "- When no task is in hand (a resumed conversation), read the lane's state: continue the current attempt or escalate. Never repeat an attempt that already committed.",
+].join("\n");
+
+/** The staff pack's two playbooks the Lane Leader follows, read from the pack root. */
+export type StaffPlaybooks = { delegate: string; verify: string };
+
+/**
+ * Read `delegate` and `verify` from the staff pack (`STAFF_PACK_ROOT` by default) for the leader's prompt: the pack's
+ * delegation method and its rule for proving a claim. They are never added to `bundledSkills` or a session's skill
+ * offer; the leader prompt carries their bodies.
+ */
+export async function readStaffPlaybooks(root: string = STAFF_PACK_ROOT): Promise<StaffPlaybooks> {
+  const read = async (skill: string): Promise<string> => {
+    const source = await readFile(join(root, "skills", skill, "SKILL.md"), "utf8");
+    return stripFrontmatter(source);
+  };
+  const [delegate, verify] = await Promise.all([read("delegate"), read("verify")]);
+  return { delegate, verify };
+}
+
+/** What `factoryLeaderSection` may be told beyond the session record: the pack, the lane and the registry. */
+export type FactoryLeaderSectionOptions = {
+  /** The session registry; defaults to HUI's own `readRegistry`. */
+  registry?: () => Promise<readonly SessionRecord[]>;
+  /** The pack playbooks; defaults to reading `STAFF_PACK_ROOT`. */
+  playbooks?: () => Promise<StaffPlaybooks>;
+  /** The lane the session leads, for its spec path and title when the caller can read the ledger. */
+  laneFor?: (laneId: string) => Promise<{ title?: string; specPath?: string } | undefined>;
+};
+
+/**
+ * The `hui_factory_leader` prompt section for a session that leads a Factory lane: the leader rules, the lane it
+ * leads with its spec path when the caller resolved one, and the staff pack's `delegate` and `verify` playbooks.
+ * Returns undefined for every other session (or one whose `factoryLane` record is gone). A registry lookup, a pack
+ * read and a lane lookup failure all answer undefined rather than breaking the prompt.
+ */
+export async function factoryLeaderSection(
+  sessionId: string,
+  options: FactoryLeaderSectionOptions = {},
+): Promise<string | undefined> {
+  let records: readonly SessionRecord[];
+  try {
+    records = await (options.registry ?? readRegistry)();
+  } catch {
+    return undefined;
+  }
+  const record = records.find((entry) => entry.id === sessionId);
+  const laneId = record?.factoryLane;
+  if (!laneId) return undefined;
+  let playbooks: StaffPlaybooks | undefined;
+  try {
+    playbooks = await (options.playbooks ?? (() => readStaffPlaybooks()))();
+  } catch {
+    playbooks = undefined;
+  }
+  const lane = await options.laneFor?.(laneId).catch(() => undefined);
+  const lines = [LANE_LEADER_PROMPT, `You lead factory lane ${laneId}${lane?.title ? ` ("${lane.title}")` : ""}.`];
+  if (lane?.specPath) lines.push(`The lane's spec file is ${lane.specPath}.`);
+  if (playbooks) {
+    lines.push("## Delegate", playbooks.delegate, "## Verify", playbooks.verify);
+  }
+  return lines.join("\n\n");
+}
+
+/** What a conversation is to the Software Factory: a lane's leader, a node subagent of a lane, or neither. */
+export type FactoryLaneRole = "leader" | "node" | "none";
+
+/** How far `factoryLaneRoleOf` follows a `parentId` chain before it stops; a subagent tree is never this deep. */
+export const FACTORY_LANE_LINEAGE_DEPTH = 32;
+
+/**
+ * The Factory role one session has, read from the registry: a session record carrying `factoryLane` leads that lane
+ * (`leader`); a session whose `parentId` chain reaches such a record is a node subagent of a lane (`node`); every
+ * other session, including a bot's chat, is `none`. The walk is bounded by `FACTORY_LANE_LINEAGE_DEPTH` and stops on
+ * a cycle or a missing ancestor, so a malformed registry can never loop here.
+ */
+export function factoryLaneRoleOf(sessions: readonly SessionRecord[], sessionId: string): FactoryLaneRole {
+  const byId = new Map(sessions.map((session) => [session.id, session]));
+  let current = byId.get(sessionId);
+  if (current === undefined) return "none";
+  if (typeof current.factoryLane === "string" && current.factoryLane !== "") return "leader";
+  const seen = new Set<string>([current.id]);
+  for (let hop = 0; hop < FACTORY_LANE_LINEAGE_DEPTH; hop += 1) {
+    const parentId = current.parentId;
+    if (parentId === undefined || parentId === "" || seen.has(parentId)) return "none";
+    seen.add(parentId);
+    const parent = byId.get(parentId);
+    if (parent === undefined) return "none";
+    if (typeof parent.factoryLane === "string" && parent.factoryLane !== "") return "node";
+    current = parent;
+  }
+  return "none";
+}
+
+

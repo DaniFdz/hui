@@ -6,6 +6,7 @@ import { HUI_PAGES, type HuiPage } from "./pages.ts";
 
 export const ROUTABLE_SETTINGS_PAGES = [
   "appearance",
+  "sessions",
   "notifications",
   "connection",
   "integrations",
@@ -13,9 +14,11 @@ export const ROUTABLE_SETTINGS_PAGES = [
   "worktrees",
   "models",
   "tools",
+  "tool-catalog",
   "skills",
   "automation",
   "plugins",
+  "extensions",
   "memory",
   "security",
   "diagnostics",
@@ -25,10 +28,13 @@ export type RoutableSettingsPage = (typeof ROUTABLE_SETTINGS_PAGES)[number];
 
 export type NavigationTarget =
   | { kind: "home" }
-  | { kind: "kanban" }
   | { kind: "page"; page: HuiPage }
+  /** A page contributed by an enabled gateway extension, at /ext/<id>. */
+  | { kind: "extension-page"; id: string }
   | { kind: "settings"; page: RoutableSettingsPage }
   | { kind: "session"; id: string }
+  /** The Bots landing: the roster is in the sidebar and main names the destination. */
+  | { kind: "bots" }
   /** A bot's one permanent chat, opened from the sidebar's Bots tab. */
   | { kind: "bot"; id: string };
 
@@ -56,17 +62,20 @@ export function resolveNavigation(pathname: string): NavigationResolution {
     return { target: { kind: "home" }, path: "/" };
   }
 
-  if (segments.length === 1 && segments[0] === "kanban") {
-    return { target: { kind: "kanban" }, path: "/kanban" };
-  }
-
   // Worktrees moved into Settings; keep old links working.
   if (segments.length === 1 && segments[0] === "worktrees") {
     return { target: { kind: "settings", page: "worktrees" }, path: "/settings/worktrees" };
   }
 
-  if (segments.length === 2 && segments[0] === "settings" && segments[1] === "sessions") {
-    return resolveNavigation("/sessions");
+  if (segments.length === 1 && segments[0] === "bots") {
+    return { target: { kind: "bots" }, path: "/bots" };
+  }
+
+  if (segments.length === 2 && segments[0] === "ext") {
+    const id = decodeSegment(segments[1] ?? "");
+    return id && /^[a-z][a-z0-9-]{0,31}$/u.test(id)
+      ? { target: { kind: "extension-page", id }, path: navigationPath({ kind: "extension-page", id }) }
+      : { target: { kind: "home" }, path: "/" };
   }
 
   if (segments.length === 1) {
@@ -101,14 +110,16 @@ export function navigationPath(target: NavigationTarget): string {
   switch (target.kind) {
     case "home":
       return "/";
-    case "kanban":
-      return "/kanban";
     case "page":
       return `/${encodeURIComponent(target.page.id)}`;
+    case "extension-page":
+      return `/ext/${encodeURIComponent(target.id)}`;
     case "settings":
       return `/settings/${encodeURIComponent(target.page)}`;
     case "session":
       return `/sessions/${encodeURIComponent(target.id)}`;
+    case "bots":
+      return "/bots";
     case "bot":
       return `/bots/${encodeURIComponent(target.id)}`;
   }
@@ -117,6 +128,16 @@ export function navigationPath(target: NavigationTarget): string {
 /** Matches by stable id so a structurally equal page from an older HMR module still routes. */
 export function isRoutablePage(page: HuiPage): boolean {
   return ROUTABLE_PAGES.has(page.id);
+}
+
+/**
+ * The ask a Dashboard link names: `/dashboard?ask=<id>`, the address HUI writes when it points an operator at one
+ * decision. The route's own canonicalising `replaceState` drops the query, so this is read from the address the browser
+ * arrived with, before that happens. An empty or missing value names no ask.
+ */
+export function dashboardAskFromSearch(search: string): string | undefined {
+  const ask = new URLSearchParams(search).get("ask")?.trim();
+  return ask ? ask : undefined;
 }
 
 /** Settings opened from the app returns to that route; a direct Settings URL has no origin. */

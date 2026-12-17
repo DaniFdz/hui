@@ -1,4 +1,7 @@
 /** Generated from docs/api.schema.json by scripts/api-schema.ts. Do not edit. */
+import type { RuntimeCommand } from "./session-events.ts";
+
+export type PiCommands = { "commands": Array<RuntimeCommand>; };
 
 export type PiConfiguredResource = { "id": string; "label": string; "kind": ("package") | ("extension"); };
 

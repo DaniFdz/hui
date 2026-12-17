@@ -4,6 +4,7 @@ import { QuestionnaireQuestion, SessionConnectResponse, SessionStatus, SessionVi
 import { CallRecord } from "./calls.ts";
 import { TaskSuggestion } from "./task-suggestions.ts";
 import { Watcher } from "./watchers.ts";
+import { ModelMetric } from "./model-metrics.ts";
 
 export const TranscriptAttachment = Type.Object({
   name: Type.String(), kind: Type.Union([Type.Literal("image"), Type.Literal("file")]), mimeType: Type.Optional(Type.String()), url: Type.Optional(Type.String()),
@@ -12,19 +13,24 @@ export type TranscriptAttachment = Static<typeof TranscriptAttachment>;
 
 const metrics = { metrics: Type.Optional(TranscriptMetrics) };
 
+/** Which model answered and with how much effort, on the entries an assistant message produced: its answer, the
+ * reasoning and calls it carried and the error it stopped on. A user message carries neither, and so does an entry
+ * from a runtime that could not attribute it. */
+const attribution = { model: Type.Optional(Type.String()), thinkingLevel: Type.Optional(Type.String()) };
+
 export const TranscriptEntry = Type.Union([
   Type.Object({
-    ...metrics, kind: Type.Literal("message"), role: Type.Union([Type.Literal("user"), Type.Literal("assistant")]), text: Type.String(),
+    ...metrics, ...attribution, kind: Type.Literal("message"), role: Type.Union([Type.Literal("user"), Type.Literal("assistant")]), text: Type.String(),
     entryId: Type.Optional(Type.String()), attachments: Type.Optional(Type.Immutable(Type.Array(TranscriptAttachment))),
   }),
   Type.Object({ ...metrics, kind: Type.Literal("call"), ...CallRecord.properties }),
   Type.Object({ ...metrics, kind: Type.Literal("compaction"), summary: Type.String(), tokensBefore: Type.Number() }),
-  Type.Object({ ...metrics, kind: Type.Literal("thinking"), text: Type.String() }),
+  Type.Object({ ...metrics, ...attribution, kind: Type.Literal("thinking"), text: Type.String() }),
   Type.Object({
-    ...metrics, kind: Type.Literal("tool"), id: Type.String(), name: Type.String(), args: Type.Optional(Type.Unknown()),
+    ...metrics, ...attribution, kind: Type.Literal("tool"), id: Type.String(), name: Type.String(), args: Type.Optional(Type.Unknown()),
     output: Type.Optional(Type.String()), details: Type.Optional(Type.Unknown()), failed: Type.Optional(Type.Boolean()),
   }),
-  Type.Object({ ...metrics, kind: Type.Literal("error"), message: Type.String() }),
+  Type.Object({ ...metrics, ...attribution, kind: Type.Literal("error"), message: Type.String() }),
 ], { $id: "TranscriptEntry" });
 export type TranscriptEntry = Static<typeof TranscriptEntry>;
 
@@ -45,14 +51,43 @@ export const SessionCostReport = Type.Object({
 }, { $id: "SessionCostReport" });
 export type SessionCostReport = Static<typeof SessionCostReport>;
 
+/** One kind of content a context holds, as the runtime estimated it: the system prompt, the tool definitions, the
+ * conversation, the summaries compaction left, or a chat whose memory replaces its history with one view. `count` is how
+ * many tools or messages it covers. */
+export const ContextUsagePart = Type.Object({
+  id: Type.Union([Type.Literal("system"), Type.Literal("tools"), Type.Literal("toolResults"), Type.Literal("conversation"), Type.Literal("summary"), Type.Literal("memory")]),
+  tokens: Type.Number(), count: Type.Optional(Type.Number()),
+}, { $id: "ContextUsagePart" });
+export type ContextUsagePart = Static<typeof ContextUsagePart>;
+
+/** Everything one conversation's model calls cost, as Durable's ledger records it: the runs, each compaction summary and
+ * every tool-side call. `usd` is null when no call carried a price, and `reported` is false while the ledger holds no
+ * call at all. */
+export const SessionSpend = Type.Object({
+  tokens: Type.Number(), usd: Type.Union([Type.Number(), Type.Null()]), reported: Type.Boolean(), asOf: Type.Number(),
+}, { $id: "SessionSpend" });
+export type SessionSpend = Static<typeof SessionSpend>;
+
 export const RuntimeUsage = Type.Object({
   contextTokens: Type.Union([Type.Number(), Type.Null()]), contextWindow: Type.Number(), percent: Type.Union([Type.Number(), Type.Null()]),
   inputTokens: Type.Number(), outputTokens: Type.Number(), costUsd: Type.Union([Type.Number(), Type.Null()]),
   sessionCost: Type.Optional(SessionCostReport),
+  breakdown: Type.Optional(Type.Immutable(Type.Array(ContextUsagePart))),
+  sessionTotal: Type.Optional(SessionSpend),
 }, { $id: "RuntimeUsage" });
 export type RuntimeUsage = Static<typeof RuntimeUsage>;
 
-export const QueuedMessage = Type.Object({ id: Type.String(), text: Type.String(), mode: Type.Literal("followUp") }, { $id: "QueuedMessage" });
+/** What a queued message carries besides its text: the name and kind of each attachment, so a row can draw it. The
+ * bytes and a file's path stay in the gateway. */
+export const QueuedAttachment = Type.Object({
+  name: Type.String(), kind: Type.Union([Type.Literal("image"), Type.Literal("file")]), mimeType: Type.Optional(Type.String()),
+}, { $id: "QueuedAttachment" });
+export type QueuedAttachment = Static<typeof QueuedAttachment>;
+
+export const QueuedMessage = Type.Object({
+  id: Type.String(), text: Type.String(), mode: Type.Literal("followUp"),
+  attachments: Type.Optional(Type.Immutable(Type.Array(QueuedAttachment))),
+}, { $id: "QueuedMessage" });
 export type QueuedMessage = Static<typeof QueuedMessage>;
 
 export const RuntimeQueue = Type.Object({
@@ -108,10 +143,32 @@ export const RuntimeRecovery = Type.Object({
 }, { $id: "RuntimeRecovery" });
 export type RuntimeRecovery = Static<typeof RuntimeRecovery>;
 
+/** One tool call of a helper, as its Agent Monitor card draws it: bounded words and an output preview for the step
+ * info card. Everything is absent when it is unknown, never an empty string or a zero. */
+export const SubagentStep = Type.Object({
+  id: Type.String(),
+  tool: Type.String(),
+  kind: Type.Union([
+    Type.Literal("read"), Type.Literal("search"), Type.Literal("edit"), Type.Literal("run"),
+    Type.Literal("think"), Type.Literal("web"), Type.Literal("other"),
+  ]),
+  mark: Type.Optional(Type.String()),
+  label: Type.String(),
+  detail: Type.Optional(Type.String()),
+  output: Type.Optional(Type.String()),
+  state: Type.Union([Type.Literal("running"), Type.Literal("done"), Type.Literal("failed")]),
+  startedAt: Type.Optional(Type.Number()),
+  tookMs: Type.Optional(Type.Number()),
+}, { $id: "SubagentStep" });
+export type SubagentStep = Static<typeof SubagentStep>;
+
 export const SubagentTaskView = Type.Object({
   taskId: Type.String(), sessionId: Type.String(), parentSessionId: Type.String(), title: Type.String(),
   status: Type.Union([SubagentStatus, Type.Literal("queued")]), startedAt: Type.String(), updatedAt: Type.String(),
   endedAt: Type.Optional(Type.String()), summary: Type.Optional(Type.String()), error: Type.Optional(Type.String()),
+  /** Live gateway-memory facts from the child's own session stream; absent when unknown, never persisted. */
+  model: Type.Optional(Type.String()), provider: Type.Optional(Type.String()), costUsd: Type.Optional(Type.Number()), waiting: Type.Optional(Type.String()),
+  steps: Type.Optional(Type.Immutable(Type.Array(SubagentStep))),
 }, { $id: "SubagentTaskView" });
 export type SubagentTaskView = Static<typeof SubagentTaskView>;
 
@@ -122,6 +179,7 @@ export const SessionSnapshot = Type.Object({
   usage: Type.Optional(RuntimeUsage),
   thinking: Type.Optional(Type.String()),
   fast: Type.Optional(Type.Boolean()),
+  autonomous: Type.Optional(Type.Boolean()),
   queue: RuntimeQueue,
   questions: Type.Immutable(Type.Array(SessionQuestion)),
   subagents: Type.Immutable(Type.Array(SubagentTaskView)),
@@ -129,6 +187,8 @@ export const SessionSnapshot = Type.Object({
   watchers: Type.Optional(Type.Immutable(Type.Array(Watcher))),
   compaction: Type.Optional(RuntimeCompaction),
   recovery: Type.Optional(RuntimeRecovery),
+  /** The session's latest measured model request; absent when it has measured none, never an empty object. */
+  modelMetric: Type.Optional(ModelMetric),
 }, { $id: "SessionSnapshot" });
 export type SessionSnapshot = Static<typeof SessionSnapshot>;
 
@@ -153,6 +213,7 @@ export const SessionEvent = Type.Union([
     outcome: Type.Union([Type.Literal("done"), Type.Literal("failed"), Type.Literal("cancelled")]), willRetry: Type.Boolean(), message: Type.Optional(Type.String()),
   }),
   Type.Object({ type: Type.Literal("recovery"), recovery: Type.Union([RuntimeRecovery, Type.Null()]) }),
+  Type.Object({ type: Type.Literal("model_metric"), metric: ModelMetric }),
   Type.Object({ type: Type.Literal("settled"), historyRefreshed: Type.Optional(Type.Boolean()) }),
   Type.Object({ type: Type.Literal("error"), message: Type.String() }),
 ], { $id: "SessionEvent" });
@@ -171,6 +232,7 @@ export const SessionStreamFrame = Type.Union([
   Type.Object({ event: Type.Literal("model"), data: RuntimeModel }),
   Type.Object({ event: Type.Literal("thinking_level"), data: Type.Object({ level: Type.String() }) }),
   Type.Object({ event: Type.Literal("fast"), data: Type.Object({ fast: Type.Boolean() }) }),
+  Type.Object({ event: Type.Literal("autonomous"), data: Type.Object({ autonomous: Type.Boolean() }) }),
   Type.Object({ event: Type.Literal("heartbeat"), data: Type.Object({}) }),
   Type.Object({ event: Type.Literal("closed"), data: Type.Object({}) }),
 ], { $id: "SessionStreamFrame" });

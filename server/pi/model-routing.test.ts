@@ -7,7 +7,9 @@ import {
   GENERATED_TITLE_LENGTH_MAX,
   generateSessionNames,
   generateSessionTitle,
+  improvePrompt,
   normalizeGeneratedTitle,
+  PromptRewriteUnavailableError,
 } from "./model-routing.ts";
 
 test("normalizes utility titles to a descriptive OpenClaw-style label", () => {
@@ -96,7 +98,7 @@ test("session naming degrades without a utility model or a usable answer", async
 });
 
 test("btw uses bounded reference context and the utility model", async () => {
-  const settings = { ...DEFAULT_SETTINGS, models: { primary: "strong/main", fallback: "", fallbacks: [], utility: "fast/tiny", thinking: "" as const, routes: [] } };
+  const settings = { ...DEFAULT_SETTINGS, models: { primary: "strong/main", fallback: "", fallbacks: [], utility: "fast/tiny", thinking: "" as const, retryAttempts: 3, routes: [] } };
   let prompt = "";
   const result = await answerSideQuestion({
     cwd: "/tmp",
@@ -117,7 +119,7 @@ test("suggested branch names drop the prefix, type words, Jira keys and chatter"
   assert.equal(normalizeSuggestedBranchName("feature/rate-limit-jira-proxy", { prefix }), "rate-limit-jira-proxy");
   assert.equal(normalizeSuggestedBranchName("Branch name: `fix/CI-2-Rate limit Jira proxy`", { prefix, jiraKey: "CI-2" }), "rate-limit-jira-proxy");
   assert.equal(normalizeSuggestedBranchName("\"bugfix-oauth-callback\"\nThis name describes the fix.", { prefix }), "oauth-callback");
-  assert.equal(normalizeSuggestedBranchName("chore feature document backlog file", { prefix: "developer/" }), "document-backlog-file");
+  assert.equal(normalizeSuggestedBranchName("chore feature document release notes", { prefix: "developer/" }), "document-release-notes");
   assert.equal(normalizeSuggestedBranchName("developer-tidy-logs", { prefix: "developer/" }), "tidy-logs");
   assert.equal(normalizeSuggestedBranchName("Fixture response.", { prefix }), "fixture-response");
   assert.equal(normalizeSuggestedBranchName("feature/fix", { prefix }), "");
@@ -125,48 +127,94 @@ test("suggested branch names drop the prefix, type words, Jira keys and chatter"
   assert.equal(long, "one-two-three-four-five");
   assert.ok(normalizeSuggestedBranchName("x".repeat(90), { prefix }).length <= 40);
   assert.equal(fallbackBranchName("Fix: add rate limiting to the Jira proxy"), "add-rate-limiting-jira");
-  assert.equal(fallbackBranchName("CI-2 Document the backlog file", "CI-2"), "document-backlog-file");
+  assert.equal(fallbackBranchName("CI-2 Document the release notes", "CI-2"), "document-release-notes");
   assert.equal(fallbackBranchName("¿Qué pasa?"), "que-pasa");
   assert.equal(fallbackBranchName("!!!"), "session");
 });
 
-test("worktree name suggestion uses the utility model with bounded task context", async () => {
-  const { suggestWorktreeName } = await import("./model-routing.ts");
-  const settings = { ...DEFAULT_SETTINGS, branchPrefix: "feature/", models: { ...DEFAULT_SETTINGS.models, utility: "fast/tiny" } };
-  const item = {
-    title: "Add rate limiting to the Jira proxy",
-    jira: { key: "CI-2", url: "https://acme.test/browse/CI-2", summary: "Rate limit Jira", description: "d".repeat(10_000) },
-  };
-  let seen = { model: "", prompt: "", cwd: "", timeoutMs: 0 };
-  const result = await suggestWorktreeName({
-    cwd: "/repo",
-    item,
-    settings,
-    run: async (options) => { seen = { model: options.model, prompt: options.prompt, cwd: options.cwd, timeoutMs: options.timeoutMs ?? 0 }; return "feature/CI-2-throttle-jira-proxy"; },
-  });
-  assert.deepEqual(result, { name: "throttle-jira-proxy", source: "model" });
-  assert.equal(seen.model, "fast/tiny");
-  assert.equal(seen.cwd, "/repo");
-  assert.equal(seen.timeoutMs, 20_000);
-  assert.match(seen.prompt, /prefix "feature\/"/u);
-  assert.match(seen.prompt, /Title: Add rate limiting to the Jira proxy/u);
-  assert.match(seen.prompt, /Jira summary: Rate limit Jira/u);
-  assert.match(seen.prompt, /feature, fix, bugfix/u);
-  assert.ok(seen.prompt.length < 5_000, "task context is bounded");
-
-  const fallback = { name: "add-rate-limiting-jira", source: "fallback" };
-  let called = false;
-  assert.deepEqual(await suggestWorktreeName({
-    cwd: "/repo", item, settings: { ...settings, models: { ...settings.models, utility: "" } },
-    run: async () => { called = true; return "unused"; },
-  }), fallback);
-  assert.equal(called, false, "no utility model means no model call");
-  assert.deepEqual(await suggestWorktreeName({ cwd: "/repo", item, settings, run: async () => { throw new Error("down"); } }), fallback);
-  assert.deepEqual(await suggestWorktreeName({ cwd: "/repo", item, settings, run: async () => "feature/fix" }), fallback);
-});
-
 test("a side question without any configured model asks for a utility model", async () => {
-  const settings = { ...DEFAULT_SETTINGS, models: { primary: "", fallback: "", fallbacks: [], utility: "", thinking: "" as const, routes: [] } };
+  const settings = { ...DEFAULT_SETTINGS, models: { primary: "", fallback: "", fallbacks: [], utility: "", thinking: "" as const, retryAttempts: 3, routes: [] } };
   await assert.rejects(answerSideQuestion({ cwd: "/tmp", question: "why", transcript: [], settings,
     run: async () => { throw new Error("no model must not reach PI"); } }), /Choose a utility model/);
+});
+
+test("a rewritten draft keeps the operator's words and asks for depth, never an answer", async () => {
+  const settings = { ...DEFAULT_SETTINGS, models: { primary: "strong/main", fallback: "", fallbacks: [], utility: "fast/tiny", thinking: "" as const, retryAttempts: 3, routes: [] } };
+  let asked: { prompt: string; model: string; cwd: string; timeoutMs?: number; signal?: AbortSignal } | undefined;
+  const result = await improvePrompt({
+    draft: "make the retry test in server/retries.test.ts cover the 429 #52 case",
+    cwd: "/repo",
+    transcript: [{ kind: "message", role: "user", text: "Only the helper jobs" }],
+    settings,
+    run: async (options) => {
+      asked = options;
+      return "  Cover the 429 case in server/retries.test.ts, for the helper jobs only.\n";
+    },
+  });
+  assert.deepEqual(result, {
+    prompt: "Cover the 429 case in server/retries.test.ts, for the helper jobs only.",
+    model: "fast/tiny",
+  });
+  assert.ok(asked);
+  assert.equal(asked.model, "fast/tiny");
+  assert.equal(asked.cwd, "/repo");
+  assert.equal(asked.timeoutMs, 30_000);
+  assert.match(asked.prompt, /rewriting their prompt, not answering it/u);
+  assert.match(asked.prompt, /Keep their intent, language, file paths, code, commands, identifiers and numbers exactly as written/u);
+  assert.match(asked.prompt, /Add no requirement they did not ask for/u);
+  assert.match(asked.prompt, /what evidence would prove it done/u);
+  assert.match(asked.prompt, /Output only the prompt text/u);
+  assert.match(asked.prompt, /Working directory: \/repo/u);
+  assert.match(asked.prompt, /user: Only the helper jobs/u);
+  assert.match(asked.prompt, /DRAFT PROMPT\nmake the retry test in server\/retries\.test\.ts cover the 429 #52 case$/u);
+});
+
+test("a rewrite with no utility model says what to fix and never calls the model", async () => {
+  const settings = { ...DEFAULT_SETTINGS, models: { primary: "", fallback: "", fallbacks: [], utility: "", thinking: "" as const, retryAttempts: 3, routes: [] } };
+  let called = false;
+  await assert.rejects(improvePrompt({
+    draft: "do the thing",
+    cwd: "/repo",
+    settings,
+    run: async () => {
+      called = true;
+      return "unused";
+    },
+  }), (error) => error instanceof PromptRewriteUnavailableError
+    && error.message === "Choose a utility model in Settings → Models before rewriting a prompt.");
+  assert.equal(called, false);
+});
+
+test("a rewrite honours the request's signal while /btw keeps its own ceiling and prompt", async () => {
+  const settings = { ...DEFAULT_SETTINGS, models: { primary: "strong/main", fallback: "", fallbacks: [], utility: "fast/tiny", thinking: "" as const, retryAttempts: 3, routes: [] } };
+  const gone = new AbortController();
+  const rewrite: { timeoutMs?: number; signal?: AbortSignal }[] = [];
+  await improvePrompt({
+    draft: "do the thing",
+    cwd: "/repo",
+    settings,
+    signal: gone.signal,
+    run: async (options) => {
+      rewrite.push(options);
+      return "Do the thing.";
+    },
+  });
+  assert.equal(rewrite[0]?.signal, gone.signal, "the request's own signal reaches the utility call");
+  assert.equal(rewrite[0]?.timeoutMs, 30_000);
+
+  const side: { prompt: string; timeoutMs?: number; signal?: AbortSignal }[] = [];
+  await answerSideQuestion({
+    cwd: "/repo",
+    question: "Which file?",
+    transcript: [{ kind: "message", role: "user", text: "Edit settings.ts" }],
+    settings,
+    run: async (options) => {
+      side.push(options);
+      return "settings.ts";
+    },
+  });
+  assert.equal(side[0]?.timeoutMs, 60_000, "/btw keeps its own ceiling");
+  assert.equal(side[0]?.signal, undefined, "/btw asks for no signal");
+  assert.match(side[0]!.prompt, /^Answer one side question about the current session\./u);
+  assert.match(side[0]!.prompt, /SIDE QUESTION\nWhich file\?$/u);
 });

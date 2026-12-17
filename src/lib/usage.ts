@@ -192,7 +192,17 @@ export function usageCost(value: Pick<UsageMetrics, "costUsd" | "unpricedCalls">
 }
 
 const exact = new Intl.NumberFormat().format;
-const TYPE_PARTS = [["inputTokens", "Input"], ["outputTokens", "Output"], ["cacheWriteTokens", "Cache write"], ["cacheReadTokens", "Cache read"]] as const;
+const TYPE_PARTS = [["outputTokens", "Output"], ["inputTokens", "Input"], ["cacheWriteTokens", "Cache write"], ["cacheReadTokens", "Cache read"]] as const;
+
+/** The page's order for the token types, each with its share of their total and its change against the compared window. */
+export function usageTypeShares(totals: UsageMetrics, previous?: UsageMetrics) {
+  const whole = TYPE_PARTS.reduce((sum, [key]) => sum + totals[key], 0);
+  return TYPE_PARTS.map(([key, label]) => ({
+    key, label, tokens: totals[key],
+    share: whole ? totals[key] / whole : 0,
+    change: previous && previous[key] > 0 ? (totals[key] - previous[key]) / previous[key] : null,
+  }));
+}
 
 /** What one chart bucket recorded, as the lines a bar's hover and selection show. */
 export function usageDetail(value: UsageMetrics): string[] {

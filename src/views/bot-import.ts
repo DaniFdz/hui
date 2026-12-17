@@ -3,19 +3,21 @@
  * owns the state and every request (`lib/bots/templates.ts`). The import dialog has two steps: the source (a file or a
  * folder, a Grok Bot link, or pasted text), then the gateway's preview of everything creating it would do, which shows
  * all of the imported text, since it is untrusted, before Create. The export dialog shows the gateway's review of the
- * bot (what the cleanup and the utility model would change), a group picker per change, and the files exactly as
+ * bot (what the cleanup and the utility model would change) as a report: HUI already picked what happens to each
+ * passage, and each group stays folded until the operator opens it to override a pick. The files are exactly what
  * Download saves them (`buildExport`, a copy of the gateway's).
  */
 import { html, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 import { buildExport, changeGroups, withAdditions, type BotExportBuild } from "../lib/bots/export-preview.ts";
 import type { BotExportAddition, BotExportGroup, BotExportReview, BotImportPreview } from "../api/schema/bot-templates.ts";
-import type { BotView } from "../lib/bots/bots.ts";
+import { BOT_LIMITS, type BotView } from "../lib/bots/bots.ts";
 import { BOT_TEMPLATE_FORMATS, BOT_TEMPLATE_LIMITS, type BotImportTab, type PickedSource } from "../lib/bots/templates.ts";
 import { botTriggerFilterSummary, cooldownLabel } from "../lib/bots/triggers.ts";
 import { icons } from "../lib/icons.ts";
 import { renderBotAvatar, type BotPlace } from "./bots.ts";
 import { describeRoutineSchedule } from "./settings-automation.ts";
+import { renderPicker } from "./settings-picker.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 
 loadViewAssets(() => import("../styles/bot-import.css"));
@@ -103,10 +105,20 @@ function renderSourceStep(props: BotImportDialogProps) {
       </label>` : nothing}
     ${props.workers.length ? html`<label class="bot-import__field bot-import__field--inline">
         <span class="bot-import__label">Runs on</span>
-        <select class="settings-input" ?disabled=${props.pending} @change=${(event: Event) => props.onWorker((event.currentTarget as HTMLSelectElement).value)}>
-          <option value="" ?selected=${!props.worker}>Local</option>
-          ${props.workers.map((worker) => html`<option value=${worker.id} ?selected=${props.worker === worker.id}>${worker.name}${worker.state === "connected" ? "" : ` (${worker.state === "error" ? "offline" : worker.state})`}</option>`)}
-        </select>
+        ${renderPicker({
+          label: "Runs on",
+          value: props.worker ?? "",
+          disabled: props.pending,
+          showOptionTooltips: false,
+          options: [
+            { value: "", label: "Local" },
+            ...props.workers.map((worker) => ({
+              value: worker.id,
+              label: `${worker.name}${worker.state === "connected" ? "" : ` (${worker.state === "error" ? "offline" : worker.state})`}`,
+            })),
+          ],
+          onChange: props.onWorker,
+        })}
       </label>` : nothing}
     <p class="bot-import__hint">${IMPORT_FORMATS_HINT}</p>`;
 }
@@ -127,7 +139,7 @@ function renderPreviewStep(props: BotImportDialogProps, preview: BotImportPrevie
   const facts: [string, string][] = [
     ["Soul", preview.soul ? `${preview.soul.length.toLocaleString()} characters` : "None: it starts with its first conversation"],
     ["Memory", preview.memory ? `${preview.memory.length.toLocaleString()} characters, never exported` : "None"],
-    ...(preview.bootstrap ? [["Onboarding", `${preview.bootstrap.length.toLocaleString()} characters`] as [string, string]] : []),
+    ...(preview.bootstrap ? [["Onboarding", `${preview.bootstrap.length.toLocaleString()} of ${BOT_LIMITS.bootstrap.toLocaleString()} characters`] as [string, string]] : []),
     ["Model", preview.model ?? "Gateway default"],
     ["Skills", preview.skills.length ? `${preview.skills.length} of its own, on` : "None of its own"],
     ["Routines", preview.routines.length ? `${preview.routines.length}, disabled` : "None"],
@@ -145,9 +157,17 @@ function renderPreviewStep(props: BotImportDialogProps, preview: BotImportPrevie
     </div>
     ${preview.candidates?.length ? html`<label class="bot-import__field bot-import__field--inline">
         <span class="bot-import__label">Agent</span>
-        <select class="settings-input" ?disabled=${props.pending} @change=${(event: Event) => props.onPick((event.currentTarget as HTMLSelectElement).value)}>
-          ${preview.candidates.map((candidate) => html`<option value=${candidate.key} ?selected=${candidate.key === preview.pick}>${candidate.name}${candidate.title ? ` — ${candidate.title}` : ""}</option>`)}
-        </select>
+        ${renderPicker({
+          label: "Agent",
+          value: preview.pick ?? "",
+          disabled: props.pending,
+          showOptionTooltips: false,
+          options: (preview.candidates ?? []).map((candidate) => ({
+            value: candidate.key,
+            label: `${candidate.name}${candidate.title ? ` — ${candidate.title}` : ""}`,
+          })),
+          onChange: props.onPick,
+        })}
       </label>` : nothing}
     <p class="bot-import__untrusted" role="note"><span aria-hidden="true">${icons.alertTriangle}</span><span>Imported text is untrusted: read it below before you create the bot. An import turns nothing on beyond a new bot's defaults: its routines and triggers start disabled, a tools list can only turn tools off, and its first turn can't rewrite its soul.</span></p>
     <dl class="bot-import__facts">${facts.map(([term, value]) => html`<div><dt>${term}</dt><dd>${value}</dd></div>`)}</dl>
@@ -245,13 +265,17 @@ const SECTIONS: readonly [BotExportGroup, string, string][] = [
   ["keep", "Kept", "Travels as written."],
 ];
 
-/** A change's group picker. The rows move between sections as the operator picks, so a row's select can be reused for
+/** A change's group picker. The rows move between sections as the operator picks, so a row's picker can be reused for
  * another change: its live value is set each render, not only its options' first `selected`. */
 function picker(label: string, groups: readonly [BotExportGroup, string][], value: BotExportGroup, props: BotExportDialogProps, id: string) {
-  return html`<label class="bot-export__pick"><span class="sr-only">${label}</span>
-    <select class="settings-input" .value=${live(value)} ?disabled=${props.pending} @change=${(event: Event) => props.onPick(id, (event.currentTarget as HTMLSelectElement).value as BotExportGroup)}>
-      ${groups.map(([group, name]) => html`<option value=${group} ?selected=${group === value}>${name}</option>`)}
-    </select></label>`;
+  return html`<div class="bot-export__pick">${renderPicker({
+    label,
+    value,
+    disabled: props.pending,
+    showOptionTooltips: false,
+    options: groups.map(([group, name]) => ({ value: group, label: name })),
+    onChange: (next) => props.onPick(id, next as BotExportGroup),
+  })}</div>`;
 }
 
 /** What a passage comes to in its group, exactly as the zip says it (`buildExport`'s outcomes). */
@@ -274,9 +298,14 @@ function renderAddition(props: BotExportDialogProps) {
       <label class="bot-export__field"><span>Passage</span>
         <textarea class="settings-input" rows="2" .value=${live(draft.quote)} ?disabled=${props.pending} @input=${(event: Event) => props.onDraft({ quote: (event.currentTarget as HTMLTextAreaElement).value })}></textarea></label>
       <label class="bot-export__field"><span>What happens</span>
-        <select class="settings-input" .value=${live(draft.group)} ?disabled=${props.pending} @change=${(event: Event) => props.onDraft({ group: (event.currentTarget as HTMLSelectElement).value as BotExportDraft["group"] })}>
-          ${CHANGE_GROUPS.filter(([group]) => group !== "keep").map(([group, name]) => html`<option value=${group} ?selected=${group === draft.group}>${name}</option>`)}
-        </select></label>
+        ${renderPicker({
+          label: "What happens",
+          value: draft.group,
+          disabled: props.pending,
+          showOptionTooltips: false,
+          options: CHANGE_GROUPS.filter(([group]) => group !== "keep").map(([group, name]) => ({ value: group, label: name })),
+          onChange: (next) => props.onDraft({ group: next as BotExportDraft["group"] }),
+        })}</label>
       ${draft.group === "confirm" ? nothing : html`<label class="bot-export__field"><span>${draft.group === "remove" ? "Becomes" : "What the new owner gives"}</span>
         <input class="settings-input" maxlength="120" placeholder=${draft.group === "remove" ? "Nothing: it is taken out" : "the repositories to watch"} .value=${live(draft.becomes)} ?disabled=${props.pending}
           @input=${(event: Event) => props.onDraft({ becomes: (event.currentTarget as HTMLInputElement).value })}
@@ -300,8 +329,14 @@ function renderReview(props: BotExportDialogProps, held: BotExportReview) {
     ["Changes", String(review.changes.length + review.files.length)],
     ["Cleaned", cleaned ? `${cleaned} automatically` : "Nothing"],
     ["Open points", build.open.length ? `${build.open.length} for the new owner` : "None"],
+    ["Setup", `${build.setup.characters.toLocaleString()} of ${build.setup.limit.toLocaleString()} characters`],
     ["Files", String(build.files.length)],
   ];
+  // What HUI already decided, in the operator's words: the sections below are the report, not a form to fill in.
+  const decided = SECTIONS.flatMap(([group, title]) => {
+    const count = review.changes.filter((change) => pick(change.id, change.group) === group).length;
+    return count ? [`${count} ${title.toLowerCase()}`] : [];
+  });
   return html`<div class="bot-import__who">
       ${renderBotAvatar(bot, "md")}
       <div class="bot-import__identity">
@@ -313,6 +348,9 @@ function renderReview(props: BotExportDialogProps, held: BotExportReview) {
       ? html`<p class="bot-import__untrusted" role="note"><span aria-hidden="true">${icons.alertTriangle}</span><span>${review.warning}</span></p>`
       : html`<p class="bot-import__hint">HUI cleaned it, then ${review.model} read every part. Nothing leaves until you download, and only what the files below hold.</p>`}
     <dl class="bot-import__facts">${facts.map(([term, value]) => html`<div><dt>${term}</dt><dd>${value}</dd></div>`)}</dl>
+    ${build.setup.dropped.length ? html`<p class="bot-import__untrusted" role="note"><span aria-hidden="true">${icons.alertTriangle}</span><span>Its setup (BOOTSTRAP.md) is full at ${build.setup.limit.toLocaleString()} characters: ${plural(build.setup.dropped.length, "item")} stayed behind. They are listed below, and the new owner never sees them.</span></p>` : nothing}
+    ${build.setup.dropped.length ? section("Left out of its setup", String(build.setup.dropped.length), html`<p class="bot-import__hint">A bot's BOOTSTRAP.md holds at most ${build.setup.limit.toLocaleString()} characters, and these didn't fit. The document counts them, and the new owner never sees them: share them yourself if they matter.</p><ul class="bot-import__lines">${build.setup.dropped.map((line) => html`<li>${line}</li>`)}</ul>`, { name: "export-setup", open: true }) : nothing}
+    ${decided.length ? html`<p class="bot-import__hint">HUI already decided each change (${decided.join(", ")}). Open a section to override one; Download saves the template as it stands.</p>` : nothing}
     ${SECTIONS.map(([group, title, about]) => {
       const changes = review.changes.filter((change) => pick(change.id, change.group) === group);
       return changes.length ? section(title, String(changes.length), html`<p class="bot-import__hint">${about}</p><ul class="bot-import__list">${changes.map((change) => html`<li class="bot-export__change" data-change=${change.id}>
@@ -320,20 +358,20 @@ function renderReview(props: BotExportDialogProps, held: BotExportReview) {
           ${textBlock(change.quote)}
           <div class="bot-export__outcome">${outcome(build.outcomes[change.id], group)}</div>
           <div class="bot-import__hint">${change.reason}${change.id.startsWith("a") ? html` <button type="button" class="btn btn--ghost btn--sm bot-export__undo" ?disabled=${props.pending} @click=${() => props.onUndo(Number(change.id.slice(1)) - 1)}>Undo</button>` : nothing}</div>
-        </li>`)}</ul>`, { name: `export-${group}`, open: true }) : nothing;
+        </li>`)}</ul>`, { name: `export-${group}` }) : nothing;
     })}
     ${section("Missed something?", props.added.length ? String(props.added.length) : undefined, renderAddition(props), { name: "export-add" })}
     ${review.files.length ? section("Scripts", String(review.files.length), html`<p class="bot-import__hint">A script is never rewritten: it travels as it is, travels for the new owner to check, or stays behind.</p><ul class="bot-import__list">${review.files.map((file) => html`<li class="bot-export__change" data-change=${file.id}>
         <div class="bot-export__row"><strong>${label(file.part)}</strong>${picker(`What happens to ${label(file.part)}`, FILE_GROUPS, pick(file.id, file.group), props, file.id)}</div>
         <ul class="bot-import__lines">${file.reasons.map((reason) => html`<li>${reason}</li>`)}</ul>
-      </li>`)}</ul>`, { name: "export-scripts", open: true }) : nothing}
+      </li>`)}</ul>`, { name: "export-scripts" }) : nothing}
     ${review.needs.length ? section("What it needs", String(review.needs.filter((need) => pick(need.id, "keep") !== "remove").length), html`<p class="bot-import__hint">The new owner sees these before they import it.</p><ul class="bot-import__list bot-import__list--compact">${review.needs.map((need) => html`<li><label class="bot-export__need">
         <input type="checkbox" .checked=${pick(need.id, "keep") !== "remove"} ?disabled=${props.pending} @change=${(event: Event) => props.onPick(need.id, (event.currentTarget as HTMLInputElement).checked ? "keep" : "remove")} />
-        <span>${need.text}</span></label></li>`)}</ul>`, { name: "export-needs", open: true }) : nothing}
+        <span>${need.text}</span></label></li>`)}</ul>`, { name: "export-needs" }) : nothing}
     ${review.cleanup.length ? section("Cleaned automatically", String(cleaned), html`<p class="bot-import__hint">Done before any model read it, and always applied.</p><ul class="bot-import__lines">${review.cleanup.map((hit) => html`<li>${label(hit.part)}: ${hit.kind}${hit.count > 1 ? ` ×${hit.count}` : ""} <span class="bot-import__muted">(${hit.sample})</span></li>`)}</ul>`, { name: "export-cleanup" }) : nothing}
     ${unread.length ? section("Not read by the model", String(unread.length), html`<ul class="bot-import__lines">${unread.map((part) => html`<li>${part.label}: ${part.unread ?? "not read"}</li>`)}</ul>`, { name: "export-unread", open: review.parts.length > unread.length }) : nothing}
     ${review.leftOut.length ? section("Stays behind", String(review.leftOut.length), html`<ul class="bot-import__lines">${review.leftOut.map((line) => html`<li>${line}</li>`)}</ul>`, { name: "export-left-out" }) : nothing}
-    ${section("Files as they will be saved", String(build.files.length), html`<ul class="bot-import__list">${build.files.map((file) => html`<li><details><summary><code>${file.path}</code></summary>${textBlock(file.text)}</details></li>`)}</ul>`, { name: "export-files" })}`;
+    ${section("Files as they will be saved", String(build.files.length), html`<ul class="bot-import__list">${build.files.map((file) => html`<li><details><summary><code>${file.path}</code>${file.path === "BOOTSTRAP.md" ? html` <span class="bot-import__muted">${build.setup.characters.toLocaleString()} of ${build.setup.limit.toLocaleString()} characters</span>` : nothing}</summary>${textBlock(file.text)}</details></li>`)}</ul>`, { name: "export-files" })}`;
 }
 
 export function renderBotExportDialog(props: BotExportDialogProps) {

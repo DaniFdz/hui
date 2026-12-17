@@ -1,4 +1,4 @@
-/** Public session payloads: the `SessionView` wire shape, groups, stages, list updates, questionnaires and metrics. */
+/** Public session payloads: the `SessionView` wire shape, groups, list updates, questionnaires and metrics. */
 import { Type, type Static } from "typebox";
 import { SessionPullRequest } from "./github.ts";
 
@@ -13,23 +13,62 @@ export const SessionJiraIssue = Type.Object({
 }, { $id: "SessionJiraIssue" });
 export type SessionJiraIssue = Static<typeof SessionJiraIssue>;
 
-export const SessionStage = Type.Union([
-  Type.Literal("investigation"), Type.Literal("implementation"), Type.Literal("testing"), Type.Literal("done"),
-], { $id: "SessionStage" });
-export type SessionStage = Static<typeof SessionStage>;
+export const AutonomousMode = Type.Union([
+  Type.Literal("off"), Type.Literal("plan-first"), Type.Literal("full-auto"),
+], { $id: "AutonomousMode" });
+export type AutonomousMode = Static<typeof AutonomousMode>;
 
-export const SessionStageSource = Type.Union([
-  Type.Literal("operator"), Type.Literal("agent"), Type.Literal("pullRequest"),
-], { $id: "SessionStageSource" });
-export type SessionStageSource = Static<typeof SessionStageSource>;
+const AUTONOMOUS_MODES: readonly string[] = ["off", "plan-first", "full-auto"];
 
-export const SessionStageOrigin = Type.Union([SessionStageSource, Type.Literal("default")], { $id: "SessionStageOrigin" });
-export type SessionStageOrigin = Static<typeof SessionStageOrigin>;
+/** A stored or requested value, when it names one of the modes. */
+export function isAutonomousMode(value: unknown): value is AutonomousMode {
+  return typeof value === "string" && AUTONOMOUS_MODES.includes(value);
+}
+
+/**
+ * How HUI's supervisor treats one group's sessions, where Settings → Tools states the gateway's own answer. `auto` lets
+ * the stateless judge read a stop, `rules-only` drives them with tier-0 rules alone, and `off` leaves every session of
+ * the group alone. A group that states none inherits Settings.
+ */
+export const GroupSupervisorMode = Type.Union([
+  Type.Literal("auto"), Type.Literal("rules-only"), Type.Literal("off"),
+], { $id: "GroupSupervisorMode" });
+export type GroupSupervisorMode = Static<typeof GroupSupervisorMode>;
+
+const GROUP_SUPERVISOR_MODES: readonly string[] = ["auto", "rules-only", "off"];
+
+/** A stored or requested value, when it names one of a group's supervisor modes. */
+export function isGroupSupervisorMode(value: unknown): value is GroupSupervisorMode {
+  return typeof value === "string" && GROUP_SUPERVISOR_MODES.includes(value);
+}
 
 export const SessionGoalStatus = Type.Union([
   Type.Literal("active"), Type.Literal("paused"), Type.Literal("blocked"), Type.Literal("complete"),
 ], { $id: "SessionGoalStatus" });
 export type SessionGoalStatus = Static<typeof SessionGoalStatus>;
+
+/** What a goal's attempts measure, and which direction counts as better. */
+export const SessionGoalMetric = Type.Object({
+  label: Type.String(), unit: Type.Optional(Type.String()),
+  direction: Type.Union([Type.Literal("lower"), Type.Literal("higher")]),
+}, { $id: "SessionGoalMetric" });
+export type SessionGoalMetric = Static<typeof SessionGoalMetric>;
+
+/** One measured run at a goal, from the baseline on. Append only: nothing edits or deletes an attempt. */
+export const SessionGoalAttempt = Type.Object({
+  /** The 1-based run number: 1 is the baseline, and it stays the same when older attempts are dropped. */
+  n: Type.Integer(),
+  hypothesis: Type.String(),
+  value: Type.Optional(Type.Number()),
+  decision: Type.Union([
+    Type.Literal("baseline"), Type.Literal("kept"), Type.Literal("reverted"), Type.Literal("discarded"),
+    Type.Literal("running"),
+  ]),
+  at: Type.String(),
+  note: Type.Optional(Type.String()),
+  commit: Type.Optional(Type.String()),
+}, { $id: "SessionGoalAttempt" });
+export type SessionGoalAttempt = Static<typeof SessionGoalAttempt>;
 
 /** One objective the operator gave this conversation, and how far it got. */
 export const SessionGoal = Type.Object({
@@ -38,6 +77,10 @@ export const SessionGoal = Type.Object({
   note: Type.Optional(Type.String()),
   /** Automatic turns already spent pursuing it. */
   continuations: Type.Number(),
+  /** What its attempts measure; absent until the baseline records it, and fixed from then on. */
+  metric: Type.Optional(SessionGoalMetric),
+  /** The baseline plus the newest attempts, in the order they were recorded. */
+  attempts: Type.Optional(Type.Array(SessionGoalAttempt, { maxItems: 50 })),
 }, { $id: "SessionGoal" });
 export type SessionGoal = Static<typeof SessionGoal>;
 
@@ -110,6 +153,18 @@ export const SessionView = Type.Object({
   })),
   interrupted: Type.Optional(Type.Literal(true)),
   runFailed: Type.Optional(Type.Literal(true)),
+  /** The pending question a waiting session shows in lists; see SessionQuestion for the full card. */
+  question: Type.Optional(Type.Object({
+    id: Type.String(),
+    method: Type.Union([
+      Type.Literal("select"), Type.Literal("confirm"), Type.Literal("input"), Type.Literal("editor"),
+      Type.Literal("secret"), Type.Literal("questionnaire"),
+    ]),
+    title: Type.String(),
+    options: Type.Optional(Type.Array(Type.String())),
+  })),
+  /** Why the failed run ended, when the transcript (or the live run) still names it. */
+  failure: Type.Optional(Type.String()),
   background: Type.Optional(Type.Literal(true)),
   model: Type.Optional(Type.String()),
   thinking: Type.Optional(Type.String()),
@@ -120,13 +175,26 @@ export const SessionView = Type.Object({
   parentId: Type.Optional(Type.String()),
   subagent: Type.Optional(SessionSubagent),
   bot: Type.Optional(Type.Object({ id: Type.String(), handle: Type.String(), name: Type.String() })),
-  stage: SessionStage,
-  stageOrigin: SessionStageOrigin,
+  createdBy: Type.Optional(Type.Object({ id: Type.String(), handle: Type.String(), name: Type.String() })),
+  /** The mode an Autonomous session runs in; absent on a session that is not one. */
+  autonomousMode: Type.Optional(AutonomousMode),
   goal: Type.Optional(SessionGoal),
+  connectors: Type.Optional(Type.Record(Type.String(), Type.Boolean())),
   createdAt: Type.String(),
   updatedAt: Type.String(),
 }, { $id: "SessionView" });
 export type SessionView = Static<typeof SessionView>;
+
+/** A group's Software Factory defaults: the directory lanes work in or are cut from, the pipeline they start on, the
+ * worker pool that picks a machine, and whether each lane gets its own worktree. Absent fields fall back to the
+ * group's `cwd` and Factory's own defaults. */
+export const SessionGroupFactoryDefaults = Type.Object({
+  cwd: Type.Optional(Type.String()),
+  pipeline: Type.Optional(Type.String()),
+  pool: Type.Optional(Type.String()),
+  worktree: Type.Optional(Type.Boolean()),
+}, { $id: "SessionGroupFactoryDefaults" });
+export type SessionGroupFactoryDefaults = Static<typeof SessionGroupFactoryDefaults>;
 
 const groupDefaults = {
   label: Type.String(),
@@ -134,7 +202,33 @@ const groupDefaults = {
   workspaceMode: Type.Optional(Type.Union([Type.Literal("branch"), Type.Literal("worktree")])),
   baseRef: Type.Optional(Type.String()),
   worker: Type.Optional(Type.String()),
+  connectors: Type.Optional(Type.Record(Type.String(), Type.Boolean())),
+  /** The mode New Session pre-selects for this group, and the mode a Chief of Staff's sessions start in; absent inherits
+   * Settings' Autonomous default. */
+  autonomousMode: Type.Optional(AutonomousMode),
+  /** This group's own answer for how its sessions are supervised; absent inherits Settings → Tools. */
+  supervisorMode: Type.Optional(GroupSupervisorMode),
+  /** Software Factory defaults for the lanes this group launches; absent uses the group's `cwd` and Factory's own. */
+  factory: Type.Optional(SessionGroupFactoryDefaults),
 };
+
+/** Creating a group together with the New session defaults it starts with; an
+ * empty string leaves a default unset, as PATCH does. */
+export const SessionGroupCreateRequest = Type.Object({
+  name: Type.String(),
+  cwd: Type.Optional(Type.String()),
+  worker: Type.Optional(Type.String()),
+  workspaceMode: Type.Optional(Type.Union([Type.Literal("branch"), Type.Literal("worktree"), Type.Literal("")])),
+  baseRef: Type.Optional(Type.String()),
+  autonomousMode: Type.Optional(Type.Union([
+    Type.Literal("off"), Type.Literal("plan-first"), Type.Literal("full-auto"), Type.Literal(""),
+  ])),
+  supervisorMode: Type.Optional(Type.Union([
+    Type.Literal("auto"), Type.Literal("rules-only"), Type.Literal("off"), Type.Literal(""),
+  ])),
+  factory: Type.Optional(SessionGroupFactoryDefaults),
+}, { $id: "SessionGroupCreateRequest" });
+export type SessionGroupCreateRequest = Static<typeof SessionGroupCreateRequest>;
 
 export const SessionGroup = Type.Object({ ...groupDefaults, sessions: Type.Array(SessionView) }, { $id: "SessionGroup" });
 export type SessionGroup = Static<typeof SessionGroup>;
@@ -151,12 +245,25 @@ export const SessionList = Type.Object({ revision: Type.Number(), groups: Type.A
 export type SessionList = Static<typeof SessionList>;
 
 export const QuestionnaireOption = Type.Object({
-  label: Type.String(), description: Type.String(), preview: Type.Optional(Type.String()),
+  label: Type.String(), description: Type.String(), preview: Type.Optional(Type.String()), previewHtml: Type.Optional(Type.String()),
 }, { $id: "QuestionnaireOption" });
 export type QuestionnaireOption = Static<typeof QuestionnaireOption>;
 
+/** How a question takes its answer: options (radios, or checkboxes for a
+ * multi-select question), a slider over a numeric range, or a long text. */
+export const QuestionnaireInput = Type.Union([
+  Type.Literal("options"), Type.Literal("slider"), Type.Literal("text"),
+], { $id: "QuestionnaireInput" });
+export type QuestionnaireInput = Static<typeof QuestionnaireInput>;
+
 export const QuestionnaireQuestion = Type.Object({
   header: Type.String(), question: Type.String(), multiSelect: Type.Boolean(), options: Type.Array(QuestionnaireOption),
+  input: QuestionnaireInput,
+  /** The slider's range and step, and what its value counts in. */
+  min: Type.Optional(Type.Number()), max: Type.Optional(Type.Number()), step: Type.Optional(Type.Number()),
+  unit: Type.Optional(Type.String()),
+  /** The long-text field's prompt. */
+  placeholder: Type.Optional(Type.String()),
 }, { $id: "QuestionnaireQuestion" });
 export type QuestionnaireQuestion = Static<typeof QuestionnaireQuestion>;
 
@@ -171,10 +278,19 @@ export const QuestionnaireResult = Type.Object({
 }, { $id: "QuestionnaireResult" });
 export type QuestionnaireResult = Static<typeof QuestionnaireResult>;
 
+/** Where a session's recorded Durable history went between its first and last recorded entry. */
+export const SessionTimeSplit = Type.Object({
+  workingMs: Type.Number(), toolMs: Type.Number(), waitingMs: Type.Number(), idleMs: Type.Number(),
+}, { $id: "SessionTimeSplit" });
+export type SessionTimeSplit = Static<typeof SessionTimeSplit>;
+
 export const TranscriptMetrics = Type.Object({
   timestamp: Type.Optional(Type.Number()), completedAt: Type.Optional(Type.Number()), durationMs: Type.Optional(Type.Number()),
   inputTokens: Type.Optional(Type.Number()), outputTokens: Type.Optional(Type.Number()),
   cacheReadTokens: Type.Optional(Type.Number()), cacheWriteTokens: Type.Optional(Type.Number()), costUsd: Type.Optional(Type.Number()),
+  /** The request measurements of this message's own model call: the wait to its first token and its output throughput,
+   * as `ModelMetric` reports them. Absent on messages whose request HUI measured no first token of. */
+  ttftMs: Type.Optional(Type.Number()), tokensPerSecond: Type.Optional(Type.Number()),
 }, { $id: "TranscriptMetrics" });
 export type TranscriptMetrics = Static<typeof TranscriptMetrics>;
 
@@ -200,6 +316,25 @@ export type SessionPromptResponse = Static<typeof SessionPromptResponse>;
 
 export const SessionFastResponse = Type.Object({ fast: Type.Boolean() }, { $id: "SessionFastResponse" });
 export type SessionFastResponse = Static<typeof SessionFastResponse>;
+
+export const SessionConnectorsRequest = Type.Object({
+  connectors: Type.Record(Type.String(), Type.Boolean()),
+}, { $id: "SessionConnectorsRequest" });
+export type SessionConnectorsRequest = Static<typeof SessionConnectorsRequest>;
+
+/** Either spelling of the choice: `mode` is the three-way control's, `autonomous` the toggle's. Flipping the toggle on
+ * means `plan-first`; a mode of `off` clears it. */
+export const SessionAutonomousRequest = Type.Object({
+  mode: Type.Optional(AutonomousMode),
+  autonomous: Type.Optional(Type.Boolean()),
+}, { $id: "SessionAutonomousRequest" });
+export type SessionAutonomousRequest = Static<typeof SessionAutonomousRequest>;
+
+export const SessionAutonomousResponse = Type.Object({
+  autonomous: Type.Boolean(),
+  mode: AutonomousMode,
+}, { $id: "SessionAutonomousResponse" });
+export type SessionAutonomousResponse = Static<typeof SessionAutonomousResponse>;
 
 export const SessionConnectResponse = Type.Object({ url: Type.String() }, { $id: "SessionConnectResponse" });
 export type SessionConnectResponse = Static<typeof SessionConnectResponse>;
@@ -241,7 +376,7 @@ export const sessionRouteSchemas = [
   { method: "POST", path: "/__hui/sessions", response: SessionResponse },
   { method: "PATCH", path: "/__hui/sessions/:id", response: SessionResponse },
   { method: "DELETE", path: "/__hui/sessions/:id", response: SessionOk },
-  { method: "POST", path: "/__hui/session-groups", response: SessionList },
+  { method: "POST", path: "/__hui/session-groups", request: SessionGroupCreateRequest, response: SessionList },
   { method: "PUT", path: "/__hui/session-groups", response: SessionList },
   { method: "PATCH", path: "/__hui/session-groups/:name", response: SessionList },
   { method: "DELETE", path: "/__hui/session-groups/:name", response: SessionList },
@@ -249,13 +384,16 @@ export const sessionRouteSchemas = [
 
 export const sessionActionRouteSchemas = [
   ...["prompt", "steer", "steer-now", "follow-up"].map((action) => ({ method: "POST", path: `/__hui/sessions/:id/${action}`, response: SessionPromptResponse })),
-  ...["continue", "compact", "reload", "abort", "rewind", "resume", "question"].map((action) => ({ method: "POST", path: `/__hui/sessions/:id/${action}`, response: SessionOk })),
+  ...["continue", "compact", "reload", "abort", "rewind", "resume", "question", "progress"].map((action) => ({ method: "POST", path: `/__hui/sessions/:id/${action}`, response: SessionOk })),
   { method: "DELETE", path: "/__hui/sessions/:id/compact", response: SessionOk },
   { method: "POST", path: "/__hui/sessions/:id/fork", response: SessionResponse },
   { method: "POST", path: "/__hui/sessions/:id/fast", response: SessionFastResponse },
+  { method: "POST", path: "/__hui/sessions/:id/connectors", request: SessionConnectorsRequest, response: SessionResponse },
+  { method: "POST", path: "/__hui/sessions/:id/autonomous", request: SessionAutonomousRequest, response: SessionAutonomousResponse },
   { method: "POST", path: "/__hui/sessions/:id/queue", request: SessionQueueRequest, response: SessionOk },
   { method: "POST", path: "/__hui/sessions/:id/recovery", request: SessionRecoveryRequest, response: SessionOk },
   { method: "POST", path: "/__hui/sessions/:id/goal", request: SessionGoalRequest, response: SessionResponse },
+  { method: "GET", path: "/__hui/sessions/:id/time-split", response: SessionTimeSplit },
 ];
 
 export const routeSchemas = [...sessionRouteSchemas, ...sessionActionRouteSchemas];

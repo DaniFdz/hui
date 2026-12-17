@@ -1,15 +1,4 @@
 /* HUI's Usage report layout, composed with the pinned OpenClaw usage stylesheet. */
-.usage-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: var(--space-3); }
-.usage-stat { display: grid; align-content: start; gap: 2px; min-width: 0; padding: var(--space-4); border: 1px solid color-mix(in srgb, var(--border) 85%, transparent); border-radius: var(--radius-lg); background: var(--card); }
-.usage-stat__label { color: var(--muted); font-size: var(--control-ui-text-sm); }
-.usage-stat__value { color: var(--text-strong); font-size: 30px; font-weight: 620; letter-spacing: -0.02em; line-height: 1.15; font-variant-numeric: tabular-nums; }
-.usage-stat__detail { color: var(--muted); font-size: var(--control-ui-text-xs); }
-.usage-stat__delta { display: inline-flex; align-items: center; gap: var(--space-1); margin-top: var(--space-2); padding-top: var(--space-2); border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); font-size: var(--control-ui-text-xs); font-variant-numeric: tabular-nums; }
-.usage-stat__delta--up { color: var(--warn); }
-.usage-stat__delta--down { color: var(--ok); }
-.usage-stat__delta--flat { color: var(--muted); }
-.usage-stat__delta span { color: var(--muted); }
-
 .usage-dashboard { display: grid; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); gap: var(--space-4); align-items: start; }
 .usage-card { display: grid; gap: var(--space-4); }
 .usage-report .usage-summary-card .usage-summary-title { font-size: var(--control-ui-text-sm); font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--muted); }
@@ -21,9 +10,37 @@
 .usage-card__header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-2) var(--space-4); }
 .usage-card__headline { display: grid; gap: 2px; min-width: 0; }
 .usage-card__title { margin: 0; color: var(--text-strong); font-size: 15px; font-weight: 620; letter-spacing: -0.01em; text-transform: none; }
-.usage-card__figure { display: flex; align-items: baseline; gap: var(--space-2); }
-.usage-card__figure strong { color: var(--text-strong); font-size: 26px; font-weight: 620; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .usage-card__meta { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); }
+
+/* The range in one card: its tokens, what they were made of, and the ratios that have a whole to compare with. */
+.usage-meter { gap: var(--space-3); }
+.usage-meter__change { display: inline-flex; align-items: baseline; gap: var(--space-1); font-size: var(--control-ui-text-xs); font-variant-numeric: tabular-nums; }
+.usage-meter__change span { color: var(--muted); font-weight: 400; }
+.usage-meter__change--up { color: var(--warn); }
+.usage-meter__change--down { color: var(--ok); }
+.usage-meter__change--flat { color: var(--muted); }
+.usage-meter__figure { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
+.usage-meter__figure strong { color: var(--text-strong); font-size: 34px; font-weight: 620; letter-spacing: -0.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.usage-meter__unit { color: var(--muted); font-size: var(--control-ui-text-sm); }
+.usage-meter__cost { margin-inline-start: auto; color: var(--text-strong); font-size: var(--control-ui-text-sm); font-weight: 600; font-variant-numeric: tabular-nums; }
+.usage-meter__cost-label { color: var(--muted); font-size: var(--control-ui-text-xs); }
+.usage-meter__bar { display: flex; gap: 2px; block-size: 10px; border-radius: var(--radius-full); overflow: hidden; background: color-mix(in srgb, var(--text) 8%, var(--card)); }
+.usage-meter__part { block-size: 100%; transition: flex-basis 160ms var(--ease-out, ease-out); }
+.usage-meter__part:hover { filter: brightness(1.12); }
+.usage-meter__rows { inline-size: 100%; border-collapse: collapse; font-size: var(--control-ui-text-sm); font-variant-numeric: tabular-nums; }
+.usage-meter__rows th, .usage-meter__rows td { padding: 3px 0; font-weight: 400; text-align: end; }
+.usage-meter__rows thead th { color: var(--muted); font-size: var(--control-ui-text-xs); }
+.usage-meter__rows thead th:first-child { text-align: start; }
+.usage-meter__rows tbody th { display: flex; align-items: center; gap: var(--space-2); color: var(--text); text-align: start; }
+.usage-meter__rows tbody td { color: var(--text-strong); }
+.usage-meter__rows tbody td:last-child { color: var(--muted); }
+.usage-meter__dot { flex: none; inline-size: 9px; block-size: 9px; border-radius: var(--radius-full); }
+.usage-meter__limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: var(--space-2) var(--space-4); border-block-start: 1px solid var(--border); padding-block-start: var(--space-3); }
+.usage-meter__limit { display: grid; gap: 3px; min-inline-size: 0; }
+.usage-meter__limit-name { color: var(--muted); font-size: var(--control-ui-text-xs); }
+.usage-meter__limit-value { color: var(--text-strong); font-size: var(--control-ui-text-sm); font-variant-numeric: tabular-nums; }
+.usage-meter__track { display: block; block-size: 4px; border-radius: var(--radius-full); background: color-mix(in srgb, var(--text) 9%, var(--card)); overflow: hidden; }
+.usage-meter__fill { display: block; block-size: 100%; border-radius: inherit; background: var(--accent); }
 
 .usage-donut-layout { display: grid; gap: var(--space-4); }
 .usage-donut { position: relative; display: grid; place-items: center; width: 190px; max-width: 100%; margin-inline: auto; aspect-ratio: 1; }
@@ -47,10 +64,6 @@
   .usage-dashboard { grid-template-columns: minmax(0, 1fr); }
 }
 .usage-report__controls { display: grid; gap: var(--space-3); }
-.usage-report__totals { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-8); border-block: 1px solid var(--border); padding-block: var(--space-3); }
-.usage-metric { display: grid; gap: 2px; min-width: 0; }
-.usage-metric__value { color: var(--text-strong); font-size: 26px; font-weight: 600; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
-.usage-metric__name { color: var(--muted); font-size: var(--control-ui-text-xs); }
 .usage-query-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); }
 .usage-report__notes { display: grid; gap: var(--space-1); }
 .usage-report__scope { color: var(--muted); font-size: var(--control-ui-text-xs); margin: 0; }
@@ -99,7 +112,7 @@
 .usage-heatmap { overflow-x: auto; }
 .usage-report .usage-heatmap__svg { width: var(--usage-heatmap-width); max-width: none; }
 
-.usage-skeleton-stat { min-height: 108px; border-radius: var(--radius-lg); border: 1px solid var(--border); }
+.usage-skeleton-meter { min-height: 300px; border-radius: var(--radius-lg); border: 1px solid var(--border); }
 .usage-loading-note { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); }
 .usage-loading-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
 
@@ -107,7 +120,6 @@
 .usage-rank:hover, .usage-rank:focus-visible { background: var(--bg-hover); }
 
 @container (max-width: 600px) {
-  .usage-report__totals { flex-direction: column; gap: var(--space-2); }
   .usage-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .usage-stat { padding: var(--space-3); }
   .usage-stat__value { font-size: 24px; }
@@ -138,3 +150,15 @@
 .usage-pr-link:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--radius-sm); }
 .usage-investigation-actions { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; }
 .usage-investigated { border: 1px solid var(--border); border-radius: 999px; padding: 2px var(--space-2); color: var(--muted); font-size: var(--control-ui-text-xs); white-space: nowrap; }
+
+/* The range is one control (`components/ui-sdk/date-range.ts`): the host lays out its two fields, the separator and the
+ * calendar button the same way before and after the SDK upgrade, so the row never reflows because a download landed.
+ * The fields keep the pinned `.usage-date-input` rules; only this host's geometry is HUI's own. */
+hui-date-range,
+hui-date-range > ui-date-picker { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+hui-date-range { min-width: 0; }
+
+/* The native date input the browser sized itself was 133px wide at the pinned 12px text; the SDK's field is a text
+ * input, whose own 20-character box stretched each end by 48px and the range by 96px. The pinned width keeps the row
+ * where the base drew it, and a locale's date — `11/01/2026`, the widest numeric one — still fits inside it. */
+hui-date-range .usage-date-input { inline-size: 133px; max-inline-size: 100%; }

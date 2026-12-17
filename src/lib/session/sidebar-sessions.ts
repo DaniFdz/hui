@@ -1,16 +1,16 @@
 /**
  * The sidebar's projection of the session registry: grouping, sorting, filtering, the parent/child tree and
- * custom group order, plus the per-browser view options in localStorage. Every projection is view-only; the
- * registry's groups and order are changed only through its API.
+ * custom group order and Run status's child-session index, plus the per-browser view options in localStorage. Every projection is view-only; the
+ * registry's groups and order are changed only through its API. Run status's own Sessions section also merges in
+ * what a bot's chat started through `create_session`, by the same projection discipline.
  */
-import { DEFAULT_SESSION_STAGE, isSessionStage, stageRank } from "../kanban.ts";
 import type { SessionGroup, SessionStatus, SessionView } from "../../api/sessions.ts";
 import { sessionGroupLabel } from "./sessions.ts";
 import { sessionTreeIds } from "./tree.ts";
 
 export type SidebarSessionOptions = {
   groupBy: "custom" | "project" | "none";
-  sortBy: "updated" | "created" | "title" | "stage";
+  sortBy: "updated" | "created" | "title";
   status: "all" | SessionStatus;
   hideEmpty: "filtering" | "always" | "never";
 };
@@ -26,7 +26,7 @@ export function normalizeSidebarSessionOptions(value: unknown): SidebarSessionOp
   const raw = value && typeof value === "object" ? value as Record<string, unknown> : {};
   return {
     groupBy: raw["groupBy"] === "project" || raw["groupBy"] === "none" ? raw["groupBy"] : "custom",
-    sortBy: raw["sortBy"] === "created" || raw["sortBy"] === "title" || raw["sortBy"] === "stage" ? raw["sortBy"] : "updated",
+    sortBy: raw["sortBy"] === "created" || raw["sortBy"] === "title" ? raw["sortBy"] : "updated",
     status: (["idle", "running", "waiting", "starting", "error", "reconnecting", "disconnected"] as const).find((status) => status === raw["status"]) ?? "all",
     hideEmpty: raw["hideEmpty"] === "always" || raw["hideEmpty"] === "never" ? raw["hideEmpty"] : "filtering",
   };
@@ -48,6 +48,68 @@ export type SidebarSessionGroup = SessionGroup & {
   key: string;
   kind: SidebarSessionOptions["groupBy"];
 };
+
+const CHILD_STATUS_ORDER: Partial<Record<SessionStatus, number>> = { running: 0, waiting: 1, error: 2, idle: 3 };
+
+/** A child or started session's place in the parent index and its merge: running first, then waiting, error, idle,
+ * everything else last. Shared by `childSessionsByParent`'s sibling sort, `startedSessionsByBot`'s,
+ * `mergeChildAndStartedSessions`'s merge sort and the Dashboard row's own helper list, so there is one ranking.
+ * Run status's own Sessions section re-sorts those rows into its lanes (`runStatusSessions`). */
+export function childStatusRank(status: SessionStatus): number {
+  return CHILD_STATUS_ORDER[status] ?? 4;
+}
+
+/** Index ordinary, unarchived children once per registry projection, never once per parent or streamed frame.
+ * Stable sibling order breaks status ties; helpers belong in Helpers, not Sessions. */
+export function childSessionsByParent(groups: readonly SessionGroup[]): ReadonlyMap<string, readonly SessionView[]> {
+  const children = new Map<string, SessionView[]>();
+  for (const group of groups) {
+    for (const session of group.sessions) {
+      const parentId = session.parentId;
+      if (!parentId || session.subagent || session.archived) continue;
+      const siblings = children.get(parentId);
+      if (siblings) siblings.push(session);
+      else children.set(parentId, [session]);
+    }
+  }
+  for (const siblings of children.values()) {
+    siblings.sort((a, b) => childStatusRank(a.status) - childStatusRank(b.status));
+  }
+  return children;
+}
+
+/** Index every non-archived, non-subagent, ordinary session a bot started (its view carries `createdBy`) by that
+ * bot's id, once per registry projection. A bot's own forever chat is excluded defensively too, though its view can
+ * never carry both `createdBy` and `bot` (the server's `!bot` guard on `createdBy`). */
+export function startedSessionsByBot(groups: readonly SessionGroup[]): ReadonlyMap<string, readonly SessionView[]> {
+  const started = new Map<string, SessionView[]>();
+  for (const group of groups) {
+    for (const session of group.sessions) {
+      const botId = session.createdBy?.id;
+      if (!botId || session.archived || session.subagent || session.bot) continue;
+      const siblings = started.get(botId);
+      if (siblings) siblings.push(session);
+      else started.set(botId, [session]);
+    }
+  }
+  for (const siblings of started.values()) {
+    siblings.sort((a, b) => childStatusRank(a.status) - childStatusRank(b.status));
+  }
+  return started;
+}
+
+/** A parent's own children plus whatever else a bot's chat started, as one Sessions list: the parent's own entry
+ * wins a clash by id, then every row sorts by status, newest-updated first and finally by id so two redraws of the
+ * same data never reorder. An empty `started` returns `children` unchanged, so a non-bot chat's identity is kept. */
+export function mergeChildAndStartedSessions(
+  children: readonly SessionView[], started: readonly SessionView[],
+): readonly SessionView[] {
+  if (!started.length) return children;
+  const byId = new Map(children.map((session) => [session.id, session]));
+  for (const session of started) if (!byId.has(session.id)) byId.set(session.id, session);
+  return [...byId.values()].sort((a, b) =>
+    childStatusRank(a.status) - childStatusRank(b.status) || b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
+}
 
 export type SidebarSessionTreeRow = { session: SessionView; depth: number; hasChildren: boolean; collapsed: boolean };
 
@@ -111,14 +173,6 @@ export function filterSessionGroups(groups: readonly SessionGroup[], search: str
 
 function compareSessions(a: SessionView, b: SessionView, sortBy: SidebarSessionOptions["sortBy"]): number {
   if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-  // Stage follows the board, Investigation to Done (Backlog never holds a
-  // session; an unknown or legacy stage counts as Investigation); recency
-  // breaks ties.
-  if (sortBy === "stage") {
-    const stage = (session: SessionView) => isSessionStage(session.stage) ? session.stage : DEFAULT_SESSION_STAGE;
-    const rank = stageRank(stage(a)) - stageRank(stage(b));
-    if (rank) return rank;
-  }
   const order = sortBy === "title"
     ? a.title.localeCompare(b.title)
     : (sortBy === "created" ? b.createdAt.localeCompare(a.createdAt) : b.updatedAt.localeCompare(a.updatedAt));
@@ -158,7 +212,7 @@ export function sidebarSessionGroups(
   const hideEmpty = options.hideEmpty === "always" || (options.hideEmpty === "filtering" && filtering);
   return projected.flatMap((group) => {
     const groupMatches = group.kind !== "none" && `${group.label} ${sessionGroupLabel(group.label)}`.toLocaleLowerCase().includes(query);
-    // Like OpenClaw, Swarm helpers and their own subagents get no rows: the parent's Parallel tasks card lists and opens them.
+    // Like OpenClaw, Swarm helpers and their own subagents get no rows: the parent's Run status Helpers section lists and opens them.
     const sessions = group.sessions.filter((session) =>
       !session.archived && !swarmIds.has(session.id) &&
       (options.status === "all" || session.status === options.status) &&

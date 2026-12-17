@@ -1,0 +1,43 @@
+/* `<hui-working-label>` (src/components/working-label.ts): the working turn's status line. Two lines share one box so
+ * the outgoing phase can travel out as the incoming one arrives; this sheet draws the box and the faint highlight that
+ * crosses it while the agent works. Both are motion, so both stand still for a reader who asked for less of it. */
+hui-working-label {
+  display: block;
+  min-width: 0;
+}
+
+.hui-working-label {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.hui-working-label__line {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+/* One slow glint across the label: a low-contrast band that fades in from the right and out to the left. */
+.hui-working-label::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background-image: linear-gradient(100deg, transparent 40%, color-mix(in srgb, var(--text-strong) 12%, transparent) 50%, transparent 60%);
+  background-repeat: no-repeat;
+  background-size: 240% 100%;
+  background-position: 130% 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hui-working-label::after {
+    opacity: 1;
+    animation: huiWorkingLabelSweep 4.2s var(--ease-in-out, cubic-bezier(0.4, 0, 0.2, 1)) infinite;
+  }
+}
+
+@keyframes huiWorkingLabelSweep {
+  from { background-position: 130% 0; }
+  to { background-position: -30% 0; }
+}
