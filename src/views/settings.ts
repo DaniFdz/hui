@@ -679,40 +679,75 @@ function renderModelsPage(props: SettingsProps) {
   const saveFallbacks = (next: string[]) => {
     props.onChangeModels({ ...props.settings.models, fallback: next[0] ?? "", fallbacks: next });
   };
+  const reorderFallback = (from: number, to: number) => {
+    if (from === to || from < 0 || to < 0 || from >= fallbacks.length || to >= fallbacks.length) return;
+    const next = [...fallbacks];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved!);
+    saveFallbacks(next);
+  };
   const labelForRef = (ref: string) => model.catalog.find((entry) => `${entry.provider}/${entry.id}` === ref)?.name ?? ref;
   const addableFallbacks = model.catalog
     .map((entry) => ({ value: `${entry.provider}/${entry.id}`, label: entry.name }))
     .filter((option) => !fallbacks.includes(option.value));
-  const fallbackControl = html`<div class="settings-fallback-list">
+  const fallbackRow = html`<div class="settings-row settings-row--stacked settings-fallback-row">
+    <div class="settings-fallback-row__header">
+      <div class="settings-row__text">
+        <span class="settings-row__title">Fallback models${fallbacks.length > 0 ? html` <span class="settings-fallback-row__count">${fallbacks.length}/10</span>` : nothing}</span>
+        <span class="settings-row__desc">Ordered fallback list. Background runs (subagents, bots, routines) fail over automatically through this list on quota, rate limits or ended subscriptions. Interactive sessions offer a 1-click switch without duplicating your prompt.</span>
+      </div>
+      ${addableFallbacks.length > 0 && fallbacks.length < 10 ? html`<div class="settings-row__control settings-fallback-list__add">
+        ${renderSettingsPicker(
+          fallbacks.length ? "Add fallback model" : "Fallback models",
+          "",
+          [{ value: "", label: fallbacks.length ? "Add another fallback…" : "Add fallback model…" }, ...addableFallbacks],
+          (value) => { if (value && !fallbacks.includes(value)) saveFallbacks([...fallbacks, value]); },
+        )}
+      </div>` : fallbacks.length >= 10 ? html`<span class="settings-row__muted">Maximum 10 models</span>` : nothing}
+    </div>
     ${fallbacks.length > 0 ? html`<div class="settings-fallback-list__items" role="list" aria-label="Fallback models">
-      ${fallbacks.map((ref, index) => html`<div class="settings-fallback-list__item" role="listitem">
+      ${fallbacks.map((ref, index) => html`<div
+        class="settings-fallback-list__item"
+        role="listitem"
+        draggable="true"
+        @dragstart=${(event: DragEvent) => {
+          event.dataTransfer?.setData("text/plain", String(index));
+          if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+          (event.currentTarget as HTMLElement).classList.add("is-dragging");
+        }}
+        @dragend=${(event: DragEvent) => {
+          (event.currentTarget as HTMLElement).classList.remove("is-dragging");
+        }}
+        @dragover=${(event: DragEvent) => {
+          event.preventDefault();
+          if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+          (event.currentTarget as HTMLElement).classList.add("is-drop-target");
+        }}
+        @dragleave=${(event: DragEvent) => {
+          (event.currentTarget as HTMLElement).classList.remove("is-drop-target");
+        }}
+        @drop=${(event: DragEvent) => {
+          event.preventDefault();
+          (event.currentTarget as HTMLElement).classList.remove("is-drop-target");
+          const from = Number(event.dataTransfer?.getData("text/plain"));
+          if (Number.isInteger(from)) reorderFallback(from, index);
+        }}
+      >
+        <span class="settings-fallback-list__grip" aria-hidden="true">⋮⋮</span>
         <span class="settings-fallback-list__rank">${index + 1}</span>
-        <span class="settings-fallback-list__label" data-hui-tooltip=${ref}>${labelForRef(ref)}</span>
+        <span class="settings-fallback-list__meta">
+          <span class="settings-fallback-list__label">${labelForRef(ref)}</span>
+          <span class="settings-fallback-list__ref">${ref}</span>
+        </span>
         <span class="settings-fallback-list__controls">
           <button type="button" class="btn btn--ghost btn--sm" aria-label=${`Move ${labelForRef(ref)} up`} ?disabled=${index === 0}
-            @click=${() => {
-              const next = [...fallbacks];
-              [next[index - 1], next[index]] = [next[index]!, next[index - 1]!];
-              saveFallbacks(next);
-            }}>↑</button>
+            @click=${() => reorderFallback(index, index - 1)}>↑</button>
           <button type="button" class="btn btn--ghost btn--sm" aria-label=${`Move ${labelForRef(ref)} down`} ?disabled=${index === fallbacks.length - 1}
-            @click=${() => {
-              const next = [...fallbacks];
-              [next[index], next[index + 1]] = [next[index + 1]!, next[index]!];
-              saveFallbacks(next);
-            }}>↓</button>
+            @click=${() => reorderFallback(index, index + 1)}>↓</button>
           <button type="button" class="btn btn--ghost btn--sm" aria-label=${`Remove ${labelForRef(ref)}`}
             @click=${() => saveFallbacks(fallbacks.filter((item) => item !== ref))}>${icons.close}</button>
         </span>
       </div>`)}
-    </div>` : nothing}
-    ${addableFallbacks.length > 0 && fallbacks.length < 10 ? html`<div class="settings-fallback-list__add">
-      ${renderSettingsPicker(
-        fallbacks.length ? "Add fallback model" : "Fallback models",
-        "",
-        [{ value: "", label: fallbacks.length ? "Add another fallback…" : "Add fallback model…" }, ...addableFallbacks],
-        (value) => { if (value && !fallbacks.includes(value)) saveFallbacks([...fallbacks, value]); },
-      )}
     </div>` : nothing}
   </div>`;
   const reasoningLevel = props.settings.models.thinking;
@@ -754,11 +789,7 @@ function renderModelsPage(props: SettingsProps) {
           `The smartest model you have. Speed doesn't matter: it does the real work of new sessions and bots.`,
           routePicker("Primary model", "primary"),
         )}
-        ${renderRow(
-          "Fallback models",
-          "Ordered fallback list. Background runs (subagents, bots, routines) fail over automatically through this list on quota, rate limits or ended subscriptions. Interactive sessions offer a 1-click switch without duplicating your prompt.",
-          fallbackControl,
-        )}
+        ${fallbackRow}
         ${renderRow(
           "Utility model",
           `The fastest model you have, ideally a cheap one. It names sessions and branches, drafts Jira items and answers /btw; for bots without their own, it writes memory summaries, answers quick questions on calls and writes call summaries.`,
