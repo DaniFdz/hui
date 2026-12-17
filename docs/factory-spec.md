@@ -913,6 +913,12 @@ pools:
 
 ### Lane Detail
 
+- **Agent Lanes timeline:** a Lit port of affectUI's Agent Lanes drawn above the state machine from the lane's own
+  `stageRuns`: one lane per agent (the Lane Leader and each stage that ran), one block per attempt placed by its real
+  `startedAt` and `endedAt` with a running or waiting attempt reaching `now`, a hand-off curve from a settled attempt to
+  the next stage (or the stage it loops back to), a waiting block whose Enter opens its decision with Approve focused and
+  Escape closes, the `Needs you` count announced politely, and at most forty attempts over a window of the last thirty
+  minutes widened to fit the lane's earliest attempt (capped at a day).
 - **Agent State Machine:** the lane drawn from the gateway's own data as an agent state machine, Lit-native
   and inspired by affectUI's Agent State Machine, with no React dependency (HUI has none; rule R7 in
   `docs/map.md` keeps custom-element registration in `src/components/` and `src/hui-app.ts`). The pure geometry
@@ -1007,6 +1013,7 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | `src/api/factory.ts` *(new; PR 3)* | The browser's calls into `/__hui/factory/…`, using the generated types | 3 |
 | `src/lib/factory/` *(new; PR 3)* | Pure browser logic: the Control Room's lane track, the inbox's ordering and the card's view model; PR 5 adds the Agent State Machine's geometry and state model there | 3, 5 |
 | `src/components/factory-state-machine.ts` *(new; PR 5)* | The Lit-native Agent State Machine custom element the Lane Detail renders, registered where R7 allows | 5 |
+| `src/components/factory-agent-lanes.ts` *(new; PR 5)* | The Lit-native Agent Lanes timeline the Lane Detail renders, a port of affectUI's Agent Lanes over the lane's own stage runs, registered where R7 allows | 5 |
 | `src/controllers/factory-controller.ts` *(new; PR 3)* | The Control Room's state, its poll or stream, and the actions it sends | 3 |
 | `src/views/factory.ts` and `src/views/factory-*.ts` *(new; PR 3)* | The Control Room, the Decision Inbox cards, the Follow-ups section, the Lane Detail and the sidebar views | 3 |
 | `src/views/settings-factory.ts` *(new; PR 4)* | The Settings page that edits `workers.yaml` through the `worker-pools` routes, sets each node's route, and follows the settings-layout contract | 4 |
@@ -1014,17 +1021,15 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | `server/factory/memory.ts` *(new; PR 5)* | The distilled project memory keyed by repo, the `memory_notes` the leader accepts, and the size cap | 5 |
 | `e2e/tests/factory/` *(new; PR 3)* | The shared tests that prove the Factory UI use cases | 3 |
 
-**What is not built yet.** Everything in the table without a *(new; PR n)* marker is in `server/factory/`, `server/routes/`,
-`server/agent-tools/` and `cli/` today. The rows still marked *(new; PR n)* are the pending parts: the Control Room, the
-Lane Detail and the Decision Inbox UI (`src/views/factory*.ts`, `src/lib/factory/`, `src/controllers/factory-controller.ts`,
-`e2e/tests/factory/`, `page:factory`), the Agent State Machine component, the Settings → Factory page that edits
-`workers.yaml` and each node's route, General Chief (`POST /__hui/factory/chief`, `runs/chief.json`), distilled project
-memory (`server/factory/memory.ts`, `GET /__hui/factory/memory/:repo`), Agent Crew telemetry (`GET /__hui/factory/crew`),
-the runbook layering (`server/factory/runbooks.ts` — the bundled runbooks exist under
-`skills/factory-plan/references/runbooks/`, and no module layers the operator's and the repository's runbook directories
-over them yet), and 1-Prompt Quick Task. `server/routes/factory.ts` also has no route that dismisses a draft: the store
-dismisses one (`dismissDraft`), and only launching a draft claims it, until the confirmation dialog that dismisses one
-lands with the Factory UI.
+**What is still pending.** Every row above is in the tree today except one: the runbook layering
+(`server/factory/runbooks.ts` — the bundled runbooks exist under `skills/factory-plan/references/runbooks/`, and no module
+layers the operator's and the repository's runbook directories over them yet). The Control Room, the Lane Detail with its
+Agent State Machine, the Decision Inbox, the collapsible sidebar with General Chief, the Agent Crew and project memory,
+Send to Factory and 1-Prompt Quick Task are `src/views/factory*.ts`, `src/lib/factory/`, `src/controllers/factory-controller.ts`
+and `<hui-factory-state-machine>`; Settings → Factory is `src/views/settings-factory.ts`; the shared proofs are
+`e2e/tests/factory/`. `server/routes/factory.ts` still has no route that dismisses a draft: the store dismisses one
+(`dismissDraft`), and only launching a draft claims it, and the Send to Factory dialog is handed the id of a
+`factory_dispatch` draft it confirms rather than looking one up, because no route lists pending drafts.
 
 ### API surface
 

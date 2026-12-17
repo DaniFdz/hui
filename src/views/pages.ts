@@ -10,12 +10,14 @@ import { renderDashboard, type DashboardProps } from "./dashboard.ts";
 import { renderNewSession, type HomeProps } from "./home.ts";
 import { renderSessionsPage, type SessionsPageProps } from "./sessions.ts";
 import type { AutomationProps } from "./settings-automation.ts";
+import { renderFactoryPage, type FactoryProps } from "./factory.ts";
 
 export type DedicatedPageProps = {
   home: () => HomeProps;
   automation: () => AutomationProps;
   sessions: () => SessionsPageProps;
   dashboard: () => DashboardProps;
+  factory: () => FactoryProps;
   connectors: () => ConnectorsPageProps;
   onOpenSession: (id: string) => void;
   /** Opens a session the gateway has just created: the client list must hold it first. */
@@ -29,6 +31,7 @@ export const PAGE_RENDERERS = {
   sessions: (props) => renderSessionsPage(props.sessions()),
   dashboard: (props) => renderDashboard(props.dashboard()),
   connectors: (props) => renderConnectorsPage(props.connectors()),
+  factory: (props) => renderFactoryPage(props.factory()),
   usage: (props) => html`<hui-usage-page .onOpenSession=${props.onOpenSession}
     .onOpenStartedSession=${props.onOpenStartedSession}></hui-usage-page>`,
 } satisfies Partial<Record<HuiPageId, (props: DedicatedPageProps) => TemplateResult>>;

@@ -782,7 +782,7 @@ export class SettingsController implements ReactiveController {
     return this.piError;
   }
 
-  props(): Omit<SettingsProps, keyof AutomationProps | "page" | "sessionsPage" | "worktrees" | "onRefreshObservability" | "onSelectPage" | "onChangeModels" | "onStartChat" | "onClose"
+  props(): Omit<SettingsProps, keyof AutomationProps | "page" | "factorySettings" | "sessionsPage" | "worktrees" | "onRefreshObservability" | "onSelectPage" | "onChangeModels" | "onStartChat" | "onClose"
     | "gateways" | "onAddGateway" | "onEditGateway" | "onSwitchGateway" | "onRemoveGateway" | "onRetryGateway"> {
     return {
       pi: this.pi,

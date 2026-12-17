@@ -3530,3 +3530,57 @@ test("the chat shows a working rewrite, its Undo card and its failure card where
   });
   assert.match(launch, />Prompt rewritten</u, "New Session's composer offers the same Undo");
 });
+
+/* ── Send to Factory ──────────────────────────────────────────────────────── */
+
+const plain = (html: string): string => html.replaceAll('"', "");
+
+test("an ordinary session's header offers Send to Factory only while the Labs preview is on, and never in a bot's chat", async () => {
+  const send = {
+    enabled: true, phase: "idle", draft: { title: "", spec: "", group: "default", pipeline: "", pool: "" }, error: "", notice: undefined,
+    onSend: () => {}, onRetry: () => {}, onUndo: () => {}, onDismissNotice: () => {},
+  };
+  const open = plain(await renderWorkerSession("idle", { factorySend: send }));
+  const header = open.slice(open.indexOf("data-testid=chat-header"), open.indexOf("data-testid=transcript"));
+  assert.match(header, /data-testid=send-to-factory-button/u, "the action sits in the chat header");
+  assert.match(header, />Send to Factory</u, "and names itself in words");
+  assert.match(header, /class=chat-pane__actions chat-pane__header-actions/u, "inside the header's action row");
+  assert.match(header, /data-testid=send-to-factory-button \?disabled=false/u, "an empty or full composer both leave it available");
+  assert.doesNotMatch(open, /send-to-factory-notice/u, "an idle send draws no notice");
+
+  const off = plain(await renderWorkerSession("idle", { factorySend: { ...send, enabled: false } }));
+  assert.doesNotMatch(off, /send-to-factory-button/u, "a closed preview offers no button");
+
+  const missing = plain(await renderWorkerSession("idle"));
+  assert.doesNotMatch(missing, /send-to-factory-button/u, "a page handed no send draws none");
+
+  const bot = plain(await renderWorkerSession("idle", { factorySend: send, bot: { bot: { id: "b", name: "Grace", handle: "@grace", title: "Helper" }, panelOpen: false, onTogglePanel: () => {} } }));
+  assert.doesNotMatch(bot, /send-to-factory-button/u, "a bot's chat sends nothing to Factory");
+});
+
+test("the Send to Factory notice says which phase it is in and offers only the actions that phase has", async () => {
+  const send = (phase: string, extra: Record<string, unknown> = {}) => ({
+    enabled: true, phase, draft: { title: "Draft", spec: "Do it", group: "default", pipeline: "", pool: "" }, error: "", notice: undefined,
+    onSend: () => {}, onRetry: () => {}, onUndo: () => {}, onDismissNotice: () => {}, ...extra,
+  });
+  const drafting = plain(await renderWorkerSession("idle", { factorySend: send("drafting") }));
+  assert.match(drafting, /data-testid=send-to-factory-notice data-phase=drafting/u);
+  assert.match(drafting, /Drafting the spec…/u);
+  assert.match(drafting, /role=status aria-live=polite/u);
+
+  const ready = plain(await renderWorkerSession("idle", { factorySend: send("ready") }));
+  assert.match(ready, /Draft ready\. Review and launch it\./u);
+  assert.match(ready, /data-testid=send-to-factory-undo/u, "Undo closes the dialog and writes nothing");
+  assert.doesNotMatch(ready, /send-to-factory-retry/u);
+
+  const launched = plain(await renderWorkerSession("idle", { factorySend: send("launched", { notice: { kind: "launched", message: "Lane started: Ship the inbox", undoLabel: "Undo", dismissLabel: "Dismiss" } }) }));
+  assert.match(launched, /Lane started: Ship the inbox/u);
+  assert.match(launched, /send-to-factory-undo/u);
+  assert.match(launched, /send-to-factory-dismiss/u);
+
+  const failed = plain(await renderWorkerSession("idle", { factorySend: send("failed", { error: "Could not draft: no transcript yet" }) }));
+  assert.match(failed, /data-testid=send-to-factory-notice data-phase=failed/u);
+  assert.match(failed, /role=alert aria-live=assertive/u, "a failure is announced as one");
+  assert.match(failed, /Could not draft: no transcript yet/u);
+  assert.match(failed, /data-testid=send-to-factory-retry[\s\S]{0,60}?>Retry</u);
+});

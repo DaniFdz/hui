@@ -11,6 +11,7 @@ export const ROUTABLE_SETTINGS_PAGES = [
   "connection",
   "integrations",
   "workers",
+  "factory",
   "worktrees",
   "models",
   "tools",
@@ -138,6 +139,15 @@ export function isRoutablePage(page: HuiPage): boolean {
 export function dashboardAskFromSearch(search: string): string | undefined {
   const ask = new URLSearchParams(search).get("ask")?.trim();
   return ask ? ask : undefined;
+}
+
+/**
+ * The lane a Factory address names: `/factory?lane=<id>`. The Control Room writes that address when the operator opens
+ * one lane, and the app reads it again on a reload, on Back and on Forward. An empty or missing value names no lane.
+ */
+export function factoryLaneFromSearch(search: string): string | undefined {
+  const lane = new URLSearchParams(search).get("lane")?.trim();
+  return lane ? lane : undefined;
 }
 
 /** Settings opened from the app returns to that route; a direct Settings URL has no origin. */

@@ -1,0 +1,421 @@
+/**
+ * The Software Factory page in Node: the dormant page a closed preview draws, the Control Room's header, project pills,
+ * Decision Inbox bundle and Arena, the Agent Lanes and Follow-ups with their actions, the Lane Detail with the Agent
+ * State Machine, and the sidebar's Chief, crew, memory and Quick Task views — plus the drawing bound: a lane with a few
+ * artifacts or attempts and one with hundreds draw the same elements, and the stylesheet blurs nothing behind a card.
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "vitest";
+import type {
+  FactoryArtifact,
+  FactoryDecision,
+  FactoryFollowup,
+  FactoryLane,
+  FactoryLaneSummary,
+  FactoryStageRun,
+} from "../api/schema/factory.ts";
+import { renderFactoryPage, type FactoryProps } from "./factory.ts";
+
+/** The markup a Lit template draws, without a DOM: its parts and the values bound to them, on one line. */
+function markup(value: unknown): string {
+  if (Array.isArray(value)) return value.map(markup).join("");
+  if (typeof value === "symbol" || value === null || value === undefined || value === false) return "";
+  if (typeof value !== "object") return String(value);
+  const template = value as { strings?: readonly string[]; values?: readonly unknown[] };
+  if (template.strings && template.values) return template.strings.map((part, index) => part + markup(template.values?.[index])).join("");
+  return template.values ? markup(template.values) : "";
+}
+
+const elements = (text: string): number => text.match(/<[a-z][\w-]*/gu)?.length ?? 0;
+
+const at = (minute: number) => new Date(Date.UTC(2026, 11, 17, 10, minute)).toISOString();
+
+function summary(overrides: Partial<FactoryLaneSummary> = {}): FactoryLaneSummary {
+  return {
+    id: "lane-1",
+    title: "Ship the inbox",
+    group: "factory",
+    repoDir: "/repo",
+    cwd: "/repo",
+    pipelineName: "default-sdlc",
+    status: "waiting_decision",
+    currentStageId: "verify",
+    stageCount: 6,
+    loopCount: 2,
+    stageVisits: { plan: 1, verify: 2 },
+    stageTimeMs: { plan: 12_000 },
+    transitions: [],
+    worker: "local",
+    worktree: { path: "/worktrees/lane-1", branch: "factory/ship-the-inbox", repository: "/repo" },
+    waitingDecisionId: "d-1",
+    leaderSessionId: "session-1",
+    createdAt: at(0),
+    updatedAt: at(5),
+    ...overrides,
+  };
+}
+
+function decision(overrides: Partial<FactoryDecision> = {}): FactoryDecision {
+  return {
+    id: "d-1",
+    laneId: "lane-1",
+    stageId: "verify",
+    loop: 2,
+    kind: "escalation",
+    priority: 10,
+    header: { project: "factory", lane: "Ship the inbox", stage: "verify", loop: 2 },
+    impact: { headline: "Merging this deletes the old store.", detail: "Two migrations touch one table; the second cannot run after the first." },
+    evidence: [
+      { kind: "diff", label: "store.diff", summary: "+120 -40 across 3 files" },
+      { kind: "screenshot", label: "Inbox after merge", href: "/__hui/media/m1/inbox.png" },
+    ],
+    recommendation: "Take candidate B: it keeps the old reader one release longer.",
+    options: [
+      { id: "b", label: "Candidate B", description: "Keeps both readers", consequence: "One extra release", recommended: true, metrics: { "p95 ms": 41, size: "12 files" }, diffSize: "+180 -60", openRisk: "Low" },
+      { id: "a", label: "Candidate A", description: "Cuts over at once", consequence: "One-way door", previewHtml: "<p>Candidate A</p>", diffSize: "+320 -210", openRisk: "High" },
+    ],
+    status: "open",
+    createdAt: at(4),
+    ...overrides,
+  };
+}
+
+function followup(overrides: Partial<FactoryFollowup> = {}): FactoryFollowup {
+  return {
+    id: "f-1",
+    laneId: "lane-1",
+    group: "factory",
+    title: "Drop the legacy reader",
+    problem: "The old reader is unreachable after this lane.",
+    severity: "nit",
+    files: ["src/store.ts"],
+    promoted: false,
+    status: "open",
+    createdAt: at(3),
+    ...overrides,
+  };
+}
+
+function artifact(index: number): FactoryArtifact {
+  return {
+    id: `art-${index}`,
+    laneId: "lane-1",
+    stageId: "verify",
+    kind: index === 0 ? "pr" : "test-report",
+    label: index === 0 ? "Pull request" : `Report ${index}`,
+    ...(index === 0 ? { href: "https://github.com/owner/repo/pull/42" } : { path: `/artifacts/lane-1/verify/1/report-${index}.md` }),
+    createdAt: at(1),
+  };
+}
+
+function run(index: number): FactoryStageRun {
+  return {
+    id: `run-${index}`,
+    laneId: "lane-1",
+    stageId: "verify",
+    skill: "factory-verify",
+    attempt: index + 1,
+    status: index % 2 === 0 ? "passed" : "failed",
+    durationMs: 1_500 + index,
+    summary: `Attempt ${index + 1} ran the suite`,
+  };
+}
+
+function lane(overrides: Partial<FactoryLane> = {}): FactoryLane {
+  return {
+    id: "lane-1",
+    title: "Ship the inbox",
+    prompt: "Ship the inbox",
+    group: "factory",
+    repoDir: "/repo",
+    cwd: "/repo",
+    pipeline: {
+      name: "default-sdlc",
+      worktree: true,
+      stages: ["plan", "implement", "verify", "review", "pr", "shepherd"].map((id) => ({ id, skill: `factory-${id}`, maxRetries: 2 })),
+    },
+    status: "waiting_decision",
+    currentStageId: "verify",
+    stageRuns: [run(0), run(1)],
+    loopEvents: [],
+    loopCounts: { verify: 2 },
+    verdicts: [],
+    stageVisits: { plan: 1, verify: 2 },
+    stageTimeMs: { plan: 12_000, verify: 84_000 },
+    transitions: [
+      { id: "t1", from: "plan", to: "implement", label: "advance", count: 1 },
+      { id: "t2", from: "verify", to: "implement", label: "loop-back", count: 2 },
+      { id: "t3", from: "verify", to: "verify", label: "retry", count: 1 },
+    ],
+    waitingDecisionId: "d-1",
+    leaderSessionId: "session-1",
+    worker: "local",
+    workerPool: "default",
+    worktree: { path: "/worktrees/lane-1", branch: "factory/ship-the-inbox", repository: "/repo" },
+    createdAt: at(0),
+    updatedAt: at(5),
+    ...overrides,
+  };
+}
+
+function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
+  const base: FactoryProps = {
+    enabled: true,
+    revision: 4,
+    lanes: [summary()],
+    decisions: [decision(), decision({ id: "d-0", status: "answered", answer: { optionId: "a", answeredAt: at(6) } })],
+    followups: [followup(), followup({ id: "f-2", status: "promoted", promoted: true })],
+    stateLoaded: true,
+    stateError: "",
+    groupFilter: "",
+    selectedLaneId: null,
+    lane: undefined,
+    laneDecisions: [],
+    laneArtifacts: [],
+    laneLoading: false,
+    laneError: "",
+    sidebarCollapsed: false,
+    sidebarView: "chief",
+    quickTaskWorktree: true,
+    onQuickTaskWorktree: () => undefined,
+    chief: {
+      sessionId: "chief-session",
+      created: false,
+      context: { revision: 4, lanes: [], decisions: { open: 1, cards: [] }, memory: [], text: "" },
+    },
+    chiefLoading: false,
+    chiefError: "",
+    crew: {
+      lanes: [
+        {
+          id: "lane-1",
+          title: "Ship the inbox",
+          group: "factory",
+          status: "running",
+          leader: { id: "leader-1", laneId: "lane-1", title: "Ship the inbox", group: "factory", status: "running", stage: "verify", visits: 3, timeMs: 96_000, memory: { repo: "owner-repo", bytes: 2_400 } },
+          subagents: [
+            { id: "run-1", laneId: "lane-1", stage: "verify", role: "factory-verify", attempt: 1, visits: 1, route: "verifier", model: "fixture", status: "running", context: { used: 42_000, window: 200_000 }, brief: "Check the suite", returned: "" },
+          ],
+          memory: { repo: "owner-repo", bytes: 2_400 },
+        },
+      ],
+      counts: { lanes: 1, subagents: 1, running: 1 },
+    },
+    crewError: "",
+    memory: undefined,
+    memoryRepo: "",
+    memoryLoading: false,
+    memoryError: "",
+    pipelines: [{ name: "default-sdlc", worktree: true, stages: [], source: "builtin" }],
+    pipelinesError: "",
+    pools: [{ name: "default", workers: ["local"], strategy: "least-loaded" }],
+    poolsError: "",
+    selectionCheck: undefined,
+    selectionError: "",
+    busyLaneIds: new Set(),
+    busyDecisionIds: new Set(),
+    busyFollowupIds: new Set(),
+    actionError: "",
+    actionNotice: "",
+    groups: ["default", "factory"],
+    onSelectGroup: () => undefined,
+    onRefresh: () => undefined,
+    onOpenLane: () => undefined,
+    onAnswerDecision: () => undefined,
+    onPauseLane: () => undefined,
+    onResumeLane: () => undefined,
+    onCloseLane: () => undefined,
+    onSteerLane: () => undefined,
+    onTakeoverLane: () => undefined,
+    onPromoteFollowup: () => undefined,
+    onDismissFollowup: () => undefined,
+    onAssignFollowup: () => undefined,
+    onToggleSidebar: () => undefined,
+    onChooseSidebarView: () => undefined,
+    onOpenChief: () => undefined,
+    onOpenSession: () => undefined,
+    onLoadCrew: () => undefined,
+    onLoadMemory: () => undefined,
+    onClearMemory: () => undefined,
+    onCreateLane: () => undefined,
+    onLoadPipelines: () => undefined,
+    onLoadPools: () => undefined,
+    onCheckSelection: () => undefined,
+    onDismissActionError: () => undefined,
+  };
+  return { ...base, ...overrides };
+}
+
+const draw = (overrides: Partial<FactoryProps> = {}): string =>
+  markup(renderFactoryPage(props(overrides))).replace(/\s+/gu, " ").replaceAll("\"", "");
+
+test("a closed preview draws the dormant page and no factory control at all", () => {
+  const html = draw({ enabled: false, lanes: [], decisions: [], followups: [] });
+  assert.match(html, /data-testid=factory-dormant/u);
+  assert.match(html, /Software Factory is off/u);
+  assert.match(html, /href=\/labs data-testid=factory-open-labs>Open Labs/u, "the page points at the Labs switch that turns it on");
+  for (const absent of ["factory-control-room", "factory-inbox", "factory-lane-row", "factory-quick-task", "factory-decision-card"]) {
+    assert.doesNotMatch(html, new RegExp(absent, "u"), `${absent} is not drawn while the preview is off`);
+  }
+});
+
+test("the Control Room header names the preview, filters by project and keeps the sidebar toggle", () => {
+  const html = draw();
+  assert.match(html, /data-testid=factory-page-head/u);
+  assert.match(html, /data-testid=page-title>Software Factory</u);
+  assert.match(html, /data-testid=factory-preview-badge>Preview</u);
+  assert.match(html, /aria-label=Project filters/u);
+  assert.match(html, /data-testid=factory-group-pill data-group= [\s\S]{0,80}?>All projects<span class=factory-pill__count>1<\/span>/u);
+  assert.match(html, /data-testid=factory-group-pill data-group=factory [\s\S]{0,80}?>factory/u);
+  assert.match(html, /data-testid=factory-sidebar-toggle aria-expanded=true/u);
+  assert.match(html, /data-testid=factory-control-room/u);
+});
+
+test("a Decision Inbox card is its own context: header, two impact lines, evidence, the recommended choice first and a steer", () => {
+  const html = draw();
+  assert.match(html, /data-testid=factory-decision-card data-decision-id=d-1 data-kind=escalation data-priority=10 data-arena=true/u);
+  assert.match(html, /data-testid=factory-decision-header>factory · Ship the inbox · verify · loop 2</u);
+  assert.match(html, /data-testid=factory-decision-impact>Merging this deletes the old store\.</u);
+  assert.match(html, /the second cannot run after the first\./u);
+  assert.match(html, /Take candidate B: it keeps the old reader one release longer\./u, "the recommendation is a sentence, not a badge");
+  assert.match(html, /store\.diff/u);
+  assert.match(html, /src=\/__hui\/media\/m1\/inbox\.png alt=Inbox after merge/u);
+  const arena = html.slice(html.indexOf("data-testid=factory-decision-arena"));
+  const first = arena.indexOf("data-option-id=b data-recommended=true");
+  const second = arena.indexOf("data-option-id=a data-recommended=false");
+  assert.ok(first >= 0 && second > first, "the recommended candidate is drawn first");
+  assert.match(arena, /factory-arena__candidate--recommended/u);
+  assert.match(arena, /hui-widget-card/u, "a candidate's rendered proof runs in the sandboxed widget frame");
+  assert.match(arena, /<th scope=row>p95 ms<\/th><td>41<\/td>/u, "its measured proof is a table");
+  assert.match(arena, /data-testid=factory-decision-option data-option-id=b/u, "and each candidate is a one-click choice");
+  assert.match(html, /Steer this decision/u);
+  assert.match(html, /Answer with steer/u);
+});
+
+test("a settled card folds to one row, and the history is bounded", () => {
+  const settled = Array.from({ length: 60 }, (_, index) => decision({ id: `d-${index + 10}`, status: "answered", answer: { optionId: "a", text: "", answeredAt: at(6) } }));
+  const html = draw({ decisions: [...settled, decision()] });
+  assert.match(html, /data-testid=factory-decision-folded data-decision-id=d-10 data-status=answered>[\s\S]{0,200}?factory · Ship the inbox · verify · loop 2<\/span> <span class=factory-decision__folded-state>Answered · Candidate A/u);
+  assert.equal(html.split("data-testid=factory-decision-folded").length - 1, 20, "at most twenty settled cards are drawn");
+  assert.match(html, /Recently settled \(20\)/u);
+});
+
+test("Agent Lanes name status, project, pipeline, stage, loops and the checkout, and offer the controls the lane allows", () => {
+  const html = draw();
+  const lanes = html.slice(html.indexOf("data-testid=factory-lanes"), html.indexOf("data-testid=factory-followups"));
+  assert.match(lanes, /data-testid=factory-lane-row data-lane-id=lane-1 data-status=waiting_decision/u);
+  assert.match(lanes, /Ship the inbox/u);
+  assert.match(lanes, /data-tone=warn>Waiting</u);
+  assert.match(lanes, /class=factory-lane__group>factory</u);
+  assert.match(lanes, /class=factory-lane__pipeline>default-sdlc/u);
+  assert.match(lanes, /class=factory-lane__stage>Verify/u);
+  assert.match(lanes, /2 loops/u);
+  assert.match(lanes, /factory\/ship-the-inbox/u);
+  assert.match(lanes, />Pause</u);
+  assert.match(lanes, />Close</u);
+  assert.doesNotMatch(lanes, />Resume</u, "a waiting lane is paused, never resumed");
+
+  const paused = draw({ lanes: [summary({ status: "paused", currentStageId: undefined })] });
+  const pausedLanes = paused.slice(paused.indexOf("data-testid=factory-lanes"), paused.indexOf("data-testid=factory-followups"));
+  assert.match(pausedLanes, />Resume</u);
+  assert.doesNotMatch(pausedLanes, />Pause</u);
+});
+
+test("the Follow-ups section offers Promote, Assign and Dismiss on an open follow-up and settles nothing by itself", () => {
+  const html = draw();
+  const followups = html.slice(html.indexOf("data-testid=factory-followups"));
+  assert.match(followups, /data-testid=factory-followup data-followup-id=f-1 data-status=open/u);
+  assert.match(followups, /Drop the legacy reader/u);
+  assert.match(followups, /The old reader is unreachable after this lane\./u);
+  assert.match(followups, />Promote</u);
+  assert.match(followups, />Assign</u);
+  assert.match(followups, />Dismiss</u);
+  const promoted = html.slice(html.indexOf('data-followup-id=f-2'));
+  assert.doesNotMatch(promoted.slice(0, promoted.indexOf("</li>")), />Promote</u, "a promoted follow-up offers no second promotion");
+});
+
+test("the Lane Detail mounts the Agent State Machine with the lane's own ledger, and bounds its artifacts and attempts", () => {
+  const small = draw({
+    selectedLaneId: "lane-1",
+    lane: lane({ stageRuns: Array.from({ length: 100 }, (_, index) => run(index)) }),
+    laneDecisions: [decision()],
+    laneArtifacts: Array.from({ length: 100 }, (_, index) => artifact(index)),
+  });
+  const large = draw({
+    selectedLaneId: "lane-1",
+    lane: lane({ stageRuns: Array.from({ length: 500 }, (_, index) => run(index)) }),
+    laneDecisions: [decision()],
+    laneArtifacts: Array.from({ length: 500 }, (_, index) => artifact(index)),
+  });
+  for (const [label, html] of [["a hundred", small], ["five hundred", large]] as const) {
+    assert.match(html, /data-testid=factory-lane-detail/u, `${label}: the lane header draws`);
+    assert.match(html, /<hui-factory-agent-lanes/u, `${label}: the Agent Lanes timeline is mounted`);
+    assert.match(html, /<hui-factory-state-machine/u, `${label}: the state machine is mounted`);
+    assert.match(html, /data-testid=factory-lane-back[\s\S]{0,120}?>← Control Room</u);
+    assert.match(html, /data-testid=factory-lane-pause/u);
+    assert.match(html, /data-testid=factory-lane-takeover[\s\S]{0,120}?>Take over session</u);
+    assert.match(html, /Steer the lane/u);
+    assert.match(html, /Force close even with uncommitted or unpushed work/u);
+    assert.match(html, /factory\/ship-the-inbox/u);
+    assert.match(html, /data-testid=factory-lane-lanes/u);
+    assert.match(html, /data-testid=factory-lane-artifacts/u);
+    assert.match(html, /data-testid=factory-lane-attempts/u);
+  }
+  const smallDrawn = elements(small);
+  const largeDrawn = elements(large);
+  assert.equal(largeDrawn, smallDrawn, `the lane panel grew with its history: a hundred attempts drew ${smallDrawn} elements, five hundred drew ${largeDrawn}`);
+});
+
+test("the sidebar draws General Chief's digest, the Agent Crew with its context bar and memory badge, and the memory viewer", () => {
+  const html = draw();
+  const sidebar = html.slice(html.indexOf("data-testid=factory-sidebar"));
+  assert.match(sidebar, /General Chief & Agent Crew/u);
+  assert.match(sidebar, /data-testid=factory-open-chief/u);
+  assert.match(sidebar, /0 lanes in hand|1 lane in hand/u);
+  assert.match(sidebar, /Open Chief conversation/u);
+  assert.match(sidebar, /data-testid=factory-crew-lane data-lane-id=lane-1/u);
+  assert.match(sidebar, /data-testid=factory-crew-subagent data-status=running/u);
+  assert.match(sidebar, /style=width:21%/u, "the context bar draws the percent the payload reports");
+  assert.match(sidebar, /data-testid=factory-memory-badge/u);
+  assert.match(sidebar, /owner-repo · 2.3 kB/u, "the badge names the file and its size");
+
+  const viewer = draw({ memory: { repo: "owner-repo", text: "- [abcd1234] The suite runs on Node 24", bytes: 40, updatedAt: at(5) }, memoryRepo: "owner-repo" });
+  assert.match(viewer, /data-testid=factory-memory-viewer/u);
+  assert.match(viewer, /<pre class=factory-memory__text>- \[abcd1234\] The suite runs on Node 24<\/pre>/u);
+});
+
+test("the Quick Task view draws one prompt, the three pickers and the worktree switch, and asks for a prompt before starting", () => {
+  const html = draw({ sidebarView: "quick" });
+  const sidebar = html.slice(html.indexOf("data-testid=factory-sidebar"));
+  assert.match(sidebar, /1-Prompt Quick Task/u);
+  assert.match(sidebar, /data-testid=factory-quick-task/u);
+  assert.match(sidebar, /Quick task prompt/u);
+  assert.match(sidebar, /hui-select-picker/u, "a choice is HUI's picker");
+  assert.doesNotMatch(sidebar, /<select/u);
+  assert.match(sidebar, /Create a worktree/u);
+  assert.match(sidebar, /hui-switch class=settings-toggle label=Create a worktree/u, "the switch draws the shared control");
+  assert.match(sidebar, /Start lane/u);
+  assert.match(sidebar, /role=group aria-label=Factory sidebar views/u);
+  assert.match(sidebar, /data-view=chief aria-pressed=false[\s\S]{0,120}?>Chief & Crew/u);
+  assert.match(sidebar, /data-view=quick aria-pressed=true[\s\S]{0,120}?>Quick task/u);
+});
+
+test("a collapsed sidebar leaves a rail with the control that opens it again", () => {
+  const html = draw({ sidebarCollapsed: true });
+  assert.match(html, /data-testid=factory-sidebar-collapsed/u);
+  assert.match(html, /aria-label=Show Factory sidebar/u);
+  assert.doesNotMatch(html, /data-testid=factory-quick-task/u);
+});
+
+test("the Factory stylesheet uses the theme tokens and blurs nothing behind a card", () => {
+  const css = readFileSync(new URL("../styles/factory.css", import.meta.url), "utf8");
+  assert.doesNotMatch(css, /backdrop-filter/u, "no card blurs what is behind it");
+  assert.match(css, /var\(--accent\)/u);
+  assert.match(css, /data-kind="waiting"[\s\S]*?var\(--warn\)/u, "a waiting state is amber");
+  assert.match(css, /data-kind="error"[\s\S]*?var\(--danger\)/u, "a failed state is red");
+  assert.match(css, /data-kind="final"[\s\S]*?var\(--ok\)/u, "a completed state is green");
+  assert.match(css, /prefers-reduced-motion: reduce/u, "the glow is switched off for a reader who asked for no motion");
+  const fixed = [...css.matchAll(/(?<!max-|min-)width:\s*(\d{3,})px/gu)].map((match) => Number(match[1]));
+  assert.deepEqual(fixed.filter((value) => value > 375), [], "no column is wider than a phone: the page never scrolls sideways");
+});

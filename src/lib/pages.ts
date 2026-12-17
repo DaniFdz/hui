@@ -21,6 +21,7 @@ const PAGE_ROWS = [
   ["cron", "Automations", "Automation", "Scheduled jobs, run history and manual triggers."],
   ["dashboard", "Dashboard", "Operations", "The sessions in flight and the gateway host's resource use."],
   ["debug", "Debug", "System", "Logs, RPC inspection and diagnostic actions."],
+  ["factory", "Software Factory", "Operations", "Autonomous SPEC to PR lanes with a decision inbox and an agent state machine."],
   ["labs", "Labs", "Experimental", "Experimental and opt-in product features."],
   ["logs", "Logs", "System", "Live gateway logs and filtering."],
   ["memory-import", "Memory Import", "Memory", "Import and inspect long-term memory sources."],

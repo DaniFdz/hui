@@ -61,6 +61,7 @@ import "../components/settings/workers.ts";
 import "../components/settings/extensions.ts";
 import { renderAutomationPage, type AutomationProps } from "./settings-automation.ts";
 import { renderWorktreesPage, type WorktreesPageProps } from "./worktrees.ts";
+import { renderFactorySettingsPage, type FactorySettingsProps } from "./settings-factory.ts";
 import { renderSessionsPage, type SessionsPageProps } from "./sessions.ts";
 import { closeContainingDrawer, toggleDesktopSidebar } from "./shell.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
@@ -71,6 +72,8 @@ loadViewAssets(() => import("../styles/openclaw-workspaces.css"));
 
 export type SettingsProps = AutomationProps & {
   page: SettingsPage;
+  /** Settings → Factory: its pools, pipelines, node routes and group defaults. */
+  factorySettings: FactorySettingsProps;
   worktrees: WorktreesPageProps;
   /** The Sessions registry, shown inside Settings → Sessions. */
   sessionsPage: SessionsPageProps;
@@ -1518,7 +1521,7 @@ function renderSecurityPage(props: SettingsProps) {
     }) : nothing}`;
 }
 
-const SETTINGS_SUMMARIES: Record<Exclude<SettingsPage, "appearance" | "notifications" | "skills" | "tools" | "tool-catalog" | "models" | "sessions" | "automation" | "security" | "worktrees" | "workers" | "extensions">, string> = {
+const SETTINGS_SUMMARIES: Record<Exclude<SettingsPage, "appearance" | "notifications" | "skills" | "tools" | "tool-catalog" | "models" | "sessions" | "automation" | "security" | "worktrees" | "workers" | "extensions" | "factory">, string> = {
   connection: "HUI server, local PI runtime, reconnect behaviour and health.",
   integrations: "Connections to external services such as Jira and GitHub.",
   plugins: "Packages, extensions, permissions and provider adapters.",
@@ -1570,6 +1573,7 @@ function renderSettingsPageBody(props: SettingsProps) {
     case "diagnostics": return renderDiagnosticsPage(props);
     case "security": return renderSecurityPage(props);
     case "worktrees": return renderWorktreesSettingsPage(props);
+    case "factory": return renderFactorySettingsPage(props.factorySettings);
     default: return renderPendingSettingsPage(props.page);
   }
 }
@@ -1683,7 +1687,7 @@ export function renderSettingsMainContent(props: SettingsProps) {
       </div>
     </header>
     <div class="settings-workspace"><div class="settings-workspace__body">
-      <div class="settings-page ${["plugins", "extensions", "skills", "automation", "worktrees", "workers"].includes(props.page) ? "settings-page--wide" : ""}" data-testid="settings-page">
+      <div class="settings-page ${["plugins", "extensions", "skills", "automation", "worktrees", "workers", "factory"].includes(props.page) ? "settings-page--wide" : ""}" data-testid="settings-page">
         ${renderSettingsPageBody(props)}
       </div>
     </div>
