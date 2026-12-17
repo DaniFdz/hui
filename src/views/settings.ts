@@ -737,7 +737,7 @@ function renderModelsPage(props: SettingsProps) {
         <span class="settings-fallback-list__rank">${index + 1}</span>
         <span class="settings-fallback-list__meta">
           <span class="settings-fallback-list__label">${labelForRef(ref)}</span>
-          <span class="settings-fallback-list__ref">${ref}</span>
+          ${labelForRef(ref) !== ref ? html`<span class="settings-fallback-list__ref">${ref}</span>` : nothing}
         </span>
         <span class="settings-fallback-list__controls">
           <button type="button" class="btn btn--ghost btn--sm" aria-label=${`Move ${labelForRef(ref)} up`} ?disabled=${index === 0}
