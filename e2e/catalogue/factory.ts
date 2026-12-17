@@ -41,7 +41,7 @@ const cases: UseCase[] = [
   {
     id: "FACTORY-002",
     title: "Reach the Software Factory from the rail only while its Labs key is on",
-    behaviour: "With `labs.factory` on, the primary navigation carries an entry named \"Software Factory, Preview\" placed directly under Bots and above Dashboard, with no badge drawn in the icon rail; it opens `/factory`, the address survives a reload, the entry is marked current, and the Factory page header carries the `Preview` badge. With the key off the entry is not drawn at all, and `/factory` or `/settings/factory` opened by address draws the dormant page that says the preview is off and links to Labs, without drawing lanes, decisions or an error.",
+    behaviour: "With `labs.factory` on, the primary navigation carries an entry named \"Software Factory, Preview\" placed directly under Bots, above the rail divider and ahead of Dashboard, with no badge drawn in the icon rail; it opens `/factory`, the address survives a reload, the entry is marked current, and the Factory page header carries the `Preview` badge. With the key off the entry is not drawn at all, and `/factory` or `/settings/factory` opened by address draws the dormant page that says the preview is off and links to Labs, without drawing lanes, decisions or an error.",
     spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
     surfaces: ["page:factory", "page:labs", "setting:labs.factory"],
     web: "required",

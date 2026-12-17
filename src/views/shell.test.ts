@@ -175,9 +175,15 @@ test("the Software Factory destination is a Labs-gated preview entry, drawn only
   assert.match(entry, /<span class="sr-only">Software Factory, Preview<\/span>/u, "the visible name is in the entry too");
   assert.ok(on.indexOf("href=/factory") > on.indexOf("aria-label=Bots"), "the Factory entry sits under Bots");
   assert.ok(on.indexOf("href=/factory") < on.indexOf("href=/dashboard"), "and above Dashboard");
+  const divider = on.indexOf('<div class="rail-divider"');
+  assert.ok(divider > on.indexOf("href=/factory"), "the Factory entry sits above the rail divider, beside Agents and Bots");
+  assert.ok(divider < on.indexOf("href=/dashboard"), "Dashboard stays below the rail divider");
   for (const off of [false, undefined]) {
-    assert.doesNotMatch(rendered(off), /href=\/factory\b/u, `labs.factory ${String(off)} hides the destination`);
-    assert.doesNotMatch(rendered(off), /rail-preview-badge/u, "an off preview draws no badge either");
+    const hidden = rendered(off);
+    assert.doesNotMatch(hidden, /href=\/factory\b/u, `labs.factory ${String(off)} hides the destination`);
+    assert.doesNotMatch(hidden, /rail-preview-badge/u, "an off preview draws no badge either");
+    assert.ok(hidden.indexOf('<div class="rail-divider"') > hidden.indexOf("aria-label=Bots"), `${String(off)} still draws the divider under Bots`);
+    assert.ok(hidden.indexOf('<div class="rail-divider"') < hidden.indexOf("href=/dashboard"), `${String(off)} keeps Dashboard below it`);
   }
 });
 

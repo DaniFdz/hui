@@ -63,11 +63,11 @@ The seams already exist:
   `navigationPath({ kind: "page", page })`, so no new `NavigationTarget` kind is needed.
 - **A rail entry.** `PRIMARY_NAV` in `src/views/shell.ts` lists `{ id, label, icon }` entries, and `renderRail`
   draws each one whose `id` it finds in `props.pages`, so an entry whose page is absent draws nothing. Factory
-  adds one entry, placed directly under Bots — the first page destination, above Dashboard, Connectors and
-  Usage — and drawn only while `labs.factory` is on. The rail entry draws no `Preview` badge: the icon is the
-  whole visual, and the item's accessible name is "Software Factory, Preview" because the rail's existing shape
-  gives each item `aria-label`, `data-hui-tooltip` and an `.sr-only` label, so the word lives in the label while
-  the page header carries the visible badge.
+  adds one entry, placed directly under Bots, above the rail's divider, beside Agents and Bots, with Dashboard,
+  Connectors and Usage below it; it is drawn only while `labs.factory` is on. The rail entry draws no `Preview`
+  badge: the icon is the whole visual, and the item's accessible name is "Software Factory, Preview" because the
+  rail's existing shape gives each item `aria-label`, `data-hui-tooltip` and an `.sr-only` label, so the word
+  lives in the label while the page header carries the visible badge.
 - **A page renderer.** `src/views/pages.ts` maps a dedicated page id to its renderer through `PAGE_RENDERERS`
   and `dedicatedPageRenderer(id)`; `factory` joins that map.
 - **A palette row.** `src/views/command-palette.ts` turns every page in `props.pages` into a row through
