@@ -1,13 +1,14 @@
 /**
  * The Bots landing board's presentation model, read from the bots list, the started-session work queues the app
- * already holds and the session registry: one overview card per visible bot, carrying its session counts and the
- * delegated crew tree its chat roots in the agent forest (the sessions and nested subagents it started, recursively,
- * with no cap) and the fleet summary rolled up once from those cards. Pure and synchronous: it makes no reads of its
- * own, keeps no timers, and shows empty data as it is.
+ * already holds and the session registry: one overview card per visible bot, carrying its live work only — the
+ * active crew tree its chat roots in the agent forest (the sessions and nested subagents it started, recursively, with
+ * no cap, finished branches folded away as the bot panel's Tree mode folds them) — and the fleet summary rolled up once
+ * from those cards. Finished work is the bot panel's Work lanes and its Show finished toggle, never the board. Pure and
+ * synchronous: it makes no reads of its own, keeps no timers, and shows empty data as it is.
  */
 import { botLook, type BotView } from "./bots.ts";
 import { botActivity, botActivityLabel, rosterBots, type BotActivity } from "./roster.ts";
-import { buildAgentForest, type AgentTreeNode } from "../agent-tree.ts";
+import { buildAgentForest, pruneFinishedForest, type AgentTreeNode } from "../agent-tree.ts";
 import type { WorkQueue } from "./work-queue.ts";
 import type { SessionGroup } from "../../api/schema/sessions.ts";
 
@@ -24,25 +25,27 @@ export type BotsBoardBot = {
   name: string;
   activity: BotActivity;
   activityLabel: string;
-  /** Sessions the bot started, from its work queue. */
+  /** The bot's started sessions still in flight (needs you or working), from its work queue. */
   sessions: number;
-  /** Working, waiting and failed counts across the bot's crew tree, nested subagents included. */
+  /** Working, waiting and failed counts across the bot's live crew tree, nested subagents included. */
   working: number;
   waiting: number;
   failed: number;
   /** The bot's look color, for accents and never for text. */
   color: string;
-  /** The bot root's children: its delegated sessions and direct subagents, each with its nested subagents. */
+  /** The bot root's live children: its active delegated sessions and direct subagents, each with its live nested
+   * subagents. A finished branch drops out, and a finished node that still holds live work stays for what it carries. */
   crew: readonly AgentTreeNode[];
-  /** Every node in the bot's tree except the bot itself; zero when no bot root exists. */
+  /** Every node in the bot's live crew tree; zero when no live work hangs off the bot or no bot root exists. */
   delegated: number;
 };
 
 /** Fleet totals across the board's visible cards, computed once from them. */
 export type BotsBoardSummary = {
   bots: number;
-  /** Visible bots that have a crew or any delegated node. */
+  /** Visible bots that have a live crew or any live delegated node. */
   withCrew: number;
+  /** Every live node across the visible bots' crew trees, nested subagents included. */
   delegated: number;
   working: number;
   waiting: number;
@@ -71,28 +74,33 @@ export function buildBotsBoard({ bots, work, groups }: BotsBoardInput): BotsBoar
   const botCards: BotsBoardBot[] = visible.map((bot) => {
     const queue = work.get(bot.id);
     const root = rootsByBotId.get(bot.id) ?? rootsBySessionId.get(bot.sessionId);
-    const crew = root?.children ?? [];
+    // The board shows live work only: the same finished-branch pruning the bot panel's Tree mode and the agent
+    // tree's Show finished toggles use, which keeps a finished node that still carries live work below it.
+    const crew = root ? pruneFinishedForest(root.children).forest : [];
     let working = 0;
     let waiting = 0;
     let failed = 0;
+    let delegated = 0;
     for (const node of crew) {
-      // Each crew node's rollup already includes its nested subagents.
+      // Each crew node's rollup already includes its nested subagents, recomputed for what stayed.
       working += node.rollup.active;
       waiting += node.rollup.waiting;
       failed += node.rollup.failed;
+      delegated += node.rollup.total;
     }
     return {
       bot,
       name: bot.name,
       activity: botActivity(bot),
       activityLabel: botActivityLabel(bot),
-      sessions: queue?.rows.length ?? 0,
+      // Without a root in the forest the card has no crew to draw, so it reports no live work either.
+      sessions: root ? (queue?.inFlight ?? 0) : 0,
       working,
       waiting,
       failed,
       color: botLook(bot).color,
       crew,
-      delegated: root ? Math.max(0, root.rollup.total - 1) : 0,
+      delegated,
     };
   });
 
