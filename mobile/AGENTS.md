@@ -465,10 +465,12 @@ screen, on the paths that can break it (not on every PR, because macOS minutes c
 
 ## Distribution (WP8)
 
-A release publishes the phone app beside the CLI archive. `.github/workflows/release.yml` and `.github/workflows/nightly.yml`
-build both artifacts from the commit they validated, after their existing checks, and attach them to the same GitHub
-Release (or the rolling `nightly` prerelease) with a `.sha256` each. `docs/guide.md` ("Install the phone app") is the
-user-facing half; this is what the build assumes.
+A release publishes the phone app beside the CLI archive. `.github/workflows/release.yml` builds both artifacts from
+the commit it validated, after its existing checks, and attaches them to the same GitHub Release with a `.sha256` each.
+The rolling `nightly` prerelease is split: its archive and APK are gated in `.github/workflows/nightly.yml`, which
+publishes on Ubuntu runners only, and the nightly IPA and the SideStore source that points at it are attached by
+`.github/workflows/nightly-macos.yml` after that publish, asynchronously, so a macOS runner outage delays only them.
+`docs/guide.md` ("Install the phone app") is the user-facing half; this is what the build assumes.
 
 - **A release APK is signed with the owner's keystore and with nothing else** (`mobile/android/app/build.gradle`, owner
   decision O4). Four repository secrets hold it: `HUI_ANDROID_KEYSTORE_BASE64` (the keystore file, base64-encoded),
