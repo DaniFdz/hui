@@ -336,7 +336,7 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
 - The **Work pane** (after AgentsInTheCloud's) sits to the right of the chat
   panes and shows the Work views of the focused conversation: its terminals and
   its browser view, its Files views (see *Files*), its VS Code view (see
-  *VS Code*), its Diff views (see *Diff*) and its Side chat (see *Chat* below),
+  *VS Code*), its Diff views (see *Diff*), its Artifacts view (see *Artifacts*) and its Side chat (see *Chat* below),
   each a kind registered through one contract
   (`src/lib/work-pane.ts`). Each conversation has its own pane; moving
   focus to another chat pane or conversation switches the contents. One view is
@@ -344,7 +344,7 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   Alt+Shift+Arrow to reorder, Arrow/Home/End to move, Delete to close). The **+**
   menu launches views (Ctrl+Alt+Shift+T / ⌥⇧⌘T new terminal, Ctrl+Alt+Shift+B /
   ⌥⇧⌘B browser, Ctrl+Alt+Shift+F / ⌥⇧⌘F a new Files view, Ctrl+Alt+Shift+C /
-  ⌥⇧⌘C VS Code, Ctrl+Alt+Shift+D / ⌥⇧⌘D a new Diff view)
+  ⌥⇧⌘C VS Code, Ctrl+Alt+Shift+D / ⌥⇧⌘D a new Diff view, Ctrl+Alt+Shift+O / ⌥⇧⌘O Artifacts)
   and reopens running terminals whose tab was closed; with nothing open the pane
   lists the same launchers with their shortcuts. A launcher that cannot act says
   why in visible text (the browser tool turned off) and, when a setting changes
@@ -392,7 +392,7 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   chat panes, splits and tabs stay as they were.
 - **Work pane shortcuts** are one scheme: Mod+Alt+Shift plus the initial of what
   they open (⌥⇧⌘ on macOS, Ctrl+Alt+Shift elsewhere): **T** new terminal, **B**
-  browser, **F** Files, **C** VS Code ("Code": ⌥⇧⌘V is Paste and Match Style), **D** Diff,
+  browser, **F** Files, **C** VS Code ("Code": ⌥⇧⌘V is Paste and Match Style), **D** Diff, **O** Artifacts,
   **P** to show or hide the pane and **M** to maximize or restore it. They are listened for on the document in
   the capture phase, so they work from the composer, inside a terminal and inside
   the Files editor (CodeMirror's own Alt chords, ⌥⌘G go to line and ⌥⌘\ indent,
@@ -1828,6 +1828,42 @@ never takes the index lock while the agent works, a timeout, and caps per file a
 per response that it states. Untracked files enter through a temporary copy of
 the index; the repository is never written and no hook runs. A branch a request
 names must be one the gateway offered.
+
+## Artifacts
+
+The Work pane's **Artifacts** view (at most one per conversation; **+** menu,
+empty pane, Ctrl+Alt+Shift+O / ⌥⇧⌘O) gives the operator a live dashboard of
+artifacts the agent publishes and keeps updated while working: pull requests
+(`pr`), Mermaid architecture diagrams (`mermaid`), interactive HTML/SVG proofs
+of concept (`html`), screenshots, videos, audio and files (`media`), Markdown
+notes (`markdown`) and external links (`link`).
+
+Agents create, edit in place, show inline in chat, list and remove artifacts
+through the `artifact` tool using a stable caller-chosen slug `id` (such as
+`pr`, `architecture`, `poc` or `preview`). Calling `artifact` with
+`action: "upsert"` and an existing `id` updates that artifact in place,
+increments its `version`, updates its timestamp and notifies open session views
+over the session stream with lightweight metadata (`ArtifactSummary[]`, without
+large HTML/Markdown bodies). Records persist in `~/.config/hui/artifacts.json`
+and are removed when their conversation is deleted; HTML artifacts use HUI's
+opaque-origin widget sandbox and syntax validation, and media artifacts stage a
+fresh copy into HUI's presented-media store on every upsert.
+
+While the Work pane is collapsed and artifacts exist for the conversation, the
+rail shows **Show Artifacts** with a live count badge so the operator can open
+the Artifacts view with one click without interrupting chat. Agents can also
+surface an artifact directly in chat in two ways: passing `inline: true` on
+`upsert` or calling `artifact { action: "show", id }` renders a live inline
+preview card right in the transcript (staying synchronized as the artifact is
+edited) with an **Open in Artifacts** link below it that opens the Artifacts
+side panel focused on that artifact; and writing `artifact:<id>` (as inline
+code or plain text) in an assistant reply renders a clickable live chip showing
+the artifact's kind, current title and version that opens the Artifacts side
+panel focused on it (unknown or removed ids stay plain text). Inside the view,
+artifacts appear most recently updated first as live cards with kind badges,
+version indicators, relative update timestamps, filter pills when several
+exist, refresh, source copy / external link / Files / zoom-viewer actions, and
+operator removal (`DELETE /__hui/sessions/:id/artifacts/:aid`).
 
 ## VS Code
 

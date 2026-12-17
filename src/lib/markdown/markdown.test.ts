@@ -383,3 +383,10 @@ test("a session reference inside a file reference's label stays plain", () => {
     "the same text in prose still chips",
   );
 });
+
+test("artifact:<id> references in agent replies become <hui-artifact-ref> chips without affecting plain Markdown", () => {
+  const html = agentMarkdownToHtml("Check `artifact:poc` and artifact:architecture while I test.");
+  assert.match(html, /<hui-artifact-ref data-artifact-id="poc"><code>artifact:poc<\/code><\/hui-artifact-ref>/u);
+  assert.match(html, /<hui-artifact-ref data-artifact-id="architecture">artifact:architecture<\/hui-artifact-ref>/u);
+  assert.doesNotMatch(markdownToHtml("Check `artifact:poc` and artifact:architecture."), /hui-artifact-ref/u);
+});

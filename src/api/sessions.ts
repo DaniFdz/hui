@@ -14,6 +14,7 @@ import type { CallRecord } from "./schema/calls.ts";
 import type { ModelMetric } from "./schema/model-metrics.ts";
 import type { RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQueue as QueueSnapshot, RuntimeRecovery, RuntimeUsage, SessionCommandsResponse, SessionModelResponse, SessionModelsResponse, SessionThinkingResponse, SideQuestionResult, SubagentTaskView } from "./schema/session-events.ts";
 import type { TaskSuggestion } from "./schema/task-suggestions.ts";
+import type { ArtifactSummary } from "./schema/artifacts.ts";
 import type { Watcher } from "./schema/watchers.ts";
 import { CLIENT_HEADERS, fetchEventStream, fetchJson, RESPONSE_TIMEOUT_MS, trackedFetch } from "./request.ts";
 import { decodeSseFrame, reconnectDelay } from "../lib/event-stream.ts";
@@ -152,6 +153,8 @@ export type SessionSnapshot = {
   subagents: SubagentTaskView[];
   /** Pending `suggest_task` cards; absent when there are none. */
   suggestions?: TaskSuggestion[];
+  /** Live artifact summaries published by the `artifact` tool; absent when there are none. */
+  artifacts?: ArtifactSummary[];
   /** HUI-run background watchers; absent when there are none. */
   watchers?: Watcher[];
   /** A running compaction, or one that ended without a summary. */

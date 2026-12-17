@@ -124,6 +124,196 @@
         }
       }
     },
+    "Artifact": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "version",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ArtifactKind"
+        },
+        "title": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "media": {
+          "$ref": "#/$defs/ArtifactMedia"
+        },
+        "version": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        }
+      }
+    },
+    "ArtifactError": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "ArtifactKind": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "pr"
+        },
+        {
+          "type": "string",
+          "const": "mermaid"
+        },
+        {
+          "type": "string",
+          "const": "html"
+        },
+        {
+          "type": "string",
+          "const": "media"
+        },
+        {
+          "type": "string",
+          "const": "markdown"
+        },
+        {
+          "type": "string",
+          "const": "link"
+        }
+      ]
+    },
+    "ArtifactMedia": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "mimeType",
+        "size",
+        "url"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ArtifactMediaKind"
+        },
+        "mimeType": {
+          "type": "string"
+        },
+        "size": {
+          "type": "number"
+        },
+        "url": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      }
+    },
+    "ArtifactMediaKind": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "image"
+        },
+        {
+          "type": "string",
+          "const": "video"
+        },
+        {
+          "type": "string",
+          "const": "audio"
+        },
+        {
+          "type": "string",
+          "const": "file"
+        }
+      ]
+    },
+    "ArtifactsResponse": {
+      "type": "object",
+      "required": [
+        "artifacts"
+      ],
+      "properties": {
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Artifact"
+          }
+        }
+      }
+    },
+    "ArtifactSummary": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "version",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ArtifactKind"
+        },
+        "title": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "media": {
+          "$ref": "#/$defs/ArtifactMedia"
+        },
+        "version": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      }
+    },
     "AskAnswer": {
       "type": "object",
       "properties": {
@@ -15231,6 +15421,12 @@
             "$ref": "#/$defs/TaskSuggestion"
           }
         },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtifactSummary"
+          }
+        },
         "watchers": {
           "type": "array",
           "items": {
@@ -15656,6 +15852,12 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/TaskSuggestion"
+          }
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtifactSummary"
           }
         },
         "watchers": {
@@ -20496,6 +20698,15 @@
       "TaskSuggestionStartResponse",
       "TaskSuggestionsResponse"
     ],
+    "artifacts": [
+      "Artifact",
+      "ArtifactError",
+      "ArtifactKind",
+      "ArtifactMedia",
+      "ArtifactMediaKind",
+      "ArtifactSummary",
+      "ArtifactsResponse"
+    ],
     "worktrees": [
       "MemorySource",
       "WorkspaceInspection",
@@ -22107,6 +22318,20 @@
       "path": "/__hui/sessions/:id/abort",
       "response": {
         "$ref": "#/$defs/SessionOk"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/sessions/:id/artifacts",
+      "response": {
+        "$ref": "#/$defs/ArtifactsResponse"
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/__hui/sessions/:id/artifacts/:aid",
+      "response": {
+        "$ref": "#/$defs/ArtifactsResponse"
       }
     },
     {

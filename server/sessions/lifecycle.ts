@@ -17,6 +17,7 @@ import type { PromptAttachment } from "../runtimes/types.ts";
 import { SessionNotFoundError, updateRegistry, upsert, type SessionInvestigation, type SessionRecord } from "./sessions.ts";
 import type { SubagentService } from "../agent-tools/subagents.ts";
 import type { TaskSuggestionStore } from "../agent-tools/task-suggestions.ts";
+import type { ArtifactStore } from "../agent-tools/artifacts.ts";
 import { terminals } from "../terminals/terminals.ts";
 import type { WatcherService } from "../agent-tools/watchers.ts";
 import { workers } from "../workers.ts";
@@ -498,6 +499,7 @@ export type SessionLifecycleDeps = {
   readAttachments: (sessionId: string, raw: unknown) => Promise<{ attachments: PromptAttachment[]; cleanupRejected(): Promise<void> }>;
   subagents: () => Pick<SubagentService, "forgetSessions">;
   taskSuggestions: () => Pick<TaskSuggestionStore, "forget">;
+  artifacts?: () => Pick<ArtifactStore, "forget">;
   watchers: () => Pick<WatcherService, "forget">;
   managedBrowser: () => Pick<ManagedBrowser, "closeOwner">;
 };
@@ -602,7 +604,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
       terminals.closeOwner(sessionId);
       deps.managedBrowser().closeOwner(sessionId);
     }
-    // Watcher cleanup must not fail a deletion that already committed.
+    // Watcher and artifact cleanup must not fail a deletion that already committed.
     try {
       await deps.watchers().forget(tokens.keys());
     } catch (error) {
@@ -611,6 +613,16 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
         level: "error",
         action: "watcher_forget_failed",
         summary: error instanceof Error ? error.message : "Could not remove deleted conversations' watchers.",
+      });
+    }
+    try {
+      await deps.artifacts?.().forget(tokens.keys());
+    } catch (error) {
+      recordDiagnosticEvent({
+        area: "session",
+        level: "error",
+        action: "artifact_forget_failed",
+        summary: error instanceof Error ? error.message : "Could not remove deleted conversations' artifacts.",
       });
     }
   }

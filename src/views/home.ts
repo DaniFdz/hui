@@ -78,11 +78,14 @@ import "../components/github-embeds.ts";
 import "../components/datadog-embeds.ts";
 import "../components/browser-preview.ts";
 import "../components/widget-card.ts";
+import "../components/artifact-inline.ts";
+import "../components/artifact-link.ts";
 import "../components/questionnaire-card.ts";
 import { markdownBlocks } from "../lib/markdown/blocks.ts";
 import { openMessageContextMenu } from "../lib/message-context-menu.ts";
 import { mediaSizeLabel, presentedMediaFromDetails, type PresentedMediaItem } from "../lib/presented-media.ts";
 import { widgetView, type WidgetView } from "../lib/widgets.ts";
+import { inlineArtifactCall, type InlineArtifactCall } from "../lib/artifacts.ts";
 import type { RunErrorNotice } from "../lib/run-error.ts";
 import { renderProviderBrandIcon } from "../lib/provider-icons.ts";
 import { parseSlackLink } from "../lib/markdown/slack-link.ts";
@@ -1200,6 +1203,24 @@ function renderWidgetRow(id: string, widget: WidgetView): TemplateResult {
   </div>`;
 }
 
+function inlineArtifactActivity(items: readonly ChatActivity[]): InlineArtifactCall | undefined {
+  const item = items.length === 1 ? items[0] : undefined;
+  return item ? inlineArtifactCall(item) : undefined;
+}
+
+function renderInlineArtifactRow(id: string, sessionId: string, artifact: InlineArtifactCall): TemplateResult {
+  return html`<div class="chat-group assistant chat-group--with-footer chat-group--artifact" data-chat-row-key=${id}>
+    <div class="chat-group-messages"><hui-artifact-inline
+      .sessionId=${sessionId}
+      .artifactId=${artifact.artifactId}
+      .fallbackTitle=${artifact.title ?? ""}
+      .fallbackKind=${artifact.kind ?? ""}
+      .pending=${artifact.pending}
+    ></hui-artifact-inline></div>
+    <div class="chat-group-footer"><div class="chat-group-footer__meta"><span class="chat-sender-name">pi</span></div></div>
+  </div>`;
+}
+
 /** Who sent a message, as its row shows them: a face or an icon, a name, what the name opens and the bubble's color. */
 type SenderView = { name: string; avatar: TemplateResult; color?: string; source?: string; link?: { href: string; open: () => void } };
 
@@ -1404,6 +1425,8 @@ function renderTranscriptRows(props: HomeProps, rows: readonly ChatProjectionRow
       }
       const widget = widgetActivity(row.items);
       if (widget) return renderWidgetRow(row.id, widget);
+      const inlineArtifact = inlineArtifactActivity(row.items);
+      if (inlineArtifact) return renderInlineArtifactRow(row.id, props.session?.id ?? "", inlineArtifact);
       const answers = questionnaireSummary(row.items);
       if (answers) return renderQuestionnaireSummary(row.id, answers);
       const handoff = handoffActivity(row.items);
@@ -3356,7 +3379,7 @@ function renderTranscript(props: HomeProps, session: SessionView) {
                   <div class="chat-thread chat-thread--direct" role="log" aria-live="off" aria-relevant="additions" tabindex="0" data-testid="transcript" data-window-start=${start}
                     @scroll=${(event: Event) => props.onTranscriptScroll(event.currentTarget as HTMLElement)}>
                     ${positionRail({ sessionId: session.id, markers, onNavigate: props.onTranscriptNavigate, onReveal: reveal })}
-                    <div class="chat-thread-inner" data-hui-files-session=${props.fileLinks ? session.id : nothing} ${markdownBlocks()}>${renderTranscriptBody(props, rows, start)}${renderQuestion(props)}${props.taskSuggestions ? renderTaskSuggestions(props.taskSuggestions) : nothing}</div>
+                    <div class="chat-thread-inner" data-hui-session=${session.id} data-hui-files-session=${props.fileLinks ? session.id : nothing} ${markdownBlocks()}>${renderTranscriptBody(props, rows, start)}${renderQuestion(props)}${props.taskSuggestions ? renderTaskSuggestions(props.taskSuggestions) : nothing}</div>
                   </div>
                 </div>
                 <div class="chat-scroll-to-bottom-wrap"><button type="button" class="chat-scroll-to-bottom" data-visible=${String(props.showScrollToBottom)} ?inert=${!props.showScrollToBottom} aria-hidden=${String(!props.showScrollToBottom)} @click=${props.onScrollToBottom} aria-label="Scroll to latest">${icons.arrowDown}</button></div>

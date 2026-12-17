@@ -576,6 +576,17 @@ class WorkerConnection {
     // Not one of them: a secret's file is written where the session's commands run, so a current host asks with
     // `secret-request`, and one that asks through the bridge predates it.
     if (action === "secret_request") throw new Error("This worker runs an older HUI release without secret requests; it updates once its sessions are idle.");
+    if (action === "artifact" && toolParams["action"] === "upsert" && typeof toolParams["path"] === "string" && toolParams["path"].trim()) {
+      const dir = await mkdtemp(join(tmpdir(), "hui-remote-artifact-"));
+      try {
+        const file = await this.#peer.request<{ path: string; data: string }>("get-file", { path: toolParams["path"].trim(), cwd: caller.cwd }, 300_000);
+        const target = join(dir, basename(file.path));
+        await writeFile(target, Buffer.from(file.data, "base64"));
+        return await invokeAgentTool({ callerSessionId: key, action, params: { ...toolParams, path: target }, signal });
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
     if (action !== "present_media") return invokeAgentTool({ callerSessionId: key, action, params: toolParams, signal, ...(runOrigins ? { runOrigins } : {}) });
     // Media lives on the remote: copy it here, then present it as usual.
     const paths = Array.isArray(toolParams["paths"]) ? toolParams["paths"].filter((path): path is string => typeof path === "string").slice(0, 8) : [];

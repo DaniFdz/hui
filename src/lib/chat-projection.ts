@@ -10,6 +10,7 @@ import type { QuestionnaireQuestion, QuestionnaireResult } from "../api/schema/s
 import { parseSubagentCompletionEvent, type SubagentCompletionItem } from "./subagent-completion.ts";
 import { agentReplyTo, botKickoffName, botTurnOrigin } from "./bots/bots.ts";
 import { parseWatcherEvent, type WatcherEvent } from "./watchers.ts";
+import { inlineArtifactCall } from "./artifacts.ts";
 
 export type ChatMessage = Extract<TranscriptItem, { kind: "message" }>;
 export type ChatCompaction = Extract<TranscriptItem, { kind: "compaction" }>;
@@ -19,6 +20,11 @@ export type ChatActivity = Exclude<TranscriptItem, { kind: "message" | "compacti
 /** Tool calls that present something to the user, or hand a message to another chat, get a row of their own, so
  * they stay visible after the turn's other activity folds into a disclosure. */
 const PRESENTATION_TOOLS = new Set(["present_media", "show_widget", "ask_user_question", "message_bot"]);
+
+function isPresentationTool(item: ChatActivity): boolean {
+  if (item.kind !== "tool") return false;
+  return PRESENTATION_TOOLS.has(item.name) || Boolean(inlineArtifactCall(item));
+}
 
 /** Who HUI delivered a user-role message from when the operator didn't write it, by the header it starts with: a bot's
  * tag, a session's tag or `sessions_send`, a subagent's task (from its parent), a bot's routine or trigger. */
@@ -106,7 +112,7 @@ export function projectChatTranscript(items: readonly TranscriptItem[]): ChatPro
       ordinary = [];
     };
     for (const item of items) {
-      if (item.kind === "tool" && PRESENTATION_TOOLS.has(item.name)) {
+      if (isPresentationTool(item)) {
         flushOrdinary();
         rows.push({ kind: "activity", id: item.id, items: [item] });
       } else ordinary.push(item);

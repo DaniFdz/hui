@@ -16,6 +16,7 @@ import { readRegistry, settleRegistryWrites, type SessionRecord } from "./sessio
 import { SUPERVISOR_SWEEP_MS } from "./coordination/supervisor-guards.ts";
 import { modelMetrics } from "./model-metrics.ts";
 import {
+  artifacts,
   automation,
   automationClockBinding,
   botRegistry,
@@ -57,6 +58,22 @@ function initializeSubagents(): void {
 
 /** A corrupt watcher registry must not stop the gateway, and a watcher whose
  * conversation no longer exists is stopped and forgotten once. */
+/** A corrupt artifact registry must not stop the gateway, and orphaned
+ * conversations' artifacts are pruned once at startup. */
+function initializeArtifacts(): void {
+  void artifacts
+    .initialize()
+    .then(async () => artifacts.prune(new Set((await readRegistry()).map((record) => record.id))))
+    .catch((error: unknown) => {
+      recordDiagnosticEvent({
+        area: "session",
+        level: "error",
+        action: "artifact_recovery_failed",
+        summary: error instanceof Error ? error.message : "Could not recover artifacts.",
+      });
+    });
+}
+
 function initializeWatchers(): void {
   void watchers
     .initialize()
@@ -143,6 +160,7 @@ async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
     summary: "Bots' tool and skill lists could not be checked against their chats; HUI tries again at its next start",
     detail: error instanceof Error ? error.message : String(error),
   }));
+  initializeArtifacts();
   initializeWatchers();
   initializeSubagents();
   initializeFactory();

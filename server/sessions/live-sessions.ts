@@ -20,6 +20,7 @@ import { interruptedRunPrompt } from "./interrupted-run.ts";
 import { CONTINUE_AFTER_ERROR_PROMPT, lastOperatorRequest } from "./digest.ts";
 import { resolveAutonomousMode, type SessionRecord } from "./sessions.ts";
 import type { TaskSuggestion } from "../api/task-suggestions.ts";
+import type { ArtifactSummary } from "../api/artifacts.ts";
 import type { Watcher } from "../api/watchers.ts";
 import type { SecretQuestion } from "../agent-tools/secret-requests.ts";
 import type { QuestionnairePrompt } from "../agent-tools/questionnaires.ts";
@@ -129,6 +130,8 @@ export type SessionSnapshot = {
   subagents: readonly SubagentTaskView[];
   /** Pending `suggest_task` cards; omitted when there are none. */
   suggestions?: readonly TaskSuggestion[];
+  /** Live artifact summaries published by the `artifact` tool; omitted when there are none. */
+  artifacts?: readonly ArtifactSummary[];
   /** HUI-run background watchers for this conversation; omitted when none. */
   watchers?: readonly Watcher[];
   /** A running compaction, or one that ended without a summary; kept until the next turn. */
@@ -387,6 +390,7 @@ export class LiveSessions {
   #readSettings: () => Promise<Settings>;
   #subagentSnapshot: (parentId: string) => readonly SubagentTaskView[] = () => [];
   #suggestionSnapshot: (sessionId: string) => readonly TaskSuggestion[] = () => [];
+  #artifactSnapshot: (sessionId: string) => readonly ArtifactSummary[] = () => [];
   #watcherSnapshot: (sessionId: string) => readonly Watcher[] = () => [];
   #huiQuestions: (sessionId: string) => readonly HuiQuestion[] = () => [];
   /** Told when a session's pending question cards may have changed, so a durable ask can follow each card. */
@@ -591,6 +595,10 @@ export class LiveSessions {
     this.#suggestionSnapshot = provider;
   }
 
+  setArtifactProvider(provider: (sessionId: string) => readonly ArtifactSummary[]): void {
+    this.#artifactSnapshot = provider;
+  }
+
   setWatcherProvider(provider: (sessionId: string) => readonly Watcher[]): void {
     this.#watcherSnapshot = provider;
   }
@@ -747,6 +755,7 @@ export class LiveSessions {
         questions: [],
         subagents: [...this.#subagentSnapshot(id)],
         ...this.#suggestionField(id),
+        ...this.#artifactField(id),
         ...this.#watcherField(id),
         ...(modelMetric ? { modelMetric } : {}),
       };
@@ -766,6 +775,7 @@ export class LiveSessions {
       questions: [...live.questions.values(), ...this.#huiQuestions(id)],
       subagents: [...this.#subagentSnapshot(id)],
       ...this.#suggestionField(id),
+      ...this.#artifactField(id),
       ...this.#watcherField(id),
       ...(live.compaction ? { compaction: live.compaction } : {}),
       ...(live.recovery ? { recovery: live.recovery } : {}),
@@ -776,6 +786,11 @@ export class LiveSessions {
   #suggestionField(id: string): { suggestions?: readonly TaskSuggestion[] } {
     const suggestions = this.#suggestionSnapshot(id);
     return suggestions.length ? { suggestions: [...suggestions] } : {};
+  }
+
+  #artifactField(id: string): { artifacts?: readonly ArtifactSummary[] } {
+    const artifacts = this.#artifactSnapshot(id);
+    return artifacts.length ? { artifacts: [...artifacts] } : {};
   }
 
   #watcherField(id: string): { watchers?: readonly Watcher[] } {

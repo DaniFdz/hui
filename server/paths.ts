@@ -70,6 +70,9 @@ export const AUTOMATION_FILE = join(CONFIG_DIR, "automation.json");
 export const WATCHERS_FILE = join(CONFIG_DIR, "watchers.json");
 export const WATCHER_LOG_DIR = join(CONFIG_DIR, "watchers");
 
+/** Persisted per-conversation artifacts published and updated by agents via the `artifact` tool. */
+export const ARTIFACTS_FILE = join(CONFIG_DIR, "artifacts.json");
+
 /** The Software Factory's own state root: lanes, decisions, follow-ups, pipeline definitions, node artifacts and node
  * memory. It is deliberately its own directory rather than a `CONFIG_DIR` child, because it holds work data and not
  * settings; `HUI_FACTORY_DIR` replaces it whole, the way a worker host points it at its mirror of the gateway's. */
