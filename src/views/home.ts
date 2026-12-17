@@ -6,6 +6,8 @@
  */
 import { formatCount, metricSummary, relativeTime, replyDraft } from "../lib/message-metadata.ts";
 import { renderDirectoryPicker } from "./directory-picker.ts";
+import { renderPicker } from "./settings-picker.ts";
+import { recoveryBannerCopy, recoveryWorkingLabel } from "../lib/recovery.ts";
 import { html, nothing, type TemplateResult } from "lit";
 import { ref } from "lit/directives/ref.js";
 import { repeat } from "lit/directives/repeat.js";
@@ -22,6 +24,8 @@ import type {
   QueueSnapshot,
   RewindTarget,
   RuntimeCompaction,
+  RuntimeRecovery,
+  SessionRecoveryRequest,
   TranscriptAttachment,
   SessionConnection,
   SessionGroup,
@@ -335,6 +339,9 @@ export type HomeProps = {
   runError?: RunErrorNotice;
   onContinueAfterError: () => void;
   onDismissRunError: () => void;
+  /** Active retry countdown or paused recovery state for this session. */
+  recovery?: RuntimeRecovery;
+  onRecoveryAction?: (request: SessionRecoveryRequest) => void;
   onSelectModel: (provider: string, modelId: string) => void;
   onSelectThinking: (level: string) => void;
   onSelectFast: (fast: boolean) => void;
@@ -1452,12 +1459,14 @@ function renderLiveCompaction(compaction: RuntimeCompaction | undefined, onCance
 
 function renderWorkingIndicator(props: HomeProps) {
   if (!props.streaming || props.question || compactionBlocks(props.compaction)) return nothing;
-  const label = workingLabel(props.transcript);
+  const retrying = props.recovery?.phase === "retrying" ? props.recovery : undefined;
+  const label = retrying ? recoveryWorkingLabel(retrying, Date.now()) : workingLabel(props.transcript);
   return html`<div class="chat-group assistant chat-group--working" aria-live="polite">
     <div class="chat-group-messages">
-      <div class="chat-working-indicator" role="status" aria-label=${`Agent activity: ${label}`}>
+      <div class="chat-working-indicator ${retrying ? "chat-working-indicator--recovery" : ""}" role="status" aria-label=${`Agent activity: ${label}`}>
         <span class="chat-working-indicator__mark" aria-hidden="true"><i></i><i></i><i></i></span>
         <span class="chat-working-indicator__label">${label}</span>
+        ${retrying && props.onRecoveryAction ? html`<button type="button" class="btn btn--ghost btn--sm chat-working-indicator__action" @click=${() => props.onRecoveryAction?.({ action: "retry" })}>Retry now</button>` : nothing}
       </div>
     </div>
   </div>`;
@@ -1777,6 +1786,7 @@ function renderComposer(props: HomeProps) {
         if (!props.sending && event.dataTransfer?.files.length) props.onAddAttachments(Array.from(event.dataTransfer.files));
       }}>
       ${renderQuestion(props)}
+      ${renderRecoveryBanner(props, booting || disconnected)}
       ${renderRunError(props, booting || disconnected)}
       ${renderSavedNotice(props)}
       ${props.session?.interrupted && !booting ? html`
@@ -1893,9 +1903,63 @@ function renderComposer(props: HomeProps) {
   `;
 }
 
+function renderRecoveryBanner(props: HomeProps, blocked: boolean) {
+  const recovery = props.recovery;
+  if (!recovery || recovery.phase !== "paused" || props.streaming) return nothing;
+  const view = recoveryBannerCopy(recovery, props.models, Date.now());
+  const act = (request: SessionRecoveryRequest) => props.onRecoveryAction?.(request);
+  const splitRef = (ref: string) => {
+    const slash = ref.indexOf("/");
+    return slash > 0 ? { provider: ref.slice(0, slash), modelId: ref.slice(slash + 1) } : undefined;
+  };
+  const fallbackTarget = view.fallbackRef ? splitRef(view.fallbackRef) : undefined;
+  const switchOptions = props.models
+    .filter((entry) => `${entry.provider}/${entry.id}` !== recovery.model)
+    .map((entry) => ({ value: `${entry.provider}/${entry.id}`, label: entry.name || `${entry.provider}/${entry.id}` }));
+  const disabled = blocked || props.sending;
+  return html`<div class="chat-composer-neighbor-card chat-composer-neighbor-card--warning chat-recovery-notice" role="status">
+    <span class="chat-composer-neighbor-card__icon" aria-hidden="true">${icons.alertTriangle}</span>
+    <div class="chat-recovery-notice__body">
+      <div class="chat-recovery-notice__headline">
+        <strong>${view.title}</strong>
+        <span class="chat-recovery-notice__subtitle">${view.subtitle}</span>
+      </div>
+      ${recovery.detail ? html`<details class="chat-recovery-notice__details">
+        <summary>Details</summary>
+        <pre class="chat-error__diagnostic" tabindex="0" aria-label="Recovery details">${recovery.detail}</pre>
+      </details>` : nothing}
+      <div class="chat-recovery-notice__actions">
+        ${recovery.kind === "quota" && fallbackTarget ? html`<button type="button" class="btn btn--primary btn--sm" ?disabled=${disabled}
+          @click=${() => act({ action: "switch", ...fallbackTarget })}>Continue with ${view.fallbackLabel}</button>` : nothing}
+        <button type="button" class=${`btn btn--sm ${recovery.kind !== "quota" || !fallbackTarget ? "btn--primary" : ""}`} ?disabled=${disabled}
+          @click=${() => act({ action: "retry" })}>Retry now</button>
+        ${recovery.kind === "quota" && view.canAutoResume ? html`<button type="button" class="btn btn--sm" ?disabled=${disabled}
+          @click=${() => act(view.hasAutoResume ? { action: "cancel_auto_resume" } : { action: "auto_resume", ...(recovery.retryAt ? { at: recovery.retryAt } : {}) })}>
+          ${view.hasAutoResume ? "Cancel auto-resume" : view.autoResumeLabel}
+        </button>` : nothing}
+        ${switchOptions.length > 0 ? html`<div class="chat-recovery-notice__picker">${renderPicker({
+          label: "Switch model",
+          value: null,
+          options: switchOptions,
+          disabled,
+          placement: "top",
+          searchable: switchOptions.length > 6,
+          searchPlaceholder: "Switch model…",
+          onChange: (value) => {
+            const target = splitRef(value);
+            if (target) act({ action: "switch", ...target });
+          },
+        })}</div>` : nothing}
+        <button type="button" class="btn btn--ghost btn--sm" ?disabled=${disabled}
+          @click=${() => act({ action: "dismiss" })}>${recovery.kind === "quota" ? "Dismiss" : "Stop waiting"}</button>
+      </div>
+    </div>
+  </div>`;
+}
+
 function renderRunError(props: HomeProps, blocked: boolean) {
   const error = props.runError;
-  if (!error || props.streaming) return nothing;
+  if (!error || props.streaming || props.recovery?.phase === "paused") return nothing;
   const copy = renderCopy(props, error.detail, "run-error", "Copy error");
   return html`<div class="chat-composer-neighbor-card chat-composer-neighbor-card--danger chat-error chat-run-error-notice" role="alert">
     <span class="chat-composer-neighbor-card__icon" aria-hidden="true">${icons.alertTriangle}</span>
@@ -2549,7 +2613,7 @@ function renderHeader(props: HomeProps, session: SessionView) {
           ${props.bot?.onAction ? renderBotHeaderMenu(props.bot) : nothing}
           ${props.onOpenBrowser ? html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn chat-open-browser" aria-label="Open browser view" data-hui-tooltip="Open browser view" ?disabled=${props.connection !== "live"} @click=${props.onOpenBrowser}>${icons.globe}</button>` : nothing}
           ${props.onOpenTerminal ? html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn" aria-label="Open terminal" title="Open terminal" ?disabled=${props.connection !== "live" || props.terminalOpening} @click=${props.onOpenTerminal}>${icons.squareTerminal}</button>` : nothing}
-          ${session.tool === "pi" ? html`<button type="button" class="btn btn--ghost btn--sm session-history-action" ?disabled=${props.connection !== "live" || props.opening || props.streaming || props.continuing || props.transcript.length === 0} @click=${props.onContinue} aria-label="Continue without a prompt">
+          ${session.tool === "pi" || session.tool === "durable" ? html`<button type="button" class="btn btn--ghost btn--sm session-history-action" ?disabled=${props.connection !== "live" || props.opening || props.streaming || props.continuing || props.transcript.length === 0} @click=${props.onContinue} aria-label="Continue without a prompt">
             <span class="session-history-action__icon">${continueIcon}</span><span class="session-history-action__label">${props.continuing ? "Continuing…" : "Continue"}</span>
           </button>` : nothing}
           ${props.onSplitPane ? props.onClosePane ? html`

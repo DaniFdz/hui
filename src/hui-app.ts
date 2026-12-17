@@ -26,6 +26,7 @@ import {
   loadGitCheckout,
   renameSession,
   resumeSession,
+  sendRecoveryAction,
   subscribeSession,
   updateSessionGroup,
   type Attachment,
@@ -33,6 +34,7 @@ import {
   type RuntimeCompaction,
   type RuntimeQuestion,
   type SessionGroup,
+  type SessionRecoveryRequest,
   type SessionStatus,
   type SessionStatusUpdate,
   type SessionView,
@@ -561,7 +563,8 @@ export class HuiApp extends HuiElement {
       // Not on macOS stays not on macOS; otherwise the banner follows the gateway.
       if (!this.embeddedPane && !document.hidden && this.control.power !== null) this.control.pollPower();
       const subagentClockRunning = this.conversation.subagents.some((task) => isSubagentActive(task.status));
-      if (!document.hidden && this.conversation.transcript.length && (subagentClockRunning || ++this.transcriptClockTick % 10 === 0)) this.requestUpdate();
+      const recoveryClockRunning = Boolean(this.conversation.recovery?.retryAt || this.conversation.recovery?.autoResumeAt);
+      if (!document.hidden && (recoveryClockRunning || (this.conversation.transcript.length && (subagentClockRunning || ++this.transcriptClockTick % 10 === 0)))) this.requestUpdate();
       if (!this.embeddedPane && !document.hidden && this.settingsOpen && this.settingsPage === "connection") {
         void this.control.refreshGatewayHealth();
       }
@@ -1551,10 +1554,23 @@ export class HuiApp extends HuiElement {
 
   private currentRunError() {
     const session = this.conversation.selected;
+    if (this.conversation.recovery?.phase === "paused") return undefined;
     const error = session ? latestRunError(this.conversation.transcript, this.conversation.streaming) : undefined;
     if (!session || !error || this.conversation.dismissedRunErrors.has(`${session.id}\0${error.key}`)) return undefined;
     return error;
   }
+
+  private handleRecoveryAction = (request: SessionRecoveryRequest) => {
+    const session = this.conversation.selected;
+    if (!session || this.conversation.connection !== "live") return;
+    this.note = "";
+    this.noteLevel = "info";
+    void sendRecoveryAction(session.id, request).catch((error: unknown) => {
+      if (!isSelectedSession(session.id, this.conversation.selected?.id)) return;
+      this.note = error instanceof Error ? error.message : "Could not complete that recovery action.";
+      this.noteLevel = "error";
+    });
+  };
 
   private dismissRunError = () => {
     const session = this.conversation.selected;
@@ -2710,6 +2726,8 @@ export class HuiApp extends HuiElement {
       runError: this.currentRunError(),
       onContinueAfterError: this.continueAfterError,
       onDismissRunError: this.dismissRunError,
+      recovery: this.conversation.recovery,
+      onRecoveryAction: this.handleRecoveryAction,
       ...this.composer.props(),
       onContinue: this.continueRun,
       onCopy: this.conversation.copy,

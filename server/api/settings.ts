@@ -43,7 +43,7 @@ export const Settings = Type.Object({
   vscode: VscodeSettings, power: Type.Object({ keepAwake: Type.Boolean() }),
   notifications: Type.Object({ tool: Type.Boolean(), runFinished: Type.Boolean(), runFailed: Type.Boolean(), needsInput: Type.Boolean() }),
   models: Type.Object({
-    primary: Type.String(), fallback: Type.String(), utility: Type.String(),
+    primary: Type.String(), fallback: Type.String(), fallbacks: Type.Immutable(Type.Array(Type.String())), utility: Type.String(),
     // Empty follows PI's own defaultThinkingLevel.
     thinking: Type.Union([Type.Literal(""), SavedReasoningLevel]),
     routes: Type.Immutable(Type.Array(Type.Object({

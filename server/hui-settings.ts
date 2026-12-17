@@ -106,7 +106,7 @@ export const DEFAULT_SETTINGS: Settings = {
   vscode: DEFAULT_VSCODE_SETTINGS,
   power: { keepAwake: true },
   notifications: { tool: false, runFinished: false, runFailed: true, needsInput: true },
-  models: { primary: "", fallback: "", utility: "", thinking: "", routes: [] },
+  models: { primary: "", fallback: "", fallbacks: [], utility: "", thinking: "", routes: [] },
   calls: { voice: DEFAULT_GPT_LIVE_VOICE },
   disabledSkills: [],
   disabledPlugins: [],
@@ -195,11 +195,31 @@ function normalizeModelRef(value: unknown): string {
   return ref.length <= 200 && /^[^/\s]+\/\S+$/u.test(ref) ? ref : "";
 }
 
+function normalizeFallbacks(list: unknown, single: string): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  const add = (value: unknown) => {
+    const ref = normalizeModelRef(value);
+    if (!ref || seen.has(ref) || result.length >= 10) return;
+    seen.add(ref);
+    result.push(ref);
+  };
+  if (Array.isArray(list)) {
+    for (const item of list) add(item);
+  } else if (single) {
+    add(single);
+  }
+  return result;
+}
+
 function normalizeModels(value: unknown): Settings["models"] {
   const source = isRecord(value) ? value : {};
+  const legacyFallback = normalizeModelRef(source["fallback"]);
+  const fallbacks = normalizeFallbacks(source["fallbacks"], legacyFallback);
   return {
     primary: normalizeModelRef(source["primary"]),
-    fallback: normalizeModelRef(source["fallback"]),
+    fallback: fallbacks[0] ?? "",
+    fallbacks,
     utility: normalizeModelRef(source["utility"]),
     thinking: savedReasoningLevel(source["thinking"]) ?? "",
     routes: normalizeSubagentRoutes(source["routes"]),

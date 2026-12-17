@@ -810,9 +810,9 @@ The highest-priority ready account is reconsidered for every new request.
 A HUI selection overrides only the matching provider; an empty HUI model list
 selects nothing. Remaining PI models follow the operator's `models.json`
 provider/model selection using the `model-name` extension's rules. HUI owns three model roles over that catalog: **primary** starts
-normal sessions, **fallback** retries a primary failure only when no useful output
-or tool activity has occurred, then returns the session to its own model, and **utility** runs cheap, fast, tool-free calls
+normal sessions, **fallbacks** (`models.fallbacks`, with `models.fallback` mirroring its first entry) is an ordered fallback list—background runs (subagents, bots, routines) automatically fail over stickily through healthy entries on quota, long rate-limit or subscription errors without duplicating prompts, while interactive sessions pause with a 1-click switch to the first healthy fallback, an inline model picker, or auto-resume at the reset time—and **utility** runs cheap, fast, tool-free calls
 for concise (3–6 word, at most 60 character) new-session names in the prompt's language, generated worktree branch names and `/btw`. These settings never rewrite PI files.
+For Pi Durable runs, HUI coordinates upstream provider resilience across every session in the gateway: pre-output rate limits respect `Retry-After` and shared provider cooldowns while replacing the chat's "Working…" indicator with live countdown status (transitioning after 10 minutes to a slow-probe paused state); upstream AI gateway or proxy disconnects pause all sessions targeting that provider and run one shared reconnect probe backed off up to 10 minutes (continuing every 10 minutes), waking every paused session as soon as either the probe or any manual session call succeeds; quota exhaustion fails fast without blind retries; and resuming uses Durable's prompt-free `{ type: "continue" }` primitive without injecting synthetic user turns.
 The same page saves the **default reasoning** new sessions and bots start on:
 PI's levels from Off through Maximum, or **Use PI default** (the default), which
 follows PI's own `defaultThinkingLevel` at the runtime. A model that supports

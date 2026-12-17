@@ -1803,3 +1803,20 @@ test("a skill named later in a message is expanded ahead of it", async () => {
   assert.equal(expandSkill("/plan with $arena", skills, (body) => body.replace("/plan", "Plan:")), `${block}\n\nPlan: with $arena`);
   await rm(baseDir, { recursive: true });
 });
+
+test("continueRun resumes a failed Durable turn without appending a second user message", { timeout: 45_000 }, async (t) => {
+  const f = await fixture(t, { settings: { retry: { enabled: false } } });
+  const session = await startDurable({ cwd: f.cwd, huiSessionId: "durable-continue-run" }, f.host());
+  const firstSettled = nextEvent(session, (event) => event.type === "settled");
+  await session.prompt("E2E_ERROR fail first");
+  await firstSettled;
+  assert.equal(session.transcript().at(-1)?.kind, "error");
+  const userMessagesBefore = session.transcript().filter((entry) => entry.kind === "message" && entry.role === "user").length;
+  assert.equal(userMessagesBefore, 1);
+
+  const resumedSettled = nextEvent(session, (event) => event.type === "settled");
+  await session.continueRun();
+  await resumedSettled;
+  const userMessagesAfter = session.transcript().filter((entry) => entry.kind === "message" && entry.role === "user").length;
+  assert.equal(userMessagesAfter, 1, "prompt-free continue appends no synthetic user message");
+});

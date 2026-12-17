@@ -43,6 +43,8 @@ export type SessionPromptResponse = { "ok": true; "duplicate"?: true; };
 
 export type SessionQueueRequest = ({ "operation": "edit"; "itemId": string; "text": string; }) | ({ "operation": "remove"; "itemId": string; }) | ({ "operation": "move"; "itemId": string; "toIndex": number; }) | ({ "operation": "steer"; "itemId": string; });
 
+export type SessionRecoveryRequest = ({ "action": "retry"; }) | ({ "action": "switch"; "provider": string; "modelId": string; }) | ({ "action": "auto_resume"; "at"?: number; }) | ({ "action": "cancel_auto_resume"; }) | ({ "action": "dismiss"; });
+
 export type SessionResponse = { "session": SessionView; };
 
 export type SessionSearchResult = { "hits": Array<{ "id": string; "snippet": string; "matches": number; }>; "unsearched": Array<{ "worker": string; "error": string; }>; };

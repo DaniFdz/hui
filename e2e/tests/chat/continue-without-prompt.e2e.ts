@@ -1,8 +1,8 @@
-/** Only an SDK-worker session offers Continue without a prompt, and after a finished reply it sends the continuation prompt (CHAT-022). */
+/** Both Pi Durable and SDK-worker sessions offer Continue without a prompt, and after a finished reply it sends the continuation prompt (CHAT-022). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
-test("only an SDK-worker session offers Continue, and after a finished reply it sends the continuation prompt", { tags: ["CHAT-022"] }, async ({ screen, hui }) => {
+test("both Durable and SDK-worker sessions offer Continue, and after a finished reply it sends the continuation prompt", { tags: ["CHAT-022"] }, async ({ screen, hui }) => {
   const message = screen.getByLabel("Message");
   const send = screen.getByRole("button", "Send message");
   const idle = screen.getByLabel("Session status: Idle");
@@ -11,11 +11,16 @@ test("only an SDK-worker session offers Continue, and after a finished reply it 
 
   const durable = await hui.createSession({ title: "Durable continue" });
   await hui.open(`/sessions/${durable.id}`);
+  await expect(idle).toBeVisible();
+  await expect(continueRun).toBeDisabled();
   await message.fill("Hello");
   await send.tap();
   await expect(transcript.getByText("Fixture response.")).toBeVisible();
   await expect(idle).toBeVisible();
-  await expect(continueRun).toBeHidden();
+  await expect(continueRun).toBeEnabled();
+  await continueRun.tap();
+  await expect(transcript.getByText("Continue from where you left off.", { exact: false })).toBeVisible();
+  await expect(idle).toBeVisible();
 
   const sdk = await hui.createSession({ title: "SDK continue", tool: "pi" });
   await hui.open(`/sessions/${sdk.id}`);

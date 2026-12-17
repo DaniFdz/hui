@@ -51,6 +51,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -119,6 +120,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -187,6 +189,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -255,6 +258,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -329,6 +333,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -399,6 +404,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -469,6 +475,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -545,6 +552,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -615,6 +623,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -685,6 +694,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -755,6 +765,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -825,6 +836,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -898,6 +910,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -973,6 +986,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -1043,6 +1057,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -1115,6 +1130,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -1187,6 +1203,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -1257,6 +1274,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -1327,6 +1345,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -1397,6 +1416,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -1469,6 +1489,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -1541,6 +1562,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -1613,6 +1635,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -1685,6 +1708,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -1757,6 +1781,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -1829,6 +1854,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -1901,6 +1927,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -1973,6 +2000,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -2045,6 +2073,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -2117,6 +2146,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -2192,6 +2222,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -2267,6 +2298,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -2340,6 +2372,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -2413,6 +2446,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -2488,6 +2522,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -2560,6 +2595,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -2632,6 +2668,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -2704,6 +2741,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -2776,6 +2814,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -2848,6 +2887,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -2920,6 +2960,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -2992,6 +3033,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -3067,6 +3109,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -3139,6 +3182,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -3212,6 +3256,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -3290,6 +3335,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -3366,6 +3412,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -3439,6 +3486,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -3513,6 +3561,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -3583,6 +3632,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -3653,6 +3703,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -3723,6 +3774,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -3793,6 +3845,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -3863,6 +3916,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -3933,6 +3987,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -4003,6 +4058,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -4073,6 +4129,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -4161,6 +4218,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -4257,6 +4315,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -4333,6 +4392,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -4403,6 +4463,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -4473,6 +4534,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -4543,6 +4605,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -4613,6 +4676,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -4683,6 +4747,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -4753,6 +4818,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -4823,6 +4889,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -4900,6 +4967,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -4972,6 +5040,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -5044,6 +5113,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -5116,6 +5186,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -5188,6 +5259,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -5260,6 +5332,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -5332,6 +5405,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -5404,6 +5478,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -5476,6 +5551,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -5548,6 +5624,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -5620,6 +5697,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -5692,6 +5770,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -5764,6 +5843,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -5836,6 +5916,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -5910,6 +5991,9 @@
       "models": {
         "primary": "openai/model",
         "fallback": "anthropic/model",
+        "fallbacks": [
+          "anthropic/model"
+        ],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -5980,6 +6064,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -6050,6 +6135,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -6120,6 +6206,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -6190,6 +6277,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -6260,6 +6348,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -6330,6 +6419,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -6400,6 +6490,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -6470,6 +6561,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -6540,6 +6632,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -6610,6 +6703,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -6680,6 +6774,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -6750,6 +6845,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -6820,6 +6916,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -6890,6 +6987,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -6960,6 +7058,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -7030,6 +7129,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -7100,6 +7200,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -7170,6 +7271,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -7240,6 +7342,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -7310,6 +7413,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -7380,6 +7484,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -7450,6 +7555,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -7520,6 +7626,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -7595,6 +7702,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -7670,6 +7778,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -7740,6 +7849,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": []
@@ -7852,6 +7962,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "routes": [
@@ -7878,6 +7989,162 @@
             "model": "local/qwen"
           }
         ]
+      },
+      "calls": {
+        "voice": "cove"
+      },
+      "disabledSkills": [],
+      "disabledPlugins": [],
+      "labs": {
+        "denseObservability": false,
+        "detailedDebug": false,
+        "dashboard": false
+      }
+    }
+  },
+  {
+    "input": {
+      "models": {
+        "fallbacks": [
+          "anthropic/claude-sonnet-4-6",
+          "openai/gpt-5.4",
+          "anthropic/claude-sonnet-4-6",
+          "bad-ref"
+        ]
+      }
+    },
+    "expected": {
+      "theme": "claw",
+      "themeMode": "system",
+      "accent": "",
+      "fontUi": "instrument-sans",
+      "fontChat": "instrument-sans",
+      "fontTerminal": "JetBrains Mono",
+      "textScale": 100,
+      "chat": {
+        "messageWidth": "comfortable",
+        "collapseTaskProgress": false,
+        "sendShortcut": "enter",
+        "githubEmbeds": true,
+        "datadogEmbeds": true,
+        "toolMarks": {},
+        "toolIcons": {}
+      },
+      "profileName": "HUI Operator",
+      "profileHandle": "",
+      "branchPrefix": "feature/",
+      "browser": {
+        "enabled": true,
+        "headless": true,
+        "executablePath": "",
+        "mirrorState": false
+      },
+      "codemode": {
+        "enabled": true
+      },
+      "questions": {
+        "timeoutMinutes": 0
+      },
+      "vscode": {
+        "enabled": false,
+        "executable": "",
+        "provider": "auto",
+        "licenseAcceptedAt": ""
+      },
+      "power": {
+        "keepAwake": true
+      },
+      "notifications": {
+        "tool": false,
+        "runFinished": false,
+        "runFailed": true,
+        "needsInput": true
+      },
+      "models": {
+        "primary": "",
+        "fallback": "anthropic/claude-sonnet-4-6",
+        "fallbacks": [
+          "anthropic/claude-sonnet-4-6",
+          "openai/gpt-5.4"
+        ],
+        "utility": "",
+        "thinking": "",
+        "routes": []
+      },
+      "calls": {
+        "voice": "cove"
+      },
+      "disabledSkills": [],
+      "disabledPlugins": [],
+      "labs": {
+        "denseObservability": false,
+        "detailedDebug": false,
+        "dashboard": false
+      }
+    }
+  },
+  {
+    "input": {
+      "models": {
+        "fallback": "anthropic/claude-sonnet-4-6"
+      }
+    },
+    "expected": {
+      "theme": "claw",
+      "themeMode": "system",
+      "accent": "",
+      "fontUi": "instrument-sans",
+      "fontChat": "instrument-sans",
+      "fontTerminal": "JetBrains Mono",
+      "textScale": 100,
+      "chat": {
+        "messageWidth": "comfortable",
+        "collapseTaskProgress": false,
+        "sendShortcut": "enter",
+        "githubEmbeds": true,
+        "datadogEmbeds": true,
+        "toolMarks": {},
+        "toolIcons": {}
+      },
+      "profileName": "HUI Operator",
+      "profileHandle": "",
+      "branchPrefix": "feature/",
+      "browser": {
+        "enabled": true,
+        "headless": true,
+        "executablePath": "",
+        "mirrorState": false
+      },
+      "codemode": {
+        "enabled": true
+      },
+      "questions": {
+        "timeoutMinutes": 0
+      },
+      "vscode": {
+        "enabled": false,
+        "executable": "",
+        "provider": "auto",
+        "licenseAcceptedAt": ""
+      },
+      "power": {
+        "keepAwake": true
+      },
+      "notifications": {
+        "tool": false,
+        "runFinished": false,
+        "runFailed": true,
+        "needsInput": true
+      },
+      "models": {
+        "primary": "",
+        "fallback": "anthropic/claude-sonnet-4-6",
+        "fallbacks": [
+          "anthropic/claude-sonnet-4-6"
+        ],
+        "utility": "",
+        "thinking": "",
+        "routes": []
       },
       "calls": {
         "voice": "cove"

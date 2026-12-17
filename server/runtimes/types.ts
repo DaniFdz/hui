@@ -14,9 +14,9 @@
 import type { TranscriptMetrics } from "./transcript-metrics.ts";
 export type { RuntimeInspection, RuntimeTool, ToolCatalogEntry, ToolsCatalog, SessionTools } from "../api/tools.ts";
 export type {
-  CompactionReason, QueuedMessage, RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQuestion, RuntimeQueue, RuntimeUsage,
+  CompactionReason, QueuedMessage, RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQuestion, RuntimeQueue, RuntimeRecovery, RuntimeUsage,
 } from "../api/session-events.ts";
-import type { CompactionReason, RuntimeCommand, RuntimeModel, RuntimeQuestion, RuntimeQueue, RuntimeUsage } from "../api/session-events.ts";
+import type { CompactionReason, RuntimeCommand, RuntimeModel, RuntimeQuestion, RuntimeQueue, RuntimeRecovery, RuntimeUsage } from "../api/session-events.ts";
 import type { CallRecord } from "../calls-format.ts";
 
 export type RuntimeQuestionResponse = { value: string } | { confirmed: boolean };
@@ -31,6 +31,7 @@ export type RuntimeEvent =
   | { type: "queue_update"; queue: RuntimeQueue }
   | { type: "question"; question: RuntimeQuestion }
   | { type: "notice"; message: string; level: "info" | "warning" | "error"; recovery?: true }
+  | { type: "recovery"; recovery: RuntimeRecovery | null }
   | { type: "turn_start" }
   | { type: "turn_end" }
   /** `blocking` and `background` as in `RuntimeCompaction`; absent, it blocks and is not background. */

@@ -671,10 +671,50 @@ function renderModelsPage(props: SettingsProps) {
     { value: "", label: "Use PI default" },
     ...model.catalog.map((entry) => ({ value: `${entry.provider}/${entry.id}`, label: entry.name })),
   ];
-  const routePicker = (label: string, key: "primary" | "fallback" | "utility") =>
+  const routePicker = (label: string, key: "primary" | "utility") =>
     renderSettingsPicker(label, props.settings.models[key], modelOptions, (value) => {
       props.onChangeModels({ ...props.settings.models, [key]: value });
     });
+  const fallbacks = props.settings.models.fallbacks;
+  const saveFallbacks = (next: string[]) => {
+    props.onChangeModels({ ...props.settings.models, fallback: next[0] ?? "", fallbacks: next });
+  };
+  const labelForRef = (ref: string) => model.catalog.find((entry) => `${entry.provider}/${entry.id}` === ref)?.name ?? ref;
+  const addableFallbacks = model.catalog
+    .map((entry) => ({ value: `${entry.provider}/${entry.id}`, label: entry.name }))
+    .filter((option) => !fallbacks.includes(option.value));
+  const fallbackControl = html`<div class="settings-fallback-list">
+    ${fallbacks.length > 0 ? html`<div class="settings-fallback-list__items" role="list" aria-label="Fallback models">
+      ${fallbacks.map((ref, index) => html`<div class="settings-fallback-list__item" role="listitem">
+        <span class="settings-fallback-list__rank">${index + 1}</span>
+        <span class="settings-fallback-list__label" data-hui-tooltip=${ref}>${labelForRef(ref)}</span>
+        <span class="settings-fallback-list__controls">
+          <button type="button" class="btn btn--ghost btn--sm" aria-label=${`Move ${labelForRef(ref)} up`} ?disabled=${index === 0}
+            @click=${() => {
+              const next = [...fallbacks];
+              [next[index - 1], next[index]] = [next[index]!, next[index - 1]!];
+              saveFallbacks(next);
+            }}>↑</button>
+          <button type="button" class="btn btn--ghost btn--sm" aria-label=${`Move ${labelForRef(ref)} down`} ?disabled=${index === fallbacks.length - 1}
+            @click=${() => {
+              const next = [...fallbacks];
+              [next[index], next[index + 1]] = [next[index + 1]!, next[index]!];
+              saveFallbacks(next);
+            }}>↓</button>
+          <button type="button" class="btn btn--ghost btn--sm" aria-label=${`Remove ${labelForRef(ref)}`}
+            @click=${() => saveFallbacks(fallbacks.filter((item) => item !== ref))}>${icons.close}</button>
+        </span>
+      </div>`)}
+    </div>` : nothing}
+    ${addableFallbacks.length > 0 && fallbacks.length < 10 ? html`<div class="settings-fallback-list__add">
+      ${renderSettingsPicker(
+        fallbacks.length ? "Add fallback model" : "Fallback models",
+        "",
+        [{ value: "", label: fallbacks.length ? "Add another fallback…" : "Add fallback model…" }, ...addableFallbacks],
+        (value) => { if (value && !fallbacks.includes(value)) saveFallbacks([...fallbacks, value]); },
+      )}
+    </div>` : nothing}
+  </div>`;
   const reasoningLevel = props.settings.models.thinking;
   const reasoningSelector = renderEffortSelector({
     label: "Default reasoning",
@@ -715,9 +755,9 @@ function renderModelsPage(props: SettingsProps) {
           routePicker("Primary model", "primary"),
         )}
         ${renderRow(
-          "Fallback model",
-          "Tried when the primary fails before producing useful output. Example: Anthropic Sonnet when OpenAI is unavailable.",
-          routePicker("Fallback model", "fallback"),
+          "Fallback models",
+          "Ordered fallback list. Background runs (subagents, bots, routines) fail over automatically through this list on quota, rate limits or ended subscriptions. Interactive sessions offer a 1-click switch without duplicating your prompt.",
+          fallbackControl,
         )}
         ${renderRow(
           "Utility model",

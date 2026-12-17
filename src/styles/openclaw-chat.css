@@ -199,6 +199,24 @@
 .chat-working-indicator__mark i:nth-child(2) { height: 3px; border-radius: 0; animation: huiWorkingBridge 1.8s ease-in-out infinite; }
 .chat-working-indicator__mark i:nth-child(3) { animation-delay: -.9s; }
 .chat-working-indicator__label { min-width: 0; }
+.chat-working-indicator--recovery { color: var(--text); }
+.chat-working-indicator__action { pointer-events: auto; margin-left: 2px; }
+.chat-composer-neighbor-card--warning { border-color: color-mix(in srgb, var(--warn, #d97706) 45%, var(--border)); background: color-mix(in srgb, var(--warn, #d97706) 8%, var(--card)); }
+.chat-composer-neighbor-card--warning .chat-composer-neighbor-card__icon { color: var(--warn, #d97706); }
+.chat-recovery-notice { align-items: flex-start; gap: 10px; }
+.chat-recovery-notice__body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; min-width: 0; }
+.chat-recovery-notice__headline { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.chat-recovery-notice__subtitle { color: var(--muted); font-size: var(--control-ui-text-sm); line-height: 1.4; }
+.chat-recovery-notice__details summary { color: var(--muted); font-size: var(--control-ui-text-sm); cursor: pointer; }
+.chat-recovery-notice__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.chat-recovery-notice__picker { min-width: 170px; max-width: 240px; }
+.settings-fallback-list { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 420px; }
+.settings-fallback-list__items { display: flex; flex-direction: column; gap: 6px; }
+.settings-fallback-list__item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm, 6px); background: var(--bg-elevated, var(--card)); }
+.settings-fallback-list__rank { color: var(--muted); font: 600 12px/1 var(--font-mono); min-width: 16px; text-align: center; }
+.settings-fallback-list__label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.settings-fallback-list__controls { display: inline-flex; align-items: center; gap: 2px; }
+.settings-fallback-list__add { width: 100%; }
 @keyframes huiWorkingUpright { 0%, 100% { transform: scaleY(1); opacity: 1; } 50% { transform: scaleY(.55); opacity: .6; } }
 @keyframes huiWorkingBridge { 0%, 100% { opacity: .6; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {

@@ -6,25 +6,28 @@ test("Primary, Fallback, Utility and Default reasoning choose their values, say 
   await hui.open("/settings/models");
   await expect(screen.getByText("Saved by HUI and applied to new sessions.")).toBeVisible({ timeout: 60_000 });
   await expect(screen.getByText("The smartest model you have. Speed doesn't matter: it does the real work of new sessions and bots.")).toBeVisible();
-  await expect(screen.getByText("Tried when the primary fails before producing useful output. Example: Anthropic Sonnet when OpenAI is unavailable.")).toBeVisible();
+  await expect(screen.getByText(/^Ordered fallback list\. Background runs/u)).toBeVisible();
   await expect(screen.getByText(/^The fastest model you have, ideally a cheap one\. It names sessions and branches/u)).toBeVisible();
   await expect(screen.getByText("The effort new sessions and new bots start with. A model that supports fewer levels uses the closest one it has. PI's own default applies while this is unset.")).toBeVisible();
 
-  for (const [route, model] of [["Primary model", "Opus fixture"], ["Fallback model", "HUI SDK Fixture"], ["Utility model", "Opus fixture"]] as const) {
+  for (const [route, model] of [["Primary model", "Opus fixture"], ["Utility model", "Opus fixture"]] as const) {
     await screen.getByRole("button", `${route}: Use PI default`).tap();
     await expect.poll(() => hui.textOf(screen.getByLabel(route, { exact: true }))).toMatch(/^\s*Use PI default\s*HUI SDK Fixture\s*HUI Route Fixture\s*Opus fixture\s*$/u);
     await screen.getByLabel(route, { exact: true }).getByText(model, { exact: true }).tap();
     await expect(screen.getByRole("button", `${route}: ${model}`)).toBeVisible();
   }
+  await screen.getByRole("button", "Fallback models: Add fallback model…").tap();
+  await screen.getByLabel("Fallback models", { exact: true }).getByText("HUI SDK Fixture", { exact: true }).tap();
+  await expect(screen.getByLabel("Fallback models", { exact: true }).getByText("HUI SDK Fixture")).toBeVisible();
   await screen.getByLabel("Default reasoning: PI default").tap();
   await screen.getByLabel("Thinking effort").fill("4");
   await expect(screen.getByLabel("Default reasoning: High")).toBeVisible();
   await expect.poll(async () => (await hui.api<{ models: Record<string, unknown> }>("GET", "/__hui/settings")).models)
-    .toEqual({ primary: "hui-e2e/anthropic/claude-opus-5-5", fallback: "hui-e2e/fixture", utility: "hui-e2e/anthropic/claude-opus-5-5", thinking: "high", routes: [] });
+    .toEqual({ primary: "hui-e2e/anthropic/claude-opus-5-5", fallback: "hui-e2e/fixture", fallbacks: ["hui-e2e/fixture"], utility: "hui-e2e/anthropic/claude-opus-5-5", thinking: "high", routes: [] });
 
   await hui.reload();
   await expect(screen.getByRole("button", "Primary model: Opus fixture")).toBeVisible();
-  await expect(screen.getByRole("button", "Fallback model: HUI SDK Fixture")).toBeVisible();
+  await expect(screen.getByLabel("Fallback models", { exact: true }).getByText("HUI SDK Fixture")).toBeVisible();
   await expect(screen.getByRole("button", "Utility model: Opus fixture")).toBeVisible();
   await expect(screen.getByLabel("Default reasoning: High")).toBeVisible();
   await screen.getByLabel("Default reasoning: High").tap();

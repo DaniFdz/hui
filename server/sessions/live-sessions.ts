@@ -21,7 +21,7 @@ import type { TaskSuggestion } from "../api/task-suggestions.ts";
 import type { Watcher } from "../api/watchers.ts";
 import type { SecretQuestion } from "../agent-tools/secret-requests.ts";
 import type { QuestionnairePrompt } from "../agent-tools/questionnaires.ts";
-import type { ProgressCard, SessionStatus } from "../api/sessions.ts";
+import type { ProgressCard, SessionRecoveryRequest, SessionStatus } from "../api/sessions.ts";
 
 /** A question HUI itself asks: a `secret_request` or an `ask_user_question` card. */
 export type HuiQuestion = SecretQuestion | QuestionnairePrompt;
@@ -41,6 +41,7 @@ import type {
   RuntimeQuestionResponse,
   RuntimeCompaction,
   RuntimeQueue,
+  RuntimeRecovery,
   RuntimeRewindTarget,
   RuntimeSession,
   RuntimeUsage,
@@ -100,6 +101,18 @@ export type SessionSnapshot = {
   watchers?: readonly Watcher[];
   /** A running compaction, or one that ended without a summary; kept until the next turn. */
   compaction?: RuntimeCompaction;
+  /** Active retry countdown or paused recovery state for this session. */
+  recovery?: RuntimeRecovery;
+};
+
+/** Provider-level resilience hooks wired by the Durable host in `services.ts`. */
+export type SessionRecoveryHooks = {
+  markUserAttempt?: (sessionId: string) => void;
+  retryNow?: (sessionId: string) => Promise<void>;
+  scheduleAutoResume?: (sessionId: string, at?: number) => RuntimeRecovery | undefined;
+  cancelAutoResume?: (sessionId: string) => RuntimeRecovery | undefined;
+  dismiss?: (sessionId: string) => void;
+  clearSession?: (sessionId: string) => void;
 };
 
 /** Everything a browser watching one session can receive: pi's events, and the
@@ -191,14 +204,13 @@ type Live = {
   followUps: Array<QueuedMessage & { attachments?: readonly PromptAttachment[] }>;
   questions: Map<string, RuntimeQuestion>;
   compaction?: RuntimeCompaction;
+  recovery?: RuntimeRecovery;
   lastPrompt?: { text: string; attachments?: readonly PromptAttachment[] };
   runOrigin?: string;
   runFailed?: boolean;
   stopped?: boolean;
   turnProducedOutput: boolean;
   fallbackAttempted: boolean;
-  /** The session's own model while one turn is retried on the fallback. */
-  fallbackRestore?: RuntimeModel;
   /** A model turn began since the last settlement. Commands settle without
    * one and must not re-report a failure that still ends the transcript. */
   turnStarted?: boolean;
@@ -297,6 +309,77 @@ export class LiveSessions {
   /** Hands a settled conversation to the progress refresher; it never delays the settle. */
   #progressRefresh: (sessionId: string, transcript: readonly TranscriptEntry[]) => void = () => {};
   #aborted: (sessionId: string) => void = () => {};
+  #recoveryHooks: SessionRecoveryHooks | undefined;
+
+  setRecoveryHooks(hooks: SessionRecoveryHooks): void {
+    this.#recoveryHooks = hooks;
+  }
+
+  /** Updates a session's live recovery/pause state and notifies every subscribed browser view. */
+  setRecovery(id: string, recovery: RuntimeRecovery | null): void {
+    const live = this.#live.get(id);
+    if (!live || live.closed) return;
+    const next = recovery ?? undefined;
+    if (JSON.stringify(live.recovery ?? null) === JSON.stringify(next ?? null)) return;
+    live.recovery = next;
+    this.#broadcast(live, { kind: "event", event: { type: "recovery", recovery: next ?? null } });
+  }
+
+  /** Applies an automatic sticky model switch (used for background subagents/bots when a provider hits quota). */
+  async applyAutomaticFallback(id: string, provider: string, modelId: string, fromRef: string, reason: string): Promise<void> {
+    const live = this.#live.get(id);
+    if (!live || live.closed || !live.runtime?.setModel) return;
+    await live.runtime.setModel(provider, modelId);
+    const model = live.runtime.currentModel?.();
+    if (model) {
+      await this.#save(live, { model: `${model.provider}/${model.id}` }, true).catch(() => {});
+      this.#broadcast(live, { kind: "model", model });
+    }
+    this.#broadcast(live, {
+      kind: "event",
+      event: { type: "notice", level: "warning", message: `Switched to ${provider}/${modelId} after ${fromRef} failed: ${reason}`, recovery: true },
+    });
+  }
+
+  /** Handles an explicit operator action from the paused/retrying recovery card without polluting context. */
+  async handleRecoveryAction(id: string, request: SessionRecoveryRequest): Promise<void> {
+    const live = this.#ready(id);
+    if (request.action === "dismiss") {
+      this.#recoveryHooks?.dismiss?.(id);
+      this.setRecovery(id, null);
+      return;
+    }
+    if (request.action === "auto_resume") {
+      if (!this.#recoveryHooks?.scheduleAutoResume) throw new Error("Auto-resume is not available for this runtime.");
+      const updated = this.#recoveryHooks.scheduleAutoResume(id, request.at);
+      if (!updated) throw new Error("That session is not paused for recovery.");
+      return;
+    }
+    if (request.action === "cancel_auto_resume") {
+      this.#recoveryHooks?.cancelAutoResume?.(id);
+      return;
+    }
+    if (request.action === "switch") {
+      const provider = request.provider.trim();
+      const modelId = request.modelId.trim();
+      if (!provider || !modelId) throw new Error("A provider and model id are required.");
+      if (live.promptPending || live.runtime?.isStreaming) {
+        await this.abort(id);
+      }
+      this.#recoveryHooks?.clearSession?.(id);
+      this.setRecovery(id, null);
+      await this.setModel(id, provider, modelId);
+      await this.continueRun(id);
+      return;
+    }
+    // `retry`: wake an active backoff sleep or resume a paused session immediately via prompt-free continue.
+    if (this.#recoveryHooks?.retryNow) {
+      await this.#recoveryHooks.retryNow(id);
+      return;
+    }
+    this.setRecovery(id, null);
+    await this.continueRun(id);
+  }
 
   /** Injectable so the state machine can be exercised without waiting to boot a
    * real tool. A single runtime stands in for one tool, an array for several. */
@@ -554,6 +637,7 @@ export class LiveSessions {
       ...this.#suggestionField(id),
       ...this.#watcherField(id),
       ...(live.compaction ? { compaction: live.compaction } : {}),
+      ...(live.recovery ? { recovery: live.recovery } : {}),
     };
   }
 
@@ -670,6 +754,8 @@ export class LiveSessions {
     live.stopped = undefined;
     live.turnProducedOutput = false;
     live.fallbackAttempted = false;
+    this.#recoveryHooks?.markUserAttempt?.(id);
+    if (live.recovery) this.setRecovery(id, null);
     // Every screen on this session gets the prompt before the run is announced: a chat
     // that hears "running" first treats the finished turn above as live and redraws it,
     // and one that never hears the prompt (sent by a routine, a subagent, an automation
@@ -725,11 +811,19 @@ export class LiveSessions {
     await this.#save(live, { updatedAt: new Date().toISOString() }).catch(() => {});
   }
 
-  /** Resumes a run HUI recorded but never saw end, or one whose last answer failed. A failed answer stays out of the
-   * model's context, so it needs the request it was handling restated rather than a nudge at a conversation that
-   * looks finished. */
+  /** Resumes a paused or failed run. Runtimes that support prompt-free continuation (Pi Durable) resume directly on
+   * the existing context without injecting a synthetic user prompt; legacy PI sessions fall back to restating the
+   * interrupted request. */
   async continueInterrupted(id: string, automatic = false): Promise<void> {
     const live = this.#ready(id);
+    if (live.recovery?.phase === "paused") {
+      await this.handleRecoveryAction(id, { action: "retry" });
+      return;
+    }
+    if (!live.record.runStartedAt && live.runtime?.continueRun && live.transcript.findLast((entry) => entry.kind !== "compaction")?.kind === "error") {
+      await this.continueRun(id);
+      return;
+    }
     let original: string | undefined;
     if (live.record.runStartedAt) {
       original = live.record.runPrompt?.trim() || undefined;
@@ -867,6 +961,8 @@ export class LiveSessions {
       runRecoveryAttempts: undefined,
     });
     live.stopped = true;
+    this.#recoveryHooks?.dismiss?.(id);
+    if (live.recovery) this.setRecovery(id, null);
     await live.runtime.abort();
     this.#aborted(id);
     live.promptPending = false;
@@ -1605,6 +1701,10 @@ export class LiveSessions {
       live.runFailed = live.loggedRunError !== undefined || live.transcript.at(-1)?.kind === "error";
       live.turnStarted = undefined;
       live.loggedRunError = undefined;
+      if (live.recovery?.phase === "retrying") {
+        live.recovery = undefined;
+        this.#broadcast(live, { kind: "event", event: { type: "recovery", recovery: null } });
+      }
       this.#clearRunMarker(live);
       this.#setStatus(live, this.#reported(live));
       void this.#routeSettledTurn(live, runtime);
@@ -1620,6 +1720,10 @@ export class LiveSessions {
       this.#setStatus(live, this.#reported(live));
     } else if (event.type === "text") {
       live.turnProducedOutput = true;
+      if (live.recovery?.phase === "retrying") {
+        live.recovery = undefined;
+        this.#broadcast(live, { kind: "event", event: { type: "recovery", recovery: null } });
+      }
       const last = live.transcript.at(-1);
       if (last?.kind === "message" && last.role === "assistant") {
         live.transcript[live.transcript.length - 1] = { ...last, text: last.text + event.delta };
@@ -1628,6 +1732,10 @@ export class LiveSessions {
       }
     } else if (event.type === "thinking") {
       live.turnProducedOutput = true;
+      if (live.recovery?.phase === "retrying") {
+        live.recovery = undefined;
+        this.#broadcast(live, { kind: "event", event: { type: "recovery", recovery: null } });
+      }
       const last = live.transcript.at(-1);
       if (last?.kind === "thinking") {
         live.transcript[live.transcript.length - 1] = { ...last, text: last.text + event.delta };
@@ -1636,6 +1744,10 @@ export class LiveSessions {
       }
     } else if (event.type === "tool_start") {
       live.turnProducedOutput = true;
+      if (live.recovery?.phase === "retrying") {
+        live.recovery = undefined;
+        this.#broadcast(live, { kind: "event", event: { type: "recovery", recovery: null } });
+      }
       recordDiagnosticEvent({ area: "runtime", level: "info", action: "tool_start", summary: `Tool started: ${event.name}`, sessionId: live.record.id });
       live.transcript.push({
         kind: "tool",
@@ -1675,6 +1787,8 @@ export class LiveSessions {
     } else if (event.type === "question") {
       live.questions.set(event.question.id, event.question);
       this.#setStatus(live, this.#reported(live));
+    } else if (event.type === "recovery") {
+      live.recovery = event.recovery ?? undefined;
     } else if (event.type === "notice") {
       recordDiagnosticEvent({ area: "runtime", level: event.level, action: "notice", summary: `Runtime reported a ${event.level} notice`, detail: event.message, sessionId: live.record.id });
     } else if (event.type === "error") {
@@ -1697,21 +1811,20 @@ export class LiveSessions {
 
   async #routeSettledTurn(live: Live, runtime: RuntimeSession): Promise<void> {
     this.#progressRefresh(live.record.id, live.transcript);
-    await this.#restoreAfterFallback(live, runtime);
-    const retried = await this.#retryWithFallback(live, runtime).catch(() => false);
+    const retried = await this.#retryBackgroundWithFallback(live, runtime).catch(() => false);
     if (!retried) {
-      if (live.readers === 0) this.#setUnread(live, true);
+      if (live.readers === 0 && !live.recovery) this.#setUnread(live, true);
       await this.#queueGoalContinuation(live);
       const continued = await this.#drainFollowUp(live);
-      if (!continued && this.#reported(live) === "idle" && live.followUps.length === 0) this.#endRun(live, live.runFailed === true);
+      if (!continued && !live.recovery && this.#reported(live) === "idle" && live.followUps.length === 0) this.#endRun(live, live.runFailed === true);
       this.#closeIfReleased(live);
     }
   }
 
-  /** An active goal whose turn ended cleanly gets the next one from the queue. A stop, a failed run, an open
-   * question or input already waiting ends the pursuit here: the operator's next message picks it up. */
+  /** An active goal whose turn ended cleanly gets the next one from the queue. A stop, a failed run, a paused
+   * recovery, an open question or input already waiting ends the pursuit here: the operator's next message picks it up. */
   async #queueGoalContinuation(live: Live): Promise<void> {
-    if (live.runFailed || live.stopped || live.questions.size || live.followUps.length || live.record.worker) return;
+    if (live.runFailed || live.stopped || live.recovery?.phase === "paused" || live.questions.size || live.followUps.length || live.record.worker) return;
     const text = await this.#goalContinuation(live.record.id).catch(() => undefined);
     if (!text || live.closed) return;
     live.followUps.push({ id: crypto.randomUUID(), text, mode: "followUp" });
@@ -1721,43 +1834,62 @@ export class LiveSessions {
   #closeIfReleased(live: Live): void {
     if (
       live.releaseWhenUnread && live.readers === 0 && live.followUps.length === 0 &&
-      this.#reported(live) === "idle" && this.#live.get(live.record.id) === live
+      !live.recovery && this.#reported(live) === "idle" && this.#live.get(live.record.id) === live
     ) {
       this.close(live.record.id);
     }
   }
 
-  async #retryWithFallback(live: Live, runtime: RuntimeSession): Promise<boolean> {
+  /** Background sessions (subagents and bots) running on runtimes without Durable's request-level resilience fail over
+   * stickily through the ordered fallback list instead of dying or reverting back to the failed model. Interactive
+   * sessions never switch models silently; they offer a 1-click switch on the recovery banner instead. */
+  async #retryBackgroundWithFallback(live: Live, runtime: RuntimeSession): Promise<boolean> {
+    const isBackground = Boolean(live.record.parentId || live.record.bot);
     if (
-      live.closed || live.runtime !== runtime || live.fallbackAttempted || this.#compactionBlocks(live) ||
-      live.turnProducedOutput || !live.lastPrompt || runtime.isStreaming ||
+      !isBackground || live.closed || live.runtime !== runtime || live.fallbackAttempted || this.#compactionBlocks(live) ||
+      live.turnProducedOutput || runtime.isStreaming ||
       live.transcript.at(-1)?.kind !== "error" || !runtime.setModel
     ) return false;
     const routes = (await this.#readSettings()).models;
     const current = runtime.currentModel?.();
     const currentRef = current ? `${current.provider}/${current.id}` : live.record.model ?? "";
-    if (!routes.fallback || routes.fallback === currentRef || (routes.primary && currentRef !== routes.primary)) return false;
-    const separator = routes.fallback.indexOf("/");
-    if (separator < 1) return false;
+    const candidates = [
+      ...routes.fallbacks,
+      ...(routes.fallback && !routes.fallbacks.includes(routes.fallback) ? [routes.fallback] : []),
+      ...(routes.primary && currentRef !== routes.primary ? [routes.primary] : []),
+    ];
+    const nextRef = candidates.find((ref) => ref && ref !== currentRef && ref.indexOf("/") > 0);
+    if (!nextRef) return false;
+    const separator = nextRef.indexOf("/");
     live.fallbackAttempted = true;
-    if (current) live.fallbackRestore = current;
-    const prompt = live.lastPrompt;
     this.#broadcast(live, {
       kind: "event",
-      event: { type: "notice", level: "warning", message: `Primary model failed before producing output. Retrying with ${routes.fallback}.`, recovery: true },
+      event: { type: "notice", level: "warning", message: `Switched to ${nextRef} after ${currentRef || "model"} failed.`, recovery: true },
     });
     try {
-      await runtime.setModel(routes.fallback.slice(0, separator), routes.fallback.slice(separator + 1));
+      await runtime.setModel(nextRef.slice(0, separator), nextRef.slice(separator + 1));
+      const switched = runtime.currentModel?.();
+      if (switched) {
+        await this.#save(live, { model: `${switched.provider}/${switched.id}` }, true).catch(() => {});
+        this.#broadcast(live, { kind: "model", model: switched });
+      }
       live.promptPending = true;
       live.turnProducedOutput = false;
       this.#setStatus(live, "running");
-      live.submissions += 1;
-      try { await runtime.prompt(prompt.text, prompt.attachments); }
-      finally { live.submissions -= 1; }
+      if (runtime.continueRun) {
+        await runtime.continueRun();
+      } else if (live.lastPrompt) {
+        live.submissions += 1;
+        try { await runtime.prompt(live.lastPrompt.text, live.lastPrompt.attachments); }
+        finally { live.submissions -= 1; }
+      } else {
+        live.promptPending = false;
+        this.#setStatus(live, this.#reported(live));
+        return false;
+      }
       return true;
     } catch (error) {
       live.promptPending = false;
-      await this.#restoreAfterFallback(live, runtime);
       this.#setStatus(live, this.#reported(live));
       recordDiagnosticEvent({ area: "session", level: "error", action: "fallback_failed", summary: "Fallback retry failed", detail: failureDetail(error), sessionId: live.record.id });
       this.#broadcast(live, {
@@ -1765,19 +1897,6 @@ export class LiveSessions {
         event: { type: "error", message: error instanceof Error ? error.message : "The fallback model failed." },
       });
       return false;
-    }
-  }
-
-  /** The fallback answers one failed turn; the session keeps its own model. */
-  async #restoreAfterFallback(live: Live, runtime: RuntimeSession): Promise<void> {
-    const model = live.fallbackRestore;
-    if (!model || live.runtime !== runtime || !runtime.setModel) return;
-    live.fallbackRestore = undefined;
-    try {
-      await runtime.setModel(model.provider, model.id);
-      this.#broadcast(live, { kind: "model", model: runtime.currentModel?.() ?? model });
-    } catch (error) {
-      recordDiagnosticEvent({ area: "session", level: "error", action: "fallback_restore_failed", summary: "Could not switch back from the fallback model", detail: failureDetail(error), sessionId: live.record.id });
     }
   }
 

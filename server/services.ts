@@ -480,6 +480,44 @@ registerAgentToolHandler(async (invocation) => {
 const providerService = new ProviderService(undefined, invalidateModelCatalog);
 export const providerRoutes = createProviderRoutes({ providerService });
 
+const resilience = durableHost().configureResilience({
+  isBackgroundSession: async (sessionId) => {
+    const record = (await readRegistry()).find((entry) => entry.id === sessionId);
+    return Boolean(record?.parentId || record?.bot);
+  },
+  readFallbackModels: async () => {
+    const { primary, fallbacks } = (await readHuiSettings()).models;
+    return { primary, fallbacks };
+  },
+  lookupQuotaReset: async (provider) => {
+    const quota = await providerService.quota(provider).catch(() => undefined);
+    if (!quota || quota.status !== "available") return undefined;
+    const now = Date.now();
+    const exhausted = quota.windows.filter((window) => window.usedPercent >= 95 && typeof window.resetAt === "number" && window.resetAt > now);
+    const pool = exhausted.length ? exhausted : quota.windows.filter((window) => typeof window.resetAt === "number" && window.resetAt > now);
+    return pool.reduce<number | undefined>((soonest, window) => (soonest === undefined || window.resetAt! < soonest ? window.resetAt! : soonest), undefined);
+  },
+  onSessionRecovery: (sessionId, recovery) => liveSessions.setRecovery(sessionId, recovery),
+  onResumeSession: async (sessionId) => {
+    const record = (await readRegistry()).find((entry) => entry.id === sessionId);
+    if (record) liveSessions.ensure(record);
+    await liveSessions.booted(sessionId);
+    await liveSessions.continueRun(sessionId);
+  },
+  onAutoFallback: async (sessionId, next) => {
+    await liveSessions.applyAutomaticFallback(sessionId, next.provider, next.id, next.fromRef, next.reason);
+  },
+  onDiagnostic: (entry) => recordDiagnosticEvent({ area: "runtime", ...entry }),
+});
+liveSessions.setRecoveryHooks({
+  markUserAttempt: (sessionId) => resilience.markUserAttempt(sessionId),
+  retryNow: (sessionId) => resilience.retryNow(sessionId),
+  scheduleAutoResume: (sessionId, at) => resilience.scheduleAutoResume(sessionId, at),
+  cancelAutoResume: (sessionId) => resilience.cancelAutoResume(sessionId),
+  dismiss: (sessionId) => resilience.dismiss(sessionId),
+  clearSession: (sessionId) => resilience.clearSession(sessionId),
+});
+
 /** GPT-Live calls with bots over the ChatGPT login (HUI-18): the credential stays here, audio goes browser ↔ ChatGPT.
  * A call's quick questions go to the bot's helper (its utility model); its record goes to the bot's chat at the end. */
 const callBroker = new CallBroker({

@@ -10,7 +10,7 @@ import type {
 /** One question's answer from the questionnaire card: chosen labels and typed text. */
 export type QuestionnaireReply = { selected: readonly string[]; custom?: string };
 import type { CallRecord } from "./schema/calls.ts";
-import type { RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQueue as QueueSnapshot, RuntimeUsage, SessionCommandsResponse, SessionModelResponse, SessionModelsResponse, SessionThinkingResponse, SideQuestionResult, SubagentTaskView } from "./schema/session-events.ts";
+import type { RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQueue as QueueSnapshot, RuntimeRecovery, RuntimeUsage, SessionCommandsResponse, SessionModelResponse, SessionModelsResponse, SessionThinkingResponse, SideQuestionResult, SubagentTaskView } from "./schema/session-events.ts";
 import type { TaskSuggestion } from "./schema/task-suggestions.ts";
 import type { Watcher } from "./schema/watchers.ts";
 import { CLIENT_HEADERS, fetchJson, RESPONSE_TIMEOUT_MS, trackedFetch } from "./request.ts";
@@ -20,7 +20,7 @@ import { GatewayHttpError, isGatewayUnavailable } from "./gateway-error.ts";
 
 export type { SessionGoal, SessionGroup, SessionList, SessionSearchResult, SessionStatus, SessionView, SubagentStatus, WorktreeProgress } from "./schema/sessions.ts";
 export type {
-  QueuedMessage, RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQueue as QueueSnapshot, RuntimeUsage, SubagentTaskView,
+  QueuedMessage, RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQueue as QueueSnapshot, RuntimeRecovery, RuntimeUsage, SubagentTaskView,
 } from "./schema/session-events.ts";
 
 const SESSIONS_URL = "/__hui/sessions";
@@ -29,9 +29,9 @@ const CREATE_SESSION_TIMEOUT_MS = 120_000;
 const SESSION_STREAM_GONE = 4404;
 const SESSION_STATUSES_URL = `${SESSIONS_URL}/events`;
 
-import type { SessionQueueRequest, SessionStatusUpdate } from "./schema/sessions.ts";
+import type { SessionQueueRequest, SessionRecoveryRequest, SessionStatusUpdate } from "./schema/sessions.ts";
 import type { GitCheckoutInfo, GitCheckoutResponse } from "./schema/local-paths.ts";
-export type { SessionStatusUpdate } from "./schema/sessions.ts";
+export type { SessionRecoveryRequest, SessionStatusUpdate } from "./schema/sessions.ts";
 export type { GitCheckoutInfo } from "./schema/local-paths.ts";
 
 /** `url` is an opaque gateway route (or a local data URL while pending) for images. */
@@ -86,6 +86,7 @@ export type RuntimeEvent =
   | { type: "queue_update"; queue: QueueSnapshot }
   | { type: "question"; question: RuntimeQuestion }
   | { type: "notice"; message: string; level?: "info" | "warning" | "error"; recovery?: true }
+  | { type: "recovery"; recovery: RuntimeRecovery | null }
   | { type: "thinking_level"; level: string }
   | { type: "turn_start" }
   | { type: "turn_end" }
@@ -144,6 +145,8 @@ export type SessionSnapshot = {
   watchers?: Watcher[];
   /** A running compaction, or one that ended without a summary. */
   compaction?: RuntimeCompaction;
+  /** Live retry countdown or paused recovery state for this session. */
+  recovery?: RuntimeRecovery;
 };
 
 export type SessionStreamSnapshot = Omit<SessionSnapshot, "transcript"> & { transcript?: TranscriptEntry[] };
@@ -375,6 +378,14 @@ export async function continueSession(id: string): Promise<void> {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: "{}",
+  });
+}
+
+export async function sendRecoveryAction(id: string, request: SessionRecoveryRequest): Promise<void> {
+  await fetchJson<{ ok?: boolean }>(`${SESSIONS_URL}/${encodeURIComponent(id)}/recovery`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(request),
   });
 }
 

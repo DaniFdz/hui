@@ -244,10 +244,21 @@ const server = createServer(async (request, response) => {
   // A recovery turn ("The previous run was interrupted while handling this request: …") quotes the request the
   // interrupted run was answering, so the markers below must not fail it a second time: it answers the continuation.
   const recovering = source.includes("The previous run was interrupted while handling this request:");
-  // PI retries 5xx answers and messages that look transient, so E2E_ERROR_LONG fails at once with a 400, and its
-  // message is longer than the run error card's summary, so the card offers Details.
-  if (!recovering && source.includes("E2E_ERROR_LONG")) return json(response, 400, { type: "error", error: { type: "invalid_request_error",
-    message: `fixture provider error: ${"the fixture refuses this request on purpose; ".repeat(4)}see the fixture for why` } });
+  const failKey = clientSessionId ?? source;
+  // PI retries 5xx answers and messages that look transient, so E2E_ERROR_LONG fails at once with a 400 on its first
+  // attempt per session, and its message is longer than the run error card's summary, so the card offers Details.
+  if (!recovering && source.includes("E2E_ERROR_LONG") && !failedOnce.has(`long:${failKey}`)) {
+    failedOnce.add(`long:${failKey}`);
+    return json(response, 400, { type: "error", error: { type: "invalid_request_error",
+      message: `fixture provider error: ${"the fixture refuses this request on purpose; ".repeat(4)}see the fixture for why` } });
+  }
+  // E2E_QUOTA_MODEL simulates quota exhaustion on the default fixture model with a 1-hour Retry-After header; switching
+  // to any other model answers cleanly.
+  if (!recovering && source.includes("E2E_QUOTA_MODEL") && body.model === "fixture") {
+    response.writeHead(402, { "content-type": "application/json", "retry-after": "3600" });
+    return response.end(JSON.stringify({ type: "error", error: { type: "insufficient_quota",
+      message: "insufficient_quota: plan credits exhausted for fixture model" } }));
+  }
   // E2E_ERROR_QUOTA fails at once with a 400 whose message names the quota, as a provider out of credits does, so a
   // routine's run records the rate-limit kind that needs the operator.
   if (!recovering && source.includes("E2E_ERROR_QUOTA")) return json(response, 400, { type: "error", error: { type: "invalid_request_error",
@@ -258,10 +269,9 @@ const server = createServer(async (request, response) => {
   }
   // E2E_PRIMARY_ERROR fails only the primary fixture model, so the run falls back to another model that answers it.
   if (!recovering && source.includes("E2E_PRIMARY_ERROR") && body.model === "fixture") return json(response, 500, { type: "error", error: { type: "api_error", message: "fixture provider error" } });
-  if (!recovering && source.includes("E2E_ERROR")) return json(response, 500, { type: "error", error: { type: "api_error", message: "fixture provider error" } });
+  if (!recovering && source.includes("E2E_ERROR") && !source.includes("E2E_ERROR_LONG")) return json(response, 500, { type: "error", error: { type: "api_error", message: "fixture provider error" } });
   // E2E_FAIL_ONCE fails the first run of each session that mentions it, so a journey can watch a recovered run
   // finish. It is an expired key rather than E2E_ERROR's retryable 500, because the run has to fail, not be retried.
-  const failKey = clientSessionId ?? source;
   if (!naming && source.includes("E2E_FAIL_ONCE") && !failedOnce.has(failKey)) {
     failedOnce.add(failKey);
     return json(response, 401, { type: "error", error: { type: "authentication_error", message: "fixture provider: the API key expired" } });

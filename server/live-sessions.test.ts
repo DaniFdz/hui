@@ -871,7 +871,7 @@ test("a run end names the message that started its run, through recoveries and s
   manager.disposeAll();
 });
 
-test("continue after a failed answer restates the request the run was handling", async () => {
+test("continue after a failed answer uses prompt-free continueRun when supported and restates only on legacy runtimes", async () => {
   const started: FakeSession[] = [];
   const manager = new LiveSessions(factory(started));
   manager.ensure(recordFor("continue-failed"));
@@ -884,14 +884,19 @@ test("continue after a failed answer restates the request the run was handling",
   started[0]!.emit({ type: "history" });
 
   await manager.continueInterrupted("continue-failed");
+  assert.equal(started[0]!.continuations, 1, "resumes prompt-free via continueRun without polluting context");
+  assert.deepEqual(started[0]!.prompts, [], "no synthetic user message is appended");
+  started[0]!.emit({ type: "settled" });
+
+  // Legacy runtime without continueRun still falls back to restating the original request.
+  (started[0]! as Partial<RuntimeSession>).continueRun = undefined;
+  await manager.continueInterrupted("continue-failed");
   assert.equal(
     started[0]!.prompts.at(-1),
     "The previous run was interrupted while handling this request:\n\nUse pup\n\nReview the latest transcript and workspace state, finish the unfinished task, and avoid repeating work that is already complete.",
   );
   const stored = (await readRegistry()).find((session) => session.id === "continue-failed");
   assert.equal(stored?.runPrompt, "Use pup");
-  // Settle the resumed run so the marker it wrote cannot reach another test file: a registry record left
-  // mid-run is one a later gateway would try to recover by booting a real runtime for it.
   started[0]!.emit({ type: "settled" });
   await waitForStored(manager, "continue-failed", "the run marker to be cleared", (record) => !record?.runStartedAt);
   manager.disposeAll();
@@ -991,49 +996,76 @@ test("a turn that settles unwatched while a read is still being saved is marked 
   manager.disposeAll();
 });
 
-test("a primary failure before output retries once on the configured fallback", async () => {
+test("background sessions fail over stickily through ordered fallbacks without duplicating prompts, while interactive sessions switch only when requested", async () => {
   const started: FakeSession[] = [];
-  let retried!: () => void;
-  const retryAccepted = new Promise<void>((resolve) => { retried = resolve; });
   const runtime = factory(started);
   const manager = new LiveSessions(runtime, undefined, async () => ({
     ...DEFAULT_SETTINGS,
-    models: { primary: "openai/gpt", fallback: "anthropic/sonnet", utility: "openai/tiny", thinking: "", routes: [] },
+    models: { primary: "openai/gpt", fallback: "anthropic/sonnet", fallbacks: ["anthropic/sonnet"], utility: "openai/tiny", thinking: "", routes: [] },
   }));
-  manager.ensure(recordFor("fallback"));
-  await waitForBoot(manager, "fallback");
-  const session = started[0]!;
-  await session.setModel("openai", "gpt");
-  session.switched = [];
-  const originalPrompt = session.prompt.bind(session);
-  session.prompt = async (text, attachments) => {
-    await originalPrompt(text, attachments);
-    if (session.prompts.length === 2) retried();
-  };
 
+  // 1. Background session (subagent) fails over automatically, stickily, and prompt-free.
+  let bgContinued!: () => void;
+  const bgRetryAccepted = new Promise<void>((resolve) => { bgContinued = resolve; });
+  manager.ensure({ ...recordFor("bg-fallback"), parentId: "parent-1" });
+  await waitForBoot(manager, "bg-fallback");
+  const bgSession = started[0]!;
+  await bgSession.setModel("openai", "gpt");
+  bgSession.switched = [];
+  const origBgContinue = bgSession.continueRun!.bind(bgSession);
+  bgSession.continueRun = async () => {
+    await origBgContinue();
+    bgContinued();
+  };
   const notices: unknown[] = [];
-  manager.subscribe("fallback", (message) => { if (message.kind === "event" && message.event.type === "notice") notices.push(message.event); });
-  await manager.prompt("fallback", "keep working");
-  session.history = [
+  manager.subscribe("bg-fallback", (message) => { if (message.kind === "event" && message.event.type === "notice") notices.push(message.event); });
+  await manager.prompt("bg-fallback", "keep working");
+  bgSession.history = [
     { kind: "message", role: "user", text: "keep working" },
     { kind: "error", message: "provider unavailable" },
   ];
-  session.emit({ type: "settled" });
-  await retryAccepted;
+  bgSession.emit({ type: "settled" });
+  await bgRetryAccepted;
 
-  assert.deepEqual(notices, [{ type: "notice", level: "warning", message: "Primary model failed before producing output. Retrying with anthropic/sonnet.", recovery: true }]);
-  assert.deepEqual(session.switched, ["anthropic/sonnet"]);
-  assert.deepEqual(session.prompts, ["keep working", "keep working"]);
-  const restored = new Promise<void>((resolve) => {
-    const unsubscribe = manager.subscribe("fallback", (message) => {
-      if (message.kind === "model") { unsubscribe(); resolve(); }
-    });
+  assert.deepEqual(notices, [{ type: "notice", level: "warning", message: "Switched to anthropic/sonnet after openai/gpt failed.", recovery: true }]);
+  assert.deepEqual(bgSession.switched, ["anthropic/sonnet"]);
+  assert.deepEqual(bgSession.prompts, ["keep working"], "no duplicate prompt sent on fallback");
+  assert.equal(bgSession.continuations, 1, "continued prompt-free on fallback");
+  bgSession.emit({ type: "settled" });
+  assert.deepEqual(bgSession.switched, ["anthropic/sonnet"], "stays on fallback instead of reverting to the dead primary");
+
+  // 2. Interactive session never switches silently; explicit recovery switch changes model stickily and continues prompt-free.
+  manager.ensure(recordFor("interactive-fallback"));
+  await waitForBoot(manager, "interactive-fallback");
+  const userSession = started[1]!;
+  await userSession.setModel("openai", "gpt");
+  userSession.switched = [];
+  await manager.prompt("interactive-fallback", "analyze this");
+  userSession.history = [
+    { kind: "message", role: "user", text: "analyze this" },
+    { kind: "error", message: "quota reached" },
+  ];
+  userSession.emit({ type: "settled" });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(userSession.switched, [], "interactive session does not silently switch models");
+  assert.deepEqual(userSession.prompts, ["analyze this"]);
+
+  manager.setRecovery("interactive-fallback", {
+    kind: "quota",
+    phase: "paused",
+    provider: "openai",
+    model: "openai/gpt",
+    message: "Quota reached on openai/gpt",
+    suggestedFallback: "anthropic/sonnet",
   });
-  session.history.push({ kind: "error", message: "fallback unavailable" });
-  session.emit({ type: "settled" });
-  assert.deepEqual(session.prompts, ["keep working", "keep working"], "fallback is attempted only once");
-  await restored;
-  assert.deepEqual(session.switched, ["anthropic/sonnet", "openai/gpt"], "the session returns to its own model");
+  assert.equal(manager.snapshot("interactive-fallback").recovery?.kind, "quota");
+
+  await manager.handleRecoveryAction("interactive-fallback", { action: "switch", provider: "anthropic", modelId: "sonnet" });
+  assert.deepEqual(userSession.switched, ["anthropic/sonnet"]);
+  assert.equal(userSession.continuations, 1, "switches and continues prompt-free");
+  assert.equal(manager.snapshot("interactive-fallback").recovery, undefined);
+  userSession.emit({ type: "settled" });
+  manager.disposeAll();
 });
 
 test("the manager closes the prompt race before a runtime reports streaming", async () => {

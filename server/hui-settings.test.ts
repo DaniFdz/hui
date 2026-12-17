@@ -23,6 +23,7 @@ test("missing HUI settings use defaults", async () => {
   assert.deepEqual((await readHuiSettingsAt(join(directory, "missing.json"))).models, {
     primary: "",
     fallback: "",
+    fallbacks: [],
     utility: "",
     thinking: "",
     routes: [],
@@ -42,6 +43,7 @@ test("normalizes HUI-owned model routes", async () => {
   assert.deepEqual((await readHuiSettingsAt(path)).models, {
     primary: "openai/gpt-5.6-luna",
     fallback: "anthropic/claude-haiku-4-5",
+    fallbacks: ["anthropic/claude-haiku-4-5"],
     utility: "",
     thinking: "",
     routes: [],

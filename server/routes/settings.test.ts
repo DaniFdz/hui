@@ -57,6 +57,7 @@ type OriginalSettings = {
   models: {
     primary: string;
     fallback: string;
+    fallbacks: readonly string[];
     utility: string;
     thinking: "" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
     routes: readonly {
