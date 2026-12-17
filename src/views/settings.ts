@@ -733,7 +733,6 @@ function renderModelsPage(props: SettingsProps) {
           if (Number.isInteger(from)) reorderFallback(from, index);
         }}
       >
-        <span class="settings-fallback-list__grip" aria-hidden="true">⋮⋮</span>
         <span class="settings-fallback-list__rank">${index + 1}</span>
         <span class="settings-fallback-list__meta">
           <span class="settings-fallback-list__label">${labelForRef(ref)}</span>
