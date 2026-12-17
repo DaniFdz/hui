@@ -10,7 +10,7 @@ import type { BotService } from "../bots/service.ts";
 import { reply, type JsonResult, type RouteRequest } from "../http/route.ts";
 import type { RouteSchema } from "../api/index.ts";
 import { SessionTools, ToolsError, routeSchemas as toolsRouteSchemas } from "../api/tools.ts";
-import { isAutonomousMode, SessionAutonomousResponse, SessionConnectResponse, SessionError, SessionFastResponse, SessionOk, SessionPromptResponse, SessionResponse, SessionTimeSplit, sessionActionRouteSchemas, type AutonomousMode } from "../api/sessions.ts";
+import { isAutonomousMode, SessionAutonomousResponse, SessionConnectResponse, SessionError, SessionFastResponse, SessionOk, SessionPromptResponse, SessionResponse, SessionTimeSplit, sessionActionRouteSchemas, type AutonomousMode, type SessionRecoveryRequest } from "../api/sessions.ts";
 import { readSessionTimeSplit, SessionTimeSplitError } from "../sessions/time-split.ts";
 import { SessionClearResponse, SessionCommandsResponse, SessionModelResponse, SessionModelsResponse, SessionOpenResponse, SessionThinkingResponse, SideQuestionResult, routeSchemas as sessionEventRouteSchemas } from "../api/session-events.ts";
 
@@ -41,7 +41,7 @@ export const routeSchemas: RouteSchema[] = [
 
 /** Session actions and live catalogs, all addressed by HUI's own session id. */
 const SESSION_ACTION =
-  /^\/__hui\/sessions\/([^/]+)\/(open|prompt|continue|resume|steer|steer-now|follow-up|btw|queue|events|connect|models|commands|time-split|tools|model|thinking|fast|connectors|autonomous|question|abort|clear|reload|compact|rewind|fork|goal|progress)$/;
+  /^\/__hui\/sessions\/([^/]+)\/(open|prompt|continue|resume|recovery|steer|steer-now|follow-up|btw|queue|events|connect|models|commands|time-split|tools|model|thinking|fast|connectors|autonomous|question|abort|clear|reload|compact|rewind|fork|goal|progress)$/;
 
 export function createSessionActionRoutes(deps: {
   lifecycle: Pick<ReturnType<typeof createSessionLifecycle>, "updateSession" | "forkRequest" | "forkFromSession">;
@@ -428,6 +428,35 @@ export function createSessionActionRoutes(deps: {
         } catch (error) {
           return reply(SessionError, {
             error: error instanceof Error ? error.message : "PI could not continue that session.",
+          }, error instanceof SessionBusyError ? 409 : 400);
+        }
+      }
+      if (action[2] === "recovery" && method === "POST") {
+        try {
+          if (!liveSessions.ensure(record)) {
+            return reply(SessionError, { error: `unknown session: ${id}` }, 404);
+          }
+          const body = (await request.json()) as Record<string, unknown> | null;
+          const act = body?.["action"];
+          let req: SessionRecoveryRequest;
+          if (act === "retry" || act === "cancel_auto_resume" || act === "dismiss") {
+            req = { action: act };
+          } else if (act === "auto_resume") {
+            const at = typeof body?.["at"] === "number" && Number.isFinite(body["at"]) ? body["at"] : undefined;
+            req = { action: "auto_resume", ...(at === undefined ? {} : { at }) };
+          } else if (act === "switch") {
+            const provider = typeof body?.["provider"] === "string" ? body["provider"].trim() : "";
+            const modelId = typeof body?.["modelId"] === "string" ? body["modelId"].trim() : "";
+            if (!provider || !modelId) throw new Error("A provider and model id are required.");
+            req = { action: "switch", provider, modelId };
+          } else {
+            throw new Error("Unknown recovery action.");
+          }
+          await liveSessions.handleRecoveryAction(id, req);
+          return reply(SessionOk, { ok: true });
+        } catch (error) {
+          return reply(SessionError, {
+            error: error instanceof Error ? error.message : "Could not complete that recovery action.",
           }, error instanceof SessionBusyError ? 409 : 400);
         }
       }

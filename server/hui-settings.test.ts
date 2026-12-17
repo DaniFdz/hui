@@ -23,6 +23,7 @@ test("missing HUI settings use defaults", async () => {
   assert.deepEqual((await readHuiSettingsAt(join(directory, "missing.json"))).models, {
     primary: "",
     fallback: "",
+    fallbacks: [],
     utility: "",
     thinking: "",
     retryAttempts: 3,
@@ -42,8 +43,8 @@ test("normalizes HUI-owned model routes", async () => {
   }));
   assert.deepEqual((await readHuiSettingsAt(path)).models, {
     primary: "openai/gpt-5.6-luna",
-    // Derived from the primary: the stored fallback names another model, and no read hands that back.
-    fallback: "openai/gpt-5.6-luna",
+    fallback: "anthropic/claude-haiku-4-5",
+    fallbacks: ["anthropic/claude-haiku-4-5"],
     utility: "",
     thinking: "",
     retryAttempts: 3,
@@ -51,18 +52,19 @@ test("normalizes HUI-owned model routes", async () => {
   });
 });
 
-test("no primary leaves a stored fallback empty too, so nothing survives a read", async () => {
+test("a stored legacy fallback migrates into ordered fallbacks even without a primary", async () => {
   const directory = await mkdtemp(join(tmpdir(), "hui-settings-"));
   const path = join(directory, "settings.json");
   await writeFile(path, JSON.stringify({ models: { primary: "", fallback: "anthropic/claude-haiku-4-5" } }));
   assert.deepEqual((await readHuiSettingsAt(path)).models, {
     primary: "",
-    fallback: "",
+    fallback: "anthropic/claude-haiku-4-5",
+    fallbacks: ["anthropic/claude-haiku-4-5"],
     utility: "",
     thinking: "",
     retryAttempts: 3,
     routes: [],
-  }, "a fallback is only ever the primary, and there is none");
+  });
 });
 
 test("a route without a model inherits the caller's model; a malformed one is dropped", () => {

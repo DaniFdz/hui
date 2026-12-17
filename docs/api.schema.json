@@ -13518,6 +13518,76 @@
         }
       }
     },
+    "RuntimeRecovery": {
+      "type": "object",
+      "required": [
+        "kind",
+        "phase",
+        "provider",
+        "message"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/RuntimeRecoveryKind"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "retrying"
+            },
+            {
+              "type": "string",
+              "const": "paused"
+            }
+          ]
+        },
+        "provider": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "attempt": {
+          "type": "number"
+        },
+        "retryAt": {
+          "type": "number"
+        },
+        "autoResumeAt": {
+          "type": "number"
+        },
+        "suggestedFallback": {
+          "type": "string"
+        }
+      }
+    },
+    "RuntimeRecoveryKind": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "rate_limit"
+        },
+        {
+          "type": "string",
+          "const": "quota"
+        },
+        {
+          "type": "string",
+          "const": "gateway_disconnected"
+        },
+        {
+          "type": "string",
+          "const": "retrying"
+        }
+      ]
+    },
     "RuntimeTool": {
       "type": "object",
       "required": [
@@ -14167,6 +14237,29 @@
             },
             "message": {
               "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "recovery"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "recovery"
+            },
+            "recovery": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RuntimeRecovery"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           }
         },
@@ -14948,6 +15041,81 @@
         }
       ]
     },
+    "SessionRecoveryRequest": {
+      "anyOf": [
+        {
+          "type": "object",
+          "required": [
+            "action"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "retry"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "action",
+            "provider",
+            "modelId"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "switch"
+            },
+            "provider": {
+              "type": "string"
+            },
+            "modelId": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "action"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "auto_resume"
+            },
+            "at": {
+              "type": "number"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "action"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "cancel_auto_resume"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "action"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "dismiss"
+            }
+          }
+        }
+      ]
+    },
     "SessionResponse": {
       "type": "object",
       "required": [
@@ -15071,6 +15239,9 @@
         },
         "compaction": {
           "$ref": "#/$defs/RuntimeCompaction"
+        },
+        "recovery": {
+          "$ref": "#/$defs/RuntimeRecovery"
         },
         "modelMetric": {
           "$ref": "#/$defs/ModelMetric"
@@ -15495,6 +15666,9 @@
         },
         "compaction": {
           "$ref": "#/$defs/RuntimeCompaction"
+        },
+        "recovery": {
+          "$ref": "#/$defs/RuntimeRecovery"
         },
         "modelMetric": {
           "$ref": "#/$defs/ModelMetric"
@@ -16023,6 +16197,7 @@
           "required": [
             "primary",
             "fallback",
+            "fallbacks",
             "utility",
             "thinking",
             "retryAttempts",
@@ -16033,8 +16208,13 @@
               "type": "string"
             },
             "fallback": {
-              "type": "string",
-              "description": "Derived from the primary: the fallback model is always whatever models.primary is. Kept for compatibility."
+              "type": "string"
+            },
+            "fallbacks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             },
             "utility": {
               "type": "string"
@@ -20084,6 +20264,7 @@
       "SessionOk",
       "SessionPromptResponse",
       "SessionQueueRequest",
+      "SessionRecoveryRequest",
       "SessionResponse",
       "SessionSearchResult",
       "SessionStatus",
@@ -20107,6 +20288,8 @@
       "RuntimeModel",
       "RuntimeQuestion",
       "RuntimeQueue",
+      "RuntimeRecovery",
+      "RuntimeRecoveryKind",
       "RuntimeUsage",
       "SessionBtwRequest",
       "SessionClearResponse",
@@ -22273,6 +22456,16 @@
       "path": "/__hui/sessions/:id/queue",
       "request": {
         "$ref": "#/$defs/SessionQueueRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/SessionOk"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/sessions/:id/recovery",
+      "request": {
+        "$ref": "#/$defs/SessionRecoveryRequest"
       },
       "response": {
         "$ref": "#/$defs/SessionOk"

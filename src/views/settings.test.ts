@@ -187,9 +187,9 @@ test("every page this file renders opens with its own intro", () => {
   }
 });
 
-test("the Fallback row draws the primary's catalog name through the row value, and PI default while none is chosen", () => {
-  const page = (primary: string) => text(renderSettingsMainContent({
-    settings: { ...settings(), models: { ...DEFAULT_SETTINGS.models, primary } },
+test("the Fallback models row renders ordered catalog names with their refs, and omits duplicate refs for unlisted models", () => {
+  const page = (fallbacks: string[]) => text(renderSettingsMainContent({
+    settings: { ...settings(), models: { ...DEFAULT_SETTINGS.models, fallback: fallbacks[0] ?? "", fallbacks } },
     page: "models",
     pi: {
       settings: { path: "/pi/settings.json", exists: true, resources: [], skillRoots: [] },
@@ -198,10 +198,11 @@ test("the Fallback row draws the primary's catalog name through the row value, a
       diagnostics: [],
     },
   } as unknown as SettingsProps));
-  // The page's own row value, which carries the styling and the phone's wrapping; the words are the picker's unset one.
-  assert.match(page(""), /class="settings-row__value"[^>]*data-testid="settings-fallback-model"\s*>PI default</u);
-  assert.match(page("hui-e2e/anthropic/claude-opus-5-5"), /class="settings-row__value"[^>]*data-testid="settings-fallback-model"\s*>Opus fixture</u);
-  assert.match(page("openai/gone-from-the-catalog"), /data-testid="settings-fallback-model"\s*>openai\/gone-from-the-catalog</u, "a ref the catalog does not hold stays readable");
+  assert.doesNotMatch(page([]), /class="settings-fallback-list__items"/u);
+  const withCatalog = page(["hui-e2e/anthropic/claude-opus-5-5", "openai/gone-from-the-catalog"]);
+  assert.match(withCatalog, /class="settings-fallback-list__label">Opus fixture<\/span>\s*<span class="settings-fallback-list__ref">hui-e2e\/anthropic\/claude-opus-5-5<\/span>/u);
+  assert.match(withCatalog, /class="settings-fallback-list__label">openai\/gone-from-the-catalog<\/span>/u, "a ref the catalog does not hold stays readable");
+  assert.doesNotMatch(withCatalog, /class="settings-fallback-list__ref">openai\/gone-from-the-catalog<\/span>/u, "unlisted refs are not duplicated");
 });
 
 test("notifications settings normalize the push switch and its optional subject", () => {

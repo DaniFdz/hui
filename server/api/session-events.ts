@@ -124,6 +124,25 @@ export const RuntimeCompaction = Type.Object({
 }, { $id: "RuntimeCompaction" });
 export type RuntimeCompaction = Static<typeof RuntimeCompaction>;
 
+export const RuntimeRecoveryKind = Type.Union([
+  Type.Literal("rate_limit"), Type.Literal("quota"), Type.Literal("gateway_disconnected"), Type.Literal("retrying"),
+], { $id: "RuntimeRecoveryKind" });
+export type RuntimeRecoveryKind = Static<typeof RuntimeRecoveryKind>;
+
+export const RuntimeRecovery = Type.Object({
+  kind: RuntimeRecoveryKind,
+  phase: Type.Union([Type.Literal("retrying"), Type.Literal("paused")]),
+  provider: Type.String(),
+  model: Type.Optional(Type.String()),
+  message: Type.String(),
+  detail: Type.Optional(Type.String()),
+  attempt: Type.Optional(Type.Number()),
+  retryAt: Type.Optional(Type.Number()),
+  autoResumeAt: Type.Optional(Type.Number()),
+  suggestedFallback: Type.Optional(Type.String()),
+}, { $id: "RuntimeRecovery" });
+export type RuntimeRecovery = Static<typeof RuntimeRecovery>;
+
 /** One tool call of a helper, as its Agent Monitor card draws it: bounded words and an output preview for the step
  * info card. Everything is absent when it is unknown, never an empty string or a zero. */
 export const SubagentStep = Type.Object({
@@ -167,6 +186,7 @@ export const SessionSnapshot = Type.Object({
   suggestions: Type.Optional(Type.Immutable(Type.Array(TaskSuggestion))),
   watchers: Type.Optional(Type.Immutable(Type.Array(Watcher))),
   compaction: Type.Optional(RuntimeCompaction),
+  recovery: Type.Optional(RuntimeRecovery),
   /** The session's latest measured model request; absent when it has measured none, never an empty object. */
   modelMetric: Type.Optional(ModelMetric),
 }, { $id: "SessionSnapshot" });
@@ -192,6 +212,7 @@ export const SessionEvent = Type.Union([
     type: Type.Literal("compaction_end"), reason: CompactionReason,
     outcome: Type.Union([Type.Literal("done"), Type.Literal("failed"), Type.Literal("cancelled")]), willRetry: Type.Boolean(), message: Type.Optional(Type.String()),
   }),
+  Type.Object({ type: Type.Literal("recovery"), recovery: Type.Union([RuntimeRecovery, Type.Null()]) }),
   Type.Object({ type: Type.Literal("model_metric"), metric: ModelMetric }),
   Type.Object({ type: Type.Literal("settled"), historyRefreshed: Type.Optional(Type.Boolean()) }),
   Type.Object({ type: Type.Literal("error"), message: Type.String() }),

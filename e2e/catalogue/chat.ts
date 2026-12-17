@@ -257,7 +257,7 @@ const cases: UseCase[] = [
     id: "CHAT-020",
     title: "See a run error and continue from it",
     behaviour:
-      'A run that ends on a provider or runtime error keeps the error inside its activity trail\'s Steps list and shows an alert card above the composer with the message (Details for a long one), Copy error, Continue and Dismiss error. Continue restates the request the failed run was handling in a recovery turn ("The previous run was interrupted while handling this request: …") and the card goes; Dismiss error hides it for this page load only, so a reload shows it again until a new turn starts.',
+      'A run that ends on a provider or runtime error keeps the error inside its activity trail\'s Steps list and shows an alert card above the composer with the message (Details for a long one), Copy error, Continue and Dismiss error. On Pi Durable, Continue resumes directly on the existing context without appending a synthetic user message and the card goes; Dismiss error hides it for this page load only, so a reload shows it again until a new turn starts.',
     spec: ["SPEC.md#live-chat-projection"],
     surfaces: ["route:POST /__hui/sessions/:id/continue", "item:error"],
     journeys: ["chat-composer"],
@@ -279,7 +279,7 @@ const cases: UseCase[] = [
     id: "CHAT-022",
     title: "Continue a conversation without a prompt",
     behaviour:
-      'A session on PI\'s SDK worker shows Continue ("Continue without a prompt") in the header, disabled while the transcript is empty or a run is busy. When the branch already ends with a finished reply, it sends one explicit continuation prompt ("Continue from where you left off. …") and the agent answers it. A Pi Durable session has no prompt-free continuation, so its header has no Continue; the gateway continues it from the Dashboard\'s Resume with HUI\'s continuation prompt, which appends that prompt as a normal user turn.',
+      'A session on PI\'s SDK worker shows Continue ("Continue without a prompt") in the header, disabled while the transcript is empty or a run is busy. When the branch already ends with a finished reply, it sends one explicit continuation prompt ("Continue from where you left off. …") and the agent answers it. A Pi Durable session keeps its header free of Continue and resumes prompt-free through its recovery card, error notice Continue, or Dashboard Resume.',
     spec: ["SPEC.md#behaviour", "SPEC.md#new-sessions-run-on-pi-durable"],
     surfaces: ["route:POST /__hui/sessions/:id/resume"],
     journeys: ["rewind-continue", "continue-error-toast"],
@@ -1211,6 +1211,17 @@ const cases: UseCase[] = [
       "docs/api.md#post-__huisessionsidfollow-up",
     ],
     surfaces: ["route:POST /__hui/sessions/:id/follow-up"],
+    journeys: ["chat-composer"],
+    web: "required",
+    phone: "required",
+  },
+  {
+    id: "CHAT-105",
+    title: "Recover cleanly from quota exhaustion, rate limits and gateway disconnects",
+    behaviour:
+      'When a Durable session hits quota exhaustion, a long rate limit or an upstream AI gateway disconnect, HUI pauses it without polluting the transcript and shows a recovery card above the composer with the reason, countdown/reset time, Details ("Recovery details"), Retry now, Switch model, Auto-resume when a reset time is known, and a 1-click "Continue with <fallback>" button that switches stickily and resumes prompt-free.',
+    spec: ["SPEC.md#live-chat-projection", "docs/api.md#post-__huisessionsidrecovery"],
+    surfaces: ["route:POST /__hui/sessions/:id/recovery"],
     journeys: ["chat-composer"],
     web: "required",
     phone: "required",

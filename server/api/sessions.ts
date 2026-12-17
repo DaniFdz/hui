@@ -347,6 +347,15 @@ export const SessionQueueRequest = Type.Union([
 ], { $id: "SessionQueueRequest" });
 export type SessionQueueRequest = Static<typeof SessionQueueRequest>;
 
+export const SessionRecoveryRequest = Type.Union([
+  Type.Object({ action: Type.Literal("retry") }),
+  Type.Object({ action: Type.Literal("switch"), provider: Type.String(), modelId: Type.String() }),
+  Type.Object({ action: Type.Literal("auto_resume"), at: Type.Optional(Type.Number()) }),
+  Type.Object({ action: Type.Literal("cancel_auto_resume") }),
+  Type.Object({ action: Type.Literal("dismiss") }),
+], { $id: "SessionRecoveryRequest" });
+export type SessionRecoveryRequest = Static<typeof SessionRecoveryRequest>;
+
 export const SessionStatusUpdate = Type.Object({
   id: Type.String(), status: SessionStatus, unread: Type.Optional(Type.Boolean()), creating: Type.Optional(WorktreeProgress),
   creationError: Type.Optional(Type.String()), title: Type.Optional(Type.String()), progress: Type.Optional(ProgressCard),
@@ -382,6 +391,7 @@ export const sessionActionRouteSchemas = [
   { method: "POST", path: "/__hui/sessions/:id/connectors", request: SessionConnectorsRequest, response: SessionResponse },
   { method: "POST", path: "/__hui/sessions/:id/autonomous", request: SessionAutonomousRequest, response: SessionAutonomousResponse },
   { method: "POST", path: "/__hui/sessions/:id/queue", request: SessionQueueRequest, response: SessionOk },
+  { method: "POST", path: "/__hui/sessions/:id/recovery", request: SessionRecoveryRequest, response: SessionOk },
   { method: "POST", path: "/__hui/sessions/:id/goal", request: SessionGoalRequest, response: SessionResponse },
   { method: "GET", path: "/__hui/sessions/:id/time-split", response: SessionTimeSplit },
 ];
