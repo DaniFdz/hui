@@ -1,11 +1,12 @@
 /**
  * The Bots tab: the sidebar roster, the Bots landing board (an overview of the
  * visible bots from the roster's own data and no seed data, each bot card
- * expandable to the delegated session and nested-subagent tree it started, and
- * no outputs), a bot's side panel (its overview, after OpenAI's Dots, and the
- * Routines, Triggers, Tools and Settings pages its rows open, the last three in
- * `bot-triggers.ts`, `bot-tools.ts` and `bot-settings.ts`; its resizable edge
- * and Expand) and the archive and delete confirmations.
+ * expandable to the live session and nested-subagent tree it started, with
+ * finished work left to the bot panel, and no outputs), a bot's side panel (its
+ * overview, after OpenAI's Dots, and the Routines, Triggers, Tools and Settings
+ * pages its rows open, the last three in `bot-triggers.ts`, `bot-tools.ts` and
+ * `bot-settings.ts`; its resizable edge and Expand) and the archive and delete
+ * confirmations.
  * Rendering only; every read and write is a prop callback owned by `hui-app.ts`,
  * and a drag only moves the panel's edge until it ends. The bot's chat is the
  * ordinary session pane (`renderHome`) with a bot header, not a fork.
@@ -436,21 +437,24 @@ function renderBoardBot(card: BotsBoardBot, props: BotsBoardProps) {
   const { bot } = card;
   const activity = card.activityLabel;
   const title = bot.title ? `, ${bot.title}` : "";
-  const sessionLabel = card.sessions === 0 ? "No sessions" : `${card.sessions} ${card.sessions === 1 ? "session" : "sessions"}`;
+  // The stat row prints only what is live: the session stat while the bot has sessions in flight and each crew pill
+  // while its count is above zero, so a bot with nothing live reads No active work instead of an empty session count.
+  const sessionStat = card.sessions > 0 ? `${card.sessions} ${card.sessions === 1 ? "active session" : "active sessions"}` : undefined;
   const statuses = [
     { tone: "working", text: `${card.working} working`, count: card.working },
     { tone: "waiting", text: `${card.waiting} waiting`, count: card.waiting },
     { tone: "failed", text: `${card.failed} failed`, count: card.failed },
   ].filter(({ count }) => count > 0);
-  const statusLabel = statuses.map(({ text }) => `, ${text}`).join("");
+  const statParts = [...(sessionStat ? [sessionStat] : []), ...statuses.map(({ text }) => text)];
+  const statsLabel = statParts.length ? statParts.join(", ") : "No active work";
   const expanded = props.expandedBotId === bot.id;
   const crewId = boardCrewId(bot.id);
-  const delegatedLabel = card.delegated === 1 ? "delegated node" : "delegated nodes";
+  const delegatedLabel = card.delegated === 1 ? "active node" : "active nodes";
   const toggleLabel = `${expanded ? "Hide" : "Show"} ${card.delegated} ${delegatedLabel} by ${card.name}`;
   return html`<li class="bot-board__cell${expanded ? " bot-board__cell--expanded" : ""}" data-bot-id=${bot.id} style=${`--bot-color: ${card.color}`}>
     <div class="bot-board__card">
       <a class="bot-card" href=${navigationPath({ kind: "bot", id: bot.id })}
-        aria-label=${`Open ${card.name}'s chat${title}: ${activity}, ${sessionLabel}${statusLabel}`}
+        aria-label=${`Open ${card.name}'s chat${title}: ${activity}, ${statsLabel}`}
         @click=${(event: MouseEvent) => {
           if (!followsBoardLink(event)) return;
           event.preventDefault();
@@ -461,8 +465,9 @@ function renderBoardBot(card: BotsBoardBot, props: BotsBoardProps) {
           <span class="bot-card__name" data-hui-tooltip=${card.name}>${card.name}</span>
           <span class="bot-card__meta">${bot.title ? `${bot.title} · ${activity}` : activity}</span>
           <span class="bot-card__stats">
-            <span class="bot-card__stat">${sessionLabel}</span>
-            ${statuses.map(({ tone, text }) => html`<span class="bot-card__stat bot-card__stat--${tone}">${text}</span>`)}
+            ${statParts.length
+              ? html`${sessionStat ? html`<span class="bot-card__stat">${sessionStat}</span>` : nothing}${statuses.map(({ tone, text }) => html`<span class="bot-card__stat bot-card__stat--${tone}">${text}</span>`)}`
+              : html`<span class="bot-card__stat">No active work</span>`}
           </span>
         </span>
       </a>
@@ -473,10 +478,10 @@ function renderBoardBot(card: BotsBoardBot, props: BotsBoardProps) {
       </button>
     </div>
     ${expanded
-      ? html`<div class="bot-board__crew" id=${crewId} role="region" aria-label=${`${card.name}'s delegated tree`} data-testid="bot-crew">
+      ? html`<div class="bot-board__crew" id=${crewId} role="region" aria-label=${`${card.name}'s active sessions and subagents`} data-testid="bot-crew">
           ${card.crew.length
             ? html`<hui-agent-tree .roots=${card.crew} .activeSessionId=${""} .now=${props.now} .onOpenSession=${props.onOpenSession}></hui-agent-tree>`
-            : html`<p class="bot-board__crew-empty">${card.name} has not delegated any sessions or subagents yet.</p>`}
+            : html`<p class="bot-board__crew-empty">${card.name} has no active sessions or subagents.</p>`}
         </div>`
       : nothing}
   </li>`;
@@ -514,7 +519,7 @@ export function renderBotsBoard(props: BotsBoardProps) {
     : html`<div class="bot-board__intro">
         <div class="bot-board__intro-copy">
           <h2 class="bot-board__title">Bots at a glance</h2>
-          <p class="bot-board__lead">Every bot you run. Open a bot to see the sessions and subagents it delegates to.</p>
+          <p class="bot-board__lead">Every bot you run. Open a bot to see the sessions and subagents it is working on.</p>
         </div>
         <button type="button" class="btn primary bot-board__create" @click=${props.onCreate}>Create a bot</button>
       </div>`;
@@ -534,7 +539,7 @@ export function renderBotsBoard(props: BotsBoardProps) {
             <h3 class="bot-board__lane-title" id="bots-board-lane-bots">Your bots</h3>
             <div class="bot-board__fleet">
               <span class="bot-board__fleet-count">${summary.bots} ${summary.bots === 1 ? "bot" : "bots"}</span>
-              <span class="bot-board__fleet-count">${summary.delegated} delegated</span>
+              <span class="bot-board__fleet-count">${summary.delegated} active</span>
               ${summary.working > 0 ? html`<span class="bot-board__pill bot-board__pill--working">${summary.working} working</span>` : nothing}
               ${summary.waiting > 0 ? html`<span class="bot-board__pill bot-board__pill--waiting">${summary.waiting} waiting</span>` : nothing}
               ${summary.failed > 0 ? html`<span class="bot-board__pill bot-board__pill--failed">${summary.failed} failed</span>` : nothing}

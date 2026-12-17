@@ -62,12 +62,15 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   with **Search sessions** always visible directly below the sidebar header;
   selecting Bots opens `/bots` with the roster, **Search bots**, New bot and its
   menu, and its landing in the main area is the bot board, an overview of the
-  visible bots: a heading row with the fleet summary (N bots, N delegated, and
+  visible bots: a heading row with the fleet summary (N bots, N active, and
   working, waiting and failed pills only while each count is above zero) and a
-  card for every visible bot, each showing its sessions and working/waiting/failed
-  crew counts and expandable to the tree of sessions and nested subagents it
-  delegates to (only one crew open at a time, so expanding another bot closes the
-  open one) (decision below), with no Delegated sessions lane and no Outputs
+  card for every visible bot, each showing its active session count only while
+  that count is above zero and its working/waiting/failed live crew counts, its
+  stat row reading *No active work* when it has nothing live, and expandable to
+  the tree of live sessions and nested subagents it delegates to (only one crew
+  open at a time, so
+  expanding another bot closes the open one) (decision below), with no Delegated
+  sessions lane and no Outputs
   section, empty with *Your first bot starts here*, **Create a bot** and a
   decorative ghost overview of bot cards while no bot exists;
   selecting Sessions opens `/new-session` with the New Session form and
@@ -3847,19 +3850,27 @@ right-hand panel, unified between bots and sessions.
 - **Bots destination.** `/bots` is a route of its own: its landing is the bot
   board, drawn from the gateway's own bots, the session registry and their
   started-session work queues with no seed data. It is an overview of the visible
-  bots: a heading row with *Your bots* and the fleet summary (N bots, N
-  delegated, and working / waiting / failed pills only while each count is above
-  zero); a responsive grid of cards, one per visible bot (face, name with its
-  full text in a tooltip, activity, its session count and its working / waiting /
-  failed crew counts, nested subagents included), each with an expand toggle.
-  Expanding a bot draws, under
-  its card, that bot's delegated tree in an affectUI Agent Crew layout: the
-  sessions it started and any direct subagents side by side on wide screens, each
-  with its nested subagents indented underneath, recursively and with no cap,
-  where every node is a card (status, model, activity and its own fold controls)
-  that opens its session; a bot that started nothing says so. Only one crew is
-  open at a time: expanding another bot closes the open one. Collapsed cards cost
-  no tree DOM. There is no Delegated sessions lane and no Outputs section. A bot
+  bots: a heading row with *Your bots* and the fleet summary (N bots, N active,
+  and working / waiting / failed pills only while each count is above zero); a
+  responsive grid of cards, one per visible bot (face, name with its full text in
+  a tooltip, activity, its in-flight session count only while that count is above
+  zero and its working / waiting / failed crew counts, nested subagents included,
+  the stat row reading *No active work* in their place when the bot has nothing
+  live), each with an expand toggle.
+  The board counts and draws live work only: its cards drop a finished session
+  and the crew folds away every finished branch, as the bot panel's Tree mode
+  does. Finished work lives in the bot panel's Work lanes (Needs you, Working,
+  Recent) and behind its Tree mode's *Show N finished* toggle, never on the
+  board. Expanding a bot draws, under
+  its card, that bot's live crew tree in an affectUI Agent Crew layout: the live
+  sessions it started and any live direct subagents side by side on wide
+  screens, each with its live nested subagents indented underneath, recursively
+  and with no cap, where every node is a card (status, model, activity and its
+  own fold controls) that opens its session; a finished node that still holds
+  live work stays for what it carries, and a bot with no live work says so. Only
+  one crew is open at a time: expanding another bot closes the open one.
+  Collapsed cards cost no tree DOM. There is no Delegated sessions lane and no
+  Outputs section. A bot
   card opens `/bots/<id>` and a tree node its session. With no bots the board is
   empty: an illustrated empty state saying *Your first bot starts here* with
   **Create a bot**, and a dashed ghost overview of bot cards, with no fleet
