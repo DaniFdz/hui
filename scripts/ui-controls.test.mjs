@@ -497,6 +497,7 @@ test("one seam draws each overlay surface's Web Awesome markup, and no view draw
     .map(({ name }) => name)
     .sort();
   assert.deepEqual(actionDialogs, [
+    "src/components/factory-send-dialog.ts",
     "src/components/fork-dialog.ts",
     "src/components/jira-create-dialog.ts",
     "src/components/jira-link-dialog.ts",

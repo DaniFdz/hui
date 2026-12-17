@@ -246,6 +246,8 @@ export function createSessionViews(deps: SessionViewDeps) {
       ...(group.connectors && Object.keys(group.connectors).length ? { connectors: group.connectors } : {}),
       ...(group.autonomousMode ? { autonomousMode: group.autonomousMode } : {}),
       ...(group.supervisorMode ? { supervisorMode: group.supervisorMode } : {}),
+      // The group's Factory defaults ride with it, as Settings → Factory reads and edits them.
+      ...(group.factory ? { factory: group.factory } : {}),
       sessions: group.sessions.map((record) => {
         const entry = pending.get(record.id);
         return entry ? pendingView(entry) : toView(record, liveSessions.status(record.id), runtimeViews.get(record.id));

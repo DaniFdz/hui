@@ -9,6 +9,7 @@ const PAGES = [
   { path: "connection", label: "Gateway" },
   { path: "integrations", label: "Integrations" },
   { path: "workers", label: "Workers" },
+  { path: "factory", label: "Factory" },
   { path: "models", label: "Models" },
   { path: "plugins", label: "Plugins" },
   { path: "extensions", label: "Extensions" },

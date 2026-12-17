@@ -1561,6 +1561,18 @@ const server = createServer(async (request, response) => {
     text(response, "# Tool complete\n\n- output received\n- **Markdown verified**\n\n```text\nfixture-ok\n```\n\n| Check | Result |\n| --- | --- |\n| Tool | Passed |");
     return finish(response);
   }
+  // Send to Factory's draft spec: the utility model compiles a session into one JSON object, which HUI renders as the
+  // editable Markdown the confirmation dialog shows.
+  if (source.includes("Draft a work specification for a software engineering lane")) {
+    text(response, JSON.stringify({
+      title: "Make the inbox usable",
+      goal: "Make the inbox readable and answerable in one pass, so an operator settles a card without reading the chat behind it.",
+      inScope: ["Group cards by project", "Answer a card where it is written"],
+      outOfScope: ["Changing the lane engine", "Rewriting the store"],
+      evidence: ["A shared test settles a card in the Control Room", "The inbox draws the recommended choice first"],
+    }));
+    return finish(response);
+  }
   if (source.includes("Draft a Jira work item")) {
     // Utility-model draft for the Jira create dialog: picks CI-1 when offered.
     // "Docs cleanup" names a key outside the candidates to show that state.

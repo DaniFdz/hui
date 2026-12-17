@@ -110,7 +110,7 @@ function controlledMedia(initialMatches = true) {
 }
 
 test("the icon rail lists Agents, Bots, work destinations, the gateway picker and Settings", () => {
-  assert.deepEqual(PRIMARY_NAV.map((item) => item.id), ["dashboard", "connectors", "usage"]);
+  assert.deepEqual(PRIMARY_NAV.map((item) => item.id), ["dashboard", "connectors", "usage", "factory"]);
   const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
   const navStart = source.indexOf('<nav class="shell-rail"');
   const nav = source.slice(navStart, source.indexOf("</nav>", navStart));
@@ -155,6 +155,27 @@ test("each destination marks itself current, and Settings when it is open", () =
   } as unknown as Parameters<typeof renderSidebar>[0]));
   assert.match(settings, current("/settings/appearance"));
   assert.doesNotMatch(settings, current("/usage"));
+});
+
+test("the Software Factory destination is a Labs-gated preview entry, drawn only while labs.factory is on, with its Preview badge", () => {
+  const rendered = (labsFactory?: boolean) => markup(renderSidebar({
+    view: "home", pages: HUI_PAGES, extensionPages: [], activeExtensionPageId: "", onOpenExtensionPage: () => undefined, selectedSessionId: "", splitSessionId: "", groups: [],
+    draftSessionIds: new Set(), collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "",
+    importFailed: false, search: "", sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "", groupMenuFor: "",
+    draggingSessionId: "", sessionDropTarget: "", sessionMovePendingId: "", draggingGroup: "", groupDropTarget: undefined,
+    groupReorderPending: false, bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
+    gateways: GATEWAYS, ...(labsFactory === undefined ? {} : { labsFactory }),
+  } as unknown as Parameters<typeof renderSidebar>[0]));
+  const on = rendered(true);
+  const entry = on.slice(on.indexOf("href=/factory"), on.indexOf("href=/sessions"));
+  assert.match(entry, /href=\/factory\b/u, "the destination routes to the Control Room");
+  assert.match(entry, /aria-label=Software Factory, Preview/u, "its accessible name says it is a preview");
+  assert.match(entry, /<span class="rail-item__badge" data-testid="rail-preview-badge" aria-hidden="true">Preview<\/span>/u, "and the Preview badge is drawn");
+  assert.match(entry, /<span class="sr-only">Software Factory, Preview<\/span>/u, "the visible name is in the entry too");
+  for (const off of [false, undefined]) {
+    assert.doesNotMatch(rendered(off), /href=\/factory\b/u, `labs.factory ${String(off)} hides the destination`);
+    assert.doesNotMatch(rendered(off), /rail-preview-badge/u, "an off preview draws no badge either");
+  }
 });
 
 test("the rail lists Dashboard with the other destinations", () => {
@@ -280,7 +301,7 @@ test("a gateway that stopped answering says so in the rail and keeps Retry conne
   vi.unstubAllGlobals();
 });
 
-test("settings navigation contains only the seventeen accepted regions", () => {
+test("settings navigation contains only the accepted regions, and the Factory preview is one of them", () => {
   assert.deepEqual(
     SETTINGS_PAGES.map((page) => page.id),
     [
@@ -289,6 +310,7 @@ test("settings navigation contains only the seventeen accepted regions", () => {
       "connection",
       "integrations",
       "workers",
+      "factory",
       "sessions",
       "models",
       "plugins",
@@ -323,7 +345,7 @@ test("settings search is case-insensitive and also matches group names", () => {
   assert.deepEqual(filterSettingsPages("  MODEL  ").map((page) => page.id), ["models"]);
   assert.deepEqual(
     filterSettingsPages("agents & tools").map((page) => page.id),
-    ["sessions", "models", "plugins", "extensions", "skills", "tools", "tool-catalog", "memory", "automation"],
+    ["factory", "sessions", "models", "plugins", "extensions", "skills", "tools", "tool-catalog", "memory", "automation"],
   );
   assert.deepEqual(filterSettingsPages("does not exist"), []);
   assert.equal(filterSettingsPages("").length, SETTINGS_PAGES.length);

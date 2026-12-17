@@ -80,6 +80,7 @@ import { openMessageContextMenu } from "../lib/message-context-menu.ts";
 import { mediaSizeLabel, presentedMediaFromDetails, type PresentedMediaItem } from "../lib/presented-media.ts";
 import { widgetView, type WidgetView } from "../lib/widgets.ts";
 import type { RunErrorNotice } from "../lib/run-error.ts";
+import type { SendForm, SendNotice, SendPhase } from "../lib/factory/send-to-factory.ts";
 import { renderProviderBrandIcon } from "../lib/provider-icons.ts";
 import { parseSlackLink } from "../lib/markdown/slack-link.ts";
 import { expandedSkillText, splitSkillBlock } from "../lib/skill-block.ts";
@@ -321,11 +322,28 @@ export type LaunchInput = LaunchIntent & {
   baseRef?: string;
 };
 
+/**
+ * Send to Factory in an ordinary session: the button in the chat header and the notice card beside the composer. The
+ * confirmation dialog and the gateway calls belong to the app (`src/hui-app.ts` over the Factory controller); this is
+ * what the chat draws and the callbacks a press reports.
+ */
+export type FactorySendProps = {
+  /** Settings → Labs holds `labs.factory` on. Off draws no button and no notice. */
+  enabled: boolean;
+  phase: SendPhase;
+  draft: SendForm;
+  error: string;
+  notice: SendNotice | undefined;
+  onSend: (sessionId: string) => void;
+  onRetry: () => void;
+  onUndo: () => void;
+  onDismissNotice: () => void;
+};
+
 export type HomeProps = {
   session: SessionView | undefined;
   /** File references in the agent's replies and tool cards may open in this conversation's Files view. */
-  fileLinks?: boolean;
-  mobileNavLayout?: boolean;
+  fileLinks?: boolean;  mobileNavLayout?: boolean;
   /** The destination chooser, when the phone layout puts it in this conversation's header instead of its own row. */
   panelPicker?: TemplateResult;
   groups: readonly SessionGroup[];
@@ -451,6 +469,8 @@ export type HomeProps = {
   onQueueSteerNow: () => void;
   /** The settled run's terminal error, unless the operator dismissed it. */
   runError?: RunErrorNotice;
+  /** Send to Factory, offered in an ordinary session's header while Settings → Labs holds `labs.factory` on. */
+  factorySend?: FactorySendProps;
   onContinueAfterError: () => void;
   onDismissRunError: () => void;
   onSelectModel: (provider: string, modelId: string) => void;
@@ -2191,6 +2211,7 @@ function renderComposer(props: HomeProps) {
       ${renderRunError(props, booting || disconnected)}
       ${renderSavedNotice(props)}
       ${renderRewriteNotice(props.promptRewrite, { onUndo: props.onUndoPromptRewrite, onRetry: props.onRetryPromptRewrite })}
+      ${renderFactorySendNotice(props)}
       ${props.session?.interrupted && !booting ? html`
         <div class="agent-chat__interrupted-recovery" role="status">
           <span class="agent-chat__run-status agent-chat__run-status--interrupted">
@@ -2270,6 +2291,35 @@ function renderComposerPrimaryAction(
       <button type="button" role="menuitem" @click=${enqueueFromSendMenu(props)}>Enqueue</button>
     </div>` : nothing}
   </span>`;
+}
+
+/**
+ * The Send to Factory notice, drawn among the composer's neighbour cards: what the send is doing, the draft waiting to be
+ * confirmed, the lane it started, or the sentence saying why it could not draft one — each with the actions that step
+ * offers. Nothing is drawn while no send is under way.
+ */
+function renderFactorySendNotice(props: HomeProps) {
+  const send = props.factorySend;
+  if (!send?.enabled || !props.session || props.bot || send.phase === "idle") return nothing;
+  const message = send.phase === "drafting"
+    ? "Drafting the spec…"
+    : send.phase === "ready"
+      ? "Draft ready. Review and launch it."
+      : send.notice?.message ?? (send.error || "Could not send to Factory.");
+  const failed = send.phase === "failed";
+  return html`<div class="factory-send-notice" data-testid="send-to-factory-notice" data-phase=${send.phase}
+    role=${failed ? "alert" : "status"} aria-live=${failed ? "assertive" : "polite"}>
+    <p class="factory-send-notice__text">${message}</p>
+    <span class="factory-send-notice__actions">
+      ${failed ? html`<button type="button" class="btn btn--sm" data-testid="send-to-factory-retry" @click=${() => send.onRetry()}>Retry</button>` : nothing}
+      ${send.phase === "ready" || send.phase === "launched"
+        ? html`<button type="button" class="btn btn--sm" data-testid="send-to-factory-undo" @click=${() => send.onUndo()}>${send.notice?.undoLabel ?? "Undo"}</button>`
+        : nothing}
+      ${send.phase === "launched" || failed
+        ? html`<button type="button" class="btn btn--sm" data-testid="send-to-factory-dismiss" @click=${() => send.onDismissNotice()}>${send.notice?.dismissLabel ?? "Dismiss"}</button>`
+        : nothing}
+    </span>
+  </div>`;
 }
 
 function renderRunError(props: HomeProps, blocked: boolean) {
@@ -3208,6 +3258,13 @@ function renderHeader(props: HomeProps, session: SessionView) {
       </div>
       <div class="chat-pane__header-trailing">
         <div class="chat-pane__actions chat-pane__header-actions">
+          ${!props.bot && props.session && props.factorySend?.enabled
+            ? html`<button type="button" class="btn btn--ghost btn--sm session-history-action" data-testid="send-to-factory-button"
+                ?disabled=${props.factorySend.phase === "drafting"}
+                @click=${() => props.session && props.factorySend?.onSend(props.session.id)}>
+                <span class="session-history-action__label">Send to Factory</span>
+              </button>`
+            : nothing}
           ${renderSuggestedTasksToggle(props)}
           ${renderModelChip(props)}
           ${props.bot ? nothing : renderRunStatus({

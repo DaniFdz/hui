@@ -14,7 +14,7 @@ const branch = execFileSync("git", ["branch", "--show-current"], { encoding: "ut
 
 const launcher = (target: string, port: string, production: boolean) => ({
   executable: "node",
-  args: ["e2e/visual-verification.mjs", "launch", "--branch", branch, ...(production ? ["--production"] : []), "--port", port, "--receipt-dir", ".e2e/hui", "--fast-fixture"],
+  args: ["e2e/visual-verification.mjs", "launch", "--branch", branch, ...(production ? ["--production"] : []), "--port", port, "--receipt-dir", ".e2e/hui", "--fast-fixture", "--factory-fixture"],
   startupTimeout: 300_000,
   log: `.e2e/logs/hui-${target}.log`,
 });

@@ -5,7 +5,7 @@
  */
 import type {
   AutonomousMode, GroupSupervisorMode, QuestionnaireQuestion, SessionGroupCreateRequest, SessionList, SessionListUpdate,
-  SessionSearchResult, SessionStatus, SessionTimeSplit, SessionView, TranscriptMetrics,
+  SessionGroupFactoryDefaults, SessionSearchResult, SessionStatus, SessionTimeSplit, SessionView, TranscriptMetrics,
 } from "./schema/sessions.ts";
 
 /** One question's answer from the questionnaire card: chosen labels and typed text. */
@@ -198,6 +198,8 @@ export async function updateSessionGroup(
     autonomousMode?: AutonomousMode | "";
     /** The group's own supervisor setting; an empty string clears it back to Settings → Tools. */
     supervisorMode?: GroupSupervisorMode | "";
+    /** The group's Software Factory defaults; an empty string clears a text field and `null` clears `worktree`. */
+    factory?: SessionGroupFactoryDefaults;
   },
 ): Promise<SessionList> {
   const body = await fetchJson<Partial<SessionList>>(

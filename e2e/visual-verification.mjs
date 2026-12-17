@@ -353,7 +353,9 @@ export async function launch(expectedBranch, { port, receiptDir } = {}) {
     } } }));
     // A small kept window lets /compact and /fixture-compact summarize a few short turns.
     await writeFile(join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "hui-e2e", defaultModel: "fixture", defaultThinkingLevel: "high", compaction: { keepRecentTokens: 400 } }));
-    const serverEnv = {};
+    // The factory root is its own directory (`server/paths.ts`), not a CONFIG_DIR child: point it inside this run so a
+    // lane, a pool or a memory file a test writes never reaches the operator's ~/.hui/factory.
+    const serverEnv = { HUI_FACTORY_DIR: join(dir, "factory") };
     // New sessions run on Durable, including PI extensions; journeys checking PI-worker semantics opt in.
     if (process.argv.includes("--pi-sessions")) serverEnv.HUI_SESSION_RUNTIME = "pi";
     if (process.argv.includes("--jira-fixture")) {
@@ -438,6 +440,13 @@ export async function launch(expectedBranch, { port, receiptDir } = {}) {
     await mkdir(serverEnv.ZDOTDIR, { recursive: true });
     await writeFile(join(serverEnv.ZDOTDIR, ".zshrc"), "PROMPT='%F{blue}%1~%f %F{magenta}❯%f '\nunsetopt PROMPT_SP\nHISTFILE=/dev/null\n");
     if (existsSync("/bin/zsh")) serverEnv.SHELL = "/bin/zsh";
+    if (process.argv.includes("--factory-fixture")) {
+      // One deterministic Factory ledger and workers file inside this run, so the Control Room, the Lane Detail and
+      // Settings → Factory draw fixed states through the gateway's real routes.
+      execFileSync(process.execPath, [join(repo, "e2e", "fixtures", "factory-seed.ts")], {
+        cwd: repo, env: { ...env, ...serverEnv, HUI_FACTORY_DIR: join(dir, "factory"), HUI_E2E_WORKSPACE: workspace }, stdio: ["ignore", "ignore", "inherit"],
+      });
+    }
     if (process.argv.includes("--usage-fixture")) {
       execFileSync(process.execPath, [join(repo, "e2e", "fixtures", "usage-fixture.ts")], { cwd: repo, env: { ...env, HUI_E2E_WORKSPACE: workspace }, stdio: ["ignore", "ignore", "inherit"] });
     }
@@ -524,7 +533,7 @@ async function main() {
   const port = command === "launch" ? valueOf("--port") : undefined;
   const receiptDir = command === "launch" ? valueOf("--receipt-dir") : undefined;
   // Trailing launch options; `launch` reads them from argv.
-  if (command === "launch") while (["--pi-sessions", "--fast-fixture", "--quota-fixture", "--provider-fixture", "--jira-fixture", "--github-fixture", "--datadog-fixture", "--usage-fixture", "--production", "--demo"].includes(args.at(-1))) args.pop();
+  if (command === "launch") while (["--pi-sessions", "--fast-fixture", "--quota-fixture", "--provider-fixture", "--jira-fixture", "--github-fixture", "--datadog-fixture", "--usage-fixture", "--factory-fixture", "--production", "--demo"].includes(args.at(-1))) args.pop();
   const option = command === "launch" ? "--branch" : "--receipt";
   if (!["launch", "doctor", "cleanup"].includes(command) || args.length !== 2 || args[0] !== option) throw new Error("Invalid arguments. Run with --help.");
   if (command === "launch") return launch(args[1], { port: port === undefined ? undefined : Number(port), receiptDir });

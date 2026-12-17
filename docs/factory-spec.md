@@ -1014,17 +1014,15 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | `server/factory/memory.ts` *(new; PR 5)* | The distilled project memory keyed by repo, the `memory_notes` the leader accepts, and the size cap | 5 |
 | `e2e/tests/factory/` *(new; PR 3)* | The shared tests that prove the Factory UI use cases | 3 |
 
-**What is not built yet.** Everything in the table without a *(new; PR n)* marker is in `server/factory/`, `server/routes/`,
-`server/agent-tools/` and `cli/` today. The rows still marked *(new; PR n)* are the pending parts: the Control Room, the
-Lane Detail and the Decision Inbox UI (`src/views/factory*.ts`, `src/lib/factory/`, `src/controllers/factory-controller.ts`,
-`e2e/tests/factory/`, `page:factory`), the Agent State Machine component, the Settings → Factory page that edits
-`workers.yaml` and each node's route, General Chief (`POST /__hui/factory/chief`, `runs/chief.json`), distilled project
-memory (`server/factory/memory.ts`, `GET /__hui/factory/memory/:repo`), Agent Crew telemetry (`GET /__hui/factory/crew`),
-the runbook layering (`server/factory/runbooks.ts` — the bundled runbooks exist under
-`skills/factory-plan/references/runbooks/`, and no module layers the operator's and the repository's runbook directories
-over them yet), and 1-Prompt Quick Task. `server/routes/factory.ts` also has no route that dismisses a draft: the store
-dismisses one (`dismissDraft`), and only launching a draft claims it, until the confirmation dialog that dismisses one
-lands with the Factory UI.
+**What is still pending.** Every row above is in the tree today except one: the runbook layering
+(`server/factory/runbooks.ts` — the bundled runbooks exist under `skills/factory-plan/references/runbooks/`, and no module
+layers the operator's and the repository's runbook directories over them yet). The Control Room, the Lane Detail with its
+Agent State Machine, the Decision Inbox, the collapsible sidebar with General Chief, the Agent Crew and project memory,
+Send to Factory and 1-Prompt Quick Task are `src/views/factory*.ts`, `src/lib/factory/`, `src/controllers/factory-controller.ts`
+and `<hui-factory-state-machine>`; Settings → Factory is `src/views/settings-factory.ts`; the shared proofs are
+`e2e/tests/factory/`. `server/routes/factory.ts` still has no route that dismisses a draft: the store dismisses one
+(`dismissDraft`), and only launching a draft claims it, and the Send to Factory dialog is handed the id of a
+`factory_dispatch` draft it confirms rather than looking one up, because no route lists pending drafts.
 
 ### API surface
 

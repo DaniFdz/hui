@@ -53,11 +53,14 @@ loadViewAssets(
 /** Local: the shared icon set is pinned to upstream geometry, so a HUI-only destination carries its own. */
 const usageIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg`<path d="M3 3v18h18" /><path d="M8 17v-4M13 17V9M18 17V6" />`}</svg>`;
 const dashboardIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg`<path d="M22 12h-4l-3 9L9 3l-3 9H2" />`}</svg>`;
+/** The Software Factory's mark: a pipeline of stages feeding one pull request, drawn with the same 24px geometry. */
+const factoryIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg`<rect x="3" y="3" width="7" height="6" rx="1" /><rect x="3" y="15" width="7" height="6" rx="1" /><rect x="14" y="9" width="7" height="6" rx="1" /><path d="M10 6h2a2 2 0 0 1 2 2v1" /><path d="M10 18h2a2 2 0 0 0 2-2v-1" />`}</svg>`;
 
 export const PRIMARY_NAV = [
   { id: "dashboard", label: "Dashboard", icon: dashboardIcon },
   { id: "connectors", label: "Connectors", icon: icons.plug },
   { id: "usage", label: "Usage", icon: usageIcon },
+  { id: "factory", label: "Software Factory, Preview", icon: factoryIcon },
 ] as const;
 
 /** Compact content geometry and the platform-aware browser drawer contract
@@ -154,6 +157,8 @@ export type ShellProps = {
   /** How many decisions wait on the operator, drawn on the Dashboard entry so the queue is visible from anywhere else in
    * the app. Zero or absent draws nothing. */
   dashboardNeedsCount?: number;
+  /** Settings → Labs holds `labs.factory` on: the Software Factory destination is offered, with its Preview badge. */
+  labsFactory?: boolean;
   draftSessionIds: ReadonlySet<string>;
   collapsed: ReadonlySet<string>;
   toggledSessionTrees: ReadonlySet<string>;
@@ -951,18 +956,22 @@ function renderRail(props: ShellProps) {
     ${PRIMARY_NAV.map((item) => {
       const page = props.pages.find((candidate) => candidate.id === item.id);
       if (!page) return nothing;
+      // The Software Factory is a preview: its destination exists only while Settings → Labs holds `labs.factory` on.
+      if (item.id === "factory" && props.labsFactory !== true) return nothing;
       const active = !settingsActive && props.view === "surface" && props.activePage?.id === page.id;
       const threshold = item.id === "dashboard" && (props.dashboardNeedsCount ?? 0) > 0;
       return html`<a
         href=${navigationPath({ kind: "page", page })}
-        class="rail-item ${active ? "rail-item--active" : ""}"
+        class="rail-item ${item.id === "factory" ? "rail-item--preview " : ""}${active ? "rail-item--active" : ""}"
         data-testid="nav-item"
         aria-label=${item.label}
         data-hui-tooltip=${item.label}
         aria-current=${active ? "page" : "false"}
         draggable="false"
         @click=${(event: MouseEvent) => railLink(event, () => props.onOpenPage(page), railKeepsDrawer("page"))}
-      >${item.icon}<span class="sr-only">${item.label}</span>${threshold
+      >${item.icon}<span class="sr-only">${item.label}</span>${item.id === "factory"
+        ? html`<span class="rail-item__badge" data-testid="rail-preview-badge" aria-hidden="true">Preview</span>`
+        : nothing}${threshold
         ? html`<span class="rail-item__count" data-testid="nav-dashboard-count">${props.dashboardNeedsCount}</span>`
         : nothing}</a>`;
     })}

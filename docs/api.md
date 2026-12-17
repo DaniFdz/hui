@@ -1921,8 +1921,9 @@ the decision cards a lane waits on, the `state.yaml` each node reports and the v
 follow-ups a node leaves for a later lane, the git worktree each lane may own, General Chief's one conversation, the
 Agent Crew's bounded rows and each repository's distilled project memory. The state, the pipelines, the pools, the
 worktrees, the memory and Chief's record live in `server/factory/`; the routes are `server/routes/factory.ts` and the
-five agent tools are `server/agent-tools/factory.ts`. No screen reads these routes yet, so the runtime, the CLI and the
-route tests are their callers.
+five agent tools are `server/agent-tools/factory.ts`. The browser reads these routes through `src/api/factory.ts`: the
+Control Room, the Lane Detail, the Decision Inbox, the collapsible sidebar, Send to Factory and Settings → Factory are
+their callers, beside the runtime, the CLI and the route tests.
 
 **The Labs gate.** The Software Factory is a preview behind one Labs key, `labs.factory`, off unless Settings holds it as
 exactly `true`. While it is off, every request whose path starts with `/__hui/factory/` answers 409 with

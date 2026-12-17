@@ -101,6 +101,7 @@ import {
 import { closeModal, ensureModal } from "./lib/modal-dialog.ts";
 import { documentTitle } from "./lib/document-title.ts";
 import { DashboardController, GATEWAY_MACHINE } from "./controllers/dashboard-controller.ts";
+import { FactoryController } from "./controllers/factory-controller.ts";
 import { ConnectorsController } from "./controllers/connectors-controller.ts";
 import type { ConnectorInput, ConnectorLogin, ConnectorToolExposure, ConnectorView } from "./api/connectors.ts";
 import { nextSessionConnectorOverrides } from "./lib/connectors.ts";
@@ -142,6 +143,11 @@ import { renderPiResourceReader } from "./views/pi-resource-reader.ts";
 import { isObservabilitySurface, renderObservabilitySurface } from "./views/observability.ts";
 import { isOwnedSurface, renderOwnedSurface } from "./views/hui-owned-surfaces.ts";
 import { HUI_PAGES, type HuiPage } from "./lib/pages.ts";
+import type { FactoryProps } from "./views/factory.ts";
+import type { FactorySettingsProps } from "./views/settings-factory.ts";
+import type { FactorySendProps } from "./views/home.ts";
+import { groupOptions, pipelineOptions, poolOptions } from "./lib/factory/sidebar.ts";
+import "./components/factory-send-dialog.ts";
 import { activeSessionPane, closeSessionPane, isChatPane, parseSessionLayout, resizeSessionLayout, SESSION_LAYOUT_KEY, sessionPanes, showSessionLayout, visibleSessionPanes, singleSessionLayout, splitSessionPane, type DropZone, type SessionPane } from "./lib/session/multiplexer.ts";
 import {
   activateWorkView, launchableWorkViewKinds, migrateLayoutWorkViews, pruneWorkPaneStore, reorderWorkView,
@@ -168,6 +174,7 @@ import "./components/browser-pane.ts";
 import { SessionMultiplexer, type PanePresentation } from "./components/session-multiplexer.ts";
 import {
   dashboardAskFromSearch,
+  factoryLaneFromSearch,
   isRoutablePage,
   navigationPath,
   resolveNavigation,
@@ -357,6 +364,14 @@ export class HuiApp extends HuiElement {
   private readonly launcher = new LaunchController(this);
   private readonly automation = new AutomationController(this);
   private readonly dashboard = new DashboardController(this, () => this.view === "surface" && this.activePage?.id === "dashboard" && !this.settingsOpen, () => this.listedGroups);
+  /** The Software Factory's Control Room, its Lane Detail, its sidebar and the Send to Factory flow of an ordinary
+   * session. It polls only while the Factory page is in front and Labs holds `labs.factory` on. */
+  private readonly factory = new FactoryController(
+    this,
+    () => (this.view === "surface" && this.activePage?.id === "factory" && !this.settingsOpen)
+      || (this.settingsOpen && this.settingsPage === "factory"),
+    () => this.control.settings.labs.factory === true,
+  );
   private readonly control = new SettingsController(this, {
     piLoaded: (snapshot) => this.launcher.seedPreferences(snapshot, this.control.settings.models.primary, this.control.settings.models.thinking),
     copyFailed: (message) => {
@@ -1074,6 +1089,12 @@ export class HuiApp extends HuiElement {
   private shareSeedRead = false;
   /** The ask `/dashboard?ask=<id>` names, read from the address the same way and handed to the Dashboard when it opens. */
   private dashboardAsk: string | undefined;
+  /** The lane a Factory address names, read before the route's canonicalising `replaceState` and applied with it. */
+  private factoryLane: string | undefined;
+  /** Settings → Factory's group-defaults write: what is in flight, and what it said. */
+  @state() private factoryGroupPending = false;
+  @state() private factoryGroupError = "";
+  @state() private factoryGroupNotice = "";
 
   private syncFromLocation() {
     const resolved = resolveNavigation(window.location.pathname);
@@ -1083,6 +1104,9 @@ export class HuiApp extends HuiElement {
     }
     if (!this.embeddedPane && resolved.target.kind === "page" && resolved.target.page.id === "dashboard") {
       this.dashboardAsk = dashboardAskFromSearch(window.location.search);
+    }
+    if (!this.embeddedPane && resolved.target.kind === "page" && resolved.target.page.id === "factory") {
+      this.factoryLane = factoryLaneFromSearch(window.location.search);
     }
     if (resolved.target.kind === "session") {
       let saved = parseSessionLayout(window.history.state?.huiSessionLayout);
@@ -1101,7 +1125,11 @@ export class HuiApp extends HuiElement {
       this.work.layout = showSessionLayout(saved ?? singleSessionLayout(resolved.target.id), resolved.target.id);
     }
     const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    const canonical = resolved.path;
+    // The Factory keeps the lane its address names: `/factory?lane=<id>` is the canonical Control Room address for one
+    // lane, so a reload, Back and Forward all land on it again.
+    const canonical = resolved.target.kind === "page" && resolved.target.page.id === "factory" && this.factoryLane
+      ? `${resolved.path}?lane=${encodeURIComponent(this.factoryLane)}`
+      : resolved.path;
     if (current !== canonical) {
       window.history.replaceState({ ...window.history.state, huiSessionLayout: this.work.layout }, "", canonical);
     }
@@ -1152,6 +1180,10 @@ export class HuiApp extends HuiElement {
   }
 
   private applyNavigation(target: NavigationTarget) {
+    // The Software Factory's poll runs only while its page is in front: leaving it (or opening Settings, a session or
+    // another destination) stops the timer and aborts the read still in flight.
+    const factoryPage = target.kind === "page" && target.page.id === "factory";
+    if (!factoryPage) this.factory.stop();
     if (target.kind !== "extension-page") this.activeExtensionPageId = "";
     if (target.kind === "settings") {
       this.settingsPage = target.page;
@@ -1164,6 +1196,13 @@ export class HuiApp extends HuiElement {
       if (target.page === "worktrees") this.sessions.openWorktrees();
       if (target.page === "automation") this.automation.startPolling();
       else this.automation.stopPolling();
+      if (target.page === "factory") {
+        this.factory.start();
+        void this.factory.loadPipelines();
+        void this.factory.loadPools();
+      } else {
+        this.factory.stop();
+      }
       return;
     }
 
@@ -1239,6 +1278,14 @@ export class HuiApp extends HuiElement {
       this.view = "surface";
       if (isPiSurface(target.page)) this.control.loadControlSurfaceData();
       if (isObservabilitySurface(target.page) || isOwnedSurface(target.page)) this.loadOperationalData();
+      if (target.page.id === "factory") {
+        this.factory.start();
+        this.factoryLane = factoryLaneFromSearch(window.location.search);
+        this.factory.selectLane(this.factoryLane ?? null);
+        void this.factory.loadPipelines();
+        void this.factory.loadPools();
+        void this.factory.loadCrew();
+      }
       if (target.page.id === "dashboard") {
         this.dashboard.start();
         // A link names one decision: the page shows its work, opens that card's context and marks it. Any other visit
@@ -1926,6 +1973,88 @@ export class HuiApp extends HuiElement {
   private reviewUpdate = () => {
     this.updates.review(document.activeElement instanceof HTMLElement ? document.activeElement : null, false, () => this.openUpdateSession("update"));
   };
+
+  /** Settings → Factory: the pools, pipelines, node routes and group defaults the page draws, and its writes. */
+  private factorySettingsProps(): FactorySettingsProps {
+    const factory = this.factory;
+    return {
+      enabled: this.control.settings.labs.factory === true,
+      pools: factory.pools,
+      poolsError: factory.poolsError,
+      poolsSaving: factory.poolsSaving,
+      poolsNotice: factory.poolsNotice,
+      pipelines: factory.pipelines,
+      pipelinesError: factory.pipelinesError,
+      selection: factory.selectionCheck,
+      selectionError: factory.selectionError,
+      settings: this.control.settings,
+      groups: this.listedGroups,
+      groupPending: this.factoryGroupPending,
+      groupError: this.factoryGroupError,
+      groupNotice: this.factoryGroupNotice,
+      onSavePools: (pools) => void factory.savePools(pools),
+      onRefreshPools: () => void factory.loadPools(),
+      onRefreshPipelines: () => void factory.loadPipelines(),
+      onCheckSelection: (request) => void factory.checkSelection(request),
+      onChangeNodeRoute: (node, route) => {
+        const nodeRoutes = { ...this.control.settings.factory.nodeRoutes };
+        if (route.trim()) nodeRoutes[node] = route.trim();
+        else delete nodeRoutes[node];
+        void this.control.save({ factory: { nodeRoutes } });
+      },
+      onSaveGroupFactory: (group, defaults) => {
+        if (this.factoryGroupPending) return;
+        this.factoryGroupPending = true;
+        this.factoryGroupError = "";
+        this.factoryGroupNotice = "";
+        void updateSessionGroup(group, { factory: defaults })
+          .then(({ revision, groups }) => {
+            this.sessions.receive(revision, groups);
+            this.factoryGroupNotice = `Saved ${group}'s Factory defaults.`;
+          })
+          .catch((error: unknown) => {
+            this.factoryGroupError = error instanceof Error ? error.message : "Could not save that group.";
+          })
+          .finally(() => {
+            this.factoryGroupPending = false;
+          });
+      },
+    };
+  }
+
+  /** The chat header's Send to Factory action and its notice card, while Settings → Labs holds the preview on. */
+  private factorySendProps(): FactorySendProps | undefined {
+    if (this.control.settings.labs.factory !== true) return undefined;
+    return {
+      enabled: true,
+      phase: this.factory.sendPhase,
+      draft: this.factory.sendDraft,
+      error: this.factory.sendError,
+      notice: this.factory.sendNotice,
+      onSend: (sessionId) => void this.factory.sendToFactory(sessionId),
+      onRetry: () => void this.factory.retrySend(),
+      onUndo: () => this.factory.undoSendNotice(),
+      onDismissNotice: () => this.factory.dismissSendNotice(),
+    };
+  }
+
+  /** The Send to Factory confirmation, open while a drafted spec waits to be launched. */
+  private renderFactorySendDialog() {
+    if (this.control.settings.labs.factory !== true) return null;
+    const phase = this.factory.sendPhase;
+    if (phase !== "ready") return null;
+    return html`<hui-factory-send-dialog
+      .form=${this.factory.sendDraft}
+      .error=${this.factory.sendError}
+      .launching=${this.factory.sendPending}
+      .groups=${[...groupOptions([...new Set(this.listedGroups.map((group) => group.label))])]}
+      .pipelines=${[...pipelineOptions(this.factory.pipelines)]}
+      .pools=${[...poolOptions(this.factory.pools)]}
+      .onUpdateDraft=${(patch: Partial<typeof this.factory.sendDraft>) => this.factory.updateSendDraft(patch)}
+      .onLaunch=${() => { void this.factory.launchSendDraft(); }}
+      .onDismiss=${() => this.factory.dismissSendNotice()}
+    ></hui-factory-send-dialog>`;
+  }
 
   /** The New Session page keeps the last chat selected, but its composer drafts a session that does not exist yet. */
   private composerSession(): SessionView | undefined {
@@ -3680,6 +3809,7 @@ export class HuiApp extends HuiElement {
 
   private homeProps(): HomeProps {
     const sessionId = this.conversation.selected?.id;
+    const send = this.factorySendProps();
     if (!this.embeddedPane) this.syncActivity();
     if (sessionId) {
       const canCompact = !this.paneBot
@@ -3804,6 +3934,7 @@ export class HuiApp extends HuiElement {
       runError: this.currentRunError(),
       onContinueAfterError: this.continueAfterError,
       onDismissRunError: this.dismissRunError,
+      ...(send ? { factorySend: send } : {}),
       ...this.composerProps(),
       dictation: this.dictationProps(),
       connectors: this.embeddedPane ? this.paneConnectors : this.connectors.connectors,
@@ -4126,9 +4257,100 @@ export class HuiApp extends HuiElement {
     </div></div>`;
   }
 
+  /** The Software Factory page's props: what the Control Room, the Lane Detail and the sidebar draw, and every action
+   * they report back to the controller. */
+  private factoryProps(): FactoryProps {
+    const factory = this.factory;
+    return {
+      enabled: this.control.settings.labs.factory === true,
+      revision: factory.revision,
+      lanes: factory.lanes,
+      decisions: factory.decisions,
+      followups: factory.followups,
+      stateLoaded: factory.stateLoaded,
+      stateError: factory.stateError,
+      groupFilter: factory.groupFilter,
+      selectedLaneId: factory.selectedLaneId,
+      lane: factory.lane,
+      laneDecisions: factory.laneDecisions,
+      laneArtifacts: factory.laneArtifacts,
+      laneLoading: factory.laneLoading,
+      laneError: factory.laneError,
+      sidebarCollapsed: factory.sidebarCollapsed,
+      sidebarView: factory.sidebarView,
+      quickTaskWorktree: factory.quickTaskWorktree,
+      onQuickTaskWorktree: factory.setQuickTaskWorktree,
+      chief: factory.chief,
+      chiefLoading: factory.chiefLoading,
+      chiefError: factory.chiefError,
+      crew: factory.crew,
+      crewError: factory.crewError,
+      memory: factory.memory,
+      memoryRepo: factory.memoryRepo,
+      memoryLoading: factory.memoryLoading,
+      memoryError: factory.memoryError,
+      pipelines: factory.pipelines,
+      pipelinesError: factory.pipelinesError,
+      pools: factory.pools,
+      poolsError: factory.poolsError,
+      selectionCheck: factory.selectionCheck,
+      selectionError: factory.selectionError,
+      busyLaneIds: factory.busyLaneIds,
+      busyDecisionIds: factory.busyDecisionIds,
+      busyFollowupIds: factory.busyFollowupIds,
+      actionError: factory.actionError,
+      actionNotice: factory.actionNotice,
+      groups: [...new Set(this.listedGroups.map((group) => group.label))],
+      onSelectGroup: factory.setGroupFilter,
+      onRefresh: factory.refresh,
+      onOpenLane: this.openFactoryLane,
+      onAnswerDecision: (id, answer) => void factory.answerDecision(id, answer),
+      onPauseLane: (id) => void factory.pauseLane(id),
+      onResumeLane: (id) => void factory.resumeLane(id),
+      onCloseLane: (id, force) => void factory.closeLane(id, force),
+      onSteerLane: (id, text) => void factory.steerLane(id, text),
+      onTakeoverLane: (id) => {
+        void factory.takeoverLane(id).then((response) => {
+          if (response) this.navigate({ kind: "session", id: response.sessionId });
+        });
+      },
+      onPromoteFollowup: (id) => void factory.promoteFollowup(id),
+      onDismissFollowup: (id) => void factory.dismissFollowup(id),
+      onAssignFollowup: (id) => void factory.assignFollowup(id),
+      onToggleSidebar: factory.toggleSidebar,
+      onChooseSidebarView: factory.chooseSidebarView,
+      onOpenChief: () => void factory.openChief(),
+      onOpenSession: (id) => this.navigate({ kind: "session", id }),
+      onLoadCrew: () => void factory.loadCrew(),
+      onLoadMemory: (repo) => void factory.loadMemory(repo),
+      onClearMemory: factory.clearMemory,
+      onCreateLane: (request) => void factory.createLane(request),
+      onLoadPipelines: () => void factory.loadPipelines(),
+      onLoadPools: () => void factory.loadPools(),
+      onCheckSelection: () => void factory.checkSelection(),
+      onDismissActionError: factory.dismissActionError,
+    };
+  }
+
+  /** Opens one lane's detail at its own address, or the Control Room with none. */
+  private openFactoryLane = (id: string | null): void => {
+    const page = HUI_PAGES.find((candidate) => candidate.id === "factory");
+    if (!page) return;
+    const lane = id?.trim() ? id.trim() : undefined;
+    this.factoryLane = lane;
+    this.factory.selectLane(lane ?? null);
+    const path = lane ? `/factory?lane=${encodeURIComponent(lane)}` : "/factory";
+    const current = `${window.location.pathname}${window.location.search}`;
+    if (current !== path) {
+      window.history.pushState({ ...window.history.state, huiSessionLayout: this.work.layout }, "", path);
+    }
+    this.applyNavigation({ kind: "page", page });
+  };
+
   private dedicatedPageProps(): DedicatedPageProps {
     return {
       home: () => this.homeProps(),
+      factory: () => this.factoryProps(),
       automation: () => this.automationProps(),
       sessions: () => ({
         groups: this.listedGroups,
@@ -4223,12 +4445,13 @@ export class HuiApp extends HuiElement {
 
   private renderWorkspace() {
     if (this.embeddedPane) {
-      return html`<div class="hui-embedded-session">${this.conversation.selected ? renderHome(this.homeProps()) : html`<p role="status">Opening session…</p>`}${this.renderJiraCreateDialog()}${this.renderForkDialog()}</div>`;
+      return html`<div class="hui-embedded-session">${this.conversation.selected ? renderHome(this.homeProps()) : html`<p role="status">Opening session…</p>`}${this.renderJiraCreateDialog()}${this.renderForkDialog()}${this.renderFactorySendDialog()}</div>`;
     }
 
     const settingsProps: SettingsProps | undefined = this.settingsOpen
       ? {
           page: this.settingsPage,
+          factorySettings: this.factorySettingsProps(),
           sessionsPage: {
             groups: this.listedGroups,
             loading: this.sessions.loading,
@@ -4287,6 +4510,7 @@ export class HuiApp extends HuiElement {
       openSessionIds: new Set(this.work.layout && sessionPanes(this.work.layout).length > 1 ? sessionPanes(this.work.layout).map(({ sessionId }) => sessionId) : []),
       groups: this.listedGroups,
       dashboardNeedsCount: this.dashboard.needsYouCount,
+      labsFactory: this.control.settings.labs.factory === true,
       bots: this.shellBotsProps(),
       draftSessionIds: this.composer.draftSessionIds,
       collapsed: this.sessions.collapsed,
@@ -4459,6 +4683,7 @@ export class HuiApp extends HuiElement {
       ${this.renderJiraCreateDialog()}
       ${this.renderJiraLinkDialog()}
       ${this.renderForkDialog()}
+      ${this.renderFactorySendDialog()}
       ${this.renderBotDialogs()}
       ${this.renderFloatingCallBar()}
       ${this.renderSessionCallView()}
