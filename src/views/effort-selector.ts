@@ -4,6 +4,8 @@
  * rendered on its own inside the model picker's popover, so Effort and Speed stay one click from the chip, and behind a
  * trigger of its own for Settings' row; each caller owns that panel's placement and dismissal. Autonomy appears where
  * the caller offers it, which is an open session's header chip: New Session carries the mode on its own switch instead.
+ * It also owns what each Autonomous mode does, so the switch, the composer's panel and each option's tooltip explain a
+ * mode with one sentence.
  */
 import { html, nothing } from "lit";
 import { icons } from "../lib/icons.ts";
@@ -19,6 +21,20 @@ import "../components/ui-sdk/slider.ts";
 export const AUTONOMY_CHOICES = [
   ["off", "Off"], ["plan-first", "Plan-first"], ["full-auto", "Full-auto"],
 ] as const satisfies readonly (readonly [AutonomousMode, string])[];
+
+/** What each mode does to a session, in one sentence the operator reads beside the switch and under the panel's three
+ * choices: the words Settings → Sessions → New sessions describes the same mode with, so the two surfaces never
+ * disagree about what pressing Plan-first or Full-auto means. */
+export const AUTONOMY_DESCRIPTIONS: Record<AutonomousMode, string> = {
+  off: "You drive: the session waits for you, and no supervisor continues it.",
+  "plan-first": "Plans first: submits its plan and waits for you or its Chief to approve it.",
+  "full-auto": "Full-auto: records its plan on the dashboard and carries on to completion.",
+};
+
+/** What a mode does: a mode HUI does not know reads as Off, as Settings' own default does. */
+export function autonomyDescription(mode: AutonomousMode): string {
+  return AUTONOMY_DESCRIPTIONS[mode] ?? AUTONOMY_DESCRIPTIONS.off;
+}
 
 /** What the control's accessible name adds for a mode: nothing at Off, the mode's own name otherwise. */
 function autonomyWord(mode: AutonomousMode): string {
@@ -288,8 +304,10 @@ export function renderEffortPanelBody(options: EffortPanelOptions) {
         <div class="chat-controls__speed-options" role="radiogroup" aria-label="Autonomy">
           ${AUTONOMY_CHOICES.map(([value, text]) => html`<button type="button" role="radio"
             class="chat-controls__speed-option" data-autonomy-option=${value} aria-checked=${String(autonomy.mode === value)} ?disabled=${options.disabled || autonomy.disabled}
+            data-hui-tooltip=${autonomyDescription(value)}
             @click=${() => { if (autonomy.mode !== value) autonomy.onSelect(value); }}>${text}</button>`)}
         </div>
+        <p class="chat-controls__autonomy-hint">${autonomyDescription(autonomy.mode)}</p>
       </div>` : nothing}
   `;
 }

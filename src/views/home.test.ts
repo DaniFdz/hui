@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test, vi } from "vitest";
 import type { PowerStatus } from "../api/schema/power.ts";
+import { AUTONOMY_DESCRIPTIONS } from "./effort-selector.ts";
 
 test("effort preview owns a textContent property without destroying Lit child markers", () => {
   const source = readFileSync(new URL("./effort-selector.ts", import.meta.url), "utf8");
@@ -1557,16 +1558,24 @@ test("New Session draws the mode it will start on as one three-way switch, and a
     assert.match(html, /<div class="new-session-page__autonomy-switch" role="group" aria-label="Choose autonomy mode" data-testid="new-session-autonomy-switch">/u, "one group, not a menu");
     assert.ok(html.indexOf('data-testid="new-session-autonomy-switch"') < html.indexOf('data-testid="new-session-composer-shell"'), "in the form's own chip row");
     assert.ok(html.indexOf('aria-label="Choose session group"') < html.indexOf('data-testid="new-session-autonomy-switch"'), "after the group picker");
-    // Three options, all on the form, each naming its own mode and pressed only where it is the one the session starts on.
+    // Three options, all on the form, each naming its own mode and pressed only where it is the one the session starts
+    // on, and each explaining itself on hover and focus through HUI's own tooltip.
     for (const [value, text] of modes) {
       const pressed = value === mode;
-      assert.ok(html.includes(`class="new-session-page__autonomy-option" data-autonomy-option=${value} aria-pressed=${pressed} ?disabled= @click=>${text}</button>`), `${mode} draws ${value} as ${pressed ? "pressed" : "unpressed"}: ${label}`);
+      assert.ok(html.includes(`class="new-session-page__autonomy-option" data-autonomy-option=${value} aria-pressed=${pressed} ?disabled= data-hui-tooltip=${AUTONOMY_DESCRIPTIONS[value]} @click=>${text}</button>`), `${mode} draws ${value} as ${pressed ? "pressed" : "unpressed"}: ${label}`);
     }
+    // The line under the switch says what the mode it starts on does, so the three words are never a choice whose
+    // consequence is hidden, and it is announced when the choice moves.
+    assert.ok(html.includes(`</div> <p class="new-session-page__autonomy-hint" aria-live="polite">${AUTONOMY_DESCRIPTIONS[mode]}</p>`), `${mode} shows its own sentence under the switch`);
   }
   assert.doesNotMatch(planFirst, /<details[^>]*new-session-page__autonomy/u, "the switch opens nothing");
   const starting = await form({ launchAutonomous: "full-auto", launching: true });
   const switchMarkup = starting.slice(starting.indexOf('data-testid="new-session-autonomy-switch"'), starting.indexOf("</div>", starting.indexOf('data-testid="new-session-autonomy-switch"')));
   assert.equal(switchMarkup.match(/\?disabled=true/gu)?.length, 3, "every mode is disabled while the form is starting");
+  // The hint sits under the pill rather than inside the group, so it never reads as a fourth choice, and the options
+  // keep their own words as their names: no second label is invented for them.
+  assert.doesNotMatch(switchMarkup, /new-session-page__autonomy-hint/u, "the hint is under the switch, not inside it");
+  assert.doesNotMatch(switchMarkup, /autonomy-option[^>]*aria-label/u, "an option is named by its own word");
 
   // One click reports the choice and the mode already on sticks nothing: there is no menu to close and no chip to refocus.
   const choose = async (mode: string) => {
@@ -1592,6 +1601,13 @@ test("New Session draws the mode it will start on as one three-way switch, and a
   assert.doesNotMatch(styles, /new-session-page__autonomy-dot/u);
   // The phone's own sizing keeps the three options tappable under a column of chips.
   assert.match(styles, /@media \(max-width: 560px\) \{\s*\.new-session-page__autonomy-option \{ min-height: 28px; padding: 0 11px; font-size: 12.5px; \}/u);
+  // The wrapper holds the pill above its muted hint, and on the phone's card the pair takes the row the switch took.
+  const shellStyles = readStyles("../styles/openclaw-shell.css");
+  assert.match(shellStyles, /\.new-session-page__autonomy \{ display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; max-width: 100%; \}/u);
+  assert.match(shellStyles, /\.new-session-page__autonomy-hint \{ max-width: 24rem; margin: 0; color: var\(--muted\); font-size: 11px; line-height: 1\.45; \}/u);
+  assert.match(shellStyles, /\.new-session-page__triggers \.new-session-page__autonomy \{ grid-area: 3 \/ 1 \/ 4 \/ 3; width: 100%; \}/u);
+  assert.match(shellStyles, /\.new-session-page__autonomy-hint \{ max-width: none; \}/u, "the hint takes the phone card's whole width");
+  assert.match(shellStyles, /@media \(max-width: 560px\) \{\s*\.new-session-page__autonomy-hint \{ font-size: 11\.5px; \}/u);
 });
 
 test("each activity stretch draws one activity trail whose steps wait for the reader", () => {

@@ -83,6 +83,13 @@ test("the agent tree draws one aligned indented column with the rail under the p
   assert.doesNotMatch(css, /at-node--spread|at-branch--row|at-branch--col|--branch-cols|@container \(min-width: 561px\)/u, "the wide org-chart rows are gone");
 });
 
+test("a crew card's title reads its whole name in HUI's tooltip when the card truncates it", () => {
+  const source = readFileSync(new URL("./agent-tree.ts", import.meta.url), "utf8");
+  // The title stays the card's own text, and only the tooltip carries the full name: the hover card opens on the span.
+  assert.match(source, /<span class="at-card__title" data-hui-tooltip=\$\{session\.title\}>\$\{session\.title\}<\/span>/u);
+  assert.doesNotMatch(source, /\stitle=/u, "never the native title tooltip");
+});
+
 test("activity store sync feeds Tree, Trace and Context state cleanly", () => {
   clearActivityStore();
   try {

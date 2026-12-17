@@ -43,11 +43,26 @@ test("the rail switches the sidebar between Agents and Bots, opens the Bots dest
 
   await hui.phoneScreen();
   await hui.open("/");
+  const closeNavigation = screen.getByRole("button", { name: "Close navigation", expanded: true });
   await screen.getByRole("button", "Open navigation").tap();
   await expect(screen.getByPlaceholder("Search sessions")).toBeVisible();
+  // The rail swaps only the sidebar's list, so the drawer stays open for the operator's next tap.
   await bots.tap();
   await expect.poll(() => hui.url()).toMatch(/\/bots$/u);
-  await screen.getByRole("button", "Open navigation").tap();
+  await expect(closeNavigation).toBeVisible();
   await expect(screen.getByPlaceholder("Search bots")).toBeVisible();
-  await expect(agents).toBeVisible();
+  await agents.tap();
+  await expect.poll(() => hui.url()).toMatch(/:\d+\/$/u);
+  await expect(closeNavigation).toBeVisible();
+  await expect(screen.getByPlaceholder("Search sessions")).toBeVisible();
+  // Back on Bots: choosing a bot leaves the drawer, so the row closes it.
+  await bots.tap();
+  await expect.poll(() => hui.url()).toMatch(/\/bots$/u);
+  await expect(screen.getByPlaceholder("Search bots")).toBeVisible();
+  await screen.getByLabel(/^Scout,/u).tap();
+  await expect.poll(() => hui.url()).toMatch(new RegExp(`/bots/${bot.id}$`, "u"));
+  // The bot's chat header draws an Open navigation toggle of its own beside the shell's topbar one.
+  await expect(screen.getByRole("button", "Open navigation", { visible: true }).first()).toHaveAttribute("aria-expanded", "false");
+  await expect(closeNavigation).toBeHidden();
+  await expect(screen.getByPlaceholder("Search bots")).toBeHidden();
 });

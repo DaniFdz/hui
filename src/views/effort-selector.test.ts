@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
-import { effortLevelLabel, effortState, renderEffortGauge, renderEffortPanelBody, renderEffortSelector, shownThinking } from "./effort-selector.ts";
+import { AUTONOMY_CHOICES, AUTONOMY_DESCRIPTIONS, autonomyDescription, effortLevelLabel, effortState, renderEffortGauge, renderEffortPanelBody, renderEffortSelector, shownThinking } from "./effort-selector.ts";
 
 const source = readFileSync(new URL("./effort-selector.ts", import.meta.url), "utf8");
 const styles = readFileSync(new URL("../styles/openclaw-chat.css", import.meta.url), "utf8");
@@ -174,6 +174,15 @@ test("the panel body is placement-free, so the model picker and Settings draw th
     assert.match(body, new RegExp(`class="chat-controls__speed-option" data-autonomy-option=${mode} `, "u"));
   }
   assert.equal(body.split("data-autonomy-option=").length - 1, 3, "the Speed pair is not an Autonomy choice");
+  // Each option explains itself on hover and focus, and the line under the group explains the mode that is on, so the
+  // three words are never a choice with no consequence.
+  for (const [mode, description] of Object.entries(AUTONOMY_DESCRIPTIONS)) {
+    const start = body.indexOf(`data-autonomy-option=${mode} `);
+    assert.ok(start >= 0, `${mode} option is drawn`);
+    const tag = body.slice(start, body.indexOf(">", start));
+    assert.ok(tag.includes(`data-hui-tooltip=${description}`), `${mode} carries its own sentence`);
+  }
+  assert.ok(body.includes(`<p class="chat-controls__autonomy-hint">${AUTONOMY_DESCRIPTIONS.off}</p>`), "the panel says what the mode that is on does");
   // The pressed option keeps the panel's neutral card and a stronger edge, and only its text names the mode, so Autonomy
   // reads as quietly as Speed beside it.
   for (const [mode, tone] of [["plan-first", "--link"], ["full-auto", "--warn"]] as const) {
@@ -204,6 +213,29 @@ test("a disabled Autonomy leaves Effort and Speed usable", () => {
   assert.match(body, /label="Thinking effort"[^>]*\?disabled=false/u);
   assert.match(body, /aria-label="Speed">[^<]*<button[^>]*\?disabled=false/u);
   assert.match(body, /aria-label="Autonomy">[^<]*<button[^>]*\?disabled=true/u);
+});
+
+test("each Autonomous mode is one sentence the switch, the panel and the tooltips share", () => {
+  // Every mode the control offers has its own sentence, in the order the control draws them, and the two Autonomous
+  // ones say what Settings → Sessions promises: one stops for approval, the other carries on to completion.
+  assert.deepEqual(Object.keys(AUTONOMY_DESCRIPTIONS).sort(), AUTONOMY_CHOICES.map(([value]) => value).sort());
+  for (const [value, text] of AUTONOMY_CHOICES) {
+    const description = AUTONOMY_DESCRIPTIONS[value];
+    assert.ok(description.length > 20, `${value} says what the mode does, not just its name`);
+    assert.ok(description.endsWith("."), `${value} is one sentence`);
+    assert.notEqual(description.toLocaleLowerCase(), text.toLocaleLowerCase(), `${value} explains itself instead of repeating its label`);
+    assert.equal(autonomyDescription(value), description);
+  }
+  assert.match(AUTONOMY_DESCRIPTIONS.off, /waits for you.*no supervisor continues it/u);
+  assert.match(AUTONOMY_DESCRIPTIONS["plan-first"], /plan.*waits for you or its Chief to approve it/u);
+  assert.match(AUTONOMY_DESCRIPTIONS["full-auto"], /records its plan.*carries on to completion/u);
+  // A mode HUI does not know reads as Off, the mode Settings falls back to.
+  assert.equal(autonomyDescription("autonomous" as never), AUTONOMY_DESCRIPTIONS.off);
+});
+
+test("the panel's Autonomy hint is one muted line under the choices, wrapping inside the popover", () => {
+  assert.match(styles, /\.chat-controls__autonomy-hint \{[^}]*margin: 0;[^}]*color: var\(--muted\);[^}]*font-size: 11px;[^}]*line-height: 1\.45;[^}]*overflow-wrap: anywhere;/su);
+  assert.doesNotMatch(styles, /\.chat-controls__autonomy-hint \{[^}]*width:[^}]*\}/su, "the line takes the popover's own width and never widens it");
 });
 
 test("the gauge reads a level at a glance and carries the bolt only in fast mode", () => {

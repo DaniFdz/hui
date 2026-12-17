@@ -1763,6 +1763,16 @@ wa-dropdown.session-menu.task-suggestion__start-menu { --menu-item-height: 26px;
   color: var(--warn);
 }
 
+/* What the chosen Autonomy mode does, under the three choices: one muted line, so a mode is understood before it is
+   picked. It wraps to the popover's own width and never widens it, on a phone either. */
+.chat-controls__autonomy-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 /* Effort's gradual scale, shared by the composer, New Session and Settings → Models. The gauge fills from Off to
    the chosen level, the slider's spectrum fills to the same fraction, and the thumb grows with it, so Low and High read
    differently without the label. Ultra is its own state: a two-tone flow, a pulsing thumb and an orbiting gauge mark,
