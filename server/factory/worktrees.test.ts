@@ -100,6 +100,91 @@ test("a clean worktree is removed with its branch", async () => {
   }
 });
 
+test("a lane that opened no pull request keeps its local branch", async () => {
+  const { repository, root, branch, path, cleanup } = await workspace();
+  try {
+    const removal = await removeLaneWorktree({ repository, path, branch, keepBranch: true });
+    assert.equal(removal.removed, true);
+    assert.deepEqual(removal.risks, []);
+    assert.equal(removal.error, undefined);
+    assert.equal(await stat(path).catch(() => undefined), undefined, "the checkout directory is gone");
+    assert.equal(
+      (await runGit(repository, ["worktree", "list", "--porcelain"])).stdout.includes(path),
+      false,
+      "git no longer lists the worktree",
+    );
+    assert.equal(
+      (await runGit(repository, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])).code,
+      0,
+      "the local branch still resolves",
+    );
+
+    // An explicit keepBranch: false deletes both, exactly as leaving it out does.
+    const dropped = await createLaneWorktree({ repository, title: "Second lane", root });
+    const cleaned = await removeLaneWorktree({ repository, path: dropped.path, branch: dropped.branch, keepBranch: false });
+    assert.equal(cleaned.removed, true);
+    assert.equal(cleaned.error, undefined);
+    assert.equal(await stat(dropped.path).catch(() => undefined), undefined, "the checkout directory is gone");
+    assert.equal((await runGit(repository, ["branch", "--list", dropped.branch])).stdout.trim(), "", "the branch is gone too");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a dirty worktree is refused with keepBranch too, and force removes only the checkout", async () => {
+  const { repository, branch, path, cleanup } = await workspace();
+  try {
+    await writeFile(join(path, "notes.txt"), "a new file\n", "utf8");
+
+    const refused = await removeLaneWorktree({ repository, path, branch, keepBranch: true });
+    assert.equal(refused.removed, false);
+    assert.deepEqual(refused.risks, ["dirty"]);
+    assert.equal(refused.error, undefined);
+    assert.equal((await stat(path)).isDirectory(), true, "the checkout is still there");
+    assert.ok((await runGit(repository, ["branch", "--list", branch])).stdout.includes(branch), "and so is the branch");
+
+    const forced = await removeLaneWorktree({ repository, path, branch, force: true, keepBranch: true });
+    assert.equal(forced.removed, true);
+    assert.deepEqual(forced.risks, ["dirty"]);
+    assert.equal(await stat(path).catch(() => undefined), undefined, "the checkout is gone");
+    assert.equal(
+      (await runGit(repository, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])).code,
+      0,
+      "the branch was kept, even with force",
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a missing checkout keeps its branch when keepBranch is set and prunes its registration", async () => {
+  const { repository, root, path, cleanup } = await workspace();
+  try {
+    const gone = await createLaneWorktree({ repository, title: "Gone lane", root });
+    assert.equal((await runGit(repository, ["branch", "--list", gone.branch])).stdout.includes(gone.branch), true);
+    await rm(gone.path, { recursive: true, force: true });
+    assert.equal(await stat(gone.path).catch(() => undefined), undefined, "the checkout directory is already gone");
+
+    const removal = await removeLaneWorktree({ repository, path: gone.path, branch: gone.branch, keepBranch: true });
+    assert.equal(removal.removed, true);
+    assert.deepEqual(removal.risks, []);
+    assert.equal(removal.error, undefined);
+    assert.equal(
+      (await runGit(repository, ["rev-parse", "--verify", "--quiet", `refs/heads/${gone.branch}`])).code,
+      0,
+      "the branch left behind by the missing checkout is kept",
+    );
+    assert.equal(
+      (await runGit(repository, ["worktree", "list", "--porcelain"])).stdout.includes(gone.path),
+      false,
+      "the stale worktree registration is pruned",
+    );
+    assert.equal((await runGit(repository, ["worktree", "list", "--porcelain"])).stdout.includes(path), true, "other lanes are untouched");
+  } finally {
+    await cleanup();
+  }
+});
+
 test("a dirty worktree is refused without force and removed with it", async () => {
   const { repository, branch, path, cleanup } = await workspace();
   try {

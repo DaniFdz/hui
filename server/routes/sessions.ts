@@ -88,6 +88,29 @@ function sessionGroupOrder(body: Record<string, unknown>): string[] {
   });
 }
 
+/** A group's directory as a request states it: trimmed, resolved locally and required to be an existing directory;
+ * on a remote worker only its shape is checked here, because the directory is on that machine. */
+async function groupCwd(raw: unknown, worker: string | undefined): Promise<string> {
+  if (typeof raw !== "string") throw new Error("Working directory must be text.");
+  const entered = raw.trim();
+  // A worker's directory is on that machine: HUI can only check its shape here.
+  const cwd = entered && !worker ? resolveWorkingDirectory(entered) : entered;
+  if (cwd) {
+    if (worker) {
+      if (!cwd.startsWith("/") && cwd !== "~" && !cwd.startsWith("~/")) throw new Error("A remote directory must be absolute or start with ~/.");
+    } else {
+      let info;
+      try {
+        info = await stat(cwd);
+      } catch {
+        throw new Error(`No such directory: ${cwd}`);
+      }
+      if (!info.isDirectory()) throw new Error(`Not a directory: ${cwd}`);
+    }
+  }
+  return cwd;
+}
+
 /** A group's New session defaults from a request body, validated the one way
  * creation and PATCH both define them: an absent key is left alone and an
  * empty string clears it. */
@@ -105,26 +128,7 @@ async function sessionGroupDefaults(body: Record<string, unknown>, options: {
     defaults.worker = value;
     worker = value || undefined;
   }
-  if ("cwd" in body) {
-    if (typeof body["cwd"] !== "string") throw new Error("Working directory must be text.");
-    const entered = body["cwd"].trim();
-    // A worker's directory is on that machine: HUI can only check its shape here.
-    const cwd = entered && !worker ? resolveWorkingDirectory(entered) : entered;
-    if (cwd) {
-      if (worker) {
-        if (!cwd.startsWith("/") && cwd !== "~" && !cwd.startsWith("~/")) throw new Error("A remote directory must be absolute or start with ~/.");
-      } else {
-        let info;
-        try {
-          info = await stat(cwd);
-        } catch {
-          throw new Error(`No such directory: ${cwd}`);
-        }
-        if (!info.isDirectory()) throw new Error(`Not a directory: ${cwd}`);
-      }
-    }
-    defaults.cwd = cwd;
-  }
+  if ("cwd" in body) defaults.cwd = await groupCwd(body["cwd"], worker);
   if ("workspaceMode" in body) {
     const mode = body["workspaceMode"];
     if (mode !== "" && mode !== "branch" && mode !== "worktree") throw new Error("Environment must be branch or worktree.");
@@ -154,6 +158,33 @@ async function sessionGroupDefaults(body: Record<string, unknown>, options: {
     const mode = body["supervisorMode"];
     if (mode !== "" && mode !== null && !isGroupSupervisorMode(mode)) throw new Error("Supervisor must be auto, rules-only or off.");
     defaults.supervisorMode = mode === "" || mode === null ? "" : mode;
+  }
+  // Factory defaults are one object: each field is optional, and an empty string or null clears that field while an
+  // absent key leaves it alone.
+  if ("factory" in body) {
+    const raw = body["factory"];
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Factory defaults must be an object.");
+    const values = raw as Record<string, unknown>;
+    const factory: NonNullable<SessionGroupDefaults["factory"]> = {};
+    if ("cwd" in values) factory.cwd = values["cwd"] === null ? "" : await groupCwd(values["cwd"], worker);
+    for (const key of ["pipeline", "pool"] as const) {
+      if (!(key in values)) continue;
+      const value = values[key];
+      if (value === null) { factory[key] = ""; continue; }
+      if (typeof value !== "string") throw new Error(`Factory ${key} must be text.`);
+      const text = value.trim();
+      if (text.length > SESSION_TITLE_MAX || CONTROL.test(text)) {
+        throw new Error(`Factory ${key} must be at most ${SESSION_TITLE_MAX} characters, without control characters.`);
+      }
+      factory[key] = text;
+    }
+    if ("worktree" in values) {
+      const value = values["worktree"];
+      if (value === null) factory.worktree = null;
+      else if (typeof value !== "boolean") throw new Error("Factory worktree must be true or false.");
+      else factory.worktree = value;
+    }
+    defaults.factory = factory;
   }
   return defaults;
 }

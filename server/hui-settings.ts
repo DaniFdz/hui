@@ -15,10 +15,10 @@ import { join } from "node:path";
 import { CONFIG_DIR } from "./paths.ts";
 import { isToolIconName } from "./tool-icons.ts";
 import { THINKING_LEVELS } from "./sessions/thinking.ts";
-import type { Settings, BrowserSettings, VscodeSettings, VscodeProviderPreference, NtfySettings, PushSettings, DictationSettings, SessionDefaults } from "./api/settings.ts";
+import type { Settings, BrowserSettings, VscodeSettings, VscodeProviderPreference, NtfySettings, PushSettings, DictationSettings, SessionDefaults, FactorySettings } from "./api/settings.ts";
 import { normalizeOriginPatterns } from "./browser/origins.ts";
 import { voiceLanguage } from "./bots/voice-languages.ts";
-export type { Settings, BrowserSettings, VscodeSettings, VscodeProviderPreference, NtfySettings, PushSettings, DictationSettings, SessionDefaults } from "./api/settings.ts";
+export type { Settings, BrowserSettings, VscodeSettings, VscodeProviderPreference, NtfySettings, PushSettings, DictationSettings, SessionDefaults, FactorySettings } from "./api/settings.ts";
 
 const GPT_LIVE_VOICES = ["cove", "arbor", "breeze", "ember", "juniper", "maple", "sol", "spruce", "vale"] as const;
 
@@ -66,6 +66,8 @@ export const DEFAULT_DICTATION_SETTINGS: DictationSettings = { provider: "auto",
 /** HUI drives Autonomous sessions by itself until the operator asks for its own rules alone, and a session nobody chose
  * a mode for stays off: the operator drives it, and no supervisor continues it. */
 export const DEFAULT_SESSION_SETTINGS: SessionDefaults = { supervisorMode: "auto", autonomousDefault: "off" };
+/** No per-node route override until the operator sets one: every node runs on its pipeline's own route. */
+export const DEFAULT_FACTORY_SETTINGS: FactorySettings = { nodeRoutes: {} };
 const VSCODE_PROVIDERS: readonly VscodeProviderPreference[] = ["auto", "configured", "desktop", "managed", "path"];
 /** PI's provider-id form, as `pi/providers.ts` and its neighbours write it: what a dictation provider may name. */
 const DICTATION_PROVIDER_ID = /^[a-z0-9][a-z0-9-]{0,100}$/u;
@@ -94,7 +96,8 @@ export const DEFAULT_SETTINGS: Settings = {
   dictation: DEFAULT_DICTATION_SETTINGS,
   disabledSkills: [],
   disabledPlugins: [],
-  labs: { denseObservability: false, detailedDebug: false },
+  labs: { denseObservability: false, detailedDebug: false, factory: false },
+  factory: DEFAULT_FACTORY_SETTINGS,
 };
 
 export function normalizeSettings(raw: unknown): Settings {
@@ -121,6 +124,7 @@ export function normalizeSettings(raw: unknown): Settings {
     disabledSkills: normalizeDisabledSkills(source["disabledSkills"]),
     disabledPlugins: normalizeDisabledPlugins(source["disabledPlugins"]),
     labs: normalizeLabs(source["labs"]),
+    factory: normalizeFactorySettings(source["factory"]),
   };
 }
 
@@ -417,7 +421,36 @@ function normalizeLabs(value: unknown): Settings["labs"] {
   return {
     denseObservability: source["denseObservability"] === true,
     detailedDebug: source["detailedDebug"] === true,
+    factory: source["factory"] === true,
   };
+}
+
+/** A node id and a subagent route name are short identifiers; the map is capped so a hand-edited settings file
+ * cannot bloat every settings payload. */
+const NODE_ROUTE_KEY = /^[A-Za-z0-9_.-]{1,40}$/u;
+const NODE_ROUTE_NAME = /^[\p{L}\p{N}_.-]{1,40}$/u;
+const NODE_ROUTE_MAX = 64;
+
+/** `factory.nodeRoutes`: the operator's per-node route overrides, a map from a pipeline node id to the subagent route
+ * name its attempts run on. Values are trimmed, malformed keys or route names are dropped, and an absent or
+ * malformed map is empty, so every node runs on its pipeline's route. */
+export function normalizeNodeRoutes(value: unknown): Record<string, string> {
+  if (!isRecord(value)) return {};
+  const routes: Record<string, string> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    if (!NODE_ROUTE_KEY.test(key) || typeof raw !== "string") continue;
+    const route = raw.trim();
+    if (!NODE_ROUTE_NAME.test(route)) continue;
+    routes[key] = route;
+    if (Object.keys(routes).length >= NODE_ROUTE_MAX) break;
+  }
+  return routes;
+}
+
+/** Factory's settings: an absent or malformed object reads as an empty node-route map. */
+export function normalizeFactorySettings(value: unknown): FactorySettings {
+  const source = isRecord(value) ? value : {};
+  return { nodeRoutes: normalizeNodeRoutes(source["nodeRoutes"]) };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

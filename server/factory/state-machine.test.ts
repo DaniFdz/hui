@@ -1,5 +1,6 @@
 /** The factory's lane state machine: a stage passing, failing, looping within its budget, escalating when the budget
- * is spent, the operator's decision queue, answers that put a lane back to work, artifacts and closing a lane. */
+ * is spent, the operator's decision queue, answers that put a lane back to work, artifacts, closing a lane, the leader
+ * session a lane records, pausing and resuming it, drafts of a spec and assigning a follow-up to a lane. */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 
@@ -14,31 +15,45 @@ import {
   FACTORY_DECISION_OPTION_METRIC_TEXT_LIMIT,
   FACTORY_DECISION_OPTION_OPEN_RISK_LIMIT,
   FACTORY_DECISION_OPTION_PREVIEW_LIMIT,
+  FACTORY_DRAFT_LIMIT,
+  FACTORY_DRAFT_SPEC_LIMIT,
+  FACTORY_DRAFT_TITLE_LIMIT,
   FACTORY_FOLLOWUP_FILES_LIMIT,
   FACTORY_FOLLOWUP_PROBLEM_LIMIT,
   FACTORY_FOLLOWUP_SEVERITY_LIMIT,
   FACTORY_FOLLOWUP_TITLE_LIMIT,
   FACTORY_LANE_ARTIFACT_LIMIT,
   FACTORY_LANE_VERDICT_LIMIT,
+  FACTORY_LEADER_SESSION_ID_LIMIT,
+  FACTORY_SETTLED_DRAFT_LIMIT,
   FACTORY_SETTLED_FOLLOWUP_LIMIT,
   FACTORY_SUMMARY_LIMIT,
   FactoryConflictError,
   FactoryNotFoundError,
   FactoryValidationError,
   answerDecision,
+  assignFollowup,
+  capDecisions,
+  capLanes,
   checkAdvanceGate,
+  claimDraft,
   closeLane,
   completeStage,
+  createDraft,
   createLane,
+  dismissDraft,
   dismissFollowup,
   emptyFactoryState,
   escalate,
   loopTo,
+  pauseLane,
   promoteFollowup,
   raiseDecision,
   recordArtifact,
   recordFollowup,
   recordVerdict,
+  resumeLane,
+  setLeaderSession,
   sortDecisionQueue,
   sortFollowups,
   updateLaneWorktree,
@@ -597,6 +612,28 @@ test("closing many lanes keeps every lane in hand and only the newest terminal o
   assert.ok(state.decisions.every((decision) => keptIds.has(decision.laneId)));
 });
 
+test("closing a lane never prunes the lane it hands back, even when its timestamp ties fifty newer ones", () => {
+  const state = emptyFactoryState();
+  // One instant for every transition, so the newest-first order falls back to the id and the oldest id sorts last.
+  const at = new Date(Date.UTC(2024, 0, 1, 0, 0, 0));
+  let ids = 0;
+  const ctx: FactoryContext = { now: () => at, uuid: () => `id-${String(++ids).padStart(3, "0")}` };
+  const create = (title: string) => createLane(state, {
+    title,
+    prompt: "Do it.",
+    repoDir: "/repos/hui",
+    cwd: "/worktrees/hui",
+    pipeline: defaultPipeline(),
+  }, ctx).value;
+  const oldest = create("Closes last");
+  for (let index = 0; index < FACTORY_TERMINAL_LANE_LIMIT; index += 1) closeLane(state, { laneId: create(`Closed ${index}`).id }, ctx);
+
+  const closed = closeLane(state, { laneId: oldest.id }, ctx).value;
+  assert.equal(closed.status, "closed");
+  assert.equal(state.lanes.filter((lane) => lane.status === "closed").length, FACTORY_TERMINAL_LANE_LIMIT, "the cap still holds");
+  assert.ok(state.lanes.some((lane) => lane.id === oldest.id), "the lane the close returned is still in the document");
+});
+
 test("completed and failed lanes are pruned like closed ones, while every lane still in hand stays", () => {
   const state = emptyFactoryState();
   const ctx = context();
@@ -1110,4 +1147,288 @@ test("a retry budget that runs out escalates on the same attempt, with no extra 
   assert.equal(decision.kind, "escalation");
   assert.equal(decision.evidence.length, 0, "a spent budget escalates without an arena");
   assert.deepEqual(decision.options.map((option) => option.id), ["retry", "abort"]);
+});
+
+test("a lane records the conversation that leads it, and clearing it leaves none", () => {
+  const h = harness();
+  const set = setLeaderSession(h.state, { laneId: h.lane.id, sessionId: "session-41" }, h.ctx);
+  assert.equal(set.value.leaderSessionId, "session-41");
+  assert.deepEqual(set.events.map((event) => event.type), ["lane.leader_assigned"]);
+  const assigned = set.events[0]!;
+  assert.ok(assigned.type === "lane.leader_assigned" && assigned.laneId === h.lane.id && assigned.sessionId === "session-41");
+
+  // The session a lane already records is the session it has: no event, no clock tick.
+  const before = h.lane.updatedAt;
+  const again = setLeaderSession(h.state, { laneId: h.lane.id, sessionId: "session-41" }, h.ctx);
+  assert.deepEqual(again.events, []);
+  assert.equal(h.lane.updatedAt, before);
+
+  // A blank or oversized id is refused rather than clipped: a clipped id names another conversation.
+  assert.throws(() => setLeaderSession(h.state, { laneId: h.lane.id, sessionId: "   " }, h.ctx), FactoryValidationError);
+  assert.throws(
+    () => setLeaderSession(h.state, { laneId: h.lane.id, sessionId: "s".repeat(FACTORY_LEADER_SESSION_ID_LIMIT + 1) }, h.ctx),
+    FactoryValidationError,
+  );
+  assert.equal(h.lane.leaderSessionId, "session-41", "a refused leader leaves the recorded one in place");
+  assert.throws(() => setLeaderSession(h.state, { laneId: "ghost", sessionId: "session-42" }, h.ctx), FactoryNotFoundError);
+
+  const cleared = setLeaderSession(h.state, { laneId: h.lane.id }, h.ctx);
+  assert.equal(cleared.value.leaderSessionId, undefined);
+  assert.deepEqual(cleared.events.map((event) => event.type), ["lane.leader_assigned"]);
+  const clearedEvent = cleared.events[0]!;
+  assert.ok(clearedEvent.type === "lane.leader_assigned" && clearedEvent.sessionId === undefined, "clearing names no session");
+  assert.deepEqual(setLeaderSession(h.state, { laneId: h.lane.id }, h.ctx).events, [], "clearing a lane with no leader changes nothing");
+
+  closeLane(h.state, { laneId: h.lane.id }, h.ctx);
+  assert.throws(() => setLeaderSession(h.state, { laneId: h.lane.id, sessionId: "session-43" }, h.ctx), FactoryConflictError);
+});
+
+test("pausing a lane stops it where it is and resuming puts it back to work", () => {
+  const h = harness();
+  const paused = pauseLane(h.state, { laneId: h.lane.id }, h.ctx);
+  assert.equal(paused.value.status, "paused");
+  assert.ok(paused.value.pausedAt);
+  assert.deepEqual(paused.events.map((event) => event.type), ["lane.paused"]);
+  assert.equal(h.lane.stageRuns.at(-1)!.status, "running", "the attempt in hand is left alone");
+
+  // A paused lane is neither finished nor work in hand: nothing settles it until it is resumed.
+  assert.throws(() => completeStage(h.state, { laneId: h.lane.id, outcome: "passed" }, h.ctx), FactoryConflictError);
+  assert.throws(() => loopTo(h.state, { laneId: h.lane.id }, h.ctx), FactoryConflictError);
+  assert.equal(h.lane.status, "paused", "a refused completion never resumes the lane");
+  assert.throws(() => pauseLane(h.state, { laneId: h.lane.id }, h.ctx), FactoryConflictError, "pausing a paused lane conflicts");
+
+  const resumed = resumeLane(h.state, { laneId: h.lane.id }, h.ctx);
+  assert.equal(resumed.value.status, "running", "a lane holding no card goes back to work");
+  assert.equal(resumed.value.pausedAt, undefined);
+  assert.deepEqual(resumed.events.map((event) => event.type), ["lane.resumed"]);
+  const resumedEvent = resumed.events[0]!;
+  assert.ok(resumedEvent.type === "lane.resumed" && resumedEvent.status === "running");
+  assert.throws(() => resumeLane(h.state, { laneId: h.lane.id }, h.ctx), FactoryConflictError, "only a paused lane resumes");
+  assert.throws(() => resumeLane(h.state, { laneId: "ghost" }, h.ctx), FactoryNotFoundError);
+  assert.throws(() => pauseLane(h.state, { laneId: "ghost" }, h.ctx), FactoryNotFoundError);
+
+  // Back at work: the same attempt settles and the lane walks on.
+  h.pass("plan done");
+  assert.equal(h.lane.currentStageId, "implement");
+
+  // Paused while waiting on a card: the answer is folded in and the lane stays paused, and its resume waits on the card.
+  const card = raiseDecision(h.state, {
+    laneId: h.lane.id,
+    impact: { headline: "Pick", detail: "Pick one." },
+    options: [{ id: "go", label: "Go" }],
+  }, h.ctx).value;
+  assert.equal(h.lane.status, "waiting_decision");
+  pauseLane(h.state, { laneId: h.lane.id }, h.ctx);
+  assert.equal(h.lane.status, "paused");
+  assert.equal(h.lane.waitingDecisionId, card.id);
+  const answered = answerDecision(h.state, { decisionId: card.id, optionId: "go" }, h.ctx);
+  assert.equal(answered.value.lane.status, "paused", "answering a card never silently resumes a paused lane");
+  assert.equal(answered.value.lane.waitingDecisionId, undefined, "the card it waited on is answered and done");
+  assert.equal(h.currentRun()!.status, "running", "the waiting attempt is re-armed for the resume");
+  assert.equal(resumeLane(h.state, { laneId: h.lane.id }, h.ctx).value.status, "running");
+
+  // Paused while waiting, with the card still open: the resume goes back to waiting on that card.
+  const second = raiseDecision(h.state, {
+    laneId: h.lane.id,
+    impact: { headline: "Pick again", detail: "Pick one." },
+    options: [{ id: "go", label: "Go" }],
+  }, h.ctx).value;
+  pauseLane(h.state, { laneId: h.lane.id }, h.ctx);
+  const stillWaiting = resumeLane(h.state, { laneId: h.lane.id }, h.ctx);
+  assert.equal(stillWaiting.value.status, "waiting_decision", "a lane holding a card resumes into waiting on it");
+  assert.equal(stillWaiting.value.waitingDecisionId, second.id);
+  const resumedWaiting = stillWaiting.events[0]!;
+  assert.ok(resumedWaiting.type === "lane.resumed" && resumedWaiting.status === "waiting_decision");
+
+  // An escalation raised while paused records its card and leaves the lane paused, so the resume brings the card back.
+  const third = raiseDecision(h.state, {
+    laneId: h.lane.id,
+    impact: { headline: "Third", detail: "Third pick." },
+    options: [{ id: "go", label: "Go" }],
+  }, h.ctx).value;
+  answerDecision(h.state, { decisionId: third.id, optionId: "go" }, h.ctx);
+  pauseLane(h.state, { laneId: h.lane.id }, h.ctx);
+  const escalated = escalate(h.state, { laneId: h.lane.id, reason: "Stuck while paused." }, h.ctx);
+  assert.equal(h.lane.status, "paused", "an escalation raised while paused leaves the lane paused");
+  assert.equal(h.lane.waitingDecisionId, escalated.value.id, "the lane remembers the card it was escalated to");
+  assert.equal(resumeLane(h.state, { laneId: h.lane.id }, h.ctx).value.status, "waiting_decision");
+});
+
+test("a paused lane is kept by the lane cap and closing it clears its pause", () => {
+  const state = emptyFactoryState();
+  const ctx = context();
+  const make = (title: string) => createLane(state, {
+    title,
+    prompt: "Do the thing.",
+    repoDir: "/repos/hui",
+    cwd: "/worktrees/hui",
+    pipeline: defaultPipeline(),
+  }, ctx).value;
+
+  const paused = make("Paused lane");
+  pauseLane(state, { laneId: paused.id }, ctx);
+  for (let index = 0; index < FACTORY_TERMINAL_LANE_LIMIT + 5; index += 1) {
+    const lane = make(`Closed ${index}`);
+    closeLane(state, { laneId: lane.id }, ctx);
+  }
+  assert.ok(state.lanes.some((lane) => lane.id === paused.id), "a paused lane is never pruned, however many lanes closed");
+
+  const closed = closeLane(state, { laneId: paused.id }, ctx);
+  assert.equal(closed.value.status, "closed");
+  assert.equal(closed.value.pausedAt, undefined, "a closed lane is not paused");
+  assert.throws(() => resumeLane(state, { laneId: paused.id }, ctx), FactoryConflictError, "a closed lane cannot be resumed");
+  assert.throws(() => pauseLane(state, { laneId: paused.id }, ctx), FactoryConflictError, "a closed lane cannot be paused");
+});
+
+test("a draft of a spec is recorded, claimed or dismissed, and is never a lane", () => {
+  const state = emptyFactoryState();
+  const ctx = context();
+
+  const created = createDraft(state, {
+    title: "Fix the login form",
+    spec: "Make the login form accept a recovery code.",
+    group: "checkout",
+    pipeline: "default-sdlc",
+    pool: "builders",
+    sourceSessionId: "session-9",
+  }, ctx);
+  assert.equal(created.value.status, "pending");
+  assert.equal(created.value.group, "checkout");
+  assert.equal(created.value.pipeline, "default-sdlc");
+  assert.equal(created.value.pool, "builders");
+  assert.equal(created.value.sourceSessionId, "session-9");
+  assert.equal(created.value.createdAt, created.value.updatedAt);
+  assert.deepEqual(created.events.map((event) => event.type), ["draft.created"]);
+  assert.equal(state.lanes.length, 0, "a draft is never a lane");
+  assert.deepEqual(JSON.parse(JSON.stringify(state.drafts)).length, 1);
+
+  const bare = createDraft(state, { title: "Bare draft", spec: "Do the thing." }, ctx).value;
+  assert.equal(bare.group, "default");
+  assert.equal(bare.pipeline, undefined);
+  assert.equal(bare.pool, undefined);
+  assert.equal(bare.sourceSessionId, undefined);
+
+  const long = createDraft(state, {
+    title: "t".repeat(FACTORY_DRAFT_TITLE_LIMIT + 20),
+    spec: "s".repeat(FACTORY_DRAFT_SPEC_LIMIT + 20),
+  }, ctx).value;
+  assert.equal(long.title.length, FACTORY_DRAFT_TITLE_LIMIT, "a long draft title is clipped, not refused");
+  assert.equal(long.spec.length, FACTORY_DRAFT_SPEC_LIMIT, "a draft's spec is capped like a lane prompt");
+  assert.throws(() => createDraft(state, { title: "  ", spec: "x" }, ctx), FactoryValidationError);
+  assert.throws(() => createDraft(state, { title: "No spec", spec: "   " }, ctx), FactoryValidationError);
+  assert.throws(() => createDraft(state, { title: "Bad group", spec: "x", group: 5 as unknown as string }, ctx), FactoryValidationError);
+
+  const claimed = claimDraft(state, { draftId: created.value.id }, ctx);
+  assert.equal(claimed.value.status, "claimed");
+  assert.ok(claimed.value.claimedAt);
+  assert.deepEqual(claimed.events.map((event) => event.type), ["draft.claimed"]);
+  assert.deepEqual(claimDraft(state, { draftId: created.value.id }, ctx).events, [], "claiming twice changes nothing");
+  assert.throws(() => dismissDraft(state, { draftId: created.value.id }, ctx), FactoryConflictError, "a claimed draft became work");
+
+  const dismissed = dismissDraft(state, { draftId: bare.id }, ctx);
+  assert.equal(dismissed.value.status, "dismissed");
+  assert.ok(dismissed.value.dismissedAt);
+  assert.deepEqual(dismissed.events.map((event) => event.type), ["draft.dismissed"]);
+  assert.deepEqual(dismissDraft(state, { draftId: bare.id }, ctx).events, [], "dismissing twice changes nothing");
+  assert.throws(() => claimDraft(state, { draftId: bare.id }, ctx), FactoryConflictError, "a dismissed draft is not claimable");
+  assert.throws(() => claimDraft(state, { draftId: "ghost" }, ctx), FactoryNotFoundError);
+  assert.throws(() => dismissDraft(state, { draftId: "ghost" }, ctx), FactoryNotFoundError);
+  assert.equal(state.lanes.length, 0, "claiming and dismissing a draft never touched a lane");
+});
+
+test("pending drafts and settled ones are each capped, so drafting over and over cannot grow the document", () => {
+  const state = emptyFactoryState();
+  const ctx = context();
+  for (let index = 0; index < FACTORY_DRAFT_LIMIT + 5; index += 1) {
+    createDraft(state, { title: `Pending ${index}`, spec: "Do it." }, ctx);
+  }
+  assert.equal(state.drafts.length, FACTORY_DRAFT_LIMIT, "only the newest pending drafts stay");
+  assert.equal(state.drafts.at(-1)!.title, `Pending ${FACTORY_DRAFT_LIMIT + 4}`);
+
+  for (let index = 0; index < FACTORY_SETTLED_DRAFT_LIMIT + 5; index += 1) {
+    const draft = createDraft(state, { title: `Settled ${index}`, spec: "Do it." }, ctx).value;
+    dismissDraft(state, { draftId: draft.id }, ctx);
+  }
+  const settled = state.drafts.filter((draft) => draft.status !== "pending");
+  assert.equal(settled.length, FACTORY_SETTLED_DRAFT_LIMIT, "only the newest settled drafts stay");
+  assert.equal(settled.at(-1)!.title, `Settled ${FACTORY_SETTLED_DRAFT_LIMIT + 4}`);
+  // A draft on its way to being settled is pending while it is recorded, so the first of them passed through the
+  // pending cap and took the oldest pending draft with it; the pending side stays at its cap from then on.
+  const pending = state.drafts.filter((draft) => draft.status === "pending");
+  assert.equal(pending.length, FACTORY_DRAFT_LIMIT - 1, "the pending side stays within its cap");
+  assert.equal(pending.at(-1)!.title, `Pending ${FACTORY_DRAFT_LIMIT + 4}`, "the newest pending drafts are the ones kept");
+});
+
+test("a follow-up is assigned to a lane without its status changing", () => {
+  const h = harness();
+  const followup = recordFollowup(h.state, { laneId: h.lane.id, title: "Extract the field", problem: "Long view." }, h.ctx).value;
+  const other = h.create({ title: "The lane that does the work" });
+
+  const assigned = assignFollowup(h.state, { followupId: followup.id, laneId: other.id }, h.ctx);
+  assert.equal(assigned.value.assignedTo, other.id);
+  assert.ok(assigned.value.assignedAt);
+  assert.equal(assigned.value.status, "open", "assigning hands the work over without settling the follow-up");
+  assert.equal(assigned.value.laneId, h.lane.id, "the lane that found it still owns the record");
+  assert.deepEqual(assigned.events.map((event) => event.type), ["followup.assigned"]);
+  const event = assigned.events[0]!;
+  assert.ok(event.type === "followup.assigned" && event.followupId === followup.id && event.assignedTo === other.id && event.laneId === h.lane.id);
+
+  const before = h.state.followups.find((each) => each.id === followup.id)!.assignedAt;
+  assert.deepEqual(assignFollowup(h.state, { followupId: followup.id, laneId: other.id }, h.ctx).events, [], "assigning the same lane changes nothing");
+  assert.equal(h.state.followups.find((each) => each.id === followup.id)!.assignedAt, before);
+
+  // A different lane is a reassignment, and the assignment survives the follow-up being settled and the lane closing.
+  const reassigned = assignFollowup(h.state, { followupId: followup.id, laneId: h.lane.id }, h.ctx);
+  assert.equal(reassigned.value.assignedTo, h.lane.id);
+  assert.deepEqual(reassigned.events.map((event) => event.type), ["followup.assigned"]);
+  const promoted = promoteFollowup(h.state, { followupId: followup.id, promotedTo: "lane-9" }, h.ctx).value;
+  assert.equal(promoted.assignedTo, h.lane.id, "promoting leaves the assignment alone");
+
+  assert.throws(() => assignFollowup(h.state, { followupId: "ghost", laneId: other.id }, h.ctx), FactoryNotFoundError);
+  assert.throws(() => assignFollowup(h.state, { followupId: followup.id, laneId: "ghost" }, h.ctx), FactoryNotFoundError);
+  closeLane(h.state, { laneId: other.id }, h.ctx);
+  const open = recordFollowup(h.state, { laneId: h.lane.id, title: "Another one", problem: "Later." }, h.ctx).value;
+  assert.throws(() => assignFollowup(h.state, { followupId: open.id, laneId: other.id }, h.ctx), FactoryConflictError, "a closed lane takes no work");
+});
+
+test("drafts and follow-ups survive the decision and lane caps", () => {
+  const state = emptyFactoryState();
+  const ctx = context();
+  const lane = createLane(state, {
+    title: "Busy lane",
+    prompt: "Do the thing.",
+    repoDir: "/repos/hui",
+    cwd: "/worktrees/hui",
+    pipeline: defaultPipeline(),
+  }, ctx).value;
+  const draft = createDraft(state, { title: "A draft", spec: "Do it." }, ctx).value;
+  const followup = recordFollowup(state, { laneId: lane.id, title: "Later work", problem: "Later." }, ctx).value;
+
+  // Many settled decisions and many finished lanes: neither cap touches a draft or a follow-up of a lane still in hand.
+  for (let index = 0; index < 210; index += 1) {
+    const raised = raiseDecision(state, {
+      laneId: lane.id,
+      impact: { headline: `Card ${index}`, detail: "Answer me." },
+      options: [{ id: "go", label: "Go" }],
+    }, ctx).value;
+    answerDecision(state, { decisionId: raised.id, optionId: "go" }, ctx);
+  }
+  for (let index = 0; index < FACTORY_TERMINAL_LANE_LIMIT + 5; index += 1) {
+    const finished = createLane(state, {
+      title: `Closed ${index}`,
+      prompt: "Do it.",
+      repoDir: "/repos/hui",
+      cwd: "/worktrees/hui",
+      pipeline: defaultPipeline(),
+    }, ctx).value;
+    closeLane(state, { laneId: finished.id }, ctx);
+  }
+  capDecisions(state);
+  capLanes(state);
+
+  assert.equal(state.decisions.length, 200, "the settled decision cap still applies");
+  assert.deepEqual(state.drafts.map((each) => each.id), [draft.id], "a draft is its own record and no cap touches it");
+  assert.equal(state.drafts[0]!.status, "pending");
+  assert.deepEqual(state.followups.map((each) => each.id), [followup.id], "a follow-up of a lane still in hand stays");
+  assert.equal(state.lanes.some((each) => each.id === lane.id), true);
 });

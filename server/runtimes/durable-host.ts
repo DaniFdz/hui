@@ -31,7 +31,7 @@ import { readHuiSettings } from "../hui-settings.ts";
 import { createSessionModelRuntime } from "./hui-models.ts";
 import { withFastMode } from "./model-controls.ts";
 import { DurablePrompt, projectContextFile, type PromptSettings } from "./durable-prompt.ts";
-import { huiDurableTools, type DurableToolInvoker } from "./durable-tools.ts";
+import { huiDurableTools, type DurableToolInvoker, type FactoryLaneRole } from "./durable-tools.ts";
 import type { Contribution, DurableExtensions, ExtensionHost } from "./durable-extensions.ts";
 import { OptChatManager, type OptChatTuning } from "./durable-optchat.ts";
 import { ImageLimits } from "./durable-images.ts";
@@ -221,6 +221,12 @@ export type DurableHostOptions = {
   goalFor?: (sessionId: string) => Promise<string | undefined>;
   /** The PR-lead section a session's next prompt carries; the gateway answers from its registry. */
   leadFor?: (sessionId: string) => Promise<string | undefined>;
+  /** The Lane Leader section a Software Factory leader's next prompt carries; the gateway answers from its registry. */
+  factoryLeaderFor?: (sessionId: string) => Promise<string | undefined>;
+  /** What a HUI session is to the Software Factory: a lane's leader, a node subagent of a lane, or neither. Injected
+   * by the gateway: no host imports the factory modules. Absent, `none`, or a failing lookup keeps the four validated
+   * lane tools out of a conversation's offer. */
+  factoryLaneRoleFor?: (sessionId: string) => Promise<FactoryLaneRole>;
   /** The `## Coordination` section a chief's chat or an Autonomous session carries on every request; the gateway
    * answers from its coordination store, and a host without one leaves it out. */
   coordinationFor?: (sessionId: string) => Promise<string | undefined>;
@@ -307,6 +313,8 @@ export class DurableHost implements ExtensionHost {
   readonly connectors: DurableConnectors;
   #invokeTool: DurableToolInvoker;
   #lookupCaller: (conversationId: ConversationId) => Promise<string | undefined>;
+  /** What a HUI session is to the Software Factory: the gateway's registry lookup, defaulting to `none`. */
+  #factoryLaneRole: (sessionId: string) => Promise<FactoryLaneRole> = async () => "none";
   #tools: Extension;
   /** Bots on this host (`configureDurableBots`); undefined until configured, while the store refuses to open. */
   #bots: DurableBots | null | undefined;
@@ -422,6 +430,7 @@ export class DurableHost implements ExtensionHost {
     };
     this.#invokeTool = options.invokeTool ?? invokeAgentTool;
     this.#lookupCaller = options.lookupCaller ?? registryCaller;
+    if (options.factoryLaneRoleFor) this.#factoryLaneRole = options.factoryLaneRoleFor;
     const invoke = (conversationId: ConversationId, action: string, params: Record<string, unknown>, signal?: AbortSignal) =>
       this.#invokeAs(conversationId, action, params, signal);
     this.#tools = huiDurableTools({ invoke });
@@ -476,6 +485,13 @@ export class DurableHost implements ExtensionHost {
       this.prompt.leadFor = async (conversationId) => {
         const sessionId = this.#callers.get(conversationId) ?? await this.#lookupCaller(conversationId).catch(() => undefined);
         return sessionId ? leadFor(sessionId).catch(() => undefined) : undefined;
+      };
+    }
+    const factoryLeaderFor = options.factoryLeaderFor;
+    if (factoryLeaderFor) {
+      this.prompt.factoryLeaderFor = async (conversationId) => {
+        const sessionId = this.#callers.get(conversationId) ?? await this.#lookupCaller(conversationId).catch(() => undefined);
+        return sessionId ? factoryLeaderFor(sessionId).catch(() => undefined) : undefined;
       };
     }
   }
@@ -687,6 +703,27 @@ export class DurableHost implements ExtensionHost {
       const sessionId = this.#callers.get(conversationId) ?? await this.#lookupCaller(conversationId).catch(() => undefined);
       return sessionId ? read(sessionId).catch(() => undefined) : undefined;
     };
+  }
+
+  /** The Software Factory Lane Leader section, wired once the factory engine exists: a conversation whose HUI session
+   * leads a lane carries the leader rules and the staff pack's playbooks. A resumed run is asked for its session too. */
+  setFactoryLeaderBrief(read: (sessionId: string) => Promise<string | undefined>): void {
+    this.prompt.factoryLeaderFor = async (conversationId) => {
+      const sessionId = this.#callers.get(conversationId) ?? await this.#lookupCaller(conversationId).catch(() => undefined);
+      return sessionId ? read(sessionId).catch(() => undefined) : undefined;
+    };
+  }
+
+  /** What a HUI session is to the Software Factory. Wired once the factory engine exists to the session registry's
+   * `factoryLane` and `parentId` records; a host with no lookup, or a failing one, answers `none` so no ordinary
+   * conversation is offered the four validated lane tools. */
+  async factoryLaneRoleFor(sessionId: string): Promise<FactoryLaneRole> {
+    return this.#factoryLaneRole(sessionId).then((role) => (role === "leader" || role === "node" ? role : "none"), () => "none");
+  }
+
+  /** Sets the Factory lane-role lookup: the gateway answers from its registry once the factory state exists. */
+  setFactoryLaneRoleLookup(lookup: (sessionId: string) => Promise<FactoryLaneRole>): void {
+    this.#factoryLaneRole = lookup;
   }
 
   #extensionsOf(conversationId: ConversationId): DurableExtensions | undefined {

@@ -309,6 +309,30 @@ test("empty New session defaults are created unset", async () => {
   assert.deepEqual(await readSessionGroups(), [{ label: "Plain" }]);
 });
 
+test("group Factory defaults round-trip through the registry and a malformed one invalidates the group", async () => {
+  const registryFile = join(configHome, "hui", "sessions.json");
+  await writeFile(registryFile, JSON.stringify({
+    version: 2,
+    sessions: [],
+    groups: [
+      { label: "Valid", factory: { cwd: "  /tmp  ", pipeline: " default-sdlc ", pool: "heavy-builds", worktree: false } },
+      { label: "Empty map", factory: {} },
+    ],
+  }), "utf8");
+  assert.deepEqual(await readSessionGroups(), [
+    { label: "Valid", factory: { cwd: "/tmp", pipeline: "default-sdlc", pool: "heavy-builds", worktree: false } },
+    { label: "Empty map" },
+  ]);
+
+  for (const factory of ["nope", [], { cwd: 7 }, { pipeline: false }, { pool: [] }, { worktree: "yes" }]) {
+    await writeFile(registryFile, JSON.stringify({
+      version: 2, sessions: [], groups: [{ label: "Bad", factory }],
+    }), "utf8");
+    await assert.rejects(() => readSessionGroups(), SessionRegistryError, JSON.stringify(factory));
+  }
+  await writeRegistry([]);
+});
+
 test("an investigation marker round-trips, and one that cannot be meant is dropped", async () => {
   await writeRegistry([
     record("explained", {

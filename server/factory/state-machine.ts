@@ -17,6 +17,14 @@
  * without replaying history: how often each stage was visited, how long its finished attempts took, and each
  * transition with its count. What the counters never do is gate anything: an advance is legal on the graph and the
  * manifest's shape alone, never on whether an artifact happened to be there.
+ *
+ * Beside the stages a lane also records which Pi Durable conversation leads it (`leaderSessionId`) and whether the
+ * operator paused it (`pausedAt`). A paused lane is neither finished nor driven: it keeps its stage run and its
+ * waiting card exactly as they were, a stage completion cannot move it, and only an operator's resume puts it back to
+ * work. The document also holds drafts of a lane's spec — what a session's model wrote with `factory_dispatch` — as
+ * their own records, never lanes: drafting touches no lane, and claiming or dismissing a draft settles only itself.
+ * And a follow-up may be handed to a lane (`assignedTo`), which says where the work should run without changing
+ * whether it is still open.
  */
 import { basename } from "node:path";
 
@@ -39,6 +47,18 @@ export const FACTORY_ARTIFACT_TEXT_LIMIT = 500;
 export const FACTORY_TITLE_LIMIT = 200;
 /** The longest lane prompt. */
 export const FACTORY_PROMPT_LIMIT = 16000;
+/** The longest leader session id a lane records. A session id that does not fit is refused rather than clipped,
+ * because a clipped id names a different conversation than the one that called a validated tool. */
+export const FACTORY_LEADER_SESSION_ID_LIMIT = 200;
+/** A draft's caps: its title, its spec (the lane prompt's cap), its group, pipeline and pool, and the session it came
+ * from. */
+export const FACTORY_DRAFT_TITLE_LIMIT = FACTORY_TITLE_LIMIT;
+export const FACTORY_DRAFT_SPEC_LIMIT = FACTORY_PROMPT_LIMIT;
+export const FACTORY_DRAFT_FIELD_LIMIT = 100;
+export const FACTORY_DRAFT_SOURCE_SESSION_LIMIT = 200;
+/** How many pending drafts stay in the document, and how many settled (claimed or dismissed) ones stay beside them. */
+export const FACTORY_DRAFT_LIMIT = 100;
+export const FACTORY_SETTLED_DRAFT_LIMIT = 100;
 /** A decision's headline and detail caps. */
 export const FACTORY_DECISION_HEADLINE_LIMIT = 200;
 export const FACTORY_DECISION_DETAIL_LIMIT = 2000;
@@ -171,6 +191,33 @@ export type FactoryFollowup = {
   promotedTo?: string;
   /** The caller's request id for the promotion, so a resend of it is recognised even when it names another place. */
   promoteRequestId?: string;
+  /** The lane the follow-up's work was handed to; absent while nobody has been assigned it. Assigning never changes
+   * `status`: an assignment says where the work should run, and only promoting or dismissing settles the follow-up. */
+  assignedTo?: string;
+  assignedAt?: string;
+};
+
+/** Where a draft of a lane's spec stands: waiting for the operator, claimed by a launch, or dropped. */
+export type FactoryDraftStatus = "pending" | "claimed" | "dismissed";
+export const FACTORY_DRAFT_STATUSES: readonly FactoryDraftStatus[] = ["pending", "claimed", "dismissed"];
+
+/** A spec waiting for the operator's confirmation: what `factory_dispatch` or a session's Send to Factory button
+ * wrote. A draft is never a lane — it holds no worktree, no stage and no worker — and confirming it is what creates
+ * one. */
+export type FactoryDraft = {
+  id: string;
+  title: string;
+  spec: string;
+  group: string;
+  pipeline?: string;
+  pool?: string;
+  status: FactoryDraftStatus;
+  /** The session the draft was written from, so its UI can find the draft that belongs to it. */
+  sourceSessionId?: string;
+  createdAt: string;
+  updatedAt: string;
+  claimedAt?: string;
+  dismissedAt?: string;
 };
 
 /** One loop back from a stage to an earlier one, recorded so a lane's history explains its retry budget. */
@@ -274,13 +321,18 @@ export type FactoryDecision = {
   answeredAt?: string;
 };
 
-export type FactoryLaneStatus = "queued" | "running" | "waiting_decision" | "blocked" | "completed" | "failed" | "closed";
+export type FactoryLaneStatus = "queued" | "running" | "waiting_decision" | "blocked" | "paused" | "completed" | "failed" | "closed";
 
 /** The statuses a lane can never leave. Every other status is work still in hand, and the lane cap never prunes it. */
 export const FACTORY_TERMINAL_LANE_STATUSES: readonly FactoryLaneStatus[] = ["completed", "failed", "closed"];
 
 /** Whether a lane has finished for good: completed, failed or closed. */
 export const isTerminalLaneStatus = (status: FactoryLaneStatus): boolean => FACTORY_TERMINAL_LANE_STATUSES.includes(status);
+
+/** The statuses that still hold work in hand: a lane in one of them occupies its worker and the lane cap never prunes
+ * it. `paused` is one of them — a paused lane keeps its worker, its checkout and its stage run. */
+export const FACTORY_ACTIVE_LANE_STATUSES: readonly FactoryLaneStatus[] =
+  ["queued", "running", "waiting_decision", "blocked", "paused"];
 
 /** The worktree checkout a lane runs its stages in. */
 export type FactoryLaneWorktree = {
@@ -314,6 +366,12 @@ export type FactoryLane = {
   /** When the attempt in hand started, so a detail view can time the current stage without guessing. */
   currentStageStartedAt?: string;
   waitingDecisionId?: string;
+  /** The Pi Durable conversation that leads this lane: the caller the validated tools compare against. Absent until a
+   * leader has been recorded for the lane. */
+  leaderSessionId?: string;
+  /** When the operator paused the lane, while its status is `paused`. A paused lane keeps its stage run and waiting
+   * card; resuming clears this. */
+  pausedAt?: string;
   worker?: string;
   workerPool?: string;
   worktree?: FactoryLaneWorktree;
@@ -339,6 +397,8 @@ export type FactoryState = {
   artifacts: FactoryArtifact[];
   /** Work that belongs to a later lane, recorded by the node that found it and settled by the operator or the Leader. */
   followups: FactoryFollowup[];
+  /** Specs waiting for the operator's confirmation. Never lanes: a draft holds no stage, run or worker. */
+  drafts: FactoryDraft[];
   groupBindings: Record<string, FactoryGroupBinding>;
 };
 
@@ -364,6 +424,13 @@ export type FactoryEvent =
   | { type: "verdict.recorded"; at: string; laneId: string; stageId: string; verdictId: string; decision: FactoryVerdictDecision; reason: string }
   | { type: "followup.recorded"; at: string; laneId: string; followupId: string; title: string }
   | { type: "followup.promoted"; at: string; laneId: string; followupId: string; promotedTo?: string }
+  | { type: "followup.assigned"; at: string; laneId: string; followupId: string; assignedTo: string }
+  | { type: "lane.leader_assigned"; at: string; laneId: string; sessionId?: string }
+  | { type: "lane.paused"; at: string; laneId: string }
+  | { type: "lane.resumed"; at: string; laneId: string; status: "running" | "waiting_decision" }
+  | { type: "draft.created"; at: string; draftId: string; title: string; group: string }
+  | { type: "draft.claimed"; at: string; draftId: string }
+  | { type: "draft.dismissed"; at: string; draftId: string }
   | { type: "lane.completed"; at: string; laneId: string }
   | { type: "lane.failed"; at: string; laneId: string; failure?: string }
   | { type: "lane.closed"; at: string; laneId: string };
@@ -432,6 +499,34 @@ export type PromoteFollowupInput = {
 
 export type DismissFollowupInput = { followupId: string };
 
+export type AssignFollowupInput = {
+  followupId: string;
+  /** The lane the work is handed to: it must exist and not be closed. */
+  laneId: string;
+};
+
+export type SetLeaderSessionInput = {
+  laneId: string;
+  /** The conversation that leads the lane; absent clears the lane's leader. */
+  sessionId?: string;
+};
+
+export type PauseLaneInput = { laneId: string };
+export type ResumeLaneInput = { laneId: string };
+
+export type CreateDraftInput = {
+  title: string;
+  spec: string;
+  group?: string;
+  pipeline?: string;
+  pool?: string;
+  /** The session the draft was written from, so that session's UI can find it. */
+  sourceSessionId?: string;
+};
+
+export type ClaimDraftInput = { draftId: string };
+export type DismissDraftInput = { draftId: string };
+
 /** What the advance gate is asked: may this lane take this node's report, and is the report itself usable. */
 export type AdvanceGateInput = {
   laneId: string;
@@ -492,7 +587,16 @@ export type UpdateLaneWorktreeInput = { laneId: string; worktree: FactoryLaneWor
 
 /** A fresh, empty state document. */
 export function emptyFactoryState(): FactoryState {
-  return { version: FACTORY_STATE_VERSION, revision: 0, lanes: [], decisions: [], artifacts: [], followups: [], groupBindings: {} };
+  return {
+    version: FACTORY_STATE_VERSION,
+    revision: 0,
+    lanes: [],
+    decisions: [],
+    artifacts: [],
+    followups: [],
+    drafts: [],
+    groupBindings: {},
+  };
 }
 
 /** The binding a group lends its lanes, read as an own property only: a group named like an inherited key (`toString`,
@@ -512,6 +616,22 @@ function optionalClip(value: unknown, field: string, max: number): string | unde
   if (value === undefined) return undefined;
   if (typeof value !== "string") throw new FactoryValidationError(`${field} must be a string`);
   return clip(value, max);
+}
+
+/** A name an object is assigned to — a leader session, a lane — trimmed and refused, never clipped, when it is blank
+ * or longer than its cap: a clipped id names something else than the caller named. */
+function assignedText(value: unknown, field: string, max: number): string {
+  const trimmed = requiredText(value, field);
+  if (trimmed.length > max) throw new FactoryValidationError(`${field} is at most ${max} characters`);
+  return trimmed;
+}
+
+/** An optional name: trimmed, nothing at all when it is blank, and clipped to its cap. */
+function optionalName(value: unknown, field: string, max: number): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw new FactoryValidationError(`${field} must be a string`);
+  const trimmed = value.trim();
+  return trimmed === "" ? undefined : clip(trimmed, max);
 }
 
 function priorityValue(value: unknown, fallback: number): number {
@@ -565,6 +685,12 @@ function findLane(state: FactoryState, laneId: string): FactoryLane {
   const lane = state.lanes.find((each) => each.id === laneId);
   if (!lane) throw new FactoryNotFoundError(`Unknown lane: ${laneId}`);
   return lane;
+}
+
+function findDraft(state: FactoryState, draftId: string): FactoryDraft {
+  const draft = state.drafts.find((each) => each.id === draftId);
+  if (!draft) throw new FactoryNotFoundError(`Unknown draft: ${draftId}`);
+  return draft;
 }
 
 function findStage(lane: FactoryLane, stageId: string): FactoryStage {
@@ -681,8 +807,9 @@ export function capDecisions(state: FactoryState): void {
 }
 
 /**
- * Keep every lane still in hand — `queued`, `running`, `waiting_decision` and `blocked` — and only the newest
+ * Keep every lane still in hand — `queued`, `running`, `waiting_decision`, `blocked` and `paused` — and only the newest
  * finished ones — `completed`, `failed` and `closed` — newest by `closedAt ?? updatedAt` with the id breaking a tie.
+ * A paused lane is in hand: it keeps its worker, its checkout and its stage run, so it is never pruned.
  * A pruned lane takes its artifacts, its decisions and its unpromoted follow-ups with it, so nothing in the document
  * references a lane that is no longer there; a follow-up already promoted is kept, because it now belongs to whatever
  * it became. `keepLaneId` is the lane the transition in hand just finished: it is never pruned, so the lane a caller
@@ -728,6 +855,25 @@ export function capFollowups(state: FactoryState): void {
   state.followups = state.followups.filter((followup) => keep.has(followup));
 }
 
+/**
+ * Keep the newest pending drafts, and the newest claimed or dismissed ones beside them, so a session that drafts over
+ * and over cannot grow the document with specs nobody will confirm. A claimed or dismissed draft is the record of what
+ * a launch came from, so it is capped like a settled follow-up rather than dropped at once. A draft on its way to
+ * being settled is pending while it is recorded, so with the pending side already at its cap the oldest pending draft
+ * goes with the newest settled one; the pending side never exceeds its cap.
+ */
+export function capDrafts(state: FactoryState): void {
+  const newestFirst = (left: FactoryDraft, right: FactoryDraft): number =>
+    right.updatedAt.localeCompare(left.updatedAt) || right.id.localeCompare(left.id);
+  const pending = state.drafts.filter((draft) => draft.status === "pending");
+  const settled = state.drafts.filter((draft) => draft.status !== "pending");
+  const keep = new Set([
+    ...(pending.length > FACTORY_DRAFT_LIMIT ? [...pending].sort(newestFirst).slice(0, FACTORY_DRAFT_LIMIT) : pending),
+    ...(settled.length > FACTORY_SETTLED_DRAFT_LIMIT ? [...settled].sort(newestFirst).slice(0, FACTORY_SETTLED_DRAFT_LIMIT) : settled),
+  ]);
+  if (keep.size !== state.drafts.length) state.drafts = state.drafts.filter((draft) => keep.has(draft));
+}
+
 /** Keep the newest artifacts, at most 100 per lane and 500 in the whole document. */
 export function capArtifacts(state: FactoryState): void {
   const perLane = new Map<string, number>();
@@ -764,8 +910,7 @@ export function createLane(state: FactoryState, input: CreateLaneInput, ctx: Fac
   // concurrent lane creation could already have changed. A refused lane consumes no id and no clock tick.
   const maxLanes = input.maxLanesPerWorker;
   if (worker !== undefined && maxLanes !== undefined) {
-    const active = state.lanes.filter((lane) =>
-      lane.worker === worker && lane.status !== "completed" && lane.status !== "failed" && lane.status !== "closed").length;
+    const active = state.lanes.filter((lane) => lane.worker === worker && FACTORY_ACTIVE_LANE_STATUSES.includes(lane.status)).length;
     if (active >= maxLanes) throw new FactoryConflictError(`Worker ${worker} is at its lane cap (${maxLanes}).`);
   }
   const at = ctx.now().toISOString();
@@ -939,6 +1084,9 @@ function finishFailed(
  * Finish the current stage of a running lane. A passed stage advances to the next one, or completes the lane after
  * the last. A failed stage loops back when it declares `loopTo` and has budget left, escalates to the operator when
  * the budget is spent, and fails the lane when it declares no loop at all.
+ *
+ * Only a lane that is `running` can settle a stage, so a paused lane refuses a completion instead of being moved by
+ * one: a pause holds the lane exactly where it was, and only `resumeLane` puts it back to work.
  */
 export function completeStage(state: FactoryState, input: CompleteStageInput, ctx: FactoryContext): FactoryResult<FactoryLane> {
   const lane = findLane(state, input.laneId);
@@ -1037,7 +1185,8 @@ export function completeStage(state: FactoryState, input: CompleteStageInput, ct
  * Loop the lane's current stage back to an earlier one without finishing it first. The target defaults to the
  * stage's declared `loopTo`, must not be a later stage, and must be the declared target when the stage declares one.
  * A target whose budget is spent escalates to the operator instead: the lane moves to `waiting_decision` with an open
- * escalation decision and stops looping, and the result is that decision's lane.
+ * escalation decision and stops looping, and the result is that decision's lane. Only a `running` lane can loop, so a
+ * paused one is refused rather than moved.
  */
 export function loopTo(state: FactoryState, input: LoopToInput, ctx: FactoryContext): FactoryResult<FactoryLane> {
   const lane = findLane(state, input.laneId);
@@ -1199,8 +1348,10 @@ function runRaiseDecision(
   state.decisions.push(decision);
   capDecisions(state);
 
-  if (lane.status === "running" || lane.status === "waiting_decision") {
-    lane.status = "waiting_decision";
+  if (lane.status === "running" || lane.status === "waiting_decision" || lane.status === "paused") {
+    // A paused lane stays paused: it remembers the card it waits on, so an answer or a resume puts it back to work
+    // exactly where it stopped, and a card raised while it is paused never silently resumes it.
+    if (lane.status !== "paused") lane.status = "waiting_decision";
     lane.waitingDecisionId = decision.id;
     lane.updatedAt = at;
     const waiting = currentRun(lane, stage.id);
@@ -1252,6 +1403,8 @@ function closeLaneRecord(state: FactoryState, lane: FactoryLane, at: string, ctx
   lane.updatedAt = at;
   delete lane.waitingDecisionId;
   delete lane.currentStageStartedAt;
+  // A closed lane is not paused: the pause it sat in ends with it.
+  delete lane.pausedAt;
   for (const run of lane.stageRuns) {
     if (run.status === "waiting_decision") {
       endStageRun(lane, run, "failed", at);
@@ -1263,7 +1416,8 @@ function closeLaneRecord(state: FactoryState, lane: FactoryLane, at: string, ctx
   }
   capDecisions(state);
   capFollowups(state);
-  capLanes(state);
+  // The lane just closed is never the one pruning drops, so the lane `closeLane` hands back is always in the document.
+  capLanes(state, lane.id);
   return true;
 }
 
@@ -1306,8 +1460,9 @@ function decisionChoice(optionId: string | undefined, text: string | undefined):
 /**
  * Answer a decision. A resend of the same `requestId`, or the same choice again, returns the recorded answer with no
  * events and no write; a different answer to a card that already has one is a conflict. When the answered card is the
- * one its lane waits on, the lane goes back to `running` and its waiting stage run resumes. The `abort` option of an
- * escalation closes the lane instead, dismissing the cards it left open.
+ * one its lane waits on, the lane goes back to `running` and its waiting stage run resumes. A paused lane stays
+ * paused: its answer is folded in and its stage run re-armed, so the operator's resume is the only thing that puts it
+ * back to work. The `abort` option of an escalation closes the lane instead, dismissing the cards it left open.
  */
 export function answerDecision(
   state: FactoryState,
@@ -1363,8 +1518,9 @@ export function answerDecision(
     recordTransition(lane, { from: "waiting", to: "error", label: "abort", detail: optionId }, at, ctx);
     if (closeLaneRecord(state, lane, at, ctx)) events.push({ type: "lane.closed", at, laneId: lane.id });
   } else {
+    const waiting = currentRun(lane, decision.stageId);
+    const detail = optionId ?? text;
     if (lane.status === "waiting_decision" && lane.waitingDecisionId === decision.id) {
-      const detail = optionId ?? text;
       recordTransition(lane, {
         from: "waiting",
         to: decision.stageId,
@@ -1373,13 +1529,27 @@ export function answerDecision(
       }, at, ctx);
       delete lane.waitingDecisionId;
       lane.status = "running";
-      const waiting = currentRun(lane, decision.stageId);
       if (waiting) {
         waiting.status = "running";
         delete waiting.decisionId;
       } else {
         // The lane's stage run was trimmed or already settled: start a fresh attempt at the same stage.
         beginStageRun(lane, findStage(lane, decision.stageId), at, ctx);
+      }
+      lane.currentStageId = decision.stageId;
+    } else if (lane.status === "paused" && lane.waitingDecisionId === decision.id) {
+      // The lane is paused: the answer is folded in and its stage run re-armed, but nothing is started and the lane
+      // stays paused, so only the operator's resume puts it back to work.
+      recordTransition(lane, {
+        from: "waiting",
+        to: decision.stageId,
+        label: "resume",
+        ...(detail !== undefined ? { detail } : {}),
+      }, at, ctx);
+      delete lane.waitingDecisionId;
+      if (waiting) {
+        waiting.status = "running";
+        delete waiting.decisionId;
       }
       lane.currentStageId = decision.stageId;
     }
@@ -1446,6 +1616,66 @@ export function updateLaneWorktree(state: FactoryState, input: UpdateLaneWorktre
   lane.worktree = laneWorktree(input.worktree);
   lane.updatedAt = ctx.now().toISOString();
   return { value: lane, events: [] };
+}
+
+/**
+ * Record which Pi Durable conversation leads a lane, or clear it when no session is named. `leaderSessionId` is what
+ * the validated tools compare a caller against, so a blank or oversized id is refused rather than clipped: a clipped
+ * id would name another conversation. Setting the session a lane already has, or clearing one that has none, emits
+ * nothing and writes nothing.
+ */
+export function setLeaderSession(state: FactoryState, input: SetLeaderSessionInput, ctx: FactoryContext): FactoryResult<FactoryLane> {
+  const lane = findLane(state, input.laneId);
+  if (lane.status === "closed") throw new FactoryConflictError("That lane is closed.");
+  const sessionId = input.sessionId === undefined
+    ? undefined
+    : assignedText(input.sessionId, "sessionId", FACTORY_LEADER_SESSION_ID_LIMIT);
+  if (sessionId === lane.leaderSessionId) return { value: lane, events: [] };
+  const at = ctx.now().toISOString();
+  if (sessionId === undefined) delete lane.leaderSessionId;
+  else lane.leaderSessionId = sessionId;
+  lane.updatedAt = at;
+  return {
+    value: lane,
+    events: [{ type: "lane.leader_assigned", at, laneId: lane.id, ...(sessionId !== undefined ? { sessionId } : {}) }],
+  };
+}
+
+/** The statuses a pause may come from: a lane that is at work or waiting on the operator, never a finished one. */
+const PAUSABLE_LANE_STATUSES: readonly FactoryLaneStatus[] = ["running", "waiting_decision"];
+
+/**
+ * Pause a lane: a running or waiting lane stops being driven and remembers when it was paused. Its stage run, its
+ * waiting card and its checkout stay exactly as they were, so a resume puts the lane back where it stopped, and
+ * nothing else moves it while it is paused. Pausing a lane that is queued, blocked, already paused or finished
+ * conflicts, and nothing is recorded in the lane's stage transitions: the pause is not an edge of the pipeline.
+ */
+export function pauseLane(state: FactoryState, input: PauseLaneInput, ctx: FactoryContext): FactoryResult<FactoryLane> {
+  const lane = findLane(state, input.laneId);
+  if (!PAUSABLE_LANE_STATUSES.includes(lane.status)) {
+    throw new FactoryConflictError(`Lane is ${lane.status}; only a running or waiting lane can be paused.`);
+  }
+  const at = ctx.now().toISOString();
+  lane.status = "paused";
+  lane.pausedAt = at;
+  lane.updatedAt = at;
+  return { value: lane, events: [{ type: "lane.paused", at, laneId: lane.id }] };
+}
+
+/**
+ * Resume a paused lane: back to `waiting_decision` while it still holds a card it waits on, and back to `running`
+ * otherwise. A lane that is not paused conflicts, so a resume can never restart a lane that is already at work or
+ * finished; the caller that resumes re-enters the leader from the ledger.
+ */
+export function resumeLane(state: FactoryState, input: ResumeLaneInput, ctx: FactoryContext): FactoryResult<FactoryLane> {
+  const lane = findLane(state, input.laneId);
+  if (lane.status !== "paused") throw new FactoryConflictError(`Lane is ${lane.status}; only a paused lane can be resumed.`);
+  const at = ctx.now().toISOString();
+  delete lane.pausedAt;
+  const status: "running" | "waiting_decision" = lane.waitingDecisionId !== undefined ? "waiting_decision" : "running";
+  lane.status = status;
+  lane.updatedAt = at;
+  return { value: lane, events: [{ type: "lane.resumed", at, laneId: lane.id, status }] };
 }
 
 /**
@@ -1632,4 +1862,88 @@ export function sortFollowups(followups: readonly FactoryFollowup[]): FactoryFol
     ...followups.filter((followup) => followup.status === "open").sort(newestFirst),
     ...followups.filter((followup) => followup.status !== "open").sort(newestFirst),
   ];
+}
+
+/**
+ * Hand a follow-up to a lane: records which lane should do the work, and nothing else about the lane it is handed to.
+ * Assigning never changes the follow-up's `status` — an assignment says where the work should run, while only
+ * promoting or dismissing settles the follow-up — so a follow-up assigned while open is still open and still drawn as
+ * open. An unknown follow-up or an unknown or closed lane is refused; assigning the lane the follow-up already has
+ * changes nothing and emits nothing.
+ */
+export function assignFollowup(state: FactoryState, input: AssignFollowupInput, ctx: FactoryContext): FactoryResult<FactoryFollowup> {
+  const followup = state.followups.find((each) => each.id === input.followupId);
+  if (!followup) throw new FactoryNotFoundError(`Unknown follow-up: ${input.followupId}`);
+  const lane = findLane(state, input.laneId);
+  if (lane.status === "closed") throw new FactoryConflictError("That lane is closed.");
+  if (followup.assignedTo === lane.id) return { value: followup, events: [] };
+  const at = ctx.now().toISOString();
+  followup.assignedTo = lane.id;
+  followup.assignedAt = at;
+  return {
+    value: followup,
+    events: [{ type: "followup.assigned", at, laneId: followup.laneId, followupId: followup.id, assignedTo: lane.id }],
+  };
+}
+
+/**
+ * Record a pending draft of a lane's spec: what `factory_dispatch` or a session's Send to Factory button wrote,
+ * waiting for the operator's confirmation. A draft is never a lane: nothing here creates, moves or counts one.
+ */
+export function createDraft(state: FactoryState, input: CreateDraftInput, ctx: FactoryContext): FactoryResult<FactoryDraft> {
+  const title = clip(requiredText(input.title, "title"), FACTORY_DRAFT_TITLE_LIMIT);
+  const spec = clip(requiredText(input.spec, "spec"), FACTORY_DRAFT_SPEC_LIMIT);
+  const group = optionalName(input.group, "group", FACTORY_DRAFT_FIELD_LIMIT) ?? "default";
+  const pipeline = optionalName(input.pipeline, "pipeline", FACTORY_DRAFT_FIELD_LIMIT);
+  const pool = optionalName(input.pool, "pool", FACTORY_DRAFT_FIELD_LIMIT);
+  const sourceSessionId = optionalName(input.sourceSessionId, "sourceSessionId", FACTORY_DRAFT_SOURCE_SESSION_LIMIT);
+  const at = ctx.now().toISOString();
+  const draft: FactoryDraft = {
+    id: ctx.uuid(),
+    title,
+    spec,
+    group,
+    ...(pipeline !== undefined ? { pipeline } : {}),
+    ...(pool !== undefined ? { pool } : {}),
+    status: "pending",
+    ...(sourceSessionId !== undefined ? { sourceSessionId } : {}),
+    createdAt: at,
+    updatedAt: at,
+  };
+  state.drafts.push(draft);
+  capDrafts(state);
+  return { value: draft, events: [{ type: "draft.created", at, draftId: draft.id, title: draft.title, group: draft.group }] };
+}
+
+/**
+ * Claim a draft the operator confirmed: it becomes `claimed` and stays in the document as the record of what launched.
+ * A draft already claimed is returned unchanged with no event; a dismissed one conflicts, because the operator
+ * dropped it and it has to be recorded again.
+ */
+export function claimDraft(state: FactoryState, input: ClaimDraftInput, ctx: FactoryContext): FactoryResult<FactoryDraft> {
+  const draft = findDraft(state, input.draftId);
+  if (draft.status === "dismissed") throw new FactoryConflictError("That draft was dismissed; record it again to claim it.");
+  if (draft.status === "claimed") return { value: draft, events: [] };
+  const at = ctx.now().toISOString();
+  draft.status = "claimed";
+  draft.claimedAt = at;
+  draft.updatedAt = at;
+  capDrafts(state);
+  return { value: draft, events: [{ type: "draft.claimed", at, draftId: draft.id }] };
+}
+
+/**
+ * Drop a draft the operator does not want. Dismissing a dismissed draft changes nothing and emits nothing; one already
+ * claimed conflicts, because it became a lane.
+ */
+export function dismissDraft(state: FactoryState, input: DismissDraftInput, ctx: FactoryContext): FactoryResult<FactoryDraft> {
+  const draft = findDraft(state, input.draftId);
+  if (draft.status === "claimed") throw new FactoryConflictError("That draft was already claimed.");
+  if (draft.status === "dismissed") return { value: draft, events: [] };
+  const at = ctx.now().toISOString();
+  draft.status = "dismissed";
+  draft.dismissedAt = at;
+  draft.updatedAt = at;
+  capDrafts(state);
+  return { value: draft, events: [{ type: "draft.dismissed", at, draftId: draft.id }] };
 }

@@ -3,7 +3,8 @@
  * checkout, and creating an isolated worktree on a fresh prefixed branch under HUI's worktrees directory. Git
  * enforces safety, so HUI never forces, stashes or fetches, and a created worktree comes with a rollback the
  * caller runs if the session is never registered. Also decides which worktrees cleanup may remove and which
- * removal risks the user acknowledged.
+ * removal risks the user acknowledged. Removing a worktree deletes its branch with the checkout unless the caller
+ * asks to `keepBranch`: a lane that opened no pull request removes only its checkout and keeps its local branch.
  */
 import { createHash } from "node:crypto";
 import { mkdir, realpath, stat } from "node:fs/promises";
@@ -267,19 +268,24 @@ export async function createSessionWorktree(options: {
 }
 
 /** Undoes a worktree HUI made and its branch, before or after its session registered. Used by the rollback that
- * follows a failed registry write, and by a worker host removing one the gateway asked for. */
+ * follows a failed registry write, by a worker host removing one the gateway asked for, and by Factory's lane
+ * cleanup. With `keepBranch` the checkout goes and the local branch stays, so a lane that opened no pull request
+ * throws no committed work away; the default still deletes the branch. */
 export async function removeSessionWorktree(options: {
   repository: string;
   path: string;
   branch: string;
+  keepBranch?: boolean;
   git?: GitRunner;
 }): Promise<void> {
   const git = options.git ?? runGit;
   const removed = await git(options.repository, ["worktree", "remove", "--force", "--", options.path]);
-  const deleted = await git(options.repository, ["branch", "-D", "--", options.branch]);
-  if (removed.code !== 0 || deleted.code !== 0) {
-    throw gitFailure("Could not roll back Git workspace", removed.code !== 0 ? removed : deleted);
-  }
+  // The branch is force-deleted with the checkout unless the caller keeps it, exactly as before `keepBranch`.
+  const deleted = options.keepBranch === true
+    ? undefined
+    : await git(options.repository, ["branch", "-D", "--", options.branch]);
+  if (removed.code !== 0) throw gitFailure("Could not roll back Git workspace", removed);
+  if (deleted && deleted.code !== 0) throw gitFailure("Could not roll back Git workspace", deleted);
 }
 
 export function isMergedCleanupCandidate(row: WorktreeRow): boolean {

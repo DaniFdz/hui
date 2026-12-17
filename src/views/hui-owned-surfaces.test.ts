@@ -40,11 +40,12 @@ test("every retained HUI-owned surface is implemented", () => {
 test("Labs holds the presentation flags and no Bots switch, and a switch saves its flag with the others", () => {
   const page = text(labs(DEFAULT_SETTINGS));
   assert.match(page, /Experimental and opt-in features\./u, "the subtitle fits more than presentation flags");
+  assert.match(page, /Software Factory \(Preview\)/u, "the Software Factory opt-in lives on Labs");
   assert.doesNotMatch(page, /HUI-only presentation flags/u);
   assert.doesNotMatch(page, />Bots</u, "bots are always on");
   assert.doesNotMatch(page, />Dashboard</u, "the Dashboard is always on");
   const saved: Array<Partial<Settings>> = [];
   const [, change] = handlers(labs(normalizeSettings({ labs: { detailedDebug: true } }), (patch) => saved.push(patch)));
   change!({ currentTarget: { checked: true } });
-  assert.deepEqual(saved, [{ labs: { denseObservability: true, detailedDebug: true } }]);
+  assert.deepEqual(saved, [{ labs: { denseObservability: true, detailedDebug: true, factory: false } }]);
 });

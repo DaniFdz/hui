@@ -185,6 +185,17 @@ export const SessionView = Type.Object({
 }, { $id: "SessionView" });
 export type SessionView = Static<typeof SessionView>;
 
+/** A group's Software Factory defaults: the directory lanes work in or are cut from, the pipeline they start on, the
+ * worker pool that picks a machine, and whether each lane gets its own worktree. Absent fields fall back to the
+ * group's `cwd` and Factory's own defaults. */
+export const SessionGroupFactoryDefaults = Type.Object({
+  cwd: Type.Optional(Type.String()),
+  pipeline: Type.Optional(Type.String()),
+  pool: Type.Optional(Type.String()),
+  worktree: Type.Optional(Type.Boolean()),
+}, { $id: "SessionGroupFactoryDefaults" });
+export type SessionGroupFactoryDefaults = Static<typeof SessionGroupFactoryDefaults>;
+
 const groupDefaults = {
   label: Type.String(),
   cwd: Type.Optional(Type.String()),
@@ -197,6 +208,8 @@ const groupDefaults = {
   autonomousMode: Type.Optional(AutonomousMode),
   /** This group's own answer for how its sessions are supervised; absent inherits Settings → Tools. */
   supervisorMode: Type.Optional(GroupSupervisorMode),
+  /** Software Factory defaults for the lanes this group launches; absent uses the group's `cwd` and Factory's own. */
+  factory: Type.Optional(SessionGroupFactoryDefaults),
 };
 
 /** Creating a group together with the New session defaults it starts with; an
@@ -213,6 +226,7 @@ export const SessionGroupCreateRequest = Type.Object({
   supervisorMode: Type.Optional(Type.Union([
     Type.Literal("auto"), Type.Literal("rules-only"), Type.Literal("off"), Type.Literal(""),
   ])),
+  factory: Type.Optional(SessionGroupFactoryDefaults),
 }, { $id: "SessionGroupCreateRequest" });
 export type SessionGroupCreateRequest = Static<typeof SessionGroupCreateRequest>;
 

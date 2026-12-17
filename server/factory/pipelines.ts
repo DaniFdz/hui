@@ -100,13 +100,15 @@ const BUILTIN_PIPELINE: FactoryPipeline = {
   name: DEFAULT_PIPELINE_NAME,
   description: "Plan the work, implement it, verify and review it, open the pull request and shepherd it.",
   worktree: true,
+  // Each stage names the same route the staff pack offers (`staff/routes.json`: planner, worker, verifier, reviewer),
+  // so a fresh install's lane leader has a valid subagent route to run every node on without configuring one first.
   stages: [
-    { id: "plan", skill: "factory-plan", maxRetries: DEFAULT_STAGE_MAX_RETRIES, silent: true },
-    { id: "implement", skill: "factory-implement", maxRetries: DEFAULT_STAGE_MAX_RETRIES },
-    { id: "verify", skill: "factory-verify", loopTo: "implement", maxRetries: 3 },
-    { id: "review", skill: "factory-review", loopTo: "implement", maxRetries: 2 },
-    { id: "pr", skill: "factory-pr", maxRetries: DEFAULT_STAGE_MAX_RETRIES },
-    { id: "shepherd", skill: "factory-shepherd", maxRetries: DEFAULT_STAGE_MAX_RETRIES },
+    { id: "plan", skill: "factory-plan", route: "planner", maxRetries: DEFAULT_STAGE_MAX_RETRIES, silent: true },
+    { id: "implement", skill: "factory-implement", route: "worker", maxRetries: DEFAULT_STAGE_MAX_RETRIES },
+    { id: "verify", skill: "factory-verify", route: "verifier", loopTo: "implement", maxRetries: 3 },
+    { id: "review", skill: "factory-review", route: "reviewer", loopTo: "implement", maxRetries: 2 },
+    { id: "pr", skill: "factory-pr", route: "worker", maxRetries: DEFAULT_STAGE_MAX_RETRIES },
+    { id: "shepherd", skill: "factory-shepherd", route: "reviewer", maxRetries: DEFAULT_STAGE_MAX_RETRIES },
   ],
 };
 
