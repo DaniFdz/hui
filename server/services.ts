@@ -39,7 +39,7 @@ import { botTagPrefix, type BotReply, type BotView } from "./bots-format.ts";
 import { PullRequestStatuses } from "./integrations/pull-requests.ts";
 
 import { readHuiSettings, writeHuiSettings, type Settings } from "./hui-settings.ts";
-import { AUTOMATION_FILE, BROWSER_PENDING_IMPORT_FILE, BROWSER_PROFILE_DIR, BROWSER_SECRETS_FILE, CONFIG_DIR, FACTORY_DIR, VSCODE_DIR, VSCODE_SERVER_DIR, WATCHERS_FILE, WATCHER_LOG_DIR } from "./paths.ts";
+import { AUTOMATION_FILE, BROWSER_PENDING_IMPORT_FILE, BROWSER_PROFILE_DIR, BROWSER_SECRETS_FILE, CONFIG_DIR, FACTORY_DIR, FACTORY_MEMORY_DIR, VSCODE_DIR, VSCODE_SERVER_DIR, WATCHERS_FILE, WATCHER_LOG_DIR } from "./paths.ts";
 import { VscodeService } from "./vscode/vscode.ts";
 import { VscodeInstaller } from "./vscode/install.ts";
 import { verifyVscodeServer } from "./vscode/providers.ts";
@@ -66,7 +66,9 @@ import { scanUsage, UsageReports } from "./usage.ts";
 import { createUsageScanCache } from "./usage-cache.ts";
 import { createUsageInvestigation } from "./usage-investigation.ts";
 import { bundledSkillEnabled } from "./pi/bundled-skills.ts";
-import { durableHost, DURABLE_DIR } from "./runtimes/durable-host.ts";
+import { durableHost, DURABLE_DIR, durableContext } from "./runtimes/durable-host.ts";
+import { durableConversationId } from "./runtimes/durable.ts";
+import { enableOptChat } from "./runtimes/durable-optchat.ts";
 import { keyCommandFails } from "./runtimes/hui-models.ts";
 import { createDurableBots } from "./bots/durable-access.ts";
 import type { SessionJiraIssue } from "./api/sessions.ts";
@@ -113,6 +115,8 @@ import { Plans, type PlanSession } from "./agent-tools/plans.ts";
 import type { CoordinationSessionRow } from "./api/coordination.ts";
 import { createCoordinationRoutes } from "./routes/coordination.ts";
 import { FactoryStore } from "./factory/store.ts";
+import { createFactoryChief, FACTORY_CHIEF_TITLE } from "./factory/chief.ts";
+import { appendMemoryNotes } from "./factory/memory.ts";
 import { createFactoryRoutes } from "./routes/factory.ts";
 import type { FactoryWorkerView } from "./factory/worker-pools.ts";
 import { createFactoryEngine, whenFactoryPreviewEnabled, type FactoryEngine, type FactoryGitPort, type FactorySessionPort, type FactoryShepherdPort, type FactoryWorktreePort } from "./factory/engine.ts";
@@ -692,7 +696,39 @@ export const hostMetricsRoutes = createHostMetricsRoutes({ hostMetrics, history:
 /* ── Software Factory ── the lane store, the worker pools file and the routes the factory runtime, the CLI and tests
  * read. The worker stats are the same live view `worker_stats` gives an agent: this machine's metrics, then each
  * configured worker's own reading, a disconnected worker carrying none. */
-export const factoryStore = new FactoryStore();
+export const factoryStore = new FactoryStore({
+  // A stage's accepted `memory_notes` are appended to its repository's distilled memory once the transition is
+  // committed; the sink's own failure never undoes the commit.
+  memory: async ({ repoDir, notes }) => {
+    await appendMemoryNotes({ dir: FACTORY_MEMORY_DIR, repo: repoDir, notes });
+  },
+});
+/** General Chief's one conversation (`server/factory/chief.ts`): an ordinary HUI session it ensures exists, and the
+ * bounded factory digest it answers from. Nothing here prompts that conversation. */
+const factoryChief = createFactoryChief({
+  store: factoryStore,
+  memoryDir: () => FACTORY_MEMORY_DIR,
+  createConversation: async () => ({
+    id: (await createSession({ cwd: "~", title: FACTORY_CHIEF_TITLE, group: "", tool: defaultSessionTool() })).id,
+  }),
+  waitUntilReady: async (id) => {
+    await waitForSessionReady(id, 120_000);
+  },
+  sessionExists: async (id) => (await readRegistry()).some((record) => record.id === id),
+  enableMemory: async (sessionId) => {
+    const record = (await readRegistry()).find((each) => each.id === sessionId);
+    const conversationId = durableConversationId(record?.piSessionFile);
+    if (conversationId === undefined) throw new Error("General Chief's session has no Durable conversation.");
+    const host = durableHost();
+    await host.open();
+    const found = await (await host.open()).conversation(conversationId, durableContext);
+    if (!found) throw new Error("General Chief's conversation is not in this gateway's Durable store.");
+    // An OptChat document an older HUI wrote is rewritten before this commit reads it (docs/optchat.md).
+    await host.optchat.adopt(conversationId);
+    const utility = (await readHuiSettings()).models.utility || undefined;
+    await enableOptChat(found, { name: FACTORY_CHIEF_TITLE, ...(utility ? { model: utility } : {}) }, durableContext);
+  },
+});
 async function readFactoryWorkerStats(): Promise<{ workers: FactoryWorkerView[] }> {
   let localSnapshot: HostMetrics | null = null;
   try {
@@ -1048,6 +1084,37 @@ export const factoryRoutes = createFactoryRoutes({
     engine: factoryEngine,
   },
   draftSpec: draftFactorySpec,
+  chief: factoryChief,
+  memoryDir: () => FACTORY_MEMORY_DIR,
+  // The Agent Crew joins its live facts from the session registry: its subagent sessions and the leader session each
+  // lane records, each one's status as the gateway reports it, and the context bar of its live runtime. Every other
+  // record can never join a crew row, so the registry is filtered before it is mapped: a gateway holding a long
+  // session history never builds an object per unrelated session on a crew request.
+  readSessions: async () => {
+    const leaderIds = new Set((await factoryStore.read()).lanes
+      .map((lane) => lane.leaderSessionId)
+      .filter((id): id is string => typeof id === "string" && id !== ""));
+    return (await readRegistry())
+      .filter((record) =>
+        (typeof record.parentId === "string" && record.parentId !== "" && record.archived !== true)
+        || (leaderIds.has(record.id) && record.archived !== true))
+      .map((record) => ({
+        id: record.id,
+        ...(record.parentId !== undefined ? { parentId: record.parentId } : {}),
+        cwd: record.cwd,
+        status: liveSessions.status(record.id),
+        ...(record.title !== undefined ? { title: record.title } : {}),
+        ...(record.model !== undefined ? { model: record.model } : {}),
+        ...(record.updatedAt !== undefined ? { updatedAt: record.updatedAt } : {}),
+        ...(record.archived === true ? { archived: true } : {}),
+      }));
+  },
+  usage: (sessionId) => {
+    const found = liveSessions.currentUsage(sessionId);
+    return found !== undefined && found.contextTokens !== null && found.contextWindow > 0
+      ? { used: found.contextTokens, window: found.contextWindow }
+      : undefined;
+  },
 });
 liveSessions.setTaskSuggestionProvider((id) => taskSuggestions.list(id));
 /** A goal that is still active gets its next turn from the queue, never from a timer of its own. */

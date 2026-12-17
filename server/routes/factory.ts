@@ -14,11 +14,19 @@
  * refuses, and 503 when no worker can take a lane. Every error carries a stable `code`. A lane request that names a
  * pending draft (`draftId`) is filled from it and claims it only after the lane exists, because a claim that cannot
  * be recorded must not fail a lane that is already running.
+ *
+ * Three more routes read the factory's concierge and its memory: `POST /__hui/factory/chief` ensures General Chief's
+ * one conversation exists and answers its bounded digest, and never prompts that conversation; `GET
+ * /__hui/factory/crew` answers the Agent Crew's bounded summary rows; and `GET /__hui/factory/memory/:repo` answers one
+ * repository's distilled memory file, or a 404 when it has none. They answer 409 `factory-disabled` while
+ * `labs.factory` is off, like every factory route: the Labs gate above runs before their path is looked at.
  */
 import { reply, type JsonResult, type RouteRequest } from "../http/route.ts";
 import {
   FactoryAnswerDecisionResponse,
+  FactoryChiefResponse,
   FactoryCloseLaneResponse,
+  FactoryCrewResponse,
   FactoryDecisionListResponse,
   FactoryDraftResponse,
   FactoryDraftSpecResponse,
@@ -32,6 +40,7 @@ import {
   FactoryLaneSteerResponse,
   FactoryLaneTakeoverResponse,
   FactoryPipelineListResponse,
+  FactoryProjectMemoryResponse,
   FactoryWorkerPoolListResponse,
   FactoryWorkerSelection,
   FactoryStateResponse,
@@ -39,7 +48,7 @@ import {
 export { routeSchemas } from "../api/factory.ts";
 import type { Settings } from "../hui-settings.ts";
 import type { runPiUtilityPrompt } from "../runtimes/pi.ts";
-import { FACTORY_DIR, FACTORY_WORKERS_FILE } from "../paths.ts";
+import { FACTORY_DIR, FACTORY_MEMORY_DIR, FACTORY_WORKERS_FILE } from "../paths.ts";
 import { PipelineValidationError, listPipelines, resolvePipeline } from "../factory/pipelines.ts";
 import type { FactoryPipeline } from "../factory/pipelines.ts";
 import {
@@ -77,6 +86,10 @@ import {
 import type { FactoryDraft, FactoryLane, FactoryLaneStatus, FactoryState } from "../factory/state-machine.ts";
 import { WorktreeInputError } from "../factory/worktrees.ts";
 import type { FactoryStore } from "../factory/store.ts";
+import { CREW_ACTIVE_LANE_STATUSES, CREW_MAX_LANES, buildCrew, collectCrewSessions } from "../factory/crew.ts";
+import type { CrewContextWindow, CrewMemoryBadge } from "../factory/crew.ts";
+import { readProjectMemory } from "../factory/memory.ts";
+import type { FactoryChief } from "../factory/chief.ts";
 import { GROUP_PROJECT_MISSING } from "../sessions/group-session-defaults.ts";
 
 /** Every Factory route lives under this prefix, and the Labs gate runs before any of them. */
@@ -103,6 +116,11 @@ const ASSIGN_FOLLOWUP_ROUTE = /^\/__hui\/factory\/followups\/([^/]+)\/assign$/u;
 const PIPELINES_ROUTE = /^\/__hui\/factory\/pipelines$/u;
 const WORKER_POOLS_ROUTE = /^\/__hui\/factory\/worker-pools$/u;
 const SELECT_WORKER_ROUTE = /^\/__hui\/factory\/worker-pools\/select$/u;
+const CHIEF_ROUTE = /^\/__hui\/factory\/chief$/u;
+const CREW_ROUTE = /^\/__hui\/factory\/crew$/u;
+// The repository may be a slug, an `owner/name` or a directory path: a `/` in it arrives literally or percent-encoded,
+// so the route takes the rest of the path and decodes it as one value.
+const MEMORY_ROUTE = /^\/__hui\/factory\/memory\/(.+)$/u;
 
 /** A lane request carries a prompt, so its body is allowed the larger cap. */
 const LANE_BODY_BYTES = 64_000;
@@ -112,6 +130,18 @@ const SMALL_BODY_BYTES = 16_000;
 const ACTIVE_LANE_STATUSES: readonly FactoryLaneStatus[] = ["queued", "running", "waiting_decision", "paused"];
 
 type FactoryStats = { workers: readonly FactoryWorkerView[]; activeLanes?: readonly FactoryActiveLane[] };
+
+/** One session record the crew joins its live facts from: the narrow shape this file reads, never `SessionRecord`. */
+type CrewSessionRecord = {
+  id: string;
+  parentId?: string;
+  cwd: string;
+  status: string;
+  title?: string;
+  model?: string;
+  updatedAt?: string;
+  archived?: boolean;
+};
 
 export type FactoryRouteDeps = {
   store: FactoryStore;
@@ -128,6 +158,14 @@ export type FactoryRouteDeps = {
   factoryDir?: () => string;
   workersFile?: () => string;
   now?: () => Date;
+  /** General Chief's conversation: `createFactoryChief()` in services, a fake in a test. */
+  chief: FactoryChief;
+  /** The session records the Agent Crew joins its live facts from; absent: the crew is drawn from the store alone. */
+  readSessions?: () => Promise<readonly CrewSessionRecord[]>;
+  /** One live session's context bar, as `LiveSessions.currentUsage` reports it. */
+  usage?: (sessionId: string) => CrewContextWindow | undefined;
+  /** The distilled project memory directory; defaults to `FACTORY_MEMORY_DIR`. */
+  memoryDir?: () => string;
 };
 
 /** What the follow-up routes act through: the ledger's follow-up store, the lane starter and the suggestion lister. */
@@ -143,6 +181,8 @@ export type FactoryFollowupRouteDeps = {
 export type FactoryDraftSpecCompiler = (input: { sessionId: string }) => Promise<{ title: string; spec: string; group?: string }>;
 
 const trimmed = (value: unknown): string | undefined => (typeof value === "string" && value.trim() !== "" ? value.trim() : undefined);
+/** A stamp compared as text: a missing one sorts as the oldest, never throwing. */
+const stampOf = (value: unknown): string => (typeof value === "string" ? value : "");
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -369,6 +409,8 @@ function laneStartBody(fields: LaneRequestFields, draft?: FactoryDraft): CreateL
 export function createFactoryRoutes(deps: FactoryRouteDeps) {
   const factoryDir = (): string => (deps.factoryDir ?? (() => FACTORY_DIR))();
   const workersFile = (): string => (deps.workersFile ?? (() => FACTORY_WORKERS_FILE))();
+  const memoryDir = (): string => (deps.memoryDir ?? (() => FACTORY_MEMORY_DIR))();
+  const now = (): Date => (deps.now ?? (() => new Date()))();
   const followupStore = deps.followups.store;
   const followupEngine = deps.followups.engine;
 
@@ -667,6 +709,54 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     return reply(FactoryWorkerSelection, selection);
   }
 
+  /** General Chief's one conversation: ensure it exists and answer its bounded digest. Never prompts it. */
+  async function chief(): Promise<JsonResult> {
+    const ensured = await deps.chief.ensure();
+    return reply(FactoryChiefResponse, ensured);
+  }
+
+  /** The Agent Crew as bounded summary rows: the lanes in hand, their attempts and the live facts joined to them. */
+  async function crew(): Promise<JsonResult> {
+    const state = await deps.store.read();
+    const settings = await deps.settings();
+    const routes = settings.models.routes;
+    const routeModel = (route: string): string | undefined => routes.find((each) => each.name === route)?.model;
+    const records = deps.readSessions ? await deps.readSessions() : [];
+    // Each lane's recorded leader session keeps its row's live facts, so its id is handed to the join by name.
+    const leaderIds = state.lanes
+      .map((lane) => lane.leaderSessionId)
+      .filter((id): id is string => typeof id === "string" && id !== "");
+    const live = collectCrewSessions({
+      records,
+      ...(leaderIds.length > 0 ? { leaderIds } : {}),
+      ...(deps.usage !== undefined ? { usage: deps.usage } : {}),
+    });
+    // One memory read per active repository, reused by every row of its lane — a miss cached too, so a repository with
+    // no memory file is read once. The lanes are walked in the order the crew draws them, newest first, and only as
+    // many as it draws: a long factory costs at most `CREW_MAX_LANES` reads per request.
+    const badges = new Map<string, CrewMemoryBadge | undefined>();
+    const drawn = state.lanes
+      .filter((lane) => CREW_ACTIVE_LANE_STATUSES.includes(lane.status))
+      .toSorted((left, right) =>
+        stampOf(right.updatedAt).localeCompare(stampOf(left.updatedAt)) || right.id.localeCompare(left.id))
+      .slice(0, CREW_MAX_LANES);
+    for (const lane of drawn) {
+      if (badges.has(lane.repoDir)) continue;
+      const memory = await readProjectMemory({ dir: memoryDir(), repo: lane.repoDir });
+      badges.set(lane.repoDir, memory.updatedAt === undefined
+        ? undefined
+        : { repo: memory.repo, bytes: memory.bytes, updatedAt: memory.updatedAt });
+    }
+    return reply(FactoryCrewResponse, buildCrew({ state, now: now(), live, routeModel, memory: (repoDir) => badges.get(repoDir) }));
+  }
+
+  /** One repository's distilled project memory, or a 404 when the repository has none. */
+  async function repoMemory(repo: string): Promise<JsonResult> {
+    const found = await readProjectMemory({ dir: memoryDir(), repo });
+    if (found.updatedAt === undefined) throw new FactoryNotFoundError(`No project memory for ${found.repo}.`);
+    return reply(FactoryProjectMemoryResponse, { repo: found.repo, text: found.text, bytes: found.bytes, updatedAt: found.updatedAt });
+  }
+
   async function handle(request: RouteRequest): Promise<JsonResult | undefined> {
     const { method, path } = request;
     // The Labs gate runs before method or path is handled: while `labs.factory` is off every factory route is dormant.
@@ -856,6 +946,31 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
         return await laneResponse(decode(lane[1]));
       } catch (error) {
         return failure(error, "The lane could not be read.");
+      }
+    }
+    if (CREW_ROUTE.test(path)) {
+      if (method !== "GET") return notAllowed();
+      try {
+        return await crew();
+      } catch (error) {
+        return failure(error, "The Agent Crew telemetry could not be read.");
+      }
+    }
+    if (CHIEF_ROUTE.test(path)) {
+      if (method !== "POST") return notAllowed();
+      try {
+        return await chief();
+      } catch (error) {
+        return failure(error, "General Chief's conversation could not be opened.");
+      }
+    }
+    const memory = MEMORY_ROUTE.exec(path);
+    if (memory) {
+      if (method !== "GET") return notAllowed();
+      try {
+        return await repoMemory(decode(memory[1]));
+      } catch (error) {
+        return failure(error, "The project memory could not be read.");
       }
     }
     return undefined;

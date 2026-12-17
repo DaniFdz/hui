@@ -88,6 +88,8 @@ export const FACTORY_ARTIFACTS_DIR = join(FACTORY_DIR, "artifacts");
 export const FACTORY_MEMORY_DIR = join(FACTORY_DIR, "memory");
 /** One directory per lane run: the brief the Leader composed, the node's `report.md` and `state.yaml`. */
 export const FACTORY_RUNS_DIR = join(FACTORY_DIR, "runs");
+/** General Chief's conversation record: the one HUI session that is the factory's concierge (`factory/chief.ts`). */
+export const FACTORY_CHIEF_FILE = join(FACTORY_RUNS_DIR, "chief.json");
 
 /** How many images each model takes per request, as its provider's rejections taught the image limits. */
 export const IMAGE_CAPS_FILE = join(CONFIG_DIR, "image-caps.json");

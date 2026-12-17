@@ -1,8 +1,9 @@
 /** The Software Factory's routes against a real temp store, a real git repository and a stubbed utility model: the
  * Labs gate, the state snapshot, the lane list and one lane, creating, closing, pausing, resuming, steering and taking
  * over a lane, the decision queue and answering a card, the pipelines the factory resolves, the worker pools file
- * with the selector that picks a worker for a lane, drafting a spec from one session and reading a pending draft, and
- * the follow-ups every lane raised with promoting, dismissing and assigning one. */
+ * with the selector that picks a worker for a lane, drafting a spec from one session and reading a pending draft, the
+ * follow-ups every lane raised with promoting, dismissing and assigning one, General Chief's one conversation and its
+ * bounded digest, the Agent Crew's summary rows, and one repository's distilled memory file. */
 import assert from "node:assert/strict";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,7 +11,9 @@ import { join } from "node:path";
 import { afterAll, test } from "vitest";
 import {
   FactoryAnswerDecisionResponse,
+  FactoryChiefResponse,
   FactoryCloseLaneResponse,
+  FactoryCrewResponse,
   FactoryDecisionListResponse,
   FactoryDraftResponse,
   FactoryDraftSpecResponse,
@@ -24,6 +27,7 @@ import {
   FactoryLaneSteerResponse,
   FactoryLaneTakeoverResponse,
   FactoryPipelineListResponse,
+  FactoryProjectMemoryResponse,
   FactoryStateResponse,
   FactoryWorkerPoolListResponse,
   FactoryWorkerSelection,
@@ -33,6 +37,9 @@ import type { FactoryCounts, FactoryLane, FactoryWorkerPool, FactoryWorkerSelect
 import { BodyTooLargeError, type JsonResult, type RouteRequest } from "../http/route.ts";
 import { expectSchema } from "../test-support/api-schema.ts";
 import { createFactoryRoutes, type FactoryDraftSpecCompiler } from "./factory.ts";
+import type { FactoryRouteDeps } from "./factory.ts";
+import { createFactoryChief } from "../factory/chief.ts";
+import { appendMemoryNotes, readProjectMemory } from "../factory/memory.ts";
 import { createFactoryEngine } from "../factory/engine.ts";
 import { FactoryStore } from "../factory/store.ts";
 import { DraftSpecError } from "../factory/draft-spec.ts";
@@ -93,6 +100,14 @@ type HarnessOptions = {
   /** The session groups the engine reads a lane's project directory and Factory defaults from. */
   groups?: readonly SessionGroupConfig[];
   now?: () => Date;
+  /** The session records the Agent Crew joins its live facts from; the gateway reads none in a test that does not
+   * give them. */
+  readSessions?: FactoryRouteDeps["readSessions"];
+  /** One live session's context bar, as the gateway's own usage lookup reports it. */
+  usage?: FactoryRouteDeps["usage"];
+  /** Whether a recorded General Chief session still exists; by default every conversation this harness created is
+   * still there, and one a test forgot is replaced by the next ensure. */
+  sessionExists?: (sessionId: string) => Promise<boolean>;
 };
 
 let counter = 0;
@@ -101,7 +116,16 @@ function harness(options: HarnessOptions = {}) {
   counter += 1;
   const dir = join(root, `factory-${counter}`);
   const worktrees = join(root, `worktrees-${counter}`);
-  const store = new FactoryStore({ file: join(dir, "state.json"), ...(options.now !== undefined ? { now: options.now } : {}) });
+  // The memory directory this harness reads and writes: its store's sink appends a stage's accepted `memory_notes`
+  // through the real `appendMemoryNotes`, so the routes, Chief's digest and the crew badges read what it wrote.
+  const memoryDir = join(dir, "memory");
+  const store = new FactoryStore({
+    file: join(dir, "state.json"),
+    memory: async ({ repoDir, notes }) => {
+      await appendMemoryNotes({ dir: memoryDir, repo: repoDir, notes });
+    },
+    ...(options.now !== undefined ? { now: options.now } : {}),
+  });
   const stats: Stats = options.stats ?? { workers: DEFAULT_WORKERS };
   const prompts: string[] = [];
   const run = (async (call: { prompt: string }) => {
@@ -109,6 +133,22 @@ function harness(options: HarnessOptions = {}) {
     return options.answer ? options.answer(call.prompt) : JSON.stringify({ worker: "box" });
   }) as unknown as typeof runPiUtilityPrompt;
   const createWorktree = (input: Parameters<typeof createLaneWorktree>[0]) => createLaneWorktree({ ...input, root: worktrees });
+  // The conversations General Chief's creator made, in order: a test counts them, and a session the gateway created
+  // counts as existing until a test says it was deleted.
+  const conversations: string[] = [];
+  // A real General Chief over this harness's own store, its record and its memory directory kept inside the temp
+  // directory: nothing in a test touches the gateway's factory files.
+  const chief = createFactoryChief({
+    store,
+    file: join(dir, "chief.json"),
+    memoryDir: () => memoryDir,
+    createConversation: async () => {
+      const id = `chief-session-${conversations.length + 1}`;
+      conversations.push(id);
+      return { id };
+    },
+    sessionExists: options.sessionExists ?? (async (sessionId) => conversations.includes(sessionId)),
+  });
   const leaderPrompts: string[] = [];
   let leaders = 0;
   const engine = createFactoryEngine({
@@ -158,8 +198,12 @@ function harness(options: HarnessOptions = {}) {
     factoryDir: () => dir,
     workersFile: () => join(dir, "workers.yaml"),
     ...(options.now !== undefined ? { now: options.now } : {}),
+    chief,
+    memoryDir: () => memoryDir,
+    ...(options.readSessions !== undefined ? { readSessions: options.readSessions } : {}),
+    ...(options.usage !== undefined ? { usage: options.usage } : {}),
   });
-  return { handle, store, dir, worktrees, prompts, leaderPrompts, engine };
+  return { handle, store, dir, worktrees, prompts, leaderPrompts, engine, conversations, memoryDir };
 }
 
 function request(
@@ -1179,6 +1223,9 @@ test("every factory route answers 409 naming labs.factory while the Labs key is 
     ["GET", "/__hui/factory/worker-pools"],
     ["PUT", "/__hui/factory/worker-pools"],
     ["POST", "/__hui/factory/worker-pools/select"],
+    ["POST", "/__hui/factory/chief"],
+    ["GET", "/__hui/factory/crew"],
+    ["GET", "/__hui/factory/memory/owner-repo"],
     ["POST", "/__hui/factory/state"],
     ["GET", "/__hui/factory/unknown"],
   ] as const) {
@@ -1480,4 +1527,189 @@ test("assigning a follow-up without a lane starts one from it and hands the foll
   assert.equal(after.assignedTo, undefined);
   assert.equal(after.status, "open");
   refused(await handle(request("POST", "/__hui/factory/followups/missing/assign", {})), 404, "not-found");
+});
+
+test("General Chief's route ensures one conversation, answers its bounded digest and is idempotent", async () => {
+  const { handle, store, conversations } = harness();
+  const created = await handle(request("POST", "/__hui/factory/chief"));
+  assert.equal(created?.status, 200);
+  expectSchema(FactoryChiefResponse, created?.body);
+  const first = created!.body as FactoryChiefResponse;
+  assert.equal(first.created, true, "the call that made the conversation says so");
+  assert.deepEqual(conversations, [first.sessionId], "the conversation was made through the ordinary session path");
+  assert.equal(first.context.revision, (await store.read()).revision, "the digest reads the store as it stands");
+  assert.match(first.context.text, /^# General Chief/u, "the digest opens with Chief's own heading");
+  assert.deepEqual(first.context.lanes, []);
+  assert.deepEqual(first.context.decisions, { open: 0, cards: [] });
+  assert.deepEqual(first.context.memory, []);
+
+  // A second call answers the same conversation and creates nothing: a reopen, a restart or a second POST share it.
+  const again = await handle(request("POST", "/__hui/factory/chief", { ignored: "a body changes nothing" }));
+  assert.equal(again?.status, 200);
+  expectSchema(FactoryChiefResponse, again?.body);
+  const second = again!.body as FactoryChiefResponse;
+  assert.equal(second.created, false);
+  assert.equal(second.sessionId, first.sessionId);
+  assert.deepEqual(conversations, [first.sessionId], "the conversation creator ran once");
+
+  // A record whose session was deleted is replaced: the gateway creates a new conversation and records that one.
+  const replaced = harness({ sessionExists: async () => false });
+  const firstAgain = (await replaced.handle(request("POST", "/__hui/factory/chief")))!.body as FactoryChiefResponse;
+  const remade = (await replaced.handle(request("POST", "/__hui/factory/chief")))!.body as FactoryChiefResponse;
+  assert.equal(remade.created, true, "a record whose session is gone is replaced rather than answered");
+  assert.notEqual(remade.sessionId, firstAgain.sessionId);
+  assert.equal(replaced.conversations.length, 2);
+
+  // Nothing here prompts the conversation, and the route reads no body: only its own method answers.
+  refused(await handle(request("GET", "/__hui/factory/chief")), 405, "method-not-allowed");
+});
+
+test("the Agent Crew route answers the lanes in hand, their attempts and the live session joined to one", async () => {
+  const { handle, memoryDir } = harness({
+    readSessions: async () => [{
+      id: "sub-1",
+      parentId: "parent-1",
+      cwd: repo,
+      status: "running",
+      title: "factory-plan · attempt 1",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+    }],
+    usage: (sessionId) => (sessionId === "sub-1" ? { used: 1200, window: 200_000 } : undefined),
+  });
+
+  const empty = await handle(request("GET", "/__hui/factory/crew"));
+  assert.equal(empty?.status, 200);
+  expectSchema(FactoryCrewResponse, empty?.body);
+  assert.deepEqual(empty!.body as FactoryCrewResponse, { lanes: [], counts: { lanes: 0, subagents: 0, running: 0 } });
+
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Live lane", prompt: "Run it.", cwd: repo, worktree: false })));
+  const response = await handle(request("GET", "/__hui/factory/crew"));
+  assert.equal(response?.status, 200);
+  expectSchema(FactoryCrewResponse, response?.body);
+  const crew = response!.body as FactoryCrewResponse;
+  assert.deepEqual(crew.counts, { lanes: 1, subagents: 1, running: 1 });
+  assert.equal(crew.lanes.length, 1);
+  const drawn = crew.lanes[0]!;
+  assert.equal(drawn.id, lane.id);
+  assert.equal(drawn.title, "Live lane");
+  assert.equal(drawn.status, "running");
+  assert.equal(drawn.group, "default");
+  assert.equal(drawn.leader.id, lane.id);
+  assert.equal(drawn.leader.laneId, lane.id);
+  assert.equal(drawn.leader.status, "running");
+  assert.equal(drawn.leader.stage, "plan");
+  assert.equal(drawn.leader.worker, "box");
+  assert.equal(drawn.leader.visits, 1);
+  assert.equal(drawn.memory, undefined, "a repository with no memory file carries no badge");
+  assert.equal(drawn.leader.memory, undefined);
+
+  const row = drawn.subagents[0]!;
+  assert.equal(row.laneId, lane.id);
+  assert.equal(row.stage, "plan");
+  assert.equal(row.role, "factory-plan");
+  assert.equal(row.attempt, 1);
+  assert.equal(row.status, "running");
+  assert.equal(row.sessionId, "sub-1", "the live subagent session is joined to its attempt");
+  assert.deepEqual(row.context, { used: 1200, window: 200_000 });
+  assert.equal(row.label, "factory-plan · attempt 1");
+  for (const hidden of ["prompt", "transcript", "report"]) assert.equal(hidden in row, false, `a crew row carries no ${hidden}`);
+
+  // Once the repository has a memory file, its badge rides on the lane and on its leader row.
+  await appendMemoryNotes({ dir: memoryDir, repo, notes: ["The verify node proved npm run typecheck is enough."] });
+  const badged = ((await handle(request("GET", "/__hui/factory/crew")))!.body as FactoryCrewResponse).lanes[0]!;
+  const key = (await readProjectMemory({ dir: memoryDir, repo })).repo;
+  assert.equal(badged.memory?.repo, key, "the badge names the key the repository's memory file is filed under");
+  assert.equal(badged.memory?.bytes, Buffer.byteLength(await readFile(join(memoryDir, `${key}.md`), "utf8"), "utf8"));
+  assert.ok(badged.memory?.updatedAt);
+  assert.deepEqual(badged.leader.memory, badged.memory, "the badge is the same on the lane and on its leader row");
+
+  refused(await handle(request("POST", "/__hui/factory/crew")), 405, "method-not-allowed");
+});
+
+test("a project memory file is written by the store's sink from accepted notes and answered by the memory route", async () => {
+  const { handle, store, memoryDir } = harness();
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Learns something", prompt: "Do it.", cwd: repo, worktree: false })));
+  const note = "The login form re-renders on every keystroke; the fix belongs in the controller.";
+  await store.completeStage({
+    laneId: lane.id,
+    outcome: "passed",
+    summary: "plan done",
+    manifest: { node: "plan", attempt: 1, status: "ok", summary: "planned it", artifacts: [], memory_notes: [note] },
+  });
+
+  // The repository's memory, asked for by its encoded directory path, answers the repository that has memory.
+  const response = await handle(request("GET", `/__hui/factory/memory/${encodeURIComponent(repo)}`));
+  assert.equal(response?.status, 200);
+  expectSchema(FactoryProjectMemoryResponse, response?.body);
+  const memory = response!.body as FactoryProjectMemoryResponse;
+  assert.match(memory.text, /^<!-- repo: /u, "the file opens with the repository it belongs to");
+  assert.ok(memory.text.includes(note), "the note the node was credited with is in the file");
+  assert.equal(memory.bytes, Buffer.byteLength(memory.text, "utf8"));
+  assert.ok(memory.updatedAt);
+  assert.equal(memory.repo, (await readProjectMemory({ dir: memoryDir, repo })).repo, "the answer names the key the memory module files the repository under");
+  assert.equal(await exists(join(memoryDir, `${memory.repo}.md`)), true, "the store's sink wrote the file the answer names");
+
+  // A directory path whose slashes arrive literally reads the same repository's memory.
+  const literal = await handle(request("GET", `/__hui/factory/memory/${repo}`));
+  assert.equal(literal?.status, 200);
+  assert.equal((literal!.body as FactoryProjectMemoryResponse).text, memory.text);
+
+  // The key the answer hands out is the file's own key, so reading by it answers the same memory.
+  const byKey = await handle(request("GET", `/__hui/factory/memory/${encodeURIComponent(memory.repo)}`));
+  assert.equal(byKey?.status, 200, "a lookup by the key the answer hands out finds its own file");
+  expectSchema(FactoryProjectMemoryResponse, byKey?.body);
+  const keyed = byKey!.body as FactoryProjectMemoryResponse;
+  assert.equal(keyed.repo, memory.repo);
+  assert.equal(keyed.text, memory.text);
+  assert.equal(keyed.bytes, memory.bytes);
+  assert.equal(keyed.updatedAt, memory.updatedAt);
+
+  // An `owner/name` answers the key its own file is filed under, and that key reads the same memory back.
+  await appendMemoryNotes({ dir: memoryDir, repo: "owner/name", notes: ["Two groups in one repository share one file."] });
+  const byName = await handle(request("GET", `/__hui/factory/memory/${encodeURIComponent("owner/name")}`));
+  assert.equal(byName?.status, 200);
+  expectSchema(FactoryProjectMemoryResponse, byName?.body);
+  const named = byName!.body as FactoryProjectMemoryResponse;
+  assert.match(named.text, /Two groups in one repository share one file\./u);
+  assert.equal(named.repo, (await readProjectMemory({ dir: memoryDir, repo: "owner/name" })).repo);
+  const namedByKey = await handle(request("GET", `/__hui/factory/memory/${encodeURIComponent(named.repo)}`));
+  assert.equal(namedByKey?.status, 200);
+  assert.equal((namedByKey!.body as FactoryProjectMemoryResponse).text, named.text);
+
+  // A repository that never had a file, and a slug that never had one, are both a 404.
+  const unknown = refused(await handle(request("GET", `/__hui/factory/memory/${encodeURIComponent(join(root, "never-memorised"))}`)), 404, "not-found");
+  assert.match(unknown.error, /No project memory/u);
+  refused(await handle(request("GET", "/__hui/factory/memory/owner-repo")), 404, "not-found");
+
+  // A literal two-segment path reaches the memory handler instead of falling through to the generic 404, and a
+  // repository that has no memory is refused with the factory's own code and message — never mistaken for the
+  // one-segment file another repository's name keys.
+  const twoSegments = refused(await handle(request("GET", "/__hui/factory/memory/owner/repo")), 404, "not-found");
+  assert.match(twoSegments.error, /No project memory/u);
+
+  const wrongMethod = await handle(request("PUT", "/__hui/factory/memory/owner-repo"));
+  assert.equal(wrongMethod?.status, 405);
+  expectSchema(FactoryError, wrongMethod?.body);
+  assert.equal((wrongMethod!.body as FactoryError).code, "method-not-allowed");
+});
+
+test("General Chief, the crew and the memory file answer their own status with Labs on and 409 naming labs.factory with it off", async () => {
+  const on = harness();
+  assert.equal((await on.handle(request("POST", "/__hui/factory/chief")))?.status, 200);
+  assert.equal((await on.handle(request("GET", "/__hui/factory/crew")))?.status, 200);
+  // A repository with no memory file is a 404 with the factory's own code, never the disabled gate.
+  const missing = refused(await on.handle(request("GET", "/__hui/factory/memory/owner-repo")), 404, "not-found");
+  assert.match(missing.error, /No project memory/u);
+  assert.equal(missing.code === "factory-disabled", false, "the enabled gate never answers factory-disabled");
+
+  const off = harness({ settings: dormant });
+  for (const [method, path] of [
+    ["POST", "/__hui/factory/chief"],
+    ["GET", "/__hui/factory/crew"],
+    ["GET", "/__hui/factory/memory/owner-repo"],
+  ] as const) {
+    const body = refused(await off.handle(request(method, path, {})), 409, "factory-disabled");
+    assert.match(body.error, /labs\.factory/u, `${method} ${path} names the setting`);
+  }
+  assert.deepEqual(off.conversations, [], "the gate answers before the path is read, so Chief opens no conversation");
 });

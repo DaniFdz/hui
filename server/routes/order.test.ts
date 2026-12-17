@@ -178,6 +178,8 @@ const CASES: Case[] = [
   ["POST /__hui/factory/followups/missing/assign", 404, ["code", "error"], true],
   ["GET /__hui/missing", 404, ["error"], true],
   ["GET /missing", 404, null, false],
+  ["GET /__hui/factory/crew", 200, ["counts", "lanes"], false],
+  ["GET /__hui/factory/memory/owner-repo", 404, ["code", "error"], true],
 ];
 
 async function lastEventId(): Promise<number> {
