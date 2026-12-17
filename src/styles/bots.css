@@ -1221,7 +1221,7 @@
 .bot-board__toggle-chevron { display: flex; }
 .bot-board__toggle-chevron svg { width: 12px; height: 12px; transition: transform var(--duration-fast) var(--ease-out); }
 .bot-board__toggle[aria-expanded="false"] .bot-board__toggle-chevron svg { transform: rotate(-90deg); }
-/* The crew tray holds the bot's delegated tree: a soft inset under the card's header with a stem from it. */
+/* The crew tray holds the bot's active crew tree: a soft inset under the card's header with a stem from it. */
 .bot-board__crew {
   --branch-line: color-mix(in srgb, var(--accent) 45%, var(--border));
   position: relative;
