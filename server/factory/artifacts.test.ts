@@ -2,13 +2,13 @@
  * `factory-` id prefix, http(s)-only links and the artifacts that stay unmirrored — and the subscription that
  * mirrors a lane's recorded artifacts into its leader conversation's ArtifactStore. */
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, test, vi } from "vitest";
 import { ArtifactStore } from "../agent-tools/artifacts.ts";
 import type { PresentedMedia } from "../agent-tools/presented-media.ts";
-import { stagePresentedMedia } from "../agent-tools/presented-media.ts";
+import { presentedMediaFromUrl, stagePresentedMedia } from "../agent-tools/presented-media.ts";
 import {
   LEADER_ARTIFACT_BOUNDS,
   LEADER_ARTIFACT_ID_PREFIX,
@@ -59,6 +59,30 @@ test("each artifact kind maps to the ArtifactStore kind it mirrors", () => {
     kind: "media",
     path: "/repo/shots/login.png",
   });
+
+  // A screenshot the ledger already staged mirrors by that presented-media URL, so the conversation reuses the one
+  // copy instead of staging a second; its path rides along as the fallback for a URL the store cannot resolve.
+  const stagedHref = `/__hui/media/12345678-1234-4123-8123-123456789abc/${encodeURIComponent("login.png")}`;
+  const stagedShot = leaderArtifactParams(artifact("screenshot", { path: "/repo/shots/login.png", href: stagedHref }));
+  assert.deepEqual(stagedShot, {
+    id: `${LEADER_ARTIFACT_ID_PREFIX}5e1f3a44-1b8f-4c0e-9a5d-2b7c9f0d1e22`,
+    title: "A recorded artifact",
+    summary: "screenshot",
+    kind: "media",
+    url: stagedHref,
+    path: "/repo/shots/login.png",
+  });
+  // A screenshot whose href is not a presented-media URL keeps the path-only shape it always had.
+  assert.deepEqual(
+    leaderArtifactParams(artifact("screenshot", { path: "/repo/shots/login.png", href: "https://example.com/shot.png" })),
+    {
+      id: `${LEADER_ARTIFACT_ID_PREFIX}5e1f3a44-1b8f-4c0e-9a5d-2b7c9f0d1e22`,
+      title: "A recorded artifact",
+      summary: "screenshot",
+      kind: "media",
+      path: "/repo/shots/login.png",
+    },
+  );
 
   for (const kind of ["plan", "test-report", "review", "note"] as const) {
     const mapped = leaderArtifactParams(artifact(kind, { content: "Something measured." }));
@@ -195,10 +219,15 @@ async function mirrorHarness(options: { enabled?: () => Promise<boolean> } = {})
     uuid: () => `art-${(seq += 1)}`,
   });
   const changed: string[] = [];
+  const mediaStaged: string[] = [];
   const artifacts = new ArtifactStore({
     file: artifactsFile,
     onChange: (sessionId) => changed.push(sessionId),
-    stageMedia: (cwd, paths) => stagePresentedMedia(cwd, paths, mediaRoot),
+    stageMedia: async (cwd, paths) => {
+      mediaStaged.push(...paths);
+      return stagePresentedMedia(cwd, paths, mediaRoot);
+    },
+    resolveMedia: (url) => presentedMediaFromUrl(url, mediaRoot),
   });
   const mirrored: Array<{ sessionId: string; id: string; cwd: string }> = [];
   let asked = 0;
@@ -221,7 +250,7 @@ async function mirrorHarness(options: { enabled?: () => Promise<boolean> } = {})
     cwd: leaderCwd,
     pipeline: { name: "one", worktree: false, stages: [{ id: "plan", skill: "factory-plan", maxRetries: 1 }] },
   });
-  return { dir, leaderCwd, worktree, artifactsFile, artifacts, store, lane, changed, mirrored, unsubscribe, asked: () => asked };
+  return { dir, leaderCwd, worktree, artifactsFile, mediaRoot, artifacts, store, lane, changed, mirrored, unsubscribe, asked: () => asked, mediaStaged };
 }
 
 test("a recorded artifact reaches the leader conversation under factory-<id>, with the leader's own directory", async () => {
@@ -258,6 +287,8 @@ test("a recorded artifact reaches the leader conversation under factory-<id>, wi
     undefined,
     "the file sits in the lane's worktree, outside the leader conversation's directory, so no path is claimed for it",
   );
+  assert.deepEqual(h.mediaStaged, [shot], "a screenshot with no staged href is staged once, for the conversation");
+  assert.deepEqual(await readdir(h.mediaRoot), [mirroredShot.media?.id], "the presented-media store holds that one copy");
   assert.deepEqual(h.changed, [leader, leader, leader], "the conversation's artifact listener hears each mirror");
 
   // The mirror reaches the conversation's own file, not just the running store.
@@ -265,6 +296,35 @@ test("a recorded artifact reaches the leader conversation under factory-<id>, wi
   await reloaded.initialize();
   assert.deepEqual(reloaded.list(leader).map((each) => each.id).sort(), stored.map((each) => each.id).sort());
   assert.equal(reloaded.get(leader, `factory-${report.id}`).content, "## Plan\n\n1. Do it.");
+});
+
+test("the mirror reuses the screenshot the ledger already staged, and stages nothing of its own", async () => {
+  const h = await mirrorHarness();
+  const leader = "leader-session-1";
+  await h.store.setLeaderSession({ laneId: h.lane.id, sessionId: leader });
+  const shot = join(h.worktree, "login.png");
+  await writeFile(shot, Buffer.from("png-bytes"));
+
+  // What `FactoryEngine.recordArtifact` does for such a screenshot: one copy in the presented-media store, and its
+  // URL recorded as the ledger artifact's href beside the path.
+  const [engineStaged] = await stagePresentedMedia(h.worktree, [shot], h.mediaRoot, () => "12345678-1234-4123-8123-123456789abc");
+  assert.ok(engineStaged);
+  const recorded = await h.store.recordArtifact({
+    laneId: h.lane.id,
+    kind: "screenshot",
+    label: "Login page",
+    path: shot,
+    href: engineStaged.url,
+  });
+  assert.equal(recorded.href, engineStaged.url);
+
+  await vi.waitFor(() => assert.equal(h.mirrored.length, 1, "the screenshot mirrors into the leader conversation"));
+  const mirrored = h.artifacts.get(leader, `factory-${recorded.id}`);
+  assert.equal(mirrored.kind, "media");
+  assert.equal(mirrored.media?.url, engineStaged.url, "the conversation shows the item the ledger staged");
+  assert.equal(mirrored.media?.id, engineStaged.id, "the same staged item, so the same copy");
+  assert.deepEqual(h.mediaStaged, [], "the mirror staged nothing of its own");
+  assert.deepEqual(await readdir(h.mediaRoot), [engineStaged.id], "the presented-media store holds exactly one copy");
 });
 
 test("nothing mirrors while labs.factory is off", async () => {

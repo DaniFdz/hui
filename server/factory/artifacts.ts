@@ -2,7 +2,8 @@
  * Mirrors a lane's recorded artifacts into its Lane Leader conversation's ArtifactStore: the one pure mapping from a
  * ledger `FactoryArtifact` to the `artifact` tool's `upsert` params (`leaderArtifactParams`), and the subscription
  * that applies it (`subscribeFactoryArtifactMirror`). A pull request becomes a `pr` artifact, a preview link a `link`,
- * a screenshot with a local file a staged `media`, and the written kinds (`plan`, `diff`, `test-report`, `review`,
+ * a screenshot a staged `media` (reusing the `/__hui/media/…` item the ledger record already carries, or staging the
+ * local file when the record has no staged URL), and the written kinds (`plan`, `diff`, `test-report`, `review`,
  * `note`) a `markdown` artifact. The id carries the `factory-` prefix, which keeps a mirrored record apart from the
  * ids a conversation normally chooses; a conversation that explicitly picks the same `factory-<id>` id updates that
  * record, since the store holds one artifact per id.
@@ -17,6 +18,7 @@
  * cap or fails to stage a file leaves the ledger untouched.
  */
 import { ARTIFACT_LIMITS } from "../agent-tools/artifacts.ts";
+import { isPresentedMediaUrl } from "../agent-tools/presented-media.ts";
 import type { FactoryArtifact } from "./state-machine.ts";
 import type { FactoryStore } from "./store.ts";
 
@@ -79,7 +81,8 @@ function markdownBody(content: unknown, language?: string): string | undefined {
 /**
  * The `ArtifactStore.upsert` params that mirror one recorded Factory artifact into its leader conversation, or
  * undefined when the artifact cannot be mirrored: an id that would break the store's slug rule, no label to title
- * it with, an http(s) link it lacks, no local file for a screenshot, or a body past the store's markdown limit.
+ * it with, an http(s) link it lacks, no local file and no staged URL for a screenshot, or a body past the store's
+ * markdown limit.
  */
 export function leaderArtifactParams(artifact: FactoryArtifact): Record<string, unknown> | undefined {
   const ledgerId = trimmed(artifact.id);
@@ -104,6 +107,12 @@ export function leaderArtifactParams(artifact: FactoryArtifact): Record<string, 
     }
     case "screenshot": {
       const path = trimmed(artifact.path);
+      const href = trimmed(artifact.href);
+      // A screenshot the ledger already staged carries its presented-media URL: the conversation reuses that one copy
+      // rather than staging another, and keeps the path only as a fallback for a URL its store cannot resolve.
+      if (href !== undefined && isPresentedMediaUrl(href)) {
+        return { ...base, kind: "media", url: href, ...(path !== undefined ? { path } : {}) };
+      }
       return path === undefined ? undefined : { ...base, kind: "media", path };
     }
     case "diff": {
@@ -140,8 +149,8 @@ export type FactoryArtifactMirrorDeps = {
  *
  * The mirror is best-effort and never touches the ledger: an artifact it cannot map, a lane with no leader
  * conversation yet (only records made after `leaderSessionId` is set mirror), a settings read that fails, an id the
- * store refuses, a conversation already at its 30-artifact cap or a file it cannot stage all just leave that record
- * unmirrored.
+ * store refuses, a conversation already at its 30-artifact cap, a staged URL the store cannot resolve or a file it
+ * cannot stage all just leave that record unmirrored.
  */
 export function subscribeFactoryArtifactMirror(deps: FactoryArtifactMirrorDeps): () => void {
   return deps.store.subscribe((update) => {

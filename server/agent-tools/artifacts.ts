@@ -4,17 +4,26 @@
  * Each artifact has a caller-chosen stable slug `id` (such as `pr`, `architecture`, `poc` or `preview`), so calling
  * `upsert` with the same `id` updates the artifact in place instead of creating stale duplicates. Records persist to
  * `artifacts.json` under HUI's config directory; media files are staged into HUI's presented-media store so the browser
- * never reads local filesystem paths, and HTML artifacts are validated with the same rules as `show_widget`.
+ * never reads local filesystem paths, and HTML artifacts are validated with the same rules as `show_widget`. A media
+ * artifact may instead name an item already in that store by its `/__hui/media/<id>/<name>` URL: the store then
+ * reuses that one copy rather than staging a second.
  *
- * An upsert stages its file or validates its html before it merges, and the merge itself reads the conversation's
- * artifacts and writes them back without awaiting, so two upserts that overlap an await both keep their artifact.
+ * An upsert stages its file, resolves its url or validates its html before it merges, and the merge itself reads the
+ * conversation's artifacts and writes them back without awaiting, so two upserts that overlap an await both keep
+ * their artifact.
  */
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 import type { Artifact, ArtifactKind, ArtifactMedia, ArtifactSummary } from "../api/artifacts.ts";
 import { validateWidget, WIDGET_CODE_MAX_BYTES, WidgetInputError } from "../runtimes/widget-code.mjs";
-import { PresentedMediaInputError, stagePresentedMedia, type PresentedMedia } from "./presented-media.ts";
+import {
+  isPresentedMediaUrl,
+  presentedMediaFromUrl,
+  PresentedMediaInputError,
+  stagePresentedMedia,
+  type PresentedMedia,
+} from "./presented-media.ts";
 
 export const ARTIFACT_KINDS: readonly ArtifactKind[] = ["pr", "mermaid", "html", "media", "markdown", "link"];
 
@@ -122,27 +131,48 @@ function assertArtifactRoom(current: readonly Artifact[], existing: Artifact | u
   }
 }
 
+/** The presented-media URL a `media` upsert may carry instead of a local file: it must name a staged item, since
+ * that address is the only one the store can reuse without copying. */
+function parseMediaUrl(raw: unknown): string {
+  const value = typeof raw === "string" ? raw.trim() : raw;
+  if (!isPresentedMediaUrl(value)) {
+    throw new ArtifactInputError("A media artifact's url must be an existing presented-media URL (/__hui/media/<id>/<name>).");
+  }
+  return value;
+}
+
 /** The await an upsert still owes for the conversation's artifacts as they stand: the local file a `media` artifact
- * would stage, or the code an `html` artifact would validate. Both are read from the caller's own params rather than
- * from the list, so the result is kept and the merge that follows never awaits. */
+ * would stage or the presented-media URL it would reuse, or the code an `html` artifact would validate. Both are
+ * read from the caller's own params rather than from the list, so the result is kept and the merge that follows
+ * never awaits. */
 type UpsertWork =
-  | { kind: "media"; path: string }
+  | { kind: "media"; url?: string; path?: string }
   | { kind: "html"; title: string; code: string };
 
-/** What an upsert's awaits produced: the staged media file and the validated html code, each keyed by the input it
- * came from. */
+/** What an upsert's awaits produced: the staged or reused media file and the validated html code, each keyed by the
+ * input it came from, plus the presented-media URL a pass already failed to resolve so it is not looked up again. */
 type UpsertStaged = {
   media?: ArtifactMedia;
+  missingUrl?: string;
   html?: { title: string; code: string };
 };
 
 /** The await a merge owes for `params` over `existing`, or undefined when it owes none: a param that needs no
- * awaiting is not work, and a missing or refused field is left for the merge's own refusal to report. */
-function pendingUpsertWork(params: Record<string, unknown>, existing: Artifact | undefined): UpsertWork | undefined {
+ * awaiting is not work, a media url the conversation already shows is reused without resolving it, and a missing or
+ * refused field is left for the merge's own refusal to report. */
+function pendingUpsertWork(params: Record<string, unknown>, existing: Artifact | undefined, staged: UpsertStaged): UpsertWork | undefined {
   const kind = params["kind"] !== undefined ? parseKind(params["kind"]) : existing?.kind;
   if (kind === "media") {
+    if (staged.media !== undefined) return undefined;
+    const url = params["url"] !== undefined ? parseMediaUrl(params["url"]) : undefined;
     const rawPath = params["path"];
-    return typeof rawPath === "string" && rawPath.trim() !== "" ? { kind: "media", path: rawPath.trim() } : undefined;
+    const path = typeof rawPath === "string" && rawPath.trim() !== "" ? rawPath.trim() : undefined;
+    if (url === undefined) return path === undefined ? undefined : { kind: "media", path };
+    // The conversation already shows this staged item: reuse it without asking the store again.
+    if (existing?.kind === "media" && existing.media?.url === url) return undefined;
+    if (staged.missingUrl !== url) return { kind: "media", url, ...(path !== undefined ? { path } : {}) };
+    // The url named nothing in the store: a path beside it still gives the artifact something to show.
+    return path === undefined ? undefined : { kind: "media", path };
   }
   if (kind === "html" && typeof params["content"] === "string") {
     const title = params["title"] !== undefined ? parseTitle(params["title"]) : existing?.title;
@@ -206,6 +236,8 @@ export type ArtifactStoreOptions = {
   onChange?: (sessionId: string) => void;
   now?: () => Date;
   stageMedia?: (cwd: string, paths: readonly string[]) => Promise<PresentedMedia[]>;
+  /** The staged item a presented-media URL names, or undefined when the store has no such item. */
+  resolveMedia?: (url: string) => Promise<PresentedMedia | undefined>;
 };
 
 export class ArtifactStore {
@@ -213,6 +245,7 @@ export class ArtifactStore {
   #onChange: (sessionId: string) => void;
   #now: () => Date;
   #stageMedia: (cwd: string, paths: readonly string[]) => Promise<PresentedMedia[]>;
+  #resolveMedia: (url: string) => Promise<PresentedMedia | undefined>;
   #bySession = new Map<string, Artifact[]>();
   #writeChain: Promise<void> = Promise.resolve();
 
@@ -221,6 +254,7 @@ export class ArtifactStore {
     this.#onChange = options.onChange ?? (() => {});
     this.#now = options.now ?? (() => new Date());
     this.#stageMedia = options.stageMedia ?? ((cwd, paths) => stagePresentedMedia(cwd, paths));
+    this.#resolveMedia = options.resolveMedia ?? ((url) => presentedMediaFromUrl(url));
   }
 
   setChangeListener(listener: (sessionId: string) => void): void {
@@ -285,12 +319,12 @@ export class ArtifactStore {
     return found;
   }
 
-  /** Create or update one artifact. Staging a media file and validating html code both await, and this
-   * conversation's artifacts can change while they do: a lane's screenshot mirror staging its file while a markdown
-   * mirror merges, or the conversation's own `artifact` call writes. So each pass reads the conversation's artifacts
-   * as they stand, does only the await that state still owes, and merges into the list it just read without
-   * awaiting — two upserts can never both merge into the same list and lose one. What a pass staged or validated is
-   * kept, so a file is staged once and a body validated once. */
+  /** Create or update one artifact. Staging a media file, resolving a staged one and validating html code all await,
+   * and this conversation's artifacts can change while they do: a lane's screenshot mirror staging its file while a
+   * markdown mirror merges, or the conversation's own `artifact` call writes. So each pass reads the conversation's
+   * artifacts as they stand, does only the await that state still owes, and merges into the list it just read
+   * without awaiting — two upserts can never both merge into the same list and lose one. What a pass staged,
+   * resolved or validated is kept, so a file is staged once, a url resolved once and a body validated once. */
   async upsert(sessionId: string, params: Record<string, unknown>, defaultCwd: string): Promise<{ artifact: Artifact; created: boolean }> {
     const id = parseId(params["id"]);
     const staged: UpsertStaged = {};
@@ -300,9 +334,17 @@ export class ArtifactStore {
       // The cap is refused here as well as read by the merge below, so a full conversation answers before staging a
       // file it would not keep; the pass that merges re-reads both.
       assertArtifactRoom(current, existing);
-      const work = pendingUpsertWork(params, existing);
-      if (work?.kind === "media" && staged.media === undefined) {
-        staged.media = await this.#stageUpsertMedia(defaultCwd, work.path);
+      const work = pendingUpsertWork(params, existing, staged);
+      if (work?.kind === "media" && staged.media === undefined && (work.url !== undefined || work.path !== undefined)) {
+        if (work.url !== undefined) {
+          // A url the store has no item for is remembered so the next pass falls back to the path or refuses,
+          // instead of looking it up again on every pass.
+          const resolved = await this.#resolveMedia(work.url);
+          if (resolved !== undefined) staged.media = resolved;
+          else staged.missingUrl = work.url;
+        } else if (work.path !== undefined) {
+          staged.media = await this.#stageUpsertMedia(defaultCwd, work.path);
+        }
         continue;
       }
       if (work?.kind === "html" && (staged.html?.title !== work.title || staged.html?.code !== work.code)) {
@@ -389,8 +431,16 @@ export class ArtifactStore {
         throw new ArtifactInputError("An html artifact requires HTML or SVG fragment content.");
       }
     } else if (kind === "media") {
+      const url = params["url"] !== undefined ? parseMediaUrl(params["url"]) : undefined;
       const rawPath = params["path"];
-      if (rawPath !== undefined) {
+      if (url !== undefined && sameKind && existing?.media?.url === url) {
+        // The conversation already shows this staged item: reuse that copy rather than staging another.
+        media = existing.media;
+      } else if (url !== undefined) {
+        // As for html, the pass that reached this merge staged or resolved what `pendingUpsertWork` named.
+        media = staged.media;
+        if (media === undefined) throw new ArtifactInputError("Media file could not be staged.");
+      } else if (rawPath !== undefined) {
         if (typeof rawPath !== "string" || !rawPath.trim()) throw new ArtifactInputError("path must be a non-empty local file path.");
         // As for html, the pass that reached this merge staged the file `pendingUpsertWork` named.
         media = staged.media;
@@ -398,7 +448,7 @@ export class ArtifactStore {
       } else if (sameKind && existing?.media) {
         media = existing.media;
       } else {
-        throw new ArtifactInputError("A media artifact requires a local file path (screenshot, image, video, audio or file).");
+        throw new ArtifactInputError("A media artifact requires a local file path (screenshot, image, video, audio or file) or an existing presented-media url.");
       }
     }
 

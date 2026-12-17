@@ -676,6 +676,12 @@ test("recording a screenshot stages its file once for a media href, and a stagin
   await counting.engine.recordArtifact(secondLeader, { lane: second.id, stage: second.currentStageId, kind: "log", label: "No file" });
   assert.deepEqual(staged, [], "nothing was staged: the href was given and the other kinds are never staged");
 
+  // A call that will be refused for its text stages nothing: no unreferenced copy is left behind.
+  const refused = await counting.engine.recordArtifact(secondLeader, { lane: second.id, stage: second.currentStageId, kind: "screenshot", label: "Bad text", path: join(counting.repoDir, "login.png"), text: 42 });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, "invalid_request");
+  assert.deepEqual(staged, [], "a call refused for its text leaves no staged copy behind");
+
   // A staging port that throws leaves the artifact recorded with its path and no href, and the tool still succeeds.
   const failing = await setup({
     stageMedia: async () => {

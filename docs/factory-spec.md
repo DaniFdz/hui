@@ -221,20 +221,22 @@ checks the calling conversation before it reads anything else.
 A recorded artifact is drawn, and mirrored, without changing the ledger:
 
 - **A staged screenshot carries a URL.** A `screenshot` artifact recorded from a file inside the lane's checkout with
-  no `href` is staged into HUI's presented-media store (`server/agent-tools/presented-media.ts`) and its
+  no `href` is staged once into HUI's presented-media store (`server/agent-tools/presented-media.ts`) and its
   `/__hui/media/…` URL recorded as the `href`; a staging failure records the path alone and never refuses the tool.
-  A screenshot is therefore staged for the ledger's own `href`, and the leader-conversation mirror below stages its
-  own copy for the conversation. The ledger artifact carries that `href` beside its `path` in the field the record
-  already has: no persisted format changes, only what a screenshot record fills in.
+  The ledger artifact carries that `href` beside its `path` in the field the record already has: no persisted format
+  changes, only what a screenshot record fills in.
 - **The leader conversation shows it too.** Each recorded lane artifact is mirrored — best-effort, and only while
   `labs.factory` is on — into the lane leader conversation's ArtifactStore (`~/.config/hui/artifacts.json`) under id
   `factory-<artifact id>` (`leaderArtifactParams` and `subscribeFactoryArtifactMirror` in
   `server/factory/artifacts.ts`), so **Take over session** shows the plan, diff, screenshot or pull request in the
-  conversation's Artifacts view. Only a record made after the lane has a `leaderSessionId` has a conversation to
-  mirror into, and the mirror covers each recorded artifact only while that conversation's own 30-artifact cap
-  allows: a later mirror is skipped, never a failed or delayed ledger write. The `factory-<artifact id>` prefix keeps
-  a mirrored record apart from the ids a conversation normally chooses; a conversation that explicitly picks the
-  same `factory-<id>` id updates that record, since a conversation holds one artifact per id. `FactoryStore` remains
+  conversation's Artifacts view. The mirror **reuses** the screenshot the ledger already staged, by handing that
+  `/__hui/media/…` URL to the ArtifactStore, so the presented-media store holds one copy for it and never a second;
+  a ledger screenshot with no staged `href` still mirrors by staging its `path`. Only a record made after the lane
+  has a `leaderSessionId` has a conversation to mirror into, and the mirror covers each recorded artifact only while
+  that conversation's own 30-artifact cap allows: a later mirror is skipped, never a failed or delayed ledger write.
+  The `factory-<artifact id>` prefix keeps a mirrored record apart from the ids a conversation normally chooses; a
+  conversation that explicitly picks the same `factory-<id>` id updates that record, since a conversation holds one
+  artifact per id. `FactoryStore` remains
   the source of truth, and the mirror adds no field to any payload.
 
 - **A caller cannot fake an attempt.** The ledger is the record of what is current: a call naming a stage that

@@ -7,10 +7,10 @@
  * `FACTORY_IDLE_BUDGET_MS`, and crash recovery from the ledger. Recording a `pr` artifact whose href is a GitHub
  * pull request URL also ensures the lane's detached shepherd watcher through the injected shepherd port; a watcher
  * that could not be ensured is recorded as a lane note and never fails the artifact. A `screenshot` artifact
- * recorded from a file inside the lane's checkout with no href is staged into the presented-media store through the
- * injected media port, so
- * the ledger record carries the staged `/__hui/media/…` URL beside its path; staging that fails records the path
- * alone and never refuses the tool.
+ * recorded from a file inside the lane's checkout with no href is staged once into the presented-media store through
+ * the injected media port, so the ledger record carries the staged `/__hui/media/…` URL beside its path and the
+ * leader conversation's mirror reuses that one copy by its URL; staging that fails records the path alone, which the
+ * mirror stages for itself, and never refuses the tool.
  *
  * Nothing here is a side effect of importing the module: every provider, session, git command, worktree, clock and
  * timer arrives through `FactoryEngineDeps`, so unit tests drive the engine with fakes and a temporary state root.
@@ -1049,8 +1049,9 @@ export class FactoryEngine {
    * produced or measured. `kind` is one of the six YAML kinds (`spec → plan`, `log → test-report`); a `path` must
    * sit inside the lane's checkout after resolving symlinks. A `pr` artifact whose `href` is a GitHub pull request
    * URL ensures the lane's shepherd watcher. A `screenshot` artifact recorded from a file inside the checkout with no
-   * `href` is staged once into the presented-media store and its `/__hui/media/…` URL recorded as the `href`; a
-   * staging that fails records the artifact without an `href` rather than refusing the call.
+   * `href` is staged once into the presented-media store and its `/__hui/media/…` URL recorded as the `href`, which
+   * the leader conversation's mirror reuses by URL; a staging that fails records the artifact without an `href`
+   * rather than refusing the call. A call refused for a bad `text` stages nothing.
    */
   async recordArtifact(callerSessionId: string, params: Record<string, unknown>): Promise<FactoryToolResult> {
     return this.#settle(async () => {
@@ -1075,9 +1076,12 @@ export class FactoryEngine {
       if (rawPath !== undefined) {
         path = await containedPath(root, rawPath);
       }
+      // Refused before anything is staged: a call that will not be recorded leaves no unreferenced copy behind.
+      const text = params["text"];
+      if (text !== undefined && typeof text !== "string") throw new FactoryToolRefusal("invalid_request", "text must be a string.");
       // A screenshot recorded from a local file and no href is staged once, so the artifact carries a
-      // `/__hui/media/…` URL the leader conversation can show. Staging is a convenience: a failure leaves the
-      // artifact recorded with its path alone and never refuses the tool.
+      // `/__hui/media/…` URL the leader conversation reuses rather than staging its own copy. Staging is a
+      // convenience: a failure leaves the artifact recorded with its path alone and never refuses the tool.
       if (kind === "screenshot" && path !== undefined && href === undefined) {
         try {
           const [staged] = await this.#stageMedia(root, [path]);
@@ -1086,8 +1090,6 @@ export class FactoryEngine {
           // The artifact is recorded without an href; the path still names the file.
         }
       }
-      const text = params["text"];
-      if (text !== undefined && typeof text !== "string") throw new FactoryToolRefusal("invalid_request", "text must be a string.");
       const artifact = await this.#store.recordArtifact({
         laneId: lane.id,
         ...(stageParam !== undefined ? { stageId: stageParam } : {}),
