@@ -7,7 +7,7 @@
  * frames that belong to the composer, the task suggestions and the sidebar.
  */
 import type { LitElement, ReactiveController, ReactiveControllerHost } from "lit";
-import { loadModels, openSession, setSessionAutonomous, setSessionFast, setSessionModel, setSessionThinking, subscribeSession, type AutonomousMode, type RuntimeCompaction, type RuntimeEvent, type RuntimeModel, type RuntimeQuestion, type RuntimeUsage, type SessionConnection, type SessionStatus, type SessionStreamSnapshot, type SessionView, type SubagentTaskView, type TranscriptItem } from "../api/sessions.ts";
+import { loadModels, openSession, setSessionAutonomous, setSessionFast, setSessionModel, setSessionThinking, subscribeSession, type AutonomousMode, type RuntimeCompaction, type RuntimeEvent, type RuntimeModel, type RuntimeQuestion, type RuntimeRecovery, type RuntimeUsage, type SessionConnection, type SessionStatus, type SessionStreamSnapshot, type SessionView, type SubagentTaskView, type TranscriptItem } from "../api/sessions.ts";
 import { loadSessionModelMetric } from "../api/model-metrics.ts";
 import type { ModelMetric } from "../api/schema/model-metrics.ts";
 import { isGatewayUnavailable, GatewayHttpError } from "../api/request.ts";
@@ -100,6 +100,7 @@ export class ConversationController implements ReactiveController {
   autonomousMode: AutonomousMode | undefined;
   question: RuntimeQuestion | undefined;
   compaction: RuntimeCompaction | undefined;
+  recovery: RuntimeRecovery | undefined;
   readonly #host: ConversationHost;
   readonly #deps: ConversationDeps;
   /** Session whose model list has already been requested for this selection. */
@@ -201,6 +202,7 @@ export class ConversationController implements ReactiveController {
     this.savedCopy = undefined;
     this.resetModels();
     this.compaction = undefined;
+    this.recovery = undefined;
     this.stopping = false;
     this.dropQuestion();
     this.connection = "live";
@@ -227,6 +229,7 @@ export class ConversationController implements ReactiveController {
     this.connection = "reconnecting";
     this.resetModels();
     this.compaction = undefined;
+    this.recovery = undefined;
     this.#deps.resetSession();
     this.#host.requestUpdate();
     // Nothing to open until the gateway has created the worktree session.
@@ -525,6 +528,9 @@ export class ConversationController implements ReactiveController {
         this.compaction = event.outcome === "done" ? undefined
           : { status: event.outcome, reason: event.reason, ...(event.message ? { message: event.message } : {}) };
         break;
+      case "recovery":
+        this.recovery = event.recovery ?? undefined;
+        break;
       case "turn_end":
         // pi emits turn_end before agent_end. The following status frame is
         // authoritative; unlocking here would accept a prompt PI still rejects.
@@ -602,6 +608,7 @@ export class ConversationController implements ReactiveController {
     if (snapshot.model) this.currentModel = snapshot.model;
     this.usage = snapshot.usage;
     this.compaction = snapshot.compaction;
+    this.recovery = snapshot.recovery;
     // A snapshot is another carrier of the last request, never a newer one: it only moves the sample forward.
     this.#adoptMetric(snapshot.modelMetric);
     if (snapshot.thinking) this.thinking = snapshot.thinking;

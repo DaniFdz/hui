@@ -3,15 +3,14 @@ import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 import { hideWork } from "../work/work-views.ts";
 
-test("Primary, Utility and Default reasoning choose their values, the fallback is shown as the primary, and the choices keep after a reload", { tags: ["SET-045"] }, async ({ screen, hui }) => {
+test("Primary, Fallback, Provider retries, Utility and Default reasoning choose their values and keep them after a reload", { tags: ["SET-045"] }, async ({ screen, hui }) => {
   await hui.open("/settings/models");
   await expect(screen.getByText("Saved by HUI. Model choices apply to new sessions; retries apply to every Durable session.")).toBeVisible({ timeout: 60_000 });
   await expect(screen.getByText("The smartest model you have. Speed doesn't matter: it does the real work of new sessions and bots.")).toBeVisible();
+  await expect(screen.getByText(/^Ordered fallback list — drag rows to reorder\. Background runs/u)).toBeVisible();
   await expect(screen.getByText("How many times a failed model request is retried on the same model before the error reaches the run. Retries keep the same model and cached context, and wait as long as the provider asks.")).toBeVisible();
   await expect(screen.getByText(/^The fastest model you have, ideally a cheap one\. It names sessions and branches/u)).toBeVisible();
   await expect(screen.getByText("The effort new sessions and new bots start with. A model that supports fewer levels uses the closest one it has. PI's own default applies while this is unset.")).toBeVisible();
-  // The fallback is not chosen: it is whatever the primary is, and the page says so instead of offering a picker.
-  await expect(screen.getByText("Always the primary model: a failed primary turn is never handed to another model, and Provider retries below decides whether it is tried again on the same one.")).toBeVisible();
 
   for (const [route, model] of [["Primary model", "Opus fixture"], ["Utility model", "Opus fixture"]] as const) {
     await hui.picker(screen, { prefix: `${route}: Use PI default` }).tap();
@@ -20,24 +19,24 @@ test("Primary, Utility and Default reasoning choose their values, the fallback i
     await options.getByText(model, { exact: true }).tap();
     await expect(hui.picker(screen, { prefix: `${route}: ${model}` })).toBeVisible();
   }
-  // The row reads back the primary's catalog name, not its ref and not a stored fallback of its own.
-  const fallbackValue = screen.getByTestId("settings-fallback-model");
-  await expect(fallbackValue).toHaveText("Opus fixture");
+  await hui.picker(screen, "Fallback models: + Add fallback model…").tap();
+  await screen.getByTestId("picker-list", { visible: true }).getByText("HUI SDK Fixture", { exact: true }).tap();
+  await expect(screen.getByLabel("Fallback models", { exact: true }).getByText("HUI SDK Fixture")).toBeVisible();
   await hui.picker(screen, "Provider retries: 3").tap();
   await screen.getByTestId("picker-list", { visible: true }).getByText("2", { exact: true }).tap();
   await expect(hui.picker(screen, "Provider retries: 2")).toBeVisible();
   await screen.getByLabel("Default reasoning: PI default").tap();
   await screen.getByLabel("Thinking effort").fill("4");
   await expect(screen.getByLabel("Default reasoning: High")).toBeVisible();
-  // Subagent routes are the staff pack's business: this test only saves the models, the retries and the default reasoning.
+  // Subagent routes are the staff pack's business: this test only saves the models, fallbacks, retries and default reasoning.
   await expect.poll(async () => {
     const { routes: _routes, ...models } = (await hui.api<{ models: Record<string, unknown> }>("GET", "/__hui/settings")).models;
     return models;
-  }).toEqual({ primary: "hui-e2e/anthropic/claude-opus-5-5", fallback: "hui-e2e/anthropic/claude-opus-5-5", utility: "hui-e2e/anthropic/claude-opus-5-5", thinking: "high", retryAttempts: 2 });
+  }).toEqual({ primary: "hui-e2e/anthropic/claude-opus-5-5", fallback: "hui-e2e/fixture", fallbacks: ["hui-e2e/fixture"], utility: "hui-e2e/anthropic/claude-opus-5-5", thinking: "high", retryAttempts: 2 });
   await hui.reload();
   await expect(hui.picker(screen, "Primary model: Opus fixture")).toBeVisible();
+  await expect(screen.getByLabel("Fallback models", { exact: true }).getByText("HUI SDK Fixture")).toBeVisible();
   await expect(hui.picker(screen, "Utility model: Opus fixture")).toBeVisible();
-  await expect(fallbackValue).toHaveText("Opus fixture");
   await expect(hui.picker(screen, "Provider retries: 2")).toBeVisible();
   await expect(screen.getByLabel("Default reasoning: High")).toBeVisible();
   await screen.getByLabel("Default reasoning: High").tap();

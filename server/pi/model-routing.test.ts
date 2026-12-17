@@ -98,7 +98,7 @@ test("session naming degrades without a utility model or a usable answer", async
 });
 
 test("btw uses bounded reference context and the utility model", async () => {
-  const settings = { ...DEFAULT_SETTINGS, models: { primary: "strong/main", fallback: "", utility: "fast/tiny", thinking: "" as const, retryAttempts: 3, routes: [] } };
+  const settings = { ...DEFAULT_SETTINGS, models: { primary: "strong/main", fallback: "", fallbacks: [], utility: "fast/tiny", thinking: "" as const, retryAttempts: 3, routes: [] } };
   let prompt = "";
   const result = await answerSideQuestion({
     cwd: "/tmp",
@@ -133,13 +133,13 @@ test("suggested branch names drop the prefix, type words, Jira keys and chatter"
 });
 
 test("a side question without any configured model asks for a utility model", async () => {
-  const settings = { ...DEFAULT_SETTINGS, models: { primary: "", fallback: "", utility: "", thinking: "" as const, retryAttempts: 3, routes: [] } };
+  const settings = { ...DEFAULT_SETTINGS, models: { primary: "", fallback: "", fallbacks: [], utility: "", thinking: "" as const, retryAttempts: 3, routes: [] } };
   await assert.rejects(answerSideQuestion({ cwd: "/tmp", question: "why", transcript: [], settings,
     run: async () => { throw new Error("no model must not reach PI"); } }), /Choose a utility model/);
 });
 
 test("a rewritten draft keeps the operator's words and asks for depth, never an answer", async () => {
-  const settings = { ...DEFAULT_SETTINGS, models: { primary: "strong/main", fallback: "", utility: "fast/tiny", thinking: "" as const, retryAttempts: 3, routes: [] } };
+  const settings = { ...DEFAULT_SETTINGS, models: { primary: "strong/main", fallback: "", fallbacks: [], utility: "fast/tiny", thinking: "" as const, retryAttempts: 3, routes: [] } };
   let asked: { prompt: string; model: string; cwd: string; timeoutMs?: number; signal?: AbortSignal } | undefined;
   const result = await improvePrompt({
     draft: "make the retry test in server/retries.test.ts cover the 429 #52 case",
@@ -170,7 +170,7 @@ test("a rewritten draft keeps the operator's words and asks for depth, never an 
 });
 
 test("a rewrite with no utility model says what to fix and never calls the model", async () => {
-  const settings = { ...DEFAULT_SETTINGS, models: { primary: "", fallback: "", utility: "", thinking: "" as const, retryAttempts: 3, routes: [] } };
+  const settings = { ...DEFAULT_SETTINGS, models: { primary: "", fallback: "", fallbacks: [], utility: "", thinking: "" as const, retryAttempts: 3, routes: [] } };
   let called = false;
   await assert.rejects(improvePrompt({
     draft: "do the thing",
@@ -186,7 +186,7 @@ test("a rewrite with no utility model says what to fix and never calls the model
 });
 
 test("a rewrite honours the request's signal while /btw keeps its own ceiling and prompt", async () => {
-  const settings = { ...DEFAULT_SETTINGS, models: { primary: "strong/main", fallback: "", utility: "fast/tiny", thinking: "" as const, retryAttempts: 3, routes: [] } };
+  const settings = { ...DEFAULT_SETTINGS, models: { primary: "strong/main", fallback: "", fallbacks: [], utility: "fast/tiny", thinking: "" as const, retryAttempts: 3, routes: [] } };
   const gone = new AbortController();
   const rewrite: { timeoutMs?: number; signal?: AbortSignal }[] = [];
   await improvePrompt({

@@ -113,7 +113,8 @@ export const Settings = Type.Object({
   }),
   models: Type.Object({
     primary: Type.String(),
-    fallback: Type.String({ description: "Derived from the primary: the fallback model is always whatever models.primary is. Kept for compatibility." }),
+    fallback: Type.String(),
+    fallbacks: Type.Immutable(Type.Array(Type.String())),
     utility: Type.String(),
     // Empty follows PI's own defaultThinkingLevel.
     thinking: Type.Union([Type.Literal(""), SavedReasoningLevel]),

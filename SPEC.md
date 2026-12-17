@@ -1164,14 +1164,24 @@ list HUI knows (OpenCode Go), HUI also replaces the pi.dev display name,
 context/output limits and cost of matching models with the provider's own and
 persists the merge in the same store; pi.dev still decides which models exist. A
 new model is never selected for the operator. HUI owns three model roles over
-that catalog: **primary** starts normal sessions, **fallback** is derived from it
-and always equal to it — the key stays in the settings document only for
-compatibility, so no separately chosen retry model survives a read, and the
-model-switch retry that once handed a failed turn to a second model is retired —
-and **utility** runs cheap, fast, tool-free calls
-for concise (3–6 word, at most 60 character) new-session names in the prompt's language, generated worktree branch names and `/btw`. A primary turn that fails before text, thinking or tool
-activity is reported to the chat rather than replayed elsewhere; `retryAttempts`
-still retries it on the same model. These settings never rewrite PI files.
+that catalog: **primary** starts normal sessions, **fallbacks** (`models.fallbacks`,
+with `models.fallback` mirroring its first entry) is an ordered fallback list—background
+runs (subagents, bots, routines) automatically fail over stickily through healthy
+entries on quota, long rate-limit or subscription errors without duplicating prompts,
+while interactive sessions pause with a 1-click switch to the first healthy fallback,
+an inline model picker, or auto-resume at the reset time—and **utility** runs cheap,
+fast, tool-free calls for concise (3–6 word, at most 60 character) new-session names
+in the prompt's language, generated worktree branch names and `/btw`. `retryAttempts`
+configures provider retry count on the same model. These settings never rewrite PI files.
+For Pi Durable runs, HUI coordinates upstream provider resilience across every session
+in the gateway: pre-output rate limits respect `Retry-After` and shared provider
+cooldowns while replacing the chat's "Working…" indicator with live countdown status
+(transitioning after 10 minutes to a slow-probe paused state); upstream AI gateway or
+proxy disconnects pause all sessions targeting that provider and run one shared reconnect
+probe backed off up to 10 minutes (continuing every 10 minutes), waking every paused
+session as soon as either the probe or any manual session call succeeds; quota
+exhaustion fails fast without blind retries; and resuming uses Durable's prompt-free
+`{ type: "continue" }` primitive without injecting synthetic user turns.
 **Local model servers.** Custom PI providers may live on a machine that is off.
 Settings → Models → Model providers contains a folded **Local model servers**
 group; opening it lists each custom provider (a HUI-managed connection with the

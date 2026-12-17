@@ -1,4 +1,4 @@
-/** Only an SDK-worker session offers Continue without a prompt, and after a finished reply it sends the continuation prompt (CHAT-022). */
+/** Only an SDK-worker session offers Continue without a prompt in the header, and after a finished reply it sends the continuation prompt (CHAT-022). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 

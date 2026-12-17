@@ -835,13 +835,6 @@ function renderModelsPage(props: SettingsProps) {
   `;
 }
 
-/** The Fallback model row's read-only value: it is the primary, shown by the catalog's name when the catalog has it and
- * by the ref that was saved otherwise, and as PI default while nothing is selected. */
-function primaryModelName(catalog: readonly { provider: string; id: string; name: string }[], primary: string): string {
-  if (!primary) return "PI default";
-  return catalog.find((entry) => `${entry.provider}/${entry.id}` === primary)?.name ?? primary;
-}
-
 /** The half of Models that waits for PI: model routing, subagent routes, the catalog and its diagnostics. */
 function renderModelRouting(props: SettingsProps, pi: NonNullable<SettingsProps["pi"]>) {
   const model = pi.model;
@@ -853,6 +846,80 @@ function renderModelRouting(props: SettingsProps, pi: NonNullable<SettingsProps[
     renderSettingsChoice({ label, value: props.settings.models[key], options: modelOptions, onChange: (value) => {
       props.onChangeModels({ ...props.settings.models, [key]: value });
     } });
+  const fallbacks = props.settings.models.fallbacks;
+  const saveFallbacks = (next: string[]) => {
+    props.onChangeModels({ ...props.settings.models, fallback: next[0] ?? "", fallbacks: next });
+  };
+  const reorderFallback = (from: number, to: number) => {
+    if (from === to || from < 0 || to < 0 || from >= fallbacks.length || to >= fallbacks.length) return;
+    const next = [...fallbacks];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved!);
+    saveFallbacks(next);
+  };
+  const labelForRef = (ref: string) => model.catalog.find((entry) => `${entry.provider}/${entry.id}` === ref)?.name ?? ref;
+  const addableFallbacks = model.catalog
+    .map((entry) => ({ value: `${entry.provider}/${entry.id}`, label: entry.name }))
+    .filter((option) => !fallbacks.includes(option.value));
+  const fallbackRow = renderSettingsRow({
+    title: "Fallback models",
+    description: "Ordered fallback list — drag rows to reorder. Background runs (subagents, bots, routines) fail over automatically through this list on quota, rate limits or ended subscriptions. Interactive sessions offer a 1-click switch without duplicating your prompt.",
+    className: "settings-fallback-row",
+    controlClassName: "settings-fallback-list__add",
+    control: addableFallbacks.length > 0 ? renderSettingsChoice({
+      label: fallbacks.length ? "Add fallback model" : "Fallback models",
+      value: "",
+      options: [{ value: "", label: "+ Add fallback model…" }, ...addableFallbacks],
+      onChange: (value) => { if (value && !fallbacks.includes(value)) saveFallbacks([...fallbacks, value]); },
+    }) : undefined,
+    below: fallbacks.length > 0 ? html`<div class="settings-fallback-list__items" role="list" aria-label="Fallback models">
+      ${fallbacks.map((ref, index) => html`<div
+        class="settings-fallback-list__item"
+        role="listitem"
+        draggable="true"
+        tabindex="0"
+        aria-label=${`${index + 1}. ${labelForRef(ref)} — drag or use Alt+Up/Down to reorder`}
+        @keydown=${(event: KeyboardEvent) => {
+          if (!event.altKey) return;
+          if (event.key === "ArrowUp") { event.preventDefault(); reorderFallback(index, index - 1); }
+          if (event.key === "ArrowDown") { event.preventDefault(); reorderFallback(index, index + 1); }
+        }}
+        @dragstart=${(event: DragEvent) => {
+          event.dataTransfer?.setData("text/plain", String(index));
+          if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+          (event.currentTarget as HTMLElement).classList.add("is-dragging");
+        }}
+        @dragend=${(event: DragEvent) => {
+          (event.currentTarget as HTMLElement).classList.remove("is-dragging");
+        }}
+        @dragover=${(event: DragEvent) => {
+          event.preventDefault();
+          if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+          (event.currentTarget as HTMLElement).classList.add("is-drop-target");
+        }}
+        @dragleave=${(event: DragEvent) => {
+          (event.currentTarget as HTMLElement).classList.remove("is-drop-target");
+        }}
+        @drop=${(event: DragEvent) => {
+          event.preventDefault();
+          (event.currentTarget as HTMLElement).classList.remove("is-drop-target");
+          const from = Number(event.dataTransfer?.getData("text/plain"));
+          if (Number.isInteger(from)) reorderFallback(from, index);
+        }}
+      >
+        <span class="settings-fallback-list__grip" aria-hidden="true"><svg viewBox="0 0 8 16" width="8" height="16" fill="currentColor"><circle cx="4" cy="3.5" r="1.25"/><circle cx="4" cy="8" r="1.25"/><circle cx="4" cy="12.5" r="1.25"/></svg></span>
+        <span class="settings-fallback-list__rank">${index + 1}</span>
+        <span class="settings-fallback-list__meta">
+          <span class="settings-fallback-list__label">${labelForRef(ref)}</span>
+          ${labelForRef(ref) !== ref ? html`<span class="settings-fallback-list__ref">${ref}</span>` : nothing}
+        </span>
+        <span class="settings-fallback-list__controls">
+          <button type="button" class="btn btn--ghost btn--sm" aria-label=${`Remove ${labelForRef(ref)}`}
+            @click=${() => saveFallbacks(fallbacks.filter((item) => item !== ref))}>${icons.close}</button>
+        </span>
+      </div>`)}
+    </div>` : undefined,
+  });
   const reasoningLevel = props.settings.models.thinking;
   const retryAttempts = props.settings.models.retryAttempts;
   const reasoningSelector = renderEffortSelector({
@@ -889,11 +956,7 @@ function renderModelRouting(props: SettingsProps, pi: NonNullable<SettingsProps[
           description: `The smartest model you have. Speed doesn't matter: it does the real work of new sessions and bots.`,
           control: routePicker("Primary model", "primary"),
         })}
-        ${renderSettingsRow({
-          title: "Fallback model",
-          description: "Always the primary model: a failed primary turn is never handed to another model, and Provider retries below decides whether it is tried again on the same one.",
-          control: renderSettingsValue(primaryModelName(model.catalog, props.settings.models.primary), { testId: "settings-fallback-model" }),
-        })}
+        ${fallbackRow}
         ${renderSettingsRow({
           title: "Provider retries",
           description: "How many times a failed model request is retried on the same model before the error reaches the run. Retries keep the same model and cached context, and wait as long as the provider asks.",
