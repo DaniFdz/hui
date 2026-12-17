@@ -225,11 +225,16 @@ function identityFromUrl(url: string): string | undefined {
   return segments.slice(-2).join("/");
 }
 
+/** A comment's closing tag broken up so it can sit inside a one-line comment: a space before the `>`, which keeps the
+ * text and stops either `-->` or the legacy `--!>` from ending the comment early. */
+function breakCommentEnd(text: string): string {
+  return text.replace(/--!?>/gu, (match) => `${match.slice(0, -1)} >`);
+}
+
 /** The raw repository name a header line carries, in the one-line form a header can hold. */
 function headerName(repo: string): string {
   const oneLine = repo.replace(/\s+/gu, " ").trim();
-  // A `-->` inside the name would close the comment early, so it is broken up before the cap is applied.
-  return oneLine.replace(/-->/gu, "-- >").slice(0, HEADER_NAME_LIMIT).replace(/-->/gu, "-- >").trim();
+  return breakCommentEnd(breakCommentEnd(oneLine).slice(0, HEADER_NAME_LIMIT)).trim();
 }
 
 /** The raw repository name a memory file's first line names, or undefined when the file carries no header. */

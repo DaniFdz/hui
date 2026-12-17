@@ -399,9 +399,11 @@ test("a rendered memory parses back to its entries, each with a stable 8-hex id 
 
   // A header names its repository in one line, breaks up a closing comment and is capped at 200 characters.
   const awkward = renderMemory("we-->ird/repo", []).split("\n")[0] ?? "";
-  assert.equal(awkward.match(/-->/gu)?.length, 1);
+  assert.equal(awkward.match(/--!?>/gu)?.length, 1);
   assert.ok(awkward.endsWith("-->"));
   assert.equal(memoryHeader(`we-->ird/repo`), "we-- >ird/repo");
+  // The legacy `--!>` closes a comment too, so a name carrying one is broken up as well.
+  assert.equal(memoryHeader(`we--!>ird/repo`), "we--! >ird/repo");
   assert.equal(memoryHeader("x".repeat(400)).length, 200);
 });
 
