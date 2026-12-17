@@ -115,6 +115,7 @@ import { dispatchFactoryTool } from "./agent-tools/factory.ts";
 import type { CoordinationSessionRow } from "./api/coordination.ts";
 import { createCoordinationRoutes } from "./routes/coordination.ts";
 import { FactoryStore } from "./factory/store.ts";
+import { subscribeFactoryArtifactMirror } from "./factory/artifacts.ts";
 import { createFactoryChief, FACTORY_CHIEF_TITLE } from "./factory/chief.ts";
 import { appendMemoryNotes } from "./factory/memory.ts";
 import { createFactoryRoutes } from "./routes/factory.ts";
@@ -1029,6 +1030,17 @@ const factoryArena = createFactoryArena({
   git: factoryArenaGit,
   runCandidate: runArenaCandidate,
   recordArtifact: (input) => factoryStore.recordArtifact(input),
+});
+
+// A Factory artifact a lane records is mirrored into its Lane Leader conversation's ArtifactStore, so the
+// conversation's Artifact pane shows the plan, diff, screenshot or pull request the lane produced under a
+// `factory-<id>` slug (`server/factory/artifacts.ts`). The mirror runs after the ledger write has committed, one
+// artifact at a time; its own failure (an id the store refuses, a file it cannot stage, a settings read that fails)
+// is ignored, so mirroring can never delay or undo the ledger, and the ledger stays the source of truth.
+subscribeFactoryArtifactMirror({
+  store: factoryStore,
+  upsert: (sessionId, params, cwd) => artifacts.upsert(sessionId, params, cwd),
+  enabled: () => whenFactoryPreviewEnabled(readHuiSettings, async () => true).then((value) => value === true),
 });
 
 export const factoryEngine: FactoryEngine = createFactoryEngine({

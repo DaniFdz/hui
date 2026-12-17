@@ -17,6 +17,25 @@ const AT = ago(30);
 /** The lane every factory test draws: plan done, verify waiting on the operator after two loop-backs. */
 export const LANE_ID = "lane-e2e";
 
+/** The inline SVG both the decision's screenshot evidence and the lane's screenshot artifact draw, so no test needs a
+ * file on disk or a network image: the shared Artifacts renderer draws any `data:image/…` href as zoomable media. */
+const SCREENSHOT_SVG = "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22520%22%20height%3D%22180%22%3E%3Crect%20width%3D%22520%22%20height%3D%22180%22%20fill%3D%22%23f6f8fa%22%2F%3E%3Crect%20x%3D%2216%22%20y%3D%2216%22%20width%3D%22488%22%20height%3D%2236%22%20rx%3D%226%22%20fill%3D%22%23ffffff%22%20stroke%3D%22%23d0d7de%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%2228%22%20width%3D%22120%22%20height%3D%2212%22%20rx%3D%223%22%20fill%3D%22%231f2328%22%2F%3E%3Crect%20x%3D%2216%22%20y%3D%2264%22%20width%3D%22488%22%20height%3D%2244%22%20rx%3D%226%22%20fill%3D%22%23ffffff%22%20stroke%3D%22%23d0d7de%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%2276%22%20width%3D%22220%22%20height%3D%2210%22%20rx%3D%223%22%20fill%3D%22%2357606a%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%2292%22%20width%3D%22300%22%20height%3D%228%22%20rx%3D%223%22%20fill%3D%22%238c959f%22%2F%3E%3Crect%20x%3D%2216%22%20y%3D%22120%22%20width%3D%22488%22%20height%3D%2244%22%20rx%3D%226%22%20fill%3D%22%23ffffff%22%20stroke%3D%22%23d0d7de%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%22132%22%20width%3D%22260%22%20height%3D%2210%22%20rx%3D%223%22%20fill%3D%22%2357606a%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%22148%22%20width%3D%22180%22%20height%3D%228%22%20rx%3D%223%22%20fill%3D%22%238c959f%22%2F%3E%3C%2Fsvg%3E";
+
+/** The Markdown a lane's `test-report` artifact carries, drawn by the shared Artifacts renderer. */
+const VERIFY_REPORT = "## Verify report\n\n- `npm test` passed\n- 2 checks green";
+
+/** The unified diff a lane's `diff` artifact carries: the renderer fences it as a `diff` code block. Exported so the
+ * shared test can name the exact diff the block copies. */
+export const STORE_DIFF = [
+  "diff --git a/src/store.ts b/src/store.ts",
+  "--- a/src/store.ts",
+  "+++ b/src/store.ts",
+  "@@ -1,3 +1,3 @@",
+  "-export const readers = [oldReader];",
+  "+export const readers = [newReader];",
+  " export function read(key: string) {",
+].join("\n");
+
 export function factoryLane(overrides: Partial<FactoryLane> = {}): FactoryLane {
   return {
     id: LANE_ID,
@@ -104,7 +123,7 @@ export function factoryDecision(overrides: Partial<FactoryDecision> = {}): Facto
     },
     evidence: [
       { kind: "diff", label: "store.diff", summary: "+180 -60 across 4 files" },
-      { kind: "screenshot", label: "Inbox after merge", href: "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22520%22%20height%3D%22180%22%3E%3Crect%20width%3D%22520%22%20height%3D%22180%22%20fill%3D%22%23f6f8fa%22%2F%3E%3Crect%20x%3D%2216%22%20y%3D%2216%22%20width%3D%22488%22%20height%3D%2236%22%20rx%3D%226%22%20fill%3D%22%23ffffff%22%20stroke%3D%22%23d0d7de%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%2228%22%20width%3D%22120%22%20height%3D%2212%22%20rx%3D%223%22%20fill%3D%22%231f2328%22%2F%3E%3Crect%20x%3D%2216%22%20y%3D%2264%22%20width%3D%22488%22%20height%3D%2244%22%20rx%3D%226%22%20fill%3D%22%23ffffff%22%20stroke%3D%22%23d0d7de%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%2276%22%20width%3D%22220%22%20height%3D%2210%22%20rx%3D%223%22%20fill%3D%22%2357606a%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%2292%22%20width%3D%22300%22%20height%3D%228%22%20rx%3D%223%22%20fill%3D%22%238c959f%22%2F%3E%3Crect%20x%3D%2216%22%20y%3D%22120%22%20width%3D%22488%22%20height%3D%2244%22%20rx%3D%226%22%20fill%3D%22%23ffffff%22%20stroke%3D%22%23d0d7de%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%22132%22%20width%3D%22260%22%20height%3D%2210%22%20rx%3D%223%22%20fill%3D%22%2357606a%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%22148%22%20width%3D%22180%22%20height%3D%228%22%20rx%3D%223%22%20fill%3D%22%238c959f%22%2F%3E%3C%2Fsvg%3E" },
+      { kind: "screenshot", label: "Inbox after merge", href: SCREENSHOT_SVG },
       { kind: "arena-option", label: "Candidate A", optionId: "a" },
       { kind: "arena-option", label: "Candidate B", optionId: "b" },
     ],
@@ -143,11 +162,13 @@ export function factoryFollowup(overrides: Partial<FactoryFollowup> = {}): Facto
   };
 }
 
-/** The lane's artifacts: a pull request and the verify report. */
+/** The lane's artifacts: a pull request, a screenshot the gateway staged, a Markdown verify report and a diff. */
 export function factoryArtifacts(): FactoryArtifact[] {
   return [
     { id: "art-pr", laneId: LANE_ID, stageId: "pr", kind: "pr", label: "Pull request", href: "https://github.com/owner/repo/pull/42", createdAt: AT },
-    { id: "art-report", laneId: LANE_ID, stageId: "verify", kind: "test-report", label: "Verify report", path: "/tmp/factory-worktree/report.md", createdAt: AT },
+    { id: "art-screenshot", laneId: LANE_ID, stageId: "verify", kind: "screenshot", label: "Inbox after merge", path: "/tmp/factory-worktree/inbox.png", href: SCREENSHOT_SVG, createdAt: AT },
+    { id: "art-report", laneId: LANE_ID, stageId: "verify", kind: "test-report", label: "Verify report", path: "/tmp/factory-worktree/report.md", content: VERIFY_REPORT, createdAt: AT },
+    { id: "art-diff", laneId: LANE_ID, stageId: "implement", kind: "diff", label: "Store rewrite", path: "/tmp/factory-worktree/store.diff", content: STORE_DIFF, createdAt: AT },
   ];
 }
 

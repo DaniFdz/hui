@@ -22,6 +22,11 @@ test("the Control Room draws the Decision Inbox's bundle, answers a card in plac
   await expect(card.getByTestId("factory-decision-arena-option").first()).toHaveAttribute("data-option-id", "b");
   await expect(card.getByTestId("factory-decision-arena-option").first()).toContainText(/recommended/iu);
   await expect(card.getByLabel("Steer this decision")).toBeVisible();
+  // The evidence draws through the shared Artifacts presentation: the staged screenshot is the shared zoomable image,
+  // and an evidence summary stays the card's own Markdown.
+  await expect(card.getByRole("img", "Inbox after merge")).toBeAttached();
+  await expect(card.getByRole("button", "Inbox after merge")).toBeVisible();
+  await expect(card.getByText("+180 -60 across 4 files")).toBeVisible();
   await expect(screen.getByLabel("Project filters")).toBeVisible();
 
   // Answering the recommended candidate commits through the route and folds the card.

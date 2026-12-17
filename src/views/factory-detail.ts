@@ -1,7 +1,8 @@
 /**
  * The Lane Detail: the breadcrumb back to the Control Room, the lane's header, the operator's controls (Pause, Resume,
  * Steer, Close with its force option, and Take over session), the Lit-native Agent State Machine built from the lane's
- * own ledger, and the bounded artifacts and attempts the selected work left behind.
+ * own ledger, and the bounded artifacts and attempts the selected work left behind — an artifact with a body drawing
+ * through the shared Artifacts renderer (`components/artifact-content.ts`).
  *
  * The controls are the gateway's own: every press calls a callback the app answers with the lane route that owns it, and
  * a Close asks first because it may remove the lane's checkout. Lists are capped, so a lane with hundreds of artifacts
@@ -10,8 +11,12 @@
 import { html, nothing, type TemplateResult } from "lit";
 import type { FactoryArtifact, FactoryDecision, FactoryLane, FactoryStageRun } from "../api/schema/factory.ts";
 import { formatFactoryDuration, stageLabel } from "../lib/factory/state-machine-model.ts";
+import { factoryArtifactBody, safeLinkHref } from "../lib/factory/artifacts.ts";
 import { groupLabel, laneLoopCount, laneStatusLabel, laneStatusTone, laneWorktreeLabel } from "../lib/factory/control-room.ts";
 import { renderFactoryStageTrack } from "./factory-lanes.ts";
+// The shared Artifacts renderer: a PR embed, a rendered report, a link card or a zoomable screenshot, the same markup
+// the Artifacts Work view and the chat's inline previews draw.
+import { renderArtifactBody } from "../components/artifact-content.ts";
 // Registers <hui-factory-state-machine> and <hui-factory-agent-lanes>; their models live in lib/factory.
 import "../components/factory-state-machine.ts";
 import "../components/factory-agent-lanes.ts";
@@ -54,9 +59,16 @@ function renderAttempt(run: FactoryStageRun): TemplateResult {
   </li>`;
 }
 
-/** One artifact as the panel lists it: its kind and label, with the path or link the gateway recorded. */
+/**
+ * One artifact as the panel lists it: its kind and label, the path or link the gateway recorded, and — when the lane
+ * recorded a body worth drawing — the shared Artifacts body under the row, so a PR embeds, a report renders, a diff
+ * shows its lines and a screenshot opens in the media viewer. Its plain Open anchor is only drawn for a link
+ * `safeLinkHref` accepts, so a `javascript:` or `file:` href is never clickable; otherwise the row shows the path it
+ * recorded, or nothing.
+ */
 function renderArtifact(artifact: FactoryArtifact): TemplateResult {
-  const href = artifact.href?.trim();
+  const href = safeLinkHref(artifact.href);
+  const body = factoryArtifactBody(artifact);
   return html`<li class="factory-detail__artifact" data-kind=${artifact.kind}>
     <span class="factory-detail__artifact-kind">${artifact.kind}</span>
     <span class="factory-detail__artifact-label">${artifact.label}</span>
@@ -65,6 +77,7 @@ function renderArtifact(artifact: FactoryArtifact): TemplateResult {
       : artifact.path
         ? html`<code class="factory-detail__artifact-path">${artifact.path}</code>`
         : nothing}
+    ${body ? html`<div class="factory-detail__artifact-body">${renderArtifactBody(body, { compactMedia: true })}</div>` : nothing}
   </li>`;
 }
 

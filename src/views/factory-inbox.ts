@@ -2,7 +2,9 @@
  * The Decision Inbox: the zero-context cards the operator answers in place. Each card carries its project, lane, stage
  * and loop, the two lines of impact, the evidence bundle (a diff's summary, a screenshot, a preview, a log tail or the
  * tier-2 Arena's candidates side by side with their own rendered proof), the recommended choice first and a free-text
- * steer. Answering one calls back; the card folds once the controller has the gateway's answer.
+ * steer. Answering one calls back; the card folds once the controller has the gateway's answer. A screenshot and a link
+ * draw through the shared Artifacts renderer (`components/artifact-content.ts`), so a screenshot zooms in the media
+ * viewer and a GitHub link embeds, exactly as in the Artifacts Work view.
  *
  * Everything is rendered from the payload `src/api/schema/factory.ts` publishes; the order is the gateway's own
  * priority order and this module never re-sorts it. Settled cards draw as compact folded rows, capped so a long-lived
@@ -17,8 +19,12 @@ import {
   decisionOptions,
   decisionPriorityLabel,
 } from "../lib/factory/control-room.ts";
+import { factoryEvidenceBody, safeLinkHref } from "../lib/factory/artifacts.ts";
 import { renderMarkdown } from "../lib/markdown/markdown.ts";
 import { markdownBlocks } from "../lib/markdown/blocks.ts";
+// The shared Artifacts renderer: a screenshot's zoomable image and a link's card or GitHub embed, the markup the
+// Artifacts Work view draws.
+import { renderArtifactBody } from "../components/artifact-content.ts";
 // The sandboxed frame a tier-2 candidate's rendered proof runs in, the same one a questionnaire option's mockup uses.
 import "../components/widget-card.ts";
 
@@ -73,20 +79,28 @@ function renderOption(decision: FactoryDecision, option: FactoryDecisionOption, 
   </button>`;
 }
 
-/** One piece of evidence: a screenshot the gateway staged, a diff or preview summary, or a link to read it. */
+/**
+ * One piece of evidence: a screenshot the gateway staged, a diff or preview link, or the summary that says what it is.
+ * A screenshot draws through the shared Artifacts body, so it opens in the media viewer — the shared media body is the
+ * only path that draws a screenshot image, so an unrenderable href never becomes a raw `<img>`. A link draws through
+ * the shared body too when no summary says it in words. Anything the shared renderer has nothing to draw for keeps the
+ * plain fallback, whose href goes through `safeLinkHref`: a link it rejects draws no anchor at all.
+ */
 function renderEvidence(item: FactoryDecisionEvidence): TemplateResult {
-  const href = item.href?.trim();
+  const link = safeLinkHref(item.href);
+  const body = factoryEvidenceBody(item);
+  // A screenshot's proof is the image itself; a diff or preview states what it is in its summary, so the shared card
+  // body only takes the place of the plain link when no summary says it in words.
+  const shared = body !== undefined && (item.kind === "screenshot" || !item.summary);
   return html`<li class="factory-decision__evidence-item" data-kind=${item.kind}>
     <span class="factory-decision__evidence-label">${item.label}</span>
-    ${item.kind === "screenshot" && href
-      ? html`<a class="factory-decision__screenshot-link" href=${href} target="_blank" rel="noopener noreferrer">
-          <img class="factory-decision__screenshot" src=${href} alt=${item.label} loading="lazy" />
-        </a>`
+    ${shared && body
+      ? html`<div class="factory-decision__evidence-body">${renderArtifactBody(body, { compactMedia: true })}</div>`
       : item.summary
         ? html`<div class="factory-decision__evidence-summary" ${markdownBlocks()}>${renderMarkdown(item.summary)}</div>`
         : nothing}
-    ${href && item.kind !== "screenshot"
-      ? html`<a class="factory-decision__evidence-link" href=${href} target="_blank" rel="noopener noreferrer">Open ${item.label}</a>`
+    ${link && !shared
+      ? html`<a class="factory-decision__evidence-link" href=${link} target="_blank" rel="noopener noreferrer">Open ${item.label}</a>`
       : nothing}
   </li>`;
 }

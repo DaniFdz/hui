@@ -161,22 +161,6 @@
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
-.app-shell .rail-item__badge {
-  position: absolute;
-  bottom: 3px;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 0 3px;
-  border-radius: var(--radius-sm, 4px);
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--text-strong);
-  font-size: 8px;
-  font-weight: 700;
-  line-height: 11px;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-  pointer-events: none;
-}
 .app-shell .rail-gateway .sidebar-gateway__dot {
   position: absolute;
   top: 8px;

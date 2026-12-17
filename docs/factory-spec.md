@@ -30,8 +30,9 @@ HUI offers three ways to put an agent to work. They sit side by side, each with 
   routes. Factory adds a destination, a store, a route namespace and a set of tools; it rewrites none of them.
 - **A lane is not a session, a bot or a Dashboard decision.** A lane's stage work runs in subagents Factory
   spawns, and its escalations are Decision Inbox cards. Neither appears in the Dashboard's queue.
-- **Preview is a badge, and the opt-in is a Labs key.** The rail entry and the page header carry a `Preview`
-  badge. The single switch is `labs.factory`: the `labs` object is declared in `server/api/settings.ts`
+- **Preview is a badge, and the opt-in is a Labs key.** The Factory **page header** carries the `Preview` badge;
+  the icon rail entry carries no visible badge — only its icon, its tooltip and its accessible name
+  "Software Factory, Preview". The single switch is `labs.factory`: the `labs` object is declared in `server/api/settings.ts`
   (`Settings`) and held with its defaults in `server/hui-settings.ts` (`DEFAULT_SETTINGS`, `normalizeLabs`),
   where today it holds exactly `denseObservability` and `detailedDebug`. `labs.factory` is **reserved by this
   document** and added by PR 2. It is off by default. Gating a preview behind a Labs key is the precedent
@@ -62,9 +63,11 @@ The seams already exist:
   `navigationPath({ kind: "page", page })`, so no new `NavigationTarget` kind is needed.
 - **A rail entry.** `PRIMARY_NAV` in `src/views/shell.ts` lists `{ id, label, icon }` entries, and `renderRail`
   draws each one whose `id` it finds in `props.pages`, so an entry whose page is absent draws nothing. Factory
-  adds one entry. The rail item draws the `Preview` badge beside its icon, and the item's accessible name is
-  "Software Factory, Preview": the rail's existing shape gives each item `aria-label`, `data-hui-tooltip` and
-  an `.sr-only` label, so the badge is a visual span and the word lives in the label.
+  adds one entry, placed directly under Bots — the first page destination, above Dashboard, Connectors and
+  Usage — and drawn only while `labs.factory` is on. The rail entry draws no `Preview` badge: the icon is the
+  whole visual, and the item's accessible name is "Software Factory, Preview" because the rail's existing shape
+  gives each item `aria-label`, `data-hui-tooltip` and an `.sr-only` label, so the word lives in the label while
+  the page header carries the visible badge.
 - **A page renderer.** `src/views/pages.ts` maps a dedicated page id to its renderer through `PAGE_RENDERERS`
   and `dedicatedPageRenderer(id)`; `factory` joins that map.
 - **A palette row.** `src/views/command-palette.ts` turns every page in `props.pages` into a row through
@@ -214,6 +217,25 @@ checks the calling conversation before it reads anything else.
 | `factory_loop_back` | `{ lane, stage, reason }` | Verifies the `loop_to` arc and the budget, counts the arc, refuses at `max_retries` with `budget_spent`, records the `loop_back` verdict and opens the new attempt from the `HEAD` the last settle left |
 | `factory_record_artifact` | `{ lane, stage, kind, label, path \| href \| text }` — `kind` is one of the six YAML artifact kinds (`spec`, `diff`, `log`, `screenshot`, `note`, `pr`), and a `path` must sit inside the lane's checkout (its worktree, or the group's directory when `worktree: false`) | For an artifact the leader itself records, such as an Arena comparison: copies or measures it, records it against the attempt, and refuses a `path` outside the lane's checkout |
 | `factory_escalate` | `{ lane, stage, tier, title, question, options, recommendation, evidence? }` — `tier` is `2` or `3`; `options` is a non-empty array of `{ id, label, detail?, recommended?, proof? }` with exactly one option carrying `recommended: true`; `recommendation` is the one sentence saying why | Callable by the leader **and** by a node subagent of that attempt. A subagent's call bubbles to the lane's leader, which resolves it or forwards it. The leader's call validates the tier: a tier-2 call runs the Arena (`server/factory/arena.ts`), whose clear winner proceeds and whose split becomes a tier-3 card; a tier-3 call raises a Decision Inbox card |
+
+A recorded artifact is drawn, and mirrored, without changing the ledger:
+
+- **A staged screenshot carries a URL.** A `screenshot` artifact recorded from a file inside the lane's checkout with
+  no `href` is staged into HUI's presented-media store (`server/agent-tools/presented-media.ts`) and its
+  `/__hui/media/…` URL recorded as the `href`; a staging failure records the path alone and never refuses the tool.
+  A screenshot is therefore staged for the ledger's own `href`, and the leader-conversation mirror below stages its
+  own copy for the conversation. The ledger artifact carries that `href` beside its `path` in the field the record
+  already has: no persisted format changes, only what a screenshot record fills in.
+- **The leader conversation shows it too.** Each recorded lane artifact is mirrored — best-effort, and only while
+  `labs.factory` is on — into the lane leader conversation's ArtifactStore (`~/.config/hui/artifacts.json`) under id
+  `factory-<artifact id>` (`leaderArtifactParams` and `subscribeFactoryArtifactMirror` in
+  `server/factory/artifacts.ts`), so **Take over session** shows the plan, diff, screenshot or pull request in the
+  conversation's Artifacts view. Only a record made after the lane has a `leaderSessionId` has a conversation to
+  mirror into, and the mirror covers each recorded artifact only while that conversation's own 30-artifact cap
+  allows: a later mirror is skipped, never a failed or delayed ledger write. The `factory-<artifact id>` prefix keeps
+  a mirrored record apart from the ids a conversation normally chooses; a conversation that explicitly picks the
+  same `factory-<id>` id updates that record, since a conversation holds one artifact per id. `FactoryStore` remains
+  the source of truth, and the mirror adds no field to any payload.
 
 - **A caller cannot fake an attempt.** The ledger is the record of what is current: a call naming a stage that
   is not the lane's current one is refused with `stale_stage`, and an attempt whose `state.yaml` does not match
@@ -653,7 +675,7 @@ The operator's controls:
 | **Pause** | `POST /__hui/factory/lanes/:id/pause` | Lets the running attempt settle and starts nothing else; a subagent's completion is recorded, and the lane stays paused |
 | **Resume** | `POST /__hui/factory/lanes/:id/resume` | Re-enters the leader from the ledger |
 | **Steer** | `POST /__hui/factory/lanes/:id/steer` (`{ text }`) | One prompt into the leader's Durable conversation, as a session's own steer or follow-up; steering is not lane state |
-| **Take over session** | navigation target `{ kind: "session", id }` | Opens the leader's Pi Durable conversation as an ordinary session |
+| **Take over session** | navigation target `{ kind: "session", id }` | Opens the leader's Pi Durable conversation as an ordinary session; the conversation's Artifacts view carries the lane's mirrored artifacts, under `factory-<artifact id>` |
 | **Close** | `POST /__hui/factory/lanes/:id/close` | Stops the lane (`status: "closed"`); the leader's Durable conversation stays as an ordinary session and is never deleted; any open card for the lane is dismissed as superseded and the dismissal is recorded; artifacts stay readable and the ledger record stays; then the worktree cleanup path runs with its guard — where the guard refuses, the lane raises a tier-3 card and removes nothing |
 
 **Close** stops the lane, records the dismissal of its open cards as superseded, and then runs the guarded worktree
@@ -682,10 +704,17 @@ bundle: a card never needs the chat behind it, the terminal beside it or another
 - **Two lines of impact:** what happens if the operator picks this, in the project's own terms.
 - **Evidence bundle:**
   - a diff, collapsed to its changed files with the full patch a click away;
-  - a screenshot, staged into the presented-media store and read through `/__hui/media/<id>/<name>`;
+  - a screenshot, staged into the presented-media store and read through `/__hui/media/<id>/<name>`, drawn through the
+    shared Artifacts presentation (`src/components/artifact-content.ts`, `renderArtifactBody`) so it opens in the
+    media viewer;
   - side-by-side Arena candidates, each with rendered proof — screenshots, a metric table, diff size and open
     risk — and its per-criterion scores;
   - a preview, or a log's tail with the failing command and its exit status.
+
+  Evidence summaries stay the card's own Markdown. What draws through the shared Artifacts presentation the
+  Artifacts Work view uses (`src/components/artifact-content.ts`, `renderArtifactBody`, adapted by
+  `src/lib/factory/artifacts.ts`) is a staged screenshot, which zooms in the media viewer, a GitHub link, which
+  embeds, and a lane artifact's own body, which renders as it does there.
 - **The recommended option**, first, with the one sentence why.
 - **Actions:** the 1-click options, and one optional free-text steer for "neither, do this".
 
@@ -945,7 +974,9 @@ pools:
     `transitions` (`from`, `to`, `label`, `count`, `detail?`), so nothing is inferred in the browser. Both the
     per-lane fields and `GET /__hui/factory/state` are PR 2's; PR 5 consumes them in the diagram.
 - **Artifacts:** screenshots, diffs, logs and the pull request link for the selected attempt — the same
-  evidence the Decision Inbox shows, browsable.
+  evidence the Decision Inbox shows, browsable, drawn through the shared Artifacts presentation
+  (`src/components/artifact-content.ts`, `renderArtifactBody`): a staged screenshot opens in the media viewer, a
+  GitHub link embeds, and a Markdown body renders like the Artifacts Work view.
 - **Steer input** and **Pause/Resume**, then **Take over session**.
 
 ### The collapsible right sidebar

@@ -6,7 +6,11 @@
  * `factory_escalate`), the operator's pause, resume, steer, takeover and guarded close, stall detection under
  * `FACTORY_IDLE_BUDGET_MS`, and crash recovery from the ledger. Recording a `pr` artifact whose href is a GitHub
  * pull request URL also ensures the lane's detached shepherd watcher through the injected shepherd port; a watcher
- * that could not be ensured is recorded as a lane note and never fails the artifact.
+ * that could not be ensured is recorded as a lane note and never fails the artifact. A `screenshot` artifact
+ * recorded from a file inside the lane's checkout with no href is staged into the presented-media store through the
+ * injected media port, so
+ * the ledger record carries the staged `/__hui/media/…` URL beside its path; staging that fails records the path
+ * alone and never refuses the tool.
  *
  * Nothing here is a side effect of importing the module: every provider, session, git command, worktree, clock and
  * timer arrives through `FactoryEngineDeps`, so unit tests drive the engine with fakes and a temporary state root.
@@ -30,6 +34,8 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 import { FACTORY_WORKERS_FILE, FACTORY_DIR } from "../paths.ts";
+import { stagePresentedMedia } from "../agent-tools/presented-media.ts";
+import type { PresentedMedia } from "../agent-tools/presented-media.ts";
 import type { Settings } from "../hui-settings.ts";
 import type { runPiUtilityPrompt } from "../runtimes/pi.ts";
 import type { SessionGroupConfig } from "../sessions/sessions.ts";
@@ -236,6 +242,9 @@ export type FactoryEngineDeps = {
   shepherd?: FactoryShepherdPort;
   /** The follow-up collector: collects a lane's follow-ups from its manifests and `suggest_task` cards. */
   followups?: FactoryFollowupPort;
+  /** Stages the files a lane's tool recorded into HUI's presented-media store, so a screenshot artifact carries a
+   * `/__hui/media/…` href beside its path; defaults to `stagePresentedMedia` under the presented-media store. */
+  stageMedia?: (root: string, paths: readonly string[]) => Promise<PresentedMedia[]>;
   factoryDir?: string;
   workersFile?: string;
   now?: () => Date;
@@ -521,6 +530,7 @@ export class FactoryEngine {
   readonly #idleBudgetMs: number;
   readonly #timers: FactoryTimers;
   readonly #readNodeSkill: (skill: string, repoDir: string) => Promise<{ text: string; path: string } | undefined>;
+  readonly #stageMedia: (root: string, paths: readonly string[]) => Promise<PresentedMedia[]>;
   /** Per-lane stall phase: when the one nudge went out and when the `Lane stalled` card was raised. */
   readonly #stalls = new Map<string, { nudgedAt?: number; escalatedAt?: number }>();
   /** When the operator last steered a lane; steering is not ledger state, so the stall clock reads it here. */
@@ -541,6 +551,7 @@ export class FactoryEngine {
     this.#timers = deps.timers ?? defaultTimers;
     this.#readNodeSkill = deps.readNodeSkill
       ?? ((skill, repoDir) => resolveNodeSkill(skill, { factoryDir: this.#factoryDir, repoDir }));
+    this.#stageMedia = deps.stageMedia ?? ((root, paths) => stagePresentedMedia(root, paths));
   }
 
   /** Whether `Settings → Labs → labs.factory` is on: while it is off the engine acts on nothing. */
@@ -1037,7 +1048,9 @@ export class FactoryEngine {
    * `factory_record_artifact { lane, stage, kind, label, path?, href?, text? }`: the leader records an artifact it
    * produced or measured. `kind` is one of the six YAML kinds (`spec → plan`, `log → test-report`); a `path` must
    * sit inside the lane's checkout after resolving symlinks. A `pr` artifact whose `href` is a GitHub pull request
-   * URL ensures the lane's shepherd watcher.
+   * URL ensures the lane's shepherd watcher. A `screenshot` artifact recorded from a file inside the checkout with no
+   * `href` is staged once into the presented-media store and its `/__hui/media/…` URL recorded as the `href`; a
+   * staging that fails records the artifact without an `href` rather than refusing the call.
    */
   async recordArtifact(callerSessionId: string, params: Record<string, unknown>): Promise<FactoryToolResult> {
     return this.#settle(async () => {
@@ -1056,11 +1069,22 @@ export class FactoryEngine {
       const label = trimmed(params["label"]);
       if (!label) throw new FactoryToolRefusal("invalid_request", "label is required.");
       const rawPath = trimmed(params["path"]);
-      const href = trimmed(params["href"]);
+      let href = trimmed(params["href"]);
+      const root = lane.worktree?.path ?? lane.cwd;
       let path: string | undefined;
       if (rawPath !== undefined) {
-        const root = lane.worktree?.path ?? lane.cwd;
         path = await containedPath(root, rawPath);
+      }
+      // A screenshot recorded from a local file and no href is staged once, so the artifact carries a
+      // `/__hui/media/…` URL the leader conversation can show. Staging is a convenience: a failure leaves the
+      // artifact recorded with its path alone and never refuses the tool.
+      if (kind === "screenshot" && path !== undefined && href === undefined) {
+        try {
+          const [staged] = await this.#stageMedia(root, [path]);
+          if (staged !== undefined) href = staged.url;
+        } catch {
+          // The artifact is recorded without an href; the path still names the file.
+        }
       }
       const text = params["text"];
       if (text !== undefined && typeof text !== "string") throw new FactoryToolRefusal("invalid_request", "text must be a string.");

@@ -2,7 +2,8 @@
  * The Software Factory page in Node: the dormant page a closed preview draws, the Control Room's header, project pills,
  * Decision Inbox bundle and Arena, the Agent Lanes and Follow-ups with their actions, the Lane Detail with the Agent
  * State Machine, and the sidebar's Chief, crew, memory and Quick Task views — plus the drawing bound: a lane with a few
- * artifacts or attempts and one with hundreds draw the same elements, and the stylesheet blurs nothing behind a card.
+ * artifacts or attempts and one with hundreds draw the same elements, the safe-link rule a fallback anchor follows,
+ * and the stylesheet blurs nothing behind a card.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -104,7 +105,9 @@ function artifact(index: number): FactoryArtifact {
     stageId: "verify",
     kind: index === 0 ? "pr" : "test-report",
     label: index === 0 ? "Pull request" : `Report ${index}`,
-    ...(index === 0 ? { href: "https://github.com/owner/repo/pull/42" } : { path: `/artifacts/lane-1/verify/1/report-${index}.md` }),
+    ...(index === 0
+      ? { href: "https://github.com/owner/repo/pull/42" }
+      : { path: `/artifacts/lane-1/verify/1/report-${index}.md`, content: `## Suites\n\nRun ${index} passed.` }),
     createdAt: at(1),
   };
 }
@@ -280,7 +283,10 @@ test("a Decision Inbox card is its own context: header, two impact lines, eviden
   assert.match(html, /the second cannot run after the first\./u);
   assert.match(html, /Take candidate B: it keeps the old reader one release longer\./u, "the recommendation is a sentence, not a badge");
   assert.match(html, /store\.diff/u);
-  assert.match(html, /src=\/__hui\/media\/m1\/inbox\.png alt=Inbox after merge/u);
+  assert.match(html, /class=factory-decision__evidence-body><div class=artifacts-media>[\s\S]{0,80}?class=artifacts-media__image-btn/u,
+    "a screenshot draws through the shared Artifacts body, so it opens in the media viewer");
+  assert.match(html, /class=artifacts-media__image src=\/__hui\/media\/m1\/inbox\.png alt=Inbox after merge/u);
+  assert.doesNotMatch(html, /factory-decision__screenshot/u, "the raw screenshot fallback is gone while the shared body draws it");
   const arena = html.slice(html.indexOf("data-testid=factory-decision-arena"));
   const first = arena.indexOf("data-option-id=b data-recommended=true");
   const second = arena.indexOf("data-option-id=a data-recommended=false");
@@ -291,6 +297,38 @@ test("a Decision Inbox card is its own context: header, two impact lines, eviden
   assert.match(arena, /data-testid=factory-decision-option data-option-id=b/u, "and each candidate is a one-click choice");
   assert.match(html, /Steer this decision/u);
   assert.match(html, /Answer with steer/u);
+});
+
+test("evidence links draw through the shared Artifacts card while a summary stays the card's own Markdown", () => {
+  const html = draw({
+    decisions: [decision({
+      id: "d-2",
+      options: [],
+      evidence: [
+        { kind: "preview", label: "Preview build", href: "https://preview.example.com/lane-1" },
+        { kind: "diff", label: "store.diff", summary: "+120 -40 across 3 files", href: "https://example.com/lane-1/store.diff" },
+        { kind: "diff", label: "Path diff", href: "/artifacts/lane-1/store.diff" },
+        { kind: "screenshot", label: "Log tail", href: "/artifacts/lane-1/log.png" },
+        { kind: "diff", label: "Sneaky diff", href: "javascript:alert(1)" },
+      ],
+    })],
+  });
+  const evidence = html.slice(html.indexOf("class=factory-decision__evidence>"), html.indexOf("factory-decision__steer"));
+  assert.match(evidence, /class=artifacts-link-card href=https:\/\/preview\.example\.com\/lane-1[\s\S]{0,60}?class=artifacts-link-card__host>preview\.example\.com</u,
+    "a preview link draws through the shared link card");
+  assert.doesNotMatch(evidence, />Open Preview build</u, "and not through a second plain link beside it");
+  assert.match(evidence, /class=factory-decision__evidence-summary ><p>\+120 -40 across 3 files<\/p>/u, "a summary stays the card's own Markdown");
+  assert.match(evidence, /class=factory-decision__evidence-link href=https:\/\/example\.com\/lane-1\/store\.diff[\s\S]{0,80}?>Open store\.diff</u,
+    "a link whose summary already says what it is keeps the plain proof link instead of a shared card");
+  assert.equal((evidence.match(/class=artifacts-link-card /gu) ?? []).length, 1,
+    "the only shared link card is the preview's: a diff with a summary draws no second card beside its summary");
+  assert.match(evidence, /class=factory-decision__evidence-link href=\/artifacts\/lane-1\/store\.diff[\s\S]{0,80}?>Open Path diff</u,
+    "an evidence link the shared renderer cannot card keeps the plain link");
+  assert.match(evidence, /class=factory-decision__evidence-link href=\/artifacts\/lane-1\/log\.png[\s\S]{0,80}?>Open Log tail</u,
+    "a screenshot the browser cannot draw as an image keeps a plain link, never a raw thumbnail");
+  assert.doesNotMatch(evidence, /factory-decision__screenshot/u, "no raw screenshot fallback is drawn at all");
+  assert.match(evidence, /class=factory-decision__evidence-label>Sneaky diff</u, "an unsafe link keeps its label");
+  assert.doesNotMatch(evidence, /href=javascript:/iu, "a javascript: href never becomes an anchor");
 });
 
 test("a settled card folds to one row, and the history is bounded", () => {
@@ -365,6 +403,43 @@ test("the Lane Detail mounts the Agent State Machine with the lane's own ledger,
   const smallDrawn = elements(small);
   const largeDrawn = elements(large);
   assert.equal(largeDrawn, smallDrawn, `the lane panel grew with its history: a hundred attempts drew ${smallDrawn} elements, five hundred drew ${largeDrawn}`);
+});
+
+test("a lane's artifact rows keep kind, label and path while the shared Artifacts body draws what it has", () => {
+  const html = draw({
+    selectedLaneId: "lane-1",
+    lane: lane(),
+    laneDecisions: [],
+    laneArtifacts: [
+      { id: "art-pr", laneId: "lane-1", stageId: "pr", kind: "pr", label: "Pull request", href: "https://github.com/owner/repo/pull/42", createdAt: at(1) },
+      { id: "art-shot", laneId: "lane-1", stageId: "verify", kind: "screenshot", label: "Inbox after merge", href: "/__hui/media/m1/inbox.png", createdAt: at(1) },
+      { id: "art-diff", laneId: "lane-1", stageId: "implement", kind: "diff", label: "store.diff", content: "--- a/store.ts\n+++ b/store.ts\n", createdAt: at(1) },
+      { id: "art-report", laneId: "lane-1", stageId: "verify", kind: "test-report", label: "Report", path: "/artifacts/lane-1/verify/1/report.md", createdAt: at(1) },
+      { id: "art-evil", laneId: "lane-1", stageId: "note", kind: "note", label: "Sneaky note", href: "javascript:alert(1)", path: "/artifacts/lane-1/note.md", createdAt: at(1) },
+    ],
+  });
+  const artifacts = html.slice(html.indexOf("data-testid=factory-lane-artifacts"), html.indexOf("data-testid=factory-lane-attempts"));
+  const rows = artifacts.split("<li class=factory-detail__artifact").slice(1).map((row) => row.slice(0, row.indexOf("</li>")));
+  const row = (kind: string): string => rows.find((each) => each.startsWith(` data-kind=${kind}`)) ?? "";
+
+  assert.equal(rows.length, 5, "one row per artifact, whatever it draws inside");
+  assert.match(row("pr"), /class=factory-detail__artifact-kind>pr<\/span> <span class=factory-detail__artifact-label>Pull request<\/span> <a class=factory-detail__artifact-link href=https:\/\/github\.com\/owner\/repo\/pull\/42/u,
+    "a row keeps its kind, label and link");
+  assert.match(row("pr"), /class=factory-detail__artifact-body><div class=artifacts-card__embed>[\s\S]{0,40}?<hui-github-embeds .text=https:\/\/github\.com\/owner\/repo\/pull\/42></u,
+    "a pull request embeds under its row");
+  assert.match(row("screenshot"), /class=factory-detail__artifact-label>Inbox after merge<\/span>/u, "the label stays");
+  assert.match(row("screenshot"), /class=artifacts-media__image-btn/u, "a screenshot opens in the media viewer");
+  assert.match(row("screenshot"), /<img class=artifacts-media__image src=\/__hui\/media\/m1\/inbox\.png alt=Inbox after merge/u);
+  assert.match(row("diff"), /class=factory-detail__artifact-body><div class=artifacts-card__markdown chat-text>/u,
+    "a diff's lines render through the shared Markdown body");
+  assert.match(row("diff"), /<code class=language-diff>--- a\/store\.ts \+\+\+ b\/store\.ts<\/code>/u, "fenced as a diff");
+  assert.match(row("test-report"), /class=factory-detail__artifact-path>\/artifacts\/lane-1\/verify\/1\/report\.md<\/code> *$/u,
+    "an artifact the shared renderer has nothing to draw for keeps only its own row, with its path");
+  assert.doesNotMatch(row("test-report"), /factory-detail__artifact-body/u, "and no empty body under it");
+  assert.match(row("note"), /class=factory-detail__artifact-label>Sneaky note<\/span> <code class=factory-detail__artifact-path>\/artifacts\/lane-1\/note\.md<\/code>/u,
+    "an artifact whose href is unsafe keeps its path and draws no anchor");
+  assert.doesNotMatch(row("note"), /factory-detail__artifact-link/u, "no Open link for a javascript: href");
+  assert.doesNotMatch(artifacts, /href=javascript:/iu, "no javascript: href reaches the page as an anchor");
 });
 
 test("the sidebar draws General Chief's digest, the Agent Crew with its context bar and memory badge, and the memory viewer", () => {

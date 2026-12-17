@@ -3705,8 +3705,9 @@ asked for a third shape, an autonomous workspace that takes a written `SPEC` to 
 operator deciding only what a human must decide.
 
 - **Beside everything that exists.** Software Factory sits next to Sessions, Bots, the Staff pack, the Chief of
-  Staff, the Dashboard, the Shared status board and Autonomous mode, and removes none of them. Its rail entry
-  and page header carry a `Preview` badge, and its one switch is the `labs.factory` Labs key.
+  Staff, the Dashboard, the Shared status board and Autonomous mode, and removes none of them. Its page header
+  carries a `Preview` badge, its rail entry sits directly under Bots with no badge of its own, and its one switch
+  is the `labs.factory` Labs key.
 - **One global Control Room at `/factory`.** Project filter pills, a **Decision Inbox** of priority cards and
   **Agent Lanes** drawn as stage tracks; a lane opens its own detail as a Lit-native **Agent State Machine**
   with counted loop-back arcs, its artifacts, a steer input and *Take over session*. A collapsible right
