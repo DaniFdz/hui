@@ -91,7 +91,7 @@ export const DEFAULT_SETTINGS: Settings = {
   vscode: DEFAULT_VSCODE_SETTINGS,
   power: { keepAwake: true },
   notifications: { tool: false, runFinished: false, runFailed: true, needsInput: true, ntfy: DEFAULT_NTFY_SETTINGS, push: DEFAULT_PUSH_SETTINGS },
-  models: { primary: "", fallback: "", utility: "", thinking: "", retryAttempts: 3, routes: [] },
+  models: { primary: "", fallback: "", fallbacks: [], utility: "", thinking: "", retryAttempts: 3, routes: [] },
   calls: { voice: DEFAULT_GPT_LIVE_VOICE },
   dictation: DEFAULT_DICTATION_SETTINGS,
   disabledSkills: [],
@@ -274,15 +274,33 @@ function normalizeModelRef(value: unknown): string {
   return ref.length <= 200 && /^[^/\s]+\/\S+$/u.test(ref) ? ref : "";
 }
 
+function normalizeFallbacks(list: unknown, single: string): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  const add = (value: unknown) => {
+    const ref = normalizeModelRef(value);
+    if (!ref || seen.has(ref) || result.length >= 50) return;
+    seen.add(ref);
+    result.push(ref);
+  };
+  if (Array.isArray(list)) {
+    for (const item of list) add(item);
+  } else if (single) {
+    add(single);
+  }
+  return result;
+}
+
 function normalizeModels(value: unknown): Settings["models"] {
   const source = isRecord(value) ? value : {};
   const attempts = Number(source["retryAttempts"]);
   const primary = normalizeModelRef(source["primary"]);
+  const legacyFallback = normalizeModelRef(source["fallback"]);
+  const fallbacks = normalizeFallbacks(source["fallbacks"], legacyFallback);
   return {
     primary,
-    // Derived from the primary and always equal to it: HUI keeps one model role for the real work. The key stays in the
-    // document only for compatibility, so a stored value of its own never survives a read.
-    fallback: primary,
+    fallback: fallbacks[0] ?? "",
+    fallbacks,
     utility: normalizeModelRef(source["utility"]),
     thinking: savedReasoningLevel(source["thinking"]) ?? "",
     retryAttempts: Number.isFinite(attempts) ? Math.min(5, Math.max(0, Math.trunc(attempts))) : 3,

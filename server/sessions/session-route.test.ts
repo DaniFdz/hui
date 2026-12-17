@@ -18,6 +18,7 @@ function models(overrides: Partial<Models> = {}): Models {
   return {
     primary: "deepseek/deepseek-v4",
     fallback: "openai/gpt-6",
+    fallbacks: ["openai/gpt-6"],
     utility: "openai/gpt-6-mini",
     thinking: "medium",
     retryAttempts: 0,

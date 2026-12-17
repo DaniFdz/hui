@@ -13,6 +13,8 @@ import { CONTEXT_WINDOW_FULL, CONTEXT_WINDOW_WARN, contextWindowCells, contextWi
 import { metricCache, metricCount, metricPrefillRate, metricRate, metricSeconds, metricSecondsCompact } from "../lib/model-metrics.ts";
 import { messageShare, nativeShell, type NativeShell } from "../lib/native-shell.ts";
 import { renderDirectoryPicker } from "./directory-picker.ts";
+import { renderPicker } from "./settings-picker.ts";
+import { recoveryBannerCopy, recoveryWorkingLabel } from "../lib/recovery.ts";
 import { html, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 import { unsafeHTML } from "lit/directives/unsafe-html.js";
@@ -35,6 +37,8 @@ import type {
   QueueSnapshot,
   RewindTarget,
   RuntimeCompaction,
+  RuntimeRecovery,
+  SessionRecoveryRequest,
   TranscriptAttachment,
   SessionConnection,
   SessionGroup,
@@ -473,6 +477,9 @@ export type HomeProps = {
   factorySend?: FactorySendProps;
   onContinueAfterError: () => void;
   onDismissRunError: () => void;
+  /** Active retry countdown or paused recovery state for this session. */
+  recovery?: RuntimeRecovery;
+  onRecoveryAction?: (request: SessionRecoveryRequest) => void;
   onSelectModel: (provider: string, modelId: string) => void;
   onSelectThinking: (level: string) => void;
   onSelectFast: (fast: boolean) => void;
@@ -1615,12 +1622,16 @@ function renderLiveCompaction(compaction: RuntimeCompaction | undefined, onCance
 
 function renderWorkingIndicator(props: HomeProps) {
   if (!props.streaming || props.question || compactionBlocks(props.compaction)) return nothing;
+  const retrying = props.recovery?.phase === "retrying" ? props.recovery : undefined;
   const status = workingStatus(props.transcript, props.bot?.bot.memory);
+  const label = retrying ? recoveryWorkingLabel(retrying, Date.now()) : status.label;
   return html`<div class="chat-group assistant chat-group--working" aria-live="polite">
     <div class="chat-group-messages">
-      <div class="chat-working-indicator" role="status" aria-label=${`Agent activity: ${status.label}`}>
+      <div class="chat-working-indicator" data-recovery=${retrying ? "true" : nothing} role="status" aria-label=${`Agent activity: ${label}`}>
         <span class="chat-working-indicator__mark" aria-hidden="true"><i></i><i></i><i></i></span>
-        <hui-working-label .label=${status.label}></hui-working-label>
+        ${retrying
+          ? html`<span class="chat-working-indicator__label">${label}</span>${props.onRecoveryAction ? html`<button type="button" class="btn btn--ghost btn--sm chat-working-indicator__action" @click=${() => props.onRecoveryAction?.({ action: "retry" })}>Retry now</button>` : nothing}`
+          : html`<hui-working-label .label=${status.label}></hui-working-label>`}
       </div>
     </div>
   </div>`;
@@ -2208,6 +2219,7 @@ function renderComposer(props: HomeProps) {
         if (!props.sending && event.dataTransfer?.files.length) props.onAddAttachments(Array.from(event.dataTransfer.files));
       }}>
       ${renderConnectorAuthCards(props)}
+      ${renderRecoveryBanner(props, booting || disconnected)}
       ${renderRunError(props, booting || disconnected)}
       ${renderSavedNotice(props)}
       ${renderRewriteNotice(props.promptRewrite, { onUndo: props.onUndoPromptRewrite, onRetry: props.onRetryPromptRewrite })}
@@ -2261,6 +2273,60 @@ function renderComposer(props: HomeProps) {
       </div></div>`}
     </div>
   `;
+}
+
+function renderRecoveryBanner(props: HomeProps, blocked: boolean) {
+  const recovery = props.recovery;
+  if (!recovery || recovery.phase !== "paused" || props.streaming) return nothing;
+  const view = recoveryBannerCopy(recovery, props.models, Date.now());
+  const act = (request: SessionRecoveryRequest) => props.onRecoveryAction?.(request);
+  const splitRef = (ref: string) => {
+    const slash = ref.indexOf("/");
+    return slash > 0 ? { provider: ref.slice(0, slash), modelId: ref.slice(slash + 1) } : undefined;
+  };
+  const fallbackTarget = view.fallbackRef ? splitRef(view.fallbackRef) : undefined;
+  const switchOptions = props.models
+    .filter((entry) => `${entry.provider}/${entry.id}` !== recovery.model)
+    .map((entry) => ({ value: `${entry.provider}/${entry.id}`, label: entry.name || `${entry.provider}/${entry.id}` }));
+  const disabled = blocked || props.sending;
+  return html`<div class="chat-composer-neighbor-card chat-composer-neighbor-card--warning chat-recovery-notice" role="status">
+    <span class="chat-composer-neighbor-card__icon" aria-hidden="true">${icons.alertTriangle}</span>
+    <div class="chat-recovery-notice__body">
+      <div class="chat-recovery-notice__headline">
+        <strong>${view.title}</strong>
+        <span class="chat-recovery-notice__subtitle">${view.subtitle}</span>
+      </div>
+      ${recovery.detail ? html`<details class="chat-recovery-notice__details">
+        <summary>Details</summary>
+        <pre class="chat-error__diagnostic" tabindex="0" aria-label="Recovery details">${recovery.detail}</pre>
+      </details>` : nothing}
+      <div class="chat-recovery-notice__actions">
+        ${recovery.kind === "quota" && fallbackTarget ? html`<button type="button" class="btn btn--primary btn--sm" ?disabled=${disabled}
+          @click=${() => act({ action: "switch", ...fallbackTarget })}>Continue with ${view.fallbackLabel}</button>` : nothing}
+        <button type="button" class=${`btn btn--sm ${recovery.kind !== "quota" || !fallbackTarget ? "btn--primary" : ""}`} ?disabled=${disabled}
+          @click=${() => act({ action: "retry" })}>Retry now</button>
+        ${recovery.kind === "quota" && view.canAutoResume ? html`<button type="button" class="btn btn--sm" ?disabled=${disabled}
+          @click=${() => act(view.hasAutoResume ? { action: "cancel_auto_resume" } : { action: "auto_resume", ...(recovery.retryAt ? { at: recovery.retryAt } : {}) })}>
+          ${view.hasAutoResume ? "Cancel auto-resume" : view.autoResumeLabel}
+        </button>` : nothing}
+        ${switchOptions.length > 0 ? html`<div class="chat-recovery-notice__picker">${renderPicker({
+          label: "Switch model",
+          value: null,
+          options: switchOptions,
+          disabled,
+          placement: "top",
+          searchable: switchOptions.length > 6,
+          searchPlaceholder: "Switch model…",
+          onChange: (value) => {
+            const target = splitRef(value);
+            if (target) act({ action: "switch", ...target });
+          },
+        })}</div>` : nothing}
+        <button type="button" class="btn btn--ghost btn--sm" ?disabled=${disabled}
+          @click=${() => act({ action: "dismiss" })}>${recovery.kind === "quota" ? "Dismiss" : "Stop waiting"}</button>
+      </div>
+    </div>
+  </div>`;
 }
 
 /** What the composer's one primary slot shows: the run's Stop while there is nothing to send, Send (a turn in flight
@@ -2324,7 +2390,7 @@ function renderFactorySendNotice(props: HomeProps) {
 
 function renderRunError(props: HomeProps, blocked: boolean) {
   const error = props.runError;
-  if (!error || props.streaming) return nothing;
+  if (!error || props.streaming || props.recovery?.phase === "paused") return nothing;
   const copy = renderCopy(props, error.detail, "run-error", "Copy error");
   return html`<div class="chat-composer-neighbor-card chat-composer-neighbor-card--danger chat-error chat-run-error-notice" role="alert">
     <span class="chat-composer-neighbor-card__icon" aria-hidden="true">${icons.alertTriangle}</span>

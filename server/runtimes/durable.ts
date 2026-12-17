@@ -986,6 +986,19 @@ export class DurableSession implements RuntimeSession, ExtensionSession, BotChat
         return;
       case "auto_retry_start":
         this.#emit({ type: "notice", level: "warning", message: `Retrying after a provider error (attempt ${event.attempt}): ${event.errorMessage}`, recovery: true });
+        this.#emit({
+          type: "recovery",
+          recovery: {
+            kind: "retrying",
+            phase: "retrying",
+            provider: this.#agent?.model?.provider ?? "provider",
+            ...(this.#agent?.model ? { model: `${this.#agent.model.provider}/${this.#agent.model.modelId}` } : {}),
+            attempt: event.attempt,
+            retryAt: event.at,
+            message: "Retrying after a provider error",
+            detail: event.errorMessage,
+          },
+        });
         return;
       case "compaction_start":
         this.#requested.delete(event.taskId);
@@ -1252,6 +1265,24 @@ export class DurableSession implements RuntimeSession, ExtensionSession, BotChat
       }
       await this.#start(text, { attachments, source: "rpc", expand: true, ...options });
     });
+  }
+
+  /** Resumes a paused or failed run directly on the existing conversation context without appending a new user message. */
+  async continueRun(): Promise<void> {
+    await this.#host.resumed;
+    if (this.#streaming) throw new Error("Finish or stop active work before continuing.");
+    const view = await this.#conversation.context(context);
+    const last = view.messages.findLast((message) => message.role !== "system");
+    if (last?.role !== "user" && last?.role !== "toolResult") {
+      throw new Error("Cannot continue after a completed assistant response.");
+    }
+    this.#streaming = true;
+    try {
+      await this.#conversation.submit({ type: "continue" }, context);
+    } catch (error) {
+      this.#streaming = false;
+      throw error;
+    }
   }
 
   /** Look up the caller's exact admission, including after the host and this view were reopened. */

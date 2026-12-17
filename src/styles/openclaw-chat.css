@@ -263,6 +263,36 @@
 .chat-working-indicator__mark i:nth-child(2) { height: 3px; border-radius: 0; animation: huiWorkingBridge 1.8s var(--ease-in-out) infinite; }
 .chat-working-indicator__mark i:nth-child(3) { animation-delay: -.9s; }
 .chat-working-indicator__label { min-width: 0; }
+.chat-working-indicator[data-recovery] { color: var(--text); }
+.chat-working-indicator__action { pointer-events: auto; margin-left: 2px; }
+.chat-composer-neighbor-card--warning { border-color: color-mix(in srgb, var(--warn, #d97706) 45%, var(--border)); background: color-mix(in srgb, var(--warn, #d97706) 8%, var(--card)); }
+.chat-composer-neighbor-card--warning .chat-composer-neighbor-card__icon { color: var(--warn, #d97706); }
+.chat-recovery-notice { align-items: flex-start; gap: 10px; }
+.chat-recovery-notice__body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; min-width: 0; }
+.chat-recovery-notice__headline { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.chat-recovery-notice__subtitle { color: var(--muted); font-size: var(--control-ui-text-sm); line-height: 1.4; }
+.chat-recovery-notice__details summary { color: var(--muted); font-size: var(--control-ui-text-sm); cursor: pointer; }
+.chat-recovery-notice__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.chat-recovery-notice__picker { min-width: 170px; max-width: 240px; }
+.settings-fallback-row { flex-wrap: wrap; row-gap: 10px; }
+.settings-fallback-list__items { display: flex; flex: 1 0 100%; flex-direction: column; width: 100%; max-height: 240px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-sm, 6px); background: var(--bg-elevated, var(--card)); }
+.settings-fallback-list__item { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-bottom: 1px solid var(--border); cursor: grab; user-select: none; }
+.settings-fallback-list__item:active { cursor: grabbing; }
+.settings-fallback-list__item:last-child { border-bottom: 0; }
+.settings-fallback-list__item.is-dragging { opacity: 0.45; }
+.settings-fallback-list__item.is-drop-target { outline: 2px solid var(--accent); outline-offset: -2px; }
+.settings-fallback-list__grip { display: inline-flex; align-items: center; justify-content: center; color: var(--muted); opacity: 0.65; flex: none; }
+.settings-fallback-list__item:hover .settings-fallback-list__grip { opacity: 1; }
+.settings-fallback-list__rank { color: var(--muted); font: 600 12px/1 var(--font-mono); min-width: 18px; text-align: center; flex: none; }
+.settings-fallback-list__meta { display: flex; align-items: baseline; gap: 8px; flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.settings-fallback-list__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; color: var(--text-strong); }
+.settings-fallback-list__ref { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 11.5px/1.2 var(--font-mono); color: var(--muted); }
+.settings-fallback-list__controls { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.settings-fallback-list__add { flex: 0 0 auto; min-width: 210px; }
+@media (max-width: 640px) {
+  .settings-fallback-row__header { flex-direction: column; gap: 10px; }
+  .settings-fallback-list__add { width: 100%; min-width: 0; }
+}
 @keyframes huiWorkingUpright { 0%, 100% { transform: scaleY(1); opacity: 1; } 50% { transform: scaleY(.55); opacity: .6; } }
 @keyframes huiWorkingBridge { 0%, 100% { opacity: .6; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {

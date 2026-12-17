@@ -29,6 +29,7 @@ import { CONFIG_DIR } from "../paths.ts";
 import { resolvePiAgentDir } from "../pi/paths.ts";
 import { readHuiSettings } from "../hui-settings.ts";
 import { createSessionModelRuntime } from "./hui-models.ts";
+import { ProviderResilience, type ProviderResilienceHost, type ResilienceTuning } from "./provider-resilience.ts";
 import { withFastMode } from "./model-controls.ts";
 import { DurablePrompt, projectContextFile, type PromptSettings } from "./durable-prompt.ts";
 import { huiDurableTools, type DurableToolInvoker, type FactoryLaneRole } from "./durable-tools.ts";
@@ -338,6 +339,7 @@ export class DurableHost implements ExtensionHost {
   #chatWaiters = new Set<{ conversationId: ConversationId; resolve(chat: BotChat): void }>();
   #readyChats = new WeakSet<BotChat>();
   #models = new CurrentModels((options) => this.#requestEnv(options), (options) => this.#requestCallbacks(options));
+  #resilience: ProviderResilience | undefined;
   /** HUI's retry budget for a failed model turn (`Settings.models.retryAttempts`). */
   #retryAttempts = 3;
   /** The last provider-requested retry wait, for the harness retry scheduled right after it. */
@@ -734,6 +736,38 @@ export class DurableHost implements ExtensionHost {
     return caller === undefined ? undefined : this.#extensions.get(caller);
   }
 
+  /** Installs shared upstream provider resilience (rate-limit Retry-After sleeps, capped-10m gateway reconnect probes,
+   * opportunistic wake-all, and background sticky fallback) across every model call this host issues. */
+  configureResilience(host: Omit<ProviderResilienceHost, "sessionOf" | "listCatalogModels" | "resolveModel">, tuning?: ResilienceTuning): ProviderResilience {
+    this.#resilience?.close();
+    this.#resilience = new ProviderResilience({
+      ...host,
+      sessionOf: (signal) => (signal ? this.#requestSessions.get(signal) : undefined),
+      listCatalogModels: async () => {
+        const target = this.#models.target;
+        if (!target) return [];
+        return (await target.getAvailable()).map((model) => ({
+          provider: model.provider,
+          id: model.id,
+          name: model.name,
+          ...(typeof model.contextWindow === "number" ? { contextWindow: model.contextWindow } : {}),
+        }));
+      },
+      resolveModel: (provider, id) => this.#models.target?.getModel(provider, id),
+    }, tuning);
+    return this.#resilience;
+  }
+
+  get resilience(): ProviderResilience | undefined { return this.#resilience; }
+
+  #installModels(runtime: ModelRuntime): void {
+    if (this.#resilience) {
+      runtime.streamSimple = this.#resilience.wrapStream(runtime.streamSimple.bind(runtime));
+      runtime.stream = this.#resilience.wrapStream(runtime.stream.bind(runtime)) as ModelRuntime["stream"];
+    }
+    this.#models.target = runtime;
+  }
+
   /** Opens the store once and resumes every interrupted run in it. A close
    * still running finishes first, so the store is released before it reopens. */
   open(): Promise<Harness> {
@@ -756,8 +790,9 @@ export class DurableHost implements ExtensionHost {
     try {
       const settings = SettingsManager.create(this.agentDir, this.agentDir);
       await this.settings();
+      this.#resilience?.reopen();
       const onRetryHint = (ms: number) => { this.#retryHint = { at: Date.now(), ms }; };
-      this.#models.target = await createSessionModelRuntime(this.agentDir, undefined, { onRetryHint });
+      this.#installModels(await createSessionModelRuntime(this.agentDir, undefined, { onRetryHint }));
       // OptChat's hooks come before every session's PI extensions: its compaction decline is the first decision, and its
       // request is what their context handlers see. OptChat's tools and bots' tools are installed but not in the default
       // selection: only an OptChat conversation, or a bot's chat, adds them.
@@ -917,9 +952,9 @@ export class DurableHost implements ExtensionHost {
 
   /** Re-read HUI and PI provider configuration for the next model request. */
   async refreshModels(): Promise<void> {
-    this.#models.target = await createSessionModelRuntime(this.agentDir, undefined, {
+    this.#installModels(await createSessionModelRuntime(this.agentDir, undefined, {
       onRetryHint: (ms) => { this.#retryHint = { at: Date.now(), ms }; },
-    });
+    }));
   }
 
   bindCaller(conversationId: ConversationId, huiSessionId: string | undefined): void {
@@ -983,6 +1018,7 @@ export class DurableHost implements ExtensionHost {
    * first, and a close called meanwhile shares the one already running. */
   close(): Promise<void> {
     this.#reopening = undefined;
+    this.#resilience?.close();
     const opening = this.#opening;
     this.#opening = undefined;
     if (!opening) return this.#closing ?? Promise.resolve();

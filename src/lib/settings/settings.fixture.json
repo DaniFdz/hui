@@ -57,6 +57,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -141,6 +142,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -225,6 +227,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -309,6 +312,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -395,6 +399,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -488,6 +493,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -574,6 +580,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -660,6 +667,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -746,6 +754,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -832,6 +841,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -922,6 +932,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -1013,6 +1024,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -1099,6 +1111,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -1187,6 +1200,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -1275,6 +1289,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -1361,6 +1376,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -1447,6 +1463,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -1533,6 +1550,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -1621,6 +1639,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -1709,6 +1728,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -1797,6 +1817,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -1885,6 +1906,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -1973,6 +1995,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -2061,6 +2084,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -2149,6 +2173,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -2237,6 +2262,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -2325,6 +2351,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -2413,6 +2440,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -2504,6 +2532,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -2595,6 +2624,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -2684,6 +2714,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -2773,6 +2804,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -2864,6 +2896,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -2952,6 +2985,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -3040,6 +3074,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -3128,6 +3163,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -3216,6 +3252,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -3304,6 +3341,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -3392,6 +3430,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -3480,6 +3519,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -3571,6 +3611,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -3659,6 +3700,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -3748,6 +3790,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -3841,6 +3884,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -3930,6 +3974,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -4034,6 +4079,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -4146,6 +4192,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -4238,6 +4285,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -4324,6 +4372,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -4410,6 +4459,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -4496,6 +4546,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -4582,6 +4633,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -4668,6 +4720,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -4754,6 +4807,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -4840,6 +4894,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -4933,6 +4988,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -5021,6 +5077,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -5109,6 +5166,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -5197,6 +5255,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -5285,6 +5344,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -5373,6 +5433,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -5461,6 +5522,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -5549,6 +5611,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -5637,6 +5700,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -5725,6 +5789,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -5813,6 +5878,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -5901,6 +5967,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -5989,6 +6056,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -6077,6 +6145,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -6166,7 +6235,10 @@
       },
       "models": {
         "primary": "openai/model",
-        "fallback": "openai/model",
+        "fallback": "anthropic/model",
+        "fallbacks": [
+          "anthropic/model"
+        ],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -6255,7 +6327,10 @@
       },
       "models": {
         "primary": "",
-        "fallback": "",
+        "fallback": "anthropic/claude-haiku-4-5",
+        "fallbacks": [
+          "anthropic/claude-haiku-4-5"
+        ],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -6351,6 +6426,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -6446,6 +6522,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -6532,6 +6609,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -6674,6 +6752,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -6807,6 +6886,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -6895,6 +6975,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -6981,6 +7062,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -7067,6 +7149,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -7153,6 +7236,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -7239,6 +7323,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -7325,6 +7410,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -7413,6 +7499,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -7499,6 +7586,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -7587,6 +7675,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -7678,6 +7767,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -7768,6 +7858,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -7859,6 +7950,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -7949,6 +8041,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -8040,6 +8133,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -8128,6 +8222,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -8216,6 +8311,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -8302,6 +8398,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -8390,6 +8487,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -8478,6 +8576,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -8566,6 +8665,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -8654,6 +8754,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -8742,6 +8843,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -8841,6 +8943,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -9004,6 +9107,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,
@@ -9159,6 +9263,7 @@
       "models": {
         "primary": "",
         "fallback": "",
+        "fallbacks": [],
         "utility": "",
         "thinking": "",
         "retryAttempts": 3,

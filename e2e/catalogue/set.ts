@@ -487,9 +487,9 @@ const cases: UseCase[] = [
   {
     id: "SET-045",
     title: "Choose the models, retries and default reasoning new sessions use",
-    behaviour: "“HUI model routing” has Primary and Utility model pickers listing the available catalog plus “Use PI default”, each explaining when it runs, a read-only “Fallback model” row that states it is always the primary and shows that model's catalog name, then a “Provider retries” picker from Off to 5 and a “Default reasoning” effort selector: its slider moves through PI's levels from Off to Maximum and “Use PI default” clears it. The choices persist across reloads.",
+    behaviour: "“HUI model routing” has Primary and Utility model pickers listing the available catalog plus “Use PI default”, an ordered drag-to-reorder “Fallback models” list with a “+ Add fallback model…” picker (background runs fail over automatically and interactive sessions offer a 1-click switch), a “Provider retries” picker from Off to 5 and a “Default reasoning” effort selector from Off to Maximum. The choices persist across reloads.",
     spec: ["docs/api.md#pi-package-and-skill-mutations", "docs/api.md#put-__huisettings"],
-    surfaces: ["setting:models.primary", "setting:models.fallback", "setting:models.utility", "setting:models.thinking", "setting:models.retryAttempts", "route:PUT /__hui/settings"],
+    surfaces: ["setting:models.primary", "setting:models.fallback", "setting:models.fallbacks", "setting:models.utility", "setting:models.thinking", "setting:models.retryAttempts", "route:PUT /__hui/settings"],
     journeys: ["model-routing"],
     web: "required",
     phone: "required",
@@ -527,9 +527,9 @@ const cases: UseCase[] = [
   {
     id: "SET-046",
     title: "Start new sessions on the primary model",
-    behaviour: "A new session starts on the chosen primary model and its turns run there. The fallback model is that same model, so a primary turn that fails before any text, thinking or tool activity is never replayed on another one: the failure is reported in the chat.",
+    behaviour: "A new session starts on the chosen primary model and its turns run there. Background runs fail over stickily through the ordered fallback models without duplicating prompts, while interactive sessions offer a 1-click switch on the recovery banner.",
     spec: ["docs/api.md#pi-package-and-skill-mutations"],
-    surfaces: ["setting:models.primary", "setting:models.fallback"],
+    surfaces: ["setting:models.primary", "setting:models.fallback", "setting:models.fallbacks"],
     journeys: ["model-routing"],
     web: "required",
     phone: "required",
