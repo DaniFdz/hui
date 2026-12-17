@@ -288,14 +288,20 @@ No new token or PAT is needed: publication uses the workflow's `GITHUB_TOKEN`.
 The Nightly workflow runs on every push to `main`, as parallel jobs so one slow
 proof cannot hold the others or outgrow a single budget: typecheck and the full
 test suite, the web suite in six shards, the smoke tests three times over with
-retries off, and the installed-package proof on Linux and again on macOS, where
-the installation, desktop and update paths differ. It stamps the package with
-`scripts/nightly-version.mjs` (a prerelease of the next patch, such as
-`0.1.3-nightly.20261004131149.gb0f30d5`) and replaces the rolling `nightly`
-GitHub prerelease with that archive and its checksum. A newer push cancels an
-older run. GitHub never reports a prerelease as the latest release, so stable
-`hui update`, `/update` and the release changelog are unaffected. Installations
-opt in with `hui update --nightly`.
+retries off, the installed-package proof on Linux, and the phone app's APK. It
+stamps the package with `scripts/nightly-version.mjs` (a prerelease of the next
+patch, such as `0.1.3-nightly.20261004131149.gb0f30d5`) and replaces the rolling
+`nightly` GitHub prerelease with that archive, its checksum and the APK. A newer
+push cancels an older run. GitHub never reports a prerelease as the latest
+release, so stable `hui update`, `/update` and the release changelog are
+unaffected. Installations opt in with `hui update --nightly`.
+
+Every proof the nightly publish waits on runs on Ubuntu, so a macOS runner that
+never arrives cannot gate the release or freeze it. `.github/workflows/nightly-macos.yml`
+builds the unsigned IPA and the SideStore source, and runs the installed-package
+proof a second time on macOS, where the installation, desktop and update paths
+differ; it attaches the IPA only while the `nightly` release still targets that
+commit, and retries on its `17,47 * * * *` schedule.
 
 Once the release exists, another machine can download its archive and checksum
 from the public GitHub Release, verify them, and install the archive. Existing
