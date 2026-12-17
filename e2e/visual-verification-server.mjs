@@ -1,6 +1,6 @@
 /** Test-only Vite entrypoint. Never imported by the product or its build. */
 import { createServer, preview } from "vite";
-import { stopBackend } from "../server/backend.ts";
+import { stopBackend, whenBackendStarted } from "../server/backend.ts";
 import { fetchProviderQuota } from "../server/pi/provider-quota.ts";
 import { quotaFixture } from "./fixtures/provider-quota-fixture.mjs";
 import { huiConfig } from "../server/vite-plugin.ts";
@@ -278,4 +278,7 @@ process.once("SIGINT", stop);
 process.once("SIGTERM", stop);
 process.once("disconnect", stop);
 const address = server.httpServer.address();
+// Readiness means the gateway routes can answer, not just that Vite is listening: a request made before the backend
+// settles waits on its start, and a launcher doctor probe must not time out while it waits.
+await whenBackendStarted();
 process.send({ type: "ready", url: `http://127.0.0.1:${address.port}` });

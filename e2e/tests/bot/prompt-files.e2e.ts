@@ -15,7 +15,8 @@ test("a bot's export carries SOUL.md and its BOOTSTRAP.md, never USER.md or MEMO
 
   await hui.open("/");
   await roster(screen, hui);
-  await screen.getByText("Quill").hover();
+  // The board in the main pane draws a card named Quill too; the row whose hover reveals its actions is the roster's.
+  await screen.getByTestId("shell-sidebar").getByText("Quill").hover();
   await screen.getByRole("button", "Actions for Quill").tap();
   await screen.getByText("Export…", { exact: true, visible: true }).first().tap();
   const files = screen.getByText("Files as they will be saved");

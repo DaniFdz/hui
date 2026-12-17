@@ -62,7 +62,7 @@ import { markdownToSlack, slackToMarkdown } from "../lib/composer/slack-markdown
 import { micIcon } from "../lib/dictation/icon.ts";
 import { renderRewriteDraftButton, renderRewriteNotice, type PromptRewriteProps } from "../components/rewrite-draft-button.ts";
 import { huiIcons, icons } from "../lib/icons.ts";
-import { AUTONOMY_CHOICES, effortLevelLabel, effortState, renderEffortGauge, renderEffortPanelBody, type EffortPanelOptions } from "./effort-selector.ts";
+import { AUTONOMY_CHOICES, autonomyDescription, effortLevelLabel, effortState, renderEffortGauge, renderEffortPanelBody, type EffortPanelOptions } from "./effort-selector.ts";
 import { dismissRunStatusPanel, renderRunStatus, type GoalPanelState } from "./chat/run-status.ts";
 import { forkPoint } from "../lib/fork-point.ts";
 import { renderAgentMarkdown, renderMarkdown } from "../lib/markdown/markdown.ts";
@@ -693,13 +693,19 @@ function renderWorkerPicker(props: HomeProps) {
 }
 
 /** The mode this session will start on, drawn as one quiet switch on the form itself: the three modes sit side by side,
- * so the operator reads the choice without opening the model chip and changes it with one click rather than a menu. */
+ * so the operator reads the choice without opening the model chip and changes it with one click rather than a menu. The
+ * line under it says what the pressed mode does, so the switch is never three words with no consequence: the chosen
+ * mode's sentence is announced when it changes, and every option carries its own as a tooltip. */
 function renderAutonomySwitch(props: HomeProps) {
   const mode = props.launchAutonomous;
-  return html`<div class="new-session-page__autonomy-switch" role="group" aria-label="Choose autonomy mode" data-testid="new-session-autonomy-switch">
-    ${AUTONOMY_CHOICES.map(([value, text]) => html`<button type="button" class="new-session-page__autonomy-option" data-autonomy-option=${value}
-      aria-pressed=${String(mode === value)} ?disabled=${props.launching}
-      @click=${() => { if (mode !== value) props.onSelectLaunchAutonomous(value); }}>${text}</button>`)}
+  return html`<div class="new-session-page__autonomy">
+    <div class="new-session-page__autonomy-switch" role="group" aria-label="Choose autonomy mode" data-testid="new-session-autonomy-switch">
+      ${AUTONOMY_CHOICES.map(([value, text]) => html`<button type="button" class="new-session-page__autonomy-option" data-autonomy-option=${value}
+        aria-pressed=${String(mode === value)} ?disabled=${props.launching}
+        data-hui-tooltip=${autonomyDescription(value)}
+        @click=${() => { if (mode !== value) props.onSelectLaunchAutonomous(value); }}>${text}</button>`)}
+    </div>
+    <p class="new-session-page__autonomy-hint" aria-live="polite">${autonomyDescription(mode)}</p>
   </div>`;
 }
 

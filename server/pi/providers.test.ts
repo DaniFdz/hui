@@ -115,6 +115,31 @@ test("built-in API key login stores credentials only in HUI and redacts snapshot
   await assert.rejects(readFile(join(dir, "device.json"), "utf8"), { code: "ENOENT" }, "an API-key sign-in needs no installation id");
 });
 
+test("a snapshot taken while sign-in completes never pairs its complete phase with the old credentials", async (t) => {
+  const { service } = await fixture(t);
+  const login = await service.start("openai", "api_key");
+  const waiting = await until(() => service.snapshot(), (snapshot) => Boolean(snapshot.login?.prompt));
+  let release!: () => void;
+  let paused!: () => void;
+  const holding = new Promise<void>((done) => { paused = done; });
+  const gate = new Promise<void>((done) => { release = done; });
+  const originalAll = service.accounts.all.bind(service.accounts);
+  let holdNext = true;
+  service.accounts.all = async () => {
+    const accounts = await originalAll();
+    if (holdNext) { holdNext = false; paused(); await gate; }
+    return accounts;
+  };
+  const racing = service.snapshot();
+  await holding;
+  service.answer(login.id, waiting.login!.prompt!.id, "hui-fixture-secret-not-real");
+  const complete = await until(() => service.snapshot(), (snapshot) => snapshot.login?.phase === "complete");
+  assert.equal(complete.providers.find((provider) => provider.id === "openai")?.authenticated, true);
+  release();
+  const raced = await racing;
+  assert.equal(raced.login?.phase, "pending", "the snapshot captured the sign-in before it completed");
+});
+
 test("cancellation and bounded input do not save a pending credential", async (t) => {
   const { dir, service } = await fixture(t);
   await assert.rejects(service.start("custom", "api_key"), /custom providers in PI/);

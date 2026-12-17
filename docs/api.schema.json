@@ -19448,7 +19448,7 @@
       }
     }
   },
-  "x-hui-api-version": "0.3.0",
+  "x-hui-api-version": "0.3.1",
   "x-hui-areas": {
     "api-schema": [
       "ApiSchemaDocument",

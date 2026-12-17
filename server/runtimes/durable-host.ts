@@ -14,7 +14,7 @@ import { mkdir, stat } from "node:fs/promises";
 import { uptime } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { Models } from "@earendil-works/pi-ai";
+import type { Models, Usage } from "@earendil-works/pi-ai";
 import { CompactionTask, createRegistry, defineExtension, GenerationTask, Harness, hook, UsageDoc, type Conversation, type ConversationId, type DocumentReader, type EntryId, type EnvTarget, type Extension, type HarnessSettings, type HookApi, type Registry, type ToolRegistration, type Tx } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
@@ -43,6 +43,10 @@ import { McpManager } from "../mcp/manager.ts";
 import { resolveEffectiveConnectorIds } from "../mcp/store.ts";
 import { sessionLeadSection } from "../sessions/lead.ts";
 import type { AutonomousMode } from "../api/sessions.ts";
+
+const { recordUsage } = await import(new URL("./harness/usage.js", import.meta.resolve("@earendil-works/pi-durable")).href) as {
+  recordUsage(tx: Tx, conversationId: ConversationId, bucket: "models" | "tools", key: string, usage: Usage): Promise<void>;
+};
 
 /** The tools of `extension` the model may call: not the ones only other tools call, such as codemode's `models.*`. */
 export const modelCallable = (extension: Extension): ToolRegistration[] =>
@@ -407,7 +411,6 @@ export class DurableHost implements ExtensionHost {
     this.connectors = new DurableConnectors(options.mcp ?? new McpManager({ seedDefaults: true }));
     this.codemode = createCodemodeExtension({
       sandbox: new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 }),
-      namespaces: this.connectors.namespaces,
     });
     this.connectors.manager.onChange(() => {
       this.connectors.syncExtensions();
@@ -937,6 +940,15 @@ export class DurableHost implements ExtensionHost {
     return harness.commit(async (tx) => {
       const lastEntryId = (await tx.scanEntries({ conversationId, order: "descending" }, 1)).items[0]?.id ?? null;
       return JSON.parse(JSON.stringify({ ...await tx.doc(UsageDoc, conversationId), lastEntryId })) as ConversationSpend;
+    }, durableContext);
+  }
+
+  /** `pi.appendUsage`: add extension-reported model usage to the conversation's Durable ledger. */
+  async recordExtensionUsage(conversationId: ConversationId, provider: string, model: string, usage: Usage): Promise<void> {
+    const harness = this.#harness;
+    if (!harness) throw new Error("The Durable store is not open.");
+    await harness.commit(async (tx) => {
+      await recordUsage(tx, conversationId, "models", `${provider}/${model}`, usage);
     }, durableContext);
   }
 

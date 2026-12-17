@@ -51,6 +51,17 @@ test("Connectors page ships preconfigured defaults, adds, filters, inspects in d
   await expect(screen.getByText("Docs MCP")).toBeHidden();
   await filter.fill("");
 
+  // A status filter and a search that leave no connector read the filtered-empty sentence and offer one press back
+  // to the whole tray: it empties the search and returns the status filter to All.
+  await statusFilter.getByRole("button", "Attention").tap();
+  await filter.fill("no-such-connector");
+  await expect(screen.getByText("No connectors match this filter.")).toBeVisible();
+  await screen.getByRole("button", "Clear filters").tap();
+  await expect(filter).toHaveValue("");
+  await expect(statusFilter.getByRole("button", "All")).toHaveAttribute("aria-pressed", "true");
+  await expect(screen.getByText("Figma", { exact: true })).toBeVisible();
+  await expect(screen.getByText("Docs MCP")).toBeVisible();
+
   // Stub GET /__hui/connectors briefly to prove the OAuth sign-in banner & Paste OAuth redirect URL input render cleanly.
   const oauthMock = await hui.answerAll("GET", /\/__hui\/connectors$/u, JSON.stringify({
     connectors: [{

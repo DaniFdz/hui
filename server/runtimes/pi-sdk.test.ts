@@ -4,7 +4,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { copyFile, mkdtemp, mkdir, readFile, writeFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, test, type TestContext } from "vitest";
 import type { PiSession } from "./pi.ts";
@@ -277,6 +277,31 @@ test("SDK resumes long worktree transcripts without putting the launch in the wo
   assert.equal(resumed.sessionFile, sessionFile);
   const args = execFileSync("ps", ["-ww", "-o", "args=", "-p", String(resumed.processId)], { encoding: "utf8" });
   assert.match(args.trim(), /pi-sdk-worker\.ts$/u, "nothing may follow the worker's script path");
+});
+
+test("SDK keeps a new extension session in the opened session's directory", { timeout: 45_000 }, async (t) => {
+  const f = await fixture(t);
+  const first = await f.start();
+  const settled = nextEvent(first, (event) => event.type === "settled");
+  await first.prompt("Create the transcript"); await settled;
+  assert(first.sessionFile);
+  const original = first.sessionFile;
+  first.dispose();
+  const customDir = join(f.dir, "custom-sessions");
+  await mkdir(customDir);
+  const opened = join(customDir, "opened.jsonl");
+  await copyFile(original, opened);
+  await mkdir(join(f.agentDir, "extensions"), { recursive: true });
+  await writeFile(join(f.agentDir, "extensions", "new-session.js"), `export default function (pi) {
+    pi.registerCommand("new-session", { description: "Start a new session", handler: async (_args, ctx) => { await ctx.newSession(); } });
+  }`);
+  const resumed = await f.start({ sessionFile: opened });
+  await resumed.prompt("/new-session");
+  const settledNew = nextEvent(resumed, (event) => event.type === "settled");
+  await resumed.prompt("Persist the new session"); await settledNew;
+  await waitFor("the new session file in the opened session's directory", async () =>
+    (await readdir(customDir)).filter((name) => name.endsWith(".jsonl")).length >= 2);
+  assert.equal(dirname(opened), customDir);
 });
 
 for (const backend of ["sdk", "cli"] as const) {

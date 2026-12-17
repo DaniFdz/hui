@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import { botCallsLabel, botModelLabel, botTaggingLabel } from "./bot-settings.ts";
-import { renderBotPanel, renderBotRoster, type BotPanelProps, type BotRosterProps } from "./bots.ts";
+import { renderBotPanel, renderBotRoster, renderBotsBoard, type BotPanelProps, type BotRosterProps } from "./bots.ts";
+import { buildBotsBoard } from "../lib/bots/board.ts";
 import type { RunStatusProps } from "./chat/run-status.ts";
 import type { WatcherActivityProps } from "./chat/watcher-activity.ts";
 import type { BotView } from "../lib/bots/bots.ts";
 import type { AgentTreeNode } from "../lib/agent-tree.ts";
 import { botWorkQueue, botWorkQueues, EMPTY_WORK_QUEUE } from "../lib/bots/work-queue.ts";
-import type { SessionGoal, SessionView } from "../api/sessions.ts";
+import type { SessionGoal, SessionGroup, SessionView } from "../api/sessions.ts";
 import type { AutomationRun } from "../api/schema/automation.ts";
 import { formatTimestamp } from "./settings-automation.ts";
 
@@ -892,6 +893,293 @@ test("the bot panel's Work Tree draws live children and folds finished ones behi
   assert.ok(handler, "the finished toggle carries a click handler");
   handler({});
   assert.equal(toggles, 1, "the toggle reports to the bots controller");
+});
+
+/* ── the Bots landing board ───────────────────────────────────────────────── */
+
+const boardDefaults = {
+  mobileNav: false,
+  onToggleNavigation: () => {},
+  onOpenBot: () => {},
+  onOpenSession: () => {},
+  onCreate: () => {},
+  expandedBotId: "",
+  onToggleBot: () => {},
+  now: NOW,
+};
+
+function sessionGroup(label: string, sessions: readonly SessionView[]): SessionGroup {
+  return { label, sessions: [...sessions] };
+}
+
+function botChat(bot: BotView): SessionView {
+  return startedSession(bot.sessionId, `Chat with ${bot.name}`, { bot: { id: bot.id, handle: bot.handle, name: bot.name } });
+}
+
+function startedBy(id: string, title: string, bot: BotView, overrides: Partial<SessionView> = {}): SessionView {
+  return startedSession(id, title, { createdBy: { id: bot.id, handle: bot.handle, name: bot.name }, ...overrides });
+}
+
+function helperSession(id: string, title: string, parentId: string, overrides: Partial<SessionView> = {}): SessionView {
+  return startedSession(id, title, {
+    parentId,
+    subagent: { taskId: `task-${id}`, label: title, status: "completed", startedAt: at(0), updatedAt: at(0), endedAt: at(1) },
+    ...overrides,
+  });
+}
+
+/** The one toggle button's click handler for a bot, wherever the board drew it. */
+function boardToggleHandler(value: unknown, botId: string): ((event: unknown) => void) | undefined {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = boardToggleHandler(item, botId);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!value || typeof value !== "object" || !("strings" in value && "values" in value)) return undefined;
+  const template = value as { strings: readonly string[]; values: readonly unknown[] };
+  const toggle = template.strings.findIndex((part) => part.includes("bot-board__toggle"));
+  if (toggle >= 0 && template.values.includes(`bot-crew-${botId}`)) {
+    for (let index = toggle; index < template.strings.length - 1; index += 1) {
+      const bound = template.values[index];
+      if (template.strings[index]!.includes("@click=") && typeof bound === "function") return bound as (event: unknown) => void;
+    }
+  }
+  for (const bound of template.values) {
+    const found = boardToggleHandler(bound, botId);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+test("the Bots landing board's empty state explains a bot, offers Create a bot, and draws a decorative one-lane ghost of bot cards", () => {
+  const board = buildBotsBoard({ bots: [], work: new Map(), groups: [] });
+  const page = markup(renderBotsBoard({ board, ...boardDefaults, mobileNav: true }));
+  assert.match(page, /<div class="bot-workspace bot-workspace--board" data-testid="bots-board">/u);
+  assert.match(page, /aria-label="Open navigation"\s+aria-controls="primary-navigation-drawer" aria-expanded="false"/u);
+  assert.match(page, /<h2 class="transcript__title chat-pane__session-title">Bots<\/h2>/u);
+  assert.match(page, />Your first bot starts here</u);
+  assert.match(page, /A bot is a named agent with one permanent chat, its own model, a memory and a workspace\. Create one and it asks what to call it\./u);
+  assert.equal(page.match(/>Create a bot</gu)?.length, 1);
+  assert.match(page, /class="bot-board__tray bot-board__tray--ghost" aria-hidden="true"/u);
+  assert.equal(page.match(/<h3 class="bot-board__lane-title">Your bots<\/h3>/gu)?.length, 1, "only the bot overview lane is drawn");
+  assert.ok(page.includes("A bot with a name and a memory"));
+  assert.doesNotMatch(page, /Delegated sessions/u);
+  assert.doesNotMatch(page, /Outputs/u);
+  assert.doesNotMatch(page, /Pull requests · Routines · Sessions/u);
+  assert.doesNotMatch(page, /No bots yet/u);
+  assert.doesNotMatch(page, /No delegated sessions yet/u);
+  assert.doesNotMatch(page, />New bot</u);
+  assert.doesNotMatch(page, /Import bot…/u);
+  // The illustration is one lane of ghost bot cards inside the aria-hidden tray: no connectors and no other rows.
+  const ghost = page.slice(page.indexOf('class="bot-board__tray bot-board__tray--ghost"'));
+  assert.match(ghost, /aria-hidden="true"/u);
+  assert.equal(ghost.match(/class="bot-board__ghost-card"/gu)?.length, 3);
+  assert.doesNotMatch(ghost, /bot-board__connector/u);
+  // Without a phone drawer there is no Open navigation button.
+  const wide = markup(renderBotsBoard({ board, ...boardDefaults }));
+  assert.doesNotMatch(wide, /aria-label="Open navigation"/u);
+});
+
+test("the collapsed board is an overview of bot cards, each with an expand toggle and no crew tree in the DOM", () => {
+  const ada = botView("ada", { name: "Ada", title: "Reviewer", status: "running", updatedAt: at(5), avatar: { color: "#d23ce0" } });
+  const bo = botView("bo", { name: "Bo", updatedAt: at(4) });
+  const quiet = botView("quiet", { name: "Quiet", updatedAt: at(3) });
+  const work = botWorkQueues(new Map([
+    ["ada", [
+      startedSession("s-latest", "Answer the review", { status: "waiting", updatedAt: at(45) }),
+      startedSession("s-run", "Run the board", { status: "running", updatedAt: at(44) }),
+    ]],
+    ["bo", [startedSession("s-bo", "Helper pass", { updatedAt: at(43) })]],
+  ]));
+  const groups = [sessionGroup("g", [
+    botChat(ada), botChat(bo),
+    startedBy("s-latest", "Answer the review", ada, { status: "waiting", updatedAt: at(45) }),
+    startedBy("s-run", "Run the board", ada, { status: "running", updatedAt: at(44) }),
+    helperSession("s-latest-helper", "Quick researcher", "s-latest", { status: "running", updatedAt: at(43) }),
+    startedBy("s-bo", "Helper pass", bo, { status: "error", updatedAt: at(42) }),
+  ])];
+  const board = buildBotsBoard({ bots: [ada, bo, quiet], work, groups });
+  assert.deepEqual(board.bots.map((card) => card.name), ["Ada", "Bo", "Quiet"]);
+  assert.equal(board.bots[0]!.delegated, 3, "two started sessions and one nested subagent for Ada");
+  const page = markup(renderBotsBoard({ board, ...boardDefaults }));
+  assert.match(page, /data-testid="bots-board"/u);
+  assert.match(page, /Every bot you run\. Open a bot to see the sessions and subagents it delegates to\./u);
+  assert.equal(page.match(/>Create a bot</gu)?.length, 1, "one Create a bot button in the intro");
+  assert.equal(page.match(/<button/gu)?.length, 4, "Create a bot and one expand toggle per bot");
+  assert.doesNotMatch(page, />New bot</u);
+  assert.doesNotMatch(page, /Import bot…/u);
+  assert.doesNotMatch(page, /Delegated sessions/u);
+  assert.doesNotMatch(page, /Outputs/u);
+  assert.match(page, /<h3 class="bot-board__lane-title" id="bots-board-lane-bots">Your bots<\/h3>/u);
+  assert.match(page, /<div class="bot-board__overview-head">\s*<h3 class="bot-board__lane-title" id="bots-board-lane-bots">Your bots<\/h3>\s*<div class="bot-board__fleet">/u,
+    "the fleet summary sits beside the Your bots heading");
+  assert.match(page, /class="bot-board__fleet-count">3 bots</u);
+  assert.match(page, /class="bot-board__fleet-count">4 delegated</u);
+  assert.match(page, /class="bot-board__pill bot-board__pill--working">2 working</u);
+  assert.match(page, /class="bot-board__pill bot-board__pill--waiting">1 waiting</u);
+  assert.match(page, /class="bot-board__pill bot-board__pill--failed">1 failed</u);
+  assert.match(page, /<ul class="bot-board__cards" aria-labelledby="bots-board-lane-bots">/u);
+  assert.doesNotMatch(page, /aria-label="(?:Bots on this gateway|Workspaces bots started|What bots produced)"/u);
+  // Bot identity links keep their names and open their chat; each card's li carries the bot color for accents only.
+  assert.match(page, /<li class="bot-board__cell" data-bot-id=ada style=--bot-color: #d23ce0>\s*<div class="bot-board__card">\s*<a class="bot-card" href=\/bots\/ada\s+aria-label=Open Ada's chat, Reviewer: working, 2 sessions, 2 working, 1 waiting/u);
+  assert.match(page, /<li class="bot-board__cell" data-bot-id=bo style=--bot-color: #[0-9a-f]{6}>/u);
+  assert.match(page, /<li class="bot-board__cell" data-bot-id=bo[\s\S]*?aria-label=Open Bo's chat: sleeping, 1 session, 1 failed/u);
+  assert.ok(page.includes("Reviewer · working"));
+  assert.ok(page.includes("2 sessions"));
+  assert.doesNotMatch(page, /in flight/u, "the board card shows crew status pills, not the roster's in-flight count");
+  assert.ok(page.includes("1 session"));
+  assert.match(page, /class="bot-card__stat bot-card__stat--working">2 working</u);
+  assert.match(page, /class="bot-card__stat bot-card__stat--waiting">1 waiting</u);
+  assert.match(page, /class="bot-card__stat bot-card__stat--failed">1 failed</u);
+  assert.match(page, /class="bot-card__name" data-hui-tooltip=Ada>Ada<\/span>/u, "a long bot name on the card keeps its full text in HUI's tooltip");
+  // Every bot has an expand toggle outside its link, with aria-expanded, aria-controls and a named action.
+  assert.match(page, /<button type="button" class="bot-board__toggle" aria-expanded=false\s+aria-controls=bot-crew-ada aria-label=Show 3 delegated nodes by Ada/u);
+  assert.match(page, /<button type="button" class="bot-board__toggle" aria-expanded=false\s+aria-controls=bot-crew-bo aria-label=Show 1 delegated node by Bo/u);
+  assert.match(page, /<button type="button" class="bot-board__toggle bot-board__toggle--quiet" aria-expanded=false\s+aria-controls=bot-crew-quiet aria-label=Show 0 delegated nodes by Quiet/u);
+  assert.match(page, /<span class="bot-board__toggle-count" aria-hidden="true">3<\/span>/u);
+  assert.match(page, /<span class="bot-board__toggle-count" aria-hidden="true">0<\/span>/u);
+  // Collapsed bots draw no tree and no crew region: the tree DOM is only created when a card is expanded.
+  assert.doesNotMatch(page, /<hui-agent-tree/u);
+  assert.doesNotMatch(page, /data-testid="bot-crew"/u);
+  assert.doesNotMatch(page, /class="bot-board__crew/u);
+
+  // The toggle reports the bot's id to the app.
+  const toggled: string[] = [];
+  const clickable = renderBotsBoard({ board, ...boardDefaults, onToggleBot: (id) => { toggled.push(id); } });
+  const handler = boardToggleHandler(clickable, "ada");
+  assert.ok(handler, "the expand toggle carries a click handler");
+  handler({});
+  assert.deepEqual(toggled, ["ada"]);
+});
+
+test("an expanded bot draws its crew region with an agent tree bound to its crew, and other bots stay collapsed", () => {
+  const ada = botView("ada", { name: "Ada", title: "Reviewer", updatedAt: at(5), avatar: { color: "#d23ce0" } });
+  const bo = botView("bo", { name: "Bo", updatedAt: at(4) });
+  const groups = [sessionGroup("g", [
+    botChat(ada), botChat(bo),
+    startedBy("s-one", "Ship the board", ada, { updatedAt: at(9) }),
+    startedBy("s-two", "Second session", ada, { updatedAt: at(8) }),
+    helperSession("s-child", "Quick researcher", "s-one", { updatedAt: at(7) }),
+    startedBy("s-bo", "Bo's helper", bo, { updatedAt: at(6) }),
+  ])];
+  const board = buildBotsBoard({ bots: [ada, bo], work: new Map(), groups });
+  const opened = renderBotsBoard({ board, ...boardDefaults, expandedBotId: "ada" });
+  const page = markup(opened);
+  // The expanded card spans the overview width and its toggle says it is expanded.
+  assert.match(page, /<li class="bot-board__cell bot-board__cell--expanded" data-bot-id=ada/u);
+  assert.match(page, /<li class="bot-board__cell" data-bot-id=bo/u);
+  assert.match(page, /<button type="button" class="bot-board__toggle" aria-expanded=true\s+aria-controls=bot-crew-ada aria-label=Hide 3 delegated nodes by Ada/u);
+  assert.match(page, /<button type="button" class="bot-board__toggle" aria-expanded=false\s+aria-controls=bot-crew-bo aria-label=Show 1 delegated node by Bo/u);
+  // Only Ada's crew region and tree are drawn, with the crew bound as the tree's roots and the app's clock and opener.
+  assert.equal(page.match(/data-testid="bot-crew"/gu)?.length, 1);
+  assert.match(page, /<div class="bot-board__crew" id=bot-crew-ada role="region" aria-label=Ada's delegated tree data-testid="bot-crew">/u);
+  assert.equal(page.match(/<hui-agent-tree/gu)?.length, 1);
+  assert.match(page, /<hui-agent-tree[^>]*\.roots=[^>]*\.now=\d+/u);
+  const roots = treeRoots(opened);
+  assert.deepEqual(roots?.map((node) => node.session.id).sort(), ["s-one", "s-two"]);
+  assert.deepEqual(roots?.find((node) => node.session.id === "s-one")?.children.map((node) => node.session.id), ["s-child"]);
+  assert.equal(board.bots[0]!.delegated, 3);
+
+  // A bot with no delegates still expands, saying so instead of drawing a tree.
+  const quiet = botView("quiet", { name: "Quiet", updatedAt: at(3) });
+  const quietBoard = buildBotsBoard({ bots: [quiet], work: new Map(), groups: [] });
+  const quietPage = markup(renderBotsBoard({ board: quietBoard, ...boardDefaults, expandedBotId: "quiet" }));
+  assert.match(quietPage, /<div class="bot-board__crew" id=bot-crew-quiet role="region" aria-label=Quiet's delegated tree data-testid="bot-crew">/u);
+  assert.ok(quietPage.includes("Quiet has not delegated any sessions or subagents yet."));
+  assert.doesNotMatch(quietPage, /<hui-agent-tree/u);
+});
+
+test("the board is an accordion: one expandedBotId opens only that bot's crew while every other card stays collapsed", () => {
+  const chief = botView("chief", { name: "Chief of Staff", updatedAt: at(5) });
+  const board = botView("board", { name: "Board Bot", updatedAt: at(4) });
+  const groups = [sessionGroup("g", [
+    botChat(chief), botChat(board),
+    startedBy("s-chief", "Ship the board", chief, { updatedAt: at(9) }),
+  ])];
+  const built = buildBotsBoard({ bots: [chief, board], work: new Map(), groups });
+  // The app keeps one open bot id, so rendering with the second bot open closes the first bot's crew.
+  const page = markup(renderBotsBoard({ ...boardDefaults, board: built, expandedBotId: "board" }));
+  assert.equal(page.match(/data-testid="bot-crew"/gu)?.length, 1, "only one crew region exists at a time");
+  assert.match(page, /<li class="bot-board__cell" data-bot-id=chief style=--bot-color: #[0-9a-f]{6}>/u);
+  assert.match(page, /<li class="bot-board__cell bot-board__cell--expanded" data-bot-id=board style=--bot-color: #[0-9a-f]{6}>/u);
+  assert.match(page, /aria-expanded=false\s+aria-controls=bot-crew-chief/u);
+  assert.match(page, /aria-expanded=true\s+aria-controls=bot-crew-board/u);
+  assert.ok(page.includes("Board Bot has not delegated any sessions or subagents yet."));
+  assert.doesNotMatch(page, /id=bot-crew-chief/u);
+  // The fleet summary never shows a pill for a count that is zero.
+  assert.match(page, /class="bot-board__fleet-count">2 bots</u);
+  assert.match(page, /class="bot-board__fleet-count">1 delegated</u);
+  assert.doesNotMatch(page, /bot-board__pill/u);
+});
+
+test("a roster row keeps a chief's group suffix visible when its name truncates, and shows the full name in a tooltip", () => {
+  const chief = botView("chief", { name: "Chief of Staff · Stress A", updatedAt: at(5) });
+  const scout = botView("scout", { name: "Scout", updatedAt: at(4) });
+  const page = markup(renderBotRoster({
+    bots: [chief, scout], query: "", showHidden: false, showArchived: false, activeBotId: "", menuFor: "", pendingId: "", now: NOW,
+    onToggleSessions: () => {},
+  } as unknown as BotRosterProps, { navigate: () => {}, dialog: () => {} }));
+  // The last " · " splits head (with its dot) from a suffix that never shrinks or ellipsises.
+  assert.match(page, /<span class="bot-row__name sidebar-recent-session__name" data-hui-tooltip=Chief of Staff · Stress A><span class="bot-row__name-head">Chief of Staff · <\/span><span class="bot-row__name-tail">Stress A<\/span><\/span>/u);
+  assert.match(page, /aria-label=Chief of Staff · Stress A, sleeping/u, "the row's full accessible name is unchanged");
+  // A name without a separator is one shrinkable span, with the same tooltip and class.
+  assert.match(page, /<span class="bot-row__name sidebar-recent-session__name" data-hui-tooltip=Scout><span class="bot-row__name-head">Scout<\/span><\/span>/u);
+  assert.equal(page.match(/bot-row__name-tail/gu)?.length, 1, "only the chief row carries a suffix span, with no empty one for Scout");
+  const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
+  const head = between(css, ".app-shell .bot-row__name-head {", "}");
+  assert.match(head, /min-width:\s*0;/u);
+  assert.match(head, /overflow:\s*hidden;/u);
+  assert.match(head, /text-overflow:\s*ellipsis;/u);
+  assert.match(head, /white-space:\s*nowrap;/u);
+  assert.match(between(css, ".app-shell .bot-row__name-tail {", "}"), /flex:\s*none;/u, "the group suffix stays visible whatever the name length");
+});
+
+test("the board's styles make an overview grid, expand a card to full width, scope Agent Crew overrides to the crew tray and stack at 640px", () => {
+  const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
+  const start = css.indexOf("/* ── Bots landing board");
+  assert.ok(start >= 0, "the board's own section exists");
+  const section = css.slice(start);
+  assert.doesNotMatch(section, /backdrop-filter/u);
+  assert.doesNotMatch(section, /\.session-card|\.output-card|\.bot-board__connector|\.bot-board__cards--sessions/u, "obsolete board styles are gone");
+  assert.match(between(section, ".bot-board {", "}"), /overflow-y:\s*auto;/u, "the board scrolls in the workspace, not the page");
+  assert.match(between(section, ".bot-board {", "}"), /min-height:\s*0;/u, "and can shrink to the workspace's height");
+  assert.match(between(section, ".bot-board__cards,", "}"), /repeat\(auto-fit, minmax\(min\(100%, 250px\), 1fr\)\)/u,
+    "bot cards reflow in a responsive overview grid without overflowing");
+  assert.match(between(section, ".bot-board__cell--expanded {", "}"), /grid-column:\s*1 \/ -1;/u,
+    "an expanded bot spans the whole overview width so its crew has room");
+  const tray = between(section, ".bot-board__crew {", "}");
+  assert.match(tray, /border:/u);
+  assert.match(tray, /border-radius:/u);
+  assert.match(tray, /background:\s*color-mix\(/u);
+  assert.match(section, /\.bot-board__crew::before \{[^}]*height:\s*13px;/u, "a stem connects the card header to the crew tray");
+  assert.match(section, /\.bot-board__crew \.at-roots \{[^}]*flex-direction:\s*row;[^}]*flex-wrap:\s*wrap;/u,
+    "wide delegated roots sit side by side and wrap");
+  assert.match(section, /\.bot-board__crew \.at-roots::before \{[^}]*height:\s*1\.5px;/u, "a connector bus sits above the root cards");
+  assert.match(section, /\.bot-board__crew \.at-roots > \.at-node::before \{[^}]*width:\s*1\.5px;/u, "each root card hangs from a stem");
+  assert.match(section, /\.bot-board__crew \.at-branch__list \{[^}]*flex-direction:\s*column;/u, "nested subagents keep their indented column");
+  // Every agent tree override is scoped under the crew tray; nothing touches the shared .at-* rules.
+  assert.doesNotMatch(section, /(^|\n)\s*\.at-/u, "the embedded tree overrides stay scoped under .bot-board__crew");
+  assert.doesNotMatch(readFileSync(new URL("../styles/agent-activity.css", import.meta.url), "utf8"), /\.bot-board__crew/u);
+  assert.match(between(section, ".bot-board__ghost-card {", "}"), /border:\s*1px dashed/u);
+  assert.match(between(section, ".bot-board__tray--ghost {", "}"), /border-style:\s*dashed;/u);
+  assert.match(section, /box-shadow:\s*var\(--focus-ring\);/u, "links and toggles show the focus ring");
+  assert.match(section, /@media \(hover: hover\)/u, "hover styles stay behind a hover-capable pointer");
+  assert.doesNotMatch(section, /color:[^;\n}]*--bot-color/u, "the bot's color is never a text color");
+  assert.match(section, /background:\s*var\(--bot-color,\s*var\(--accent\)\);/u, "it fills the accent top rule");
+  const small = mediaBlocks(section).find(({ prelude }) => prelude === "(max-width: 640px)");
+  assert.ok(small, "the 640px media query exists");
+  assert.match(small.body, /\.bot-board__cards,[\s\S]*?grid-template-columns:\s*minmax\(0, 1fr\);/u, "cards stack in one column on a phone");
+  assert.match(small.body, /\.bot-board__crew::before \{\s*display:\s*none;/u, "the tray stem hides on a narrow screen");
+  const phoneRoots = between(small.body, ".bot-board__crew .at-roots {", "}");
+  assert.ok(phoneRoots.startsWith(".bot-board__crew .at-roots {"), "the 640px block restates the crew's root list");
+  assert.match(phoneRoots, /flex-direction:\s*column;/u, "delegated roots stack on a phone");
+  assert.match(phoneRoots, /align-items:\s*stretch;/u, "each root takes the tray's width");
+  assert.match(phoneRoots, /flex-wrap:\s*nowrap;/u,
+    "the stacked column keeps nowrap, so no long session title sizes the line to max-content and overflows the tray");
+  assert.match(small.body, /\.bot-board__crew \.at-roots::before,\s*\.bot-board__crew \.at-roots > \.at-node::before,\s*\.bot-board__crew \.at-roots > \.at-node::after \{\s*display:\s*none;\s*\}/u,
+    "the connector bus, stems and dots hide on a narrow screen");
 });
 
 test("the Work head keeps its counts and Lanes|Tree switch anchored when the finished toggle appears", () => {

@@ -8,7 +8,7 @@
  * events through it.
  */
 import { createHash } from "node:crypto";
-import type { ImageContent, Message, ModelThinkingLevel, SystemMessage, TextContent } from "@earendil-works/pi-ai";
+import type { ImageContent, Message, ModelThinkingLevel, SystemMessage, TextContent, Usage } from "@earendil-works/pi-ai";
 import {
   CompactionEntry, InboxDoc, LiveDoc, ResetEntry, SystemEntry, UserEntry,
   type AgentState, type CompactionResult, type Conversation, type ConversationId, type Cursor,
@@ -49,7 +49,7 @@ import type {
 import { RuntimeUnreachableError } from "./types.ts";
 import type { AutonomousMode } from "../api/sessions.ts";
 
-export const DURABLE_VERSION = "1.2.0";
+export const DURABLE_VERSION = "1.10.0";
 const REFERENCE_PREFIX = "durable:";
 /** Entries per store read; a read yields to the event loop between pages. */
 const HISTORY_PAGE = 200;
@@ -1441,6 +1441,10 @@ export class DurableSession implements RuntimeSession, ExtensionSession, BotChat
     const shown = this.#leading();
     if (shown) listener(startOf(shown));
     return () => { this.#listeners.delete(listener); };
+  }
+
+  appendUsage(provider: string, model: string, usage: Usage): Promise<void> {
+    return this.#host.recordExtensionUsage(this.#conversation.id, provider, model, usage);
   }
 
   currentModel(): RuntimeModel | undefined {

@@ -100,7 +100,7 @@ export class HuiAgentTree extends HuiElement {
         <div class="at-card__head">
           <span class="at-card__avatar at-card__avatar--${node.kind}" aria-hidden="true">${glyph}</span>
           <div class="at-card__ident">
-            <span class="at-card__title">${session.title}</span>
+            <span class="at-card__title" data-hui-tooltip=${session.title}>${session.title}</span>
             <span class="at-card__model">${model}</span>
           </div>
           <span class="at-status at-status--${tone}">
