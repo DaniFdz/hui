@@ -109,7 +109,10 @@
   height: 44px;
   border: 1px solid transparent;
   border-radius: var(--radius-md);
+  background: transparent;
   color: var(--muted);
+  font: inherit;
+  cursor: pointer;
   transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 .app-shell .rail-item > svg {
@@ -121,7 +124,11 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.app-shell .rail-item:hover {
+/* The gateway picker's open menu is the rail's only expanded control, and it wears the hovered tile so it reads as
+   the same item its link siblings are. */
+.app-shell .rail-item:hover,
+.app-shell .rail-item:where([aria-expanded="true"]),
+.app-shell .rail-item:where([aria-pressed="true"]) {
   border-color: color-mix(in srgb, var(--border) 72%, transparent);
   background: color-mix(in srgb, var(--bg-hover) 84%, transparent);
   color: var(--text);

@@ -271,6 +271,28 @@ test("the rail gateway picker lists the others with the current one marked", () 
   vi.unstubAllGlobals();
 });
 
+test("the rail's gateway button paints like its link siblings, not like a native button", () => {
+  const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../styles/openclaw-shell.css", import.meta.url), "utf8");
+  // The gateway picker is the rail's only <button>: every other destination is an <a>, so the shared
+  // rail rule has to cancel the native button fill (the browser's ButtonFace grey) and its font.
+  assert.match(source, /<button slot="trigger" type="button" class="rail-item rail-gateway"/u);
+  const rail = source.slice(source.indexOf("function renderRail"), source.indexOf("function renderSidebarHeader"));
+  assert.doesNotMatch(rail, /<button\b/u, "no other rail destination is a button");
+  const start = css.indexOf(".app-shell .rail-item {");
+  assert.notEqual(start, -1, "the rail has one shared item rule");
+  const rule = css.slice(start, css.indexOf("}", start));
+  assert.match(rule, /background:\s*transparent;/u, "the rail item cancels the native button fill");
+  assert.match(rule, /font:\s*inherit;/u);
+  assert.match(rule, /cursor:\s*pointer;/u);
+  // Its open menu wears that same hovered tile, so the expanded button is not a second look on the rail.
+  const hoverStart = css.indexOf(".app-shell .rail-item:hover,");
+  assert.notEqual(hoverStart, -1, "the hovered rail item has its own tile rule");
+  const hover = css.slice(hoverStart, css.indexOf("}", hoverStart));
+  assert.match(hover, /:where\(\[aria-expanded="true"\]\)/u, "the gateway's open menu joins the hovered tile");
+  assert.match(hover, /:where\(\[aria-pressed="true"\]\)/u);
+});
+
 test("a gateway that stopped answering says so in the rail and keeps Retry connection, the other gateways and Add", () => {
   const switched: string[] = [];
   let retried = 0;

@@ -67,35 +67,6 @@ export const PRIMARY_NAV = [
  * every other destination in PRIMARY_NAV draws below it. */
 const RAIL_WORKSPACE_PAGES: ReadonlySet<string> = new Set(["factory"]);
 
-/** Draw the rail entries of the given PRIMARY_NAV items: an entry whose page is
- * absent, or the Software Factory while `labs.factory` is off, draws nothing. */
-function renderRailPages(
-  props: ShellProps,
-  settingsActive: boolean,
-  items: readonly (typeof PRIMARY_NAV)[number][],
-) {
-  return items.map((item) => {
-    const page = props.pages.find((candidate) => candidate.id === item.id);
-    if (!page) return nothing;
-    // The Software Factory is a preview: its destination exists only while Settings → Labs holds `labs.factory` on.
-    if (item.id === "factory" && props.labsFactory !== true) return nothing;
-    const active = !settingsActive && props.view === "surface" && props.activePage?.id === page.id;
-    const threshold = item.id === "dashboard" && (props.dashboardNeedsCount ?? 0) > 0;
-    return html`<a
-      href=${navigationPath({ kind: "page", page })}
-      class="rail-item ${active ? "rail-item--active" : ""}"
-      data-testid="nav-item"
-      aria-label=${item.label}
-      data-hui-tooltip=${item.label}
-      aria-current=${active ? "page" : "false"}
-      draggable="false"
-      @click=${(event: MouseEvent) => railLink(event, () => props.onOpenPage(page), railKeepsDrawer("page"))}
-    >${item.icon}<span class="sr-only">${item.label}</span>${threshold
-      ? html`<span class="rail-item__count" data-testid="nav-dashboard-count">${props.dashboardNeedsCount}</span>`
-      : nothing}</a>`;
-  });
-}
-
 /** Compact content geometry and the platform-aware browser drawer contract
  * are separate upstream rules (app/mobile-nav-layout.ts, v2026.9.5). */
 export const SHELL_NARROW_MEDIA = "(max-width: 768px), (max-width: 932px) and (max-height: 500px) and (orientation: landscape)";
@@ -985,9 +956,9 @@ function renderRail(props: ShellProps) {
       draggable="false"
       @click=${(event: MouseEvent) => railLink(event, props.onOpenBots, railKeepsDrawer("bots"))}
     >${botRailIcon}<span class="sr-only">Bots</span>${botsUnread ? html`<span class="rail-item__dot" aria-hidden="true"></span>` : nothing}</a>
-    ${renderRailPages(props, settingsActive, PRIMARY_NAV.filter((item) => RAIL_WORKSPACE_PAGES.has(item.id)))}
+    ${renderNavDestinations(props, settingsActive, PRIMARY_NAV.filter((item) => RAIL_WORKSPACE_PAGES.has(item.id)))}
     <div class="rail-divider" role="presentation"></div>
-    ${renderRailPages(props, settingsActive, PRIMARY_NAV.filter((item) => !RAIL_WORKSPACE_PAGES.has(item.id)))}
+    ${renderNavDestinations(props, settingsActive, PRIMARY_NAV.filter((item) => !RAIL_WORKSPACE_PAGES.has(item.id)))}
     ${props.extensionPages.map((page) => {
       const active = !settingsActive && props.activeExtensionPageId === page.id;
       return html`<a
@@ -1014,6 +985,35 @@ function renderRail(props: ShellProps) {
       @click=${(event: MouseEvent) => railLink(event, props.onOpenSettings, railKeepsDrawer("settings"))}
     >${icons.settings}<span class="sr-only">Settings</span></a>
   </nav>`;
+}
+
+/** Draw the rail entries of the given PRIMARY_NAV items: an entry whose page is
+ * absent, or the Software Factory while `labs.factory` is off, draws nothing. */
+function renderNavDestinations(
+  props: ShellProps,
+  settingsActive: boolean,
+  items: readonly (typeof PRIMARY_NAV)[number][],
+) {
+  return items.map((item) => {
+    const page = props.pages.find((candidate) => candidate.id === item.id);
+    if (!page) return nothing;
+    // The Software Factory is a preview: its destination exists only while Settings → Labs holds `labs.factory` on.
+    if (item.id === "factory" && props.labsFactory !== true) return nothing;
+    const active = !settingsActive && props.view === "surface" && props.activePage?.id === page.id;
+    const threshold = item.id === "dashboard" && (props.dashboardNeedsCount ?? 0) > 0;
+    return html`<a
+      href=${navigationPath({ kind: "page", page })}
+      class="rail-item ${active ? "rail-item--active" : ""}"
+      data-testid="nav-item"
+      aria-label=${item.label}
+      data-hui-tooltip=${item.label}
+      aria-current=${active ? "page" : "false"}
+      draggable="false"
+      @click=${(event: MouseEvent) => railLink(event, () => props.onOpenPage(page), railKeepsDrawer("page"))}
+    >${item.icon}<span class="sr-only">${item.label}</span>${threshold
+      ? html`<span class="rail-item__count" data-testid="nav-dashboard-count">${props.dashboardNeedsCount}</span>`
+      : nothing}</a>`;
+  });
 }
 
 function renderSidebarHeader(title: string) {
