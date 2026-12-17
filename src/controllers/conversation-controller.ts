@@ -18,6 +18,7 @@ import { composerEditorFor } from "../lib/composer/editor.ts";
 import { announceTurnEnd } from "../lib/session/turn-end.ts";
 import { emptySessionPresentation, isCurrentSessionRequest, isSelectedSession, modelRequestMarkerAfterFailure, shouldRequestModels, streamingAfterEvent, streamingForStatus } from "../lib/session/ui-state.ts";
 import { FINISHED_BATCH_VISIBLE_MS, isSubagentActive } from "../lib/subagent-activity.ts";
+import { recordArtifactSummaries } from "../lib/artifacts-store.ts";
 import { keepSentPreviews, normalizeTranscript, reduceTranscript } from "../lib/transcript-state.ts";
 import type { HomeProps } from "../views/home.ts";
 
@@ -605,6 +606,7 @@ export class ConversationController implements ReactiveController {
       this.question = undefined;
       this.restoreQuestionFocus();
     }
+    if (this.selected) recordArtifactSummaries(this.selected.id, snapshot.artifacts);
     if (snapshot.model) this.currentModel = snapshot.model;
     this.usage = snapshot.usage;
     this.compaction = snapshot.compaction;

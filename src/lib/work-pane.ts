@@ -19,7 +19,8 @@ export type WorkViewRef =
   | { kind: "diff"; id: string }
   | { kind: "extension"; id?: string; icon?: string }
   | { kind: "side-chat" }
-  | { kind: "activity" };
+  | { kind: "activity" }
+  | { kind: "artifacts" };
 
 export type WorkViewContext = {
   /** The conversation owning the Work pane. */
@@ -319,7 +320,7 @@ export function parseWorkViewRef(value: unknown, isKnown: (kind: string) => bool
   if (raw.kind === "files" || raw.kind === "diff") {
     return typeof raw.id === "string" && raw.id.trim() && raw.id.length <= 128 && !CONTROL.test(raw.id) ? { kind: raw.kind, id: raw.id } : undefined;
   }
-  if (raw.kind === "browser" || raw.kind === "screen" || raw.kind === "vscode" || raw.kind === "side-chat" || raw.kind === "activity") return { kind: raw.kind };
+  if (raw.kind === "browser" || raw.kind === "screen" || raw.kind === "vscode" || raw.kind === "side-chat" || raw.kind === "activity" || raw.kind === "artifacts") return { kind: raw.kind };
   if (raw.kind === "extension") {
     if (raw.id === undefined) return { kind: "extension" };
     if (typeof raw.id !== "string" || !raw.id.trim() || raw.id.length > 128 || CONTROL.test(raw.id)) return undefined;

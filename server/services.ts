@@ -39,7 +39,7 @@ import { botTagPrefix, type BotReply, type BotView } from "./bots-format.ts";
 import { PullRequestStatuses } from "./integrations/pull-requests.ts";
 
 import { readHuiSettings, writeHuiSettings, type Settings } from "./hui-settings.ts";
-import { AUTOMATION_FILE, BROWSER_PENDING_IMPORT_FILE, BROWSER_PROFILE_DIR, BROWSER_SECRETS_FILE, CONFIG_DIR, FACTORY_DIR, FACTORY_MEMORY_DIR, VSCODE_DIR, VSCODE_SERVER_DIR, WATCHERS_FILE, WATCHER_LOG_DIR } from "./paths.ts";
+import { ARTIFACTS_FILE, AUTOMATION_FILE, BROWSER_PENDING_IMPORT_FILE, BROWSER_PROFILE_DIR, BROWSER_SECRETS_FILE, CONFIG_DIR, FACTORY_DIR, FACTORY_MEMORY_DIR, VSCODE_DIR, VSCODE_SERVER_DIR, WATCHERS_FILE, WATCHER_LOG_DIR } from "./paths.ts";
 import { VscodeService } from "./vscode/vscode.ts";
 import { VscodeInstaller } from "./vscode/install.ts";
 import { verifyVscodeServer } from "./vscode/providers.ts";
@@ -102,6 +102,7 @@ import { GitHubPreviews, ghGraphQL, previewPullRequestFetcher } from "./integrat
 import { DatadogOrgs } from "./integrations/datadog.ts";
 import { DatadogPreviews } from "./integrations/datadog-previews.ts";
 import { TaskSuggestionInputError, TaskSuggestionStore } from "./agent-tools/task-suggestions.ts";
+import { ArtifactInputError, ArtifactStore } from "./agent-tools/artifacts.ts";
 import { WatcherInputError, WatcherService } from "./agent-tools/watchers.ts";
 import { SecretFiles, SecretRequests } from "./agent-tools/secret-requests.ts";
 import { Questionnaires } from "./agent-tools/questionnaires.ts";
@@ -145,6 +146,7 @@ import { createThemeRoutes } from "./routes/themes.ts";
 import { createLocalPathRoutes } from "./routes/local-paths.ts";
 import { createAutomationRoutes } from "./routes/automation.ts";
 import { createTaskSuggestionRoutes } from "./routes/task-suggestions.ts";
+import { createArtifactRoutes } from "./routes/artifacts.ts";
 import { createWatcherRoutes } from "./routes/watchers.ts";
 import { createPiRoutes } from "./routes/pi.ts";
 import { createPowerRoutes } from "./routes/power.ts";
@@ -270,6 +272,7 @@ const { createSession, forkRequest, forkFromSession, startWorktreeSession, waitF
   readAttachments,
   subagents: () => subagents,
   taskSuggestions: () => taskSuggestions,
+  artifacts: () => artifacts,
   watchers: () => watchers,
   managedBrowser: () => managedBrowser,
 });
@@ -483,6 +486,11 @@ export const subagents = new SubagentService(liveSessions);
 // A chief's children belong to the project and machine its group states, not to the chief's own bot folder.
 subagents.botGroup = groupForBot;
 const taskSuggestions = new TaskSuggestionStore({ onChange: (id) => liveSessions.notifySnapshot(id) });
+export const artifacts = new ArtifactStore({
+  file: ARTIFACTS_FILE,
+  onChange: (id) => liveSessions.notifySnapshot(id),
+});
+export const artifactRoutes = createArtifactRoutes({ artifacts, readRegistry });
 export const watchers = new WatcherService({
   file: WATCHERS_FILE,
   logDir: WATCHER_LOG_DIR,
@@ -1117,6 +1125,7 @@ export const factoryRoutes = createFactoryRoutes({
   },
 });
 liveSessions.setTaskSuggestionProvider((id) => taskSuggestions.list(id));
+liveSessions.setArtifactProvider((id) => artifacts.summaries(id));
 /** A goal that is still active gets its next turn from the queue, never from a timer of its own. */
 liveSessions.setGoalContinuation((id) => claimGoalContinuation(id));
 /** The Task progress card is HUI's: the utility model writes it after each settled turn and every five minutes of a
@@ -1563,6 +1572,11 @@ registerAgentToolHandler(async (invocation) => {
     const caller = (await readRegistry()).find(({ id }) => id === invocation.callerSessionId);
     if (!caller) throw new TaskSuggestionInputError("Conversation no longer exists.");
     return taskSuggestions.tool(caller.id, invocation.action, invocation.params, caller.cwd, caller.worker);
+  }
+  if (invocation.action === "artifact") {
+    const caller = (await readRegistry()).find(({ id }) => id === invocation.callerSessionId);
+    if (!caller) throw new ArtifactInputError("Conversation no longer exists.");
+    return artifacts.tool(caller.id, invocation.params, caller.cwd);
   }
   if (invocation.action === "create_session") {
     return createSessionFromAgent(invocation.callerSessionId, invocation.params);

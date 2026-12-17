@@ -12,6 +12,7 @@ import { HuiElement } from "../lit/hui-element.ts";
 import { hasOpenWebAwesomePopup } from "../lib/web-awesome.ts";
 import { ariaShortcut, formatShortcut } from "../lib/shortcut-binding.ts";
 import { requestOpenSettings, settingsHref } from "../lib/open-settings.ts";
+import { onSessionArtifacts, sessionArtifactCount } from "../lib/artifacts-store.ts";
 import "./ui-sdk/menu.ts";
 import "./ui-sdk/tabs.ts";
 import type { HuiTab, HuiTabs } from "./ui-sdk/tabs.ts";
@@ -100,6 +101,7 @@ export class WorkPane extends HuiElement {
   /** Unsubscribes from the kinds' availability changes (a launcher's reason appears or goes away) and from a caption
    * that arrives after the tab was restored (a terminal's name). */
   private stopAvailability: (() => void)[] = [];
+  private stopArtifacts: (() => void) | undefined;
 
   override connectedCallback() {
     super.connectedCallback();
@@ -107,6 +109,9 @@ export class WorkPane extends HuiElement {
       ...(kind.onAvailabilityChange ? [kind.onAvailabilityChange(() => this.requestUpdate())] : []),
       ...(kind.onTitleChange ? [kind.onTitleChange(() => this.requestUpdate())] : []),
     ]);
+    this.stopArtifacts = onSessionArtifacts((id) => {
+      if (id === this.sessionId) this.requestUpdate();
+    });
     this.resizeObserver = new ResizeObserver(() => {
       const width = this.parentElement?.clientWidth ?? 0;
       if (width !== this.available) this.available = width;
@@ -117,6 +122,8 @@ export class WorkPane extends HuiElement {
   override disconnectedCallback() {
     for (const stop of this.stopAvailability) stop();
     this.stopAvailability = [];
+    this.stopArtifacts?.();
+    this.stopArtifacts = undefined;
     this.resizeObserver?.disconnect();
     this.resizeObserver = undefined;
     super.disconnectedCallback();
@@ -434,16 +441,23 @@ export class WorkPane extends HuiElement {
 
   private renderRail(views: ViewEntry[], active: string | undefined) {
     const shortcut = formatShortcut(WORK_PANE_TOGGLE_SHORTCUT);
+    const artifactCount = sessionArtifactCount(this.sessionId);
+    const artifactsOpen = views.some((view) => view.ref.kind === "artifacts");
+    const artifactsKind = !artifactsOpen && artifactCount > 0 ? workViewKind("artifacts") : undefined;
     return html`<div class="work-pane__rail">
       <button type="button" class="btn btn--ghost btn--icon work-pane__icon-btn hui-side-panel__icon-btn work-pane__expand" aria-label=${WORK_PANE_SHOW} aria-expanded="false"
         aria-keyshortcuts=${ariaShortcut(WORK_PANE_TOGGLE_SHORTCUT)} data-hui-tooltip=${`Show Work pane (${shortcut})`}
         @click=${() => this.toggle(true)}>${panelOpenIcon}</button>
       ${views.map((view) => {
         const title = view.kind.title(view.ref);
-        return html`<button type="button" class="btn btn--ghost btn--icon work-pane__icon-btn hui-side-panel__icon-btn" aria-label=${`Show ${title}`} data-hui-tooltip=${title}
+        const badge = view.ref.kind === "artifacts" && artifactCount > 0 ? artifactCount : 0;
+        return html`<button type="button" class="btn btn--ghost btn--icon work-pane__icon-btn hui-side-panel__icon-btn ${badge ? "work-pane__icon-btn--badged" : ""}" aria-label=${`Show ${title}`} data-hui-tooltip=${badge ? `${title} (${badge})` : title}
           aria-current=${view.key === active ? "true" : nothing}
-          @click=${() => { this.reveal(); this.activate(view.key); this.pendingFocus = { tab: this.tabValue(this.sessionId, view.key) }; }}>${view.kind.tabIcon?.(view.ref) ?? view.kind.icon}</button>`;
+          @click=${() => { this.reveal(); this.activate(view.key); this.pendingFocus = { tab: this.tabValue(this.sessionId, view.key) }; }}>${view.kind.tabIcon?.(view.ref) ?? view.kind.icon}${badge ? html`<span class="work-pane__rail-badge" aria-hidden="true">${badge}</span>` : nothing}</button>`;
       })}
+      ${artifactsKind ? html`<button type="button" class="btn btn--ghost btn--icon work-pane__icon-btn hui-side-panel__icon-btn work-pane__icon-btn--badged"
+        aria-label="Show Artifacts" data-hui-tooltip=${`Artifacts (${artifactCount})`}
+        @click=${() => { this.reveal(); this.onLaunch("artifacts"); }}>${artifactsKind.icon}<span class="work-pane__rail-badge" aria-hidden="true">${artifactCount}</span></button>` : nothing}
     </div>`;
   }
 

@@ -22,9 +22,10 @@ test("a conversation's Work pane starts at its rail and its empty state lists th
   await expect(pane.getByText("Open a view beside this conversation.")).toBeVisible();
   await expect(screen.getByRole("button", "Hide Work pane")).toBeVisible();
   await expect(show).toBeHidden();
+  const emptyLaunchers = [...launchers, "Artifacts"];
   const listed = await pane.getByRole("listitem").allTextContents();
-  expect(listed).toHaveLength(launchers.length);
-  for (const [index, name] of launchers.entries()) {
+  expect(listed).toHaveLength(emptyLaunchers.length);
+  for (const [index, name] of emptyLaunchers.entries()) {
     expect(listed[index]).toContain(name);
     expect(listed[index]).toMatch(/(?:⌥|Ctrl\+Alt|Alt\+)/u);
     const launcher = pane.getByRole("button", { name: new RegExp(`^${name}`, "u") });
@@ -223,9 +224,10 @@ test("on a narrow screen the Active panel selector lists the chat, the open view
   await message.fill("Draft kept in the chat");
   await expect(selector).toHaveAttribute("aria-label", /Chat/u);
   await selector.tap();
+  const narrowLaunchers = [...launchers, "Artifacts"];
   await expect(screen.getByText("Chat").last()).toBeVisible();
-  await expect(chooser().getByText(/^Open$/u)).toHaveCount(launchers.length);
-  for (const name of launchers) await expect(screen.getByText(name).first()).toBeVisible();
+  await expect(chooser().getByText(/^Open$/u)).toHaveCount(narrowLaunchers.length);
+  for (const name of narrowLaunchers) await expect(screen.getByText(name).first()).toBeVisible();
   await screen.getByText("New terminal").first().tap();
 
   await expect(pane.getByRole("tab")).toHaveCount(1);
@@ -237,7 +239,7 @@ test("on a narrow screen the Active panel selector lists the chat, the open view
 
   await selector.tap();
   await expect(chooser().getByText(/^Work$/u)).toHaveCount(1);
-  await expect(chooser().getByText(/^Open$/u)).toHaveCount(launchers.length);
+  await expect(chooser().getByText(/^Open$/u)).toHaveCount(narrowLaunchers.length);
   await screen.getByText("Terminal 1").first().tap();
   await expect(pane.getByRole("tab", "Terminal 1")).toHaveAttribute("aria-selected", "true");
   await screen.getByRole("button", "Back to chat").tap();
@@ -249,13 +251,13 @@ test("on a narrow screen the Active panel selector lists the chat, the open view
   await selector.tap();
   // The Browser's view is open, so its launcher is gone and the rest remain.
   await expect(chooser().getByText(/^Work$/u)).toHaveCount(2);
-  await expect(chooser().getByText(/^Open$/u)).toHaveCount(launchers.length - 1);
+  await expect(chooser().getByText(/^Open$/u)).toHaveCount(narrowLaunchers.length - 1);
   await screen.getByText("VS Code").first().tap();
   await expect(pane.getByRole("tab", "VS Code")).toBeVisible();
   await screen.getByRole("button", "Back to chat").tap();
   await selector.tap();
   await expect(chooser().getByText(/^Work$/u)).toHaveCount(3);
-  await expect(chooser().getByText(/^Open$/u)).toHaveCount(launchers.length - 2);
+  await expect(chooser().getByText(/^Open$/u)).toHaveCount(narrowLaunchers.length - 2);
   await screen.getByText("Browser").last().tap();
   await pane.getByRole("button", "Close Browser").tap();
   await expect(pane.getByRole("tab", "VS Code")).toBeVisible();

@@ -758,4 +758,51 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
       return factoryResult(await invoke("factory_dispatch", params));
     },
   });
+
+  pi.registerTool({
+    name: "artifact",
+    label: "Manage artifacts",
+    description: "Create, edit, show inline in chat, list, or remove live artifacts in this conversation's Artifacts panel so the operator can inspect progress while you work. Artifacts can be a pull request (`pr`), a Mermaid diagram (`mermaid`), an interactive HTML/SVG proof of concept (`html`), a screenshot/image/video/file (`media`), a Markdown document (`markdown`), or a link (`link`). Reuse the same `id` with `action: \"upsert\"` to update an existing artifact in place so it always reflects the current status. Pass `inline: true` on `upsert` or call `action: \"show\"` to display a live preview card right in the chat with a link to open it in the Artifacts side panel.",
+    promptSnippet: "Create, update, show inline, list or remove live artifacts in this conversation's Artifacts section",
+    promptGuidelines: [
+      "Use artifact to keep live, up-to-date artifacts in the conversation's Artifacts section so the operator can check them while you work: the pull request you are working on (`pr`), architecture or flow diagrams (`mermaid`), interactive HTML/SVG POCs (`html`), current screenshots or videos (`media`), Markdown notes (`markdown`), or external links (`link`).",
+      "Always reuse the same stable slug `id` (such as \"pr\", \"architecture\", \"poc\", \"current-status\") with `action: \"upsert\"` whenever things change so existing artifacts stay updated instead of duplicating stale entries. On an edit, omit unchanged fields to keep them.",
+      "Whenever you open or update a pull request, revise an architecture diagram or HTML POC, or capture a newer screenshot or video, update the corresponding artifact right away so the operator always sees the latest state.",
+      "To show an artifact live inline in the chat (with a link to the Artifacts side panel below it), pass `inline: true` on `upsert` or call `action: \"show\"` with its `id`. Silent background updates without `inline: true` update the Artifacts panel and any already-shown inline previews in place without cluttering the chat.",
+      "In Markdown replies you can also refer to any current artifact as `artifact:<id>` (inline code or plain text); HUI renders it as a clickable chip showing its live title and version that opens the Artifacts side panel focused on it.",
+      "For `html` artifacts, send an HTML or SVG fragment with optional <style> and <script> (up to 256 KiB, no full document or network calls), using HUI's theme variables (--surface, --card, --text, --muted, --border, --accent, etc.); inline scripts are syntax-checked.",
+      "For `media` artifacts, pass a local `path` (relative to the workspace or absolute); HUI stages a fresh copy on every upsert. Call `action: \"list\"` to inspect current artifacts and `action: \"remove\"` to delete obsolete ones.",
+    ],
+    parameters: Type.Object({
+      action: Type.Union([Type.Literal("upsert"), Type.Literal("show"), Type.Literal("list"), Type.Literal("remove")]),
+      id: Type.Optional(Type.String({ minLength: 1, maxLength: 64, description: "Stable slug for upsert/show/remove (e.g. \"pr\", \"architecture\", \"poc\", \"preview\"). Reuse the same id to edit an existing artifact." })),
+      kind: Type.Optional(Type.Union([
+        Type.Literal("pr"),
+        Type.Literal("mermaid"),
+        Type.Literal("html"),
+        Type.Literal("media"),
+        Type.Literal("markdown"),
+        Type.Literal("link"),
+      ], { description: "Artifact kind. Required when creating a new artifact; optional on edit to keep the current kind." })),
+      title: Type.Optional(Type.String({ minLength: 1, maxLength: 120, description: "Short card heading. Required on create; optional on edit." })),
+      summary: Type.Optional(Type.String({ maxLength: 500, description: "Optional status note shown under the title. Pass \"\" to clear." })),
+      content: Type.Optional(Type.String({ maxLength: 262_144, description: "Mermaid diagram source (`mermaid`), HTML/SVG fragment (`html`), or Markdown text (`markdown`)." })),
+      url: Type.Optional(Type.String({ minLength: 1, maxLength: 2_048, description: "Pull request URL (`pr`) or external http(s) URL (`link`)." })),
+      path: Type.Optional(Type.String({ minLength: 1, maxLength: 4_096, description: "Local file path for a `media` artifact (screenshot, image, video, audio or file). Re-staged on every upsert." })),
+      inline: Type.Optional(Type.Boolean({ description: "On upsert: when true, also show a live inline preview card in the chat with a link to open it in the Artifacts side panel." })),
+    }),
+    async execute(_toolCallId, params) {
+      const result = await invoke("artifact", params);
+      if (result?.status === "created" || result?.status === "updated" || result?.status === "shown") {
+        const art = result.artifact;
+        const verb = result.status === "created" ? "Created" : result.status === "updated" ? "Updated" : "Showing";
+        const suffix = result.inline ? " inline in chat" : "";
+        return {
+          content: [{ type: "text", text: `${verb} ${art?.kind ?? ""} artifact "${art?.id ?? ""}" (${art?.title ?? ""}, v${art?.version ?? 1})${suffix}.`.replace(/\s+/gu, " ") }],
+          details: result,
+        };
+      }
+      return output(result);
+    },
+  });
 }
