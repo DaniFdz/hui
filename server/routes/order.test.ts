@@ -4,6 +4,7 @@ import { DatadogError } from "../api/datadog.ts";
 import { JiraError } from "../api/jira.ts";
 import { PiError } from "../api/pi.ts";
 import { AskListResponse, CoordinationError, CoordinationSnapshot } from "../api/coordination.ts";
+import { FactoryError } from "../api/factory.ts";
 import { PromptImproveError } from "../api/prompt.ts";
 import { ToolsError } from "../api/tools.ts";
 import { ProviderError } from "../api/providers.ts";
@@ -36,6 +37,8 @@ process.env["XDG_CONFIG_HOME"] = join(root, "config");
 process.env["HUI_FACTORY_DIR"] = join(root, "factory");
 process.env["PI_CODING_AGENT_DIR"] = join(root, "agent");
 await mkdir(join(root, "config", "hui"), { recursive: true });
+// The factory routes are gated behind labs.factory; the key is on in this gateway's settings before the module loads.
+await writeFile(join(root, "config", "hui", "settings.json"), `${JSON.stringify({ labs: { factory: true } }, null, 2)}\n`, "utf8");
 const { middleware } = await import("../hui.ts");
 const { stopBackend } = await import("../backend.ts");
 
@@ -160,6 +163,19 @@ const CASES: Case[] = [
   ["POST /__hui/coordination/sessions/missing/supervisor", 400, ["error"], true],
   ["GET /__hui/coordination/sessions/missing/supervisor", 405, ["error"], true],
   ["GET /__hui/factory/state", 200, ["counts", "decisions", "followups", "lanes", "revision"], false],
+  ["GET /__hui/factory/lanes", 200, ["lanes"], false],
+  ["GET /__hui/factory/decisions", 200, ["decisions"], false],
+  ["POST /__hui/factory/lanes/missing/pause", 404, ["code", "error"], true],
+  ["POST /__hui/factory/lanes/missing/resume", 404, ["code", "error"], true],
+  ["POST /__hui/factory/lanes/missing/steer", 400, ["code", "error"], true],
+  ["POST /__hui/factory/lanes/missing/takeover", 404, ["code", "error"], true],
+  ["POST /__hui/factory/draft-spec", 400, ["code", "error"], true],
+  ["GET /__hui/factory/drafts/missing", 404, ["code", "error"], true],
+  ["GET /__hui/factory/followups", 200, ["followups"], false],
+  ["GET /__hui/factory/followups?group=missing", 200, ["followups"], false],
+  ["POST /__hui/factory/followups/missing/promote", 404, ["code", "error"], true],
+  ["POST /__hui/factory/followups/missing/dismiss", 404, ["code", "error"], true],
+  ["POST /__hui/factory/followups/missing/assign", 404, ["code", "error"], true],
   ["GET /__hui/missing", 404, ["error"], true],
   ["GET /missing", 404, null, false],
 ];
@@ -206,6 +222,7 @@ async function answer(request: string, init: RequestInit = {}): Promise<[number,
     if (path.startsWith("/__hui/datadog")) expectSchema(DatadogError, body);
     if (path.startsWith("/__hui/asks") || /^\/__hui\/coordination\/sessions\//u.test(path)) expectSchema(CoordinationError, body);
     if (path.startsWith("/__hui/jira") || /\/jira(?:\/|$)/u.test(path)) expectSchema(JiraError, body);
+    if (path.startsWith("/__hui/factory/")) expectSchema(FactoryError, body);
     if (/^\/__hui\/(?:session-groups(?:\/[^/]+)?|sessions(?:\/[^/]+(?:\/(?:prompt|steer|follow-up|continue|compact|reload|abort|rewind|resume|question|fork|fast|connect|time-split))?)?)$/u.test(path)) expectSchema(SessionError, body);
   }
   if (response.status === 200) {

@@ -7,50 +7,73 @@
  * always describes state that is on disk, and a transition that emitted nothing and changed nothing writes nothing.
  * A transition returns a copy of its value, and each subscriber is handed its own copy of the committed state, so no
  * caller can mutate what the store holds. A file that is missing (ENOENT), unparseable or written by another format
- * version reads as an empty state instead of throwing, and the next write replaces it; any other read error is the
- * caller's to see, so a permission or I/O failure can never be mistaken for an empty state and overwritten. Membership
- * maps are written and read one own property at a time, so a name like `__proto__` can never reach a prototype.
+ * version reads as an empty state instead of throwing, and the next write preserves the file it could not read by
+ * renaming it to a unique `<file>.corrupt-<timestamp>` sibling before the fresh document replaces it, so nothing the
+ * store could not understand is ever destroyed; a file that was simply absent has nothing to preserve. Any other read
+ * error is the caller's to see, so a permission or I/O failure can never be mistaken for an empty state and
+ * overwritten. Membership maps are written and read one own property at a time, so a name like `__proto__` can never
+ * reach a prototype. Lanes, decisions, artifacts, follow-ups, drafts and group bindings all live in that one document;
+ * a draft or a follow-up that no longer makes sense on a read is dropped rather than guessed at, and a lane read back
+ * without a leader session or a pause simply has neither.
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { FACTORY_STATE_FILE } from "../paths.ts";
 import {
+  FACTORY_DRAFT_FIELD_LIMIT,
+  FACTORY_DRAFT_SOURCE_SESSION_LIMIT,
+  FACTORY_DRAFT_SPEC_LIMIT,
+  FACTORY_DRAFT_TITLE_LIMIT,
+  FACTORY_LEADER_SESSION_ID_LIMIT,
   FACTORY_STATE_VERSION,
   FACTORY_TRANSITION_DETAIL_LIMIT,
   FactoryValidationError,
   answerDecision,
+  assignFollowup,
   capArtifacts,
   capDecisions,
+  capDrafts,
   capFollowups,
   capLanes,
+  claimDraft,
   closeLane,
   completeStage,
+  createDraft,
   createLane,
+  dismissDraft,
   dismissFollowup,
   emptyFactoryState,
   escalate,
   isReservedStateKey,
   loopTo,
+  pauseLane,
   promoteFollowup,
   raiseDecision,
   recordArtifact,
   recordFollowup,
   recordVerdict,
+  resumeLane,
+  setLeaderSession,
   updateLaneWorktree,
 } from "./state-machine.ts";
 import type {
   AnswerDecisionInput,
+  AssignFollowupInput,
+  ClaimDraftInput,
   CloseLaneInput,
   CompleteStageInput,
+  CreateDraftInput,
   CreateLaneInput,
+  DismissDraftInput,
   DismissFollowupInput,
   EscalateInput,
   FactoryArtifact,
   FactoryContext,
   FactoryDecision,
+  FactoryDraft,
   FactoryEvent,
   FactoryFollowup,
   FactoryGroupBinding,
@@ -59,11 +82,14 @@ import type {
   FactoryTransition,
   FactoryVerdict,
   LoopToInput,
+  PauseLaneInput,
   PromoteFollowupInput,
   RaiseDecisionInput,
   RecordArtifactInput,
   RecordFollowupInput,
   RecordVerdictInput,
+  ResumeLaneInput,
+  SetLeaderSessionInput,
   UpdateLaneWorktreeInput,
 } from "./state-machine.ts";
 import { FACTORY_LANE_LOOP_EVENT_LIMIT, FACTORY_LANE_STAGE_RUN_LIMIT, FACTORY_LANE_TRANSITION_LIMIT, FACTORY_LANE_VERDICT_LIMIT } from "./state-machine.ts";
@@ -102,6 +128,12 @@ function laneValue(value: unknown): FactoryLane | undefined {
   lane.transitions = Array.isArray(lane.transitions)
     ? lane.transitions.slice(-FACTORY_LANE_TRANSITION_LIMIT).flatMap((each) => transitionValue(each) ?? [])
     : [];
+  // A leader session id is what the validated tools compare a caller against: only a non-empty one is kept, so a lane
+  // read back from a damaged document has no leader yet instead of a blank id nothing can ever match.
+  if (typeof lane.leaderSessionId !== "string" || lane.leaderSessionId.trim() === "") delete lane.leaderSessionId;
+  else lane.leaderSessionId = lane.leaderSessionId.trim().slice(0, FACTORY_LEADER_SESSION_ID_LIMIT);
+  // A lane read back carrying no pause string was never paused, and one whose pause cannot be named is not paused either.
+  if (typeof lane.pausedAt !== "string" || lane.pausedAt === "") delete lane.pausedAt;
   return lane;
 }
 
@@ -128,6 +160,8 @@ function followupValue(value: unknown): FactoryFollowup | undefined {
   if (typeof value["id"] !== "string" || typeof value["laneId"] !== "string" || typeof value["title"] !== "string") return undefined;
   const status = value["status"];
   const promoted = value["promoted"] === true || status === "promoted";
+  // An assignment is only meaningful with the lane it names: a stored time with no target is dropped with it.
+  const assignedTo = typeof value["assignedTo"] === "string" && value["assignedTo"] !== "" ? value["assignedTo"] : undefined;
   return {
     id: value["id"],
     laneId: value["laneId"],
@@ -142,6 +176,47 @@ function followupValue(value: unknown): FactoryFollowup | undefined {
     ...(typeof value["promotedAt"] === "string" ? { promotedAt: value["promotedAt"] } : {}),
     ...(typeof value["promotedTo"] === "string" ? { promotedTo: value["promotedTo"] } : {}),
     ...(typeof value["promoteRequestId"] === "string" ? { promoteRequestId: value["promoteRequestId"] } : {}),
+    ...(assignedTo !== undefined ? { assignedTo } : {}),
+    ...(assignedTo !== undefined && typeof value["assignedAt"] === "string" ? { assignedAt: value["assignedAt"] } : {}),
+  };
+}
+
+/**
+ * A stored draft, kept only when its identity, its title, its spec and its status all survive a read. A draft is a spec
+ * the operator is about to confirm, so anything else — another status, a missing spec — is dropped rather than
+ * guessed at, and lengths come back within the same caps a new draft has.
+ */
+function draftValue(value: unknown): FactoryDraft | undefined {
+  if (!isRecord(value)) return undefined;
+  const id = value["id"];
+  if (typeof id !== "string" || id === "") return undefined;
+  const title = value["title"];
+  const spec = value["spec"];
+  if (typeof title !== "string" || title.trim() === "") return undefined;
+  if (typeof spec !== "string" || spec.trim() === "") return undefined;
+  const status = value["status"];
+  if (status !== "pending" && status !== "claimed" && status !== "dismissed") return undefined;
+  const createdAt = typeof value["createdAt"] === "string" ? value["createdAt"] : new Date(0).toISOString();
+  const text = (key: string, max: number): string | undefined => {
+    const raw = value[key];
+    return typeof raw === "string" && raw.trim() !== "" ? raw.trim().slice(0, max) : undefined;
+  };
+  const pipeline = text("pipeline", FACTORY_DRAFT_FIELD_LIMIT);
+  const pool = text("pool", FACTORY_DRAFT_FIELD_LIMIT);
+  const sourceSessionId = text("sourceSessionId", FACTORY_DRAFT_SOURCE_SESSION_LIMIT);
+  return {
+    id,
+    title: title.trim().slice(0, FACTORY_DRAFT_TITLE_LIMIT),
+    spec: spec.trim().slice(0, FACTORY_DRAFT_SPEC_LIMIT),
+    group: text("group", FACTORY_DRAFT_FIELD_LIMIT) ?? "default",
+    ...(pipeline !== undefined ? { pipeline } : {}),
+    ...(pool !== undefined ? { pool } : {}),
+    status,
+    ...(sourceSessionId !== undefined ? { sourceSessionId } : {}),
+    createdAt,
+    updatedAt: typeof value["updatedAt"] === "string" ? value["updatedAt"] : createdAt,
+    ...(typeof value["claimedAt"] === "string" ? { claimedAt: value["claimedAt"] } : {}),
+    ...(typeof value["dismissedAt"] === "string" ? { dismissedAt: value["dismissedAt"] } : {}),
   };
 }
 
@@ -166,6 +241,30 @@ function bindingValue(value: unknown): FactoryGroupBinding | undefined {
   return binding;
 }
 
+/** How a ledger file's text reads against this build's format: the version it reads, one written by another version,
+ * or one that cannot be read as a state document at all. */
+export type FactoryLedgerReading =
+  | { kind: "ok" }
+  | { kind: "unknown-version"; version: unknown }
+  | { kind: "unreadable"; reason: string };
+
+/**
+ * Classify one ledger file's text without building a state from it. `parseFactoryState` answers an empty state for
+ * anything but this build's version, so the store and `hui doctor` ask this first to tell a file worth preserving —
+ * moved aside instead of overwritten or silently replaced — from one a fresh build reads.
+ */
+export function classifyFactoryLedger(source: string): FactoryLedgerReading {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(source);
+  } catch (error) {
+    return { kind: "unreadable", reason: `is not valid JSON: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  if (!isRecord(raw)) return { kind: "unreadable", reason: "does not hold a JSON object" };
+  if (raw["version"] !== FACTORY_STATE_VERSION) return { kind: "unknown-version", version: raw["version"] };
+  return { kind: "ok" };
+}
+
 /** Read a state document. Anything unusable — bad JSON, another version, the wrong shape — is an empty state. */
 export function parseFactoryState(source: string): FactoryState {
   let raw: unknown;
@@ -182,6 +281,7 @@ export function parseFactoryState(source: string): FactoryState {
     decisions: (Array.isArray(raw["decisions"]) ? raw["decisions"] : []).flatMap((value) => decisionValue(value) ?? []),
     artifacts: (Array.isArray(raw["artifacts"]) ? raw["artifacts"] : []).flatMap((value) => artifactValue(value) ?? []),
     followups: (Array.isArray(raw["followups"]) ? raw["followups"] : []).flatMap((value) => followupValue(value) ?? []),
+    drafts: (Array.isArray(raw["drafts"]) ? raw["drafts"] : []).flatMap((value) => draftValue(value) ?? []),
     groupBindings: {},
   };
   for (const [group, value] of Object.entries(isRecord(raw["groupBindings"]) ? raw["groupBindings"] : {})) {
@@ -197,10 +297,11 @@ export function parseFactoryState(source: string): FactoryState {
   capLanes(state);
   capArtifacts(state);
   capFollowups(state);
+  capDrafts(state);
   return state;
 }
 
-/** `<factory>/factory.json`: every lane, decision, artifact, follow-up and group binding, one writer at a time. */
+/** `<factory>/factory.json`: every lane, decision, artifact, follow-up, draft and group binding, one writer at a time. */
 export class FactoryStore {
   readonly #file: string;
   readonly #now: () => Date;
@@ -208,6 +309,8 @@ export class FactoryStore {
   #state: FactoryState | undefined;
   #loading: Promise<FactoryState> | undefined;
   #queue: Promise<unknown> = Promise.resolve();
+  /** Set when the file this store read could not be read as this build's ledger: the next write preserves it first. */
+  #preserveLedger = false;
   readonly #listeners = new Set<(update: FactoryStoreUpdate) => void>();
 
   constructor(options: { file?: string; now?: () => Date; uuid?: () => string } = {}) {
@@ -312,6 +415,39 @@ export class FactoryStore {
     return this.update((state) => dismissFollowup(state, input));
   }
 
+  /** Hand a follow-up to a lane. The follow-up's status is the operator's to settle, so assigning leaves it alone. */
+  async assignFollowup(input: AssignFollowupInput): Promise<FactoryFollowup> {
+    return this.update((state, ctx) => assignFollowup(state, input, ctx));
+  }
+
+  /** Record or clear the Pi Durable conversation that leads a lane. */
+  async setLeaderSession(input: SetLeaderSessionInput): Promise<FactoryLane> {
+    return this.update((state, ctx) => setLeaderSession(state, input, ctx));
+  }
+
+  /** Pause a running or waiting lane: it keeps its stage run and waiting card, and nothing else moves it. */
+  async pauseLane(input: PauseLaneInput): Promise<FactoryLane> {
+    return this.update((state, ctx) => pauseLane(state, input, ctx));
+  }
+
+  /** Put a paused lane back to work, or back to the card it waits on. */
+  async resumeLane(input: ResumeLaneInput): Promise<FactoryLane> {
+    return this.update((state, ctx) => resumeLane(state, input, ctx));
+  }
+
+  /** Record a pending draft of a lane's spec. A draft is never a lane: nothing here creates one. */
+  async createDraft(input: CreateDraftInput): Promise<FactoryDraft> {
+    return this.update((state, ctx) => createDraft(state, input, ctx));
+  }
+
+  async claimDraft(input: ClaimDraftInput): Promise<FactoryDraft> {
+    return this.update((state, ctx) => claimDraft(state, input, ctx));
+  }
+
+  async dismissDraft(input: DismissDraftInput): Promise<FactoryDraft> {
+    return this.update((state, ctx) => dismissDraft(state, input, ctx));
+  }
+
   async closeLane(input: CloseLaneInput): Promise<FactoryLane> {
     return this.update((state, ctx) => closeLane(state, input, ctx));
   }
@@ -359,7 +495,8 @@ export class FactoryStore {
   }
 
   /** Read the state file. Only a missing file is an empty state; any other read error is rethrown instead of read
-   * as empty, so an unreadable file is never replaced by the next write. */
+   * as empty, so an unreadable file is never replaced by the next write. A file that is there but cannot be read as
+   * this build's ledger is remembered, so the first write after it moves it aside before writing a fresh document. */
   async #read(): Promise<FactoryState> {
     let source: string;
     try {
@@ -368,6 +505,7 @@ export class FactoryStore {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyFactoryState();
       throw error;
     }
+    if (classifyFactoryLedger(source).kind !== "ok") this.#preserveLedger = true;
     return parseFactoryState(source);
   }
 
@@ -375,7 +513,38 @@ export class FactoryStore {
     const body = `${JSON.stringify(state, null, 2)}\n`;
     const temporary = `${this.#file}.${this.#uuid()}.tmp`;
     await mkdir(dirname(this.#file), { recursive: true });
+    // Preserve what this build could not read before the fresh document takes its place, so no ledger is ever
+    // dropped by a store that simply did not understand it.
+    if (this.#preserveLedger) {
+      await this.#preserveUnreadableLedger();
+      this.#preserveLedger = false;
+    }
     await writeFile(temporary, body, { mode: 0o600 });
     await rename(temporary, this.#file);
+  }
+
+  /**
+   * Move a ledger this build could not read or does not know the version of aside as `<file>.corrupt-<timestamp>`, so
+   * the next write starts a fresh document with what was there kept beside it. The backup name is unique: a name
+   * already taken (an earlier run's, or a second one in the same second) takes the next free numeric suffix instead
+   * of overwriting it, bounded so a directory that refuses every name fails the write instead of looping. A file that
+   * is already gone has nothing to preserve.
+   */
+  async #preserveUnreadableLedger(): Promise<void> {
+    const stamp = this.#now().toISOString().replace(/[:.]/gu, "-");
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const target = attempt === 0 ? `${this.#file}.corrupt-${stamp}` : `${this.#file}.corrupt-${stamp}-${attempt}`;
+      const taken = await access(target).then(() => true, () => false);
+      if (taken) continue;
+      try {
+        await rename(this.#file, target);
+      } catch (error) {
+        // Nothing left to preserve: the file went away between the read and this write.
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+        throw error;
+      }
+      return;
+    }
+    throw new Error(`The unreadable ledger at ${this.#file} could not be preserved: every backup name was taken.`);
   }
 }

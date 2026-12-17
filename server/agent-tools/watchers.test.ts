@@ -759,3 +759,31 @@ test("watcherScript quotes paths and records the command's status", () => {
   assert.match(script, />> '\/tmp\/it'\\''s here\.log' 2>&1/u);
   assert.match(script, /printf '%s\\n' "\$\?" > '\/tmp\/it'\\''s here\.exit'/u);
 });
+
+test("onSettled is told once per settle and never for a running or stopped watcher", async (t) => {
+  const settled: Array<{ id: string; sessionId: string; state: string; exitCode?: number }> = [];
+  const { service } = await fixture(t, {
+    onSettled: (watcher, sessionId) => {
+      settled.push({ id: watcher.id, sessionId, state: watcher.state, ...(watcher.exitCode !== undefined ? { exitCode: watcher.exitCode } : {}) });
+    },
+  });
+  const running = await service.start("alpha", { purpose: "Still waiting", command: "sleep 30" });
+  await service.stop("alpha", running.id);
+  assert.deepEqual(settled, [], "a running watcher and an operator stop settle nothing");
+
+  const done = await service.start("alpha", { purpose: "Quick success", command: "printf 'ok\\n'" });
+  const failed = await service.start("alpha", { purpose: "Quick failure", command: "exit 3" });
+  await waitFor(() => settled.length >= 2);
+  assert.deepEqual(settled, [
+    { id: done.id, sessionId: "alpha", state: "done", exitCode: 0 },
+    { id: failed.id, sessionId: "alpha", state: "failed", exitCode: 3 },
+  ]);
+  // A third watcher's own settle proves polling ran past both again: each settle was told exactly once.
+  const third = await service.start("alpha", { purpose: "Later settle", command: "printf 'later\\n'" });
+  await waitFor(() => settled.length >= 3);
+  assert.deepEqual(settled, [
+    { id: done.id, sessionId: "alpha", state: "done", exitCode: 0 },
+    { id: failed.id, sessionId: "alpha", state: "failed", exitCode: 3 },
+    { id: third.id, sessionId: "alpha", state: "done", exitCode: 0 },
+  ]);
+});

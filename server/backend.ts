@@ -21,6 +21,7 @@ import {
   botRegistry,
   bots,
   datadogOrgs,
+  factoryEngine,
   githubCli,
   macPower,
   managedBrowser,
@@ -68,6 +69,18 @@ function initializeWatchers(): void {
         summary: error instanceof Error ? error.message : "Could not recover watchers.",
       });
     });
+}
+
+/** Software Factory lanes: recover every running lane whose leader is not live, then arm the stall check. */
+function initializeFactory(): void {
+  void factoryEngine.start().catch((error: unknown) => {
+    recordDiagnosticEvent({
+      area: "session",
+      level: "error",
+      action: "factory_recovery_failed",
+      summary: error instanceof Error ? error.message : "Could not recover Software Factory lanes.",
+    });
+  });
 }
 
 /** What a start may be told: the clock the automation store keeps, and whether to seed the bots HUI ships (a
@@ -132,6 +145,7 @@ async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
   }));
   initializeWatchers();
   initializeSubagents();
+  initializeFactory();
   // Triggers: what waited for a cooldown across the restart goes out once its cooldown ends.
   void triggers.start().catch((error: unknown) => recordDiagnosticEvent({
     area: "session", level: "warning", action: "triggers_start_failed", summary: "Bots' triggers did not start",
@@ -287,6 +301,7 @@ export async function stopBackend(): Promise<void> {
     await triggers.stop();
     automation.dispose();
     automationClockBinding.reset();
+    factoryEngine.stop();
     subagents.dispose();
     await watchers.dispose();
     secretRequests.dispose();

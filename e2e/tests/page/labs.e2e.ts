@@ -1,10 +1,10 @@
-/** Labs' Dense observability packs Activity and Logs rows closer and restores the normal spacing when off, and its Detailed debug adds Debug's Runtime detail with the heap total and snapshot time, changes no PI configuration, and both switches survive a reload (PAGE-022, PAGE-023). */
+/** Labs' Dense observability packs Activity and Logs rows closer and restores the normal spacing when off, its Detailed debug adds Debug's Runtime detail with the heap total and snapshot time, changes no PI configuration, and its Software Factory switch saves the preview opt-in and survives a reload; every switch survives a reload (PAGE-022, PAGE-023, FACTORY-001). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 
 /** The switch flips optimistically; wait for the settings write before a reload reads it. */
-async function settleLab(hui: Hui, key: "denseObservability" | "detailedDebug", value: boolean): Promise<void> {
-  await expect.poll(async () => (await hui.api<{ labs: { denseObservability: boolean; detailedDebug: boolean } }>("GET", "/__hui/settings")).labs[key]).toBe(value);
+async function settleLab(hui: Hui, key: "denseObservability" | "detailedDebug" | "factory", value: boolean): Promise<void> {
+  await expect.poll(async () => (await hui.api<{ labs: { denseObservability: boolean; detailedDebug: boolean; factory: boolean } }>("GET", "/__hui/settings")).labs[key]).toBe(value);
 }
 
 const usage = { sessions: 0, filesRead: 0, records: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0, costUsd: null, models: [], unavailable: [] };
@@ -116,4 +116,19 @@ test("Detailed debug adds Debug's Runtime detail with the heap total and snapsho
   await crafted("/debug");
   await expect(screen.getByText("Snapshots", { exact: true })).toBeVisible();
   await expect(detail).toBeHidden();
+});
+
+test("Labs' Software Factory switch saves labs.factory true, stays on after a reload, and saves false again when it is turned off", { tags: ["FACTORY-001"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const factory = screen.getByRole("switch", "Software Factory (Preview)");
+  await hui.open("/labs");
+  await hui.flip(factory);
+  await expect(factory).toBeChecked();
+  await settleLab(hui, "factory", true);
+
+  await hui.reload();
+  await expect(factory).toBeChecked();
+
+  await hui.flip(factory);
+  await expect(factory).toBeChecked({ checked: false });
+  await settleLab(hui, "factory", false);
 });

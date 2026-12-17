@@ -75,6 +75,15 @@ export const SessionDefaults = Type.Object({
 }, { $id: "SessionDefaults" });
 export type SessionDefaults = Static<typeof SessionDefaults>;
 
+/**
+ * Software Factory settings: `nodeRoutes` maps a pipeline node id to the subagent route name its attempts run on,
+ * overriding the pipeline's own route per node. Empty runs every node on its pipeline's route.
+ */
+export const FactorySettings = Type.Object({
+  nodeRoutes: Type.Record(Type.String(), Type.String()),
+}, { $id: "FactorySettings" });
+export type FactorySettings = Static<typeof FactorySettings>;
+
 /** HUI's default reasoning is one of PI's levels: Ultra is the orchestrating session's own choice. */
 const SavedReasoningLevel = Type.Exclude(ThinkingLevel, Type.Literal("ultra"));
 
@@ -123,7 +132,9 @@ export const Settings = Type.Object({
   disabledPlugins: Type.Immutable(Type.Array(Type.Object({
     id: Type.String(), name: Type.String(), kind: Type.Union([Type.Literal("package"), Type.Literal("extension")]),
   }))),
-  labs: Type.Object({ denseObservability: Type.Boolean(), detailedDebug: Type.Boolean() }),
+  labs: Type.Object({ denseObservability: Type.Boolean(), detailedDebug: Type.Boolean(), factory: Type.Boolean() }),
+  /** Software Factory settings; see `FactorySettings`. */
+  factory: FactorySettings,
 }, { $id: "Settings" });
 export type Settings = Static<typeof Settings>;
 

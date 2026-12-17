@@ -156,6 +156,36 @@ test("a push subject must name an address a push service can use", () => {
   }
 });
 
+test("the Software Factory Labs flag is off unless explicitly true", () => {
+  assert.equal(DEFAULT_SETTINGS.labs.factory, false);
+  assert.equal(normalizeSettings({ labs: { factory: "yes" } }).labs.factory, false);
+  assert.equal(normalizeSettings({ labs: { factory: 1 } }).labs.factory, false);
+  assert.equal(normalizeSettings({ labs: { factory: true } }).labs.factory, true);
+});
+
+test("factory node routes keep bounded node ids and route names, trimming names and capping the map", () => {
+  const routes = (nodeRoutes: unknown) => normalizeSettings({ factory: { nodeRoutes } }).factory.nodeRoutes;
+  assert.deepEqual(routes(undefined), {});
+  assert.deepEqual(routes(null), {});
+  assert.deepEqual(routes(["plan"]), {});
+  assert.deepEqual(routes({
+    plan: " planner ",
+    implement: "worker",
+    "bad key": "worker",
+    "bad/name": "worker",
+    "café": "worker",
+    ["x".repeat(41)]: "worker",
+    review: "",
+    pr: "bad route",
+    shepherd: 7,
+  }), { plan: "planner", implement: "worker" });
+  assert.deepEqual(routes({ verify: "vérificateur" }), { verify: "vérificateur" }, "a route name keeps unicode letters");
+  const many = Object.fromEntries(Array.from({ length: 70 }, (_, index) => [`node-${index}`, "worker"]));
+  assert.deepEqual(Object.keys(routes(many)), Array.from({ length: 64 }, (_, index) => `node-${index}`), "capped at 64 entries");
+  const settings = normalizeSettings({ factory: { nodeRoutes: { plan: "planner" } } });
+  assert.deepEqual(normalizeSettings(settings).factory.nodeRoutes, { plan: "planner" }, "round-trips");
+});
+
 const fixtures: { input: unknown; expected: ReturnType<typeof normalizeSettings> }[] = JSON.parse(readFileSync(new URL("./hui-settings.fixture.json", import.meta.url), "utf8"));
 
 test("hui-settings preserves the shared runtime fixtures", () => {

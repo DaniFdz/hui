@@ -65,7 +65,9 @@ type OriginalSettings = {
   labs: {
     denseObservability: boolean;
     detailedDebug: boolean;
+    factory: boolean;
   };
+  factory: { nodeRoutes: Record<string, string> };
 };
 
 type OriginalBrowserSettings = {

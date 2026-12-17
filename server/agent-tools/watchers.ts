@@ -18,7 +18,9 @@
  * that keeps waiting. A watcher started with `keepRunning` starts again once its
  * death is proven. A watcher that ends by itself, or is found dead, writes one
  * automated event into its conversation so the agent that waits for it learns
- * the wait is over. */
+ * the wait is over, and an optional `onSettled(watcher, sessionId)` callback is
+ * told once per settle beside that announcement (never for a running watcher,
+ * never twice for one settle). */
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
@@ -131,6 +133,9 @@ export type WatcherServiceOptions = {
   sessions?: WatcherSessions;
   /** Test seam: the conversation registry, to name the session to wake. */
   readRegistry?: typeof readRegistry;
+  /** Called once when a watcher settles (`done`, `failed` or `dead`), beside the conversation's own event: the
+   * gateway's hook for what a settled wait means. Never called for a running watcher, and a failure is ignored. */
+  onSettled?: (watcher: Watcher, sessionId: string) => void | Promise<void>;
 };
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
@@ -429,6 +434,9 @@ export class WatcherService {
   readonly #ownsProcess: (pid: number, startedAtMs: number, script: string) => Promise<boolean | undefined>;
   readonly #sessions: WatcherSessions;
   readonly #readRegistry: typeof readRegistry;
+  readonly #onSettled: ((watcher: Watcher, sessionId: string) => void | Promise<void>) | undefined;
+  /** Watchers whose settle was handed to `onSettled`, by watcher id and the settle it fired for: one call per settle. */
+  #settled = new Map<string, string>();
   #records = new Map<string, WatcherRecord>();
   #views = new Map<string, Watcher>();
   /** One mutation chain per watcher, so a card and an agent cannot stop,
@@ -457,6 +465,7 @@ export class WatcherService {
     this.#ownsProcess = options.ownsProcess ?? ownsProcess;
     this.#sessions = options.sessions ?? liveSessions;
     this.#readRegistry = options.readRegistry ?? readRegistry;
+    this.#onSettled = options.onSettled;
   }
 
   /** Loads the registry, reconciles it with reality and starts polling. A
@@ -472,7 +481,10 @@ export class WatcherService {
       // A settle from before this start was announced by the gateway that watched
       // it end; one that happened while HUI was stopped carries `interrupted` and
       // is announced by the first poll.
-      if (REPORTED_STATES.has(view.state) && !record.interrupted) record.reportedAt = new Date(this.#now()).toISOString();
+      if (REPORTED_STATES.has(view.state) && !record.interrupted) {
+        record.reportedAt = new Date(this.#now()).toISOString();
+        this.#settled.set(record.id, this.#settleKey(view));
+      }
     }
     this.#started = true;
     this.#timer = setInterval(() => void this.#poll(), this.#pollMs);
@@ -635,6 +647,7 @@ export class WatcherService {
 
   async #relaunch(record: WatcherRecord): Promise<void> {
     await rm(this.#exitPath(record.id), { force: true });
+    this.#settled.delete(record.id);
     delete record.stoppedAt;
     delete record.reportedAt;
     delete record.interrupted;
@@ -656,6 +669,7 @@ export class WatcherService {
       this.#records.delete(id);
       this.#views.delete(id);
       this.#versions.delete(id);
+      this.#settled.delete(id);
       await Promise.all([
         rm(this.#exitPath(record.id), { force: true }),
         rm(this.#scriptPath(record.id), { force: true }),
@@ -693,6 +707,7 @@ export class WatcherService {
         this.#records.delete(record.id);
         this.#views.delete(record.id);
         this.#versions.delete(record.id);
+        this.#settled.delete(record.id);
         await Promise.all([
           rm(this.#exitPath(record.id), { force: true }),
           rm(this.#scriptPath(record.id), { force: true }),
@@ -768,9 +783,32 @@ export class WatcherService {
       // A keep-running watcher found dead starts again instead of ending, so
       // only one that stays dead tells its conversation.
       const revived = view.state === "dead" && record.keepRunning ? await this.#revive(record) : false;
-      if (!revived) await this.#report(record, view);
+      if (!revived) {
+        await this.#report(record, view);
+        if (this.#records.get(record.id) === record) this.#notifySettled(record, view);
+      }
     }
     for (const sessionId of changed) this.#onChange(sessionId);
+  }
+
+  /** One settle's identity: its state and the moment it ended (or started, for a death found with no exit record). */
+  #settleKey(view: Watcher): string {
+    return `${view.state}:${view.endedAt ?? view.startedAt}`;
+  }
+
+  /** Tell `onSettled` about one settle, once: a running watcher never fires it, and a relaunched watcher's next
+   * settle is a settle of its own. */
+  #notifySettled(record: WatcherRecord, view: Watcher): void {
+    if (!REPORTED_STATES.has(view.state)) return;
+    const key = this.#settleKey(view);
+    if (this.#settled.get(record.id) === key) return;
+    this.#settled.set(record.id, key);
+    if (!this.#onSettled) return;
+    try {
+      void Promise.resolve(this.#onSettled(view, record.sessionId)).catch(() => undefined);
+    } catch {
+      // A callback's own failure never breaks the poll.
+    }
   }
 
   /** Tells the conversation once that this watcher ended. HUI reports a settle it

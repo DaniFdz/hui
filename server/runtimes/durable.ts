@@ -25,6 +25,7 @@ import { botTurnOrigin, type BotTurnOrigin } from "./turn-origins.ts";
 import { resolveCommandReference } from "./command-references.ts";
 import type { RuntimeInspection } from "./types.ts";
 import { durableContext as context, durableHost, modelCallable, type DurableHost } from "./durable-host.ts";
+import { factoryLaneToolRemovals } from "./durable-tools.ts";
 import { CallEntry } from "./turn-origins.ts";
 import { skillBlock, type BotChat, type OfferedTool, type ToolOrigin } from "./durable-offer.ts";
 import { QuestionBox, type QuestionDraft } from "./question-box.ts";
@@ -416,9 +417,12 @@ export class DurableSession implements RuntimeSession, ExtensionSession, BotChat
    * conversation has OptChat, `message_bot` and a bot's own tools when it is a bot's chat (`message_bot` alone for any
    * other conversation), and drops the browser when Settings turns it off and notify_user unless Settings turns it on. A bot's chat goes without the tools the operator turned off, without its own tools while
    * it has no use for them (`bots/durable-access.ts`), and without the HUI tools that act on another machine than this
-   * host's (`gatewayOnlyTools`, on a worker), which it is never offered. Codemode, in the default selection, goes with
-   * Settings → Tools → Codemode off, or a bot's chat that has it turned off. Applies per conversation, at start and on
-   * every change. */
+   * host's (`gatewayOnlyTools`, on a worker), which it is never offered. A conversation's Factory role decides which
+   * of the four validated lane tools it is offered: a lane leader all four, a node subagent of a lane
+   * `factory_escalate` alone, every other conversation none of them (the gateway refuses every other caller too),
+   * while `factory_dispatch` stays offered everywhere. Codemode, in the
+   * default selection, goes with Settings → Tools → Codemode off, or a bot's chat that has it turned off. Applies per
+   * conversation, at start and on every change. */
   async applyTools(): Promise<void> {
     const { browser, codemode, notifications } = await this.#host.settings();
     const browserEnabled = browser.enabled !== false;
@@ -427,10 +431,16 @@ export class DurableSession implements RuntimeSession, ExtensionSession, BotChat
     // A session tags bots; a bot's chat has message_bot among its own tools.
     const tag = bot ? undefined : this.#host.botTag;
     this.#botChat = bot !== undefined;
+    // The conversation's Factory role decides which of the four validated lane tools it is offered: a lane leader all
+    // four, a node subagent of a lane `factory_escalate` alone, and every other conversation (including a bot's chat
+    // and a conversation with no HUI session) none of them.
+    const factoryLaneRole = this.#huiSessionId === undefined ? "none" : await this.#host.factoryLaneRoleFor(this.#huiSessionId);
+    const factoryLaneRemoved = factoryLaneToolRemovals(factoryLaneRole);
     const inactive = new Map([
       ...(browserEnabled ? [] : this.#host.toolsNamed(["browser"])),
       ...(notifications.tool ? [] : this.#host.toolsNamed(["notify_user"])),
       ...(bot ? this.#host.toolsNamed(this.#host.gatewayOnlyTools) : []),
+      ...(factoryLaneRemoved.length ? this.#host.toolsNamed(factoryLaneRemoved) : []),
       ...(this.#extensions?.inactiveTools() ?? []),
     ].map((tool) => [tool.name, tool]));
     // After the session's extensions, so OptChat's zoom and date win over same-named extension tools where OptChat is

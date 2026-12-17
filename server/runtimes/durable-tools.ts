@@ -6,6 +6,7 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { defineExtension, defineTool, type ConversationId, type Extension, type ToolRegistration } from "@earendil-works/pi-durable";
 import type { AgentToolInvocation } from "../agent-tools/bridge.ts";
+import { FACTORY_LANE_TOOLS } from "../agent-tools/factory.ts";
 import { directHuiBridge } from "./bridge-client.mjs";
 import { huiToolDefinitions } from "./hui-tools.ts";
 
@@ -19,6 +20,23 @@ const READ_ONLY = new Set(["sessions_list", "sessions_history", "session_transcr
 
 export function replayPolicy(name: string): "safe" | "unsafe" {
   return READ_ONLY.has(name) ? "safe" : "unsafe";
+}
+
+/** What a conversation is to the Software Factory, as the offer layer needs it: a lane's leader, a node subagent of a
+ * lane, or neither. Read from the session registry by the gateway's injected lookup; no module here imports the
+ * factory itself. */
+export type FactoryLaneRole = "leader" | "node" | "none";
+
+/**
+ * The Factory lane tools a conversation's offer drops, by its role: a lane leader is offered all four, a node subagent
+ * of a lane is offered `factory_escalate` alone (it escalates to its leader, and never advances, loops back or records
+ * an artifact), and every other conversation — an ordinary session, a bot's chat — is offered none of them.
+ * `factory_dispatch` is never removed: every session may write a pending draft.
+ */
+export function factoryLaneToolRemovals(role: FactoryLaneRole): string[] {
+  if (role === "leader") return [];
+  if (role === "node") return FACTORY_LANE_TOOLS.filter((name) => name !== "factory_escalate");
+  return [...FACTORY_LANE_TOOLS];
 }
 
 function durableTool(tool: ToolDefinition, invoke: ConversationInvoker): ToolRegistration {

@@ -18,6 +18,7 @@ import { triggersCheck } from "./doctor-triggers.ts";
 import { extensionsCheck } from "./doctor-extensions.ts";
 import { coordinationCheck } from "./doctor-coordination.ts";
 import { connectorsCheck } from "./doctor-connectors.ts";
+import { factoryCheck } from "./doctor-factory.ts";
 import { withLifecycleLock } from "./state.ts";
 import type { Installation } from "./installation.ts";
 import type { DoctorCheck, DoctorItem, DoctorResult } from "./doctor-types.ts";
@@ -26,7 +27,7 @@ export type DoctorReport = { ok: boolean; checks: DoctorResult[] };
 
 /** Every check, in report order. The app check needs the installation: `--fix` reinstalls the app from it. */
 export function doctorChecks(installation: Installation): readonly DoctorCheck[] {
-  return [piSessionsCheck, triggersCheck, botsCheck, chiefsCheck, optChatCheck, staffCheck, datadogCheck, kanbanCheck, appearanceCheck, fallbackCheck, coordinationCheck, connectorsCheck, extensionsCheck(installation.packageRoot), appCheck(installation)];
+  return [piSessionsCheck, triggersCheck, botsCheck, chiefsCheck, optChatCheck, staffCheck, datadogCheck, kanbanCheck, appearanceCheck, fallbackCheck, coordinationCheck, connectorsCheck, factoryCheck, extensionsCheck(installation.packageRoot), appCheck(installation)];
 }
 
 export async function runDoctor(options: {
