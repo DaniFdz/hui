@@ -6,7 +6,7 @@ test("Primary, Fallback, Utility and Default reasoning choose their values, say 
   await hui.open("/settings/models");
   await expect(screen.getByText("Saved by HUI and applied to new sessions.")).toBeVisible({ timeout: 60_000 });
   await expect(screen.getByText("The smartest model you have. Speed doesn't matter: it does the real work of new sessions and bots.")).toBeVisible();
-  await expect(screen.getByText(/^Ordered fallback list\. Background runs/u)).toBeVisible();
+  await expect(screen.getByText(/^Ordered fallback list — drag rows to reorder\. Background runs/u)).toBeVisible();
   await expect(screen.getByText(/^The fastest model you have, ideally a cheap one\. It names sessions and branches/u)).toBeVisible();
   await expect(screen.getByText("The effort new sessions and new bots start with. A model that supports fewer levels uses the closest one it has. PI's own default applies while this is unset.")).toBeVisible();
 
@@ -16,7 +16,7 @@ test("Primary, Fallback, Utility and Default reasoning choose their values, say 
     await screen.getByLabel(route, { exact: true }).getByText(model, { exact: true }).tap();
     await expect(screen.getByRole("button", `${route}: ${model}`)).toBeVisible();
   }
-  await screen.getByRole("button", "Fallback models: Add fallback model…").tap();
+  await screen.getByRole("button", "Fallback models: + Add fallback model…").tap();
   await screen.getByLabel("Fallback models", { exact: true }).getByText("HUI SDK Fixture", { exact: true }).tap();
   await expect(screen.getByLabel("Fallback models", { exact: true }).getByText("HUI SDK Fixture")).toBeVisible();
   await screen.getByLabel("Default reasoning: PI default").tap();

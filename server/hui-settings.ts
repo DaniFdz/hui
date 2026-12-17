@@ -200,7 +200,7 @@ function normalizeFallbacks(list: unknown, single: string): string[] {
   const result: string[] = [];
   const add = (value: unknown) => {
     const ref = normalizeModelRef(value);
-    if (!ref || seen.has(ref) || result.length >= 10) return;
+    if (!ref || seen.has(ref) || result.length >= 50) return;
     seen.add(ref);
     result.push(ref);
   };
