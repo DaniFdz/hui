@@ -1,7 +1,7 @@
 /** The model chip's reasoning controls offer Off, Plan-first and Full-auto, keep the choice with the session, wait for a
  * run to settle, start New Session on Settings' own default, draw that mode as a switch on New Session's form itself
- * where the model chip leaves it out, reach a worker, and a session a Chief of Staff starts runs Autonomous under it
- * (CHAT-088). */
+ * where the model chip leaves it out, say in one sentence under both surfaces what the pressed mode does, reach a
+ * worker, and a session a Chief of Staff starts runs Autonomous under it (CHAT-088). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 
@@ -23,6 +23,12 @@ const PLAN_QUESTION = "Before, the picker ends at Effort. After, Autonomy sits u
 
 const say = (text: string) => `E2E_SAY:${Buffer.from(text, "utf8").toString("base64url")}`;
 
+/** What each Autonomous mode does: the sentence the form's switch and the composer's Autonomy group draw under their
+ * choices, and each option's own tooltip. */
+const OFF_MEANS = "You drive: the session waits for you, and no supervisor continues it.";
+const PLAN_FIRST_MEANS = "Plans first: submits its plan and waits for you or its Chief to approve it.";
+const FULL_AUTO_MEANS = "Full-auto: records its plan on the dashboard and carries on to completion.";
+
 type Listed = { groups: Array<{ sessions: Array<{ id: string; title: string; status: string }> }> };
 type Bots = { bots: Array<{ id: string; name: string; sessionId: string }> };
 
@@ -38,6 +44,11 @@ test("Autonomous is chosen in the model chip's reasoning controls, stays with th
   await picker.tap();
   await autonomy().getByRole("radio", { name: "Plan-first" }).tap();
   await expect(picker).toHaveAccessibleName(/^Model: HUI SDK Fixture · Thinking: High, plan-first$/u);
+  // The Autonomy group says what the chosen mode does, and every option carries its own sentence as a tooltip.
+  const reasoning = screen.getByTestId("model-picker-popover");
+  await expect(reasoning.getByText(PLAN_FIRST_MEANS)).toBeVisible();
+  await expect(autonomy().getByRole("radio", { name: "Plan-first" })).toHaveAttribute("data-hui-tooltip", PLAN_FIRST_MEANS);
+  await expect(autonomy().getByRole("radio", { name: "Full-auto" })).toHaveAttribute("data-hui-tooltip", FULL_AUTO_MEANS);
   await hui.reload();
   await expect(picker).toHaveAccessibleName(/^Model: HUI SDK Fixture · Thinking: High, plan-first$/u);
 
@@ -68,6 +79,8 @@ test("Autonomous is chosen in the model chip's reasoning controls, stays with th
   await picker.tap();
   await autonomy().getByRole("radio", { name: "Off" }).tap();
   await expect(picker).toHaveAccessibleName(/^Model: HUI SDK Fixture · Thinking: High$/u);
+  await expect(reasoning.getByText(OFF_MEANS)).toBeVisible();
+  await expect(reasoning.getByText(PLAN_FIRST_MEANS)).toBeHidden();
 
   // A run under way does not let the mode change under it: the three choices wait for the turn to settle.
   // The popover is open from the check above, so this tap closes it and the composer takes the message.
@@ -118,8 +131,19 @@ test("New Session draws the mode it starts on as a three-way switch and leaves i
   await expect(autonomySwitch).toBeVisible();
   await expect(autonomySwitch).toHaveAccessibleName("Choose autonomy mode");
   await expect(option("Off")).toHaveAttribute("aria-pressed", "true");
+  // The line under the switch says what the pressed mode does and follows the choice, and every option carries its own
+  // sentence as a tooltip.
+  for (const [name, means] of [["Off", OFF_MEANS], ["Plan-first", PLAN_FIRST_MEANS], ["Full-auto", FULL_AUTO_MEANS]] as const) {
+    await expect(option(name)).toHaveAttribute("data-hui-tooltip", means);
+  }
+  await expect(screen.getByText(OFF_MEANS)).toBeVisible();
+  await option("Plan-first").tap();
+  await expect(option("Plan-first")).toHaveAttribute("aria-pressed", "true");
+  await expect(screen.getByText(PLAN_FIRST_MEANS)).toBeVisible();
   await option("Full-auto").tap();
   await expect(option("Full-auto")).toHaveAttribute("aria-pressed", "true");
+  await expect(screen.getByText(FULL_AUTO_MEANS)).toBeVisible();
+  await expect(screen.getByText(OFF_MEANS)).toBeHidden();
   await expect(option("Plan-first")).toHaveAttribute("aria-pressed", "false");
   await expect(option("Off")).toHaveAttribute("aria-pressed", "false");
 

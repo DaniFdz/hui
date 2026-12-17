@@ -15,6 +15,30 @@ function flatten(node: unknown): string {
   return "";
 }
 
+/** The click handler of the one button labelled `label`, read from the template that draws it. */
+function buttonAction(value: unknown, label: string): (event: unknown) => void {
+  const found: ((event: unknown) => void)[] = [];
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      node.forEach(walk);
+      return;
+    }
+    if (!node || typeof node !== "object" || !("strings" in node && "values" in node)) return;
+    const template = node as { strings: readonly string[]; values: readonly unknown[] };
+    const textAt = template.strings.findIndex((part) => part.includes(`>${label}<`));
+    if (textAt >= 0) {
+      const clickAt = template.strings.slice(0, textAt + 1).findLastIndex((part) => part.endsWith("@click="));
+      const bound = clickAt < 0 ? undefined : template.values[clickAt];
+      assert.equal(typeof bound, "function", `the ${label} button binds a click handler`);
+      found.push(bound as (event: unknown) => void);
+    }
+    template.values.forEach(walk);
+  };
+  walk(value);
+  assert.equal(found.length, 1, `one ${label} button in the view`);
+  return found[0]!;
+}
+
 function fakeConnector(partial: Partial<ConnectorView> = {}): ConnectorView {
   return {
     id: "docs",
@@ -123,6 +147,36 @@ describe("Connectors view", () => {
     })));
     assert.ok(connectedHtml.includes("Reconnect"));
     assert.equal(connectedHtml.includes(">Sign in<"), false);
+  });
+
+  it("offers Clear filters only when a filter hides every connector, and clears both the search and the status", () => {
+    // The unfiltered empty page is the frosted first-run state: there is nothing to clear.
+    assert.equal(flatten(renderConnectorsPage(baseProps())).includes("Clear filters"), false);
+
+    const cleared: string[] = [];
+    const props = baseProps({
+      connectors: [fakeConnector()],
+      query: "nothing-matches",
+      onQuery: (query) => cleared.push(`query:${query}`),
+      onFilter: (filter) => cleared.push(`filter:${filter}`),
+    });
+    const filteredHtml = flatten(renderConnectorsPage(props));
+    assert.ok(filteredHtml.includes("No connectors match this filter."));
+    assert.ok(filteredHtml.includes(">Clear filters<"));
+    buttonAction(renderConnectorsPage(props), "Clear filters")({});
+    assert.deepEqual(cleared, ["query:", "filter:all"]);
+
+    // A status filter that hides every connector offers the same way out.
+    const statusCleared: string[] = [];
+    const byStatus = baseProps({
+      connectors: [fakeConnector()],
+      filter: "needs-auth",
+      onQuery: (query) => statusCleared.push(`query:${query}`),
+      onFilter: (filter) => statusCleared.push(`filter:${filter}`),
+    });
+    assert.ok(flatten(renderConnectorsPage(byStatus)).includes(">Clear filters<"));
+    buttonAction(renderConnectorsPage(byStatus), "Clear filters")({});
+    assert.deepEqual(statusCleared, ["query:", "filter:all"]);
   });
 
   it("preserves existing secret headers with keep: true when editing without replacing", () => {

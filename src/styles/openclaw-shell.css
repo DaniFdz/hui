@@ -1979,3 +1979,17 @@
     padding-top: 0;
   }
 }
+
+/* New Session's Autonomy choices and the sentence that says what the pressed mode does: the switch's own track and
+   options are drawn in `openclaw-launch.css`, and this holds them above their hint, so the pill keeps its shape and the
+   operator reads what the mode means without opening anything. On the phone's card the pair takes the whole row the
+   switch took, its hint under the three even options. */
+.new-session-page__autonomy { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; max-width: 100%; }
+.new-session-page__autonomy-hint { max-width: 24rem; margin: 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
+@media (max-width: 900px) and (orientation: portrait) {
+  .new-session-page__triggers .new-session-page__autonomy { grid-area: 3 / 1 / 4 / 3; width: 100%; }
+  .new-session-page__autonomy-hint { max-width: none; }
+}
+@media (max-width: 560px) {
+  .new-session-page__autonomy-hint { font-size: 11.5px; }
+}

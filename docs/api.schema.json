@@ -7149,6 +7149,1581 @@
         }
       }
     },
+    "FactoryAnswerDecisionRequest": {
+      "type": "object",
+      "properties": {
+        "optionId": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryAnswerDecisionResponse": {
+      "type": "object",
+      "required": [
+        "decision",
+        "lane"
+      ],
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/FactoryDecision"
+        },
+        "lane": {
+          "$ref": "#/$defs/FactoryLane"
+        }
+      }
+    },
+    "FactoryArtifact": {
+      "type": "object",
+      "required": [
+        "id",
+        "laneId",
+        "kind",
+        "label",
+        "createdAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "laneId": {
+          "type": "string"
+        },
+        "stageId": {
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "plan"
+            },
+            {
+              "type": "string",
+              "const": "diff"
+            },
+            {
+              "type": "string",
+              "const": "screenshot"
+            },
+            {
+              "type": "string",
+              "const": "test-report"
+            },
+            {
+              "type": "string",
+              "const": "review"
+            },
+            {
+              "type": "string",
+              "const": "pr"
+            },
+            {
+              "type": "string",
+              "const": "preview"
+            },
+            {
+              "type": "string",
+              "const": "note"
+            }
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "href": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryCloseLaneRequest": {
+      "type": "object",
+      "properties": {
+        "force": {
+          "type": "boolean"
+        }
+      }
+    },
+    "FactoryCloseLaneResponse": {
+      "type": "object",
+      "required": [
+        "lane"
+      ],
+      "properties": {
+        "lane": {
+          "$ref": "#/$defs/FactoryLane"
+        },
+        "cleanup": {
+          "$ref": "#/$defs/FactoryWorktreeCleanup"
+        }
+      }
+    },
+    "FactoryCounts": {
+      "type": "object",
+      "required": [
+        "lanes",
+        "running",
+        "waitingDecision",
+        "openDecisions",
+        "completed",
+        "failed",
+        "closed"
+      ],
+      "properties": {
+        "lanes": {
+          "type": "number"
+        },
+        "running": {
+          "type": "number"
+        },
+        "waitingDecision": {
+          "type": "number"
+        },
+        "openDecisions": {
+          "type": "number"
+        },
+        "completed": {
+          "type": "number"
+        },
+        "failed": {
+          "type": "number"
+        },
+        "closed": {
+          "type": "number"
+        }
+      }
+    },
+    "FactoryCreateLaneRequest": {
+      "type": "object",
+      "required": [
+        "title",
+        "prompt",
+        "cwd"
+      ],
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "pipeline": {
+          "type": "string"
+        },
+        "workerPool": {
+          "type": "string"
+        },
+        "worker": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "boolean"
+        },
+        "branchName": {
+          "type": "string"
+        },
+        "baseRef": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryDecision": {
+      "type": "object",
+      "required": [
+        "id",
+        "laneId",
+        "stageId",
+        "loop",
+        "kind",
+        "priority",
+        "header",
+        "impact",
+        "evidence",
+        "options",
+        "status",
+        "createdAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "laneId": {
+          "type": "string"
+        },
+        "stageId": {
+          "type": "string"
+        },
+        "loop": {
+          "type": "number"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "approval"
+            },
+            {
+              "type": "string",
+              "const": "review"
+            },
+            {
+              "type": "string",
+              "const": "escalation"
+            },
+            {
+              "type": "string",
+              "const": "question"
+            }
+          ]
+        },
+        "priority": {
+          "type": "number"
+        },
+        "header": {
+          "$ref": "#/$defs/FactoryDecisionHeader"
+        },
+        "impact": {
+          "$ref": "#/$defs/FactoryDecisionImpact"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryDecisionEvidence"
+          }
+        },
+        "recommendation": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryDecisionOption"
+          }
+        },
+        "freeText": {
+          "type": "boolean"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "open"
+            },
+            {
+              "type": "string",
+              "const": "answered"
+            },
+            {
+              "type": "string",
+              "const": "dismissed"
+            }
+          ]
+        },
+        "answer": {
+          "$ref": "#/$defs/FactoryDecisionAnswer"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "answeredAt": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryDecisionAnswer": {
+      "type": "object",
+      "required": [
+        "answeredAt"
+      ],
+      "properties": {
+        "optionId": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "answeredAt": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryDecisionEvidence": {
+      "type": "object",
+      "required": [
+        "kind",
+        "label"
+      ],
+      "properties": {
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "diff"
+            },
+            {
+              "type": "string",
+              "const": "screenshot"
+            },
+            {
+              "type": "string",
+              "const": "arena-option"
+            },
+            {
+              "type": "string",
+              "const": "preview"
+            }
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "href": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "optionId": {
+          "type": "string"
+        },
+        "recommended": {
+          "type": "boolean"
+        }
+      }
+    },
+    "FactoryDecisionHeader": {
+      "type": "object",
+      "required": [
+        "project",
+        "lane",
+        "stage",
+        "loop"
+      ],
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "lane": {
+          "type": "string"
+        },
+        "stage": {
+          "type": "string"
+        },
+        "loop": {
+          "type": "number"
+        }
+      }
+    },
+    "FactoryDecisionImpact": {
+      "type": "object",
+      "required": [
+        "headline",
+        "detail"
+      ],
+      "properties": {
+        "headline": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryDecisionOption": {
+      "type": "object",
+      "required": [
+        "id",
+        "label"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "consequence": {
+          "type": "string"
+        },
+        "recommended": {
+          "type": "boolean"
+        },
+        "previewHtml": {
+          "type": "string"
+        },
+        "metrics": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            }
+          }
+        },
+        "diffSize": {
+          "type": "string"
+        },
+        "openRisk": {
+          "type": "string"
+        },
+        "artifactIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "FactoryError": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "risks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "worktree": {
+          "$ref": "#/$defs/FactoryWorktreeInspection"
+        }
+      }
+    },
+    "FactoryFollowup": {
+      "type": "object",
+      "required": [
+        "id",
+        "laneId",
+        "group",
+        "title",
+        "problem",
+        "severity",
+        "files",
+        "promoted",
+        "status",
+        "createdAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "laneId": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "problem": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "promoted": {
+          "type": "boolean"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "open"
+            },
+            {
+              "type": "string",
+              "const": "promoted"
+            },
+            {
+              "type": "string",
+              "const": "dismissed"
+            }
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "promotedAt": {
+          "type": "string"
+        },
+        "promotedTo": {
+          "type": "string"
+        },
+        "promoteRequestId": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryLane": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "prompt",
+        "group",
+        "repoDir",
+        "cwd",
+        "pipeline",
+        "status",
+        "stageRuns",
+        "loopEvents",
+        "loopCounts",
+        "verdicts",
+        "stageVisits",
+        "stageTimeMs",
+        "transitions",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "repoDir": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "pipeline": {
+          "$ref": "#/$defs/FactoryPipeline"
+        },
+        "status": {
+          "$ref": "#/$defs/FactoryLaneStatus"
+        },
+        "currentStageId": {
+          "type": "string"
+        },
+        "stageRuns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryStageRun"
+          }
+        },
+        "loopEvents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryLoopEvent"
+          }
+        },
+        "loopCounts": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "type": "number"
+            }
+          }
+        },
+        "verdicts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryVerdict"
+          }
+        },
+        "stageVisits": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "type": "number"
+            }
+          }
+        },
+        "stageTimeMs": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "type": "number"
+            }
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryTransition"
+          }
+        },
+        "currentStageStartedAt": {
+          "type": "string"
+        },
+        "waitingDecisionId": {
+          "type": "string"
+        },
+        "worker": {
+          "type": "string"
+        },
+        "workerPool": {
+          "type": "string"
+        },
+        "worktree": {
+          "$ref": "#/$defs/FactoryWorktreeRef"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "closedAt": {
+          "type": "string"
+        },
+        "failure": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryLaneResponse": {
+      "type": "object",
+      "required": [
+        "lane",
+        "decisions",
+        "artifacts"
+      ],
+      "properties": {
+        "lane": {
+          "$ref": "#/$defs/FactoryLane"
+        },
+        "decisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryDecision"
+          }
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryArtifact"
+          }
+        }
+      }
+    },
+    "FactoryLaneStatus": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "queued"
+        },
+        {
+          "type": "string",
+          "const": "running"
+        },
+        {
+          "type": "string",
+          "const": "waiting_decision"
+        },
+        {
+          "type": "string",
+          "const": "blocked"
+        },
+        {
+          "type": "string",
+          "const": "completed"
+        },
+        {
+          "type": "string",
+          "const": "failed"
+        },
+        {
+          "type": "string",
+          "const": "closed"
+        }
+      ]
+    },
+    "FactoryLaneSummary": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "group",
+        "repoDir",
+        "cwd",
+        "pipelineName",
+        "status",
+        "stageCount",
+        "loopCount",
+        "stageVisits",
+        "stageTimeMs",
+        "transitions",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "repoDir": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "pipelineName": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/FactoryLaneStatus"
+        },
+        "currentStageId": {
+          "type": "string"
+        },
+        "stageCount": {
+          "type": "number"
+        },
+        "loopCount": {
+          "type": "number"
+        },
+        "stageVisits": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "type": "number"
+            }
+          }
+        },
+        "stageTimeMs": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {
+              "type": "number"
+            }
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryTransition"
+          }
+        },
+        "currentStageStartedAt": {
+          "type": "string"
+        },
+        "worker": {
+          "type": "string"
+        },
+        "workerPool": {
+          "type": "string"
+        },
+        "worktree": {
+          "$ref": "#/$defs/FactoryWorktreeRef"
+        },
+        "waitingDecisionId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "closedAt": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryLoopEvent": {
+      "type": "object",
+      "required": [
+        "id",
+        "laneId",
+        "fromStageId",
+        "toStageId",
+        "reason",
+        "attempt",
+        "createdAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "laneId": {
+          "type": "string"
+        },
+        "fromStageId": {
+          "type": "string"
+        },
+        "toStageId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "attempt": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryNodeManifest": {
+      "type": "object",
+      "required": [
+        "node",
+        "attempt",
+        "status",
+        "summary",
+        "artifacts",
+        "checks",
+        "findings",
+        "escalations",
+        "followups",
+        "memory_notes"
+      ],
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "attempt": {
+          "type": "number"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "ok"
+            },
+            {
+              "type": "string",
+              "const": "failed"
+            },
+            {
+              "type": "string",
+              "const": "blocked"
+            }
+          ]
+        },
+        "summary": {
+          "type": "string"
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryNodeManifestCheck"
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryNodeManifestFinding"
+          }
+        },
+        "blocked_by": {
+          "type": "string"
+        },
+        "escalations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryNodeManifestEscalation"
+          }
+        },
+        "followups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryNodeManifestFollowup"
+          }
+        },
+        "memory_notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "FactoryNodeManifestCheck": {
+      "type": "object",
+      "required": [
+        "cmd",
+        "exit"
+      ],
+      "properties": {
+        "cmd": {
+          "type": "string"
+        },
+        "exit": {
+          "type": "number"
+        },
+        "ref": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryNodeManifestEscalation": {
+      "type": "object",
+      "required": [
+        "tier",
+        "reason",
+        "proposed_resolution"
+      ],
+      "properties": {
+        "tier": {
+          "type": "number"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "proposed_resolution": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryNodeManifestFinding": {
+      "type": "object",
+      "required": [
+        "severity",
+        "title",
+        "files"
+      ],
+      "properties": {
+        "severity": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "blocking"
+            },
+            {
+              "type": "string",
+              "const": "nit"
+            }
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "FactoryNodeManifestFollowup": {
+      "type": "object",
+      "required": [
+        "title",
+        "problem",
+        "severity",
+        "files"
+      ],
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "problem": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "FactoryPipeline": {
+      "type": "object",
+      "required": [
+        "name",
+        "worktree",
+        "stages"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "workerPool": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "boolean"
+        },
+        "stages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryStage"
+          }
+        }
+      }
+    },
+    "FactoryPipelineInfo": {
+      "type": "object",
+      "required": [
+        "name",
+        "worktree",
+        "stages",
+        "source"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "workerPool": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "boolean"
+        },
+        "stages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryStage"
+          }
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "builtin"
+            },
+            {
+              "type": "string",
+              "const": "user"
+            },
+            {
+              "type": "string",
+              "const": "repo"
+            }
+          ]
+        }
+      }
+    },
+    "FactoryPipelineListResponse": {
+      "type": "object",
+      "required": [
+        "pipelines"
+      ],
+      "properties": {
+        "pipelines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryPipelineInfo"
+          }
+        }
+      }
+    },
+    "FactorySelectWorkerRequest": {
+      "type": "object",
+      "properties": {
+        "pool": {
+          "type": "string"
+        },
+        "pipeline": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryStage": {
+      "type": "object",
+      "required": [
+        "id",
+        "skill",
+        "maxRetries"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "skill": {
+          "type": "string"
+        },
+        "route": {
+          "type": "string"
+        },
+        "routes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "loopTo": {
+          "type": "string"
+        },
+        "maxRetries": {
+          "type": "number"
+        },
+        "fanout": {
+          "type": "number"
+        },
+        "arena": {
+          "type": "boolean"
+        },
+        "silent": {
+          "type": "boolean"
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "reads": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "FactoryStageRun": {
+      "type": "object",
+      "required": [
+        "id",
+        "laneId",
+        "stageId",
+        "skill",
+        "attempt",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "laneId": {
+          "type": "string"
+        },
+        "stageId": {
+          "type": "string"
+        },
+        "skill": {
+          "type": "string"
+        },
+        "attempt": {
+          "type": "number"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "pending"
+            },
+            {
+              "type": "string",
+              "const": "running"
+            },
+            {
+              "type": "string",
+              "const": "waiting_decision"
+            },
+            {
+              "type": "string",
+              "const": "passed"
+            },
+            {
+              "type": "string",
+              "const": "failed"
+            }
+          ]
+        },
+        "worker": {
+          "type": "string"
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "endedAt": {
+          "type": "string"
+        },
+        "durationMs": {
+          "type": "number"
+        },
+        "decisionId": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "failure": {
+          "type": "string"
+        },
+        "manifest": {
+          "$ref": "#/$defs/FactoryNodeManifest"
+        }
+      }
+    },
+    "FactoryStateResponse": {
+      "type": "object",
+      "required": [
+        "revision",
+        "lanes",
+        "decisions",
+        "followups",
+        "counts"
+      ],
+      "properties": {
+        "revision": {
+          "type": "number"
+        },
+        "lanes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryLaneSummary"
+          }
+        },
+        "decisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryDecision"
+          }
+        },
+        "followups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryFollowup"
+          }
+        },
+        "counts": {
+          "$ref": "#/$defs/FactoryCounts"
+        }
+      }
+    },
+    "FactoryTransition": {
+      "type": "object",
+      "required": [
+        "id",
+        "from",
+        "to",
+        "label",
+        "count"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "count": {
+          "type": "number"
+        },
+        "lastDetail": {
+          "type": "string"
+        },
+        "lastAt": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryVerdict": {
+      "type": "object",
+      "required": [
+        "id",
+        "stageId",
+        "decision",
+        "reason",
+        "at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "stageId": {
+          "type": "string"
+        },
+        "decision": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "advance"
+            },
+            {
+              "type": "string",
+              "const": "loop_back"
+            },
+            {
+              "type": "string",
+              "const": "escalate"
+            }
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryWorkerPool": {
+      "type": "object",
+      "required": [
+        "name",
+        "workers",
+        "strategy"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "workers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "strategy": {
+          "type": "string"
+        },
+        "maxLanesPerWorker": {
+          "type": "number"
+        },
+        "fallback": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryWorkerPoolListResponse": {
+      "type": "object",
+      "required": [
+        "pools"
+      ],
+      "properties": {
+        "pools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryWorkerPool"
+          }
+        }
+      }
+    },
+    "FactoryWorkerPoolsUpdateRequest": {
+      "type": "object",
+      "required": [
+        "pools"
+      ],
+      "properties": {
+        "pools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryWorkerPool"
+          }
+        }
+      }
+    },
+    "FactoryWorkerSelection": {
+      "type": "object",
+      "required": [
+        "pool",
+        "worker",
+        "strategy",
+        "reason",
+        "candidates",
+        "fallbackUsed"
+      ],
+      "properties": {
+        "pool": {
+          "type": "string"
+        },
+        "worker": {
+          "type": "object",
+          "required": [
+            "id"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          }
+        },
+        "strategy": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "fallbackUsed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "FactoryWorktreeCleanup": {
+      "type": "object",
+      "required": [
+        "removed",
+        "risks",
+        "inspection"
+      ],
+      "properties": {
+        "removed": {
+          "type": "boolean"
+        },
+        "risks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "inspection": {
+          "$ref": "#/$defs/FactoryWorktreeInspection"
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryWorktreeInspection": {
+      "type": "object",
+      "required": [
+        "path",
+        "branch",
+        "repository",
+        "dirty",
+        "changedFiles",
+        "unpushedCommits",
+        "risks"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "missing": {
+          "type": "boolean"
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "changedFiles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unpushedCommits": {
+          "type": "number"
+        },
+        "risks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "FactoryWorktreeRef": {
+      "type": "object",
+      "required": [
+        "path",
+        "branch",
+        "repository"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        }
+      }
+    },
     "FileCreateRequest": {
       "type": "object",
       "required": [
@@ -18070,6 +19645,49 @@
       "SupervisorAction",
       "SupervisorControl",
       "SupervisorControlResponse"
+    ],
+    "factory": [
+      "FactoryAnswerDecisionRequest",
+      "FactoryAnswerDecisionResponse",
+      "FactoryArtifact",
+      "FactoryCloseLaneRequest",
+      "FactoryCloseLaneResponse",
+      "FactoryCounts",
+      "FactoryCreateLaneRequest",
+      "FactoryDecision",
+      "FactoryDecisionAnswer",
+      "FactoryDecisionEvidence",
+      "FactoryDecisionHeader",
+      "FactoryDecisionImpact",
+      "FactoryDecisionOption",
+      "FactoryError",
+      "FactoryFollowup",
+      "FactoryLane",
+      "FactoryLaneResponse",
+      "FactoryLaneStatus",
+      "FactoryLaneSummary",
+      "FactoryLoopEvent",
+      "FactoryNodeManifest",
+      "FactoryNodeManifestCheck",
+      "FactoryNodeManifestEscalation",
+      "FactoryNodeManifestFinding",
+      "FactoryNodeManifestFollowup",
+      "FactoryPipeline",
+      "FactoryPipelineInfo",
+      "FactoryPipelineListResponse",
+      "FactorySelectWorkerRequest",
+      "FactoryStage",
+      "FactoryStageRun",
+      "FactoryStateResponse",
+      "FactoryTransition",
+      "FactoryVerdict",
+      "FactoryWorkerPool",
+      "FactoryWorkerPoolListResponse",
+      "FactoryWorkerPoolsUpdateRequest",
+      "FactoryWorkerSelection",
+      "FactoryWorktreeCleanup",
+      "FactoryWorktreeInspection",
+      "FactoryWorktreeRef"
     ]
   },
   "x-hui-routes": [
@@ -18740,6 +20358,84 @@
       "path": "/__hui/ext/:id/reload",
       "response": {
         "$ref": "#/$defs/ExtensionStatus"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/factory/decisions/:id/answer",
+      "request": {
+        "$ref": "#/$defs/FactoryAnswerDecisionRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/FactoryAnswerDecisionResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/factory/lanes",
+      "request": {
+        "$ref": "#/$defs/FactoryCreateLaneRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/FactoryLaneResponse"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/factory/lanes/:id",
+      "response": {
+        "$ref": "#/$defs/FactoryLaneResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/factory/lanes/:id/close",
+      "request": {
+        "$ref": "#/$defs/FactoryCloseLaneRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/FactoryCloseLaneResponse"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/factory/pipelines",
+      "response": {
+        "$ref": "#/$defs/FactoryPipelineListResponse"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/factory/state",
+      "response": {
+        "$ref": "#/$defs/FactoryStateResponse"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/factory/worker-pools",
+      "response": {
+        "$ref": "#/$defs/FactoryWorkerPoolListResponse"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/__hui/factory/worker-pools",
+      "request": {
+        "$ref": "#/$defs/FactoryWorkerPoolsUpdateRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/FactoryWorkerPoolListResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/factory/worker-pools/select",
+      "request": {
+        "$ref": "#/$defs/FactorySelectWorkerRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/FactoryWorkerSelection"
       }
     },
     {

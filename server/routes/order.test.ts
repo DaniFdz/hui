@@ -32,6 +32,8 @@ import { afterAll, test } from "vitest";
 const root = await mkdtemp(join(tmpdir(), "hui-route-order-"));
 process.env["HOME"] = root;
 process.env["XDG_CONFIG_HOME"] = join(root, "config");
+// The factory's state root is not a CONFIG_DIR child: this test points it at its own temp root too.
+process.env["HUI_FACTORY_DIR"] = join(root, "factory");
 process.env["PI_CODING_AGENT_DIR"] = join(root, "agent");
 await mkdir(join(root, "config", "hui"), { recursive: true });
 const { middleware } = await import("../hui.ts");
@@ -157,6 +159,7 @@ const CASES: Case[] = [
   ["POST /__hui/asks/missing/dismiss", 404, ["error"], true],
   ["POST /__hui/coordination/sessions/missing/supervisor", 400, ["error"], true],
   ["GET /__hui/coordination/sessions/missing/supervisor", 405, ["error"], true],
+  ["GET /__hui/factory/state", 200, ["counts", "decisions", "followups", "lanes", "revision"], false],
   ["GET /__hui/missing", 404, ["error"], true],
   ["GET /missing", 404, null, false],
 ];

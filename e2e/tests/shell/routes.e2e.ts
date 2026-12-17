@@ -126,7 +126,9 @@ test("a session's address opens its conversation, also after a reload, the Bots 
     await hui.sessionList();
     await expect(rail.getByLabel("Bots", { exact: true })).toHaveAttribute("aria-current", "page");
     await expect(screen.getByPlaceholder("Search bots")).toBeVisible();
-    await expect(screen.getByText("Choose a bot from the sidebar, or create a new one.")).toBeVisible();
+    const board = screen.getByTestId("bots-board");
+    await expect(board).toBeVisible();
+    await expect(board.getByRole("link", { name: /^Open Address Bot's chat, Answers by address: /u })).toHaveAttribute("href", `/bots/${bot.id}`);
 
     await hui.open(`/bots/${bot.id}`);
     await hui.sessionList();

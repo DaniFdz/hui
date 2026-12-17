@@ -68,7 +68,7 @@ import { BotFactsController } from "./controllers/bot-facts-controller.ts";
 import { BotUsageController } from "./controllers/bot-usage-controller.ts";
 import { BotToolsController } from "./controllers/bot-tools-controller.ts";
 import { BotTriggersController } from "./controllers/bot-triggers-controller.ts";
-import { renderBotArchiveDialog, renderBotDeleteDialog, renderBotPanel, renderBotPlaceholder } from "./views/bots.ts";
+import { renderBotArchiveDialog, renderBotDeleteDialog, renderBotPanel, renderBotPlaceholder, renderBotsBoard } from "./views/bots.ts";
 import type { RunStatusProps } from "./views/chat/run-status.ts";
 import { runStatus, runStatusIndicator } from "./lib/chat/run-status.ts";
 import { renderBotExportDialog, renderBotImportDialog } from "./views/bot-import.ts";
@@ -80,6 +80,7 @@ import type { PowerNoticeProps } from "./views/power-notice.ts";
 import { renderAppLinkNotice } from "./views/app-link-notice.ts";
 import { childSessionsByParent, customGroupOrder, mergeChildAndStartedSessions, moveGroupLabel, readSidebarSessionOptions, startedSessionsByBot, writeSidebarSessionOptions, type SidebarSessionOptions } from "./lib/session/sidebar-sessions.ts";
 import { botWorkQueues, EMPTY_WORK_QUEUE, type WorkQueue } from "./lib/bots/work-queue.ts";
+import { buildBotsBoard, type BotsBoard } from "./lib/bots/board.ts";
 import { composerEditorFor, type ComposerEditor } from "./lib/composer/editor.ts";
 import { shareSeedFromSearch } from "./lib/composer/share-seed.ts";
 import {
@@ -124,7 +125,7 @@ import { deleteSessionLive, postSessionLiveDelegation, postSessionLiveHeartbeat,
 import { localTimezone, type AutomationProps } from "./views/settings-automation.ts";
 import { workerAction } from "./api/workers.ts";
 import { hasOpenWebAwesomePopup } from "./lib/web-awesome.ts";
-import { APP_SHELL_DRAWER_MEDIA, closeDrawerOnEscape, closeNavigationDrawerOnBack, renderMain, renderSidebar, setNavigationDrawer, toggleNavigationDrawer, type GroupDropTarget, type GroupMenuAction, type NavId, type SessionCopyAction, type SessionOpenAction, type ShellBotsProps } from "./views/shell.ts";
+import { APP_SHELL_DRAWER_MEDIA, closeDrawerOnEscape, closeNavigationDrawerOnBack, renderMain, renderSidebar, setNavigationDrawer, syncNavigationDrawerControls, toggleNavigationDrawer, type GroupDropTarget, type GroupMenuAction, type NavId, type SessionCopyAction, type SessionOpenAction, type ShellBotsProps } from "./views/shell.ts";
 import { nativeShell } from "./lib/native-shell.ts";
 import { endDrawerEdgeTouch, holdDrawerEdgeDrag, startDrawerSwipe, trackDrawerEdgeTouch } from "./views/shell-drawer-swipe.ts";
 import { writeClipboardText } from "./lib/clipboard.ts";
@@ -306,6 +307,8 @@ export class HuiApp extends HuiElement {
   /** Only lazy panel content follows these events; Web Awesome still owns opening and dismissal. */
   @state() private runStatusOpenFor = "";
   @state() private expandedActivityIds: ReadonlySet<string> = new Set();
+  /** The bot whose delegated crew tree is open on the Bots landing board; only one crew is open at a time. */
+  @state() private expandedBoardBot = "";
   @state() private showScrollToBottom = false;
   @state() private launching = false;
   /** A submit the New Session form sent while its folder's checkout was still being inspected, waiting for that answer. */
@@ -364,6 +367,8 @@ export class HuiApp extends HuiElement {
   private updatingSelectedId: string | undefined;
   private renderedSelected: SessionView | undefined;
   private renderedBots: readonly BotView[] = [];
+  /** The board last projected, kept with the bot list, session groups and work queues it was read from. */
+  private botsBoardCache: { bots: readonly BotView[]; groups: readonly SessionGroup[]; work: ReadonlyMap<string, WorkQueue>; board: BotsBoard } | undefined;
   private renderedQuestion: RuntimeQuestion | undefined;
   private renderedTranscript: readonly TranscriptItem[] = [];
   private renderedCompaction: RuntimeCompaction | undefined;
@@ -951,6 +956,17 @@ export class HuiApp extends HuiElement {
   override updated(changed: PropertyValues) {
     this.flushPendingLaunch();
     this.syncLiveClock();
+    // A render can redraw the sidebar or main beneath an open phone drawer without the drawer's own state changing
+    // (a chat → Agents navigation stays view home, a roster that finishes loading swaps the placeholder), and the
+    // fresh trigger and main carry the static closed attributes. The shell's marker answers a closed drawer in one
+    // read, so only an open one is looked up and re-synced, without moving focus.
+    if (this.mobileNavLayout && !this.embeddedPane) {
+      const shell = this.renderRoot.querySelector<HTMLElement>(".hui-workspace > .app-shell");
+      if (shell?.hasAttribute("data-hui-drawer-open")) {
+        const drawer = shell.querySelector<HTMLElement>('.sidebar[data-open="true"]');
+        if (drawer) syncNavigationDrawerControls(drawer);
+      }
+    }
     if (this.embeddedPane) {
       const connection = `${this.paneSessionId}\0${this.paneCanAccessFiles()}`;
       if (connection !== this.renderedFilesConnection) {
@@ -2500,6 +2516,26 @@ export class HuiApp extends HuiElement {
   }
 
   /**
+   * The Bots landing board, rebuilt only once the bot list, the session groups or the started-session queues it reads
+   * are new: a clock tick or a live status change redraws /bots without walking the same roster, forest and work queues
+   * again.
+   */
+  private botsBoard(): BotsBoard {
+    const work = this.botWork();
+    const groups = this.sessions.groups;
+    const cache = this.botsBoardCache;
+    if (cache && cache.bots === this.bots.list && cache.groups === groups && cache.work === work) return cache.board;
+    const board = buildBotsBoard({ bots: this.bots.list, work, groups });
+    this.botsBoardCache = { bots: this.bots.list, groups, work, board };
+    return board;
+  }
+
+  /** Opens one bot card's delegated crew tree on the Bots landing board, closing any other open crew. */
+  private toggleBoardBot = (botId: string): void => {
+    this.expandedBoardBot = this.expandedBoardBot === botId ? "" : botId;
+  };
+
+  /**
    * The dot a bot's closed panel toggle carries: a question first, then a failure, then work under way, read from the
    * same run its Run status sections print and the same queue its Work section draws, so the dot cannot name a state the
    * panel has stopped showing.
@@ -2813,14 +2849,17 @@ export class HuiApp extends HuiElement {
     if (this.view === "bots") {
       if (this.bots.error) return placeholder("Bots", `Could not read the bot roster: ${this.bots.error}`, "alert", this.bots.retry);
       if (!this.bots.loaded) return placeholder("Bots", "Reading the bot roster…", "status");
-      const hasBot = this.bots.list.some((candidate) => !candidate.archived);
-      return placeholder(
-        "Bots",
-        hasBot ? "Choose a bot from the sidebar, or create a new one." : "No bots yet. Create a bot to give it a name, memory and a workspace.",
-        "status",
-        () => this.createNewBot(),
-        "Create a bot",
-      );
+      return renderBotsBoard({
+        board: this.botsBoard(),
+        mobileNav: this.mobileNavLayout,
+        onToggleNavigation: toggleNavigationDrawer,
+        onOpenBot: this.openBot,
+        onOpenSession: this.openWorkSession,
+        onCreate: () => this.createNewBot(),
+        expandedBotId: this.expandedBoardBot,
+        onToggleBot: this.toggleBoardBot,
+        now: Date.now(),
+      });
     }
     if (!bot) {
       if (!this.bots.loaded) {

@@ -1,0 +1,381 @@
+/**
+ * The Software Factory's durable state: `<factory>/factory.json`, one writer at a time, written through a temporary
+ * file and renamed so a crash mid-write cannot leave a half document.
+ *
+ * Every mutation goes through `update`: it clones the state, runs the transition from `state-machine.ts` against the
+ * draft, bumps the revision, writes atomically and only then notifies subscribers — so an event a subscriber sees
+ * always describes state that is on disk, and a transition that emitted nothing and changed nothing writes nothing.
+ * A transition returns a copy of its value, and each subscriber is handed its own copy of the committed state, so no
+ * caller can mutate what the store holds. A file that is missing (ENOENT), unparseable or written by another format
+ * version reads as an empty state instead of throwing, and the next write replaces it; any other read error is the
+ * caller's to see, so a permission or I/O failure can never be mistaken for an empty state and overwritten. Membership
+ * maps are written and read one own property at a time, so a name like `__proto__` can never reach a prototype.
+ */
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+
+import { FACTORY_STATE_FILE } from "../paths.ts";
+import {
+  FACTORY_STATE_VERSION,
+  FACTORY_TRANSITION_DETAIL_LIMIT,
+  FactoryValidationError,
+  answerDecision,
+  capArtifacts,
+  capDecisions,
+  capFollowups,
+  capLanes,
+  closeLane,
+  completeStage,
+  createLane,
+  dismissFollowup,
+  emptyFactoryState,
+  escalate,
+  isReservedStateKey,
+  loopTo,
+  promoteFollowup,
+  raiseDecision,
+  recordArtifact,
+  recordFollowup,
+  recordVerdict,
+  updateLaneWorktree,
+} from "./state-machine.ts";
+import type {
+  AnswerDecisionInput,
+  CloseLaneInput,
+  CompleteStageInput,
+  CreateLaneInput,
+  DismissFollowupInput,
+  EscalateInput,
+  FactoryArtifact,
+  FactoryContext,
+  FactoryDecision,
+  FactoryEvent,
+  FactoryFollowup,
+  FactoryGroupBinding,
+  FactoryLane,
+  FactoryState,
+  FactoryTransition,
+  FactoryVerdict,
+  LoopToInput,
+  PromoteFollowupInput,
+  RaiseDecisionInput,
+  RecordArtifactInput,
+  RecordFollowupInput,
+  RecordVerdictInput,
+  UpdateLaneWorktreeInput,
+} from "./state-machine.ts";
+import { FACTORY_LANE_LOOP_EVENT_LIMIT, FACTORY_LANE_STAGE_RUN_LIMIT, FACTORY_LANE_TRANSITION_LIMIT, FACTORY_LANE_VERDICT_LIMIT } from "./state-machine.ts";
+
+/** What a subscriber is handed after a write is on disk: the committed state, the transition's events, its revision. */
+export type FactoryStoreUpdate = {
+  revision: number;
+  state: FactoryState;
+  events: FactoryEvent[];
+};
+
+/** The answer to a decision, with the lane it put back to work. */
+export type FactoryAnsweredDecision = {
+  decision: FactoryDecision;
+  lane: FactoryLane;
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A stored lane, kept only when its own identity and pipeline survive a read. Fields a document written before they
+ * existed never carried are filled in, so an older `factory.json` reads as a lane with no visits, timing, transitions
+ * or verdicts yet instead of one a transition would then crash on. */
+function laneValue(value: unknown): FactoryLane | undefined {
+  if (!isRecord(value)) return undefined;
+  if (typeof value["id"] !== "string" || typeof value["title"] !== "string" || typeof value["repoDir"] !== "string") return undefined;
+  const pipeline = value["pipeline"];
+  if (!isRecord(pipeline) || typeof pipeline["name"] !== "string" || !Array.isArray(pipeline["stages"]) || pipeline["stages"].length === 0) return undefined;
+  const lane = value as unknown as FactoryLane;
+  lane.stageRuns = Array.isArray(lane.stageRuns) ? lane.stageRuns.slice(-FACTORY_LANE_STAGE_RUN_LIMIT) : [];
+  lane.loopEvents = Array.isArray(lane.loopEvents) ? lane.loopEvents.slice(-FACTORY_LANE_LOOP_EVENT_LIMIT) : [];
+  lane.loopCounts = isRecord(lane.loopCounts) ? lane.loopCounts : {};
+  lane.verdicts = Array.isArray(lane.verdicts) ? lane.verdicts.slice(-FACTORY_LANE_VERDICT_LIMIT) : [];
+  lane.stageVisits = isRecord(lane.stageVisits) ? lane.stageVisits : {};
+  lane.stageTimeMs = isRecord(lane.stageTimeMs) ? lane.stageTimeMs : {};
+  lane.transitions = Array.isArray(lane.transitions)
+    ? lane.transitions.slice(-FACTORY_LANE_TRANSITION_LIMIT).flatMap((each) => transitionValue(each) ?? [])
+    : [];
+  return lane;
+}
+
+function transitionValue(value: unknown): FactoryTransition | undefined {
+  if (!isRecord(value)) return undefined;
+  if (typeof value["id"] !== "string" || typeof value["from"] !== "string" || typeof value["to"] !== "string") return undefined;
+  if (typeof value["label"] !== "string" || typeof value["count"] !== "number") return undefined;
+  return {
+    id: value["id"],
+    from: value["from"],
+    to: value["to"],
+    label: value["label"],
+    count: Math.max(1, Math.trunc(value["count"])),
+    ...(typeof value["lastDetail"] === "string"
+      ? { lastDetail: value["lastDetail"].slice(0, FACTORY_TRANSITION_DETAIL_LIMIT) }
+      : {}),
+    ...(typeof value["lastAt"] === "string" ? { lastAt: value["lastAt"] } : {}),
+  };
+}
+
+/** A stored follow-up, kept only when its identity and its lane survive a read; an older document carries none. */
+function followupValue(value: unknown): FactoryFollowup | undefined {
+  if (!isRecord(value)) return undefined;
+  if (typeof value["id"] !== "string" || typeof value["laneId"] !== "string" || typeof value["title"] !== "string") return undefined;
+  const status = value["status"];
+  const promoted = value["promoted"] === true || status === "promoted";
+  return {
+    id: value["id"],
+    laneId: value["laneId"],
+    group: typeof value["group"] === "string" ? value["group"] : "default",
+    title: value["title"],
+    problem: typeof value["problem"] === "string" ? value["problem"] : "",
+    severity: typeof value["severity"] === "string" ? value["severity"] : "nit",
+    files: Array.isArray(value["files"]) ? value["files"].filter((file): file is string => typeof file === "string") : [],
+    promoted,
+    status: promoted ? "promoted" : status === "dismissed" ? "dismissed" : "open",
+    createdAt: typeof value["createdAt"] === "string" ? value["createdAt"] : new Date(0).toISOString(),
+    ...(typeof value["promotedAt"] === "string" ? { promotedAt: value["promotedAt"] } : {}),
+    ...(typeof value["promotedTo"] === "string" ? { promotedTo: value["promotedTo"] } : {}),
+    ...(typeof value["promoteRequestId"] === "string" ? { promoteRequestId: value["promoteRequestId"] } : {}),
+  };
+}
+
+function decisionValue(value: unknown): FactoryDecision | undefined {
+  if (!isRecord(value)) return undefined;
+  if (typeof value["id"] !== "string" || typeof value["laneId"] !== "string" || typeof value["status"] !== "string") return undefined;
+  if (!Array.isArray(value["options"]) || value["options"].length === 0) return undefined;
+  return value as unknown as FactoryDecision;
+}
+
+function artifactValue(value: unknown): FactoryArtifact | undefined {
+  if (!isRecord(value)) return undefined;
+  if (typeof value["id"] !== "string" || typeof value["laneId"] !== "string" || typeof value["kind"] !== "string") return undefined;
+  return value as unknown as FactoryArtifact;
+}
+
+function bindingValue(value: unknown): FactoryGroupBinding | undefined {
+  if (!isRecord(value)) return undefined;
+  const binding: FactoryGroupBinding = {};
+  if (typeof value["pipeline"] === "string" && value["pipeline"] !== "") binding.pipeline = value["pipeline"];
+  if (typeof value["workerPool"] === "string" && value["workerPool"] !== "") binding.workerPool = value["workerPool"];
+  return binding;
+}
+
+/** Read a state document. Anything unusable — bad JSON, another version, the wrong shape — is an empty state. */
+export function parseFactoryState(source: string): FactoryState {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(source);
+  } catch {
+    return emptyFactoryState();
+  }
+  if (!isRecord(raw) || raw["version"] !== FACTORY_STATE_VERSION) return emptyFactoryState();
+  const state: FactoryState = {
+    version: FACTORY_STATE_VERSION,
+    revision: typeof raw["revision"] === "number" && Number.isFinite(raw["revision"]) ? Math.max(0, Math.trunc(raw["revision"])) : 0,
+    lanes: (Array.isArray(raw["lanes"]) ? raw["lanes"] : []).flatMap((value) => laneValue(value) ?? []),
+    decisions: (Array.isArray(raw["decisions"]) ? raw["decisions"] : []).flatMap((value) => decisionValue(value) ?? []),
+    artifacts: (Array.isArray(raw["artifacts"]) ? raw["artifacts"] : []).flatMap((value) => artifactValue(value) ?? []),
+    followups: (Array.isArray(raw["followups"]) ? raw["followups"] : []).flatMap((value) => followupValue(value) ?? []),
+    groupBindings: {},
+  };
+  for (const [group, value] of Object.entries(isRecord(raw["groupBindings"]) ? raw["groupBindings"] : {})) {
+    // A stored key that names an object's prototype machinery is dropped rather than read: it can only have come from
+    // a hand-edited or corrupted document, and `setGroupBinding` refuses to write one.
+    if (isReservedStateKey(group)) continue;
+    const binding = bindingValue(value);
+    if (binding && (binding.pipeline !== undefined || binding.workerPool !== undefined)) {
+      Object.defineProperty(state.groupBindings, group, { value: binding, enumerable: true, writable: true, configurable: true });
+    }
+  }
+  capDecisions(state);
+  capLanes(state);
+  capArtifacts(state);
+  capFollowups(state);
+  return state;
+}
+
+/** `<factory>/factory.json`: every lane, decision, artifact, follow-up and group binding, one writer at a time. */
+export class FactoryStore {
+  readonly #file: string;
+  readonly #now: () => Date;
+  readonly #uuid: () => string;
+  #state: FactoryState | undefined;
+  #loading: Promise<FactoryState> | undefined;
+  #queue: Promise<unknown> = Promise.resolve();
+  readonly #listeners = new Set<(update: FactoryStoreUpdate) => void>();
+
+  constructor(options: { file?: string; now?: () => Date; uuid?: () => string } = {}) {
+    this.#file = options.file ?? FACTORY_STATE_FILE;
+    this.#now = options.now ?? (() => new Date());
+    this.#uuid = options.uuid ?? randomUUID;
+  }
+
+  /** The state as it stands, as a copy: a caller never holds what the next write mutates. */
+  async read(): Promise<FactoryState> {
+    return structuredClone(await this.#load());
+  }
+
+  /**
+   * One mutation, after every mutation asked for before it. The transition runs against a clone, the revision is
+   * bumped, the file is written atomically, and only once it is on disk are subscribers told. A transition that
+   * throws writes nothing and leaves the queue free for the next one.
+   */
+  update<T>(mutate: (state: FactoryState, ctx: FactoryContext) => { value: T; events: FactoryEvent[] }): Promise<T> {
+    const run = this.#queue.then(async () => {
+      const current = await this.#load();
+      const draft = structuredClone(current);
+      const ctx: FactoryContext = { now: this.#now, uuid: this.#uuid };
+      const result = mutate(draft, ctx);
+      // A transition that emitted nothing and left the document as it was is not a write: no revision, no disk
+      // write and no notification for a change that did not happen (an idempotent answer, closing a closed lane).
+      if (result.events.length === 0 && isDeepStrictEqual(draft, current)) return structuredClone(result.value);
+      draft.revision = current.revision + 1;
+      draft.version = FACTORY_STATE_VERSION;
+      await this.#write(draft);
+      this.#state = draft;
+      const committed: FactoryStoreUpdate = {
+        revision: draft.revision,
+        state: draft,
+        events: result.events,
+      };
+      for (const listener of [...this.#listeners]) {
+        try {
+          // Each subscriber gets its own copy: what one listener mutates is neither the store's nor another's.
+          listener(structuredClone(committed));
+        } catch {
+          // A subscriber's own failure cannot undo a committed write.
+        }
+      }
+      return structuredClone(result.value);
+    });
+    // A refused mutation must not break the chain every later write waits on.
+    this.#queue = run.catch(() => undefined);
+    return run;
+  }
+
+  /** Listen for committed updates. The returned function unsubscribes, and a listener that throws is ignored. */
+  subscribe(listener: (update: FactoryStoreUpdate) => void): () => void {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  }
+
+  async createLane(input: CreateLaneInput): Promise<FactoryLane> {
+    return this.update((state, ctx) => createLane(state, input, ctx));
+  }
+
+  async completeStage(input: CompleteStageInput): Promise<FactoryLane> {
+    return this.update((state, ctx) => completeStage(state, input, ctx));
+  }
+
+  async loopTo(input: LoopToInput): Promise<FactoryLane> {
+    return this.update((state, ctx) => loopTo(state, input, ctx));
+  }
+
+  async escalate(input: EscalateInput): Promise<FactoryDecision> {
+    return this.update((state, ctx) => escalate(state, input, ctx));
+  }
+
+  async raiseDecision(input: RaiseDecisionInput): Promise<FactoryDecision> {
+    return this.update((state, ctx) => raiseDecision(state, input, ctx));
+  }
+
+  async answerDecision(input: AnswerDecisionInput): Promise<FactoryAnsweredDecision> {
+    return this.update((state, ctx) => answerDecision(state, input, ctx));
+  }
+
+  async recordArtifact(input: RecordArtifactInput): Promise<FactoryArtifact> {
+    return this.update((state, ctx) => recordArtifact(state, input, ctx));
+  }
+
+  /** The Leader's verdict on a node's report, recorded in the lane's ledger. */
+  async recordVerdict(input: RecordVerdictInput): Promise<FactoryVerdict> {
+    return this.update((state, ctx) => recordVerdict(state, input, ctx));
+  }
+
+  async recordFollowup(input: RecordFollowupInput): Promise<FactoryFollowup> {
+    return this.update((state, ctx) => recordFollowup(state, input, ctx));
+  }
+
+  async promoteFollowup(input: PromoteFollowupInput): Promise<FactoryFollowup> {
+    return this.update((state, ctx) => promoteFollowup(state, input, ctx));
+  }
+
+  async dismissFollowup(input: DismissFollowupInput): Promise<FactoryFollowup> {
+    return this.update((state) => dismissFollowup(state, input));
+  }
+
+  async closeLane(input: CloseLaneInput): Promise<FactoryLane> {
+    return this.update((state, ctx) => closeLane(state, input, ctx));
+  }
+
+  async updateLaneWorktree(input: UpdateLaneWorktreeInput): Promise<FactoryLane> {
+    return this.update((state, ctx) => updateLaneWorktree(state, input, ctx));
+  }
+
+  /** What a group lends its new lanes: the pipeline and worker pool a lane uses unless it says otherwise. A binding
+   * with neither field removes the group's entry. A group named `__proto__`, `constructor` or `prototype` is refused:
+   * assigning it would mutate an object's prototype instead of recording a binding. */
+  async setGroupBinding(group: string, binding: FactoryGroupBinding): Promise<FactoryGroupBinding> {
+    const label = group.trim();
+    if (label === "") throw new FactoryValidationError("A group binding needs a group.");
+    if (isReservedStateKey(label)) throw new FactoryValidationError(`"${label}" cannot name a group binding.`);
+    const clean: FactoryGroupBinding = {};
+    if (binding.pipeline !== undefined && binding.pipeline.trim() !== "") clean.pipeline = binding.pipeline.trim();
+    if (binding.workerPool !== undefined && binding.workerPool.trim() !== "") clean.workerPool = binding.workerPool.trim();
+    return this.update((state) => {
+      if (clean.pipeline === undefined && clean.workerPool === undefined) {
+        delete state.groupBindings[label];
+      } else {
+        Object.defineProperty(state.groupBindings, label, { value: { ...clean }, enumerable: true, writable: true, configurable: true });
+      }
+      return { value: { ...clean }, events: [] };
+    });
+  }
+
+  #load(): Promise<FactoryState> {
+    if (this.#state) return Promise.resolve(this.#state);
+    // One read in flight at a time, and a failed read clears it: a later read after the cause is fixed succeeds
+    // instead of waiting on a rejection that was already decided.
+    this.#loading ??= this.#read().then(
+      (state) => {
+        this.#loading = undefined;
+        this.#state ??= state;
+        return this.#state;
+      },
+      (error: unknown) => {
+        this.#loading = undefined;
+        throw error;
+      },
+    );
+    return this.#loading;
+  }
+
+  /** Read the state file. Only a missing file is an empty state; any other read error is rethrown instead of read
+   * as empty, so an unreadable file is never replaced by the next write. */
+  async #read(): Promise<FactoryState> {
+    let source: string;
+    try {
+      source = await readFile(this.#file, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyFactoryState();
+      throw error;
+    }
+    return parseFactoryState(source);
+  }
+
+  async #write(state: FactoryState): Promise<void> {
+    const body = `${JSON.stringify(state, null, 2)}\n`;
+    const temporary = `${this.#file}.${this.#uuid()}.tmp`;
+    await mkdir(dirname(this.#file), { recursive: true });
+    await writeFile(temporary, body, { mode: 0o600 });
+    await rename(temporary, this.#file);
+  }
+}

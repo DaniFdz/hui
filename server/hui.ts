@@ -58,6 +58,7 @@ import {
   diffRoutes,
   coordinationRoutes,
   extensionRoutes,
+  factoryRoutes,
   fileRoutes,
   githubRoutes,
   hostMetricsRoutes,
@@ -462,6 +463,7 @@ async function handleRequest(
 
   if (answered(response, path, await appRoutes.handle(routed))) return;
   if (answered(response, path, await coordinationRoutes.handle(routed))) return;
+  if (answered(response, path, await factoryRoutes.handle(routed))) return;
   if (answered(response, path, await promptRoutes.handle(routed))) return;
   if (answered(response, path, await hostMetricsRoutes.handle(routed))) return;
   if (answered(response, path, await handleApiSchemaRoute(routed))) return;
