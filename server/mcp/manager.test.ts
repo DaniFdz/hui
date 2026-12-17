@@ -127,6 +127,11 @@ describe("McpManager + DurableConnectors", () => {
       // With Codemode ON: `search` is callers:["tools"] + deferred:true; `publish` is direct; `secret_admin` is omitted.
       const cmPlan = durable.plan(["docs"], true);
       assert.equal(cmPlan.needsToolSearch, false);
+      const cmDocs = cmPlan.extensions.find((extension) => extension.name === "mcp:docs:cm");
+      assert.deepEqual(cmDocs?.namespace, {
+        name: "mcp__docs", description: "Company documentation", instructions: "Use search before fetch.",
+      });
+      assert.deepEqual(durable.plan(["docs"], false).extensions.find((extension) => extension.name === "mcp:docs:df")?.namespace, undefined);
       const searchTool = cmPlan.tools.find((t) => t.tool.name === "mcp__docs__search")?.tool;
       const publishTool = cmPlan.tools.find((t) => t.tool.name === "mcp__docs__publish")?.tool;
       assert.ok(searchTool);
@@ -151,6 +156,7 @@ describe("McpManager + DurableConnectors", () => {
       // With Codemode OFF: `codemode` tool falls back to `deferred` + activates `tool_search`.
       const dfPlan = durable.plan(["docs"], false);
       assert.equal(dfPlan.needsToolSearch, true);
+      assert.equal(dfPlan.extensions.some((extension) => extension.name === "mcp:docs:cm"), false);
       const fallbackSearch = dfPlan.tools.find((t) => t.tool.name === "mcp__docs__search")?.tool;
       assert.equal(fallbackSearch?.callers, undefined);
       assert.equal(fallbackSearch?.deferred, true);
@@ -165,6 +171,27 @@ describe("McpManager + DurableConnectors", () => {
         "updated tools after list_changed",
         async () => (await manager.snapshot()).connectors[0]!.tools.map((t) => t.name).join(",") === "search,new_tool",
       );
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it("lists a connecting connector's pending codemode namespace before it has tools", async () => {
+    const dir = await tempDir();
+    const manager = new McpManager({
+      file: join(dir, "connectors.json"),
+      secretsFile: join(dir, "connectors-secrets.json"),
+      authFile: join(dir, "connectors-auth.json"),
+    });
+    try {
+      await manager.create({ id: "fresh", name: "Fresh", description: "Fresh connector", transport: "http", url: "https://mcp.example.com/mcp" });
+      const durable = new DurableConnectors(manager);
+      const plan = durable.plan(["fresh"], true);
+      const extension = plan.extensions.find((candidate) => candidate.name === "mcp:fresh:cm");
+      assert.ok(extension);
+      assert.deepEqual(extension.tools ?? [], []);
+      assert.deepEqual(extension.namespace, { name: "mcp__fresh", description: "Fresh connector", pending: true });
+      assert.deepEqual(plan.tools, []);
     } finally {
       await manager.close();
     }
@@ -194,6 +221,7 @@ describe("McpManager + DurableConnectors", () => {
       const durable = new DurableConnectors(manager);
       const plan = durable.plan(["slack"], true);
       assert.deepEqual(plan.needsAuth, [{ id: "slack", name: "Slack" }]);
+      assert.equal(plan.extensions.some((extension) => extension.name === "mcp:slack:cm"), false, "without tools or a pending connection the connector extension is not selected");
       const section = durable.promptSection(["slack"], true);
       assert.ok(section?.includes("sign-in required"));
     } finally {

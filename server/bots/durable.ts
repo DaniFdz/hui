@@ -29,7 +29,7 @@ import { botFactsSection } from "./facts.ts";
 import { randomUUID } from "node:crypto";
 import { mkdir, open, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import {
   defineDoc, defineExtension, defineTool, section,
   type ConversationId, type DocumentReader, type Extension, type PromptSection, type ToolRegistration, type Tx,

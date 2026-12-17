@@ -13,7 +13,7 @@
  * a crash leaves nothing or a complete copy, and a rerun reuses that copy while the PI file is unchanged.
  */
 import { createHash } from "node:crypto";
-import type { JsonValue } from "@earendil-works/chord";
+import type { JsonValue } from "@earendil-works/chord/json";
 import type { Message } from "@earendil-works/pi-ai";
 import {
   convertToLlm, migrateSessionEntries, parseSessionEntries, sessionEntryToContextMessages, type SessionEntry,

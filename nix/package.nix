@@ -59,7 +59,7 @@ buildNpmPackage {
 
   # PI ships its own shrinkwrap; cache URL metadata as well as tarball integrity.
   npmDepsFetcherVersion = 2;
-  npmDepsHash = "sha256-0OlBwCKgkPB8dpYzI/Bc+uz1p7xrpd2N/KTQOn7w6TY=";
+  npmDepsHash = "sha256-y9GxIdJaN/RR0d9U5qCD6YJP/ACC7pXcZNjeEQIX06k=";
   npmFlags = [ "--ignore-scripts" ];
 
   nativeBuildInputs = [

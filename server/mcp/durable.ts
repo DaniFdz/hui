@@ -1,13 +1,12 @@
 /**
  * Pi Durable integration for HUI's MCP connectors: builds per-connector Durable extensions (mapping
  * `codemode` to `callers: ["tools"]` + `deferred: true`, `deferred` to `deferred: true` for `tool_search`,
- * `direct` to model-callable, and omitting `hidden`), registers MCP resource tools, keeps `codemode`
- * namespaces in sync, and renders the capped `mcp_servers` system prompt section.
+ * `direct` to model-callable, and omitting `hidden`), registers MCP resource tools, declares each connector's
+ * codemode namespace on its extension, and renders the capped `mcp_servers` system prompt section.
  */
 import { McpAuthRequiredError, toLlmContent, type McpRequestOptions } from "@earendil-works/pi-mcp";
 import { McpOAuthAuthorizationRequiredError } from "@earendil-works/pi-mcp/oauth";
-import { defineExtension, defineTool, type Extension, type ToolRegistration } from "@earendil-works/pi-durable";
-import type { CodemodeNamespace } from "@earendil-works/pi-durable/codemode";
+import { defineExtension, defineTool, type Extension, type ToolNamespace, type ToolRegistration } from "@earendil-works/pi-durable";
 import { createToolSearchExtension, TOOL_SEARCH_TOOL_NAME } from "@earendil-works/pi-durable/tool-search";
 import { Type } from "typebox";
 import { connectorNamespace, matchToolExposure } from "./store.ts";
@@ -20,7 +19,7 @@ export const MCP_SERVERS_SECTION = "mcp_servers";
 export const MAX_SERVERS_SECTION_CHARS = 4_096;
 
 export type ConnectorPlan = {
-  /** Durable extensions to add to this conversation (`mcp:<id>:codemode` or `mcp:<id>:deferred`, plus resource tools and `tool_search` when needed). */
+  /** Durable extensions to add to this conversation (`mcp:<id>:codemode` or `mcp:<id>:deferred`, plus resource tools and `tool_search` when needed); a codemode connector is listed even before it has tools so its namespace shows while connecting. */
   extensions: Extension[];
   /** Every connector tool offered to this conversation (with its connector metadata), for bot access planning. */
   tools: { tool: ToolRegistration; connectorId: string; connectorName: string; defaultEnabled: boolean }[];
@@ -183,14 +182,12 @@ function makeResourceExtension(manager: McpManager): Extension {
 /**
  * Bridges `McpManager` into one `DurableHost`: installs per-connector extensions (both codemode and deferred-fallback
  * variants so a host with Codemode on and a bot with Codemode off both work cleanly), owns the shared `tool_search`
- * and `hui-mcp-resources` extensions, and mutates `namespaces` in place for `createCodemodeExtension`.
+ * and `hui-mcp-resources` extensions, and declares each connector's codemode namespace on its codemode extension.
  */
 export class DurableConnectors {
   readonly manager: McpManager;
   readonly toolSearch: Extension = createToolSearchExtension();
   readonly resources: Extension;
-  /** Mutable namespace array shared by reference with `createCodemodeExtension`. */
-  readonly namespaces: CodemodeNamespace[] = [];
   #installed = new Map<string, { codemode: Extension; fallback: Extension }>();
   #registry?: RegistryLike;
 
@@ -207,20 +204,19 @@ export class DurableConnectors {
     this.syncExtensions();
   }
 
-  /** Rebuilds per-connector Durable extensions and codemode namespaces from the manager's current cached catalogs. */
+  /** Rebuilds per-connector Durable extensions and their codemode namespaces from the manager's current cached catalogs. */
   syncExtensions(): void {
     const entries = this.manager.entries();
     const keep = new Set<string>();
-    this.namespaces.length = 0;
 
     for (const entry of entries) {
       keep.add(entry.record.id);
-      this.namespaces.push({
-        name: entry.record.id,
-        prefix: `${connectorNamespace(entry.record.id)}__`,
-        ...(entry.record.description ? { description: entry.record.description } : {}),
+      const namespace: ToolNamespace = {
+        name: connectorNamespace(entry.record.id),
+        description: entry.record.description || entry.record.name,
         ...(entry.instructions ? { instructions: entry.instructions } : {}),
-      });
+        ...(entry.state === "idle" || entry.state === "connecting" || entry.state === "disconnected" ? { pending: true } : {}),
+      };
       const codemodeTools = entry.tools
         .map((tool) => makeMcpTool(this.manager, entry, tool, true))
         .filter((tool): tool is ToolRegistration => tool !== undefined);
@@ -228,7 +224,7 @@ export class DurableConnectors {
         .map((tool) => makeMcpTool(this.manager, entry, tool, false))
         .filter((tool): tool is ToolRegistration => tool !== undefined);
       const pair = {
-        codemode: defineExtension({ name: `mcp:${entry.record.id}:cm`, tools: codemodeTools }),
+        codemode: defineExtension({ name: `mcp:${entry.record.id}:cm`, namespace, tools: codemodeTools }),
         fallback: defineExtension({ name: `mcp:${entry.record.id}:df`, tools: fallbackTools }),
       };
       this.#installed.set(entry.record.id, pair);
@@ -267,9 +263,11 @@ export class DurableConnectors {
       const pair = this.#installed.get(entry.record.id);
       if (!pair) continue;
       const ext = codemodeEnabled ? pair.codemode : pair.fallback;
-      if (ext.tools?.length) {
+      const pending = entry.record.defaultEnabled
+        && (entry.state === "idle" || entry.state === "connecting" || entry.state === "disconnected");
+      if (ext.tools?.length || (ext.namespace !== undefined && pending)) {
         extensions.push(ext);
-        for (const tool of ext.tools) {
+        for (const tool of ext.tools ?? []) {
           if (tool.deferred === true && (!tool.callers || tool.callers.includes("model"))) {
             needsToolSearch = true;
           }

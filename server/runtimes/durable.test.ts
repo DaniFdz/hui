@@ -1777,6 +1777,29 @@ test("a session cost an extension reports reaches the session's usage and surviv
   reopened.dispose();
 });
 
+test("pi.appendUsage records extension-reported usage in the session ledger", async (t) => {
+  const f = await fixture(t, { extensions: { "usage.js": `
+    export default function (pi) {
+      pi.registerCommand("fixture-report-usage", { description: "Report usage", handler: async () => {
+        pi.appendUsage({ kind: "subagent", provider: "fixture", model: "model-c", note: "helper", usage: {
+          input: 1000, output: 200, cacheRead: 0, cacheWrite: 0, totalTokens: 1200,
+          cost: { input: 0.1, output: 0.2, cacheRead: 0, cacheWrite: 0, total: 0.3 },
+        } });
+      } });
+    }
+  ` } });
+  const host = f.host();
+  const session = await startDurable({ cwd: f.cwd, huiSessionId: "append-usage" }, host);
+  await session.prompt("/fixture-report-usage");
+  const total = await waitFor("the extension-reported usage in the session ledger", () => {
+    const spend = session.currentUsage()?.sessionTotal;
+    return spend?.reported ? spend : undefined;
+  });
+  assert.equal(total.tokens, 1200);
+  assert.equal(total.usd, 0.3);
+  session.dispose();
+});
+
 test("an extension sees when a projected entry was recorded, not when the gateway loaded the conversation", async (t) => {
   // A cost report measures from the session's earliest entry, so a projection that stamps every entry with its own load
   // time asks the gateway only about the work that happened since.
