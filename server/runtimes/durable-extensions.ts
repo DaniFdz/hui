@@ -15,9 +15,10 @@
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import type { Context, JsonValue } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { ImageContent, Message, TextContent } from "@earendil-works/pi-ai";
+import type { ImageContent, Message, TextContent, Usage } from "@earendil-works/pi-ai";
 import {
   convertToLlm, createSyntheticSourceInfo, DefaultResourceLoader, ExtensionRunner, ModelRegistry, SessionManager,
   type BuildSystemPromptOptions, type ExtensionError, type ExtensionUIContext, type ExtensionUIDialogOptions,
@@ -120,6 +121,8 @@ export interface ExtensionSession {
   reload(): Promise<void>;
   /** Offers the conversation the tools its extensions keep active. */
   applyTools(): Promise<void>;
+  /** `pi.appendUsage`: record model usage the session's own messages do not carry. */
+  appendUsage(provider: string, model: string, usage: Usage): Promise<void>;
   /** `pi.sendUserMessage`: the prompt pipeline without template expansion. */
   sendUserMessage(text: string, images: readonly ImageContent[], deliverAs?: "steer" | "followUp"): Promise<void>;
   /** A custom message that starts or steers a turn: input that bypasses extension handlers. */
@@ -326,6 +329,10 @@ export class DurableExtensions {
         void session.sendUserMessage(text, images, options?.deliverAs).catch((error: unknown) => this.#report("send_user_message", error));
       },
       appendEntry: (customType, data) => this.#appendEntry(customType, data),
+      appendUsage: (record) => {
+        this.#project().appendUsage(record.kind, record.provider, record.model, record.usage, record.note);
+        void session.appendUsage(record.provider, record.model, record.usage).catch((error: unknown) => this.#report("append_usage", error));
+      },
       setSessionName: (name) => { this.#project().appendSessionInfo(name); },
       getSessionName: () => this.#project().getSessionName(),
       setLabel: (entryId, label) => { this.#project().appendLabelChange(entryId, label); },
@@ -712,10 +719,10 @@ export class DurableExtensions {
             reason: compaction.reason, willRetry: compaction.reason !== "manual",
             signal: hookContext.abortSignal ?? new AbortController().signal,
           } as never) as { cancel?: boolean; compaction?: { summary?: string } } | undefined;
-          if (result?.cancel) return { decline: true as const };
+          if (result?.cancel) return { kind: "decline" as const };
           if (!result?.compaction?.summary) return undefined;
           this.#suppliedSummaries.add(result.compaction.summary);
-          return { summary: result.compaction.summary };
+          return { kind: "summary" as const, summary: result.compaction.summary };
         },
       }),
     ];

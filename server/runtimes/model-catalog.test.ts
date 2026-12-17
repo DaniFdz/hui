@@ -323,7 +323,7 @@ test("a catalog pass leaves every models.json provider alone, so neither its key
   assert.deepEqual(asked(requests, "openai"), [], "neither is the one whose header is a command");
   assert.equal(await stat(keyMarker).catch(() => undefined), undefined, "the key command never ran");
   assert.equal(await stat(headerMarker).catch(() => undefined), undefined, "the header command never ran");
-  assert(runtime.getModel("anthropic", "claude-sonnet-4-5") !== undefined, "both providers are still composed for requests");
+  assert(runtime.getModels("anthropic").length > 0 && runtime.getModels("openai").length > 0, "both providers are still composed for requests");
 });
 
 test("a provider HUI connects is fetched even when models.json names it too", async (t) => {

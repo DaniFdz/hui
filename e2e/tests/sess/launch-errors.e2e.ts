@@ -53,7 +53,7 @@ test("starting in a missing directory explains why, keeps the draft and starts o
 });
 
 test("PI's rejection of a new session's first prompt shows in the chat and the session returns to Idle", { tags: ["SESS-062"] }, async ({ screen, hui }) => {
-  const session = await hui.createSession({ title: "No credential", model: "anthropic/claude-sonnet-4-5" });
+  const session = await hui.createSession({ title: "No credential", model: "anthropic/claude-sonnet-5" });
 
   await hui.open(`/sessions/${session.id}`);
   await screen.getByLabel("Message").fill("Hello without a key");

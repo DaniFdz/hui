@@ -17,7 +17,7 @@
 import { mkdir, open, readdir, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   clampThinkingLevel, getCurrentSystemMessage, getSupportedThinkingLevels, type Api, type Message, type Model, type Models, type ModelThinkingLevel, type Usage, type UserMessage,
@@ -546,7 +546,7 @@ export class OptChatManager {
         hook(GenerationTask, { beforeRequest: (request, api, hookContext) => this.#beforeRequest(request, api, hookContext) }),
         // OptChat is the memory; a Durable summary would replace history the next turn never sends anyway.
         hook(CompactionTask, {
-          beforeCompact: async (_compaction, api, hookContext) => (await readOptChat(api, api.conversationId, hookContext))?.enabled ? { decline: true as const } : undefined,
+          beforeCompact: async (_compaction, api, hookContext) => (await readOptChat(api, api.conversationId, hookContext))?.enabled ? { kind: "decline" as const } : undefined,
         }),
       ],
     });

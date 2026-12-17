@@ -73,9 +73,9 @@ test("utility calls send the cheapest level a gateway model accepts", { timeout:
   await writeFile(join(agentDir, "models.json"), JSON.stringify({ providers: { gw: {
     baseUrl: "http://127.0.0.1:" + address.port + "/v1", api: "openai-completions", apiKey: "***",
     // The first id names PI's built-in Baseten model; the second has no upstream.
-    models: [model("baseten/deepseek-ai/DeepSeek-V4.1-Flash"), model("private/reasoner")],
+    models: [model("baseten/deepseek-ai/DeepSeek-V4.1-Flash-1017"), model("private/reasoner")],
   } } }));
-  assert.equal(await runPiUtilityPrompt({ cwd: dir, agentDir, model: "gw/baseten/deepseek-ai/DeepSeek-V4.1-Flash", prompt: "Say ok" }), "ok");
+  assert.equal(await runPiUtilityPrompt({ cwd: dir, agentDir, model: "gw/baseten/deepseek-ai/DeepSeek-V4.1-Flash-1017", prompt: "Say ok" }), "ok");
   assert.equal(await runPiUtilityPrompt({ cwd: dir, agentDir, model: "gw/private/reasoner", prompt: "Say ok" }), "ok");
   assert.equal(bodies[0]?.["reasoning_effort"], "none", "the upstream map turns reasoning off explicitly");
   assert.equal(bodies[1]?.["reasoning_effort"], "low", "an unknown map gets the cheapest standard effort, not the provider default");

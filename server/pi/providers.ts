@@ -105,6 +105,9 @@ export class ProviderService {
     return provider;
   }
   async snapshot(): Promise<ProviderSnapshot> {
+    // Read the sign-in before its credential state: a sign-in that completes while this snapshot is in flight stays
+    // pending here, so the next poll sees both its complete phase and the credential it wrote.
+    const login = this.#login ? structuredClone(this.#login) : undefined;
     const runtime = await this.runtime();
     await restoreModelCatalog(runtime);
     const selections = await readProviderSelections(this.dir);
@@ -121,7 +124,7 @@ export class ProviderService {
       selected: selections[provider.id]?.models ?? [],
       models: runtime.getModels(provider.id).map(({ id, name, contextWindow, maxTokens }) => ({ id, name, contextWindow, maxTokens })),
     })));
-    return { providers, ...(this.#login ? { login: structuredClone(this.#login) } : {}) };
+    return { providers, ...(login ? { login } : {}) };
   }
   async save(id: string, raw: unknown) {
     const catalog = (await this.#provider(id)).getModels();
