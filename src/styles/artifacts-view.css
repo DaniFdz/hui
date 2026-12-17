@@ -171,7 +171,7 @@ hui-artifacts-view {
   border-radius: var(--radius-md, 10px);
   background: var(--panel);
   overflow: hidden;
-  transition: border-color 220ms ease-out;
+  transition: border-color var(--duration-normal) var(--ease-out);
 }
 
 .artifacts-card--fresh {

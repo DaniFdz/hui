@@ -8,7 +8,6 @@ import { keyed } from "lit/directives/keyed.js";
 import type { Artifact, ArtifactKind } from "../api/artifacts.ts";
 import { artifactLinkHost, formatArtifactBytes, isGitHubArtifactUrl } from "../lib/artifacts.ts";
 import { renderAgentMarkdown, renderMarkdown } from "../lib/markdown/markdown.ts";
-import { openMediaViewer } from "./media-viewer.ts";
 import "./github-embeds.ts";
 import "./widget-card.ts";
 
@@ -77,7 +76,10 @@ export function renderArtifactBody(artifact: Artifact, options: ArtifactBodyOpti
   if (media.kind === "image") {
     return html`<div class="artifacts-media">
       <button type="button" class="artifacts-media__image-btn" data-hui-tooltip="Open image viewer"
-        @click=${(event: MouseEvent) => openMediaViewer({ kind: "image", src: media.url, name: media.name }, event.currentTarget as HTMLElement)}>
+        @click=${(event: MouseEvent) => {
+          const trigger = event.currentTarget as HTMLElement;
+          void import("./media-viewer.ts").then(({ openMediaViewer }) => openMediaViewer({ kind: "image", src: media.url, name: media.name }, trigger));
+        }}>
         <img class="artifacts-media__image" src=${media.url} alt=${artifact.title} loading="lazy" />
       </button>
       ${caption}
