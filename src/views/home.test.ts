@@ -1544,13 +1544,13 @@ test("New Session opens the same model and reasoning picker the chat's chip does
   assert.doesNotMatch(html, /chat-controls__effort-picker/u, "and no separate effort trigger beside it");
 });
 
-test("New Session draws the mode it will start on as one three-way switch, and a click on it sets the mode the session starts on", async () => {
+test("New Session draws the mode it will start on as one two-way switch, and a click on it sets the mode the session starts on", async () => {
   const { renderHome } = await import("./home.ts");
   const styles = readStyles("../styles/openclaw-launch.css");
   const form = (overrides: Record<string, unknown> = {}) => renderWorkerSession("idle", { session: undefined, groups: [], workers: [], directorySuggestions: [], launchModels: [OPUS], launchModel: OPUS, ...overrides });
-  const modes = [["off", "Off"], ["plan-first", "Plan-first"], ["full-auto", "Full-auto"]] as const;
+  const modes = [["off", "Off"], ["autonomous", "Autonomous"]] as const;
   const rendered = await Promise.all(modes.map(([mode]) => form({ launchAutonomous: mode })));
-  const planFirst = rendered[1]!;
+  const autonomous = rendered[1]!;
 
   // The mode is on the form as a switch of its own, before the model chip: the operator reads it without opening a panel.
   for (const [index, [mode, label]] of modes.entries()) {
@@ -1558,20 +1558,20 @@ test("New Session draws the mode it will start on as one three-way switch, and a
     assert.match(html, /<div class="new-session-page__autonomy-switch" role="group" aria-label="Choose autonomy mode" data-testid="new-session-autonomy-switch">/u, "one group, not a menu");
     assert.ok(html.indexOf('data-testid="new-session-autonomy-switch"') < html.indexOf('data-testid="new-session-composer-shell"'), "in the form's own chip row");
     assert.ok(html.indexOf('aria-label="Choose session group"') < html.indexOf('data-testid="new-session-autonomy-switch"'), "after the group picker");
-    // Three options, all on the form, each naming its own mode and pressed only where it is the one the session starts
+    // Two options, all on the form, each naming its own mode and pressed only where it is the one the session starts
     // on, and each explaining itself on hover and focus through HUI's own tooltip.
     for (const [value, text] of modes) {
       const pressed = value === mode;
       assert.ok(html.includes(`class="new-session-page__autonomy-option" data-autonomy-option=${value} aria-pressed=${pressed} ?disabled= data-hui-tooltip=${AUTONOMY_DESCRIPTIONS[value]} @click=>${text}</button>`), `${mode} draws ${value} as ${pressed ? "pressed" : "unpressed"}: ${label}`);
     }
-    // The line under the switch says what the mode it starts on does, so the three words are never a choice whose
+    // The line under the switch says what the mode it starts on does, so the two words are never a choice whose
     // consequence is hidden, and it is announced when the choice moves.
     assert.ok(html.includes(`</div> <p class="new-session-page__autonomy-hint" aria-live="polite">${AUTONOMY_DESCRIPTIONS[mode]}</p>`), `${mode} shows its own sentence under the switch`);
   }
-  assert.doesNotMatch(planFirst, /<details[^>]*new-session-page__autonomy/u, "the switch opens nothing");
-  const starting = await form({ launchAutonomous: "full-auto", launching: true });
+  assert.doesNotMatch(autonomous, /<details[^>]*new-session-page__autonomy/u, "the switch opens nothing");
+  const starting = await form({ launchAutonomous: "autonomous", launching: true });
   const switchMarkup = starting.slice(starting.indexOf('data-testid="new-session-autonomy-switch"'), starting.indexOf("</div>", starting.indexOf('data-testid="new-session-autonomy-switch"')));
-  assert.equal(switchMarkup.match(/\?disabled=true/gu)?.length, 3, "every mode is disabled while the form is starting");
+  assert.equal(switchMarkup.match(/\?disabled=true/gu)?.length, 2, "every mode is disabled while the form is starting");
   // The hint sits under the pill rather than inside the group, so it never reads as a fourth choice, and the options
   // keep their own words as their names: no second label is invented for them.
   assert.doesNotMatch(switchMarkup, /new-session-page__autonomy-hint/u, "the hint is under the switch, not inside it");
@@ -1589,15 +1589,14 @@ test("New Session draws the mode it will start on as one three-way switch, and a
     click!({} as unknown as MouseEvent);
     return launched;
   };
-  assert.deepEqual(await choose("plan-first"), ["off"], "the first option switches the mode in one click");
+  assert.deepEqual(await choose("autonomous"), ["off"], "the first option switches the mode in one click");
   assert.deepEqual(await choose("off"), [], "the mode already on is not a change");
 
-  // The pressed option is a raised neutral pill, and the two Autonomous modes take the reasoning panel's text colours.
+  // The pressed option is a raised neutral pill, and Autonomous takes the reasoning panel's text colour.
   assert.match(styles, /\.new-session-page__autonomy-switch \{[^}]*display: inline-flex;[^}]*border: 1px solid var\(--border\);[^}]*border-radius: 999px;\s*background: var\(--bg\);/su);
   assert.match(styles, /\.new-session-page__autonomy-option \{[^}]*height: 22px;[^}]*font-size: 11.5px;[^}]*cursor: pointer;/su);
   assert.match(styles, /\.new-session-page__autonomy-option\[aria-pressed="true"\] \{[^}]*border-color: var\(--border-strong\);\s*background: var\(--card\);\s*color: var\(--text-strong\);[^}]*font-weight: 600;/su);
-  assert.match(styles, /\.new-session-page__autonomy-option\[aria-pressed="true"\]\[data-autonomy-option="plan-first"\] \{ color: var\(--link\); \}/u);
-  assert.match(styles, /\.new-session-page__autonomy-option\[aria-pressed="true"\]\[data-autonomy-option="full-auto"\] \{ color: var\(--warn\); \}/u);
+  assert.match(styles, /\.new-session-page__autonomy-option\[aria-pressed="true"\]\[data-autonomy-option="autonomous"\] \{ color: var\(--warn\); \}/u);
   assert.doesNotMatch(styles, /new-session-page__autonomy-dot/u);
   // The phone's own sizing keeps the three options tappable under a column of chips.
   assert.match(styles, /@media \(max-width: 560px\) \{\s*\.new-session-page__autonomy-option \{ min-height: 28px; padding: 0 11px; font-size: 12.5px; \}/u);
@@ -2283,20 +2282,16 @@ test("the chat's model chip reads the level its session runs at, and offers the 
   assert.doesNotMatch(await renderWorkerSession("idle", { models: [{ ...OPUS, fast: undefined }], currentModel: { ...OPUS, fast: undefined }, thinking: "high", fast: false }), /chat-controls__speed-panel/u);
 });
 
-test("Autonomy sits under Speed with Off, Plan-first or Full-auto, names the mode on the chip, and needs a session that carries it", async () => {
-  const on = await renderWorkerSession("idle", { models: [OPUS], currentModel: OPUS, thinking: "high", fast: true, autonomousMode: "plan-first" });
-  assert.match(on, new RegExp(chipLabel("Opus", "High", ", fast, plan-first"), "u"));
+test("Autonomy sits under Speed with Off or Autonomous, names the mode on the chip, and needs a session that carries it", async () => {
+  const on = await renderWorkerSession("idle", { models: [OPUS], currentModel: OPUS, thinking: "high", fast: true, autonomousMode: "autonomous" });
+  assert.match(on, new RegExp(chipLabel("Opus", "High", ", fast, autonomous"), "u"));
   assert.match(on, /aria-label="Speed".*<span class="chat-controls__effort-heading">Autonomy<\/span> <div class="chat-controls__speed-options" role="radiogroup" aria-label="Autonomy">/u);
-  // The mode is on the panel as three choices, and the one the session runs in is the one checked.
-  assert.match(on, /aria-checked=false[^>]*>Off<\/button>.*aria-checked=true[^>]*>Plan-first<\/button>.*aria-checked=false[^>]*>Full-auto<\/button>/u);
-
-  const full = await renderWorkerSession("idle", { models: [OPUS], currentModel: OPUS, thinking: "high", autonomousMode: "full-auto" });
-  assert.match(full, new RegExp(chipLabel("Opus", "High", ", full-auto"), "u"));
-  assert.match(full, /aria-checked=false[^>]*>Off<\/button>.*aria-checked=false[^>]*>Plan-first<\/button>.*aria-checked=true[^>]*>Full-auto<\/button>/u);
+  // The mode is on the panel as two choices, and the one the session runs in is the one checked.
+  assert.match(on, /aria-checked=false[^>]*>Off<\/button>.*aria-checked=true[^>]*>Autonomous<\/button>/u);
 
   const off = await renderWorkerSession("idle", { models: [OPUS], currentModel: OPUS, thinking: "high", autonomousMode: "off" });
   assert.match(off, new RegExp(chipLabel("Opus", "High"), "u"));
-  assert.match(off, /aria-checked=true[^>]*>Off<\/button>.*aria-checked=false[^>]*>Plan-first<\/button>/u);
+  assert.match(off, /aria-checked=true[^>]*>Off<\/button>.*aria-checked=false[^>]*>Autonomous<\/button>/u);
 
   // A session that cannot carry the mode draws no Autonomy control at all.
   assert.doesNotMatch(await renderWorkerSession("idle", { models: [OPUS], currentModel: OPUS, thinking: "high" }), /Autonomy/u);

@@ -165,17 +165,16 @@ test("the panel body is placement-free, so the model picker and Settings draw th
   assert.match(body, /label="Thinking effort"/u);
   assert.match(body, /role="radiogroup" aria-label="Speed"/u);
   assert.match(body, /role="radiogroup" aria-label="Autonomy"/u);
-  // The three modes are all on the panel: Off is a real choice, and the two Autonomous ones say what they do.
+  // The two modes are all on the panel: Off is a real choice, and Autonomous says what it does.
   assert.match(body, /aria-checked=true[^>]*>Off<\/button>/u);
-  assert.match(body, /aria-checked=false[^>]*>Plan-first<\/button>/u);
-  assert.match(body, /aria-checked=false[^>]*>Full-auto<\/button>/u);
-  // Each one names its own mode, so the sheet can tint the two Autonomous choices apart from Off and from Speed.
-  for (const mode of ["off", "plan-first", "full-auto"]) {
+  assert.match(body, /aria-checked=false[^>]*>Autonomous<\/button>/u);
+  // Each one names its own mode, so the sheet can tint Autonomous apart from Off and from Speed.
+  for (const mode of ["off", "autonomous"]) {
     assert.match(body, new RegExp(`class="chat-controls__speed-option" data-autonomy-option=${mode} `, "u"));
   }
-  assert.equal(body.split("data-autonomy-option=").length - 1, 3, "the Speed pair is not an Autonomy choice");
+  assert.equal(body.split("data-autonomy-option=").length - 1, 2, "the Speed pair is not an Autonomy choice");
   // Each option explains itself on hover and focus, and the line under the group explains the mode that is on, so the
-  // three words are never a choice with no consequence.
+  // two words are never a choice with no consequence.
   for (const [mode, description] of Object.entries(AUTONOMY_DESCRIPTIONS)) {
     const start = body.indexOf(`data-autonomy-option=${mode} `);
     assert.ok(start >= 0, `${mode} option is drawn`);
@@ -185,7 +184,7 @@ test("the panel body is placement-free, so the model picker and Settings draw th
   assert.ok(body.includes(`<p class="chat-controls__autonomy-hint">${AUTONOMY_DESCRIPTIONS.off}</p>`), "the panel says what the mode that is on does");
   // The pressed option keeps the panel's neutral card and a stronger edge, and only its text names the mode, so Autonomy
   // reads as quietly as Speed beside it.
-  for (const [mode, tone] of [["plan-first", "--link"], ["full-auto", "--warn"]] as const) {
+  for (const [mode, tone] of [["autonomous", "--warn"]] as const) {
     const rule = new RegExp(`\\.chat-controls__speed-option\\[aria-checked="true"\\]\\[data-autonomy-option="${mode}"\\] \\{([^}]*)\\}`, "u").exec(styles)?.[1] ?? "";
     assert.match(rule, new RegExp(`border-color: var\\(--border-strong\\);\\s*color: var\\(${tone}\\);`, "u"), `${mode} takes the stronger edge and its own text colour`);
     assert.doesNotMatch(rule, /background/u, "no tinted box under the pressed mode");
@@ -216,8 +215,8 @@ test("a disabled Autonomy leaves Effort and Speed usable", () => {
 });
 
 test("each Autonomous mode is one sentence the switch, the panel and the tooltips share", () => {
-  // Every mode the control offers has its own sentence, in the order the control draws them, and the two Autonomous
-  // ones say what Settings → Sessions promises: one stops for approval, the other carries on to completion.
+  // Every mode the control offers has its own sentence, in the order the control draws them, and Autonomous says what
+  // Settings → Sessions promises: it drives the task to a verified outcome and reports.
   assert.deepEqual(Object.keys(AUTONOMY_DESCRIPTIONS).sort(), AUTONOMY_CHOICES.map(([value]) => value).sort());
   for (const [value, text] of AUTONOMY_CHOICES) {
     const description = AUTONOMY_DESCRIPTIONS[value];
@@ -227,10 +226,9 @@ test("each Autonomous mode is one sentence the switch, the panel and the tooltip
     assert.equal(autonomyDescription(value), description);
   }
   assert.match(AUTONOMY_DESCRIPTIONS.off, /waits for you.*no supervisor continues it/u);
-  assert.match(AUTONOMY_DESCRIPTIONS["plan-first"], /plan.*waits for you or its Chief to approve it/u);
-  assert.match(AUTONOMY_DESCRIPTIONS["full-auto"], /records its plan.*carries on to completion/u);
+  assert.match(AUTONOMY_DESCRIPTIONS.autonomous, /drives the task.*reports when it is done/u);
   // A mode HUI does not know reads as Off, the mode Settings falls back to.
-  assert.equal(autonomyDescription("autonomous" as never), AUTONOMY_DESCRIPTIONS.off);
+  assert.equal(autonomyDescription("plan-first" as never), AUTONOMY_DESCRIPTIONS.off);
 });
 
 test("the panel's Autonomy hint is one muted line under the choices, wrapping inside the popover", () => {

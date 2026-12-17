@@ -615,7 +615,7 @@ export class ConversationController implements ReactiveController {
     this.#adoptMetric(snapshot.modelMetric);
     if (snapshot.thinking) this.thinking = snapshot.thinking;
     this.fast = snapshot.fast;
-    this.autonomousMode = snapshot.autonomousMode ?? (snapshot.autonomous === undefined ? undefined : snapshot.autonomous ? "plan-first" : "off");
+    this.autonomousMode = snapshot.autonomousMode ?? (snapshot.autonomous === undefined ? undefined : snapshot.autonomous ? "autonomous" : "off");
     this.#host.requestUpdate();
   }
 

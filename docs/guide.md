@@ -777,22 +777,21 @@ popup also shows **Speed**: **Fast** asks the provider for its fast mode
 choices are kept per session and apply to its next model request; a proxy that
 does not support fast mode serves the request at standard speed or refuses it.
 
-Under Speed, **Autonomy** chooses how much the session decides on its own: **Off**,
-**Plan-first** or **Full-auto**, in the composer of an open session. New Session's form
-carries the same three modes as a small switch beside the group and checkout picks
+Under Speed, **Autonomy** chooses how much the session decides on its own: **Off** or
+**Autonomous**, in the composer of an open session. New Session's form
+carries the same two modes as a small switch beside the group and checkout picks
 instead, and its model chip draws no Autonomy group, so the mode it will start on is on
-screen before you open the chip and one tap changes it. Plan-first and Full-auto
-make the session drive its task to a draft pull request at whatever Effort you
+screen before you open the chip and one tap changes it. Autonomous
+makes the session drive its task to a draft pull request at whatever Effort you
 picked, and it follows the staff pack's own `chief-mode` skill in its own checkout.
-It investigates, then submits its plan with `submit_plan`: one card on the dashboard
-with the plan in it and three answers — approve and hand it to the group's Chief,
-approve and keep it in this chat, or ask for changes. Plan-first changes nothing
-until you or its chief answer; Full-auto records the same plan on the dashboard and
-carries on. The plan takes the form that explains the change: a before/after card for
+It investigates, states its plan in its own reply and carries on: nothing waits for
+your approval, and there is no plan card to answer. The plan takes the form that
+explains the change: a before/after card for
 a screen or control change, a diagram for an architecture or flow change, a table or
 chart for numbers, and a short text plan when nothing visual helps; a session its
 chief started writes it in its reply, because the chief reads
-text. After approval it
+text.
+It
 gives every step to a subagent, one task each, and the subagents work in the
 session's own checkout, so the branch and the pull request are the session's and a
 fix round sees what the change before it did. A fresh verifier runs the checks and
@@ -812,8 +811,7 @@ stalled session moving inside the gateway: it continues one that stopped, answer
 question that is the session's own, and leaves your decisions on the dashboard.
 New Session opens on Settings → Tools → Supervisor's **How new sessions start**,
 which ships as Off, so no supervisor continues a session you did not make Autonomous.
-Plan-first and Full-auto are the other choices there, and the form always offers Off
-too.
+Autonomous is the other choice there, and the form always offers Off too.
 
 ## Bots
 

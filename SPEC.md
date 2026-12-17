@@ -5656,6 +5656,28 @@ attributed message, which is a change of its own and nothing in this one needs
 it. Runtime errors are shown to the user and not yet reported to the agent, and
 there is no PNG export.
 
+### Autonomy keeps Off and Autonomous, and the plan capability is gone (2026-12-17)
+
+The owner asked for the plan capability to go and for Autonomy to offer only two modes for now. **Autonomy** is
+`off` or `autonomous`, and the plan tool and its cards are removed. This supersedes the three modes and the plan card
+of *Autonomy has three modes, and a plan can be handed off* (2026-12-08) and the three-way switch of *New Session names
+its autonomy mode on the form* (2026-12-14); the rest of both decisions stands.
+
+- **Two modes, and `autonomous` is the one that is on.** The wire, the settings file, a session record and a group's
+defaults carry `off` or `autonomous`. `full-auto` was the same mode's earlier name and reads as `autonomous`;
+`plan-first` is gone and reads as `off`, because a session that waited for a plan's approval must not start driving
+itself. A record that carries only the older `autonomous: true` boolean also reads as `off`.
+- **The plan capability is gone.** `submit_plan`, the `plan` ask kind, the plan card on the dashboard, its
+approve/reject answer route and the plan fields on a session's board row are removed. An Autonomous session states its
+plan in its own reply as it starts and carries on: nothing waits for an approval, and it stops only for a blocker its
+supervisor can clear or for its report.
+- **Settings and groups say the same two.** Settings → Tools → Supervisor → **How new sessions start** offers Off and
+Autonomous, and a group's **Default autonomy** offers `Use global default`, Off and Autonomous. The default stays Off.
+- **A stored value is read as what it means today.** HUI normalizes both removed values on read, so a gateway whose
+settings, group defaults or session records still name `full-auto` or `plan-first` keeps working before anything is
+rewritten. `hui doctor` reports them and rewrites them under `--fix`, drops the stored plan asks and strips the plan
+fields from the board; the board itself never draws an ask of a kind it no longer knows.
+
 ## Explicitly out of scope
 
 - A global agent identity/selector surface and approval queues. HUI runs the

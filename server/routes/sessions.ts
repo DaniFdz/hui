@@ -151,7 +151,7 @@ async function sessionGroupDefaults(body: Record<string, unknown>, options: {
   // Settings' default again.
   if ("autonomousMode" in body) {
     const mode = body["autonomousMode"];
-    if (mode !== "" && mode !== null && !isAutonomousMode(mode)) throw new Error("Default autonomy must be off, plan-first or full-auto.");
+    if (mode !== "" && mode !== null && !isAutonomousMode(mode)) throw new Error("Default autonomy must be off or autonomous.");
     defaults.autonomousMode = mode === "" || mode === null ? "" : mode;
   }
   if ("supervisorMode" in body) {

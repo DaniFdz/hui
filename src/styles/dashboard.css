@@ -185,10 +185,6 @@ a.dashboard-chip:focus-visible { outline: 2px solid var(--ring); outline-offset:
 .dashboard-ask__context-label { color: var(--muted); font-size: var(--control-ui-text-xs); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 .dashboard-ask__context-value { margin: 0; color: var(--text); font-size: var(--control-ui-text-sm); overflow-wrap: anywhere; }
 .dashboard-ask__chips { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0; min-width: 0; }
-/* The plan is the longest thing on a card: it scrolls in its own box, so the option it decides stays in reach. */
-.dashboard-ask__plan { max-height: 40vh; min-height: 0; margin: 0; padding: var(--space-2); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-elevated); color: var(--text); font-family: var(--mono); font-size: var(--control-ui-text-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.dashboard-ask__plan:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-
 /* --- The card's answer: one radio card per option, the words box, then the one send --- */
 .dashboard-ask__choices { display: grid; gap: var(--space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
 .dashboard-ask__legend { padding: 0; color: var(--muted); font-size: var(--control-ui-text-xs); }

@@ -3,8 +3,8 @@
  *
  * An answer is committed to the store before anything is delivered (`store.ts`), so a session that cannot be reached
  * leaves the card answered-but-open with the reason on it rather than losing the decision. Delivery is dual-mode: a
- * session still holding the pending question settles it in-process, and anything else (a gateway that restarted, a plan
- * nobody is blocked on, an escalated ask) receives one prompt naming the ask.
+ * session still holding the pending question settles it in-process, and anything else (a gateway that restarted, an
+ * escalated ask) receives one prompt naming the ask.
  *
  * `POST /__hui/coordination/sessions/:id/supervisor` is the operator's hand on HUI's supervisor for one session:
  * pause it, resume it, or continue it now.
@@ -27,29 +27,6 @@ const ACTIONS = new Set<string>(["pause", "resume", "continue-now"]);
 /** The prompt a session receives when it no longer holds the question: the ask, then the answer. */
 export function answerPrompt(ask: DurableAsk, answer: string): string {
   return `[hui: answer ${ask.id}] ${ask.title}\n\n${answer}`;
-}
-
-/** What a plan card's answer means for the session: approval starts the work, rejection sends the plan back, and any
- * other words are the operator saying something else. Autonomy is not part of the answer: the session's own mode decides
- * whether HUI's supervisor continues it, which the board reports as the row's `driver`. */
-export type PlanAnswer = "approve" | "reject";
-
-/** A plan card's answer, as the session reads it. Rejection carries the operator's words when they gave any. */
-export function planApprovalPrompt(answer: PlanAnswer, words?: string): string {
-  if (answer === "reject") {
-    return `[hui: plan rejected] ${words ?? "Rework the plan and submit it again."}`;
-  }
-  return words ? `[hui: plan approved] Execute the approved plan.\n\n${words}` : "[hui: plan approved] Execute the approved plan.";
-}
-
-/** The plan answer this request means, if it is one: an approval starts work, a rejection sends it back, and anything
- * else the operator types is only words. `approve-handoff` is read as `approve`, so a card raised before this answer set
- * changed still settles the way its reader expects. */
-function planAnswer(ask: DurableAsk, request: AskAnswerRequest): PlanAnswer | undefined {
-  if (ask.kind !== "plan") return undefined;
-  if (request.optionId === "approve" || request.optionId === "approve-handoff") return "approve";
-  if (request.optionId === "reject" || request.optionId === "changes") return "reject";
-  return undefined;
 }
 
 const text = (value: unknown): string | undefined => (typeof value === "string" && value.trim() ? value.trim() : undefined);
@@ -122,7 +99,6 @@ function parseAnswer(body: unknown): AskAnswerRequest | string {
     ...(typeof raw["text"] === "string" ? { text: raw["text"] } : {}),
     ...(answers === undefined ? {} : { answers }),
     ...(typeof raw["confirmed"] === "boolean" ? { confirmed: raw["confirmed"] } : {}),
-    ...(text(raw["expectedPlanDigest"]) ? { expectedPlanDigest: text(raw["expectedPlanDigest"]) } : {}),
     requestId,
   };
 }
@@ -142,10 +118,6 @@ export type CoordinationRouteDeps = {
   prompt: (sessionId: string, prompt: string) => Promise<unknown>;
   /** The operator's hand on HUI's supervisor for one session: pause, resume, or continue it now. */
   supervisor: (sessionId: string, action: SupervisorAction) => Promise<CoordinationSessionRow>;
-  /** An approved plan is more than a message: `approve-handoff` makes the session an Autonomous PR lead under its
-   * group's chief, and both approvals start the implementation. The gateway owns the registry and the shared status, so
-   * it writes them before the answer is delivered; a write that fails leaves the card open with the reason on it. */
-  onPlanAnswer?: (sessionId: string, answer: PlanAnswer) => Promise<void>;
   now?: () => Date;
 };
 
@@ -159,8 +131,7 @@ export function createCoordinationRoutes(deps: CoordinationRouteDeps) {
   }
 
   /**
-   * The operator's (or a chief's) answer, committed before anything is delivered and then handed to the session. A plan
-   * approval first changes what the session is, so the message it receives is true when it arrives.
+   * The operator's (or a chief's) answer, committed before anything is delivered and then handed to the session.
    */
   async function applyAnswer(id: string, request: AskAnswerRequest): Promise<DurableAsk> {
     const ask = (await store.read()).asks.find((each) => each.id === id);
@@ -169,28 +140,13 @@ export function createCoordinationRoutes(deps: CoordinationRouteDeps) {
     // Write-before-deliver: the decision is kept even when the session cannot be reached.
     const committed = await store.recordAnswer(id, {
       ...(request.optionId === undefined ? {} : { optionId: request.optionId }),
-      ...(request.expectedPlanDigest === undefined ? {} : { expectedPlanDigest: request.expectedPlanDigest }),
       ...(request.answers === undefined ? {} : { answers: request.answers }),
       requestId: request.requestId,
       text: answerText(ask, request),
       answeredBy: "operator",
     });
     if (committed.state === "delivered") return committed;
-    const verdict = planAnswer(committed, request);
-    if (verdict) return deliverPlanApproval(committed, verdict, text(request.text));
     return live ? answerInProcess(committed, live, request) : promptSession(committed, answerText(ask, request));
-  }
-
-  /** A plan's answer: the session's own record and its row on the board first, then the one message it reads. An approval
-   * starts the work; a rejection sends the plan back with the operator's words. */
-  async function deliverPlanApproval(ask: DurableAsk, verdict: PlanAnswer, words?: string): Promise<DurableAsk> {
-    try {
-      await deps.onPlanAnswer?.(ask.sessionId, verdict);
-      await deps.prompt(ask.sessionId, planApprovalPrompt(verdict, words));
-    } catch (error) {
-      return store.markDeliveryError(ask.id, error instanceof Error ? error.message : "HUI could not reach that session.");
-    }
-    return store.markDelivered(ask.id);
   }
 
   async function answerInProcess(ask: DurableAsk, question: PendingQuestion, request: AskAnswerRequest): Promise<DurableAsk> {

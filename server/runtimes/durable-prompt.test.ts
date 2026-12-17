@@ -97,23 +97,20 @@ test("an Autonomous session loads the staff pack's own skills, and a supervised 
   const off = await prompt.loader(cwd);
   assert.ok(!off.getSkills().skills.some((skill) => skill.name === "chief-mode"), "a session that is not Autonomous carries no chief-mode");
 
-  prompt.autonomousModeFor = () => "plan-first";
+  prompt.autonomousModeFor = () => "autonomous";
   const on = await prompt.render(cwd, tools, conversation);
-  assert.match(on, /## Autonomous mode\nAutonomous mode is on for this session, in `plan-first`\./u);
-  assert.match(on, /call `submit_plan` with the title, the summary and the plan itself, and end your turn with nothing else implemented/u);
+  assert.match(on, /## Autonomous mode\nAutonomous mode is on for this session\./u);
+  assert.match(on, /state the plan in your reply before you implement it/u);
   assert.match(on, /Follow the bundled `chief-mode` skill in this session/u);
   assert.match(on, /you never create a session with `create_session` for a phase/u);
+  assert.doesNotMatch(on, /submit_plan/u, "the plan tool is gone");
   // The pack's skills are what the loader lists, so its playbooks are one read away.
   const loader = await prompt.loader(cwd, [join(new URL("../../staff/skills/", import.meta.url).pathname)]);
   assert.ok(loader.getSkills().skills.some((skill) => skill.name === "chief-mode"));
 
-  prompt.autonomousModeFor = () => "full-auto";
-  const full = await prompt.render(cwd, tools, conversation);
-  assert.match(full, /Autonomous mode is on for this session, in `full-auto`\./u);
-  assert.match(full, /does not wait for an answer: approval comes later, so do not stop for it/u);
-  assert.match(full, /Execute the plan by delegating bounded steps to subagents/u);
-  assert.match(full, /Never mark it ready for review, never merge it, never deploy/u);
-  assert.match(full, /For non-PR work \(starting a repo, hillclimbing a configuration, running an investigation\)/u);
+  assert.match(on, /Execute the plan by delegating bounded steps to subagents/u);
+  assert.match(on, /Never mark it ready for review, never merge it, never deploy/u);
+  assert.match(on, /For non-PR work \(starting a repo, hillclimbing a configuration, running an investigation\)/u);
 });
 
 test("the coordination section is composed for each request, so a compacted history still reads it", async () => {

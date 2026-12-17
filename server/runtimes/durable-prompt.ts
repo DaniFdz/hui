@@ -175,8 +175,7 @@ export function ultraSection(delegates: boolean): string {
 /**
  * Autonomous mode: the session plans, then drives the task to a verified outcome (a draft pull request when the task
  * changes a repository, or the requested deliverable when it does not), and stops again only on a blocker or on its
- * report. Two modes decide what happens after the plan: `plan-first` submits it with `submit_plan` and stops until the
- * operator or its chief approves, and `full-auto` records the plan and carries on without waiting.
+ * report. It states its plan in its reply as it starts: nothing waits for an approval.
  *
  * Its supervisor is the Chief of Staff that started it, or the operator otherwise. The plan takes the form that helps
  * its supervisor judge the change, and only uses a visual when one explains the change better than prose; a chief reads
@@ -185,7 +184,6 @@ export function ultraSection(delegates: boolean): string {
  * it never creates another session for a phase.
  */
 export function autonomousSection(
-  mode: Exclude<AutonomousMode, "off">,
   delegates: boolean,
   supervisedByChief = false,
 ): string {
@@ -194,15 +192,11 @@ export function autonomousSection(
   const shape = supervisedByChief
     ? `Write it for the chief who supervises you, following the \`technical-writing\` skill: short declarative sentences, one thought per sentence, no filler, no formatting tells, no wall of text. A chief reads text and cannot see a widget, so the plan is text; a \`mermaid\` diagram or a table stays readable to them. Give ${planParts}.`
     : `Give the plan the form that helps its supervisor judge the change, in prose that follows the \`technical-writing\` skill: short declarative sentences, one thought per sentence, no filler, no formatting tells, no wall of text. A change to a screen, a control or a layout gets a before/after card with \`show_widget\`, following the \`visualize\` skill: the current screen and the planned one, drawn small side by side. A change to how parts fit, flow or move between states gets a \`mermaid\` diagram. A comparison or a set of numbers gets a table or a chart. When none of those explains the change better than words, a short text plan is the right plan: do not force a picture. Whatever the form, the plan gives ${planParts}, and keeps in prose only what the picture cannot show.`;
-  const plan = mode === "full-auto"
-    ? `1. Plan, then go. Investigate enough to plan, then call \`submit_plan\` with the title, the summary and the plan itself. ${shape} The call records it on the operator's dashboard and does not wait for an answer: approval comes later, so do not stop for it. Change nothing before the call returns.`
-    : `1. Plan, then stop for approval. Investigate enough to plan, then call \`submit_plan\` with the title, the summary and the plan itself, and end your turn with nothing else implemented. ${shape} The call raises the plan on the operator's dashboard and returns at once; the answer arrives as a message, and that message is your approval. Change nothing before it: a subagent's result or the passing of time is not approval.`;
-  const after = mode === "full-auto"
-    ? "2. Execute the plan you submitted, then run the checks or measurements that prove it."
-    : "2. Execute the approved plan, then run the checks or measurements that prove it.";
+  const plan = `1. Plan, then go. Investigate enough to plan, then state the plan in your reply before you implement it: the title, the summary and the plan itself. ${shape} Nobody waits to approve it, so do not stop for an answer.`;
+  const after = "2. Execute the plan you stated, then run the checks or measurements that prove it.";
   return [
     "## Autonomous mode",
-    `Autonomous mode is on for this session, in \`${mode}\`. You drive the user's task end to end to a verified outcome: a draft pull request when the task changes a repository, or the requested deliverable (a new repo, a benchmark/hillclimb result, an investigation, a setup) when it does not. Decide every technical matter yourself: scope, design, tests, retries, model routes and review findings.`,
+    "Autonomous mode is on for this session. You drive the user's task end to end to a verified outcome: a draft pull request when the task changes a repository, or the requested deliverable (a new repo, a benchmark/hillclimb result, an investigation, a setup) when it does not. Decide every technical matter yourself: scope, design, tests, retries, model routes and review findings.",
     "You report to whoever supervises you: the Chief of Staff that started this session, or otherwise the operator. A message from the operator always comes first. Where another part of this prompt says otherwise (Ultra, a lead's phases, an active goal), these steps win.",
     "Follow the bundled \`chief-mode\` skill in this session. Its playbooks are already loaded beside it, so read the one your task matches before you start. It leads this session's own workspace with its own subagents; you never create a session with \`create_session\` for a phase.",
     plan,
@@ -213,9 +207,9 @@ export function autonomousSection(
       after,
       "3. Review the whole result against the plan: the intent, the logic and the failure paths. Fix what you find and check again.",
     ],
-    "5. Verify before you call it done: the deciding checks or measurements have run, and you have compared the result with what was approved.",
+    "5. Verify before you call it done: the deciding checks or measurements have run, and you have compared the result with the plan you stated.",
     "6. Deliver the outcome. When the task changes a repository, open the pull request as a draft and keep it moving until its checks pass and no review comment is open. Never mark it ready for review, never merge it, never deploy: the operator decides both. For non-PR work (starting a repo, hillclimbing a configuration, running an investigation), deliver and verify the requested artifact or report.",
-    `7. Stop three times, and only three. ${mode === "full-auto" ? "The plan, recorded as you go rather than asked for. " : "The plan, for approval. "}A blocker only your supervisor can clear, as one question at the end of your reply, never a question card and never the operator directly when a Chief of Staff started this session. And the report, when the task is verified and ready for review: then ${report}.`,
+    `7. Stop twice, and only twice. A blocker only your supervisor can clear, as one question at the end of your reply, never a question card and never the operator directly when a Chief of Staff started this session. And the report, when the task is verified and ready for review: then ${report}.`,
   ].join("\n");
 }
 
@@ -365,7 +359,7 @@ export class DurablePrompt {
         ...huiToolSections(selectedTools, contributions, (await this.#readSettings()).models.routes), ...(own ? { skills: own } : {}),
         ...(conversation.ultra ? { hui_ultra: ultraSection(selectedTools.includes("sessions_spawn")) } : {}),
         ...(conversation.autonomousMode
-          ? { hui_autonomous: autonomousSection(conversation.autonomousMode, selectedTools.includes("sessions_spawn"), conversation.supervisedByChief === true) }
+          ? { hui_autonomous: autonomousSection(selectedTools.includes("sessions_spawn"), conversation.supervisedByChief === true) }
           : {}),
       },
       cwd,

@@ -71,7 +71,7 @@ test("a stored row lends the board what a chief knows, and a settled one keeps i
         hui: {
           revision: 3,
           rows: {
-            s1: storedRow("s1", { planSummary: "Split the store", dependsOn: ["s0"], files: ["server/coordination/store.ts"], contractRev: 2, appliedRev: 1, supervisorAttempts: 1, supervisorBudget: 4, lastSupervisorNote: "Asked once" }),
+            s1: storedRow("s1", { dependsOn: ["s0"], files: ["server/coordination/store.ts"], contractRev: 2, appliedRev: 1, supervisorAttempts: 1, supervisorBudget: 4, lastSupervisorNote: "Asked once" }),
             s2: storedRow("s2", { state: "merged" }),
             s3: storedRow("s3", { state: "ready" }),
           },
@@ -83,7 +83,6 @@ test("a stored row lends the board what a chief knows, and a settled one keeps i
   const rows = new Map(board.groups[0]!.sessions.map((row) => [row.sessionId, row]));
   const first = rows.get("s1")!;
   assert.equal(first.state, "planning");
-  assert.equal(first.planSummary, "Split the store");
   assert.deepEqual(first.dependsOn, ["s0"]);
   assert.deepEqual(first.files, ["server/coordination/store.ts"]);
   assert.equal(first.contractRev, 2);
@@ -174,7 +173,7 @@ test("a session with a live card is blocked on it, and a card with no session is
   assert.equal(board.asks[0]!.kind, "secret");
   assert.equal(board.asks[0]!.question, "Paste the test key");
   assert.equal(board.asks[0]!.freeText, true);
-  assert.deepEqual(board.counts, { needsYou: 1, openPlans: 0, openQuestions: 1, inFlight: 0, ready: 0 });
+  assert.deepEqual(board.counts, { needsYou: 1, openQuestions: 1, inFlight: 0, ready: 0 });
   // A question for a session the board does not draw (an archived one, or a child) is not shown.
   const orphan = project({ sessions: [session("s1", { archived: true })], questions: new Map([["s1", [{ id: "q1", method: "confirm", title: "Go?", message: "Go?" }]]]) });
   assert.deepEqual(orphan.asks, []);
@@ -250,7 +249,7 @@ test("a runtime's own options are drawn in order, and a confirm takes no typed a
 
 test("the counts say what still needs the operator and what is moving", () => {
   const asks: DurableAsk[] = [
-    durableAsk("plan", { kind: "plan" }),
+    durableAsk("report", { kind: "report" }),
     durableAsk("question", { kind: "question" }),
     durableAsk("done", { state: "delivered" }),
   ];
@@ -258,7 +257,7 @@ test("the counts say what still needs the operator and what is moving", () => {
     storedRow("a", { state: "planning" }), storedRow("b", { state: "executing" }), storedRow("c", { state: "ready" }),
     storedRow("d", { state: "blocked" }), storedRow("e", { state: "merged" }),
   ];
-  assert.deepEqual(coordinationCounts(asks, rows), { needsYou: 2, openPlans: 1, openQuestions: 1, inFlight: 2, ready: 1 });
+  assert.deepEqual(coordinationCounts(asks, rows), { needsYou: 2, openQuestions: 1, inFlight: 2, ready: 1 });
 });
 
 test("the asks that still want the operator come first, newest first inside each half", () => {
@@ -302,7 +301,7 @@ test("archiving a session hides its row and asks, and restoring it brings both b
   assert.equal(restored.counts.needsYou, 1);
 });
 
-test("a state the gateway or a chief wrote stands, so a mode switch and a plan's approval reach the board at once", async () => {
+test("a state the gateway or a chief wrote stands, so a mode switch reaches the board at once", async () => {
   const { projectCoordination } = await import("./projection.ts");
   const facts = [{ id: "s1", title: "Parser rewrite", group: "hui", updatedAt: "2026-05-01T08:00:00.000Z" }];
   const stored = (state: "planning" | "executing" | "ready") => ({

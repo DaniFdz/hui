@@ -122,7 +122,7 @@ export type SessionSnapshot = {
   fast?: boolean;
   /** Autonomous mode; absent when the session cannot carry it (a bot's chat, a runtime without the mode). */
   autonomous?: boolean;
-  /** The mode behind `autonomous`: `plan-first` or `full-auto` when it is on, and absent when it is not. */
+  /** The mode behind `autonomous`: `autonomous` when it is on, and absent when it is not. */
   autonomousMode?: AutonomousMode;
   queue: RuntimeQueue;
   /** The runtime's questions, then HUI's own pending ones. */
@@ -1494,10 +1494,10 @@ export class LiveSessions {
     return this.#live.get(id)?.autonomous === true;
   }
 
-  /** The three-way mode the live session runs in, which its record carries when it is not live. */
+  /** The mode the live session runs in, which its record carries when it is not live. */
   autonomousMode(id: string): AutonomousMode {
     const live = this.#live.get(id);
-    return live?.autonomous === true ? live.autonomousMode ?? "plan-first" : "off";
+    return live?.autonomous === true ? live.autonomousMode ?? "off" : "off";
   }
 
   async setThinking(id: string, level: string): Promise<void> {
@@ -1591,15 +1591,13 @@ export class LiveSessions {
     return { ...(group?.connectors ?? {}), ...(record.connectors ?? {}) };
   }
 
-  /** The older toggle: on means `plan-first`, unless the session already runs in a mode that is still on. */
+  /** The older toggle: on means `autonomous`, and off clears the mode. */
   async setAutonomous(id: string, on: boolean): Promise<boolean> {
-    const current = this.autonomousMode(id);
-    const mode: AutonomousMode = on ? (current === "off" ? "plan-first" : current) : "off";
-    return (await this.setAutonomousMode(id, mode)).autonomous;
+    return (await this.setAutonomousMode(id, on ? "autonomous" : "off")).autonomous;
   }
 
-  /** Applies one of the three modes live, persists it on the record and broadcasts it; every viewer then reads the mode
-   * it was switched to. Flipping it on hands the session to its Chief (`server/services.ts`). */
+  /** Applies the mode live, persists it on the record and broadcasts it; every viewer then reads the mode it was
+   * switched to. Flipping it on hands the session to its Chief (`server/services.ts`). */
   async setAutonomousMode(id: string, mode: AutonomousMode): Promise<{ autonomous: boolean; mode: AutonomousMode }> {
     const live = this.#ready(id);
     if (live.record.bot || live.record.subagent) throw new Error("A bot's chat or a subagent has no Autonomous mode.");
@@ -1823,11 +1821,13 @@ export class LiveSessions {
         const merged = await this.#mergedConnectorOverrides(live.record);
         if (Object.keys(merged).length) await runtime.setConnectors(merged);
       }
-      if (live.record.autonomous && !live.record.bot && !live.record.subagent) {
+      if (!live.record.bot && !live.record.subagent) {
         const mode = resolveAutonomousMode(live.record);
-        // A runtime that knows the three-way mode gets it; an older worker only knows the toggle.
-        if (runtime.setAutonomousMode) await runtime.setAutonomousMode(mode === "off" ? "plan-first" : mode).catch(() => undefined);
-        else await runtime.setAutonomous?.(true);
+        if (mode !== "off") {
+          // A runtime that knows the mode gets it; an older worker only knows the toggle.
+          if (runtime.setAutonomousMode) await runtime.setAutonomousMode(mode).catch(() => undefined);
+          else await runtime.setAutonomous?.(true);
+        }
       }
       // Deletion or gateway shutdown can happen while a runtime takes several
       // seconds to boot. Never attach or persist a process nobody owns.

@@ -546,35 +546,10 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
   });
 
   pi.registerTool({
-    name: "submit_plan",
-    label: "Submit plan",
-    description: "Put this session's plan for its task on the operator's dashboard and return at once. In plan-first it raises a card with three answers (hand off to the Chief, approve and keep this session, request changes) and the answer arrives later as a message; in full-auto the plan is recorded without waiting. A plan is Markdown: what changes, what stays, how it will be proven and where you will stop.",
-    promptSnippet: "Submit this session's plan for its task and let the dashboard answer it",
-    promptGuidelines: [
-      "Call submit_plan once, after the investigation and before any code changes. Pass the title, a summary a person can judge in one screen, and the plan itself as Markdown.",
-      "In plan-first, end your turn after the call and change nothing until the answer arrives: a subagent's result or the passing of time is not approval.",
-      "In full-auto, the call records the plan and returns; carry on with the plan you submitted.",
-      "Name the files you expect to touch and the sessions this work builds on, so nobody else reserves the same files.",
-    ],
-    parameters: Type.Object({
-      title: Type.String({ minLength: 1, maxLength: 200, description: "The plan's title, as the dashboard card shows it." }),
-      summary: Type.String({ minLength: 1, maxLength: 2_000, description: "One screen: the goal, what changes and what proves it." }),
-      plan: Type.String({ minLength: 1, maxLength: 32_768, description: "The plan in Markdown, up to 32 KiB." }),
-      risks: Type.Optional(Type.Array(Type.String({ maxLength: 400 }), { maxItems: 20, description: "What could go wrong and what makes it unlikely." })),
-      files: Type.Optional(Type.Array(Type.String({ maxLength: 400 }), { maxItems: 40, description: "The files this plan reserves." })),
-      dependsOn: Type.Optional(Type.Array(Type.String({ maxLength: 200 }), { maxItems: 40, description: "Session ids whose work this builds on." })),
-    }),
-    async execute(_toolCallId, params) {
-      const result = await invoke("submit_plan", params);
-      return { content: [{ type: "text", text: result?.message ?? "Plan submitted." }], details: result };
-    },
-  });
-
-  pi.registerTool({
     name: "read_coordination",
     label: "Read coordination",
-    description: "Read the shared status of this session's group: each session as planning, executing, blocked or ready, the plan it submitted, what it depends on, and the requirement revisions in flight. Use it to answer what needs attention without reading every session's transcript.",
-    promptSnippet: "Read the group's shared status: sessions, plans, blockers and revisions",
+    description: "Read the shared status of this session's group: each session as planning, executing, blocked or ready, what it depends on, and the requirement revisions in flight. Use it to answer what needs attention without reading every session's transcript.",
+    promptSnippet: "Read the group's shared status: sessions, blockers and revisions",
     promptGuidelines: [
       "Read coordination before a status answer and before dispatching more work: one session's plan may already cover the file another is about to touch.",
       "A revision a session has not acknowledged is work the supervisor is still waiting on; send it with sessions_send before reading the same status again.",

@@ -1,13 +1,13 @@
 /** The lead section a session coordinated by a chief carries: it owns one task end to end (a draft pull request when
- * the task changes a repository, or the requested deliverable otherwise), runs Autonomous by default, stops once on its
- * plan when plan-first, and gives each phase to a subagent that works in its own workspace. */
+ * the task changes a repository, or the requested deliverable otherwise), runs Autonomous by default, states its plan in
+ * its reply as it starts, and gives each phase to a subagent that works in its own workspace. */
 import { readRegistry } from "./sessions.ts";
 
 export const LEAD_PROMPT = [
   "## PR lead",
   "This session owns one task end to end and is its lead. Do not do large implementation steps in this conversation when a subagent can own them.",
-  "Stop once on the plan when approval is required. Then drive the task end to end in this one session without stopping after a phase: keep going while the evidence is good.",
-  "1. Plan: spawn an `explorer` (read-only) to understand the workspace, constraints and risks, then write the plan with the `technical-writing` skill and submit it.",
+  "State the plan in your reply and carry it out: nothing waits for an approval. Then drive the task end to end in this one session without stopping after a phase: keep going while the evidence is good.",
+  "1. Plan: spawn an `explorer` (read-only) to understand the workspace, constraints and risks, then write the plan with the `technical-writing` skill and state it in your reply before you implement it.",
   "2. Execution: spawn a `worker` with a bounded brief and no `worktree`: every child works in this session's own workspace, so any branch, worktree, files or pull request belong to this session and a fix round sees the change before it. One task per child. Inspect the result and checks it ran; continue.",
   "3. Verification: spawn a fresh `verifier` to run the deciding checks or measurements independently; continue.",
   "4. Review: when code changed, spawn a `reviewer`, with a different model family when the routes provide one, to find defects in the diff; fix what it finds in a fresh worker and continue.",

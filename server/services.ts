@@ -110,9 +110,8 @@ import { createTaskSuggestionStart } from "./agent-tools/task-suggestion-start.t
 import { CoordinationStore } from "./coordination/store.ts";
 import { coordinationBriefSection } from "./coordination/brief.ts";
 import { liveAsk } from "./coordination/projection.ts";
-import { CoordinationTools } from "./agent-tools/coordination.ts";
+import { CoordinationTools, type ToolSession } from "./agent-tools/coordination.ts";
 import { dispatchFactoryTool } from "./agent-tools/factory.ts";
-import { Plans, type PlanSession } from "./agent-tools/plans.ts";
 import type { CoordinationSessionRow } from "./api/coordination.ts";
 import { createCoordinationRoutes } from "./routes/coordination.ts";
 import { FactoryStore } from "./factory/store.ts";
@@ -1175,9 +1174,6 @@ export const coordinationRoutes = createCoordinationRoutes({
   prompt: (sessionId, prompt) => liveSessions.prompt(sessionId, prompt),
   // Called later, never while these services are built: the supervisor is the next service below.
   supervisor: (sessionId, action) => supervisor.control(sessionId, action),
-  // An approved plan changes what the session is before the message reaches it: the handoff makes it this group's
-  // Autonomous PR lead, and either approval moves its row on the board to executing.
-  onPlanAnswer: (sessionId, answer) => applyPlanAnswer(sessionId, answer),
 });
 /** HUI's supervisor: what continues an Autonomous session that stopped, with nobody watching. It reads the registry, the
  * runtime's status and its own store, and it may prompt or answer a technical question; it can never abort, kill, delete
@@ -1235,12 +1231,11 @@ liveSessions.watchQuestionCards((sessionId, questions) => {
   }));
 });
 
-/* ── plans and the coordination tools ── one session's plan becomes a dashboard card, and a group's chief reads and
- * writes the same board the operator does. Both go through `coordination.json`, so nothing here lives in a session's
- * process or a browser tab. */
+/* ── the coordination tools ── a group's chief and its sessions read and write the same board the operator does,
+ * through `coordination.json`, so nothing here lives in a session's process or a browser tab. */
 
-/** The session a plan or a revision belongs to, as the agent tools need it. */
-async function planSession(sessionId: string): Promise<PlanSession | undefined> {
+/** The session a coordination tool belongs to, as the tools need it. */
+async function coordinationSession(sessionId: string): Promise<ToolSession | undefined> {
   const record = (await readRegistry()).find((each) => each.id === sessionId);
   if (!record || record.subagent) return undefined;
   return {
@@ -1252,12 +1247,6 @@ async function planSession(sessionId: string): Promise<PlanSession | undefined> 
   };
 }
 
-/** `submit_plan`: the plan a session states, and the card that approves it. */
-export const plans = new Plans({
-  store: coordinationStore,
-  session: planSession,
-  groupRevision: async (group) => (await coordinationStore.read()).groups[group]?.revision ?? 0,
-});
 
 /** Whether this conversation is a group chief's chat: only a chief answers another session's card or states a
  * requirement the whole group must follow. */
@@ -1271,7 +1260,7 @@ export const coordinationTools = new CoordinationTools({
   store: coordinationStore,
   snapshot: () => coordinationRoutes.snapshot(),
   answerAsk: (askId, request) => coordinationRoutes.answer(askId, request),
-  session: planSession,
+  session: coordinationSession,
   isChief: isChiefSession,
 });
 
@@ -1297,21 +1286,6 @@ function coordinationBaseRow(record: SessionRecord, state: CoordinationSessionRo
 /** Move one session's row on the board: what the supervisor and the dashboard read as it working. */
 async function setCoordinationState(record: SessionRecord, state: CoordinationSessionRow["state"]): Promise<void> {
   await coordinationStore.patchSessionRow(record.group, coordinationBaseRow(record, state), { state, updatedAt: new Date().toISOString() });
-}
-
-/**
- * A plan's answer, written to the session's row on the board before the message is delivered, so the words it reads are
- * true when they arrive.
- *
- * Approval starts the work where it stands: the row moves to `executing`. Autonomy is not part of the answer — the
- * session keeps the mode it was started with, so one already in `plan-first` is still an Autonomous lead HUI's
- * supervisor continues, and the board's `driver` says so either way. Rejection changes nothing: the session keeps
- * planning until it submits another plan. A failed write leaves the card open on the dashboard with the reason on it.
- */
-async function applyPlanAnswer(sessionId: string, answer: "approve" | "reject"): Promise<void> {
-  const record = (await readRegistry()).find((each) => each.id === sessionId);
-  if (!record) throw new Error("Conversation no longer exists.");
-  if (answer === "approve") await setCoordinationState(record, "executing");
 }
 
 /** The `## Coordination` section a chief's chat and an Autonomous session carry on every request, composed again each
@@ -1450,9 +1424,9 @@ async function createSessionFromAgent(callerSessionId: string, params: Record<st
     ...(defaults.baseRef ? { baseRef: defaults.baseRef } : {}),
     ...(lead.model ? { model: lead.model } : {}),
     ...(lead.thinking ? { thinking: lead.thinking } : {}),
-    // Autonomous from its first request, so the phase protocol and the mode reach the lead's first prompt. A group's
-    // own default picks the mode; its Off leaves the lead's plan-first, because the session it starts is this group's
-    // PR lead and a session that does not run Autonomous cannot lead.
+    // Autonomous from its first request, so the lead's first prompt carries the mode and the phase protocol: a session
+    // this group starts is its PR lead, and a session that does not run Autonomous cannot lead. A group's own default is
+    // `off` or `autonomous`; its Off still leaves the lead Autonomous, because that is what the lead's work needs.
     autonomous: true,
     ...(defaults.autonomousMode && defaults.autonomousMode !== "off" ? { autonomousMode: defaults.autonomousMode } : {}),
   } as Record<string, unknown>);
@@ -1587,8 +1561,7 @@ registerAgentToolHandler(async (invocation) => {
   if (invocation.action === "worker_stats") {
     return workerStatsFromAgent(invocation.callerSessionId);
   }
-  // A session's plan, and the four tools a chief or an executing session reads its group's board with.
-  if (invocation.action === "submit_plan") return plans.submit(invocation.callerSessionId, invocation.params);
+  // A session's group board, and the four tools a chief or an executing session reads it with.
   if (invocation.action === "read_coordination") return coordinationTools.read(invocation.callerSessionId);
   if (invocation.action === "answer_ask") return coordinationTools.answer(invocation.callerSessionId, invocation.params);
   if (invocation.action === "record_revision") return coordinationTools.recordRevision(invocation.callerSessionId, invocation.params);

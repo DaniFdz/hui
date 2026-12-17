@@ -722,9 +722,9 @@ function renderWorkerPicker(props: HomeProps) {
   </details>`;
 }
 
-/** The mode this session will start on, drawn as one quiet switch on the form itself: the three modes sit side by side,
+/** The mode this session will start on, drawn as one quiet switch on the form itself: the two modes sit side by side,
  * so the operator reads the choice without opening the model chip and changes it with one click rather than a menu. The
- * line under it says what the pressed mode does, so the switch is never three words with no consequence: the chosen
+ * line under it says what the pressed mode does, so the switch is never two words with no consequence: the chosen
  * mode's sentence is announced when it changes, and every option carries its own as a tooltip. */
 function renderAutonomySwitch(props: HomeProps) {
   const mode = props.launchAutonomous;
@@ -3261,7 +3261,7 @@ function renderTitleLine(props: HomeProps, session: SessionView) {
 }
 
 /** How the chip names the mode it runs in: the operator reads the same words the control offers. */
-const AUTONOMY_WORDS: Record<AutonomousMode, string> = { off: "", "plan-first": "plan-first", "full-auto": "full-auto" };
+const AUTONOMY_WORDS: Record<AutonomousMode, string> = { off: "", autonomous: "autonomous" };
 
 /** The chat header's Model·Reasoning chip: the way into the model list and, in the same popover, the Effort, Speed and
  * Autonomy controls. It left the composer's bottom bar, which now holds attach, the context ring, dictate and one
