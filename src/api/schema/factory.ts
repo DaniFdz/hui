@@ -6,6 +6,16 @@ export type FactoryAnswerDecisionResponse = { "decision": FactoryDecision; "lane
 
 export type FactoryArtifact = { "id": string; "laneId": string; "stageId"?: string; "kind": ("plan") | ("diff") | ("screenshot") | ("test-report") | ("review") | ("pr") | ("preview") | ("note"); "label": string; "path"?: string; "href"?: string; "content"?: string; "createdAt": string; };
 
+export type FactoryChiefContext = { "revision": number; "lanes": Array<FactoryChiefLaneDigest>; "decisions": { "open": number; "cards": Array<FactoryChiefDecisionDigest>; }; "memory": Array<FactoryChiefMemoryDigest>; "text": string; };
+
+export type FactoryChiefDecisionDigest = { "id": string; "laneId": string; "stage": string; "kind": ("approval") | ("review") | ("escalation") | ("question"); "priority": number; "loop": number; "headline": string; };
+
+export type FactoryChiefLaneDigest = { "id": string; "title": string; "group": string; "repo": string; "status": FactoryLaneStatus; "stage"?: string; "waitingDecisionId"?: string; "loop": number; };
+
+export type FactoryChiefMemoryDigest = { "repo": string; "bytes": number; "updatedAt"?: string; "head": string; };
+
+export type FactoryChiefResponse = { "sessionId": string; "created": boolean; "context": FactoryChiefContext; };
+
 export type FactoryCloseLaneRequest = { "force"?: boolean; };
 
 export type FactoryCloseLaneResponse = { "lane": FactoryLane; "cleanup"?: FactoryWorktreeCleanup; };
@@ -13,6 +23,18 @@ export type FactoryCloseLaneResponse = { "lane": FactoryLane; "cleanup"?: Factor
 export type FactoryCounts = { "lanes": number; "running": number; "waitingDecision": number; "openDecisions": number; "completed": number; "failed": number; "closed": number; };
 
 export type FactoryCreateLaneRequest = { "title": string; "prompt": string; "cwd": string; "group"?: string; "pipeline"?: string; "workerPool"?: string; "worker"?: string; "worktree"?: boolean; "branchName"?: string; "baseRef"?: string; };
+
+export type FactoryCrewContextWindow = { "used": number; "window": number; };
+
+export type FactoryCrewLane = { "id": string; "title": string; "group": string; "status": FactoryLaneStatus; "leader": FactoryCrewLeader; "subagents": Array<FactoryCrewSubagent>; "memory"?: FactoryCrewMemory; };
+
+export type FactoryCrewLeader = { "id": string; "laneId": string; "title": string; "group": string; "status": FactoryLaneStatus; "stage"?: string; "label"?: string; "worker"?: string; "sessionId"?: string; "visits": number; "timeMs": number; "elapsedMs"?: number; "memory"?: FactoryCrewMemory; "context"?: FactoryCrewContextWindow; };
+
+export type FactoryCrewMemory = { "repo": string; "bytes": number; "updatedAt"?: string; };
+
+export type FactoryCrewResponse = { "lanes": Array<FactoryCrewLane>; "counts": { "lanes": number; "subagents": number; "running": number; }; };
+
+export type FactoryCrewSubagent = { "id": string; "laneId": string; "stage": string; "role": string; "attempt": number; "visits": number; "route"?: string; "model"?: string; "label"?: string; "brief"?: string; "returned"?: string; "sessionId"?: string; "status": ("pending") | ("running") | ("waiting_decision") | ("passed") | ("failed"); "elapsedMs"?: number; "context"?: FactoryCrewContextWindow; };
 
 export type FactoryDecision = { "id": string; "laneId": string; "stageId": string; "loop": number; "kind": ("approval") | ("review") | ("escalation") | ("question"); "priority": number; "header": FactoryDecisionHeader; "impact": FactoryDecisionImpact; "evidence": Array<FactoryDecisionEvidence>; "recommendation"?: string; "options": Array<FactoryDecisionOption>; "freeText"?: boolean; "status": ("open") | ("answered") | ("dismissed"); "answer"?: FactoryDecisionAnswer; "createdAt": string; "answeredAt"?: string; };
 
@@ -55,6 +77,8 @@ export type FactoryPipeline = { "name": string; "description"?: string; "workerP
 export type FactoryPipelineInfo = { "name": string; "description"?: string; "workerPool"?: string; "worktree": boolean; "stages": Array<FactoryStage>; "source": ("builtin") | ("user") | ("repo"); };
 
 export type FactoryPipelineListResponse = { "pipelines": Array<FactoryPipelineInfo>; };
+
+export type FactoryProjectMemoryResponse = { "repo": string; "text": string; "bytes": number; "updatedAt": string; };
 
 export type FactorySelectWorkerRequest = { "pool"?: string; "pipeline"?: string; "group"?: string; "cwd"?: string; };
 

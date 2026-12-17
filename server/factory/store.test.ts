@@ -19,8 +19,11 @@ import {
   raiseDecision,
   recordArtifact,
 } from "./state-machine.ts";
+import type { NodeManifestInput } from "./manifest.ts";
 import type { RecordArtifactInput } from "./state-machine.ts";
-import type { FactoryStoreUpdate } from "./store.ts";
+import type { FactoryMemorySink, FactoryStoreUpdate } from "./store.ts";
+
+type HandedNotes = Parameters<FactoryMemorySink>[0];
 
 async function workspace(): Promise<{ dir: string; file: string; cleanup: () => Promise<void> }> {
   const dir = await mkdtemp(join(tmpdir(), "hui-factory-store-"));
@@ -643,4 +646,129 @@ test("a stored follow-up that no longer makes sense is dropped, and the rest are
     ],
   }));
   assert.deepEqual(state.followups.map((each) => [each.id, each.status, each.promoted]), [["f1", "open", false], ["f2", "promoted", true]]);
+});
+
+test("a stage's accepted memory_notes reach the memory sink once, and a manifest without notes calls nothing", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const handed: HandedNotes[] = [];
+    const store = new FactoryStore({
+      file,
+      ...clock(),
+      memory: (accepted) => {
+        handed.push({ ...accepted, notes: [...accepted.notes] });
+      },
+    });
+    const lane = await store.createLane(laneInput("Memory lane"));
+    await store.completeStage({
+      laneId: lane.id,
+      stageId: "plan",
+      outcome: "passed",
+      summary: "plan done",
+      manifest: {
+        node: "plan",
+        attempt: 1,
+        status: "ok",
+        summary: "planned the change",
+        artifacts: [],
+        memory_notes: ["The login test needs a fixture user.", "verify runs the browser suite first."],
+      },
+    });
+    assert.deepEqual(handed, [{
+      laneId: lane.id,
+      stageId: "plan",
+      repoDir: lane.repoDir,
+      notes: ["The login test needs a fixture user.", "verify runs the browser suite first."],
+    }]);
+
+    // A manifest that carries no notes at all hands nothing, and leaves the one call it already had.
+    await store.completeStage({
+      laneId: lane.id,
+      outcome: "passed",
+      summary: "implemented",
+      manifest: { node: "implement", attempt: 1, status: "ok", summary: "implemented the change", artifacts: [] },
+    });
+    assert.equal(handed.length, 1, "a stage with no memory_notes calls nothing");
+
+    // A store built without a sink is still a working store: the notes simply go nowhere.
+    const plain = new FactoryStore({ file, ...clock() });
+    const other = await plain.createLane(laneInput("Sinkless lane"));
+    await plain.completeStage({
+      laneId: other.id,
+      outcome: "passed",
+      manifest: { node: "plan", attempt: 1, status: "ok", summary: "planned", artifacts: [], memory_notes: ["Nobody hears this."] },
+    });
+    assert.equal((await plain.read()).lanes[0]!.stageRuns[0]!.manifest?.memory_notes.length, 2, "the notes are still kept on the run");
+    assert.equal(handed.length, 1, "a store with no sink hands nothing anywhere");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a sink that throws cannot undo the committed stage or change the lane the store answers", async () => {
+  const withSink = await workspace();
+  const withoutSink = await workspace();
+  try {
+    let calls = 0;
+    const store = new FactoryStore({
+      file: withSink.file,
+      ...clock(),
+      memory: async () => {
+        calls++;
+        throw new Error("the memory file is unreadable");
+      },
+    });
+    const control = new FactoryStore({ file: withoutSink.file, ...clock() });
+    const manifest: NodeManifestInput = {
+      node: "plan",
+      attempt: 1,
+      status: "ok",
+      summary: "planned the change",
+      artifacts: [],
+      memory_notes: ["The login test needs a fixture user."],
+    };
+
+    const lane = await store.createLane(laneInput("Failing sink lane"));
+    const other = await control.createLane(laneInput("Failing sink lane"));
+    const settled = await store.completeStage({ laneId: lane.id, stageId: "plan", outcome: "passed", summary: "plan done", manifest });
+    const expected = await control.completeStage({ laneId: other.id, stageId: "plan", outcome: "passed", summary: "plan done", manifest });
+    assert.equal(calls, 1, "the sink was asked once");
+    assert.deepEqual(settled, expected, "the answer is the lane the store commits, sink or no sink");
+
+    const onDisk = (await store.read()).lanes[0]!;
+    assert.equal(onDisk.status, "running");
+    assert.equal(onDisk.currentStageId, "implement");
+    assert.equal(onDisk.stageRuns[0]!.status, "passed", "the stage stayed finished on disk");
+    assert.equal(onDisk.stageRuns[0]!.endedAt, settled.stageRuns[0]!.endedAt);
+    assert.equal(onDisk.stageRuns[0]!.manifest?.summary, "planned the change", "the manifest is still on the committed run");
+    assert.deepEqual(JSON.parse(await readFile(withSink.file, "utf8")).lanes[0].currentStageId, "implement");
+  } finally {
+    await withSink.cleanup();
+    await withoutSink.cleanup();
+  }
+});
+
+test("a completeStage that names no stage hands the sink the stage that finished, not the one that follows it", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const handed: HandedNotes[] = [];
+    const store = new FactoryStore({
+      file,
+      ...clock(),
+      memory: (accepted) => {
+        handed.push({ ...accepted, notes: [...accepted.notes] });
+      },
+    });
+    const lane = await store.createLane(laneInput("Multi-stage lane"));
+    const advanced = await store.completeStage({
+      laneId: lane.id,
+      outcome: "passed",
+      summary: "plan done",
+      manifest: { node: "plan", attempt: 1, status: "ok", summary: "planned the change", artifacts: [], memory_notes: ["Plan notes."] },
+    });
+    assert.equal(advanced.currentStageId, "implement", "the transition advanced to the next stage");
+    assert.deepEqual(handed.map((each) => each.stageId), ["plan"], "the sink heard the stage that finished");
+  } finally {
+    await cleanup();
+  }
 });

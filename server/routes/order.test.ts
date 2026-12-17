@@ -160,6 +160,8 @@ const CASES: Case[] = [
   ["POST /__hui/coordination/sessions/missing/supervisor", 400, ["error"], true],
   ["GET /__hui/coordination/sessions/missing/supervisor", 405, ["error"], true],
   ["GET /__hui/factory/state", 200, ["counts", "decisions", "followups", "lanes", "revision"], false],
+  ["GET /__hui/factory/crew", 200, ["counts", "lanes"], false],
+  ["GET /__hui/factory/memory/owner-repo", 404, ["code", "error"], true],
   ["GET /__hui/missing", 404, ["error"], true],
   ["GET /missing", 404, null, false],
 ];

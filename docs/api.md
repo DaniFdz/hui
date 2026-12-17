@@ -2096,6 +2096,53 @@ repository's own file) is resolved first, so a pipeline that cannot be resolved 
 `{ pool, worker: { id, name? }, strategy, reason, candidates, fallbackUsed }`. 503 with code
 `worker-pool-unavailable` when the pool is unknown or no worker in it or its fallback chain is eligible.
 
+**General Chief, Agent Crew and project memory.** General Chief is one conversation per gateway, an ordinary HUI
+session rather than a chat of its own, and the Agent Crew draws the lanes still in hand with one summary row per stage
+attempt. Project memory is distilled, not accumulated: `~/.hui/factory/memory/<repo>.md` holds one Markdown file per
+repository, keyed by repository rather than by group, so two groups working in one repository share a file. The file
+opens with a `<!-- repo: … -->` naming the repository it belongs to, then one entry per line —
+`- [<id8>] <text> (YYYY-MM-DD)` — whose `<id8>` is the first eight hex characters of the sha256 of that entry's own
+text, so a repeated note is stored once and a card or an answer can cite the entry it read. It is written only through
+the `memory_notes` an accepted node `state.yaml` carries: nothing else appends to it, a note listed twice is the same
+entry, the file is capped at 16384 bytes with the oldest entries dropped first, and a write goes through a temporary
+file and a rename.
+
+### `POST /__hui/factory/chief`
+
+Ensure General Chief's conversation exists and answer it with the bounded digest it reads: `{ sessionId, created,
+context }`. The conversation is one HUI-owned Pi Durable session created through the ordinary session path, OptChat
+behind it so its history stays bounded, and its session id is kept in `runs/chief.json` (mode 0600, written through a
+temporary file and a rename) as soon as the session exists, before its runtime is waited on and before OptChat is
+turned on, so a wait or an enable that fails never costs the conversation: the next call answers that same id and
+tries the enable again. `created` is true only for the call that made the conversation: a second call answers the
+same id without creating another, and a record whose session was deleted is replaced. `context` is the digest Chief
+answers from — `revision`, `lanes` (at most 8, the lanes in hand first; each lane's `repo` is the repository's memory
+key, `repoSlug` of its identity, so it lines up with the `memory` list), `decisions { open, cards }` (the store's own
+priority order, at most 5 open cards), `memory` (at most 6 repositories, each with its badge and the head of its file)
+and `text`, their Markdown rendering, at most 8000 bytes. No body is read and nothing is prompted: an escalation never
+enters Chief's context on its own, and no lane event starts a turn in its conversation. Other methods return 405.
+
+### `GET /__hui/factory/crew`
+
+Agent Crew telemetry: `{ lanes, counts }`. One lane stands for each lane in hand (`queued`, `running`,
+`waiting_decision`, `blocked`, at most 24, newest first), carrying its `leader` row, its `subagents` rows (at most 12,
+the running attempts first) and its repository's memory badge `{ repo, bytes, updatedAt }` when that repository has a
+memory file. A subagent row is one stage attempt: `id`, `laneId`, `stage`, `attempt`, `role` (the stage's skill),
+`route`, `model`, `status`, `visits`, `elapsedMs`, `label`, `brief`, `returned`, `context` (the live session's
+`{ used, window }` when one is joined to the row) and `sessionId`. A leader row carries the lane's `status`, `group`,
+the current `stage`, its `label`, its `visits` and `timeMs` totals, `elapsedMs` since the stage started, `worker` and
+the memory badge. `counts` holds `lanes`, `subagents` and `running`. Every field is a summary: labels at most 120
+characters, `brief` and `returned` at most 400, and no prompt, transcript, report or manifest text ever reaches the
+payload. Other methods return 405.
+
+### `GET /__hui/factory/memory/:repo`
+
+One repository's distilled memory file: `{ repo, text, bytes, updatedAt }`. `:repo` may be the slug, an `owner/name` or
+a directory path (a `/` in it may arrive literally or percent-encoded — the route takes the rest of the path and
+decodes it as one value), and it is slugified by `repoSlug` — lowercased, its non-alphanumerics collapsed to `-`,
+capped at 64 characters, with a short digest suffix when two names slugify alike — so the answer's `repo` is the slug
+that keys the file. 404 with code `not-found` when the repository has no memory file; other methods return 405.
+
 ## Persisted ownership
 
 | Field/data | Owner | Persistence and mutation rule |
@@ -2122,6 +2169,8 @@ repository's own file) is resolved first, so a pipeline that cannot be resolved 
 | `~/.hui/factory/pipelines/*.yaml` | HUI | The operator's pipeline files, read-only to the factory: each is one pipeline, snake_case on disk, overriding a built-in pipeline of the same name. A bad file is an error naming the file. Written by the operator, not by HUI. See [Software Factory](#software-factory). |
 | `~/.hui/factory/artifacts/`, `~/.hui/factory/memory/`, `~/.hui/factory/runs/` | HUI | A lane's own work data, one lane directory each: the logs, screenshots and diffs an artifact record points at, what a node learned that the next should inherit, and the Leader's brief beside each node's `report.md` and `state.yaml`. The state document keeps the artifact record, never its body. Under `HUI_FACTORY_DIR` when it is set. See [Software Factory](#software-factory). |
 | `<repo>/.hui/factory.yaml` | Repository owner | A repository's own pipeline, overriding every built-in and user pipeline of the same name. Read-only to the factory and never written by HUI. See [Software Factory](#software-factory). |
+| `~/.hui/factory/memory/<repo>.md` | HUI | One repository's distilled project memory: a `<!-- repo: … -->` header then one `- [<id8>] <text> (YYYY-MM-DD)` line per entry, mode 0600, atomic rename, at most 16384 bytes with the oldest entries dropped first. Written only from the `memory_notes` an accepted node manifest carries. See [Software Factory](#software-factory). |
+| `~/.hui/factory/runs/chief.json` | HUI | General Chief's conversation record `{ sessionId, createdAt, updatedAt, memoryEnabled? }`, mode 0600, atomic rename; `memoryEnabled` records that OptChat was turned on for the conversation so a failed enable is retried by the next `POST /__hui/factory/chief`. See [Software Factory](#software-factory). |
 
 Registry mutations are serialized inside the gateway and written with an
 atomic rename. This prevents a boot-time `piSessionFile` save, a rename and a

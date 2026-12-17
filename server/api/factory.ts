@@ -507,6 +507,145 @@ export const FactoryError = Type.Object({
 }, { $id: "FactoryError" });
 export type FactoryError = Static<typeof FactoryError>;
 
+/** One repository's distilled project memory, as `GET /__hui/factory/memory/:repo` answers it: the whole Markdown
+ * file and its badge. */
+export const FactoryProjectMemoryResponse = Type.Object({
+  repo: Type.String(),
+  text: Type.String(),
+  bytes: Type.Number(),
+  updatedAt: Type.String(),
+}, { $id: "FactoryProjectMemoryResponse" });
+export type FactoryProjectMemoryResponse = Static<typeof FactoryProjectMemoryResponse>;
+
+/** The context bar of a subagent's or leader's live session: tokens used of the model's window. */
+export const FactoryCrewContextWindow = Type.Object({
+  used: Type.Number(),
+  window: Type.Number(),
+}, { $id: "FactoryCrewContextWindow" });
+export type FactoryCrewContextWindow = Static<typeof FactoryCrewContextWindow>;
+
+/** A lane repository's distilled memory badge. */
+export const FactoryCrewMemory = Type.Object({
+  repo: Type.String(),
+  bytes: Type.Number(),
+  updatedAt: Type.Optional(Type.String()),
+}, { $id: "FactoryCrewMemory" });
+export type FactoryCrewMemory = Static<typeof FactoryCrewMemory>;
+
+/** One stage attempt of a lane, as the crew's bounded row draws it: summary fields only, never a transcript. */
+export const FactoryCrewSubagent = Type.Object({
+  id: Type.String(),
+  laneId: Type.String(),
+  stage: Type.String(),
+  role: Type.String(),
+  attempt: Type.Number(),
+  visits: Type.Number(),
+  route: Type.Optional(Type.String()),
+  model: Type.Optional(Type.String()),
+  label: Type.Optional(Type.String()),
+  brief: Type.Optional(Type.String()),
+  returned: Type.Optional(Type.String()),
+  sessionId: Type.Optional(Type.String()),
+  status: Type.Union([
+    Type.Literal("pending"), Type.Literal("running"), Type.Literal("waiting_decision"), Type.Literal("passed"),
+    Type.Literal("failed"),
+  ]),
+  elapsedMs: Type.Optional(Type.Number()),
+  context: Type.Optional(FactoryCrewContextWindow),
+}, { $id: "FactoryCrewSubagent" });
+export type FactoryCrewSubagent = Static<typeof FactoryCrewSubagent>;
+
+/** The Lane Leader's own row: the lane in hand, its stage and its totals. */
+export const FactoryCrewLeader = Type.Object({
+  id: Type.String(),
+  laneId: Type.String(),
+  title: Type.String(),
+  group: Type.String(),
+  status: FactoryLaneStatus,
+  stage: Type.Optional(Type.String()),
+  label: Type.Optional(Type.String()),
+  worker: Type.Optional(Type.String()),
+  sessionId: Type.Optional(Type.String()),
+  visits: Type.Number(),
+  timeMs: Type.Number(),
+  elapsedMs: Type.Optional(Type.Number()),
+  memory: Type.Optional(FactoryCrewMemory),
+  context: Type.Optional(FactoryCrewContextWindow),
+}, { $id: "FactoryCrewLeader" });
+export type FactoryCrewLeader = Static<typeof FactoryCrewLeader>;
+
+/** One lane in hand as the crew draws it: its leader row, its bounded subagent rows and its memory badge. */
+export const FactoryCrewLane = Type.Object({
+  id: Type.String(),
+  title: Type.String(),
+  group: Type.String(),
+  status: FactoryLaneStatus,
+  leader: FactoryCrewLeader,
+  subagents: Type.Array(FactoryCrewSubagent),
+  memory: Type.Optional(FactoryCrewMemory),
+}, { $id: "FactoryCrewLane" });
+export type FactoryCrewLane = Static<typeof FactoryCrewLane>;
+
+/** The whole bounded Agent Crew payload `GET /__hui/factory/crew` answers: lanes in hand and their counts. */
+export const FactoryCrewResponse = Type.Object({
+  lanes: Type.Array(FactoryCrewLane),
+  counts: Type.Object({ lanes: Type.Number(), subagents: Type.Number(), running: Type.Number() }),
+}, { $id: "FactoryCrewResponse" });
+export type FactoryCrewResponse = Static<typeof FactoryCrewResponse>;
+
+/** One lane as General Chief's digest carries it. */
+export const FactoryChiefLaneDigest = Type.Object({
+  id: Type.String(),
+  title: Type.String(),
+  group: Type.String(),
+  repo: Type.String(),
+  status: FactoryLaneStatus,
+  stage: Type.Optional(Type.String()),
+  waitingDecisionId: Type.Optional(Type.String()),
+  loop: Type.Number(),
+}, { $id: "FactoryChiefLaneDigest" });
+export type FactoryChiefLaneDigest = Static<typeof FactoryChiefLaneDigest>;
+
+/** One open Decision Inbox card as General Chief's digest carries it. */
+export const FactoryChiefDecisionDigest = Type.Object({
+  id: Type.String(),
+  laneId: Type.String(),
+  stage: Type.String(),
+  kind: Type.Union([Type.Literal("approval"), Type.Literal("review"), Type.Literal("escalation"), Type.Literal("question")]),
+  priority: Type.Number(),
+  loop: Type.Number(),
+  headline: Type.String(),
+}, { $id: "FactoryChiefDecisionDigest" });
+export type FactoryChiefDecisionDigest = Static<typeof FactoryChiefDecisionDigest>;
+
+/** One repository's distilled memory as General Chief's digest carries it: its badge and the head of its text. */
+export const FactoryChiefMemoryDigest = Type.Object({
+  repo: Type.String(),
+  bytes: Type.Number(),
+  updatedAt: Type.Optional(Type.String()),
+  head: Type.String(),
+}, { $id: "FactoryChiefMemoryDigest" });
+export type FactoryChiefMemoryDigest = Static<typeof FactoryChiefMemoryDigest>;
+
+/** The bounded context General Chief answers from: the fields and the Markdown rendering of the same facts. */
+export const FactoryChiefContext = Type.Object({
+  revision: Type.Number(),
+  lanes: Type.Array(FactoryChiefLaneDigest),
+  decisions: Type.Object({ open: Type.Number(), cards: Type.Array(FactoryChiefDecisionDigest) }),
+  memory: Type.Array(FactoryChiefMemoryDigest),
+  text: Type.String(),
+}, { $id: "FactoryChiefContext" });
+export type FactoryChiefContext = Static<typeof FactoryChiefContext>;
+
+/** What `POST /__hui/factory/chief` answers: the one conversation's session id, whether this call created it, and
+ * the digest Chief reads. */
+export const FactoryChiefResponse = Type.Object({
+  sessionId: Type.String(),
+  created: Type.Boolean(),
+  context: FactoryChiefContext,
+}, { $id: "FactoryChiefResponse" });
+export type FactoryChiefResponse = Static<typeof FactoryChiefResponse>;
+
 export const routeSchemas = [
   { method: "GET", path: "/__hui/factory/state", response: FactoryStateResponse },
   { method: "GET", path: "/__hui/factory/lanes/:id", response: FactoryLaneResponse },
@@ -517,4 +656,7 @@ export const routeSchemas = [
   { method: "GET", path: "/__hui/factory/worker-pools", response: FactoryWorkerPoolListResponse },
   { method: "PUT", path: "/__hui/factory/worker-pools", request: FactoryWorkerPoolsUpdateRequest, response: FactoryWorkerPoolListResponse },
   { method: "POST", path: "/__hui/factory/worker-pools/select", request: FactorySelectWorkerRequest, response: FactoryWorkerSelection },
+  { method: "POST", path: "/__hui/factory/chief", response: FactoryChiefResponse },
+  { method: "GET", path: "/__hui/factory/crew", response: FactoryCrewResponse },
+  { method: "GET", path: "/__hui/factory/memory/:repo", response: FactoryProjectMemoryResponse },
 ];

@@ -9,7 +9,9 @@
  * caller can mutate what the store holds. A file that is missing (ENOENT), unparseable or written by another format
  * version reads as an empty state instead of throwing, and the next write replaces it; any other read error is the
  * caller's to see, so a permission or I/O failure can never be mistaken for an empty state and overwritten. Membership
- * maps are written and read one own property at a time, so a name like `__proto__` can never reach a prototype.
+ * maps are written and read one own property at a time, so a name like `__proto__` can never reach a prototype. A
+ * stage that finished with accepted `memory_notes` hands them, once the transition is committed, to an optional memory
+ * sink whose own failure can never undo the commit.
  */
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -67,6 +69,10 @@ import type {
   UpdateLaneWorktreeInput,
 } from "./state-machine.ts";
 import { FACTORY_LANE_LOOP_EVENT_LIMIT, FACTORY_LANE_STAGE_RUN_LIMIT, FACTORY_LANE_TRANSITION_LIMIT, FACTORY_LANE_VERDICT_LIMIT } from "./state-machine.ts";
+
+/** What a committed stage manifest's accepted `memory_notes` are handed to: the factory's distilled project memory
+ * (`server/factory/memory.ts`), one call per stage that finished with notes. */
+export type FactoryMemorySink = (accepted: { laneId: string; stageId: string; repoDir: string; notes: readonly string[] }) => Promise<void> | void;
 
 /** What a subscriber is handed after a write is on disk: the committed state, the transition's events, its revision. */
 export type FactoryStoreUpdate = {
@@ -205,15 +211,17 @@ export class FactoryStore {
   readonly #file: string;
   readonly #now: () => Date;
   readonly #uuid: () => string;
+  readonly #memory: FactoryMemorySink | undefined;
   #state: FactoryState | undefined;
   #loading: Promise<FactoryState> | undefined;
   #queue: Promise<unknown> = Promise.resolve();
   readonly #listeners = new Set<(update: FactoryStoreUpdate) => void>();
 
-  constructor(options: { file?: string; now?: () => Date; uuid?: () => string } = {}) {
+  constructor(options: { file?: string; now?: () => Date; uuid?: () => string; memory?: FactoryMemorySink } = {}) {
     this.#file = options.file ?? FACTORY_STATE_FILE;
     this.#now = options.now ?? (() => new Date());
     this.#uuid = options.uuid ?? randomUUID;
+    this.#memory = options.memory;
   }
 
   /** The state as it stands, as a copy: a caller never holds what the next write mutates. */
@@ -272,7 +280,24 @@ export class FactoryStore {
   }
 
   async completeStage(input: CompleteStageInput): Promise<FactoryLane> {
-    return this.update((state, ctx) => completeStage(state, input, ctx));
+    // The stage that finished is read before the transition advances the lane: after it, `currentStageId` names the
+    // next stage, so an omitted `stageId` would name the wrong one.
+    let finishedStageId = "";
+    const lane = await this.update((state, ctx) => {
+      finishedStageId = input.stageId ?? state.lanes.find((each) => each.id === input.laneId)?.currentStageId ?? "";
+      return completeStage(state, input, ctx);
+    });
+    const notes = input.manifest?.memory_notes;
+    // Only a committed transition reaches the sink, and a sink that throws or rejects cannot undo it: the lane the
+    // store answered is the one it committed.
+    if (this.#memory !== undefined && notes !== undefined && notes.length > 0) {
+      try {
+        await this.#memory({ laneId: lane.id, stageId: finishedStageId, repoDir: lane.repoDir, notes: [...notes] });
+      } catch {
+        // A sink's own failure cannot undo a committed transition.
+      }
+    }
+    return lane;
   }
 
   async loopTo(input: LoopToInput): Promise<FactoryLane> {
