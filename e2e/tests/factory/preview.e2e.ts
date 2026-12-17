@@ -22,9 +22,15 @@ test("the rail offers Software Factory as a preview only while labs.factory is o
   await hui.reload();
   await hui.sessionList();
   await expect(entry).toBeVisible();
-  await expect(entry.getByTestId("rail-preview-badge")).toHaveText(/preview/iu);
+  await expect(entry.getByText("Preview", { exact: true })).toHaveCount(0);
+  const botEntry = rail.getByLabel("Bots", { exact: true });
+  const dashboard = rail.getByLabel("Dashboard", { exact: true });
+  const [entryBox, botsBox, dashboardBox] = [(await entry.boundingBox())!, (await botEntry.boundingBox())!, (await dashboard.boundingBox())!];
+  expect(entryBox.y, "the Factory entry sits directly under Bots").toBeGreaterThan(botsBox.y + botsBox.height);
+  expect(entryBox.y, "and above Dashboard").toBeLessThan(dashboardBox.y);
   await entry.tap();
   await expect(screen.getByTestId("factory-page")).toBeVisible();
+  await expect(entry).toHaveAttribute("aria-current", "page");
   await expect(screen.getByTestId("factory-preview-badge")).toHaveText(/preview/iu);
   expect(await hui.url()).toMatch(/\/factory$/u);
   await hui.reload();

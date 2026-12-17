@@ -2,7 +2,7 @@
  * Approve and Reject, and no sideways scroll on a phone (FACTORY-004). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
-import { factoryDecision, factoryLane } from "./fixtures.ts";
+import { factoryDecision, factoryLane, STORE_DIFF } from "./fixtures.ts";
 
 /** Turns the preview on through the gateway, as Labs' switch does. */
 async function enableFactory(hui: Hui): Promise<void> {
@@ -31,6 +31,20 @@ test("the Lane Detail draws the Agent State Machine, opens a waiting state from 
   await detail.getByText("Close this lane…").tap();
   await expect(detail.getByText("Force close even with uncommitted or unpushed work")).toBeVisible();
   await expect(screen.getByTestId("factory-lane-artifacts")).toContainText("Pull request");
+  // The artifacts draw through the shared Artifacts presentation: the report's Markdown body, the screenshot in the
+  // media viewer's own zoom button, and the diff inside the shared Markdown code block.
+  const artifacts = screen.getByTestId("factory-lane-artifacts");
+  await expect(artifacts.getByRole("heading", "Verify report")).toBeVisible();
+  await expect(artifacts.getByText("npm test")).toBeVisible();
+  await expect(artifacts.getByRole("img", "Inbox after merge")).toBeAttached();
+  await artifacts.getByRole("button", "Inbox after merge").tap();
+  const imageViewer = screen.getByLabel("Image viewer: Inbox after merge");
+  await expect(imageViewer).toBeVisible();
+  await screen.getByRole("button", "Close viewer").tap();
+  await expect(imageViewer).toBeHidden();
+  await hui.clipboard();
+  await artifacts.getByRole("button", "Copy code").tap();
+  await expect.poll(() => hui.copied()).toBe(STORE_DIFF);
   await expect(screen.getByTestId("factory-lane-attempts")).toContainText("Verify · attempt 2");
 
   // The Agent Lanes timeline: one lane per agent, a block per attempt, a hand-off curve and a Needs you count.

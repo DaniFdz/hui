@@ -57,11 +57,15 @@ const dashboardIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentC
 const factoryIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${svg`<rect x="3" y="3" width="7" height="6" rx="1" /><rect x="3" y="15" width="7" height="6" rx="1" /><rect x="14" y="9" width="7" height="6" rx="1" /><path d="M10 6h2a2 2 0 0 1 2 2v1" /><path d="M10 18h2a2 2 0 0 0 2-2v-1" />`}</svg>`;
 
 export const PRIMARY_NAV = [
+  { id: "factory", label: "Software Factory, Preview", icon: factoryIcon },
   { id: "dashboard", label: "Dashboard", icon: dashboardIcon },
   { id: "connectors", label: "Connectors", icon: icons.plug },
   { id: "usage", label: "Usage", icon: usageIcon },
-  { id: "factory", label: "Software Factory, Preview", icon: factoryIcon },
 ] as const;
+
+/** The page destinations drawn beside Agents and Bots, above the rail divider;
+ * every other destination in PRIMARY_NAV draws below it. */
+const RAIL_WORKSPACE_PAGES: ReadonlySet<string> = new Set(["factory"]);
 
 /** Compact content geometry and the platform-aware browser drawer contract
  * are separate upstream rules (app/mobile-nav-layout.ts, v2026.9.5). */
@@ -157,7 +161,7 @@ export type ShellProps = {
   /** How many decisions wait on the operator, drawn on the Dashboard entry so the queue is visible from anywhere else in
    * the app. Zero or absent draws nothing. */
   dashboardNeedsCount?: number;
-  /** Settings → Labs holds `labs.factory` on: the Software Factory destination is offered, with its Preview badge. */
+  /** Settings → Labs holds `labs.factory` on: the Software Factory destination is offered, with its Preview badge in the page header only. */
   labsFactory?: boolean;
   draftSessionIds: ReadonlySet<string>;
   collapsed: ReadonlySet<string>;
@@ -952,29 +956,9 @@ function renderRail(props: ShellProps) {
       draggable="false"
       @click=${(event: MouseEvent) => railLink(event, props.onOpenBots, railKeepsDrawer("bots"))}
     >${botRailIcon}<span class="sr-only">Bots</span>${botsUnread ? html`<span class="rail-item__dot" aria-hidden="true"></span>` : nothing}</a>
+    ${renderNavDestinations(props, settingsActive, PRIMARY_NAV.filter((item) => RAIL_WORKSPACE_PAGES.has(item.id)))}
     <div class="rail-divider" role="presentation"></div>
-    ${PRIMARY_NAV.map((item) => {
-      const page = props.pages.find((candidate) => candidate.id === item.id);
-      if (!page) return nothing;
-      // The Software Factory is a preview: its destination exists only while Settings → Labs holds `labs.factory` on.
-      if (item.id === "factory" && props.labsFactory !== true) return nothing;
-      const active = !settingsActive && props.view === "surface" && props.activePage?.id === page.id;
-      const threshold = item.id === "dashboard" && (props.dashboardNeedsCount ?? 0) > 0;
-      return html`<a
-        href=${navigationPath({ kind: "page", page })}
-        class="rail-item ${item.id === "factory" ? "rail-item--preview " : ""}${active ? "rail-item--active" : ""}"
-        data-testid="nav-item"
-        aria-label=${item.label}
-        data-hui-tooltip=${item.label}
-        aria-current=${active ? "page" : "false"}
-        draggable="false"
-        @click=${(event: MouseEvent) => railLink(event, () => props.onOpenPage(page), railKeepsDrawer("page"))}
-      >${item.icon}<span class="sr-only">${item.label}</span>${item.id === "factory"
-        ? html`<span class="rail-item__badge" data-testid="rail-preview-badge" aria-hidden="true">Preview</span>`
-        : nothing}${threshold
-        ? html`<span class="rail-item__count" data-testid="nav-dashboard-count">${props.dashboardNeedsCount}</span>`
-        : nothing}</a>`;
-    })}
+    ${renderNavDestinations(props, settingsActive, PRIMARY_NAV.filter((item) => !RAIL_WORKSPACE_PAGES.has(item.id)))}
     ${props.extensionPages.map((page) => {
       const active = !settingsActive && props.activeExtensionPageId === page.id;
       return html`<a
@@ -1001,6 +985,35 @@ function renderRail(props: ShellProps) {
       @click=${(event: MouseEvent) => railLink(event, props.onOpenSettings, railKeepsDrawer("settings"))}
     >${icons.settings}<span class="sr-only">Settings</span></a>
   </nav>`;
+}
+
+/** Draw the rail entries of the given PRIMARY_NAV items: an entry whose page is
+ * absent, or the Software Factory while `labs.factory` is off, draws nothing. */
+function renderNavDestinations(
+  props: ShellProps,
+  settingsActive: boolean,
+  items: readonly (typeof PRIMARY_NAV)[number][],
+) {
+  return items.map((item) => {
+    const page = props.pages.find((candidate) => candidate.id === item.id);
+    if (!page) return nothing;
+    // The Software Factory is a preview: its destination exists only while Settings → Labs holds `labs.factory` on.
+    if (item.id === "factory" && props.labsFactory !== true) return nothing;
+    const active = !settingsActive && props.view === "surface" && props.activePage?.id === page.id;
+    const threshold = item.id === "dashboard" && (props.dashboardNeedsCount ?? 0) > 0;
+    return html`<a
+      href=${navigationPath({ kind: "page", page })}
+      class="rail-item ${active ? "rail-item--active" : ""}"
+      data-testid="nav-item"
+      aria-label=${item.label}
+      data-hui-tooltip=${item.label}
+      aria-current=${active ? "page" : "false"}
+      draggable="false"
+      @click=${(event: MouseEvent) => railLink(event, () => props.onOpenPage(page), railKeepsDrawer("page"))}
+    >${item.icon}<span class="sr-only">${item.label}</span>${threshold
+      ? html`<span class="rail-item__count" data-testid="nav-dashboard-count">${props.dashboardNeedsCount}</span>`
+      : nothing}</a>`;
+  });
 }
 
 function renderSidebarHeader(title: string) {

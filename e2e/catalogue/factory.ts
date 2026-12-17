@@ -41,7 +41,7 @@ const cases: UseCase[] = [
   {
     id: "FACTORY-002",
     title: "Reach the Software Factory from the rail only while its Labs key is on",
-    behaviour: "With `labs.factory` on, the primary navigation carries an entry named \"Software Factory, Preview\" with a visible `Preview` badge; it opens `/factory`, the address survives a reload, and the entry is marked current. With the key off the entry is not drawn at all, and `/factory` or `/settings/factory` opened by address draws the dormant page that says the preview is off and links to Labs, without drawing lanes, decisions or an error.",
+    behaviour: "With `labs.factory` on, the primary navigation carries an entry named \"Software Factory, Preview\" placed directly under Bots, above the rail divider and ahead of Dashboard, with no badge drawn in the icon rail; it opens `/factory`, the address survives a reload, the entry is marked current, and the Factory page header carries the `Preview` badge. With the key off the entry is not drawn at all, and `/factory` or `/settings/factory` opened by address draws the dormant page that says the preview is off and links to Labs, without drawing lanes, decisions or an error.",
     spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
     surfaces: ["page:factory", "page:labs", "setting:labs.factory"],
     web: "required",
@@ -50,7 +50,7 @@ const cases: UseCase[] = [
   {
     id: "FACTORY-003",
     title: "Answer a Decision Inbox card, read the lanes and settle a follow-up in the Control Room",
-    behaviour: "The Control Room draws one zero-context card per open decision with its project · lane · stage · loop header, the two lines of impact, its evidence, the recommended choice first and a free-text steer; answering one folds it into the settled history. Below it Agent Lanes lists each lane's status, project, pipeline, current stage, loop count and checkout with Pause, Resume and Close, and Follow-ups lists each open follow-up with Promote, Assign and Dismiss.",
+    behaviour: "The Control Room draws one zero-context card per open decision with its project · lane · stage · loop header, the two lines of impact, its evidence, the recommended choice first and a free-text steer; a screenshot evidence item draws through the shared Artifacts presentation as a zoomable image and an evidence summary stays Markdown, and answering one folds the card into the settled history. Below it Agent Lanes lists each lane's status, project, pipeline, current stage, loop count and checkout with Pause, Resume and Close, and Follow-ups lists each open follow-up with Promote, Assign and Dismiss.",
     spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
     surfaces: [...FACTORY_ROUTES.filter((route) => route !== "route:POST /__hui/factory/lanes/:id/takeover")],
     web: "required",
@@ -59,7 +59,7 @@ const cases: UseCase[] = [
   {
     id: "FACTORY-004",
     title: "Read a lane's Agent Lanes timeline and Agent State Machine from the keyboard",
-    behaviour: "The Lane Detail names the lane, its project, pipeline, loops and checkout, offers Pause, Resume, Steer, Close with its force option and Take over session, and draws the Agent Lanes timeline — one lane per agent, a block per stage attempt placed by its real start and end, the running or waiting one reaching now, hand-off curves between agents, a Needs you count announced politely, and a waiting block whose Enter opens the decision with Approve focused and Escape closes — and the Agent State Machine: one card per pipeline node plus the control and terminal states with their visits, time and tools, the counted forward, loop-back and self-retry transitions, a waiting state amber and a final one a green bullseye. Each card is a button that opens its own detail with Enter or Space, closes with Escape, says `aria-expanded`, and a waiting state's open decision can be answered with Approve or Reject inside it. Nothing scrolls sideways on a phone.",
+    behaviour: "The Lane Detail names the lane, its project, pipeline, loops and checkout, offers Pause, Resume, Steer, Close with its force option and Take over session, and draws the Agent Lanes timeline — one lane per agent, a block per stage attempt placed by its real start and end, the running or waiting one reaching now, hand-off curves between agents, a Needs you count announced politely, and a waiting block whose Enter opens the decision with Approve focused and Escape closes — and the Agent State Machine: one card per pipeline node plus the control and terminal states with their visits, time and tools, the counted forward, loop-back and self-retry transitions, a waiting state amber and a final one a green bullseye. Each card is a button that opens its own detail with Enter or Space, closes with Escape, says `aria-expanded`, and a waiting state's open decision can be answered with Approve or Reject inside it. The lane's artifacts — pull request, screenshot, report and diff — draw through the shared Artifacts presentation in the artifacts panel: the report renders as Markdown, a screenshot as a zoomable image and a diff as a code block. Nothing scrolls sideways on a phone.",
     spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
     surfaces: [
       "route:GET /__hui/factory/lanes/:id",

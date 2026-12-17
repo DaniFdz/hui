@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "vitest";
 import { ArtifactInputError, ArtifactNotFoundError, ArtifactStore } from "./artifacts.ts";
 import { huiToolDefinitions } from "../runtimes/hui-tools.ts";
-import { stagePresentedMedia } from "./presented-media.ts";
+import { presentedMediaFromUrl, stagePresentedMedia, type PresentedMedia } from "./presented-media.ts";
+
+const SHOT_ID = "12345678-1234-4123-8123-123456789abc";
 
 const tempDirs: string[] = [];
 async function makeTempDir(prefix: string): Promise<string> {
@@ -167,4 +169,194 @@ test("ArtifactStore rejects invalid ids, urls, missing required fields and enfor
   // Updating an existing id still works at the cap
   const updated = await store.upsert("s1", { id: "a-0", content: "Updated body" }, "/tmp");
   assert.equal(updated.artifact.version, 2);
+});
+
+test("two upserts that overlap a staged file both keep their artifact, in memory and on disk", async () => {
+  const dir = await makeTempDir("hui-artifacts-race-");
+  const file = join(dir, "artifacts.json");
+  const workspace = join(dir, "workspace");
+  const { mkdir } = await import("node:fs/promises");
+  await mkdir(workspace, { recursive: true });
+  // The screenshot's staging does not answer until the markdown artifact has committed, so the markdown upsert
+  // lands in the conversation's list while the screenshot is still awaiting its staged file.
+  let release: () => void = () => {};
+  const staging = new Promise<void>((resolve) => { release = resolve; });
+  let staged = 0;
+  const store = new ArtifactStore({
+    file,
+    stageMedia: async (_cwd, paths) => {
+      staged += 1;
+      await staging;
+      return paths.map((path, index): PresentedMedia => ({
+        id: `00000000-0000-4000-8000-00000000000${index}`,
+        name: path.split("/").pop() ?? "shot.png",
+        kind: "image",
+        mimeType: "image/png",
+        size: 4,
+        url: `/__hui/media/00000000-0000-4000-8000-00000000000${index}/${encodeURIComponent(path.split("/").pop() ?? "shot.png")}`,
+        path,
+      }));
+    },
+  });
+
+  const screenshot = store.upsert("s1", { id: "shot", kind: "media", title: "Screenshot", path: "shot.png" }, workspace);
+  const report = await store.upsert("s1", { id: "report", kind: "markdown", title: "Report", content: "Body." }, workspace);
+  assert.equal(report.created, true);
+  assert.deepEqual(store.list("s1").map((each) => each.id), ["report"], "the markdown artifact commits while the file stages");
+
+  release();
+  const shot = await screenshot;
+  assert.equal(shot.created, true);
+  assert.equal(shot.artifact.media?.url.startsWith("/__hui/media/"), true);
+  assert.equal(staged, 1, "the file is staged once, not once per pass");
+  assert.deepEqual(store.list("s1").map((each) => each.id).sort(), ["report", "shot"]);
+
+  const reloaded = new ArtifactStore({ file });
+  await reloaded.initialize();
+  assert.deepEqual(
+    reloaded.list("s1").map((each) => each.id).sort(),
+    ["report", "shot"],
+    "both artifacts survive a reload of the store's file",
+  );
+  assert.equal(reloaded.get("s1", "report").content, "Body.");
+});
+
+test("the per-conversation cap counts the artifacts a merge actually reads", async () => {
+  const dir = await makeTempDir("hui-artifacts-cap-race-");
+  const file = join(dir, "artifacts.json");
+  const workspace = join(dir, "workspace");
+  const { mkdir } = await import("node:fs/promises");
+  await mkdir(workspace, { recursive: true });
+  let release: () => void = () => {};
+  const staging = new Promise<void>((resolve) => { release = resolve; });
+  const store = new ArtifactStore({
+    file,
+    stageMedia: async (_cwd, paths) => {
+      await staging;
+      return paths.map((path, index): PresentedMedia => ({
+        id: `00000000-0000-4000-8000-00000000000${index}`,
+        name: path.split("/").pop() ?? "shot.png",
+        kind: "image",
+        mimeType: "image/png",
+        size: 4,
+        url: `/__hui/media/00000000-0000-4000-8000-00000000000${index}/${encodeURIComponent(path.split("/").pop() ?? "shot.png")}`,
+        path,
+      }));
+    },
+  });
+  for (let i = 0; i < 29; i++) {
+    await store.upsert("s1", { id: `a-${i}`, kind: "markdown", title: `Note ${i}`, content: `Body ${i}` }, workspace);
+  }
+
+  // Two upserts race for the last slot: the markdown one commits first, so the screenshot meets the cap when it
+  // merges into the list the markdown one already filled.
+  const screenshot = store.upsert("s1", { id: "shot", kind: "media", title: "Screenshot", path: "shot.png" }, workspace);
+  await store.upsert("s1", { id: "report", kind: "markdown", title: "Report", content: "Body." }, workspace);
+  release();
+  await assert.rejects(screenshot, (error: unknown) => error instanceof ArtifactInputError && /already has 30 artifacts/u.test(error.message));
+
+  assert.equal(store.list("s1").length, 30);
+  assert.deepEqual(store.get("s1", "report").content, "Body.");
+  const reloaded = new ArtifactStore({ file });
+  await reloaded.initialize();
+  assert.equal(reloaded.list("s1").length, 30);
+  assert.equal(reloaded.list("s1").some((each) => each.id === "shot"), false);
+});
+
+test("a media artifact reuses an already staged presented-media url instead of staging its own copy", async () => {
+  const dir = await makeTempDir("hui-artifacts-media-url-");
+  const mediaRoot = join(dir, "media");
+  const workspace = join(dir, "workspace");
+  await mkdir(workspace, { recursive: true });
+  await writeFile(join(workspace, "shot.png"), Buffer.from("png-bytes"));
+  // Another consumer (a Factory lane's ledger) already staged the screenshot: one copy, one URL.
+  const [staged] = await stagePresentedMedia(workspace, ["shot.png"], mediaRoot, () => SHOT_ID);
+  assert.equal(staged?.url, `/__hui/media/${SHOT_ID}/shot.png`);
+
+  let stageCalls = 0;
+  let resolveCalls = 0;
+  const store = new ArtifactStore({
+    stageMedia: async (cwd, paths) => {
+      stageCalls += 1;
+      return stagePresentedMedia(cwd, paths, mediaRoot);
+    },
+    resolveMedia: async (url) => {
+      resolveCalls += 1;
+      return presentedMediaFromUrl(url, mediaRoot);
+    },
+  });
+
+  const created = await store.upsert("s1", { id: "shot", kind: "media", title: "Screenshot", url: staged!.url }, workspace);
+  assert.equal(created.artifact.media?.url, staged!.url, "the artifact shows the item that was already staged");
+  assert.equal(created.artifact.media?.id, SHOT_ID);
+  assert.equal(created.artifact.media?.path, undefined, "the store knows no workspace for that copy");
+  assert.equal(resolveCalls, 1, "the url is resolved once");
+  assert.equal(stageCalls, 0, "nothing is staged again");
+
+  // Updating the same artifact with the same url neither resolves nor stages: the conversation already shows it.
+  const updated = await store.upsert("s1", { id: "shot", title: "Screenshot, renamed", url: staged!.url }, workspace);
+  assert.equal(updated.created, false);
+  assert.equal(updated.artifact.version, 2);
+  assert.deepEqual(updated.artifact.media, created.artifact.media);
+  assert.equal(resolveCalls, 1);
+  assert.equal(stageCalls, 0);
+  assert.deepEqual(await readdir(mediaRoot), [SHOT_ID], "the presented-media store holds the one copy");
+});
+
+test("a media artifact refuses a url that is not a presented-media URL", async () => {
+  const store = new ArtifactStore();
+  for (const url of [
+    "https://example.com/shot.png",
+    "/tmp/shot.png",
+    `/__hui/media/${SHOT_ID}/shot.png?v=1`,
+    `/__hui/media/${SHOT_ID}/`,
+    "/__hui/media/not-a-uuid/shot.png",
+  ]) {
+    await assert.rejects(
+      store.upsert("s1", { id: "shot", kind: "media", title: "Screenshot", url }, "/tmp"),
+      (error: unknown) => error instanceof ArtifactInputError && /presented-media/u.test(error.message),
+      `url ${url} is refused`,
+    );
+  }
+  await assert.rejects(
+    store.upsert("s1", { id: "shot", kind: "media", title: "Screenshot", url: 42 }, "/tmp"),
+    ArtifactInputError,
+    "a url that is not even text is refused",
+  );
+  assert.deepEqual(store.list("s1"), []);
+});
+
+test("an unresolvable media url falls back to its path and refuses when it has none", async () => {
+  const dir = await makeTempDir("hui-artifacts-media-missing-");
+  const mediaRoot = join(dir, "media");
+  const workspace = join(dir, "workspace");
+  await mkdir(workspace, { recursive: true });
+  await writeFile(join(workspace, "shot.png"), Buffer.from("png-bytes"));
+  let resolveCalls = 0;
+  const store = new ArtifactStore({
+    stageMedia: (cwd, paths) => stagePresentedMedia(cwd, paths, mediaRoot),
+    resolveMedia: async (url) => {
+      resolveCalls += 1;
+      return presentedMediaFromUrl(url, mediaRoot);
+    },
+  });
+  const missing = "/__hui/media/00000000-0000-4000-8000-000000000000/gone.png";
+
+  const fellBack = await store.upsert(
+    "s1",
+    { id: "shot", kind: "media", title: "Screenshot", url: missing, path: "shot.png" },
+    workspace,
+  );
+  assert.equal(resolveCalls, 1, "the url is looked up once, not once per pass");
+  assert.notEqual(fellBack.artifact.media?.url, missing, "the artifact shows the copy its path staged");
+  assert.equal(fellBack.artifact.media?.path, "shot.png");
+  assert.equal((await readdir(mediaRoot)).length, 1, "the path is staged exactly once");
+
+  await assert.rejects(
+    store.upsert("s2", { id: "shot", kind: "media", title: "Screenshot", url: missing }, workspace),
+    (error: unknown) => error instanceof ArtifactInputError && /could not be staged/u.test(error.message),
+    "a url with no staged item and no path to fall back on has nothing to show",
+  );
+  assert.equal(resolveCalls, 2);
+  assert.deepEqual(store.list("s2"), []);
 });

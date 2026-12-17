@@ -110,7 +110,7 @@ function controlledMedia(initialMatches = true) {
 }
 
 test("the icon rail lists Agents, Bots, work destinations, the gateway picker and Settings", () => {
-  assert.deepEqual(PRIMARY_NAV.map((item) => item.id), ["dashboard", "connectors", "usage", "factory"]);
+  assert.deepEqual(PRIMARY_NAV.map((item) => item.id), ["factory", "dashboard", "connectors", "usage"]);
   const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
   const navStart = source.indexOf('<nav class="shell-rail"');
   const nav = source.slice(navStart, source.indexOf("</nav>", navStart));
@@ -157,7 +157,7 @@ test("each destination marks itself current, and Settings when it is open", () =
   assert.doesNotMatch(settings, current("/usage"));
 });
 
-test("the Software Factory destination is a Labs-gated preview entry, drawn only while labs.factory is on, with its Preview badge", () => {
+test("the Software Factory destination is a Labs-gated preview entry, drawn only while labs.factory is on, with no badge in the rail", () => {
   const rendered = (labsFactory?: boolean) => markup(renderSidebar({
     view: "home", pages: HUI_PAGES, extensionPages: [], activeExtensionPageId: "", onOpenExtensionPage: () => undefined, selectedSessionId: "", splitSessionId: "", groups: [],
     draftSessionIds: new Set(), collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "",
@@ -167,14 +167,23 @@ test("the Software Factory destination is a Labs-gated preview entry, drawn only
     gateways: GATEWAYS, ...(labsFactory === undefined ? {} : { labsFactory }),
   } as unknown as Parameters<typeof renderSidebar>[0]));
   const on = rendered(true);
-  const entry = on.slice(on.indexOf("href=/factory"), on.indexOf("href=/sessions"));
+  const entry = on.slice(on.indexOf("href=/factory"), on.indexOf("href=/dashboard"));
   assert.match(entry, /href=\/factory\b/u, "the destination routes to the Control Room");
   assert.match(entry, /aria-label=Software Factory, Preview/u, "its accessible name says it is a preview");
-  assert.match(entry, /<span class="rail-item__badge" data-testid="rail-preview-badge" aria-hidden="true">Preview<\/span>/u, "and the Preview badge is drawn");
+  assert.doesNotMatch(entry, /rail-preview-badge/u, "the icon rail draws no Preview badge");
+  assert.doesNotMatch(entry, /rail-item__badge/u, "no rail badge markup is drawn at all");
   assert.match(entry, /<span class="sr-only">Software Factory, Preview<\/span>/u, "the visible name is in the entry too");
+  assert.ok(on.indexOf("href=/factory") > on.indexOf("aria-label=Bots"), "the Factory entry sits under Bots");
+  assert.ok(on.indexOf("href=/factory") < on.indexOf("href=/dashboard"), "and above Dashboard");
+  const divider = on.indexOf('<div class="rail-divider"');
+  assert.ok(divider > on.indexOf("href=/factory"), "the Factory entry sits above the rail divider, beside Agents and Bots");
+  assert.ok(divider < on.indexOf("href=/dashboard"), "Dashboard stays below the rail divider");
   for (const off of [false, undefined]) {
-    assert.doesNotMatch(rendered(off), /href=\/factory\b/u, `labs.factory ${String(off)} hides the destination`);
-    assert.doesNotMatch(rendered(off), /rail-preview-badge/u, "an off preview draws no badge either");
+    const hidden = rendered(off);
+    assert.doesNotMatch(hidden, /href=\/factory\b/u, `labs.factory ${String(off)} hides the destination`);
+    assert.doesNotMatch(hidden, /rail-preview-badge/u, "an off preview draws no badge either");
+    assert.ok(hidden.indexOf('<div class="rail-divider"') > hidden.indexOf("aria-label=Bots"), `${String(off)} still draws the divider under Bots`);
+    assert.ok(hidden.indexOf('<div class="rail-divider"') < hidden.indexOf("href=/dashboard"), `${String(off)} keeps Dashboard below it`);
   }
 });
 

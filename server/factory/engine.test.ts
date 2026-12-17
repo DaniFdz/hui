@@ -29,6 +29,7 @@ import {
   type FactoryFollowupPort,
 } from "./engine.ts";
 import { attemptOutputDir, laneSpecPath } from "./leader.ts";
+import { stagePresentedMedia, type PresentedMedia } from "../agent-tools/presented-media.ts";
 import { collectFollowups } from "./followups.ts";
 import type { TaskSuggestion } from "../api/task-suggestions.ts";
 import { GROUP_PROJECT_MISSING } from "../sessions/group-session-defaults.ts";
@@ -57,6 +58,9 @@ type SetupOptions = {
   idleBudgetMs?: number;
   /** A real follow-up collection run through the injected port, so a test can prove what reaches the ledger. */
   onCollect?: (laneId: string, store: FactoryStore) => Promise<void>;
+  /** Stages a recorded screenshot's file: the real `stagePresentedMedia` under a temporary media store unless a test
+   * injects its own port. */
+  stageMedia?: (root: string, paths: readonly string[]) => Promise<PresentedMedia[]>;
 };
 
 let harnesses = 0;
@@ -226,6 +230,8 @@ async function setup(options: SetupOptions = {}) {
     ...(options.arena !== undefined ? { arena: options.arena } : { arena: arenaPort }),
     ...(options.shepherd !== undefined ? { shepherd: options.shepherd } : { shepherd: shepherdPort }),
     followups: followupPort,
+    // Screenshots are staged into a temporary media store, never the operator's real one.
+    stageMedia: options.stageMedia ?? ((cwd, paths) => stagePresentedMedia(cwd, paths, join(dir, "presented-media"))),
     factoryDir,
     workersFile: join(factoryDir, "workers.yaml"),
     now,
@@ -633,6 +639,65 @@ test("recordArtifact maps the six YAML kinds, keeps paths inside the checkout an
   const badKind = await h.engine.recordArtifact(leader, { lane: lane.id, stage: "plan", kind: "video", label: "Nope" });
   assert.equal(badKind.ok, false);
   assert.equal(badKind.code, "invalid_artifact");
+});
+
+test("recording a screenshot stages its file once for a media href, and a staging failure keeps the path alone", async () => {
+  // 1x1 transparent PNG: a real image file the real staging port accepts.
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/wD/6fFZAAAAAElFTkSuQmCC", "base64");
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const leader = leaderOf(lane);
+  const checkout = lane.worktree!.path;
+  const shot = join(checkout, "login.png");
+  await writeFile(shot, png);
+
+  const recorded = await h.engine.recordArtifact(leader, { lane: lane.id, stage: "plan", kind: "screenshot", label: "Login screen", path: shot });
+  assert.equal(recorded.ok, true);
+  const stored = (await h.store.read()).artifacts.find((artifact) => artifact.id === recorded.artifactId);
+  assert.ok(stored, "the screenshot artifact is recorded");
+  assert.match(stored!.path ?? "", /login\.png$/u, "the file inside the checkout is kept as the path");
+  assert.match(stored!.href ?? "", /^\/__hui\/media\//u, "the staged media URL is recorded as the href");
+
+  // A screenshot that already names an href is recorded as given, and no other kind is staged at all.
+  const staged: Array<readonly string[]> = [];
+  const counting = await setup({
+    stageMedia: async (_root, paths) => {
+      staged.push(paths);
+      return [{ id: "00000000-0000-4000-8000-000000000000", name: "login.png", kind: "image", mimeType: "image/png", size: png.length, url: "/__hui/media/00000000-0000-4000-8000-000000000000/login.png" }];
+    },
+  });
+  const second = await startLane(counting, { worktree: false });
+  const secondLeader = leaderOf(second);
+  const given = await counting.engine.recordArtifact(secondLeader, { lane: second.id, stage: second.currentStageId, kind: "screenshot", label: "Hosted shot", path: join(counting.repoDir, "hosted.png"), href: "https://example.com/shot.png" });
+  assert.equal(given.ok, true);
+  const givenStored = (await counting.store.read()).artifacts.find((artifact) => artifact.id === given.artifactId);
+  assert.equal(givenStored!.href, "https://example.com/shot.png");
+  await counting.engine.recordArtifact(secondLeader, { lane: second.id, stage: second.currentStageId, kind: "log", label: "Log", path: join(counting.repoDir, "log.txt") });
+  await counting.engine.recordArtifact(secondLeader, { lane: second.id, stage: second.currentStageId, kind: "log", label: "No file" });
+  assert.deepEqual(staged, [], "nothing was staged: the href was given and the other kinds are never staged");
+
+  // A call that will be refused for its text stages nothing: no unreferenced copy is left behind.
+  const refused = await counting.engine.recordArtifact(secondLeader, { lane: second.id, stage: second.currentStageId, kind: "screenshot", label: "Bad text", path: join(counting.repoDir, "login.png"), text: 42 });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, "invalid_request");
+  assert.deepEqual(staged, [], "a call refused for its text leaves no staged copy behind");
+
+  // A staging port that throws leaves the artifact recorded with its path and no href, and the tool still succeeds.
+  const failing = await setup({
+    stageMedia: async () => {
+      throw new Error("The presented-media store is unavailable.");
+    },
+  });
+  const third = await startLane(failing, { worktree: undefined });
+  const thirdLeader = leaderOf(third);
+  const thirdShot = join(third.worktree!.path, "login.png");
+  await writeFile(thirdShot, png);
+  const failed = await failing.engine.recordArtifact(thirdLeader, { lane: third.id, stage: "plan", kind: "screenshot", label: "Login screen", path: thirdShot });
+  assert.equal(failed.ok, true, "a staging failure never refuses the tool");
+  const failedStored = (await failing.store.read()).artifacts.find((artifact) => artifact.id === failed.artifactId);
+  assert.ok(failedStored, "the screenshot artifact is recorded anyway");
+  assert.match(failedStored!.path ?? "", /login\.png$/u);
+  assert.equal(failedStored!.href, undefined, "no href is recorded when staging failed");
 });
 
 test("recording a pull request artifact ensures the lane's shepherd watcher and a watcher failure leaves a lane note", async () => {

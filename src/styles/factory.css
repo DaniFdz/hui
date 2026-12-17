@@ -233,7 +233,9 @@
 .factory-decision__evidence-label { color: var(--text-strong); font-size: var(--control-ui-text-sm, 13px); font-weight: 600; }
 .factory-decision__evidence-summary { margin-top: 4px; color: var(--muted); font-size: var(--control-ui-text-sm, 13px); overflow-wrap: anywhere; }
 .factory-decision__evidence-summary :is(pre, code) { overflow-x: auto; }
-.factory-decision__screenshot { display: block; max-width: 100%; height: auto; margin-top: 6px; border: 1px solid var(--border); border-radius: var(--radius-md, 8px); }
+/* The evidence's own body when the shared Artifacts renderer draws it (a zoomable screenshot, a link card or embed). */
+.factory-decision__evidence-body { min-width: 0; margin-top: 6px; }
+.factory-decision__evidence-body :is(.artifacts-media, .artifacts-link-card, .artifacts-card__embed, .artifacts-card__markdown) { max-width: 100%; }
 .factory-decision__evidence-link { display: inline-block; margin-top: 4px; color: var(--accent); font-size: var(--control-ui-text-sm, 13px); }
 
 .factory-decision__options { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
@@ -443,6 +445,9 @@
 .factory-detail__artifact-label { flex: 1 1 120px; color: var(--text); overflow-wrap: anywhere; }
 .factory-detail__artifact-path { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .factory-detail__artifact-link { color: var(--accent); }
+/* The artifact's own body when the shared Artifacts renderer draws it: its own line inside the row. */
+.factory-detail__artifact-body { flex: 1 1 100%; min-width: 0; margin-top: 2px; }
+.factory-detail__artifact-body :is(.artifacts-media, .artifacts-link-card, .artifacts-card__embed, .artifacts-card__markdown) { max-width: 100%; }
 
 /* ── the Agent State Machine (affectUI's state diagram, in HUI tokens) ──── */
 

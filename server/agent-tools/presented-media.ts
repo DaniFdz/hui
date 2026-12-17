@@ -3,7 +3,9 @@
  * HUI's presented-media store under a random id, so the chat keeps it after the original changes, and is
  * served back as an immutable, range-capable response. The id in the URL is the capability; nothing outside
  * that store is ever served. A file that came from inside the session's working directory also reports its
- * root-relative `path`, so the chat can offer it in that conversation's Files view.
+ * root-relative `path`, so the chat can offer it in that conversation's Files view. An item already staged can
+ * also be resolved back from its `/__hui/media/<id>/<name>` URL (`presentedMediaFromUrl`), so a second consumer
+ * reuses that one copy instead of staging its own.
  */
 import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -18,6 +20,8 @@ const MAX_MEDIA_COUNT = 8;
 const MAX_MEDIA_BYTES = 100 * 1024 * 1024;
 const MAX_MEDIA_TOTAL_BYTES = 200 * 1024 * 1024;
 const MEDIA_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+/** The path a staged item is served under: an id segment this module issued and one encoded display name. */
+const MEDIA_URL = /^\/__hui\/media\/([^/]+)\/([^/?#]+)$/u;
 
 const MEDIA_TYPES = new Map<string, { kind: PresentedMediaKind; mimeType: string }>([
   [".png", { kind: "image", mimeType: "image/png" }],
@@ -124,6 +128,25 @@ export async function stagePresentedMedia(
     result.push(publicMedia(stored, insideRoot(workspace, source.path)));
   }
   return result;
+}
+
+/** Whether `value` is the URL of a staged item: `/__hui/media/<id>/<encoded-name>`, with an id this module's own
+ * rule accepts and one non-empty name segment. Nothing else is a presented-media URL, since only those addresses
+ * name a copy the store owns. */
+export function isPresentedMediaUrl(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const match = MEDIA_URL.exec(value);
+  return match !== null && MEDIA_ID.test(match[1]!);
+}
+
+/** The item an already staged presented-media URL names, or undefined when the URL is not one, the store has no
+ * record for it, the stored metadata disagrees with the URL or the copy itself is gone. The answer carries no
+ * `path`: which working directory the file came from is not knowable from the store. */
+export async function presentedMediaFromUrl(url: string, root = PRESENTED_MEDIA_DIR): Promise<PresentedMedia | undefined> {
+  if (!isPresentedMediaUrl(url)) return undefined;
+  const match = MEDIA_URL.exec(url)!;
+  const stored = await storedMedia(match[1]!, match[2]!, root);
+  return stored ? publicMedia(stored) : undefined;
 }
 
 export async function presentMediaForSession(
