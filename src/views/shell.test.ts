@@ -276,6 +276,12 @@ test("the rail's gateway button paints like its link siblings, not like a native
   assert.match(rule, /background:\s*transparent;/u, "the rail item cancels the native button fill");
   assert.match(rule, /font:\s*inherit;/u);
   assert.match(rule, /cursor:\s*pointer;/u);
+  // Its open menu wears that same hovered tile, so the expanded button is not a second look on the rail.
+  const hoverStart = css.indexOf(".app-shell .rail-item:hover,");
+  assert.notEqual(hoverStart, -1, "the hovered rail item has its own tile rule");
+  const hover = css.slice(hoverStart, css.indexOf("}", hoverStart));
+  assert.match(hover, /:where\(\[aria-expanded="true"\]\)/u, "the gateway's open menu joins the hovered tile");
+  assert.match(hover, /:where\(\[aria-pressed="true"\]\)/u);
 });
 
 test("a gateway that stopped answering says so in the rail and keeps Retry connection, the other gateways and Add", () => {
