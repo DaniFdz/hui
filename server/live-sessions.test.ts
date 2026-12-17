@@ -1228,8 +1228,11 @@ test("background sessions fail over stickily through ordered fallbacks without d
     { kind: "message", role: "user", text: "analyze this" },
     { kind: "error", message: "quota reached" },
   ];
+  const userEnded = new Promise<void>((resolve) => {
+    manager.watchRunEnds((end) => { if (end.id === "interactive-fallback") resolve(); });
+  });
   userSession.emit({ type: "settled" });
-  await new Promise((r) => setTimeout(r, 10));
+  await userEnded;
   assert.deepEqual(userSession.switched, [], "interactive session does not silently switch models");
   assert.deepEqual(userSession.prompts, ["analyze this"]);
 

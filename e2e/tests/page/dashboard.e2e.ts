@@ -411,10 +411,12 @@ test("a failed turn waits in Needs you with the provider's own reason, and Resum
   await expect(lane(screen, "ready")).toContainText("Dashboard failed", { timeout: 30_000 });
   await expect(lane(screen, "ready")).toContainText("Unread answer");
 
-  // What the resume sent is the run's last user turn in the session's own transcript. Opening a session answers with
-  // its snapshot and reads it, taking the row out of the unread state, so this reads once that lane has been checked.
+  // On Pi Durable, Resume continues prompt-free on the existing unanswered user turn without appending a synthetic
+  // continuation prompt. Opening a session answers with its snapshot and reads it, taking the row out of the unread
+  // state, so this reads once that lane has been checked.
   const said = (await transcriptOf(hui, session.id)).filter((entry) => entry.kind === "message" && entry.role === "user");
-  expect(said.at(-1)?.text).toBe("Continue from where you left off.");
+  expect(said).toHaveLength(1);
+  expect(said[0]?.text).toBe("E2E_FAIL_ONCE");
 });
 
 test("a crashed runtime waits in Needs you with no Resume, and its row opens the session to be retried", { tags: ["PAGE-045"], platforms: ["web"] }, async ({ screen, hui }) => {

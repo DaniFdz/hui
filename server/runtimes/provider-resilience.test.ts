@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { findPackageJSON } from "node:module";
 import { pathToFileURL } from "node:url";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import type { Api, AssistantMessage, Context, Model } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { RuntimeRecovery } from "../api/session-events.ts";
@@ -105,9 +105,10 @@ test("Stage-1 rate limit respects Retry-After, emits live retrying status, and r
   const pending = drain(wrapped(fakeModel("anthropic", "opus"), emptyContext, { signal: controller.signal }));
 
   // Wait until Stage-1 sleep is registered, then trigger Retry now to wake immediately.
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(updates[0]?.kind, "rate_limit");
-  assert.equal(updates[0]?.phase, "retrying");
+  await vi.waitFor(() => {
+    assert.equal(updates[0]?.kind, "rate_limit");
+    assert.equal(updates[0]?.phase, "retrying");
+  });
   await resilience.retryNow("s1");
 
   const events = await pending;
@@ -162,8 +163,9 @@ test("upstream gateway disconnect pauses all sessions, probes with capped backof
   assert.equal(recoveries.get("s2")?.kind, "gateway_disconnected");
 
   // Wait for at least one failed reachability probe.
-  await new Promise((r) => setTimeout(r, 45));
-  assert.ok(probeCalls >= 1);
+  await vi.waitFor(() => {
+    assert.ok(probeCalls >= 1);
+  });
   assert.equal(resumed.length, 0);
 
   // Now the VPN/gateway comes back and the user sends a message in s2 while the probe timer is sleeping!
@@ -174,8 +176,9 @@ test("upstream gateway disconnect pauses all sessions, probes with capped backof
   assert.equal(ev2.at(-1)?.type, "done");
   assert.equal(resilience.isProviderDisconnected("corp-proxy"), false);
 
-  await new Promise((r) => setTimeout(r, 25));
-  assert.deepEqual(resumed, ["s1"], "succeeding in s2 immediately wakes s1");
+  await vi.waitFor(() => {
+    assert.deepEqual(resumed, ["s1"], "succeeding in s2 immediately wakes s1");
+  });
   assert.equal(recoveries.get("s1"), null);
   resilience.close();
 });
@@ -234,7 +237,8 @@ test("quota failure pauses interactive sessions with 1-click fallback suggestion
 
   // Schedule auto-resume shortly in the future.
   resilience.scheduleAutoResume("user-1", Date.now() + 25);
-  await new Promise((r) => setTimeout(r, 50));
-  assert.deepEqual(resumed, ["user-1"]);
+  await vi.waitFor(() => {
+    assert.deepEqual(resumed, ["user-1"]);
+  });
   resilience.close();
 });
