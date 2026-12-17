@@ -425,74 +425,84 @@ hui-artifacts-view {
 .artifacts-file-card__name { font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
 .artifacts-file-card__meta { font-size: 11.5px; color: var(--muted); }
 
-/* Inline live artifact preview inside the chat transcript (components/artifact-inline.ts). */
+/* Inline live artifact preview inside the chat transcript (components/artifact-inline.ts):
+   frameless figure matching HUI's native presented-media anatomy, with a single quiet link caption below it. */
 hui-artifact-inline {
   display: block;
-  width: min(100%, 720px);
+  width: min(100%, 640px);
 }
 
 .artifact-inline {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md, 10px);
-  background: var(--panel);
-  overflow: hidden;
+  display: grid;
+  justify-items: start;
+  gap: 7px;
+  margin: 0;
 }
 
-.artifact-inline__live-pill {
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ok, #16a34a) 15%, transparent);
-  color: var(--ok, #16a34a);
-  font-size: 10.5px;
-  font-weight: 600;
+.artifact-inline__content {
+  width: 100%;
+  min-width: 0;
+}
+
+.artifact-inline__content .artifacts-media__image-btn {
+  border-radius: var(--radius-xl, 12px);
+}
+
+.artifact-inline__content .artifacts-card__widget .hui-widget-card {
+  border: 1px solid var(--chat-attachment-border, var(--border));
+  border-radius: var(--radius-md, 10px);
+  background: var(--chat-attachment-surface, var(--panel));
 }
 
 .artifact-inline__status {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 14px;
+  padding: 6px 0;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .artifact-inline__status--error {
-  justify-content: space-between;
   color: var(--danger);
 }
 
-.artifact-inline__footer {
+.artifact-inline__caption {
   display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  padding: 8px 12px;
-  border-top: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg) 60%, var(--panel));
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1.4;
 }
 
-.artifact-inline__open {
+.artifact-inline__link {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm, 6px);
-  background: var(--panel);
-  color: var(--accent);
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link, var(--accent));
   font: inherit;
-  font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
 }
-.artifact-inline__open:hover {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+.artifact-inline__link:hover {
+  color: var(--link-hover, var(--link, var(--accent)));
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
 }
-.artifact-inline__open:focus-visible {
-  outline: 2px solid var(--accent);
+.artifact-inline__link:focus-visible {
+  outline: 2px solid var(--ring, var(--accent));
   outline-offset: 2px;
+  border-radius: var(--radius-sm, 4px);
+}
+
+.artifact-inline__meta {
+  color: var(--muted);
+  font-weight: 400;
+  overflow-wrap: anywhere;
 }
 
 @media (prefers-reduced-motion: reduce) {

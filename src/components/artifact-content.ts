@@ -30,6 +30,8 @@ export const layersSmallIcon = svg14(svg`<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2
 export type ArtifactBodyOptions = {
   refreshEpoch?: number;
   onOpenFile?: (path: string) => void;
+  /** Inline chat previews show their own artifact link caption below the media, so omit the redundant filename bar. */
+  compactMedia?: boolean;
 };
 
 export function renderArtifactBody(artifact: Artifact, options: ArtifactBodyOptions = {}): TemplateResult {
@@ -66,7 +68,7 @@ export function renderArtifactBody(artifact: Artifact, options: ArtifactBodyOpti
   if (!media) {
     return html`<p class="artifacts-card__empty-media">Media file is unavailable.</p>`;
   }
-  const caption = html`<div class="artifacts-media__meta">
+  const caption = options.compactMedia ? nothing : html`<div class="artifacts-media__meta">
     <span class="artifacts-media__name">${media.name}</span>
     <span class="artifacts-media__size">${formatArtifactBytes(media.size)}</span>
     ${media.path && options.onOpenFile ? html`<button type="button" class="btn btn--ghost btn--sm artifacts-media__files" @click=${() => options.onOpenFile!(media.path!)}>${fileOpenIcon} Open in Files</button>` : nothing}

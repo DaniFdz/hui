@@ -56,12 +56,12 @@ test("agents publish, show inline and reference artifacts with live updates, and
     summary: "Latest desktop screenshot",
   }));
 
-  // Inline live preview card appears right in the chat with Open in Artifacts below it.
+  // Inline live preview appears right in the chat with the artifact link caption directly below it.
   const inlineCard = screen.getByTestId("artifact-inline").first();
   await expect(inlineCard).toBeVisible();
-  await expect(inlineCard.getByText("PR #438 — Artifacts panel")).toBeVisible();
-  await expect(inlineCard.getByText("Draft — wiring server store")).toBeVisible();
-  await expect(inlineCard.getByRole("button", "Open in Artifacts")).toBeVisible();
+  const inlineLink = inlineCard.getByRole("button", "Open PR #438 — Artifacts panel in Artifacts");
+  await expect(inlineLink).toBeVisible();
+  await expect(inlineCard.getByText(/Draft — wiring server store/u)).toBeVisible();
 
   // Assistant prose mentioning artifact:<id> becomes a clickable live chip.
   await hui.prompt(session, replyText("Take a look at `artifact:pr` and artifact:architecture while I finish tests."));
@@ -74,15 +74,14 @@ test("agents publish, show inline and reference artifacts with live updates, and
     id: "pr",
     summary: "Ready for review — all checks passing",
   }));
-  await expect(inlineCard.getByText("Ready for review — all checks passing")).toBeVisible();
-  await expect(inlineCard.getByText("v2")).toBeVisible();
+  await expect(inlineCard.getByText(/v2 · Ready for review — all checks passing/u)).toBeVisible();
 
-  // On wide screens the collapsed rail also surfaces Show Artifacts; clicking the inline card's Open in Artifacts opens the side panel.
+  // On wide screens the collapsed rail also surfaces Show Artifacts; clicking the inline link opens the side panel.
   const railArtifacts = screen.getByRole("button", "Show Artifacts");
   if (await screen.getByRole("button", "Show Work pane").isVisible()) {
     await expect(railArtifacts).toBeVisible();
   }
-  await inlineCard.getByRole("button", "Open in Artifacts").tap();
+  await inlineLink.tap();
 
   const pane = screen.getByLabel("Work pane");
   await expect(pane.getByRole("tab", /^Artifacts/u)).toHaveAttribute("aria-selected", "true");
