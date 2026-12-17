@@ -1,12 +1,14 @@
 /**
- * The Bots tab: the sidebar roster, a bot's side panel (its overview, after
- * OpenAI's Dots, and the Routines, Triggers, Tools and Settings pages its rows
- * open, the last three in `bot-triggers.ts`, `bot-tools.ts` and
- * `bot-settings.ts`; its resizable edge and Expand) and the archive and delete
- * confirmations. Rendering only; every read and write is a prop callback owned
- * by `hui-app.ts`, and a drag only moves the panel's edge until it ends. The
- * bot's chat is the ordinary session pane (`renderHome`) with a bot header, not
- * a fork.
+ * The Bots tab: the sidebar roster, the Bots landing board (an overview of the
+ * visible bots from the roster's own data and no seed data, each bot card
+ * expandable to the delegated session and nested-subagent tree it started, and
+ * no outputs), a bot's side panel (its overview, after OpenAI's Dots, and the
+ * Routines, Triggers, Tools and Settings pages its rows open, the last three in
+ * `bot-triggers.ts`, `bot-tools.ts` and `bot-settings.ts`; its resizable edge
+ * and Expand) and the archive and delete confirmations.
+ * Rendering only; every read and write is a prop callback owned by `hui-app.ts`,
+ * and a drag only moves the panel's edge until it ends. The bot's chat is the
+ * ordinary session pane (`renderHome`) with a bot header, not a fork.
  */
 import { renderBotFacts } from "./bot-facts.ts";
 import type { BotFactsActions, BotFactsState } from "../lib/bots/facts.ts";
@@ -17,6 +19,7 @@ import { icons } from "../lib/icons.ts";
 import { closeDropdownOnEscape, hasOpenWebAwesomePopup, labelDropdown } from "../lib/web-awesome.ts";
 import { navigationPath } from "../lib/navigation.ts";
 import { botLook, type BotView } from "../lib/bots/bots.ts";
+import type { BotsBoard, BotsBoardBot } from "../lib/bots/board.ts";
 import type { BotTrigger } from "../api/schema/bot-triggers.ts";
 import type { WorkerState } from "../api/schema/workers.ts";
 import type { UsageTotals } from "../api/schema/diagnostics.ts";
@@ -144,6 +147,16 @@ function rosterMenuId(id: string): string {
   return `bot-actions-${id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
 }
 
+function botRowName(name: string) {
+  // Keep a chief's group suffix visible when the name is too long for the row: the head shrinks and ellipsises, the
+  // suffix after the last separator never does.
+  const separator = name.lastIndexOf(" · ");
+  if (separator < 0) {
+    return html`<span class="bot-row__name sidebar-recent-session__name" data-hui-tooltip=${name}><span class="bot-row__name-head">${name}</span></span>`;
+  }
+  return html`<span class="bot-row__name sidebar-recent-session__name" data-hui-tooltip=${name}><span class="bot-row__name-head">${name.slice(0, separator + 3)}</span><span class="bot-row__name-tail">${name.slice(separator + 3)}</span></span>`;
+}
+
 function botRow(bot: BotView, props: BotRosterProps, drawer: RosterDrawer) {
   const active = props.activeBotId === bot.id;
   const open = props.menuFor === bot.id;
@@ -171,7 +184,7 @@ function botRow(bot: BotView, props: BotRosterProps, drawer: RosterDrawer) {
       ${renderBotAvatar(bot, "sm", { state: rosterFaceState(bot, active), badge: activityBadge(activity) })}
       <span class="bot-row__text">
         <span class="bot-row__top">
-          <span class="bot-row__name sidebar-recent-session__name">${bot.name}</span>
+          ${botRowName(bot.name)}
           ${inFlight ? html`<span class="bot-row__inflight" data-testid="bot-row-inflight" aria-hidden="true">${inFlight}</span>` : nothing}
           ${bot.memory?.failing ? html`<span class="bot-row__warning" title=${`Memory summaries are failing: ${bot.memory.failing.error}`}>${icons.alertTriangle}</span>` : nothing}
           <time class="bot-row__time" data-testid="bot-row-time" datetime=${at ? new Date(at).toISOString() : nothing} title=${at ? new Date(at).toLocaleString() : nothing}>${compactRelativeTime(at, props.now)}</time>
@@ -391,6 +404,146 @@ export function renderBotPlaceholder(props: BotPlaceholderProps) {
     <div class="agent-chat__empty bot-workspace__message" role=${props.tone}>
       <span>${props.message}</span>
       ${props.onRetry ? html`<button type="button" class="btn btn--sm" @click=${props.onRetry}>${props.actionLabel ?? "Retry"}</button>` : nothing}
+    </div>
+  </div>`;
+}
+
+/* ── Bots landing board ──────────────────────────────────────────────────── */
+
+export type BotsBoardProps = {
+  board: BotsBoard;
+  mobileNav: boolean;
+  onToggleNavigation: (event: Event) => void;
+  onOpenBot: (botId: string) => void;
+  onOpenSession: (sessionId: string) => void;
+  onCreate: () => void;
+  /** The bot whose crew tree is expanded, by bot id; empty when every card is collapsed. */
+  expandedBotId: string;
+  onToggleBot: (botId: string) => void;
+  now: number;
+};
+
+/** A plain left click opens the board's link in the app; a key, Ctrl, ⌘, Shift or middle click keeps the browser's. */
+function followsBoardLink(event: MouseEvent): boolean {
+  return event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+}
+
+function boardCrewId(botId: string): string {
+  return `bot-crew-${botId.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+}
+
+function renderBoardBot(card: BotsBoardBot, props: BotsBoardProps) {
+  const { bot } = card;
+  const activity = card.activityLabel;
+  const title = bot.title ? `, ${bot.title}` : "";
+  const sessionLabel = card.sessions === 0 ? "No sessions" : `${card.sessions} ${card.sessions === 1 ? "session" : "sessions"}`;
+  const statuses = [
+    { tone: "working", text: `${card.working} working`, count: card.working },
+    { tone: "waiting", text: `${card.waiting} waiting`, count: card.waiting },
+    { tone: "failed", text: `${card.failed} failed`, count: card.failed },
+  ].filter(({ count }) => count > 0);
+  const statusLabel = statuses.map(({ text }) => `, ${text}`).join("");
+  const expanded = props.expandedBotId === bot.id;
+  const crewId = boardCrewId(bot.id);
+  const delegatedLabel = card.delegated === 1 ? "delegated node" : "delegated nodes";
+  const toggleLabel = `${expanded ? "Hide" : "Show"} ${card.delegated} ${delegatedLabel} by ${card.name}`;
+  return html`<li class="bot-board__cell${expanded ? " bot-board__cell--expanded" : ""}" data-bot-id=${bot.id} style=${`--bot-color: ${card.color}`}>
+    <div class="bot-board__card">
+      <a class="bot-card" href=${navigationPath({ kind: "bot", id: bot.id })}
+        aria-label=${`Open ${card.name}'s chat${title}: ${activity}, ${sessionLabel}${statusLabel}`}
+        @click=${(event: MouseEvent) => {
+          if (!followsBoardLink(event)) return;
+          event.preventDefault();
+          props.onOpenBot(bot.id);
+        }}>
+        ${renderBotAvatar(bot, "sm", { state: rosterFaceState(bot, false), badge: activityBadge(card.activity) })}
+        <span class="bot-card__body">
+          <span class="bot-card__name" data-hui-tooltip=${card.name}>${card.name}</span>
+          <span class="bot-card__meta">${bot.title ? `${bot.title} · ${activity}` : activity}</span>
+          <span class="bot-card__stats">
+            <span class="bot-card__stat">${sessionLabel}</span>
+            ${statuses.map(({ tone, text }) => html`<span class="bot-card__stat bot-card__stat--${tone}">${text}</span>`)}
+          </span>
+        </span>
+      </a>
+      <button type="button" class="bot-board__toggle${card.delegated === 0 ? " bot-board__toggle--quiet" : ""}" aria-expanded=${String(expanded)}
+        aria-controls=${crewId} aria-label=${toggleLabel} @click=${() => props.onToggleBot(bot.id)}>
+        <span class="bot-board__toggle-count" aria-hidden="true">${card.delegated}</span>
+        <span class="bot-board__toggle-chevron" aria-hidden="true">${icons.chevronDown}</span>
+      </button>
+    </div>
+    ${expanded
+      ? html`<div class="bot-board__crew" id=${crewId} role="region" aria-label=${`${card.name}'s delegated tree`} data-testid="bot-crew">
+          ${card.crew.length
+            ? html`<hui-agent-tree .roots=${card.crew} .activeSessionId=${""} .now=${props.now} .onOpenSession=${props.onOpenSession}></hui-agent-tree>`
+            : html`<p class="bot-board__crew-empty">${card.name} has not delegated any sessions or subagents yet.</p>`}
+        </div>`
+      : nothing}
+  </li>`;
+}
+
+/** The empty board's illustration: ghost bot cards in the one overview lane, decorative only, with no invented data. */
+function renderBoardGhost() {
+  const three = [0, 1, 2];
+  return html`<div class="bot-board__tray bot-board__tray--ghost" aria-hidden="true">
+    <div class="bot-board__lane">
+      <h3 class="bot-board__lane-title">Your bots</h3>
+      <div class="bot-board__ghost-cards">
+        ${three.map(() => html`<div class="bot-board__ghost-card">
+          <span class="bot-board__ghost-face"></span>
+          <span class="bot-board__ghost-line"></span>
+          <span class="bot-board__ghost-line bot-board__ghost-line--short"></span>
+        </div>`)}
+      </div>
+      <p class="bot-board__ghost-note">A bot with a name and a memory</p>
+    </div>
+  </div>`;
+}
+
+export function renderBotsBoard(props: BotsBoardProps) {
+  const { board } = props;
+  const { summary } = board;
+  const intro = board.empty
+    ? html`<div class="bot-board__intro">
+        <div class="bot-board__intro-copy">
+          <h2 class="bot-board__title">Your first bot starts here</h2>
+          <p class="bot-board__lead">A bot is a named agent with one permanent chat, its own model, a memory and a workspace. Create one and it asks what to call it.</p>
+        </div>
+        <button type="button" class="btn primary bot-board__create" @click=${props.onCreate}>Create a bot</button>
+      </div>`
+    : html`<div class="bot-board__intro">
+        <div class="bot-board__intro-copy">
+          <h2 class="bot-board__title">Bots at a glance</h2>
+          <p class="bot-board__lead">Every bot you run. Open a bot to see the sessions and subagents it delegates to.</p>
+        </div>
+        <button type="button" class="btn primary bot-board__create" @click=${props.onCreate}>Create a bot</button>
+      </div>`;
+  return html`<div class="bot-workspace bot-workspace--board" data-testid="bots-board">
+    <header class="transcript__head chat-pane__header bot-workspace__header">
+      <div class="chat-pane__header-leading">
+        ${props.mobileNav ? html`<button class="btn btn--ghost btn--icon chat-icon-btn chat-pane__nav-toggle" type="button" aria-label="Open navigation"
+          aria-controls="primary-navigation-drawer" aria-expanded="false" @click=${props.onToggleNavigation}>${icons.menu}</button>` : nothing}
+        <div class="transcript__identity chat-pane__crumbs"><h2 class="transcript__title chat-pane__session-title">Bots</h2></div>
+      </div>
+    </header>
+    <div class="bot-board">
+      <div class="bot-board__inner">
+        ${intro}
+        ${board.empty ? renderBoardGhost() : html`<section class="bot-board__overview" aria-labelledby="bots-board-lane-bots">
+          <div class="bot-board__overview-head">
+            <h3 class="bot-board__lane-title" id="bots-board-lane-bots">Your bots</h3>
+            <div class="bot-board__fleet">
+              <span class="bot-board__fleet-count">${summary.bots} ${summary.bots === 1 ? "bot" : "bots"}</span>
+              <span class="bot-board__fleet-count">${summary.delegated} delegated</span>
+              ${summary.working > 0 ? html`<span class="bot-board__pill bot-board__pill--working">${summary.working} working</span>` : nothing}
+              ${summary.waiting > 0 ? html`<span class="bot-board__pill bot-board__pill--waiting">${summary.waiting} waiting</span>` : nothing}
+              ${summary.failed > 0 ? html`<span class="bot-board__pill bot-board__pill--failed">${summary.failed} failed</span>` : nothing}
+            </div>
+          </div>
+          <ul class="bot-board__cards" aria-labelledby="bots-board-lane-bots">${board.bots.map((card) => renderBoardBot(card, props))}</ul>
+          ${board.bots.length ? nothing : html`<p class="bot-board__empty-note">No bots to show</p>`}
+        </section>`}
+      </div>
     </div>
   </div>`;
 }

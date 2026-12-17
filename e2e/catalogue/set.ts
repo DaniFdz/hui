@@ -339,7 +339,7 @@ const cases: UseCase[] = [
   {
     id: "SET-032",
     title: "Set the default branch prefix",
-    behaviour: "Settings → Worktrees “Default branch prefix” (feature/ by default) saves with Save, adding a trailing slash when missing; new worktree branches from New Session then start with it.",
+    behaviour: "Settings → Worktrees “Default branch prefix” (feature/ by default) saves with Save, adding a trailing slash when missing; new worktree branches from New Session then start with it. The Worktrees table's “Filter worktrees” search and “Worktree scope” filter that leave no row read “No matching worktrees” with “Clear filters”, which empties the query and returns the scope to All, while an unfiltered inventory with no worktrees reads “No worktrees yet” with no such button.",
     spec: ["SPEC.md#git-workspace-sessions", "docs/api.md#hui-owned-presentation-state"],
     surfaces: ["settings-page:worktrees", "setting:branchPrefix"],
     web: "required",

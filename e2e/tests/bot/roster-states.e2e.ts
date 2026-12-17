@@ -43,6 +43,14 @@ test("an empty roster explains what a bot is, a pending read says Loading botsâ€
   await expect(screen.getByText(/^A bot is a named agent with one permanent chat, its own model and a memory that summarizes older messages by itself\./u)).toBeVisible();
   await expect(empty.getByRole("button", "New bot")).toBeVisible();
   await expect(empty.getByRole("button", "Import botâ€¦")).toBeVisible();
+  // The landing board in the main pane shows its own empty state without repeating the roster's sentence or buttons.
+  const board = screen.getByTestId("bots-board");
+  await expect(board).toBeVisible();
+  await expect(board.getByRole("heading", { name: "Your first bot starts here" })).toBeVisible();
+  await expect(board.getByRole("button", "Create a bot")).toBeVisible();
+  // The board's empty state is one overview of bot cards, with no delegated-sessions lane and no outputs.
+  await expect(board.getByText("Delegated sessions", { exact: true })).toHaveCount(0);
+  await expect(board.getByText("Outputs", { exact: true })).toHaveCount(0);
 
   // The first read is pending: the roster says so until the gateway answers with none. A gateway without the bot stream
   // makes the client read the list, whose read the test holds.
@@ -66,9 +74,9 @@ test("an empty roster explains what a bot is, a pending read says Loading botsâ€
   await failed.arrived();
   await roster(screen, hui);
   await failed.reject(500, "The roster could not be read.");
-  await expect(screen.getByRole("alert").getByText("The roster could not be read.")).toBeVisible();
+  await expect(empty.getByRole("alert")).toContainText("The roster could not be read.");
   await expect(screen.getByText("No bots yet")).toBeHidden();
-  await screen.getByRole("button", "Retry").first().tap();
+  await empty.getByRole("button", "Retry").tap();
   await expect(screen.getByText("No bots yet")).toBeVisible();
   await expect(screen.getByRole("alert")).toHaveCount(0);
 

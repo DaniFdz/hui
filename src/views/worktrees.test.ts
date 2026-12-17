@@ -79,6 +79,69 @@ function text(value: unknown): string {
   return typeof value === "string" || typeof value === "number" ? String(value) : "";
 }
 
+/** The click handler of the one button labelled `label`, read from the template that draws it. */
+function buttonAction(value: unknown, label: string): (event: unknown) => void {
+  const found: ((event: unknown) => void)[] = [];
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      node.forEach(walk);
+      return;
+    }
+    if (!node || typeof node !== "object" || !("strings" in node && "values" in node)) return;
+    const template = node as { strings: readonly string[]; values: readonly unknown[] };
+    const textAt = template.strings.findIndex((part) => part.includes(`>${label}<`));
+    if (textAt >= 0) {
+      const clickAt = template.strings.slice(0, textAt + 1).findLastIndex((part) => part.endsWith("@click="));
+      const bound = clickAt < 0 ? undefined : template.values[clickAt];
+      assert.equal(typeof bound, "function", `the ${label} button binds a click handler`);
+      found.push(bound as (event: unknown) => void);
+    }
+    template.values.forEach(walk);
+  };
+  walk(value);
+  assert.equal(found.length, 1, `one ${label} button in the page`);
+  return found[0]!;
+}
+
+test("a filtered-empty table offers Clear filters, and an empty inventory does not", () => {
+  const cleared: string[] = [];
+  const props = {
+    inventory: { worktrees: [row({ path: "/a", branch: "hui/merged", merged: true })], diagnostics: [], pending: false },
+    loading: false, error: "", query: "no-such-branch", filter: "all", confirm: "", results: [],
+    removing: new Set<string>(), removalSizes: new Map<string, number>(),
+    onQuery: (query: string) => cleared.push(`query:${query}`),
+    onFilter: (filter: string) => cleared.push(`filter:${filter}`),
+  } as unknown as WorktreesPageProps;
+  const page = text(renderWorktreesPage(props));
+  assert.match(page, /No matching worktrees/u);
+  assert.match(page, />Clear filters</u);
+  buttonAction(renderWorktreesPage(props), "Clear filters")({});
+  assert.deepEqual(cleared, ["query:", "filter:all"], "one press clears both the search and the scope filter");
+
+  // A scope filter alone hides every row the same way.
+  const scoped: string[] = [];
+  const byScope = {
+    ...props,
+    query: "",
+    filter: "merged",
+    inventory: { worktrees: [row({ path: "/b", branch: "hui/open", merged: false })], diagnostics: [], pending: false },
+    onQuery: (query: string) => scoped.push(`query:${query}`),
+    onFilter: (filter: string) => scoped.push(`filter:${filter}`),
+  } as unknown as WorktreesPageProps;
+  assert.match(text(renderWorktreesPage(byScope)), />Clear filters</u);
+  buttonAction(renderWorktreesPage(byScope), "Clear filters")({});
+  assert.deepEqual(scoped, ["query:", "filter:all"]);
+
+  // An inventory with no worktrees is the first-run state: nothing is filtered, so nothing is cleared.
+  const unfiltered = text(renderWorktreesPage({
+    ...props,
+    query: "",
+    inventory: { worktrees: [], diagnostics: [], pending: false },
+  } as unknown as WorktreesPageProps));
+  assert.match(unfiltered, /No worktrees yet/u);
+  assert.equal(unfiltered.includes("Clear filters"), false);
+});
+
 test("a removal in progress keeps the page usable and says which worktree runs and which wait", () => {
   const rows = [
     row({ path: "/a", branch: "hui/big", bytes: 3 * 1024 ** 3, remainingBytes: 1024 ** 3, removal: "removing", merged: true }),

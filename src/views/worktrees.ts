@@ -77,12 +77,13 @@ function branchIcon(): TemplateResult {
   return html`${icons.gitBranch}`;
 }
 
-function emptyRow(message: string, description: string, kind: "status" | "alert") {
+function emptyRow(message: string, description: string, kind: "status" | "alert", action?: TemplateResult) {
   return html`<tr>
     <td colspan="6" class="data-table-empty-cell">
       <div class="data-table-empty-state" role=${kind}>
         <div class="data-table-empty-state__message">${branchIcon()}<span>${message}</span></div>
         <p>${description}</p>
+        ${action ?? nothing}
       </div>
     </td>
   </tr>`;
@@ -217,12 +218,15 @@ function body(props: WorktreesPageProps): TemplateResult {
   if (props.error && !props.inventory) return emptyRow(props.error, "The worktree inventory could not be loaded.", "alert");
   const rows = matchingWorktrees(props.inventory?.worktrees ?? [], props.query, props.filter);
   if (rows.length === 0) {
+    const filtered = Boolean(props.query.trim()) || props.filter !== "all";
     return emptyRow(
-      props.query.trim() || props.filter !== "all" ? "No matching worktrees" : "No worktrees yet",
-      props.query.trim() || props.filter !== "all"
-        ? "Try another branch, path, session or filter."
-        : "Create one from New Session with the New worktree option.",
+      filtered ? "No matching worktrees" : "No worktrees yet",
+      filtered ? "Try another branch, path, session or filter." : "Create one from New Session with the New worktree option.",
       "status",
+      // Only a filtered-empty table can clear its way back to rows; an empty inventory has nothing to clear.
+      filtered
+        ? html`<button type="button" class="btn btn--sm" @click=${() => { props.onQuery(""); props.onFilter("all"); }}>Clear filters</button>`
+        : undefined,
     );
   }
   return html`${rows.map((row) => html`
