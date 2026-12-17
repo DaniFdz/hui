@@ -33,6 +33,29 @@ test("the Lane Detail draws the Agent State Machine, opens a waiting state from 
   await expect(screen.getByTestId("factory-lane-artifacts")).toContainText("Pull request");
   await expect(screen.getByTestId("factory-lane-attempts")).toContainText("Verify · attempt 2");
 
+  // The Agent Lanes timeline: one lane per agent, a block per attempt, a hand-off curve and a Needs you count.
+  const timeline = screen.getByLabel("Agent Lanes timeline");
+  await expect(timeline).toBeVisible();
+  await expect(timeline.getByLabel("Plan", { exact: true })).toBeVisible();
+  await expect(timeline.getByRole("button", { name: /^Verify, Verify · attempt 2, Waiting for you/u })).toBeVisible();
+  await expect(timeline.getByText("1 task needs you")).toBeAttached();
+  await expect(screen.getByTestId("factory-agent-handoffs").getByTestId("factory-agent-handoff")).toHaveCount(3);
+  // Pressing the waiting block opens its decision with Approve focused; Escape closes it and returns to the block.
+  const waitingBlock = timeline.getByRole("button", { name: /^Verify, Verify · attempt 2, Waiting for you/u });
+  await waitingBlock.focus();
+  await hui.keyboard.down("Enter");
+  await hui.keyboard.up("Enter");
+  const laneDetail = screen.getByTestId("factory-agent-lane-detail");
+  await expect(laneDetail).toBeVisible();
+  await expect(laneDetail.getByRole("button", "Approve")).toBeFocused();
+  await expect(laneDetail.getByRole("button", "Close task details")).toBeVisible();
+  await expect(laneDetail.getByLabel("Tools used")).toBeVisible();
+  await expect(laneDetail).toContainText("Both candidates pass");
+  await hui.keyboard.down("Escape");
+  await hui.keyboard.up("Escape");
+  await expect(screen.getByTestId("factory-agent-lane-detail")).toHaveCount(0);
+  await expect(waitingBlock).toBeFocused();
+
   // The diagram: the group names itself, one button per state, and the waiting state says so.
   const machine = screen.getByLabel("Agent State Machine");
   await expect(machine).toBeVisible();

@@ -9,7 +9,10 @@ import type {
   FactoryStateResponse,
 } from "../../src/api/schema/factory.ts";
 
-const AT = "2026-12-17T10:00:00.000Z";
+// Timestamps sit relative to the moment the fixture loads, so the Agent Lanes timeline always has a live window.
+const BOOT = Date.now();
+const ago = (minutes: number) => new Date(BOOT - minutes * 60_000).toISOString();
+const AT = ago(30);
 
 /** The lane every factory test draws: plan done, verify waiting on the operator after two loop-backs. */
 export const LANE_ID = "lane-e2e";
@@ -30,8 +33,10 @@ export function factoryLane(overrides: Partial<FactoryLane> = {}): FactoryLane {
     status: "waiting_decision",
     currentStageId: "verify",
     stageRuns: [
-      { id: "run-plan", laneId: LANE_ID, stageId: "plan", skill: "factory-plan", attempt: 1, status: "passed", durationMs: 12_000, summary: "Wrote the spec" },
-      { id: "run-verify", laneId: LANE_ID, stageId: "verify", skill: "factory-verify", attempt: 2, status: "failed", durationMs: 84_000, summary: "Two checks red", failure: "npm test exited 1" },
+      { id: "run-plan", laneId: LANE_ID, stageId: "plan", skill: "factory-plan", attempt: 1, status: "passed", startedAt: ago(24), endedAt: ago(22), durationMs: 120_000, summary: "Wrote the spec" },
+      { id: "run-implement", laneId: LANE_ID, stageId: "implement", skill: "factory-implement", attempt: 1, status: "passed", startedAt: ago(22), endedAt: ago(16), durationMs: 360_000, summary: "Rewrote the store" },
+      { id: "run-verify-1", laneId: LANE_ID, stageId: "verify", skill: "factory-verify", attempt: 1, status: "failed", startedAt: ago(16), endedAt: ago(11), durationMs: 300_000, summary: "Two checks red", failure: "npm test exited 1" },
+      { id: "run-verify-2", laneId: LANE_ID, stageId: "verify", skill: "factory-verify", attempt: 2, status: "waiting_decision", startedAt: ago(11), decisionId: "decision-e2e" },
     ],
     loopEvents: [],
     loopCounts: { verify: 2 },

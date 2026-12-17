@@ -58,8 +58,8 @@ const cases: UseCase[] = [
   },
   {
     id: "FACTORY-004",
-    title: "Read a lane's Agent State Machine and open a state from the keyboard",
-    behaviour: "The Lane Detail names the lane, its project, pipeline, loops and checkout, offers Pause, Resume, Steer, Close with its force option and Take over session, and draws the Agent State Machine: one card per pipeline node plus the control and terminal states with their visits, time and tools, the counted forward, loop-back and self-retry transitions, a waiting state amber and a final one a green bullseye. Each card is a button that opens its own detail with Enter or Space, closes with Escape, says `aria-expanded`, and a waiting state's open decision can be answered with Approve or Reject inside it. Nothing scrolls sideways on a phone.",
+    title: "Read a lane's Agent Lanes timeline and Agent State Machine from the keyboard",
+    behaviour: "The Lane Detail names the lane, its project, pipeline, loops and checkout, offers Pause, Resume, Steer, Close with its force option and Take over session, and draws the Agent Lanes timeline — one lane per agent, a block per stage attempt placed by its real start and end, the running or waiting one reaching now, hand-off curves between agents, a Needs you count announced politely, and a waiting block whose Enter opens the decision with Approve focused and Escape closes — and the Agent State Machine: one card per pipeline node plus the control and terminal states with their visits, time and tools, the counted forward, loop-back and self-retry transitions, a waiting state amber and a final one a green bullseye. Each card is a button that opens its own detail with Enter or Space, closes with Escape, says `aria-expanded`, and a waiting state's open decision can be answered with Approve or Reject inside it. Nothing scrolls sideways on a phone.",
     spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
     surfaces: [
       "route:GET /__hui/factory/lanes/:id",

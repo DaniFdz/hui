@@ -12,8 +12,9 @@ import type { FactoryArtifact, FactoryDecision, FactoryLane, FactoryStageRun } f
 import { formatFactoryDuration, stageLabel } from "../lib/factory/state-machine-model.ts";
 import { groupLabel, laneLoopCount, laneStatusLabel, laneStatusTone, laneWorktreeLabel } from "../lib/factory/control-room.ts";
 import { renderFactoryStageTrack } from "./factory-lanes.ts";
-// Registers <hui-factory-state-machine>; the diagram itself is a component, its model is in lib/factory.
+// Registers <hui-factory-state-machine> and <hui-factory-agent-lanes>; their models live in lib/factory.
 import "../components/factory-state-machine.ts";
+import "../components/factory-agent-lanes.ts";
 
 /** How many artifacts and attempts the lane panel lists. */
 export const FACTORY_DETAIL_LIMIT = 20;
@@ -151,6 +152,14 @@ export function renderFactoryLaneDetail(props: FactoryLaneDetailProps): Template
   return html`<div class="factory-detail" data-testid="factory-lane-page" data-lane-id=${lane.id}>
     ${renderLaneHeader(props, lane)}
     ${props.error ? html`<p class="factory-error" role="alert" data-testid="factory-lane-error">${props.error}</p>` : nothing}
+    <section class="factory-detail__lanes" data-testid="factory-lane-lanes">
+      <hui-factory-agent-lanes
+        .lane=${lane}
+        .decisions=${props.decisions}
+        .busyDecisionId=${waiting && props.busyDecisionIds.has(waiting.id) ? waiting.id : ""}
+        .onAnswer=${(decisionId: string, optionId: string) => props.handlers.onAnswerDecision(decisionId, { optionId })}
+      ></hui-factory-agent-lanes>
+    </section>
     <section class="factory-detail__machine" data-testid="factory-lane-machine">
       <h3 class="factory-section__title">Agent State Machine</h3>
       <hui-factory-state-machine

@@ -350,6 +350,7 @@ test("the Lane Detail mounts the Agent State Machine with the lane's own ledger,
   });
   for (const [label, html] of [["a hundred", small], ["five hundred", large]] as const) {
     assert.match(html, /data-testid=factory-lane-detail/u, `${label}: the lane header draws`);
+    assert.match(html, /<hui-factory-agent-lanes/u, `${label}: the Agent Lanes timeline is mounted`);
     assert.match(html, /<hui-factory-state-machine/u, `${label}: the state machine is mounted`);
     assert.match(html, /data-testid=factory-lane-back[\s\S]{0,120}?>← Control Room</u);
     assert.match(html, /data-testid=factory-lane-pause/u);
@@ -357,6 +358,7 @@ test("the Lane Detail mounts the Agent State Machine with the lane's own ledger,
     assert.match(html, /Steer the lane/u);
     assert.match(html, /Force close even with uncommitted or unpushed work/u);
     assert.match(html, /factory\/ship-the-inbox/u);
+    assert.match(html, /data-testid=factory-lane-lanes/u);
     assert.match(html, /data-testid=factory-lane-artifacts/u);
     assert.match(html, /data-testid=factory-lane-attempts/u);
   }

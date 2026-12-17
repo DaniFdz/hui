@@ -490,7 +490,7 @@ export function edgeBadgePercent(model: FactoryStateMachineModel, edge: FactoryS
 
 /** Which option answers a decision as Approve and which as Reject: labelled matches first, else the first and second
  * options, and never the same option for both. */
-function decisionChoice(decision: FactoryDecision | undefined): { approveOptionId?: string; rejectOptionId?: string } {
+export function decisionChoice(decision: FactoryDecision | undefined): { approveOptionId?: string; rejectOptionId?: string } {
   const options: readonly FactoryDecisionOption[] = decision?.options ?? [];
   if (options.length === 0) return {};
   const matches = (option: FactoryDecisionOption, pattern: RegExp): boolean =>
