@@ -84,6 +84,7 @@ import {
   settingsRoutes,
   staffRoutes,
   taskSuggestionRoutes,
+  artifactRoutes,
   terminalRoutes,
   themeRoutes,
   triggers,
@@ -506,6 +507,8 @@ async function handleRequest(
   if (answered(response, path, await sessionLiveRoutes.handle(routed))) return;
 
   if (answered(response, path, await taskSuggestionRoutes.handle(routed))) return;
+
+  if (answered(response, path, await artifactRoutes.handle(routed))) return;
 
   if (answered(response, path, await watcherRoutes.handle(routed))) return;
 

@@ -7161,6 +7161,36 @@ file a card as a work item; the dialog prefills summary from `title` and
 description from `## Problem` plus, when known, `## Proposed fix` (the local
 `cwd` is not sent), and the utility model only proposes a parent.
 
+### Conversation artifacts
+
+Agents publish and update live per-conversation artifacts with the HUI `artifact`
+tool. Each artifact carries a caller-chosen stable slug `id` (1–64 characters,
+`[A-Za-z0-9][A-Za-z0-9._-]*`), so calling `upsert` with the same `id` edits the
+artifact in place, increments its `version`, and notifies open session views
+immediately. Records persist in `~/.config/hui/artifacts.json` and are removed
+when their conversation is deleted.
+
+| Tool | Contract |
+|---|---|
+| `artifact { action: "upsert", id, kind?, title?, summary?, content?, url?, path?, inline? }` | Creates or updates an artifact (`pr`, `mermaid`, `html`, `media`, `markdown`, `link`). `kind` and `title` (≤120 chars) are required on create and optional on edit to keep existing values; `summary` (≤500 chars, `""` clears) is optional. `pr` and `link` take an http(s) `url` (≤2048 chars); `mermaid` takes diagram `content` (≤64 KiB); `markdown` takes Markdown `content` (≤128 KiB); `html` takes an HTML/SVG fragment validated with the widget sandbox rules (≤256 KiB); `media` takes a local `path` staged into HUI's presented-media store on every upsert. Passing `inline: true` also shows a live preview card inline in the chat with a link to open the Artifacts side panel below it. At most 30 artifacts per conversation. Returns `{ status: "created" | "updated", inline?: true, artifact: ArtifactSummary }` |
+| `artifact { action: "show", id }` | Surfaces an existing artifact as a live inline preview card in the chat with an **Open in Artifacts** link below it. Returns `{ status: "shown", inline: true, artifact: ArtifactSummary }` |
+| `artifact { action: "list" }` | `{ artifacts: ArtifactSummary[] }` of the calling session, most recently updated first |
+| `artifact { action: "remove", id }` | Removes the artifact with `id` and returns `{ status: "removed", id }` |
+
+The session snapshot carries lightweight metadata as an optional
+`artifacts: ArtifactSummary[]` (without `content` bodies, omitted when empty) so
+the Work pane rail badge and live Artifacts view update without bloating stream
+frames. Operator routes (require `x-hui`; unknown session or artifact → 404):
+
+### `GET /__hui/sessions/:id/artifacts`
+
+Returns `{ artifacts: Artifact[] }`, most recently updated first, including
+`content` bodies for `mermaid`, `html` and `markdown` artifacts
+
+### `DELETE /__hui/sessions/:id/artifacts/:aid`
+
+Removes the artifact with id `:aid` from session `:id` and returns `{ artifacts }`
+
 ### Background watchers
 
 A regular PI session can start a long-running watch with the HUI `watcher`

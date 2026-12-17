@@ -17,6 +17,7 @@ import markdownItTaskLists from "markdown-it-task-lists";
 import { renderCodeBlock } from "./code-block.ts";
 import { parseSlackLink } from "./slack-link.ts";
 import { parseFileLinkTarget, parseFileReference, type FileReference } from "../files/references.ts";
+import { parseArtifactReference } from "../artifacts.ts";
 import { inAppLinkTarget } from "../in-app-links.ts";
 import { parseSessionQuery } from "../session/session-reference-store.ts";
 
@@ -405,7 +406,19 @@ function fileReferenceTag(state: StateCore, reference: FileReference | undefined
   return token;
 }
 
-/** Wraps path-shaped inline code spans and link targets in `<hui-file-ref>`. A link's label is wrapped whole and its
+function artifactReferenceTag(state: StateCore, artifactId: string | undefined): Token {
+  const token = new state.Token("html_inline", "", 0);
+  token.meta = { artifactRef: true };
+  token.content = artifactId
+    ? `<hui-artifact-ref data-artifact-id="${escapeHtml(artifactId)}">`
+    : "</hui-artifact-ref>";
+  return token;
+}
+
+const BARE_ARTIFACT_REF = /\bartifact:([A-Za-z0-9][A-Za-z0-9._-]{0,63})\b/gu;
+
+/** Wraps `artifact:<id>` inline code spans and standalone prose references in `<hui-artifact-ref>`, and wraps
+ * path-shaped inline code spans and link targets in `<hui-file-ref>`. A link's label is wrapped whole and its
  * own code spans are left alone; web, mail and in-app links stay links. */
 function installFileReferences(parser: MarkdownItParser): void {
   parser.core.ruler.after("hui_safe_links", "hui_file_references", (state) => {
@@ -429,10 +442,42 @@ function installFileReferences(parser: MarkdownItParser): void {
         } else if (token.type === "link_close") {
           if (links.pop()) children[index] = fileReferenceTag(state, undefined);
         } else if (token.type === "code_inline" && !links.length) {
+          const artifactId = parseArtifactReference(token.content);
+          if (artifactId) {
+            children.splice(index, 1, artifactReferenceTag(state, artifactId), token, artifactReferenceTag(state, undefined));
+            index += 2;
+            continue;
+          }
           const reference = parseFileReference(token.content);
           if (!reference) continue;
           children.splice(index, 1, fileReferenceTag(state, reference), token, fileReferenceTag(state, undefined));
           index += 2;
+        } else if (token.type === "text" && !links.length && token.content.includes("artifact:")) {
+          BARE_ARTIFACT_REF.lastIndex = 0;
+          const matches = [...token.content.matchAll(BARE_ARTIFACT_REF)];
+          if (!matches.length) continue;
+          const parts: Token[] = [];
+          let cursor = 0;
+          for (const match of matches) {
+            const start = match.index ?? 0;
+            if (start > cursor) {
+              const before = new state.Token("text", "", 0);
+              before.content = token.content.slice(cursor, start);
+              parts.push(before);
+            }
+            const id = match[1]!;
+            const inner = new state.Token("text", "", 0);
+            inner.content = match[0];
+            parts.push(artifactReferenceTag(state, id), inner, artifactReferenceTag(state, undefined));
+            cursor = start + match[0].length;
+          }
+          if (cursor < token.content.length) {
+            const after = new state.Token("text", "", 0);
+            after.content = token.content.slice(cursor);
+            parts.push(after);
+          }
+          children.splice(index, 1, ...parts);
+          index += parts.length - 1;
         }
       }
     }
@@ -578,7 +623,7 @@ export function createMarkdownParser(options: MarkdownParserOptions = {}): Markd
   };
   parser.renderer.rules.html_inline = (tokens, index) => {
     const token = tokens[index];
-    if (token?.meta?.taskListPlugin === true || token?.meta?.richEmbed === true || token?.meta?.fileRef === true || token?.meta?.sessionRef === true) return token.content;
+    if (token?.meta?.taskListPlugin === true || token?.meta?.richEmbed === true || token?.meta?.fileRef === true || token?.meta?.artifactRef === true || token?.meta?.sessionRef === true) return token.content;
     return /^<br\s*\/?>$/iu.test(token?.content.trim() ?? "") ? "<br>" : escapeHtml(token?.content ?? "");
   };
   parser.renderer.rules.table_open = () => '<div class="markdown-table"><div class="markdown-table__viewport" tabindex="0" role="region" aria-label="Table"><table>';

@@ -786,6 +786,56 @@ hui-file-ref.is-linked:focus-visible {
   border-radius: var(--radius-sm);
 }
 
+/* An artifact:<id> reference in an agent reply (components/artifact-link.ts).
+   Stays plain text when no matching artifact exists; upgrades into a live chip
+   showing kind, current title and version that opens the Artifacts side panel. */
+hui-artifact-ref.is-linked {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px 1px 6px;
+  margin: 0 1px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+  color: var(--text);
+  font-size: 0.9em;
+  line-height: 1.45;
+  vertical-align: baseline;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+hui-artifact-ref.is-linked:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--panel));
+}
+
+hui-artifact-ref.is-linked:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.hui-artifact-ref__kind {
+  color: var(--accent);
+  font-size: 0.85em;
+  font-weight: 600;
+}
+
+.hui-artifact-ref__title {
+  font-weight: 500;
+}
+
+.hui-artifact-ref__version {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.8em;
+  font-variant-numeric: tabular-nums;
+}
+
 /* A presented file's Open-in-Files action exists only where the file does: it
    appears once the reference is confirmed, so a bot's chat and a file that is
    gone when the card renders keep only Download. */

@@ -3,6 +3,7 @@ import { Type, type Static } from "typebox";
 import { QuestionnaireQuestion, SessionConnectResponse, SessionStatus, SessionView, SubagentStatus, TranscriptMetrics, ThinkingLevel } from "./sessions.ts";
 import { CallRecord } from "./calls.ts";
 import { TaskSuggestion } from "./task-suggestions.ts";
+import { ArtifactSummary } from "./artifacts.ts";
 import { Watcher } from "./watchers.ts";
 import { ModelMetric } from "./model-metrics.ts";
 
@@ -184,6 +185,7 @@ export const SessionSnapshot = Type.Object({
   questions: Type.Immutable(Type.Array(SessionQuestion)),
   subagents: Type.Immutable(Type.Array(SubagentTaskView)),
   suggestions: Type.Optional(Type.Immutable(Type.Array(TaskSuggestion))),
+  artifacts: Type.Optional(Type.Immutable(Type.Array(ArtifactSummary))),
   watchers: Type.Optional(Type.Immutable(Type.Array(Watcher))),
   compaction: Type.Optional(RuntimeCompaction),
   recovery: Type.Optional(RuntimeRecovery),

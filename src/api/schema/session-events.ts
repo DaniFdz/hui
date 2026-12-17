@@ -1,4 +1,5 @@
 /** Generated from docs/api.schema.json by scripts/api-schema.ts. Do not edit. */
+import type { ArtifactSummary } from "./artifacts.ts";
 import type { CallRecordLine } from "./calls.ts";
 import type { ModelMetric } from "./model-metrics.ts";
 import type { QuestionnaireQuestion, SessionStatus, SessionView, SubagentStatus, ThinkingLevel, TranscriptMetrics } from "./sessions.ts";
@@ -49,13 +50,13 @@ export type SessionOpenResponse = { "session": SessionView; "snapshot": SessionS
 
 export type SessionQuestion = (RuntimeQuestion) | ({ "id": string; "method": "secret"; "title": string; "message": string; }) | ({ "id": string; "method": "questionnaire"; "title": string; "questions": Array<QuestionnaireQuestion>; });
 
-export type SessionSnapshot = { "transcript": Array<TranscriptEntry>; "status": SessionStatus; "model"?: RuntimeModel; "usage"?: RuntimeUsage; "thinking"?: string; "fast"?: boolean; "autonomous"?: boolean; "queue": RuntimeQueue; "questions": Array<SessionQuestion>; "subagents": Array<SubagentTaskView>; "suggestions"?: Array<TaskSuggestion>; "watchers"?: Array<Watcher>; "compaction"?: RuntimeCompaction; "recovery"?: RuntimeRecovery; "modelMetric"?: ModelMetric; };
+export type SessionSnapshot = { "transcript": Array<TranscriptEntry>; "status": SessionStatus; "model"?: RuntimeModel; "usage"?: RuntimeUsage; "thinking"?: string; "fast"?: boolean; "autonomous"?: boolean; "queue": RuntimeQueue; "questions": Array<SessionQuestion>; "subagents": Array<SubagentTaskView>; "suggestions"?: Array<TaskSuggestion>; "artifacts"?: Array<ArtifactSummary>; "watchers"?: Array<Watcher>; "compaction"?: RuntimeCompaction; "recovery"?: RuntimeRecovery; "modelMetric"?: ModelMetric; };
 
 export type SessionSpend = { "tokens": number; "usd": (number) | (null); "reported": boolean; "asOf": number; };
 
 export type SessionStreamFrame = ({ "event": "snapshot"; "data": SessionStreamSnapshot; }) | ({ "event": "transcript"; "data": Array<TranscriptEntry>; }) | ({ "event": "status"; "data": { "status": SessionStatus; }; }) | ({ "event": "event"; "data": SessionEvent; }) | ({ "event": "model"; "data": RuntimeModel; }) | ({ "event": "thinking_level"; "data": { "level": string; }; }) | ({ "event": "fast"; "data": { "fast": boolean; }; }) | ({ "event": "autonomous"; "data": { "autonomous": boolean; }; }) | ({ "event": "heartbeat"; "data": Record<string, unknown>; }) | ({ "event": "closed"; "data": Record<string, unknown>; });
 
-export type SessionStreamSnapshot = { "transcript"?: Array<TranscriptEntry>; "status": SessionStatus; "model"?: RuntimeModel; "usage"?: RuntimeUsage; "thinking"?: string; "fast"?: boolean; "autonomous"?: boolean; "queue": RuntimeQueue; "questions": Array<SessionQuestion>; "subagents": Array<SubagentTaskView>; "suggestions"?: Array<TaskSuggestion>; "watchers"?: Array<Watcher>; "compaction"?: RuntimeCompaction; "recovery"?: RuntimeRecovery; "modelMetric"?: ModelMetric; };
+export type SessionStreamSnapshot = { "transcript"?: Array<TranscriptEntry>; "status": SessionStatus; "model"?: RuntimeModel; "usage"?: RuntimeUsage; "thinking"?: string; "fast"?: boolean; "autonomous"?: boolean; "queue": RuntimeQueue; "questions": Array<SessionQuestion>; "subagents": Array<SubagentTaskView>; "suggestions"?: Array<TaskSuggestion>; "artifacts"?: Array<ArtifactSummary>; "watchers"?: Array<Watcher>; "compaction"?: RuntimeCompaction; "recovery"?: RuntimeRecovery; "modelMetric"?: ModelMetric; };
 
 export type SessionThinkingRequest = { "level": ThinkingLevel; };
 

@@ -31,6 +31,23 @@ hui-work-pane { display: flex; flex: none; min-height: 0; max-width: 100%; }
 .work-pane__rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0; }
 .work-pane__rail .work-pane__expand { margin-bottom: 6px; }
 .work-pane__rail .work-pane__icon-btn[aria-current="true"] { color: var(--text); background: var(--bg-hover); }
+.work-pane__icon-btn--badged { position: relative; color: var(--text); }
+.work-pane__rail-badge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-fg, #fff);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  pointer-events: none;
+}
 
 .work-pane__header { display: flex; flex: none; align-items: center; gap: 4px; min-height: 48px; padding: 0 8px 0 10px; border-bottom: 1px solid var(--border); }
 .work-pane__title { flex: 1; margin: 0; padding-left: 4px; font-size: 13px; font-weight: 600; }

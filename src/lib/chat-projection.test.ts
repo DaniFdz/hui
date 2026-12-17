@@ -58,6 +58,21 @@ test("a widget call keeps a row of its own between assistant messages", () => {
   assert.equal(rows.at(-1)?.kind === "messages" && rows.at(-1)?.id, "a");
 });
 
+test("an inline artifact call keeps its own row while silent background upserts fold with ordinary tools", () => {
+  const items = [
+    { kind: "message" as const, id: "u", role: "user" as const, text: "update artifacts" },
+    { kind: "tool" as const, id: "r", name: "read", status: "succeeded" as const, output: "ok" },
+    { kind: "tool" as const, id: "silent", name: "artifact", status: "succeeded" as const, args: { action: "upsert", id: "pr" }, details: { status: "updated", artifact: { id: "pr", kind: "pr", title: "PR" } } },
+    { kind: "tool" as const, id: "shown", name: "artifact", status: "succeeded" as const, args: { action: "show", id: "poc" }, details: { status: "shown", inline: true, artifact: { id: "poc", kind: "html", title: "POC" } } },
+    { kind: "message" as const, id: "a", role: "assistant" as const, text: "Check `artifact:poc`." },
+  ];
+  const rows = projectChatTranscript(items);
+  const ordinary = rows.find((row) => row.kind === "activity" && row.id === "r");
+  const inline = rows.find((row) => row.kind === "activity" && row.id === "shown");
+  assert.equal(ordinary?.kind === "activity" && ordinary.items.length, 2, "read + silent upsert stay folded together");
+  assert.equal(inline?.kind === "activity" && inline.items.length, 1, "inline artifact gets its own row");
+});
+
 test("keeps every assistant message in sight and folds only the thinking and tools between them", () => {
   const rows = projectChatTranscript([
     { kind: "message", id: "u1", role: "user", text: "one" },

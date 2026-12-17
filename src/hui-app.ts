@@ -158,6 +158,7 @@ import {
 } from "./lib/work-pane.ts";
 import { PANE_COLUMN_MIN_WIDTH } from "./lib/session/pane-geometry.ts";
 import { OPEN_FILE_EVENT, type OpenFileDetail } from "./lib/files/file-link-store.ts";
+import { OPEN_ARTIFACT_EVENT, type OpenArtifactDetail } from "./lib/artifacts-store.ts";
 import { OPEN_SETTINGS_EVENT, requestOpenSettings, type OpenSettingsDetail } from "./lib/open-settings.ts";
 import { OPEN_EXTENSION_PANEL_EVENT, type OpenExtensionPanelDetail } from "./lib/extensions/open-panel.ts";
 import { EXTENSION_NAVIGATE_EVENT } from "./lib/extensions/bridge.ts";
@@ -737,6 +738,7 @@ export class HuiApp extends HuiElement {
       this.stopNativeBack = nativeShell()?.onBack(() => this.handleSystemBack());
       this.addEventListener(OPEN_SETTINGS_EVENT, this.onOpenSettingsRequest);
       this.addEventListener(OPEN_FILE_EVENT, this.onOpenFileRequest);
+      this.addEventListener(OPEN_ARTIFACT_EVENT, this.onOpenArtifactRequest);
       this.addEventListener("hui-files-connection", this.onFilesConnection);
       this.addEventListener(OPEN_EXTENSION_PANEL_EVENT, this.onOpenExtensionPanelRequest);
       this.addEventListener(EXTENSION_NAVIGATE_EVENT, this.onExtensionNavigate);
@@ -778,6 +780,7 @@ export class HuiApp extends HuiElement {
     window.removeEventListener("popstate", this.onPopState);
     this.removeEventListener(OPEN_SETTINGS_EVENT, this.onOpenSettingsRequest);
     this.removeEventListener(OPEN_FILE_EVENT, this.onOpenFileRequest);
+    this.removeEventListener(OPEN_ARTIFACT_EVENT, this.onOpenArtifactRequest);
     this.removeEventListener("hui-files-connection", this.onFilesConnection);
     this.removeEventListener(OPEN_EXTENSION_PANEL_EVENT, this.onOpenExtensionPanelRequest);
     this.removeEventListener(EXTENSION_NAVIGATE_EVENT, this.onExtensionNavigate);
@@ -1711,6 +1714,13 @@ export class HuiApp extends HuiElement {
     if (!this.canAccessFiles(detail.sessionId)) return;
     event.stopPropagation();
     void this.work.openFile(detail);
+  };
+
+  private readonly onOpenArtifactRequest = (event: Event) => {
+    const detail = (event as CustomEvent<OpenArtifactDetail>).detail;
+    if (this.embeddedPane || !detail?.sessionId || !this.work.layout) return;
+    event.stopPropagation();
+    this.work.openArtifact(detail);
   };
 
   private focusActiveComposer() {

@@ -10,6 +10,7 @@ import type { PanePresentation, SessionMultiplexer } from "../components/session
 import type { WorkPane } from "../components/work-pane.ts";
 import { requestFilesViewReveal } from "../lib/files/view-state.ts";
 import type { OpenFileDetail } from "../lib/files/file-link-store.ts";
+import { requestArtifactReveal, type OpenArtifactDetail } from "../lib/artifacts-store.ts";
 import { navigationPath } from "../lib/navigation.ts";
 import {
   activeSessionPane, addSessionTab, closeSessionPane, findSessionPane, focusSessionPane, isChatPane, moveSessionPane, replacePaneSession, SESSION_LAYOUT_KEY,
@@ -29,6 +30,7 @@ import { filesViewToReveal, filesWorkViewKind, type FilesWorkViewRef } from "../
 import { screenWorkViewKind } from "../views/work/screen.ts";
 import { sideChatWorkViewKind } from "../views/work/side-chat.ts";
 import { activityWorkViewKind } from "../views/work/activity.ts";
+import { artifactsWorkViewKind } from "../views/work/artifacts.ts";
 import { terminalWorkViewKind } from "../views/work/terminal.ts";
 import { vscodeWorkViewKind } from "../views/work/vscode.ts";
 
@@ -143,6 +145,7 @@ export class WorkLayoutController {
     registerWorkViewKind(diffWorkViewKind);
     registerWorkViewKind(extensionWorkViewKind);
     registerWorkViewKind(activityWorkViewKind);
+    registerWorkViewKind(artifactsWorkViewKind);
     registerWorkViewKind(sideChatWorkViewKind);
     // `/btw` is typed in a chat pane, but its exchange is a Work view: a new question brings that view forward.
     this.#stopSideChat?.();
@@ -261,6 +264,13 @@ export class WorkLayoutController {
   openBrowser = (pane: SessionPane) => {
     this.showView(pane.sessionId, { kind: "browser" });
   };
+
+  /** An `artifact:<id>` chip or inline artifact preview's footer link opens the conversation's Artifacts Work view
+   * and reveals that artifact card. */
+  openArtifact(detail: OpenArtifactDetail): void {
+    if (detail.artifactId) requestArtifactReveal(detail.sessionId, detail.artifactId);
+    this.showView(detail.sessionId, { kind: "artifacts" });
+  }
 
   /**
    * A file reference clicked in a conversation's chat (`components/file-link.ts`): show it in that conversation's

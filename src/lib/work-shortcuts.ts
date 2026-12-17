@@ -27,6 +27,8 @@ export const WORK_SHORTCUTS = {
   screen: "Mod+Alt+Shift+KeyS",
   /** A for Activity: live Agent & Bot Tree, Run Trace Waterfall and Living Context Map. */
   activity: "Mod+Alt+Shift+KeyA",
+  /** O for Artifacts (outputs): live PRs, Mermaid diagrams, HTML POCs, screenshots and videos for this conversation. */
+  artifacts: "Mod+Alt+Shift+KeyO",
 } as const;
 
 export type AvoidedShortcut = {
