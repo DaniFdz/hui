@@ -125,7 +125,7 @@ function renderHeader(props: FactoryProps): TemplateResult {
       ${props.sidebarCollapsed
         // A wide layout leaves the rail as the opener; below 1100px the rail is hidden and the header opens it.
         ? html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn factory-sidebar-toggle" data-testid="factory-sidebar-toggle"
-            aria-label="Show the Factory sidebar" aria-expanded="false" aria-controls="factory-sidebar" data-hui-tooltip="Show the Factory sidebar"
+            aria-label="Show the Factory sidebar" aria-expanded="false" data-hui-tooltip="Show the Factory sidebar"
             @click=${() => props.onToggleSidebar()}>${icons.panelRightOpen}</button>`
         : nothing}
     </div>
@@ -179,7 +179,7 @@ const sidebarHandlers = (props: FactoryProps): FactorySidebarHandlers => ({
 /** The Right sidebar, or its collapsed rail. */
 function renderSidebarRegion(props: FactoryProps): TemplateResult {
   return props.sidebarCollapsed
-    ? renderFactorySidebarRail(sidebarHandlers(props))
+    ? renderFactorySidebarRail(props.sidebarView, sidebarHandlers(props))
     : renderFactorySidebar({
         view: props.sidebarView,
         chief: props.chief,

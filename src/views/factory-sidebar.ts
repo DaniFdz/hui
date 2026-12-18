@@ -290,14 +290,16 @@ export function renderFactorySidebar(props: FactorySidebarProps): TemplateResult
   </aside>`;
 }
 
-/** The collapsed rail the sidebar leaves behind: the control that opens it again and one jump per view. */
-export function renderFactorySidebarRail(handlers: FactorySidebarHandlers): TemplateResult {
+/** The collapsed rail the sidebar leaves behind: the control that opens it again and one jump per view, the view it
+ * would reopen marked current as the Work pane marks the view the rail would restore. */
+export function renderFactorySidebarRail(view: FactorySidebarView, handlers: FactorySidebarHandlers): TemplateResult {
   return html`<aside class="hui-side-panel factory-sidebar-rail" data-testid="factory-sidebar-collapsed">
-    <button type="button" class="btn btn--ghost btn--icon hui-side-panel__icon-btn" data-testid="factory-sidebar-expand"
+    <button type="button" class="btn btn--ghost btn--icon hui-side-panel__icon-btn factory-sidebar-rail__expand" data-testid="factory-sidebar-expand"
       aria-label="Show Factory sidebar" aria-expanded="false" data-hui-tooltip="Show Factory sidebar"
       @click=${() => handlers.onToggleSidebar()}>${panelOpenIcon}</button>
-    ${VIEWS.map((view) => html`<button type="button" class="btn btn--ghost btn--icon hui-side-panel__icon-btn"
-      aria-label=${`Show ${view.label}`} data-hui-tooltip=${`Show ${view.label}`}
-      @click=${() => handlers.onShowView(view.id)}>${view.icon}</button>`)}
+    ${VIEWS.map((entry) => html`<button type="button" class="btn btn--ghost btn--icon hui-side-panel__icon-btn"
+      aria-label=${`Show ${entry.label}`} data-hui-tooltip=${`Show ${entry.label}`}
+      aria-current=${entry.id === view ? "true" : nothing}
+      @click=${() => handlers.onShowView(entry.id)}>${entry.icon}</button>`)}
   </aside>`;
 }

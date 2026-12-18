@@ -78,6 +78,7 @@
 .factory-page__head-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   min-width: 0;
 }
@@ -630,16 +631,22 @@
  * it keeps beside the main column. */
 .factory-sidebar { flex: 0 0 auto; width: 344px; min-width: 320px; max-width: max(320px, calc(100% - 420px)); min-height: 0; overflow: hidden; }
 .factory-sidebar__tabs { display: flex; flex: 1; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.factory-sidebar__tab { display: flex; flex: 0 1 auto; align-items: center; min-width: 64px; height: 30px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--radius-sm); color: var(--muted); font-size: 12px; }
+/* The whole tab box is the control: the wrapper carries no padding of its own, so the button's hit area is the box the
+ * operator sees, borders included. Its focus ring is drawn inside the button, since the strip is a scroll container and
+ * would clip a ring that reached past the first tab's edge. */
+.factory-sidebar__tab { display: flex; flex: 0 1 auto; align-items: center; min-width: 64px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: var(--radius-sm); color: var(--muted); font-size: 12px; }
 .factory-sidebar__tab:hover { color: var(--text); background: color-mix(in srgb, var(--text) 5%, transparent); }
 .factory-sidebar__tab--active { color: var(--text); background: var(--panel); border-color: var(--border); }
-.factory-sidebar__tab-select { display: flex; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
-.factory-sidebar__tab-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
+.factory-sidebar__tab-select { display: flex; flex: 1; align-items: center; justify-content: center; gap: 6px; min-width: 0; height: 100%; padding: 0 8px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.factory-sidebar__tab-select:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
 .factory-sidebar__tab-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .factory-sidebar__body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 14px; min-height: 0; padding: 12px; overflow-y: auto; overscroll-behavior: contain; }
 
-/* Collapsed: a 44px rail of icon controls, the Work pane's twin. */
+/* Collapsed: a 44px rail of icon controls, the Work pane's twin: the expand control stands apart from the jumps, and the
+ * view it would reopen marks itself the way the Work pane's rail does. */
 .factory-sidebar-rail { flex: 0 0 auto; width: 44px; align-items: center; gap: 4px; padding: 10px 0; }
+.factory-sidebar-rail .factory-sidebar-rail__expand { margin-bottom: 6px; }
+.factory-sidebar-rail .hui-side-panel__icon-btn[aria-current="true"] { color: var(--text); background: var(--bg-hover); }
 /* The panel's own glyphs stay 16px inside HUI's icon buttons, as in the Work pane. */
 .factory-sidebar .hui-side-panel__icon-btn svg,
 .factory-sidebar-rail .hui-side-panel__icon-btn svg { flex: none; width: 16px; height: 16px; }
@@ -710,11 +717,15 @@
 /* A touch target at least 44px tall for every control the page draws on a phone. */
 @media (pointer: coarse) {
   .factory-pill,
-  .factory-sidebar__tab,
   .factory-state-machine__edge-count,
   .factory-state-machine__detail-close,
   .factory-state-machine__decision-approve,
   .factory-state-machine__decision-reject { min-height: 44px; }
+  /* The sidebar's tabs: the wrapper grows with its button, and the button itself reaches 44px inside the 1px borders
+   * rather than the 42px a `height: 100%` box leaves. The page header's controls reach it too. */
+  .factory-sidebar__tab { height: auto; min-height: 44px; }
+  .factory-sidebar__tab-select { min-height: 44px; }
+  .factory-page__head-actions .btn { min-height: 44px; }
   /* The panel's own icon controls: the header's come from `side-panel.css`, the rail's and the page header's are here. */
   .factory-sidebar-toggle,
   .factory-sidebar-rail .hui-side-panel__icon-btn { min-width: 44px; min-height: 44px; }

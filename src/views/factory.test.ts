@@ -298,18 +298,24 @@ test("the Control Room header names the preview and filters by project, and the 
   assert.match(html, /data-testid=factory-refresh/u);
   assert.doesNotMatch(html, /data-testid=factory-sidebar-toggle/u, "an open panel needs no opener in the header");
   const collapsed = draw({ sidebarCollapsed: true });
-  assert.match(collapsed, /data-testid=factory-sidebar-toggle[\s\S]{0,120}?aria-label=Show the Factory sidebar aria-expanded=false aria-controls=factory-sidebar/u,
+  assert.match(collapsed, /data-testid=factory-sidebar-toggle[\s\S]{0,120}?aria-label=Show the Factory sidebar aria-expanded=false/u,
     "a collapsed panel offers the header's opener, which the narrow stylesheet shows");
+  assert.doesNotMatch(collapsed, /aria-controls=factory-sidebar/u,
+    "the opener points at no panel id: it is drawn only while that panel is unmounted, so the reference would dangle");
   assert.match(html, /data-testid=factory-control-room/u);
 });
 
 test("the page is one scrolling main column beside the docked sidebar, in the Control Room and in a lane's detail", () => {
   for (const [label, html] of [["the Control Room", draw()], ["a lane detail", draw({ selectedLaneId: "lane-1", lane: lane() })]] as const) {
     assert.match(html, /class=factory-page data-testid=factory-page/u, `${label}: the page fills its box`);
-    const workspace = html.slice(html.indexOf("class=factory-workspace>"), html.indexOf("data-testid=factory-page>", html.indexOf("class=factory-workspace>")));
+    const sidebarAt = html.indexOf("<aside class=hui-side-panel factory-sidebar");
+    assert.ok(sidebarAt > 0, `${label}: the docked sidebar is drawn`);
+    const workspace = html.slice(html.indexOf("class=factory-workspace>"), sidebarAt);
     assert.match(workspace, /class=factory-workspace__main> <header class=factory-page__head/u, `${label}: the header scrolls with the main column`);
     assert.match(workspace, /<main class=factory-main/u, `${label}: one main column`);
-    assert.equal(workspace.split("data-testid=factory-sidebar aria-label=Factory sidebar").length - 1, 1, `${label}: the sidebar is drawn once, beside the column`);
+    assert.doesNotMatch(workspace, /<aside class=hui-side-panel factory-sidebar/u, `${label}: nothing of the sidebar sits inside the main column`);
+    assert.equal(html.split("data-testid=factory-sidebar aria-label=Factory sidebar").length - 1, 1, `${label}: the sidebar is drawn once, after the column`);
+    assert.ok(html.indexOf("<main class=factory-main") < sidebarAt, `${label}: the sidebar is the workspace's second column`);
     assert.doesNotMatch(html, /factory-page__grid/u, `${label}: the card grid is gone`);
   }
 });
@@ -589,16 +595,23 @@ test("the Quick Task submit path awaits the launch and resets the form only once
   assert.match(submit, /local\.textContent = "";[\s\S]*?local\.hidden = true;/u, "a passed check clears the form's own sentence");
 });
 
-test("a collapsed sidebar leaves a docked rail with the control that opens it again and one jump per view", () => {
+test("a collapsed sidebar leaves a docked rail with the control that opens it again and one jump per view, the view it would reopen marked current", () => {
   const html = draw({ sidebarCollapsed: true });
   assert.match(html, /<aside class=hui-side-panel factory-sidebar-rail data-testid=factory-sidebar-collapsed>/u, "the rail is the shared panel too");
   assert.match(html, /data-testid=factory-sidebar-expand aria-label=Show Factory sidebar aria-expanded=false/u);
-  assert.match(html, /aria-label=Show Chief & Crew/u, "the rail jumps straight to the chief's view");
+  assert.match(html, /aria-label=Show Chief & Crew[^>]*aria-current=true/u, "the rail marks the view it would reopen");
   assert.match(html, /aria-label=Show Quick task/u, "and to the Quick task");
+  assert.doesNotMatch(html, /aria-label=Show Quick task[^>]*aria-current=true/u, "while only the view it would reopen is marked");
+  assert.equal(html.match(/aria-current=true/gu)?.length, 1, "only the jump of the view the panel would show is current");
   assert.equal(html.match(/class=btn btn--ghost btn--icon hui-side-panel__icon-btn/gu)?.length, 3,
     "its three controls are the shared icon buttons");
+  assert.match(html, /hui-side-panel__icon-btn factory-sidebar-rail__expand/u, "the expand control stands apart from the jumps");
   assert.doesNotMatch(html, /factory-sidebar-rail__label/u, "the rail carries no label of its own");
   assert.doesNotMatch(html, /data-testid=factory-quick-task/u);
+
+  const quick = draw({ sidebarCollapsed: true, sidebarView: "quick" });
+  assert.match(quick, /aria-label=Show Quick task[^>]*aria-current=true/u, "a Quick task rail marks the Quick task");
+  assert.doesNotMatch(quick, /aria-label=Show Chief & Crew[^>]*aria-current=true/u, "and leaves the other jump unmarked");
 });
 
 test("the Factory stylesheet uses the theme tokens and blurs nothing behind a card", () => {
