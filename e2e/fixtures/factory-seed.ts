@@ -6,7 +6,7 @@
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { factoryArtifacts, factoryDecision, factoryFollowup, factoryLane } from "./factory-state.ts";
+import { factoryArtifacts, factoryDecision, factoryFollowup, factoryLane, factorySeedDrafts } from "./factory-state.ts";
 
 const dir = process.env["HUI_FACTORY_DIR"];
 if (!dir) throw new Error("HUI_FACTORY_DIR is required to seed the factory");
@@ -19,7 +19,7 @@ const state = {
   decisions: [factoryDecision()],
   artifacts: factoryArtifacts(),
   followups: [factoryFollowup()],
-  drafts: [],
+  drafts: factorySeedDrafts(),
   groupBindings: {},
 };
 await writeFile(join(dir, "factory.json"), `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });

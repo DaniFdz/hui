@@ -3,6 +3,8 @@ import type {
   FactoryArtifact,
   FactoryCrewResponse,
   FactoryDecision,
+  FactoryDraft,
+  FactoryDraftSummary,
   FactoryFollowup,
   FactoryLane,
   FactoryLaneSummary,
@@ -16,6 +18,29 @@ const AT = ago(30);
 
 /** The lane every factory test draws: plan done, verify waiting on the operator after two loop-backs. */
 export const LANE_ID = "lane-e2e";
+
+/** The pending drafts the fixture seeds: one the test reviews and launches, and one it dismisses. */
+export const DRAFT_LAUNCH_ID = "draft-e2e-launch";
+export const DRAFT_DISMISS_ID = "draft-e2e-dismiss";
+
+/** A multi-paragraph spec longer than 240 characters so the Control Room row clips its preview while the dialog shows
+ * the full Markdown. */
+export const DRAFT_LAUNCH_SPEC = [
+  "# Harden the webhook retry loop",
+  "",
+  "Add exponential backoff with jitter when webhook delivery returns 429 or 5xx, cap attempts at five, and persist the final failure reason so operators can inspect dropped payloads without grepping gateway logs.",
+  "",
+  "Verify retry timing with a fake clock and confirm rollback notes stay accurate.",
+].join("\n");
+
+const DRAFT_PREVIEW_LIMIT = 240;
+
+/** One-line preview matching `draftPreview` on the gateway: whitespace collapsed and clipped at 240 characters. */
+function collapseDraftPreview(spec: string): string {
+  const collapsed = spec.replace(/\s+/gu, " ").trim();
+  if (collapsed.length <= DRAFT_PREVIEW_LIMIT) return collapsed;
+  return `${collapsed.slice(0, DRAFT_PREVIEW_LIMIT).trimEnd()}…`;
+}
 
 /** The inline SVG both the decision's screenshot evidence and the lane's screenshot artifact draw, so no test needs a
  * file on disk or a network image: the shared Artifacts renderer draws any `data:image/…` href as zoomable media. */
@@ -173,6 +198,59 @@ export function factoryArtifacts(): FactoryArtifact[] {
   ];
 }
 
+/** One stored pending draft in `factory.json`, as `factory_dispatch` writes it and `GET /__hui/factory/drafts/:id`
+ * returns it. */
+export function factoryDraft(overrides: Partial<FactoryDraft> = {}): FactoryDraft {
+  return {
+    id: DRAFT_LAUNCH_ID,
+    title: "Harden the webhook retry loop",
+    spec: DRAFT_LAUNCH_SPEC,
+    group: "E2E Factory",
+    pipeline: "default-sdlc",
+    pool: "heavy",
+    status: "pending",
+    sourceSessionId: "sess-e2e-launch",
+    createdAt: ago(10),
+    updatedAt: ago(10),
+    ...overrides,
+  };
+}
+
+/** One pending draft as `GET /__hui/factory/state` lists it: clipped preview and no full spec. */
+export function factoryDraftSummary(overrides: Partial<FactoryDraftSummary> = {}): FactoryDraftSummary {
+  const draft = factoryDraft();
+  return {
+    id: draft.id,
+    title: draft.title,
+    preview: collapseDraftPreview(draft.spec),
+    group: draft.group,
+    ...(draft.pipeline !== undefined ? { pipeline: draft.pipeline } : {}),
+    ...(draft.pool !== undefined ? { pool: draft.pool } : {}),
+    ...(draft.sourceSessionId !== undefined ? { sourceSessionId: draft.sourceSessionId } : {}),
+    createdAt: draft.createdAt,
+    ...overrides,
+  };
+}
+
+/** The two pending drafts seeded in `factory.json`: distinct ids, titles, groups, pipelines, pools and source sessions,
+ * with the launch draft's spec long enough to prove preview clipping. */
+export function factorySeedDrafts(): FactoryDraft[] {
+  return [
+    factoryDraft(),
+    factoryDraft({
+      id: DRAFT_DISMISS_ID,
+      title: "Drop unused queue metrics",
+      spec: "# Drop unused queue metrics\n\nRemove the legacy queue-depth counters that no dashboard reads.",
+      group: "default",
+      pipeline: "quick-fix",
+      pool: "default",
+      sourceSessionId: "sess-e2e-dismiss",
+      createdAt: ago(15),
+      updatedAt: ago(15),
+    }),
+  ];
+}
+
 /** The whole factory as `GET /__hui/factory/state` answers it. */
 export function factoryState(overrides: Partial<FactoryStateResponse> = {}): FactoryStateResponse {
   return {
@@ -180,6 +258,7 @@ export function factoryState(overrides: Partial<FactoryStateResponse> = {}): Fac
     lanes: [factoryLaneSummary()],
     decisions: [factoryDecision()],
     followups: [factoryFollowup()],
+    drafts: [],
     counts: { lanes: 1, running: 0, waitingDecision: 1, paused: 0, openDecisions: 1, completed: 0, failed: 0, closed: 0 },
     ...overrides,
   };
