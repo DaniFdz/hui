@@ -34,11 +34,11 @@
  * fails the tool. Stall detection counts a live leader conversation as progress (`sessions.live`), so a long attempt
  * is never nudged or carded while its leader has a run in flight.
  */
-import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 import { FACTORY_WORKERS_FILE, FACTORY_DIR } from "../paths.ts";
-import { resolveWorkingDirectory } from "../git/working-directories.ts";
+import { existingDirectory } from "../git/working-directories.ts";
 import { stagePresentedMedia } from "../agent-tools/presented-media.ts";
 import type { PresentedMedia } from "../agent-tools/presented-media.ts";
 import type { Settings } from "../hui-settings.ts";
@@ -430,16 +430,16 @@ const trimmed = (value: unknown): string | undefined => (typeof value === "strin
 /** A directory a request or a group names: blank and absent both mean nothing was said, and a real path is kept as
  * written, never trimmed. */
 const namedDir = (value: unknown): string | undefined => (typeof value === "string" && value.trim() !== "" ? value : undefined);
-/** The lane's repository directory on this machine: the folder a request or a group names, resolved the way a
- * session's working directory is (`~` is the home folder, a relative path resolves there too) and confirmed to be an
- * existing directory before a worker, a worktree or a lane exists. The Folder picker suggests display paths such as
- * `~/Projects/HUI/`, which no git command or `realpath` can open as written. */
+/** The lane's repository directory on this machine: the folder a request or a group names, put through the same
+ * rule a new session's working directory goes through (`existingDirectory`), so the display path a Folder picker
+ * suggests (`~/Projects/HUI/`) resolves to the directory it stands for and a folder that is not there is refused
+ * before a worker, a worktree or a lane exists rather than by git's own realpath failure. */
 async function existingRepoDir(named: string): Promise<string> {
-  const repoDir = resolveWorkingDirectory(named);
-  const info = await stat(repoDir).catch(() => undefined);
-  if (info === undefined) throw new FactoryValidationError(`No such directory: ${repoDir}`);
-  if (!info.isDirectory()) throw new FactoryValidationError(`Not a directory: ${repoDir}`);
-  return repoDir;
+  try {
+    return await existingDirectory(named);
+  } catch (error) {
+    throw new FactoryValidationError(error instanceof Error ? error.message : String(error));
+  }
 }
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
