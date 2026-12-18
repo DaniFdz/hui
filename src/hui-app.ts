@@ -150,6 +150,7 @@ import type { FactorySettingsProps } from "./views/settings-factory.ts";
 import type { FactorySendProps } from "./views/home.ts";
 import { groupOptions, pipelineOptions, poolOptions } from "./lib/factory/sidebar.ts";
 import "./components/factory-send-dialog.ts";
+import "./components/factory-new-lane-dialog.ts";
 import { activeSessionPane, closeSessionPane, isChatPane, parseSessionLayout, resizeSessionLayout, SESSION_LAYOUT_KEY, sessionPanes, showSessionLayout, visibleSessionPanes, singleSessionLayout, splitSessionPane, type DropZone, type SessionPane } from "./lib/session/multiplexer.ts";
 import {
   activateWorkView, launchableWorkViewKinds, migrateLayoutWorkViews, pruneWorkPaneStore, reorderWorkView,
@@ -1290,7 +1291,9 @@ export class HuiApp extends HuiElement {
         this.factory.selectLane(this.factoryLane ?? null);
         void this.factory.loadPipelines();
         void this.factory.loadPools();
-        void this.factory.loadCrew();
+        void this.ensureFactoryChiefChat();
+        this.launcher.loadWorkers();
+        this.suggestions.ensureJiraKnown();
       }
       if (target.page.id === "dashboard") {
         this.dashboard.start();
@@ -2049,6 +2052,120 @@ export class HuiApp extends HuiElement {
       onUndo: () => this.factory.undoSendNotice(),
       onDismissNotice: () => this.factory.dismissSendNotice(),
     };
+  }
+
+  /** Ensures General Chief's conversation exists and appears in the local session list for the embedded sidebar chat. */
+  private async ensureFactoryChiefChat(): Promise<void> {
+    await this.factory.openChief();
+    const sessionId = this.factory.chief?.sessionId;
+    if (sessionId && !this.listedSession(sessionId)) {
+      await this.refreshSessions(true);
+    }
+  }
+
+  /** Builds the group and worker options shared by the Factory page's modal and session Followup launch modal. */
+  private factoryGroupInfos() {
+    const byName = new Map<string, { name: string; cwd?: string; factoryCwd?: string }>();
+    for (const group of this.listedGroups) {
+      const name = group.label || "default";
+      if (!byName.has(name)) {
+        byName.set(name, {
+          name,
+          ...(group.cwd ? { cwd: group.cwd } : {}),
+          ...(group.factory?.cwd ? { factoryCwd: group.factory.cwd } : {}),
+        });
+      }
+    }
+    if (!byName.has("default")) byName.set("default", { name: "default" });
+    return [...byName.values()];
+  }
+
+  private factoryWorkerOptions() {
+    return this.launcher.workers.map((worker) => ({
+      value: worker.id,
+      label: worker.name ? `${worker.name} (${worker.state})` : worker.id,
+    }));
+  }
+
+  /** Opens the "New Agent Lane" modal pre-filled from a session suggestion or Factory followup. */
+  private openFactoryNewLaneFromFollowup = (item: {
+    title: string;
+    problem: string;
+    fix?: string;
+    cwd?: string;
+    group?: string;
+  }): void => {
+    this.launcher.loadWorkers();
+    const sections = [
+      `# ${item.title}`,
+      "",
+      "## Problem",
+      item.problem.trim(),
+      ...(item.fix?.trim() ? ["", "## Proposed fix", item.fix.trim()] : []),
+    ];
+    const activeGroup = item.group?.trim()
+      || this.conversation.selected?.group?.trim()
+      || this.factory.groupFilter.trim()
+      || "default";
+    this.factory.openNewLane({
+      title: item.title,
+      spec: sections.join("\n"),
+      group: activeGroup,
+      ...(item.cwd?.trim() ? { cwd: item.cwd.trim() } : {}),
+    });
+  };
+
+  /** Embedded live Chief of Staff conversation rendered inside the Factory right sidebar. */
+  private renderFactoryChiefChat() {
+    const chief = this.factory.chief;
+    if (!chief) return undefined;
+    const session = this.listedSession(chief.sessionId);
+    if (!session) return undefined;
+    return html`${keyed(chief.sessionId, html`<hui-app
+      class="hui-session-pane-app factory-chief-pane"
+      embedded-pane
+      pane-session-id=${chief.sessionId}
+      .paneSession=${session}
+      .paneId=${"factory-chief"}
+      .paneActive=${true}
+      .paneVisible=${!this.factory.sidebarCollapsed}
+      .paneNarrow=${true}
+      .paneMobileNav=${this.mobileNavLayout}
+      .panePowerNotice=${this.powerNoticeState()}
+      .paneToast=${this.toast}
+      .onPaneNavigate=${(id: string) => {
+        const target = this.listedSession(id);
+        if (target && id !== chief.sessionId) this.selectSession(target);
+      }}
+      .onPaneRegistryChange=${() => this.refreshSessions(true).then(() => this.updateComplete).then(() => {})}
+      .paneGroups=${this.sessions.revision ? this.sessions.groups : undefined}
+      .onPaneUpdate=${(text: string, attachments: readonly Attachment[]) => this.handleUpdateCommand(text, attachments)}
+      .onPaneDraftChange=${(sessionId: string, hasDraft: boolean) => this.composer.markSessionDraft(sessionId, hasDraft)}
+      .paneBots=${this.mentionable()}
+      .onPaneOpenBot=${this.openBot}
+    ></hui-app>`)}`;
+  }
+
+  /** Renders the New Agent Lane modal when opened from a session's Followup card outside the Factory page. */
+  private renderFactoryNewLaneOverlay() {
+    if (this.control.settings.labs.factory !== true || !this.factory.newLaneOpen) return null;
+    if (this.view === "surface" && this.activePage?.id === "factory" && !this.settingsOpen) return null;
+    return html`<hui-factory-new-lane-dialog
+      .open=${this.factory.newLaneOpen}
+      .launching=${this.factory.newLaneLaunching}
+      .error=${this.factory.newLaneError}
+      .groups=${this.factoryGroupInfos()}
+      .workers=${this.factoryWorkerOptions()}
+      .directorySuggestions=${this.launcher.directorySuggestions}
+      .prefill=${this.factory.newLanePrefill}
+      .onDirectoryInput=${(value: string) => this.launcher.loadDirectorySuggestions(value)}
+      .onSubmitLane=${(request: import("./api/schema/factory.ts").FactoryCreateLaneRequest) => {
+        void this.factory.createLane(request).then((created) => {
+          if (created) this.toast.show({ kind: "chat", level: "info", message: `Started Factory lane: ${created.lane.title}` });
+        });
+      }}
+      .onClose=${this.factory.closeNewLane}
+    ></hui-factory-new-lane-dialog>`;
   }
 
   /** The Send to Factory confirmation, open while a drafted spec waits to be launched. */
@@ -3940,8 +4057,16 @@ export class HuiApp extends HuiElement {
         copiedId: suggestionCopyId(this.conversation.copiedId),
         expanded: this.expandedActivityIds,
         jiraConfigured: this.suggestions.jiraConfigured === true,
+        factoryEnabled: this.control.settings.labs.factory === true,
         onToggle: (suggestion, open) => this.setActivityExpanded(`suggestion:${suggestion.id}`, open),
         onStart: this.suggestions.start,
+        onStartFactoryTask: (suggestion) => this.openFactoryNewLaneFromFollowup({
+          title: suggestion.title,
+          problem: suggestion.problem,
+          ...(suggestion.fix ? { fix: suggestion.fix } : {}),
+          cwd: suggestion.cwd,
+          ...(this.conversation.selected?.group ? { group: this.conversation.selected.group } : {}),
+        }),
         onCreateJira: this.suggestions.fileInJira,
         onCopy: (suggestion) => { void this.conversation.copy(taskSuggestionPrompt(suggestion), `suggestion:${suggestion.id}`); },
         onDismiss: this.suggestions.dismiss,
@@ -4294,6 +4419,9 @@ export class HuiApp extends HuiElement {
       lanes: factory.lanes,
       decisions: factory.decisions,
       followups: factory.followups,
+      followupIndex: factory.followupIndex,
+      followupCopiedId: factory.followupCopiedId,
+      jiraConfigured: this.suggestions.jiraConfigured === true,
       stateLoaded: factory.stateLoaded,
       stateError: factory.stateError,
       groupFilter: factory.groupFilter,
@@ -4304,57 +4432,47 @@ export class HuiApp extends HuiElement {
       laneLoading: factory.laneLoading,
       laneError: factory.laneError,
       sidebarCollapsed: factory.sidebarCollapsed,
-      sidebarView: factory.sidebarView,
-      quickTaskWorktree: factory.quickTaskWorktree,
-      onQuickTaskWorktree: factory.setQuickTaskWorktree,
+      sidebarWidth: factory.sidebarWidth,
       chief: factory.chief,
       chiefLoading: factory.chiefLoading,
       chiefError: factory.chiefError,
-      crew: factory.crew,
-      crewError: factory.crewError,
-      memory: factory.memory,
-      memoryRepo: factory.memoryRepo,
-      memoryLoading: factory.memoryLoading,
-      memoryError: factory.memoryError,
-      pipelines: factory.pipelines,
-      pipelinesError: factory.pipelinesError,
-      pools: factory.pools,
-      poolsError: factory.poolsError,
-      selectionCheck: factory.selectionCheck,
-      selectionError: factory.selectionError,
+      chiefChat: this.renderFactoryChiefChat(),
+      newLaneOpen: factory.newLaneOpen,
+      newLaneLaunching: factory.newLaneLaunching,
+      newLaneError: factory.newLaneError,
+      newLanePrefill: factory.newLanePrefill,
+      groupInfos: this.factoryGroupInfos(),
+      workerOptions: this.factoryWorkerOptions(),
+      directorySuggestions: this.launcher.directorySuggestions,
       busyLaneIds: factory.busyLaneIds,
       busyDecisionIds: factory.busyDecisionIds,
       busyFollowupIds: factory.busyFollowupIds,
       actionError: factory.actionError,
       actionNotice: factory.actionNotice,
-      groups: [...new Set(this.listedGroups.map((group) => group.label))],
       onSelectGroup: factory.setGroupFilter,
       onRefresh: factory.refresh,
       onOpenLane: this.openFactoryLane,
       onAnswerDecision: (id, answer) => void factory.answerDecision(id, answer),
-      onPauseLane: (id) => void factory.pauseLane(id),
-      onResumeLane: (id) => void factory.resumeLane(id),
-      onCloseLane: (id, force) => void factory.closeLane(id, force),
       onSteerLane: (id, text) => void factory.steerLane(id, text),
-      onTakeoverLane: (id) => {
-        void factory.takeoverLane(id).then((response) => {
-          if (response) this.navigate({ kind: "session", id: response.sessionId });
-        });
+      onFollowupIndex: factory.setFollowupIndex,
+      onStartFactoryFromFollowup: this.openFactoryNewLaneFromFollowup,
+      onCopyFollowup: (item) => {
+        const text = [item.title, "", item.problem, ...(item.fix ? ["", `Proposed fix: ${item.fix}`] : [])].join("\n");
+        void navigator.clipboard?.writeText(text).catch(() => {});
+        factory.markFollowupCopied(item.id);
       },
-      onPromoteFollowup: (id) => void factory.promoteFollowup(id),
       onDismissFollowup: (id) => void factory.dismissFollowup(id),
-      onAssignFollowup: (id) => void factory.assignFollowup(id),
       onToggleSidebar: factory.toggleSidebar,
-      onChooseSidebarView: factory.chooseSidebarView,
-      onOpenChief: () => void factory.openChief(),
+      onResizeSidebar: factory.setSidebarWidth,
+      onOpenChief: () => void this.ensureFactoryChiefChat(),
       onOpenSession: (id) => this.navigate({ kind: "session", id }),
-      onLoadCrew: () => void factory.loadCrew(),
-      onLoadMemory: (repo) => void factory.loadMemory(repo),
-      onClearMemory: factory.clearMemory,
+      onOpenNewLane: () => {
+        this.launcher.loadWorkers();
+        factory.openNewLane(factory.groupFilter ? { group: factory.groupFilter } : undefined);
+      },
+      onCloseNewLane: factory.closeNewLane,
+      onDirectoryInput: (value) => this.launcher.loadDirectorySuggestions(value),
       onCreateLane: (request) => void factory.createLane(request),
-      onLoadPipelines: () => void factory.loadPipelines(),
-      onLoadPools: () => void factory.loadPools(),
-      onCheckSelection: () => void factory.checkSelection(),
       onDismissActionError: factory.dismissActionError,
     };
   }
@@ -4472,7 +4590,7 @@ export class HuiApp extends HuiElement {
 
   private renderWorkspace() {
     if (this.embeddedPane) {
-      return html`<div class="hui-embedded-session">${this.conversation.selected ? renderHome(this.homeProps()) : html`<p role="status">Opening session…</p>`}${this.renderJiraCreateDialog()}${this.renderForkDialog()}${this.renderFactorySendDialog()}</div>`;
+      return html`<div class="hui-embedded-session">${this.conversation.selected ? renderHome(this.homeProps()) : html`<p role="status">Opening session…</p>`}${this.renderJiraCreateDialog()}${this.renderForkDialog()}${this.renderFactorySendDialog()}${this.renderFactoryNewLaneOverlay()}</div>`;
     }
 
     const settingsProps: SettingsProps | undefined = this.settingsOpen
@@ -4711,6 +4829,7 @@ export class HuiApp extends HuiElement {
       ${this.renderJiraLinkDialog()}
       ${this.renderForkDialog()}
       ${this.renderFactorySendDialog()}
+      ${this.renderFactoryNewLaneOverlay()}
       ${this.renderBotDialogs()}
       ${this.renderFloatingCallBar()}
       ${this.renderSessionCallView()}

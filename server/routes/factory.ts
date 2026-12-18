@@ -80,6 +80,7 @@ import {
   FactoryNotFoundError,
   FactoryValidationError,
   groupBindingOf,
+  roleLabelForStage,
   sortDecisionQueue,
   sortFollowups,
 } from "../factory/state-machine.ts";
@@ -252,11 +253,24 @@ async function readOptionalBody(request: RouteRequest, maxBytes: number): Promis
   return body;
 }
 
-/** A lane as the state snapshot draws it: no prompt, no stage runs, and the loop total already added up. Its visits,
- * timings and transitions are aggregates, so drawing them costs the same whether the lane ran twice or a hundred
- * times. */
+/** A lane as the state snapshot draws it: no prompt, no full manifests, and the loop total + bounded recent timeline
+ * already projected so the Control Room draws real role hand-offs without N+1 lane reads. */
 function laneSummary(lane: FactoryLane) {
   const loops = Object.values(lane.loopCounts).reduce((total, count) => total + (Number.isFinite(count) ? count : 0), 0);
+  const timeline = lane.stageRuns.slice(-24).map((run) => ({
+    id: run.id,
+    stageId: run.stageId,
+    role: run.role ?? roleLabelForStage(run.stageId, run.skill, run.route),
+    ...(run.route !== undefined ? { route: run.route } : {}),
+    ...(run.model !== undefined ? { model: run.model } : {}),
+    attempt: run.attempt,
+    status: run.status,
+    ...(run.startedAt !== undefined ? { startedAt: run.startedAt } : {}),
+    ...(run.endedAt !== undefined ? { endedAt: run.endedAt } : {}),
+    ...(run.durationMs !== undefined ? { durationMs: run.durationMs } : {}),
+    ...(run.summary !== undefined ? { summary: run.summary } : {}),
+    ...(run.decisionId !== undefined ? { decisionId: run.decisionId } : {}),
+  }));
   return {
     id: lane.id,
     title: lane.title,
@@ -271,6 +285,7 @@ function laneSummary(lane: FactoryLane) {
     stageVisits: { ...lane.stageVisits },
     stageTimeMs: { ...lane.stageTimeMs },
     transitions: lane.transitions.map((transition) => ({ ...transition })),
+    timeline,
     ...(lane.currentStageStartedAt !== undefined ? { currentStageStartedAt: lane.currentStageStartedAt } : {}),
     ...(lane.worker !== undefined ? { worker: lane.worker } : {}),
     ...(lane.workerPool !== undefined ? { workerPool: lane.workerPool } : {}),

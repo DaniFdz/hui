@@ -1,50 +1,50 @@
 /**
- * The Software Factory page: the Control Room (project pills, the Decision Inbox, the Agent Lanes and the Follow-ups)
- * beside the collapsible General Chief / Quick Task sidebar, and the Lane Detail a lane address opens. The page draws
- * only what its props carry and sends every action out through a callback; the controller in
- * `src/controllers/factory-controller.ts` owns the reads, the poll and the writes.
+ * The reworked Software Factory page: Control Room with three sections — Decisions (Review Center), Agent Lanes (live
+ * 30m task timeline), and Follow-ups (always-expanded arrow-navigated card) — paired with a collapsible, resizable
+ * Chief of Staff live session sidebar, a "New Agent Lane" new-chat-style modal, and the reworked Task View when a lane
+ * row is clicked (`/factory?lane=<id>`).
  *
- * With Settings → Labs holding `labs.factory` off the page is dormant: it offers the Labs switch that turns the preview
- * on and draws no factory control at all, so a closed preview makes no request and shows no refusal.
+ * With Settings → Labs holding `labs.factory` off the page is dormant and draws no factory control at all.
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type {
   FactoryArtifact,
+  FactoryChiefResponse,
   FactoryCreateLaneRequest,
   FactoryDecision,
   FactoryFollowup,
   FactoryLane,
   FactoryLaneSummary,
-  FactoryPipelineInfo,
-  FactoryProjectMemoryResponse,
-  FactoryWorkerPool,
-  FactoryWorkerSelection,
 } from "../api/schema/factory.ts";
-import type { FactoryChiefResponse, FactoryCrewResponse } from "../api/schema/factory.ts";
+import type { PickerOption } from "../lib/picker-options.ts";
 import { filterFactoryDecisions, filterFactoryFollowups, filterFactoryLanes, factoryGroupPills } from "../lib/factory/control-room.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
+import type { ExpandedFollowupItem } from "./chat/task-suggestion-card.ts";
 import { renderFactoryInbox } from "./factory-inbox.ts";
 import { renderFactoryFollowups, renderFactoryLanes } from "./factory-lanes.ts";
 import { renderFactoryLaneDetail } from "./factory-detail.ts";
-import { renderFactorySidebar, renderFactorySidebarRail, type FactorySidebarHandlers, type FactorySidebarView } from "./factory-sidebar.ts";
+import { renderFactorySidebar, renderFactorySidebarRail } from "./factory-sidebar.ts";
+import type { NewLaneGroupInfo, NewLanePrefill } from "../components/factory-new-lane-dialog.ts";
+import "../components/factory-new-lane-dialog.ts";
 
 loadViewAssets(() => import("../styles/factory.css"));
 
-/** What answering one card offers. */
+/** What answering one decision card submits. */
 export type FactoryAnswer = { optionId?: string; text?: string };
 
-/** Everything the page draws, and every action it reports. */
+/** Everything the Factory page draws, and every callback it reports up to `src/hui-app.ts`. */
 export type FactoryProps = {
-  /** Settings → Labs holds `labs.factory` on. Off draws the dormant page and nothing else. */
   enabled: boolean;
   revision: number;
   lanes: readonly FactoryLaneSummary[];
   decisions: readonly FactoryDecision[];
   followups: readonly FactoryFollowup[];
+  followupIndex: number;
+  followupCopiedId: string;
+  jiraConfigured: boolean;
   stateLoaded: boolean;
   stateError: string;
   groupFilter: string;
-  /** The lane the address names, and its detail while it is read. */
   selectedLaneId: string | null;
   lane: FactoryLane | undefined;
   laneDecisions: readonly FactoryDecision[];
@@ -52,59 +52,48 @@ export type FactoryProps = {
   laneLoading: boolean;
   laneError: string;
   sidebarCollapsed: boolean;
-  sidebarView: FactorySidebarView;
-  /** The Quick Task form's worktree choice, held by the controller so a poll cannot undo it. */
-  quickTaskWorktree: boolean;
-  onQuickTaskWorktree: (checked: boolean) => void;
+  sidebarWidth: number;
   chief: FactoryChiefResponse | undefined;
   chiefLoading: boolean;
   chiefError: string;
-  crew: FactoryCrewResponse | undefined;
-  crewError: string;
-  memory: FactoryProjectMemoryResponse | undefined;
-  memoryRepo: string;
-  memoryLoading: boolean;
-  memoryError: string;
-  pipelines: readonly FactoryPipelineInfo[];
-  pipelinesError: string;
-  pools: readonly FactoryWorkerPool[];
-  poolsError: string;
-  selectionCheck: FactoryWorkerSelection | undefined;
-  selectionError: string;
+  /** Embedded live Chief of Staff session chat rendered by `src/hui-app.ts`. */
+  chiefChat: TemplateResult | undefined;
+  newLaneOpen: boolean;
+  newLaneLaunching: boolean;
+  newLaneError: string;
+  newLanePrefill: NewLanePrefill | undefined;
+  groupInfos: readonly NewLaneGroupInfo[];
+  workerOptions: readonly PickerOption[];
+  directorySuggestions: readonly string[];
   busyLaneIds: ReadonlySet<string>;
   busyDecisionIds: ReadonlySet<string>;
   busyFollowupIds: ReadonlySet<string>;
   actionError: string;
   actionNotice: string;
-  /** The session groups a quick task may name. */
-  groups: readonly string[];
   onSelectGroup: (group: string) => void;
   onRefresh: () => void;
   onOpenLane: (id: string | null) => void;
   onAnswerDecision: (id: string, answer: FactoryAnswer) => void;
-  onPauseLane: (id: string) => void;
-  onResumeLane: (id: string) => void;
-  onCloseLane: (id: string, force: boolean) => void;
   onSteerLane: (id: string, text: string) => void;
-  onTakeoverLane: (id: string) => void;
-  onPromoteFollowup: (id: string) => void;
+  onFollowupIndex: (index: number) => void;
+  onStartFactoryFromFollowup: (item: ExpandedFollowupItem) => void;
+  onCreateJiraFromFollowup?: (item: ExpandedFollowupItem) => void;
+  onCopyFollowup: (item: ExpandedFollowupItem) => void;
   onDismissFollowup: (id: string) => void;
-  onAssignFollowup: (id: string) => void;
   onToggleSidebar: () => void;
-  onChooseSidebarView: (view: FactorySidebarView) => void;
+  onResizeSidebar: (widthPx: number) => void;
   onOpenChief: () => void;
   onOpenSession: (sessionId: string) => void;
-  onLoadCrew: () => void;
-  onLoadMemory: (repo: string) => void;
-  onClearMemory: () => void;
+  onOpenNewLane: () => void;
+  onCloseNewLane: () => void;
+  onDirectoryInput: (value: string) => void;
   onCreateLane: (request: FactoryCreateLaneRequest) => void;
-  onLoadPipelines: () => void;
-  onLoadPools: () => void;
-  onCheckSelection: () => void;
   onDismissActionError: () => void;
 };
 
-/** The page's own header: what it is, its Preview badge, and the sidebar toggle. */
+const plusIcon = html`<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>`;
+
+/** Top page header: title, Preview badge, New Agent Lane primary button, Refresh, and Chief sidebar toggle. */
 function renderHeader(props: FactoryProps): TemplateResult {
   return html`<header class="factory-page__head" data-testid="factory-page-head">
     <div class="factory-page__heading">
@@ -112,15 +101,17 @@ function renderHeader(props: FactoryProps): TemplateResult {
       <span class="factory-page__badge" data-testid="factory-preview-badge">Preview</span>
     </div>
     <div class="factory-page__head-actions">
+      <button type="button" class="btn btn--sm primary factory-page__new-lane" data-testid="factory-new-lane"
+        @click=${() => props.onOpenNewLane()}>${plusIcon}<span>New Agent Lane</span></button>
       <button type="button" class="btn btn--sm" data-testid="factory-refresh" @click=${() => props.onRefresh()}>Refresh</button>
       <button type="button" class="btn btn--sm" data-testid="factory-sidebar-toggle"
         aria-expanded=${String(!props.sidebarCollapsed)} aria-controls="factory-sidebar"
-        @click=${() => props.onToggleSidebar()}>${props.sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}</button>
+        @click=${() => props.onToggleSidebar()}>${props.sidebarCollapsed ? "Show Chief" : "Hide Chief"}</button>
     </div>
   </header>`;
 }
 
-/** The Labs switch the dormant page points at: one link, no factory control. */
+/** Dormant screen when `labs.factory` is off. */
 function renderDormant(): TemplateResult {
   return html`<div class="factory-page factory-page--dormant" data-testid="factory-page" data-state="dormant">
     <section class="factory-dormant" data-testid="factory-dormant">
@@ -132,7 +123,7 @@ function renderDormant(): TemplateResult {
   </div>`;
 }
 
-/** The project filter pills: All projects, then one per group with a lane. */
+/** Project filter pills: All projects, then one pill per group with a lane. */
 function renderGroupPills(props: FactoryProps): TemplateResult {
   return html`<div class="factory-pills" role="group" aria-label="Project filters" data-testid="factory-group-pills">
     ${factoryGroupPills(props.lanes, props.groupFilter).map((pill) => html`<button type="button" class="factory-pill"
@@ -141,7 +132,6 @@ function renderGroupPills(props: FactoryProps): TemplateResult {
   </div>`;
 }
 
-/** What the page says about its last action, and the control that dismisses a failure. */
 function renderActionStatus(props: FactoryProps): TemplateResult | typeof nothing {
   if (!props.actionError && !props.actionNotice) return nothing;
   if (props.actionError) {
@@ -151,83 +141,63 @@ function renderActionStatus(props: FactoryProps): TemplateResult | typeof nothin
   return html`<p class="factory-notice factory-action" role="status" data-testid="factory-action-notice">${props.actionNotice}</p>`;
 }
 
-const sidebarHandlers = (props: FactoryProps): FactorySidebarHandlers => ({
-  onChooseView: props.onChooseSidebarView,
-  onToggleSidebar: props.onToggleSidebar,
-  onOpenChief: props.onOpenChief,
-  onReloadCrew: props.onLoadCrew,
-  onOpenSession: props.onOpenSession,
-  onLoadMemory: props.onLoadMemory,
-  onClearMemory: props.onClearMemory,
-  onCreateLane: props.onCreateLane,
-});
-
-/** The Right sidebar, or its collapsed rail. */
 function renderSidebarRegion(props: FactoryProps): TemplateResult {
   return props.sidebarCollapsed
-    ? renderFactorySidebarRail(sidebarHandlers(props))
+    ? renderFactorySidebarRail({ onToggleSidebar: props.onToggleSidebar })
     : renderFactorySidebar({
-        view: props.sidebarView,
         chief: props.chief,
         chiefLoading: props.chiefLoading,
         chiefError: props.chiefError,
-        crew: props.crew,
-        crewError: props.crewError,
-        memory: props.memory,
-        memoryRepo: props.memoryRepo,
-        memoryLoading: props.memoryLoading,
-        memoryError: props.memoryError,
-        pipelines: props.pipelines,
-        pipelinesError: props.pipelinesError,
-        pools: props.pools,
-        poolsError: props.poolsError,
-        groups: props.groups,
-        quickTaskWorktree: props.quickTaskWorktree,
-        onQuickTaskWorktree: props.onQuickTaskWorktree,
-        busy: props.busyLaneIds.size > 0,
-        notice: props.actionNotice,
-        error: props.actionError,
-        handlers: sidebarHandlers(props),
+        chiefChat: props.chiefChat,
+        width: props.sidebarWidth,
+        handlers: {
+          onToggleSidebar: props.onToggleSidebar,
+          onResizeSidebar: props.onResizeSidebar,
+          onOpenChief: props.onOpenChief,
+          onOpenSession: props.onOpenSession,
+        },
       });
 }
 
-/** The Control Room's main column. */
 function renderControlRoom(props: FactoryProps): TemplateResult {
   const lanes = filterFactoryLanes(props.lanes, props.groupFilter);
   const decisions = filterFactoryDecisions(props.decisions, props.groupFilter, props.lanes);
   const followups = filterFactoryFollowups(props.followups, props.groupFilter);
-  const open = decisions.filter((decision) => decision.status === "open");
-  const settled = decisions.filter((decision) => decision.status !== "open");
-  return html`<div class="factory-page__grid">
+  const openDecisions = decisions.filter((decision) => decision.status === "open");
+  const settledDecisions = decisions.filter((decision) => decision.status !== "open");
+
+  return html`<div class="factory-page__body ${props.sidebarCollapsed ? "factory-page__body--collapsed" : ""}">
     <main class="factory-main" data-testid="factory-control-room" data-group-filter=${props.groupFilter}>
       ${renderGroupPills(props)}
       ${renderActionStatus(props)}
       ${!props.stateLoaded && !props.stateError ? html`<p class="factory-empty" role="status" data-testid="factory-loading">Reading the factory…</p>` : nothing}
       ${props.stateError ? html`<p class="factory-error" role="alert" data-testid="factory-error">${props.stateError}</p>` : nothing}
       ${renderFactoryInbox({
-        decisions: open,
-        settled,
+        decisions: openDecisions,
+        settled: settledDecisions,
         busyDecisionIds: props.busyDecisionIds,
         onAnswer: props.onAnswerDecision,
       })}
       ${renderFactoryLanes({
         lanes,
-        busyLaneIds: props.busyLaneIds,
-        handlers: {
-          onOpenLane: (id) => props.onOpenLane(id),
-          onPauseLane: props.onPauseLane,
-          onResumeLane: props.onResumeLane,
-          onCloseLane: props.onCloseLane,
-        },
+        decisions,
+        busyDecisionIds: props.busyDecisionIds,
+        onOpenLane: (id) => props.onOpenLane(id),
+        onAnswerDecision: props.onAnswerDecision,
       })}
       ${renderFactoryFollowups({
         followups,
         lanes: props.lanes,
+        index: props.followupIndex,
+        copiedId: props.followupCopiedId,
+        jiraConfigured: props.jiraConfigured,
         busyFollowupIds: props.busyFollowupIds,
         handlers: {
-          onPromoteFollowup: props.onPromoteFollowup,
-          onDismissFollowup: props.onDismissFollowup,
-          onAssignFollowup: props.onAssignFollowup,
+          onIndex: props.onFollowupIndex,
+          onStartFactoryTask: props.onStartFactoryFromFollowup,
+          ...(props.onCreateJiraFromFollowup ? { onCreateJira: props.onCreateJiraFromFollowup } : {}),
+          onCopy: props.onCopyFollowup,
+          onDismiss: props.onDismissFollowup,
           onOpenLane: (id) => props.onOpenLane(id),
         },
       })}
@@ -236,14 +206,14 @@ function renderControlRoom(props: FactoryProps): TemplateResult {
   </div>`;
 }
 
-/** The page: dormant, one lane's detail, or the Control Room. */
+/** The Factory page: dormant, Task View, or Control Room, plus the New Agent Lane modal. */
 export function renderFactoryPage(props: FactoryProps): TemplateResult {
   if (!props.enabled) return renderDormant();
   const detail = props.selectedLaneId !== null;
   return html`<div class="factory-page" data-testid="factory-page" data-state=${detail ? "lane" : "control-room"}>
     ${renderHeader(props)}
     ${detail
-      ? html`<div class="factory-page__grid">
+      ? html`<div class="factory-page__body ${props.sidebarCollapsed ? "factory-page__body--collapsed" : ""}">
           <main class="factory-main" data-testid="factory-lane-page-main">
             ${renderActionStatus(props)}
             ${renderFactoryLaneDetail({
@@ -257,11 +227,7 @@ export function renderFactoryPage(props: FactoryProps): TemplateResult {
               error: props.laneError,
               handlers: {
                 onBack: () => props.onOpenLane(null),
-                onPauseLane: props.onPauseLane,
-                onResumeLane: props.onResumeLane,
                 onSteerLane: props.onSteerLane,
-                onCloseLane: props.onCloseLane,
-                onTakeoverLane: props.onTakeoverLane,
                 onAnswerDecision: props.onAnswerDecision,
               },
             })}
@@ -269,8 +235,19 @@ export function renderFactoryPage(props: FactoryProps): TemplateResult {
           ${renderSidebarRegion(props)}
         </div>`
       : renderControlRoom(props)}
+    <hui-factory-new-lane-dialog
+      .open=${props.newLaneOpen}
+      .launching=${props.newLaneLaunching}
+      .error=${props.newLaneError}
+      .groups=${props.groupInfos}
+      .workers=${props.workerOptions}
+      .directorySuggestions=${props.directorySuggestions}
+      .prefill=${props.newLanePrefill}
+      .onDirectoryInput=${props.onDirectoryInput}
+      .onSubmitLane=${props.onCreateLane}
+      .onClose=${props.onCloseNewLane}
+    ></hui-factory-new-lane-dialog>
   </div>`;
 }
 
-/** The lane a Factory address names, read by `src/hui-app.ts` on a reload, Back and Forward. */
 export { factoryLaneFromSearch } from "../lib/navigation.ts";

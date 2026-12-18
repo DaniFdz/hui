@@ -133,6 +133,14 @@ export type FactoryStageRun = {
   /** 1 for the first attempt at this stage, then the loop count for it plus one. */
   attempt: number;
   status: FactoryStageRunStatus;
+  /** Resolved agent role label for this attempt (e.g. Worker, Reviewer, Verifier, Planner). */
+  role?: string;
+  /** Resolved subagent route name for this attempt. */
+  route?: string;
+  /** Model configured for that route, when known. */
+  model?: string;
+  /** Total tokens recorded for this attempt, when known. */
+  tokens?: number;
   worker?: string;
   startedAt?: string;
   endedAt?: string;
@@ -146,6 +154,20 @@ export type FactoryStageRun = {
   /** The node's own `state.yaml`, as the node wrote it. The Leader's verdict on it is in the lane ledger. */
   manifest?: NodeManifest;
 };
+
+/** Derive a concise human agent role label from a resolved route, stage id, or skill name. */
+export function roleLabelForStage(stageId: string, skill?: string, route?: string): string {
+  const token = (route ?? "").trim().toLowerCase() || stageId.trim().toLowerCase() || (skill ?? "").trim().toLowerCase();
+  if (token === "planner" || token === "plan" || token === "factory-plan") return "Planner";
+  if (token === "worker" || token === "implement" || token === "factory-implement" || token === "build") return "Worker";
+  if (token === "verifier" || token === "verify" || token === "factory-verify" || token === "qa") return "Verifier";
+  if (token === "reviewer" || token === "review" || token === "factory-review") return "Reviewer";
+  if (token === "explorer" || token === "research") return "Explorer";
+  if (token === "pr" || token === "factory-pr") return "PR";
+  if (token === "shepherd" || token === "factory-shepherd") return "Shepherd";
+  const raw = (route?.trim() || stageId.trim() || skill?.trim() || "Agent");
+  return raw.slice(0, 1).toUpperCase() + raw.slice(1);
+}
 
 /** What the Leader decided about one node's report, recorded in the lane's ledger rather than in the node's file. */
 export type FactoryVerdictDecision = "advance" | "loop_back" | "escalate";
@@ -181,6 +203,7 @@ export type FactoryFollowup = {
   group: string;
   title: string;
   problem: string;
+  fix?: string;
   severity: string;
   files: string[];
   promoted: boolean;
@@ -300,6 +323,26 @@ export type FactoryDecisionAnswer = {
   requestId?: string;
 };
 
+export type FactoryDecisionRisk = "high" | "medium" | "low";
+export type FactoryReviewFlag = { text: string; note: string; source?: string };
+export type FactoryReviewSegment = string | FactoryReviewFlag;
+export type FactoryReviewField = { label: string; value: string | FactoryReviewSegment[] };
+export type FactoryReviewFileFlag = { line: number; text?: string; note: string; source?: string };
+export type FactoryReviewFile = {
+  path: string;
+  added?: number;
+  removed?: number;
+  diff?: string;
+  start?: number;
+  flags?: FactoryReviewFileFlag[];
+};
+export type FactoryReviewStep = {
+  title: string;
+  tool?: string;
+  detail?: string;
+  flag?: FactoryReviewFlag;
+};
+
 /** A card waiting for the operator: an approval, a review, an escalation or a question. */
 export type FactoryDecision = {
   id: string;
@@ -308,6 +351,19 @@ export type FactoryDecision = {
   loop: number;
   kind: FactoryDecisionKind;
   priority: number;
+  risk?: FactoryDecisionRisk;
+  confidence?: number;
+  type?: string;
+  agent?: string;
+  model?: string;
+  reasoning?: string;
+  fields?: FactoryReviewField[];
+  bodyLabel?: string;
+  body?: string | FactoryReviewSegment[];
+  format?: "text" | "code";
+  files?: FactoryReviewFile[];
+  steps?: FactoryReviewStep[];
+  sources?: string[];
   header: FactoryDecisionHeader;
   impact: { headline: string; detail: string };
   evidence: FactoryDecisionEvidence[];
@@ -485,8 +541,19 @@ export type RecordFollowupInput = {
   laneId: string;
   title: string;
   problem: string;
+  fix?: string;
   severity?: string;
   files?: string[];
+};
+
+export type UpdateStageRunAttributionInput = {
+  laneId: string;
+  stageId: string;
+  attempt: number;
+  role?: string;
+  route?: string;
+  model?: string;
+  tokens?: number;
 };
 
 export type PromoteFollowupInput = {
@@ -556,6 +623,19 @@ export type RaiseDecisionInput = {
   stageId?: string;
   kind?: FactoryDecisionKind;
   priority?: number;
+  risk?: FactoryDecisionRisk;
+  confidence?: number;
+  type?: string;
+  agent?: string;
+  model?: string;
+  reasoning?: string;
+  fields?: FactoryReviewField[];
+  bodyLabel?: string;
+  body?: string | FactoryReviewSegment[];
+  format?: "text" | "code";
+  files?: FactoryReviewFile[];
+  steps?: FactoryReviewStep[];
+  sources?: string[];
   header?: Partial<FactoryDecisionHeader>;
   impact: { headline: string; detail: string };
   evidence?: FactoryDecisionEvidence[];
@@ -733,6 +813,7 @@ function elapsedMs(startedAt: string | undefined, endedAt: string): number {
  * attempt goes through here, so the visit count, the attempt number and `currentStageStartedAt` can never disagree.
  */
 function beginStageRun(lane: FactoryLane, stage: FactoryStage, at: string, ctx: FactoryContext): FactoryStageRun {
+  const defaultRoute = stage.route ?? stage.routes?.[0];
   const run: FactoryStageRun = {
     id: ctx.uuid(),
     laneId: lane.id,
@@ -740,6 +821,8 @@ function beginStageRun(lane: FactoryLane, stage: FactoryStage, at: string, ctx: 
     skill: stage.skill,
     attempt: nextAttempt(lane, stage.id),
     status: "running",
+    role: roleLabelForStage(stage.id, stage.skill, defaultRoute),
+    ...(defaultRoute ? { route: defaultRoute } : {}),
     startedAt: at,
     ...(lane.worker !== undefined ? { worker: lane.worker } : {}),
   };
@@ -748,6 +831,42 @@ function beginStageRun(lane: FactoryLane, stage: FactoryStage, at: string, ctx: 
   lane.stageVisits[stage.id] = (lane.stageVisits[stage.id] ?? 0) + 1;
   lane.currentStageStartedAt = at;
   return run;
+}
+
+/** Update the resolved agent role, route, model or token count recorded on one stage attempt. */
+export function updateStageRunAttribution(
+  state: FactoryState,
+  input: UpdateStageRunAttributionInput,
+  ctx: FactoryContext,
+): FactoryResult<FactoryLane> {
+  const lane = findLane(state, input.laneId);
+  const run = [...lane.stageRuns].reverse().find((each) => each.stageId === input.stageId && each.attempt === input.attempt);
+  if (!run) return { value: lane, events: [] };
+  let changed = false;
+  const route = optionalName(input.route, "route", 120);
+  const role = optionalName(input.role, "role", 120) ?? (route ? roleLabelForStage(run.stageId, run.skill, route) : undefined);
+  const model = optionalName(input.model, "model", 200);
+  if (role !== undefined && run.role !== role) {
+    run.role = role;
+    changed = true;
+  }
+  if (route !== undefined && run.route !== route) {
+    run.route = route;
+    changed = true;
+  }
+  if (model !== undefined && run.model !== model) {
+    run.model = model;
+    changed = true;
+  }
+  if (typeof input.tokens === "number" && Number.isFinite(input.tokens) && input.tokens >= 0) {
+    const tokens = Math.trunc(input.tokens);
+    if (run.tokens !== tokens) {
+      run.tokens = tokens;
+      changed = true;
+    }
+  }
+  if (changed) lane.updatedAt = ctx.now().toISOString();
+  return { value: lane, events: [] };
 }
 
 /**
@@ -1340,6 +1459,30 @@ function runRaiseDecision(
   };
   const recommendation = optionalClip(input.recommendation, "recommendation", FACTORY_DECISION_DETAIL_LIMIT);
   if (recommendation !== undefined) decision.recommendation = recommendation;
+  if (input.risk === "high" || input.risk === "medium" || input.risk === "low") decision.risk = input.risk;
+  if (typeof input.confidence === "number" && Number.isFinite(input.confidence)) {
+    decision.confidence = Math.max(0, Math.min(1, input.confidence));
+  }
+  const typeLabel = optionalClip(input.type, "type", 100);
+  if (typeLabel !== undefined) decision.type = typeLabel;
+  const agent = optionalClip(input.agent, "agent", 120);
+  if (agent !== undefined) decision.agent = agent;
+  const model = optionalClip(input.model, "model", 160);
+  if (model !== undefined) decision.model = model;
+  const reasoning = optionalClip(input.reasoning, "reasoning", FACTORY_DECISION_DETAIL_LIMIT);
+  if (reasoning !== undefined) decision.reasoning = reasoning;
+  const bodyLabel = optionalClip(input.bodyLabel, "bodyLabel", 120);
+  if (bodyLabel !== undefined) decision.bodyLabel = bodyLabel;
+  if (typeof input.body === "string") {
+    decision.body = clip(input.body, FACTORY_DECISION_OPTION_PREVIEW_LIMIT);
+  } else if (Array.isArray(input.body)) {
+    decision.body = input.body.slice(0, 64);
+  }
+  if (input.format === "text" || input.format === "code") decision.format = input.format;
+  if (Array.isArray(input.fields)) decision.fields = input.fields.slice(0, 24);
+  if (Array.isArray(input.files)) decision.files = input.files.slice(0, 30);
+  if (Array.isArray(input.steps)) decision.steps = input.steps.slice(0, 30);
+  if (Array.isArray(input.sources)) decision.sources = input.sources.filter((s): s is string => typeof s === "string").slice(0, 16);
   if (input.freeText !== undefined) {
     if (typeof input.freeText !== "boolean") throw new FactoryValidationError("freeText must be a boolean");
     decision.freeText = input.freeText;
@@ -1773,6 +1916,7 @@ export function recordFollowup(state: FactoryState, input: RecordFollowupInput, 
   if (lane.status === "closed") throw new FactoryConflictError("That lane is closed.");
   const title = clip(requiredText(input.title, "title"), FACTORY_FOLLOWUP_TITLE_LIMIT);
   const problem = clip(requiredText(input.problem, "problem"), FACTORY_FOLLOWUP_PROBLEM_LIMIT);
+  const fix = optionalClip(input.fix, "fix", FACTORY_FOLLOWUP_PROBLEM_LIMIT);
   const severity = clip(optionalClip(input.severity, "severity", FACTORY_FOLLOWUP_SEVERITY_LIMIT) ?? "nit", FACTORY_FOLLOWUP_SEVERITY_LIMIT);
   const files = followupFiles(input.files);
   const existing = state.followups.find((each) => each.laneId === lane.id && each.title === title && each.status === "open");
@@ -1784,6 +1928,7 @@ export function recordFollowup(state: FactoryState, input: RecordFollowupInput, 
     group: lane.group,
     title,
     problem,
+    ...(fix !== undefined && fix.trim() !== "" ? { fix: fix.trim() } : {}),
     severity,
     files,
     promoted: false,

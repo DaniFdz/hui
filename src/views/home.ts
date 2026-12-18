@@ -3347,13 +3347,6 @@ function renderHeader(props: HomeProps, session: SessionView) {
       </div>
       <div class="chat-pane__header-trailing">
         <div class="chat-pane__actions chat-pane__header-actions">
-          ${!props.bot && props.session && props.factorySend?.enabled
-            ? html`<button type="button" class="btn btn--ghost btn--sm session-history-action" data-testid="send-to-factory-button"
-                ?disabled=${props.factorySend.phase === "drafting"}
-                @click=${() => props.session && props.factorySend?.onSend(props.session.id)}>
-                <span class="session-history-action__label">Send to Factory</span>
-              </button>`
-            : nothing}
           ${renderSuggestedTasksToggle(props)}
           ${renderModelChip(props)}
           ${props.bot ? nothing : renderRunStatus({

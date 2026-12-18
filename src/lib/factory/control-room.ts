@@ -130,16 +130,45 @@ export function laneWorktreeLabel(lane: { worktree?: FactoryWorktreeRef }): stri
   return worktree.branch?.trim() || worktree.path?.trim() || undefined;
 }
 
+/** Derive a concise agent role label when a stage run has no recorded role. */
+export function stageRunRoleLabel(run: { role?: string; route?: string; stageId: string; skill?: string }): string {
+  if (run.role?.trim()) return run.role.trim();
+  const token = (run.route ?? "").trim().toLowerCase() || run.stageId.trim().toLowerCase() || (run.skill ?? "").trim().toLowerCase();
+  if (token === "planner" || token === "plan" || token === "factory-plan") return "Planner";
+  if (token === "worker" || token === "implement" || token === "factory-implement" || token === "build") return "Worker";
+  if (token === "verifier" || token === "verify" || token === "factory-verify" || token === "qa") return "Verifier";
+  if (token === "reviewer" || token === "review" || token === "factory-review") return "Reviewer";
+  if (token === "explorer" || token === "research") return "Explorer";
+  if (token === "pr" || token === "factory-pr") return "PR";
+  if (token === "shepherd" || token === "factory-shepherd") return "Shepherd";
+  const raw = run.route?.trim() || run.stageId.trim() || run.skill?.trim() || "Agent";
+  return raw.slice(0, 1).toUpperCase() + raw.slice(1);
+}
+
 /**
  * One lane's row in the Control Room's list, from the lane's own full record: the summary the state snapshot carries,
  * so a lane a control action just answered takes its place in the list without waiting for the next poll.
  */
 export function laneSummaryOf(lane: FactoryLane): FactoryLaneSummary {
+  const timeline = lane.stageRuns.slice(-24).map((run) => ({
+    id: run.id,
+    stageId: run.stageId,
+    role: stageRunRoleLabel(run),
+    ...(run.route ? { route: run.route } : {}),
+    ...(run.model ? { model: run.model } : {}),
+    attempt: run.attempt,
+    status: run.status,
+    ...(run.startedAt ? { startedAt: run.startedAt } : {}),
+    ...(run.endedAt ? { endedAt: run.endedAt } : {}),
+    ...(run.durationMs !== undefined ? { durationMs: run.durationMs } : {}),
+    ...(run.summary ? { summary: run.summary } : {}),
+    ...(run.decisionId ? { decisionId: run.decisionId } : {}),
+  }));
   return {
     id: lane.id, title: lane.title, group: lane.group, repoDir: lane.repoDir, cwd: lane.cwd,
     pipelineName: lane.pipeline.name, status: lane.status, stageCount: lane.pipeline.stages.length,
     loopCount: laneLoopCount(lane), stageVisits: lane.stageVisits, stageTimeMs: lane.stageTimeMs,
-    transitions: lane.transitions, createdAt: lane.createdAt, updatedAt: lane.updatedAt,
+    transitions: lane.transitions, timeline, createdAt: lane.createdAt, updatedAt: lane.updatedAt,
     ...(lane.currentStageId ? { currentStageId: lane.currentStageId } : {}),
     ...(lane.currentStageStartedAt ? { currentStageStartedAt: lane.currentStageStartedAt } : {}),
     ...(lane.worker ? { worker: lane.worker } : {}),

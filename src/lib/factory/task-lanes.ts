@@ -1,0 +1,278 @@
+/**
+ * Pure view model for the Factory main page's Agent Lanes timeline (AffectUI Agent Lanes port, adapted so each row is
+ * one task/lane and each block along the rolling 30-minute track shows which agent role worked during that span — e.g.
+ * Worker → Reviewer → Worker). Shows every open/active/waiting/paused/idle lane plus terminal lanes that had activity
+ * within the last 30 minutes.
+ */
+import type {
+  FactoryDecision,
+  FactoryLaneStatus,
+  FactoryLaneSummary,
+  FactoryLaneTimelineBlock,
+} from "../../api/schema/factory.ts";
+import { groupLabel, laneStageLabel, stageRunRoleLabel } from "./control-room.ts";
+
+/** Fixed rolling 30-minute window for the Control Room's Agent Lanes timeline. */
+export const TASK_LANES_SPAN_MS = 30 * 60_000;
+
+export type TaskLaneBlockStatus = "done" | "running" | "waiting" | "failed";
+export type TaskLaneRowBadge = "running" | "needs_you" | "idle" | "failed" | "done";
+
+export type TaskLaneBlock = {
+  id: string;
+  laneId: string;
+  stageId: string;
+  stageLabel: string;
+  role: string;
+  model: string;
+  attempt: number;
+  status: TaskLaneBlockStatus;
+  startMs: number;
+  endMs: number;
+  live: boolean;
+  durationMs: number;
+  leftPct: number;
+  widthPct: number;
+  summary: string;
+  decisionId: string | undefined;
+  decision: FactoryDecision | undefined;
+  /** Preceding visible block on the same row, used to draw a hand-off connector between roles. */
+  handoffFromEndPct: number | undefined;
+};
+
+export type TaskLaneRow = {
+  laneId: string;
+  title: string;
+  group: string;
+  groupLabel: string;
+  pipelineName: string;
+  status: FactoryLaneStatus;
+  badge: TaskLaneRowBadge;
+  badgeLabel: string;
+  currentStageLabel: string | undefined;
+  waitingDecisionId: string | undefined;
+  blocks: readonly TaskLaneBlock[];
+  lastActivityMs: number;
+};
+
+export type TaskLaneTick = {
+  label: string;
+  leftPct: number;
+  isNow: boolean;
+};
+
+export type TaskLanesModel = {
+  windowStartMs: number;
+  windowEndMs: number;
+  spanMs: number;
+  ticks: readonly TaskLaneTick[];
+  rows: readonly TaskLaneRow[];
+  runningCount: number;
+  waitingCount: number;
+  idleCount: number;
+};
+
+const TERMINAL_STATUSES = new Set<FactoryLaneStatus>(["completed", "failed", "closed"]);
+
+function parseStamp(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+function blockStatus(raw: FactoryLaneTimelineBlock["status"]): TaskLaneBlockStatus {
+  switch (raw) {
+    case "running":
+    case "pending": return "running";
+    case "waiting_decision": return "waiting";
+    case "failed": return "failed";
+    case "passed": return "done";
+  }
+}
+
+function latestLaneActivityMs(lane: FactoryLaneSummary): number {
+  let latest = parseStamp(lane.updatedAt) ?? parseStamp(lane.createdAt) ?? 0;
+  for (const run of lane.timeline ?? []) {
+    const end = parseStamp(run.endedAt) ?? parseStamp(run.startedAt);
+    if (end !== undefined && end > latest) latest = end;
+  }
+  const currentStart = parseStamp(lane.currentStageStartedAt);
+  if (currentStart !== undefined && currentStart > latest) latest = currentStart;
+  return latest;
+}
+
+/** Whether a lane belongs in the rolling 30m Agent Lanes view: all open/idle lanes, plus terminal lanes active within 30m. */
+export function isVisibleTaskLane(lane: FactoryLaneSummary, nowMs: number, spanMs = TASK_LANES_SPAN_MS): boolean {
+  if (!TERMINAL_STATUSES.has(lane.status)) return true;
+  const cutoff = nowMs - spanMs;
+  const latest = latestLaneActivityMs(lane);
+  return latest >= cutoff;
+}
+
+function buildTicks(spanMs: number): readonly TaskLaneTick[] {
+  const stepMs = 5 * 60_000;
+  const count = Math.max(1, Math.round(spanMs / stepMs));
+  const ticks: TaskLaneTick[] = [];
+  for (let index = 1; index <= count; index += 1) {
+    const remainingMs = spanMs - index * stepMs;
+    const isNow = remainingMs <= 0;
+    const leftPct = (index / count) * 100;
+    const minutes = Math.round(remainingMs / 60_000);
+    ticks.push({
+      label: isNow ? "now" : `-${minutes}m`,
+      leftPct,
+      isNow,
+    });
+  }
+  return ticks;
+}
+
+function deriveRowBadge(lane: FactoryLaneSummary, blocks: readonly TaskLaneBlock[], openDecision: FactoryDecision | undefined): { badge: TaskLaneRowBadge; label: string } {
+  if (lane.status === "waiting_decision" || openDecision !== undefined) return { badge: "needs_you", label: "Needs you" };
+  if (lane.status === "failed" || lane.status === "blocked") return { badge: "failed", label: lane.status === "blocked" ? "Blocked" : "Failed" };
+  if (lane.status === "completed" || lane.status === "closed") return { badge: "done", label: lane.status === "completed" ? "Done" : "Closed" };
+  if (lane.status === "running" && blocks.some((block) => block.status === "running")) return { badge: "running", label: "Running" };
+  if (lane.status === "paused") return { badge: "idle", label: "Idle" };
+  if (lane.status === "queued" || blocks.length === 0) return { badge: "idle", label: "Idle" };
+  return { badge: "running", label: "Running" };
+}
+
+/** Synthesize a single block when a running/waiting lane summary carries no `timeline` array (e.g. legacy payload). */
+function fallbackBlocks(lane: FactoryLaneSummary, nowMs: number): readonly FactoryLaneTimelineBlock[] {
+  if (!lane.currentStageId || lane.status === "paused" || lane.status === "queued") return [];
+  const startedAt = lane.currentStageStartedAt ?? lane.updatedAt ?? lane.createdAt;
+  const status: FactoryLaneTimelineBlock["status"] =
+    lane.status === "waiting_decision" ? "waiting_decision"
+      : lane.status === "failed" ? "failed"
+        : lane.status === "completed" || lane.status === "closed" ? "passed"
+          : "running";
+  return [{
+    id: `${lane.id}:${lane.currentStageId}:current`,
+    stageId: lane.currentStageId,
+    role: stageRunRoleLabel({ stageId: lane.currentStageId }),
+    attempt: lane.stageVisits[lane.currentStageId] ?? 1,
+    status,
+    startedAt,
+    ...(status === "passed" || status === "failed" ? { endedAt: lane.updatedAt || new Date(nowMs).toISOString() } : {}),
+    ...(lane.waitingDecisionId ? { decisionId: lane.waitingDecisionId } : {}),
+  }];
+}
+
+/** Build the Control Room's Agent Lanes model from the state snapshot and current clock. */
+export function buildTaskLanes(
+  lanes: readonly FactoryLaneSummary[],
+  decisions: readonly FactoryDecision[],
+  nowMs: number,
+  spanMs = TASK_LANES_SPAN_MS,
+): TaskLanesModel {
+  const windowEndMs = nowMs;
+  const windowStartMs = nowMs - spanMs;
+  const decisionById = new Map<string, FactoryDecision>();
+  const openDecisionByLane = new Map<string, FactoryDecision>();
+  for (const decision of decisions) {
+    decisionById.set(decision.id, decision);
+    if (decision.status === "open" && !openDecisionByLane.has(decision.laneId)) {
+      openDecisionByLane.set(decision.laneId, decision);
+    }
+  }
+
+  const visible = lanes.filter((lane) => isVisibleTaskLane(lane, nowMs, spanMs));
+  const rows: TaskLaneRow[] = visible.map((lane) => {
+    const rawRuns = (lane.timeline && lane.timeline.length > 0) ? lane.timeline : fallbackBlocks(lane, nowMs);
+    const openDecision = (lane.waitingDecisionId ? decisionById.get(lane.waitingDecisionId) : undefined)
+      ?? openDecisionByLane.get(lane.id);
+
+    const blocks: TaskLaneBlock[] = [];
+    let previousEndPct: number | undefined;
+
+    for (const run of rawRuns) {
+      const startMs = parseStamp(run.startedAt);
+      if (startMs === undefined) continue;
+      const status = blockStatus(run.status);
+      const live = status === "running" || status === "waiting";
+      const rawEndMs = live
+        ? nowMs
+        : (parseStamp(run.endedAt) ?? (run.durationMs !== undefined ? startMs + run.durationMs : startMs + 60_000));
+      const endMs = Math.max(startMs, rawEndMs);
+      // Skip blocks entirely older than the rolling 30m window.
+      if (endMs < windowStartMs) continue;
+
+      const clampedStart = Math.max(windowStartMs, Math.min(windowEndMs, startMs));
+      const clampedEnd = Math.max(clampedStart, Math.min(windowEndMs, endMs));
+      const leftPct = ((clampedStart - windowStartMs) / spanMs) * 100;
+      const rawWidthPct = ((clampedEnd - clampedStart) / spanMs) * 100;
+      // Give settled short spans a minimum readable pill width without overflowing the right edge.
+      const widthPct = Math.min(100 - leftPct, Math.max(rawWidthPct, 4.5));
+      const decisionId = run.decisionId ?? (status === "waiting" ? openDecision?.id : undefined);
+      const decision = decisionId ? decisionById.get(decisionId) : undefined;
+      const durationMs = run.durationMs ?? Math.max(0, endMs - startMs);
+
+      blocks.push({
+        id: run.id,
+        laneId: lane.id,
+        stageId: run.stageId,
+        stageLabel: laneStageLabel(run.stageId),
+        role: run.role?.trim() || stageRunRoleLabel({ stageId: run.stageId, ...(run.route ? { route: run.route } : {}) }),
+        model: run.model?.trim() ?? "",
+        attempt: run.attempt,
+        status,
+        startMs,
+        endMs,
+        live,
+        durationMs,
+        leftPct,
+        widthPct,
+        summary: run.summary?.trim() || (decision ? decision.impact.headline : `${laneStageLabel(run.stageId)} · attempt ${run.attempt}`),
+        decisionId,
+        decision,
+        handoffFromEndPct: previousEndPct,
+      });
+      previousEndPct = Math.min(100, leftPct + widthPct);
+    }
+
+    const { badge, label } = deriveRowBadge(lane, blocks, openDecision?.status === "open" ? openDecision : undefined);
+    return {
+      laneId: lane.id,
+      title: lane.title,
+      group: lane.group,
+      groupLabel: groupLabel(lane.group),
+      pipelineName: lane.pipelineName,
+      status: lane.status,
+      badge,
+      badgeLabel: label,
+      currentStageLabel: lane.currentStageId ? laneStageLabel(lane.currentStageId) : undefined,
+      waitingDecisionId: openDecision?.status === "open" ? openDecision.id : undefined,
+      blocks,
+      lastActivityMs: latestLaneActivityMs(lane),
+    };
+  });
+
+  // Sort rows: Needs you first, then Running, then Failed, then Idle, then Done; newest activity first within a group.
+  const badgePriority: Readonly<Record<TaskLaneRowBadge, number>> = {
+    needs_you: 0,
+    running: 1,
+    failed: 2,
+    idle: 3,
+    done: 4,
+  };
+  rows.sort((left, right) => {
+    const byBadge = badgePriority[left.badge] - badgePriority[right.badge];
+    if (byBadge !== 0) return byBadge;
+    return right.lastActivityMs - left.lastActivityMs;
+  });
+
+  const runningCount = rows.filter((row) => row.badge === "running").length;
+  const waitingCount = rows.filter((row) => row.badge === "needs_you").length;
+  const idleCount = rows.filter((row) => row.badge === "idle").length;
+
+  return {
+    windowStartMs,
+    windowEndMs,
+    spanMs,
+    ticks: buildTicks(spanMs),
+    rows,
+    runningCount,
+    waitingCount,
+    idleCount,
+  };
+}
