@@ -723,19 +723,17 @@ function renderWorkerPicker(props: HomeProps) {
 }
 
 /** The mode this session will start on, drawn as one quiet switch on the form itself: the two modes sit side by side,
- * so the operator reads the choice without opening the model chip and changes it with one click rather than a menu. The
- * line under it says what the pressed mode does, so the switch is never two words with no consequence: the chosen
- * mode's sentence is announced when it changes, and every option carries its own as a tooltip. */
+ * so the operator reads the choice without opening the model chip and changes it with one click rather than a menu. It is
+ * a single pill in the chip row, the height every other pick in that row is: a sentence printed under it made the row
+ * taller than its neighbours and pushed the checkout pick onto a line of its own, so each option carries its own sentence
+ * as a tooltip instead, and the composer's Autonomy group keeps the printed line for the popover that has room for it. */
 function renderAutonomySwitch(props: HomeProps) {
   const mode = props.launchAutonomous;
-  return html`<div class="new-session-page__autonomy">
-    <div class="new-session-page__autonomy-switch" role="group" aria-label="Choose autonomy mode" data-testid="new-session-autonomy-switch">
-      ${AUTONOMY_CHOICES.map(([value, text]) => html`<button type="button" class="new-session-page__autonomy-option" data-autonomy-option=${value}
-        aria-pressed=${String(mode === value)} ?disabled=${props.launching}
-        data-hui-tooltip=${autonomyDescription(value)}
-        @click=${() => { if (mode !== value) props.onSelectLaunchAutonomous(value); }}>${text}</button>`)}
-    </div>
-    <p class="new-session-page__autonomy-hint" aria-live="polite">${autonomyDescription(mode)}</p>
+  return html`<div class="new-session-page__autonomy-switch" role="group" aria-label="Choose autonomy mode" data-testid="new-session-autonomy-switch">
+    ${AUTONOMY_CHOICES.map(([value, text]) => html`<button type="button" class="new-session-page__autonomy-option" data-autonomy-option=${value}
+      aria-pressed=${String(mode === value)} ?disabled=${props.launching}
+      data-hui-tooltip=${autonomyDescription(value)}
+      @click=${() => { if (mode !== value) props.onSelectLaunchAutonomous(value); }}>${text}</button>`)}
   </div>`;
 }
 

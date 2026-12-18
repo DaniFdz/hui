@@ -6649,3 +6649,17 @@ and Live Tree* (2026-12-14); the rest of that decision stands.
 - **Archived parents no longer promote their children as roots.** When archived sessions are excluded (the bot panel's
   Work Tree), a session whose parent chain reaches an archived session leaves the index with it instead of appearing as
   a new top-level tree; a parent id that is simply missing still leaves its child a root.
+
+### New Session's autonomy switch carries its words as tooltips (2026-12-18)
+
+The owner looked at New Session's chip row and found the autonomy switch ruined it: the sentence printed under it made
+the row taller than its other picks, centered the picks against a two-line block and pushed the checkout pick onto a
+line of its own. This revises the "Each mode says what it does, in one sentence" bullet of *New Session names its
+autonomy mode on the form* (2026-12-14) for the form; what it says about the composer's Autonomy group stands.
+
+- **The form's switch prints no sentence.** The two options sit in the pill the other picks keep, so the row is one
+  line again and every control in it shares one height. Each option carries its own sentence as a `data-hui-tooltip`,
+  on hover and focus.
+- **The composer's Autonomy group keeps its printed line**, under the choices in the popover, which has the room for it.
+- **On the phone's card the switch gives every option an even column** of the row it takes, drawn from the number of
+  options it holds rather than a count written into the stylesheet.

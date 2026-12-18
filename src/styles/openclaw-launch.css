@@ -41,9 +41,9 @@
   .new-session-page__triggers .new-session-page__directory-picker { grid-area: 1 / 2; }
   .new-session-page__triggers .new-session-page__worker-picker { grid-area: 2 / 1; }
   .new-session-page__triggers .new-session-page__group-picker:not(.new-session-page__worker-picker) { grid-area: 2 / 2; justify-self: end; }
-  /* The autonomy choices are three cuts of one decision, so they share the card's width evenly instead of hugging the
-     left edge and leaving the rest of the row empty. */
-  .new-session-page__triggers .new-session-page__autonomy-switch { grid-area: 3 / 1 / 4 / 3; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  /* The autonomy choices are cuts of one decision, so they share the card's width evenly instead of hugging the
+     left edge and leaving the rest of the row empty: one column per option, whatever number the switch holds. */
+  .new-session-page__triggers .new-session-page__autonomy-switch { grid-area: 3 / 1 / 4 / 3; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); width: 100%; }
   .new-session-page__triggers .new-session-page__autonomy-option { padding-inline: 0; }
   .new-session-page__triggers > .new-session-page__select:not(.new-session-page__trigger) { grid-column: 1 / 3; }
   .new-session-page__composer { width: 100%; margin: 0; }
