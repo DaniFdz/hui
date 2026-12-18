@@ -685,9 +685,23 @@ export const FactoryAnswerDecisionRequest = Type.Object({
 }, { $id: "FactoryAnswerDecisionRequest" });
 export type FactoryAnswerDecisionRequest = Static<typeof FactoryAnswerDecisionRequest>;
 
+/** What carrying an answered card's choice into the lane's leader conversation did: the message went out, or why
+ * not. The answer itself is recorded either way. */
+export const FactoryDecisionAnswerDelivery = Type.Object({
+  delivered: Type.Boolean(),
+  /** The leader conversation the message went to, when the lane has one. */
+  sessionId: Type.Optional(Type.String()),
+  /** Why the message did not go out; the answer itself is recorded either way. */
+  error: Type.Optional(Type.String()),
+}, { $id: "FactoryDecisionAnswerDelivery" });
+export type FactoryDecisionAnswerDelivery = Static<typeof FactoryDecisionAnswerDelivery>;
+
 export const FactoryAnswerDecisionResponse = Type.Object({
   decision: FactoryDecision,
   lane: FactoryLane,
+  /** What carrying the answer to the lane's leader conversation did, when the answer carried one: a card the lane
+   * waited on re-enters the leader with a fresh stage brief, and any other card's choice is delivered as a message. */
+  delivery: Type.Optional(FactoryDecisionAnswerDelivery),
 }, { $id: "FactoryAnswerDecisionResponse" });
 export type FactoryAnswerDecisionResponse = Static<typeof FactoryAnswerDecisionResponse>;
 

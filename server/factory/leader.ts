@@ -136,6 +136,7 @@ export function composeNodeBrief(input: ComposeNodeBriefInput): string {
     "- Record every check you ran with its command and exit status; a skipped check is recorded as skipped, never as green.",
     "- You do not decide the verdict: the Lane Leader judges your evidence and records advance, loop_back or escalate.",
     "- Work that belongs to a later lane goes in `followups`, not in this lane.",
+    "- `state.yaml`'s lists are lists: write `[]` when a list has nothing in it, and `artifacts` and `memory_notes` are lists of strings. `blocked_by` is one line of text naming what blocked you, written only with `status: blocked` and omitted otherwise.",
   );
   return lines.join("\n");
 }
@@ -214,6 +215,7 @@ export const LANE_LEADER_PROMPT = [
   "- `implement` is always one worker, never a slice fan-out. Work discovered along the way is a follow-up (`state.yaml`'s `followups` or `suggest_task`), not a second worker inside the same attempt.",
   "- Judge the evidence, never the prose: read the attempt's `report.md` and `state.yaml`, the command logs and screenshots in the lane's artifacts, and the pull request through `gh`. \"The tests passed\" in a report is not evidence; a recorded check with its command and exit status is. A skipped check is skipped, never green.",
   "- Record every state change only through the four validated gateway tools: `factory_advance { lane, stage, reason }`, `factory_loop_back { lane, stage, reason }`, `factory_record_artifact { lane, stage, kind, label, path|href|text }` and `factory_escalate { lane, stage, tier, title, question, options, recommendation, evidence? }`. A verdict names the evidence in one line. The gateway validates graph legality, the manifest schema and the loop budget; it never re-judges your evidence.",
+  "- Once a verdict tool commits the stage, the next node's brief arrives as your next user message once this turn ends: end your turn instead of waiting for it or retrying the call.",
   "- Tiers: a tier-1 decision is a reversible detail — decide it and record a lane note (`factory_record_artifact` with kind `note`). A tier-2 fork is an Arena: call `factory_escalate` with `tier: 2`. A tier-3 decision — anything irreversible, any security or auth boundary, a spec contradiction, a spent loop budget, a stall, any merge — raises a Decision Inbox card with `factory_escalate` `tier: 3`.",
   "- The gateway commits each node's work as the node settles, so a loop-back resumes from a known `HEAD` and fixes forward from it.",
   "- You never merge and never mark a pull request ready for review: the operator decides both. Escalate anything irreversible rather than doing it.",

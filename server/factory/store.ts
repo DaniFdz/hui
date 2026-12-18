@@ -15,7 +15,9 @@
  * reach a prototype. Lanes, decisions, artifacts, follow-ups, drafts and group bindings all live in that one document;
  * a draft or a follow-up that no longer makes sense on a read is dropped rather than guessed at, and a lane read back
  * without a leader session or a pause simply has neither. A stage that finished with accepted `memory_notes` hands them,
- * once the transition is committed, to an optional memory sink whose own failure can never undo the commit.
+ * once the transition is committed, to an optional memory sink whose own failure can never undo the commit. A verdict
+ * never lands apart from the transition it belongs to: settling a stage and taking a loop arc each commit in one write,
+ * so an operator pause can never fall between a recorded verdict and the stage it judged.
  */
 import { randomUUID } from "node:crypto";
 import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -393,21 +395,49 @@ export class FactoryStore {
       finishedStageId = input.stageId ?? state.lanes.find((each) => each.id === input.laneId)?.currentStageId ?? "";
       return completeStage(state, input, ctx);
     });
-    const notes = input.manifest?.memory_notes;
-    // Only a committed transition reaches the sink, and a sink that throws or rejects cannot undo it: the lane the
-    // store answered is the one it committed.
-    if (this.#memory !== undefined && notes !== undefined && notes.length > 0) {
-      try {
-        await this.#memory({ laneId: lane.id, stageId: finishedStageId, repoDir: lane.repoDir, notes: [...notes] });
-      } catch {
-        // A sink's own failure cannot undo a committed transition.
-      }
-    }
+    await this.#remember(lane, finishedStageId, input.manifest?.memory_notes);
     return lane;
+  }
+
+  /**
+   * Record a leader's verdict and finish the stage it judged in one write. Recorded as two updates, a pause landing
+   * between them left the verdict committed and the completion refused; here the pair commits together or not at all,
+   * so a paused lane refuses both and leaves its verdicts and its running stage as they were.
+   */
+  async settleStage(input: { verdict: RecordVerdictInput; completion: CompleteStageInput }): Promise<{ verdict: FactoryVerdict; lane: FactoryLane }> {
+    // The stage that finished is read before the transition advances the lane, as `completeStage` reads it.
+    let finishedStageId = "";
+    const settled = await this.update((state, ctx) => {
+      finishedStageId = input.completion.stageId ?? state.lanes.find((each) => each.id === input.completion.laneId)?.currentStageId ?? "";
+      const recorded = recordVerdict(state, input.verdict, ctx);
+      const finished = completeStage(state, input.completion, ctx);
+      return { value: { verdict: recorded.value, lane: finished.value }, events: [...recorded.events, ...finished.events] };
+    });
+    await this.#remember(settled.lane, finishedStageId, input.completion.manifest?.memory_notes);
+    return settled;
   }
 
   async loopTo(input: LoopToInput): Promise<FactoryLane> {
     return this.update((state, ctx) => loopTo(state, input, ctx));
+  }
+
+  /**
+   * Take one loop arc and record its `loop_back` verdict in one write. An arc whose budget is spent moves nothing:
+   * `loopTo` raises its escalation card instead of counting the arc, and no verdict is recorded for an arc that was
+   * never taken, so the answer comes back with the lane alone and no `verdict`.
+   */
+  async loopWithVerdict(input: { loop: LoopToInput; verdict: RecordVerdictInput }): Promise<{ verdict?: FactoryVerdict; lane: FactoryLane }> {
+    return this.update<{ verdict?: FactoryVerdict; lane: FactoryLane }>((state, ctx) => {
+      // What the arc costs the lane is its loop count: `loopTo` advances it when it takes the arc and leaves it alone
+      // when the budget is spent.
+      const countsBefore = { ...(state.lanes.find((each) => each.id === input.loop.laneId)?.loopCounts ?? {}) };
+      const looped = loopTo(state, input.loop, ctx);
+      const lane = looped.value;
+      const advanced = Object.entries(lane.loopCounts).some(([key, count]) => count !== (countsBefore[key] ?? 0));
+      if (!advanced) return { value: { lane }, events: looped.events };
+      const recorded = recordVerdict(state, input.verdict, ctx);
+      return { value: { verdict: recorded.value, lane }, events: [...looped.events, ...recorded.events] };
+    });
   }
 
   async escalate(input: EscalateInput): Promise<FactoryDecision> {
@@ -506,6 +536,18 @@ export class FactoryStore {
       }
       return { value: { ...clean }, events: [] };
     });
+  }
+
+  /** Hand a finished stage's accepted `memory_notes` to the memory sink, once the transition that recorded them is
+   * committed. Only a committed transition reaches the sink, and a sink that throws or rejects cannot undo it: the lane
+   * the store answered is the one it committed. */
+  async #remember(lane: FactoryLane, finishedStageId: string, notes: readonly string[] | undefined): Promise<void> {
+    if (this.#memory === undefined || notes === undefined || notes.length === 0) return;
+    try {
+      await this.#memory({ laneId: lane.id, stageId: finishedStageId, repoDir: lane.repoDir, notes: [...notes] });
+    } catch {
+      // A sink's own failure cannot undo a committed transition.
+    }
   }
 
   #load(): Promise<FactoryState> {

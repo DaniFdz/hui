@@ -675,6 +675,14 @@ export class FactoryController implements ReactiveController {
     this.#host.requestUpdate();
   };
 
+  /** The collapsed rail's jump control: shows that view and expands the sidebar in one update. */
+  showSidebar = (view: FactorySidebarView): void => {
+    if (view === this.sidebarView && !this.sidebarCollapsed) return;
+    this.sidebarView = view;
+    this.sidebarCollapsed = false;
+    this.#host.requestUpdate();
+  };
+
   /** The Quick Task form's worktree choice, held here so a re-render keeps the switch where the operator left it. */
   setQuickTaskWorktree = (checked: boolean): void => {
     if (checked === this.quickTaskWorktree) return;

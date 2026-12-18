@@ -7334,6 +7334,9 @@
         },
         "lane": {
           "$ref": "#/$defs/FactoryLane"
+        },
+        "delivery": {
+          "$ref": "#/$defs/FactoryDecisionAnswerDelivery"
         }
       }
     },
@@ -8148,6 +8151,23 @@
           "type": "string"
         },
         "requestId": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryDecisionAnswerDelivery": {
+      "type": "object",
+      "required": [
+        "delivered"
+      ],
+      "properties": {
+        "delivered": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "error": {
           "type": "string"
         }
       }
@@ -21256,6 +21276,7 @@
       "FactoryCrewSubagent",
       "FactoryDecision",
       "FactoryDecisionAnswer",
+      "FactoryDecisionAnswerDelivery",
       "FactoryDecisionEvidence",
       "FactoryDecisionHeader",
       "FactoryDecisionImpact",

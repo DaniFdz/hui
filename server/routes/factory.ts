@@ -22,6 +22,7 @@
  * `labs.factory` is off, like every factory route: the Labs gate above runs before their path is looked at.
  */
 import { reply, type JsonResult, type RouteRequest } from "../http/route.ts";
+import { SessionBusyError } from "../sessions/live-sessions.ts";
 import {
   FactoryAnswerDecisionResponse,
   FactoryChiefResponse,
@@ -216,6 +217,8 @@ function failure(error: unknown, fallback: string): JsonResult {
   const message = error instanceof Error ? error.message : fallback;
   if (error instanceof FactoryNotFoundError) return reply(FactoryError, { error: message, code: "not-found" }, 404);
   if (error instanceof FactoryConflictError) return reply(FactoryError, { error: message, code: "conflict" }, 409);
+  // A steer or a resume racing a leader conversation that is busy is a conflict, never a 500.
+  if (error instanceof SessionBusyError) return reply(FactoryError, { error: message, code: "conflict" }, 409);
   if (error instanceof DraftSpecError) return reply(FactoryError, { error: message, code: "draft-failed" }, 400);
   if (error instanceof PipelineValidationError) return reply(FactoryError, { error: message, code: "pipeline-invalid" }, 400);
   if (error instanceof WorkerPoolValidationError) return reply(FactoryError, { error: message, code: "worker-pool-invalid" }, 400);
@@ -753,12 +756,12 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const text = trimmed(raw["text"]);
     if (optionId === undefined && text === undefined) throw new FactoryValidationError("An answer needs an option or some text.");
     const requestId = trimmed(raw["requestId"]);
-    const { decision, lane } = await deps.engine.answerDecision(id, {
+    const { decision, lane, delivery } = await deps.engine.answerDecision(id, {
       ...(optionId !== undefined ? { optionId } : {}),
       ...(text !== undefined ? { text } : {}),
       ...(requestId !== undefined ? { requestId } : {}),
     });
-    return reply(FactoryAnswerDecisionResponse, { decision, lane });
+    return reply(FactoryAnswerDecisionResponse, { decision, lane, ...(delivery !== undefined ? { delivery } : {}) });
   }
 
   async function pipelines(request: RouteRequest): Promise<JsonResult> {

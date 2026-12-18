@@ -55,6 +55,8 @@ import type { FactoryWorktreeRisk } from "../factory/worktrees.ts";
 import { runGit } from "../git/worktrees.ts";
 import { normalizeSettings, type Settings } from "../hui-settings.ts";
 import type { FactoryActiveLane, FactoryWorkerView } from "../factory/worker-pools.ts";
+import { SessionBusyError } from "../sessions/live-sessions.ts";
+import type { FactorySessionDelivery } from "../factory/engine.ts";
 import type { runPiUtilityPrompt } from "../runtimes/pi.ts";
 
 const root = await mkdtemp(join(tmpdir(), "hui-factory-routes-"));
@@ -110,6 +112,9 @@ type HarnessOptions = {
   /** Whether a recorded General Chief session still exists; by default every conversation this harness created is
    * still there, and one a test forgot is replaced by the next ensure. */
   sessionExists?: (sessionId: string) => Promise<boolean>;
+  /** What the lane leader's conversation answers a delivery with: a port that refuses the text, as a conversation with
+   * no runtime that can take it does. By default every delivery is accepted as `sent`. */
+  deliver?: (sessionId: string, text: string) => Promise<FactorySessionDelivery>;
 };
 
 let counter = 0;
@@ -161,9 +166,10 @@ function harness(options: HarnessOptions = {}) {
         leaders += 1;
         return { id: `leader-${leaders}` };
       },
-      prompt: async (_sessionId, text) => {
+      deliver: options.deliver ?? (async (_sessionId, text) => {
         leaderPrompts.push(text);
-      },
+        return "sent";
+      }),
       live: async () => false,
       exists: async () => true,
       parentOf: async () => undefined,
@@ -976,6 +982,7 @@ test("answering a decision card puts its lane back to work, idempotently and wit
   assert.ok(answered.decision.answeredAt);
   assert.equal(answered.lane.status, "running");
   assert.equal(answered.lane.waitingDecisionId, undefined);
+  assert.deepEqual(answered.delivery, { delivered: true, sessionId: lane.leaderSessionId }, "the answer reports the re-entry's brief");
 
   // A resend of the same request id, or the same choice, is answered with the recorded answer.
   const resent = await handle(request("POST", `/__hui/factory/decisions/${decision.id}/answer`, { optionId: "abort", requestId: "r1" }));
@@ -1002,6 +1009,7 @@ test("answering a decision card puts its lane back to work, idempotently and wit
   expectSchema(FactoryAnswerDecisionResponse, freeform?.body);
   assert.equal((freeform!.body as FactoryAnswerDecisionResponse).decision.answer?.text, "use beta");
   assert.equal((freeform!.body as FactoryAnswerDecisionResponse).lane.status, "running");
+  assert.deepEqual((freeform!.body as FactoryAnswerDecisionResponse).delivery, { delivered: true, sessionId: other.leaderSessionId }, "a card the lane did not wait on reports its message's delivery");
 
   // Refusals: nothing to answer with, an unknown option, an unknown card and a dismissed card.
   refused(await handle(request("POST", `/__hui/factory/decisions/${decision.id}/answer`, {})), 400, "invalid-request");
@@ -1466,6 +1474,20 @@ test("pausing, resuming, steering and taking over a lane answer its ledger and i
   assert.equal((await handle(request("POST", `/__hui/factory/lanes/${finished.id}/close`, {})))?.status, 200);
   refused(await handle(request("POST", `/__hui/factory/lanes/${finished.id}/steer`, { text: "still there?" })), 409, "conflict");
   refused(await handle(request("POST", `/__hui/factory/lanes/${finished.id}/pause`, {})), 409, "conflict");
+});
+
+test("steering a lane whose leader conversation cannot take the message is a conflict, never a 500", async () => {
+  const { handle } = harness({
+    // The leader conversation is disconnected: there is no runtime to take a message. `deliver` throws what a busy
+    // session throws, and the route answers it as a conflict the operator can retry.
+    deliver: async () => {
+      throw new SessionBusyError("HUI is disconnected from the machine this session runs on. Reconnect it to continue.");
+    },
+  });
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Unreachable leader", prompt: "Do the work.", cwd: repo, worktree: false })));
+  assert.equal(lane.status, "running", "the lane itself is recorded even though its first brief could not be delivered");
+  const conflict = refused(await handle(request("POST", `/__hui/factory/lanes/${lane.id}/steer`, { text: "Go on." })), 409, "conflict");
+  assert.match(conflict.error, /HUI is disconnected/u);
 });
 
 test("draft-spec compiles a session through the injected compiler and drafts read back unclaimed", async () => {
