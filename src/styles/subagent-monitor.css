@@ -215,26 +215,26 @@ hui-subagent-monitor {
 
 /* ── Lane ─────────────────────────────────────────────────────────────────── */
 
+/* The lane is a flat row like an activity trail's step row (chat-reasoning-summary.css): its 20px tile, what the
+   child is doing and its clock, with the same 4px inset the finished rows below use so every tile in the card starts
+   on one edge. No border and no box of its own: a rounded box inside the card's rounded box read as a second card,
+   and the state speaks through the tile's ink and the waiting and failed lines' colour instead. */
 .hui-subagent-monitor__well {
   display: flex;
   align-items: center;
   gap: 8px;
   box-sizing: border-box;
   min-width: 0;
-  min-height: 44px;
-  padding: 6px 10px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--bg) 55%, var(--card));
+  min-height: 32px;
+  padding: 3px 4px;
 }
 
-.hui-subagent-monitor__well[data-status="waiting"] {
-  border-color: color-mix(in srgb, var(--warn) 35%, var(--border));
-  background: var(--warn-subtle);
+.hui-subagent-monitor__well[data-status="waiting"] .hui-subagent-monitor__well-label {
+  color: color-mix(in srgb, var(--warn) 88%, var(--text));
 }
 
-.hui-subagent-monitor__well[data-status="failed"] {
-  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+.hui-subagent-monitor__well[data-status="failed"] .hui-subagent-monitor__well-label {
+  color: color-mix(in srgb, var(--danger) 80%, var(--text));
 }
 
 .hui-subagent-monitor__tile {
@@ -244,7 +244,7 @@ hui-subagent-monitor {
   justify-content: center;
   width: 20px;
   height: 20px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--text) 7%, transparent);
   color: color-mix(in srgb, var(--tool-mark, var(--muted)) var(--tool-mark-ink), var(--text));
 }
@@ -271,7 +271,7 @@ hui-subagent-monitor {
 }
 
 /* A running step's lane is a control of its own: the tile and the label are one button with no chrome, so the lane's
-   layout and its clock stay exactly where they were. */
+   layout and its clock stay exactly where they were. It rounds like the trail's step rows it sits beside. */
 .hui-subagent-monitor__well-btn {
   display: flex;
   flex: 1 1 auto;
@@ -280,14 +280,19 @@ hui-subagent-monitor {
   box-sizing: border-box;
   min-width: 0;
   min-height: 24px;
-  padding: 0;
+  margin-inline: -4px;
+  padding: 0 4px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: transparent;
   color: inherit;
   font: inherit;
   text-align: start;
   cursor: pointer;
+}
+
+.hui-subagent-monitor__well-btn:hover {
+  background: var(--bg-hover);
 }
 
 .hui-subagent-monitor__well-copy {
@@ -325,10 +330,7 @@ hui-subagent-monitor {
   white-space: nowrap;
 }
 
-.hui-subagent-monitor__well[data-status="waiting"] .hui-subagent-monitor__clock {
-  /* The waiting lane's own warm tint lifts the surface: the muted clock lands at 4.42:1 there. */
-  color: color-mix(in srgb, var(--muted) 60%, var(--text));
-}
+/* The lane paints no surface of its own, so the clock keeps the muted ink it reads at in both themes. */
 
 /* ── Time strip ───────────────────────────────────────────────────────────── */
 
@@ -428,7 +430,7 @@ hui-subagent-monitor {
   height: 30px;
   padding: 0 4px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text);
   font: inherit;
@@ -463,15 +465,14 @@ hui-subagent-monitor {
 
 /* ── Step details ─────────────────────────────────────────────────────────── */
 
+/* An opened step's facts sit under its row the way an activity trail's step body does: plain inset copy, no second
+   bordered box inside the card. */
 .hui-subagent-monitor__details {
   display: grid;
   gap: 7px;
   box-sizing: border-box;
   min-width: 0;
-  padding: 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--bg) 45%, var(--card));
+  padding: 6px 4px 2px;
 }
 
 .hui-subagent-monitor__details-head {
@@ -744,6 +745,11 @@ hui-subagent-monitor {
 /* ── Coarse pointers and narrow content ───────────────────────────────────── */
 
 @media (pointer: coarse) {
+  .hui-subagent-monitor__well {
+    /* A running step's lane is a control: it keeps a finger-sized row when the card has the room. */
+    min-height: 36px;
+  }
+
   .hui-subagent-monitor__fold,
   .hui-subagent-monitor__details-close {
     width: 36px;

@@ -364,7 +364,7 @@ test("the card's stylesheet blurs nothing, stops its motion, and fits the popove
   assert.match(styles, /@media \(pointer: coarse\) \{[^]*?min-height: 36px;/u, "coarse pointers get 36px targets where the card has room");
   assert.match(styles, /\.hui-subagent-monitor__fold:focus-visible[^}]*outline: 2px solid var\(--ring\);/su, "keyboard focus stays visible");
   assert.match(styles, /\.chat-run-status__monitors \{[^}]*display: grid;[^}]*gap: 8px;/su, "the Helpers section spaces its cards");
-  assert.match(styles, /\.hui-subagent-monitor__well \{[^}]*min-height: 44px;/su, "the lane is 44px tall");
+  assert.match(styles, /\.hui-subagent-monitor__well \{[^}]*min-height: 32px;/su, "the lane is a flat row, not a box");
   assert.match(styles, /\.hui-subagent-monitor__face \{[^}]*width: 30px;[^}]*height: 30px;/su, "the face tile is 30px");
   // The details head gives its room to the step label, never to the tool.
   assert.match(styles, /\.hui-subagent-monitor__details-label \{[^}]*flex: 1 1 auto;[^}]*min-width: 0;/su, "the step label absorbs the shrink");
@@ -382,6 +382,18 @@ test("the card's stylesheet blurs nothing, stops its motion, and fits the popove
   assert.match(styles, /:root:where\(\[data-theme-mode="light"\]\) hui-subagent-monitor \{[^}]*--tool-mark-ink: 45%;/su);
   assert.match(styles, /\.hui-subagent-monitor__tile \{[^}]*color: color-mix\(in srgb, var\(--tool-mark, var\(--muted\)\) var\(--tool-mark-ink\), var\(--text\)\);/su);
   assert.match(styles, /\.hui-subagent-monitor__mark \{[^}]*color: color-mix\(in srgb, var\(--tool-mark, var\(--muted\)\) var\(--tool-mark-ink\), var\(--text\)\);/su);
+  // The card follows the activity trail's pattern (styles/chat-reasoning-summary.css): flat rows inside the one card,
+  // the same radii tokens as the trail's rows and tiles, and no bordered box nested inside the card's own corners.
+  assert.match(styles, /\.hui-subagent-monitor \{[^}]*border-radius: var\(--radius-md\);/su, "the card rounds with the app's tokens");
+  assert.match(styles, /\.hui-subagent-monitor__bar \{[^}]*border-radius: var\(--radius-md\);/su, "a folded card is the same box folded");
+  for (const flat of ["__well", "__details"]) {
+    const rule = new RegExp(`\\.hui-subagent-monitor${flat} \\{([^}]*)\\}`, "su").exec(styles)?.[1] ?? "";
+    assert.ok(rule, `${flat} keeps a rule of its own`);
+    assert.doesNotMatch(rule, /(?:^|[;\\s])(?:border(?:-[a-z-]+)?|background(?:-color)?)\\s*:/u, `${flat} is a flat row, never a box inside the card`);
+  }
+  assert.match(styles, /\.hui-subagent-monitor__step-btn \{[^}]*border-radius: var\(--radius-md\);/su, "a step row rounds like a trail row");
+  assert.match(styles, /\.hui-subagent-monitor__well-btn \{[^}]*border-radius: var\(--radius-md\);/su, "a running step's lane rounds like a trail row too");
+  assert.match(styles, /\.hui-subagent-monitor__tile \{[^}]*border-radius: var\(--radius-sm\);/su, "the 20px tool tile matches the trail's step icon");
   // A running or failed segment's own rule outranks the bare segment in the reduced-motion reset unless it matches.
   assert.match(styles, /@media \(prefers-reduced-motion: reduce\) \{[^}]*\.hui-subagent-monitor__seg\[data-state\]/su, "the segment's state rule loses to the reset");
   assert.match(styles, /\.hui-subagent-monitor__bar-chevron \{[^}]*flex: none;/su, "the folded bar draws its expand affordance");
