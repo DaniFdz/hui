@@ -228,6 +228,7 @@ test("suggest_task cards become follow-ups carrying the card's fix, filed under 
       stage: SUGGEST_TASK_STAGE,
       title: "Extract the retry helper",
       problem: "The retry loop is written twice.\n\nFix: Move it into lib/retry.ts.",
+      fix: "Move it into lib/retry.ts.",
       severity: "suggestion",
       files: [],
     },

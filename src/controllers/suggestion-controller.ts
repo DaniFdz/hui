@@ -94,6 +94,11 @@ export class SuggestionController {
     this.#deps.paneRegistryChanged();
   }
 
+  /** Ensures Jira connection status has been checked at least once (used by Factory Follow-ups). */
+  ensureJiraKnown(): void {
+    this.#ensureJiraConnectionKnown();
+  }
+
   /** The rows need to know whether Jira is connected; checked once per page
    * load, and again after the Integrations page changes it. */
   #ensureJiraConnectionKnown(): void {

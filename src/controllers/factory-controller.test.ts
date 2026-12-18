@@ -761,14 +761,14 @@ test("pipelines, worker pools, saving them and the worker selection each talk to
 
 test("the sidebar collapses and switches its view, a rail jump expands it on that view, and a repeated choice redraws nothing", () => {
   const h = harness();
-  h.controller.toggleSidebar();
   assert.equal(h.controller.sidebarCollapsed, true);
   h.controller.toggleSidebar();
   assert.equal(h.controller.sidebarCollapsed, false);
+  h.controller.toggleSidebar();
+  assert.equal(h.controller.sidebarCollapsed, true);
   h.controller.chooseSidebarView("quick");
   assert.equal(h.controller.sidebarView, "quick");
   // The collapsed rail's jump: the view it names, and the panel expanded again, in one update.
-  h.controller.toggleSidebar();
   assert.equal(h.controller.sidebarCollapsed, true);
   const jumped = h.host.updates;
   h.controller.showSidebar("chief");

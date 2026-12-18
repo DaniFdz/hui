@@ -497,6 +497,7 @@ test("one seam draws each overlay surface's Web Awesome markup, and no view draw
     .map(({ name }) => name)
     .sort();
   assert.deepEqual(actionDialogs, [
+    "src/components/factory-new-lane-dialog.ts",
     "src/components/factory-send-dialog.ts",
     "src/components/fork-dialog.ts",
     "src/components/jira-create-dialog.ts",
@@ -910,8 +911,8 @@ test("one app owns the visible slot, and every embedded app it draws is handed t
     .flatMap(({ name, source }) => openingTags(source, "hui-app").map((tag) => ({ name, tag })));
   assert.deepEqual(
     drawing.map(({ name }) => name).sort(),
-    ["src/hui-app.ts", "src/views/session-pane.ts"],
-    "the split pane and the bot workspace draw embedded apps",
+    ["src/hui-app.ts", "src/hui-app.ts", "src/views/session-pane.ts"],
+    "the split pane, the bot workspace and the Factory Chief popover draw embedded apps",
   );
   assert.deepEqual(
     drawing.filter(({ tag }) => !bindsShellToast(tag)).map(({ name }) => name),
