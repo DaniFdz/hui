@@ -182,6 +182,8 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     sidebarView: "chief",
     quickTaskWorktree: true,
     onQuickTaskWorktree: () => undefined,
+    quickTaskError: "",
+    quickTaskPending: false,
     chief: {
       sessionId: "chief-session",
       created: false,
@@ -241,7 +243,8 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     onLoadCrew: () => undefined,
     onLoadMemory: () => undefined,
     onClearMemory: () => undefined,
-    onCreateLane: () => undefined,
+    onCreateLane: async () => false,
+    onClearQuickTaskError: () => undefined,
     onLoadPipelines: () => undefined,
     onLoadPools: () => undefined,
     onCheckSelection: () => undefined,
@@ -474,6 +477,51 @@ test("the Quick Task view draws one prompt, the three pickers and the worktree s
   assert.match(sidebar, /role=group aria-label=Factory sidebar views/u);
   assert.match(sidebar, /data-view=chief aria-pressed=false[\s\S]{0,120}?>Chief & Crew/u);
   assert.match(sidebar, /data-view=quick aria-pressed=true[\s\S]{0,120}?>Quick task/u);
+});
+
+test("a refused Quick Task says why once, in the form, while another action's failure stays the page's banner", () => {
+  const refused = draw({ sidebarView: "quick", quickTaskError: "This group has no project directory." });
+  const form = refused.slice(refused.indexOf("data-testid=factory-quick-task"));
+  const alerts = [...form.matchAll(/role=alert[^>]*>([^<]*)/gu)].map((match) => match[1]!.trim()).filter((text) => text !== "");
+  assert.deepEqual(alerts, ["This group has no project directory."], "one alert carries the refusal, in the form");
+  assert.match(form, /data-testid=factory-quick-error>This group has no project directory\./u);
+  assert.doesNotMatch(refused, /data-testid=factory-action-error/u, "the page's action banner does not repeat it");
+  assert.doesNotMatch(form, /data-testid=factory-action-notice/u);
+
+  // An action that is not the Quick Task's keeps the page's own banner, and the form says nothing of it.
+  const failed = draw({ sidebarView: "quick", actionError: "The lane could not be paused.", quickTaskError: "" });
+  assert.match(failed, /data-testid=factory-action-error>The lane could not be paused\./u);
+  const quiet = failed.slice(failed.indexOf("data-testid=factory-quick-task"));
+  assert.doesNotMatch(quiet, /factory-quick-error/u, "the form carries no sentence it did not refuse");
+});
+
+test("a Quick Task launch in flight rests the form's controls", () => {
+  const html = draw({ sidebarView: "quick", quickTaskPending: true, actionNotice: "" });
+  const form = html.slice(html.indexOf("data-testid=factory-quick-task"));
+  assert.match(form, /<button type=submit class=btn primary \?disabled=true>Starting…<\/button>/u);
+  assert.match(form, /<textarea class=input factory-quick__prompt id=factory-quick-prompt name=prompt rows=4 placeholder=One prompt[^>]*\?disabled=true>/u);
+  const idleHtml = draw({ sidebarView: "quick" });
+  const idle = idleHtml.slice(idleHtml.indexOf("data-testid=factory-quick-task"));
+  assert.doesNotMatch(idle, /Starting…/u, "the idle form offers Start lane");
+  assert.match(idle, /<button type=submit class=btn primary \?disabled=>Start lane<\/button>/u);
+});
+
+test("the Quick Task submit path awaits the launch and resets the form only once the lane started", () => {
+  // No DOM in Node: the handler's rules are read from the sidebar source, the way the send dialog's are, and the
+  // browser suite (`e2e/tests/factory/sidebar.e2e.ts`) proves them on the rendered form.
+  const source = readFileSync(new URL("./factory-sidebar.ts", import.meta.url), "utf8");
+  const submit = source.slice(source.indexOf("@submit=${"), source.indexOf("<label class=\"factory-quick__label\""));
+  assert.match(submit, /event\.preventDefault\(\)/u);
+  assert.match(submit, /if \(props\.busy\) return;/u, "a launch in flight takes no second submit");
+  assert.match(submit, /if \(props\.busy\) return;[\s\S]*?props\.handlers\.onClearQuickTaskError\(\)[\s\S]*?const check = quickTaskPayload\(/u,
+    "a new attempt drops the previous refusal before it checks the form");
+  assert.match(submit, /const check = quickTaskPayload\(/u);
+  assert.match(submit, /if \(!check\.ok\)[\s\S]*?return;/u, "a form the payload refuses posts nothing");
+  assert.match(submit, /const started = await props\.handlers\.onCreateLane\(check\.request\)/u, "the submit awaits the launch");
+  assert.match(submit, /if \(started\) form\.reset\(\);/u, "only a lane that started clears the form");
+  assert.match(submit, /\.catch\(\(\) => false\)/u, "a rejected launch is a refusal, never an unhandled rejection");
+  assert.equal((submit.match(/form\.reset\(\)/gu) ?? []).length, 1, "nothing else resets the form");
+  assert.match(submit, /local\.textContent = "";[\s\S]*?local\.hidden = true;/u, "a passed check clears the form's own sentence");
 });
 
 test("a collapsed sidebar leaves a rail with the control that opens it again", () => {

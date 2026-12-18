@@ -214,6 +214,22 @@ function buildStates(lane: FactoryLane): FactoryStateCard[] {
   }));
 }
 
+/**
+ * The stage the synthetic `waiting` endpoint stood for: the pipeline stage named on the transition's other end.
+ * The ledger writes a wait as `<stage> -> waiting` and its answer as `waiting -> <stage>`, so the other end names
+ * the stage that waited, while whichever card is waiting *now* says nothing about a wait recorded earlier. Only
+ * the synthetic name `waiting` re-anchors here, and only when it does not itself name a stage of the pipeline: a
+ * stage really named `waiting` answers `undefined` so its own card keeps it. Every other endpoint name answers
+ * `undefined` too and keeps the resolution `resolveEndpoint` gives it.
+ */
+function waitingPairedStage(raw: string, other: string, stages: readonly FactoryStage[]): string | undefined {
+  const name = raw.trim();
+  if (name.toLowerCase() !== "waiting") return undefined;
+  if (stages.some((stage) => stage.id === name)) return undefined;
+  const candidate = other.trim();
+  return stages.some((stage) => stage.id === candidate) ? candidate : undefined;
+}
+
 /** Map a transition's endpoint name to a card the diagram draws, so terminal and wait edges land on their cards. */
 function resolveEndpoint(
   raw: string,
@@ -304,10 +320,20 @@ function buildEdges(
       kind: "forward",
     });
   }
+  /**
+   * One endpoint's card: `resolveEndpoint` first, then the synthetic `waiting` name re-anchored onto the stage the
+   * transition's other end names — but only when it would otherwise land on a stage card. The `paused` card and
+   * every other resolution, including nothing at all, stay exactly as `resolveEndpoint` returned them.
+   */
+  const resolvePaired = (raw: string, other: string): string | undefined => {
+    const resolved = resolveEndpoint(raw, states, lane, stages);
+    if (resolved === undefined || !stageIndex.has(resolved)) return resolved;
+    return waitingPairedStage(raw, other, stages) ?? resolved;
+  };
   for (const transition of transitions) {
     const label = transitionLabel(transition.label);
-    const from = resolveEndpoint(transition.from, states, lane, stages);
-    const to = resolveEndpoint(transition.to, states, lane, stages);
+    const from = resolvePaired(transition.from, transition.to);
+    const to = resolvePaired(transition.to, transition.from);
     if (from === undefined || to === undefined) continue;
     // A wait or resume recorded from a synthetic name onto the same node is no edge between two nodes.
     if (from === to && transition.from.trim() !== transition.to.trim()) continue;

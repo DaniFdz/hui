@@ -56,6 +56,10 @@ export type FactoryProps = {
   /** The Quick Task form's worktree choice, held by the controller so a poll cannot undo it. */
   quickTaskWorktree: boolean;
   onQuickTaskWorktree: (checked: boolean) => void;
+  /** The Quick Task form's own launch refusal, said in the form and never in the page's action banner. */
+  quickTaskError: string;
+  /** A Quick Task launch is in flight. */
+  quickTaskPending: boolean;
   chief: FactoryChiefResponse | undefined;
   chiefLoading: boolean;
   chiefError: string;
@@ -97,7 +101,9 @@ export type FactoryProps = {
   onLoadCrew: () => void;
   onLoadMemory: (repo: string) => void;
   onClearMemory: () => void;
-  onCreateLane: (request: FactoryCreateLaneRequest) => void;
+  onCreateLane: (request: FactoryCreateLaneRequest) => Promise<boolean>;
+  /** Drops the Quick Task form's refusal the moment the operator tries the launch again. */
+  onClearQuickTaskError: () => void;
   onLoadPipelines: () => void;
   onLoadPools: () => void;
   onCheckSelection: () => void;
@@ -160,6 +166,7 @@ const sidebarHandlers = (props: FactoryProps): FactorySidebarHandlers => ({
   onLoadMemory: props.onLoadMemory,
   onClearMemory: props.onClearMemory,
   onCreateLane: props.onCreateLane,
+  onClearQuickTaskError: props.onClearQuickTaskError,
 });
 
 /** The Right sidebar, or its collapsed rail. */
@@ -184,9 +191,9 @@ function renderSidebarRegion(props: FactoryProps): TemplateResult {
         groups: props.groups,
         quickTaskWorktree: props.quickTaskWorktree,
         onQuickTaskWorktree: props.onQuickTaskWorktree,
-        busy: props.busyLaneIds.size > 0,
+        busy: props.busyLaneIds.size > 0 || props.quickTaskPending,
         notice: props.actionNotice,
-        error: props.actionError,
+        error: props.quickTaskError,
         handlers: sidebarHandlers(props),
       });
 }
