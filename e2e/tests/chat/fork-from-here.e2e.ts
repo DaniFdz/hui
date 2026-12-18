@@ -18,9 +18,9 @@ test("Fork from here offers a new worktree or the same checkout, keeps a refusal
   const chip = screen.getByTestId("model-picker-trigger");
   await chip.tap();
   await screen.getByRole("listbox", { name: "Model" }).getByRole("option", { name: /Opus fixture/u }).tap();
-  // The effort slider's stops are the chosen model's own levels and both scales hold five of them: stop 4 is High while
-  // the session is still on the fixture model and Maximum once it runs on Opus. The chip names the model the gateway
-  // applied, so the effort control is read only after it has said so.
+  // The effort slider's stops are the chosen model's own levels: a Durable session appends Ultra to each, so the
+  // fixture model's scale and Opus's both hold six stops and stop 4 is High on one and Maximum on the other. The chip
+  // names the model the gateway applied, so the effort control is read only after it has said so.
   await expect(chip).toHaveAccessibleName(/^Model: Opus fixture · Thinking: High$/u);
   await chip.tap();
   await screen.getByLabel("Thinking effort").fill("4");
