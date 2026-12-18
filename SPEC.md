@@ -151,12 +151,13 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   Active, Failed with its reason).
 - Groups are flat: one label per group.
 - Groups collapse; the choice is remembered in the browser.
-- The group menu's **New session defaults** stores directory, runtime and optional
-  Git environment/base ref. A detected repo defaults to **Branch** and its default
-  branch; **New worktree** applies to each new session independently. The suffix
-  is chosen at launch, never shared by the group. Saving defaults does not mutate
-  Git. New sessions opened from the group inherit them, but choosing a different
-  directory resets Git choices; legacy groups need no migration.
+- The group menu's **New session defaults** stores directory, runtime, optional
+  Git environment/base ref and the group's **Default connectors**. A detected repo
+  defaults to **Branch** and its default branch; **New worktree** applies to each
+  new session independently. The suffix is chosen at launch, never shared by the
+  group. Saving defaults does not mutate Git. New sessions opened from the group
+  inherit them, but choosing a different directory resets Git choices; legacy
+  groups need no migration.
 - **Run on** in that dialog stores the remote worker a group's sessions start on
   (Local keeps this machine). New sessions opened from the group prefill it and
   can still change it for themselves. A group's directory is then on that
@@ -6606,6 +6607,12 @@ disables PI's per-session `builtin:mcp` in Durable sessions.
   Connectors page.
 - **Scoping & precedence**: normal chats resolve `Global default → Sidebar Group New
   session defaults → Chat + Connectors submenu` (toggles only, plus Manage connectors…).
+  A group's **Default connectors** draw one row per configured connector — its logo, name,
+  state and one switch, named `Default connector <name> for group` — where a switch follows
+  the global default until changed, an override reads *Group override · global default:
+  on/off*, a switch set back to the global default stores no override, and **Reset default
+  connectors** clears them all. The dialog scrolls its whole card, so its rows and actions
+  stay inside its card background.
   Bot chats never show Connectors in `+` and configure connector tools exclusively through
   **Bot → Tools**. Enabled connectors in `needs-auth` state render a non-model Sign-in
   card above the composer so authorization URLs never enter model text; a seeded connector
