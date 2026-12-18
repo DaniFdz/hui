@@ -1109,7 +1109,7 @@ function nextAttempt(lane: FactoryLane, stageId: string): number {
 /**
  * The loop back from `fromStage` to `target`: spends one of the stage's `maxRetries`, records a loop event, closes the
  * run being left and starts the target's next attempt. Returns `"exhausted"` without touching the lane when the
- * budget is spent, so the caller can escalate instead of looping.
+ * budget is spent, so the caller settles the pass it was refused for and escalates instead of looping.
  */
 function applyLoop(
   lane: FactoryLane,
@@ -1316,9 +1316,11 @@ export function completeStage(state: FactoryState, input: CompleteStageInput, ct
 /**
  * Loop the lane's current stage back to an earlier one without finishing it first. The target defaults to the
  * stage's declared `loopTo`, must not be a later stage, and must be the declared target when the stage declares one.
- * A target whose budget is spent escalates to the operator instead: the lane moves to `waiting_decision` with an open
- * escalation decision and stops looping, and the result is that decision's lane. Only a `running` lane can loop, so a
- * paused one is refused rather than moved.
+ * A target whose budget is spent escalates to the operator instead: the pass being left is settled as a failed
+ * attempt, exactly as a looped one is, so its time counts toward its stage, and the lane moves to `waiting_decision`
+ * with an open escalation decision and stops looping; the result is that decision's lane, and answering the card's
+ * `retry` enters the stage again as its next attempt. Only a `running` lane can loop, so a paused one is refused
+ * rather than moved.
  */
 export function loopTo(state: FactoryState, input: LoopToInput, ctx: FactoryContext): FactoryResult<FactoryLane> {
   const lane = findLane(state, input.laneId);
@@ -1340,6 +1342,14 @@ export function loopTo(state: FactoryState, input: LoopToInput, ctx: FactoryCont
   const reason = optionalClip(input.reason, "reason", FACTORY_LOOP_REASON_LIMIT) ?? `Looped back to "${target.id}".`;
   const events: FactoryEvent[] = [];
   if (applyLoop(lane, stage, target, reason, reason, ctx, events) === "looped") return { value: lane, events };
+  // A refused arc settles the pass it was refused for, so the time it took counts toward its stage and the card's
+  // `retry` starts the stage's next attempt instead of re-arming a pass that is already over.
+  const at = ctx.now().toISOString();
+  const leaving = currentRun(lane, stage.id);
+  if (leaving) {
+    endStageRun(lane, leaving, "failed", at);
+    leaving.failure ??= clip(reason, FACTORY_SUMMARY_LIMIT);
+  }
   runEscalate(state, {
     laneId: lane.id,
     reason: `Stage "${stage.id}" used all ${stage.maxRetries} loop(s) back to "${target.id}". ${reason}`,
@@ -1820,7 +1830,9 @@ export function pauseLane(state: FactoryState, input: PauseLaneInput, ctx: Facto
 
 /**
  * Resume a paused lane: back to `waiting_decision` while it still holds a card it waits on, and back to `running`
- * otherwise. A lane that is not paused conflicts, so a resume can never restart a lane that is already at work or
+ * otherwise. A lane that goes back to work with no live attempt at its current stage — its pass was settled and the
+ * card answered while it was paused — starts that stage's next attempt, so a running lane always has an attempt in
+ * hand. A lane that is not paused conflicts, so a resume can never restart a lane that is already at work or
  * finished; the caller that resumes re-enters the leader from the ledger.
  */
 export function resumeLane(state: FactoryState, input: ResumeLaneInput, ctx: FactoryContext): FactoryResult<FactoryLane> {
@@ -1830,6 +1842,11 @@ export function resumeLane(state: FactoryState, input: ResumeLaneInput, ctx: Fac
   delete lane.pausedAt;
   const status: "running" | "waiting_decision" = lane.waitingDecisionId !== undefined ? "waiting_decision" : "running";
   lane.status = status;
+  if (status === "running") {
+    const stageId = lane.currentStageId;
+    const stage = stageId === undefined ? undefined : lane.pipeline.stages.find((each) => each.id === stageId);
+    if (stageId !== undefined && stage !== undefined && !currentRun(lane, stageId)) beginStageRun(lane, stage, at, ctx);
+  }
   lane.updatedAt = at;
   return { value: lane, events: [{ type: "lane.resumed", at, laneId: lane.id, status }] };
 }
