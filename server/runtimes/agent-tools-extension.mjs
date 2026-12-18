@@ -741,7 +741,8 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
     promptSnippet: "Create, update, show inline, list or remove live artifacts in this conversation's Artifacts section",
     promptGuidelines: [
       "Use artifact to keep live, up-to-date artifacts in the conversation's Artifacts section so the operator can check them while you work: the pull request you are working on (`pr`), architecture or flow diagrams (`mermaid`), interactive HTML/SVG POCs (`html`), current screenshots or videos (`media`), Markdown notes (`markdown`), or external links (`link`).",
-      "Always reuse the same stable slug `id` (such as \"pr\", \"architecture\", \"poc\", \"current-status\") with `action: \"upsert\"` whenever things change so existing artifacts stay updated instead of duplicating stale entries. On an edit, omit unchanged fields to keep them.",
+      "Your artifacts are the operator's live view of this session: the operator follows its status from the Artifacts panel without reading the transcript, so keep them current rather than publishing once. As soon as a task takes more than a couple of steps, publish a `status` markdown artifact — the goal, the plan and what is running now — and `upsert` the same `id` at each milestone, when a long command or a subagent returns, when you are blocked, and before your final reply, so no artifact is left describing finished work as still running.",
+      "Always reuse the same stable slug `id` (such as \"pr\", \"status\", \"architecture\", \"poc\", \"preview\") with `action: \"upsert\"` whenever things change so existing artifacts stay updated instead of duplicating stale entries. On an edit, omit unchanged fields to keep them.",
       "Whenever you open or update a pull request, revise an architecture diagram or HTML POC, or capture a newer screenshot or video, update the corresponding artifact right away so the operator always sees the latest state.",
       "To show an artifact live inline in the chat (with a link to the Artifacts side panel below it), pass `inline: true` on `upsert` or call `action: \"show\"` with its `id`. Silent background updates without `inline: true` update the Artifacts panel and any already-shown inline previews in place without cluttering the chat.",
       "In Markdown replies you can also refer to any current artifact as `artifact:<id>` (inline code or plain text); HUI renders it as a clickable chip showing its live title and version that opens the Artifacts side panel focused on it.",
@@ -750,7 +751,7 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
     ],
     parameters: Type.Object({
       action: Type.Union([Type.Literal("upsert"), Type.Literal("show"), Type.Literal("list"), Type.Literal("remove")]),
-      id: Type.Optional(Type.String({ minLength: 1, maxLength: 64, description: "Stable slug for upsert/show/remove (e.g. \"pr\", \"architecture\", \"poc\", \"preview\"). Reuse the same id to edit an existing artifact." })),
+      id: Type.Optional(Type.String({ minLength: 1, maxLength: 64, description: "Stable slug for upsert/show/remove (e.g. \"pr\", \"status\", \"architecture\", \"poc\", \"preview\"). Reuse the same id to edit an existing artifact." })),
       kind: Type.Optional(Type.Union([
         Type.Literal("pr"),
         Type.Literal("mermaid"),

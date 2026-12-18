@@ -3588,6 +3588,16 @@ everything on by default: a bot restricted by hand gains newly installed tools.
   body by itself, so the routing rule reaches the model without a `read`. A new
   chief's chat also starts without `write`, `edit`, `bash` and `terminal`
   (`CHIEF_DISABLED_TOOLS`), so the operator's Tools & skills page lists them off.
+- **`hui_artifacts`**, the `## Artifacts` section a gateway-hosted Durable
+  conversation with artifacts carries on each request, composed from the
+  artifact store's summaries — each artifact's id, kind, version, title (at most
+  80 characters), summary (at most 160 characters) and a coarse freshness word
+  (updated just now, minutes ago, over 30 minutes ago, over an hour ago, over 6
+  hours ago, over a day ago) — one line per artifact, newest updated first, whole
+  lines dropped past 2,048 characters with a tail counting the rest. It sits
+  between `hui_goal` and `hui_coordination`; a conversation with no artifacts
+  carries none, and a conversation on a remote worker or the legacy PI runtime
+  carries none either.
 - **`hui_coordination`**, the `## Coordination` section a chief's chat and every
   Autonomous session carry on each request, composed from the live board
   ([The coordination tools](#the-coordination-tools)) and capped at 2 KiB: the group and its
@@ -7160,6 +7170,14 @@ tool. Each artifact carries a caller-chosen stable slug `id` (1–64 characters,
 artifact in place, increments its `version`, and notifies open session views
 immediately. Records persist in `~/.config/hui/artifacts.json` and are removed
 when their conversation is deleted.
+
+The `artifact` tool's guidance tells the agent the panel is the operator's live
+view of the session, and asks it for a `status` markdown artifact — the goal,
+the plan and what is running now — upserted at each milestone; the PR-lead,
+Autonomous and chief-mode protocols repeat that instruction. The per-request
+`hui_artifacts` prompt section described above lists the conversation's
+artifacts with their freshness so the agent keeps them current, including after
+a compaction.
 
 | Tool | Contract |
 |---|---|

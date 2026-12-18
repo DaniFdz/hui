@@ -103,6 +103,7 @@ import { DatadogOrgs } from "./integrations/datadog.ts";
 import { DatadogPreviews } from "./integrations/datadog-previews.ts";
 import { TaskSuggestionInputError, TaskSuggestionStore } from "./agent-tools/task-suggestions.ts";
 import { ArtifactInputError, ArtifactStore } from "./agent-tools/artifacts.ts";
+import { artifactsBriefSection } from "./agent-tools/artifacts-brief.ts";
 import { WatcherInputError, WatcherService } from "./agent-tools/watchers.ts";
 import { SecretFiles, SecretRequests } from "./agent-tools/secret-requests.ts";
 import { Questionnaires } from "./agent-tools/questionnaires.ts";
@@ -1311,6 +1312,10 @@ async function coordinationBriefFor(sessionId: string): Promise<string | undefin
 }
 
 durableHost().setCoordinationBrief(coordinationBriefFor);
+
+// The `## Artifacts` section a conversation with artifacts carries on every request, composed again from the store's
+// summaries so a compacted history still knows what its panel shows and how stale each artifact is.
+durableHost().setArtifactsBrief(async (sessionId) => artifactsBriefSection(artifacts.summaries(sessionId), new Date()));
 
 async function notificationChat(sessionId: string): Promise<NotificationTarget | undefined> {
   const record = (await readRegistry()).find(({ id }) => id === sessionId);

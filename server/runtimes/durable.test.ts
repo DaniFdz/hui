@@ -55,6 +55,8 @@ const { COMPACTION_SUMMARY_PREFIX, COMPACTION_SUMMARY_SUFFIX, RECALL_FOOTER, wit
 const { CompactionEntry } = await import("@earendil-works/pi-durable");
 const { aggregateUsage } = await import("../observability.ts");
 const { createExtensionsService } = await import("../extensions/service.ts");
+const { ArtifactStore } = await import("../agent-tools/artifacts.ts");
+const { artifactsBriefSection } = await import("../agent-tools/artifacts-brief.ts");
 type DurableHost = import("./durable-host.ts").DurableHost;
 
 const settings = normalizeSettings(undefined);
@@ -99,13 +101,15 @@ async function fixture(t: TestContext, options: { contextWindow?: number; settin
     ...options.settings,
   }));
   const invocations: AgentToolInvocation[] = [];
-  /** `projectDir` is a bot's group's directory, as the gateway answers it from its session groups. */
-  const host = (options: { invokeTool?: (invocation: AgentToolInvocation) => Promise<unknown>; huiSettings?: typeof settings; projectDir?: (botId: string) => Promise<string | undefined> } = {}) => {
+  /** `projectDir` is a bot's group's directory, as the gateway answers it from its session groups. `artifactsFor` is the
+   * gateway's `## Artifacts` section, composed from its artifact store. */
+  const host = (options: { invokeTool?: (invocation: AgentToolInvocation) => Promise<unknown>; huiSettings?: typeof settings; projectDir?: (botId: string) => Promise<string | undefined>; artifactsFor?: (sessionId: string) => Promise<string | undefined> } = {}) => {
     const created = new DurableHost({
       dir: store, agentDir,
       readSettings: async () => options.huiSettings ?? settings,
       invokeTool: options.invokeTool ?? (async (invocation) => { invocations.push(invocation); return { ok: true }; }),
       lookupCaller: async () => undefined,
+      ...(options.artifactsFor ? { artifactsFor: options.artifactsFor } : {}),
     });
     created.configureDurableBots(createDurableBots(created, { ...(options.projectDir ? { projectDir: options.projectDir } : {}) }));
     hosts.push(created);
@@ -455,6 +459,33 @@ test("Autonomous mode makes the session the lead of its task, at the level it ch
   await session.setAutonomous(false);
   await turns(session, ["hello again"]);
   assert.doesNotMatch(await system(), /Autonomous mode/u);
+});
+
+test("a conversation's artifacts reach the next request's prompt", { timeout: 45_000 }, async (t) => {
+  const f = await fixture(t);
+  const artifacts = new ArtifactStore({ file: join(f.dir, "artifacts.json") });
+  const host = f.host({ artifactsFor: async (sessionId) => artifactsBriefSection(artifacts.summaries(sessionId), new Date()) });
+  const session = await startDurable({ cwd: f.cwd, huiSessionId: "durable-artifacts" }, host);
+  const system = async () => JSON.stringify((await providerRequests(f.log)).filter((request) => !summarizing(request)).at(-1)?.system);
+
+  // Nothing is published yet, so the conversation's first request carries no section at all.
+  await turns(session, ["hello there"]);
+  assert.doesNotMatch(await system(), /## Artifacts/u, "a conversation with no artifacts carries no section");
+
+  // A status artifact published mid-conversation reaches the very next request, composed from the store.
+  await artifacts.upsert("durable-artifacts", {
+    id: "status", kind: "markdown", title: "Status", summary: "Tests running.", content: "# Status\n\nTests running.",
+  }, f.cwd);
+  await turns(session, ["how is it going?"]);
+  assert.match(await system(), /## Artifacts/u, "the next request carries the artifact section");
+  assert.match(await system(), /- `status` \(markdown, v1, updated just now\): Status — Tests running\./u, "and the artifact the panel shows, with its id, kind, version, title and summary");
+
+  // Composed again on each request: an upsert of the same id reaches the next one as v2 with its new summary.
+  await artifacts.upsert("durable-artifacts", { id: "status", summary: "All checks passing." }, f.cwd);
+  await turns(session, ["and now?"]);
+  const updated = await system();
+  assert.match(updated, /- `status` \(markdown, v2, updated just now\): Status — All checks passing\./u, "the next request carries the update");
+  assert.doesNotMatch(updated, /Tests running/u, "and not the summary it replaced");
 });
 
 test("the Autonomous plan takes the form that explains the change, and stays text for a chief", { timeout: 30_000 }, async (t) => {
