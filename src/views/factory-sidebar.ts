@@ -38,7 +38,10 @@ export type FactorySidebarHandlers = {
   onOpenSession: (sessionId: string) => void;
   onLoadMemory: (repo: string) => void;
   onClearMemory: () => void;
-  onCreateLane: (request: FactoryCreateLaneRequest) => void;
+  /** Starts a lane from the Quick Task form; true once the gateway started it, so only then does the form reset. */
+  onCreateLane: (request: FactoryCreateLaneRequest) => Promise<boolean>;
+  /** Drops the refusal a previous launch left in the form, the moment the operator tries again. */
+  onClearQuickTaskError: () => void;
 };
 
 /** One subagent row: what it works on, its route and model, its context bar and what it was given and returned. */
@@ -172,6 +175,8 @@ function renderQuickTask(props: FactorySidebarProps): TemplateResult {
   return html`<form class="factory-quick" data-testid="factory-quick-task" @submit=${(event: SubmitEvent) => {
     event.preventDefault();
     if (props.busy) return;
+    // A new attempt drops the refusal the last one left, so the form never carries two alerts at once.
+    props.handlers.onClearQuickTaskError();
     const form = event.currentTarget as HTMLFormElement;
     const data = new FormData(form);
     const check = quickTaskPayload({
@@ -189,8 +194,18 @@ function renderQuickTask(props: FactorySidebarProps): TemplateResult {
       }
       return;
     }
-    props.handlers.onCreateLane(check.request);
-    form.reset();
+    // A form check that passed clears its own sentence, so a stale one never sits beside the launch's outcome.
+    const local = form.querySelector<HTMLElement>("[data-quick-error]");
+    if (local) {
+      local.textContent = "";
+      local.hidden = true;
+    }
+    // The form resets only once the gateway started the lane: a refused launch keeps the prompt and every pick.
+    // `onCreateLane` reports a refusal as false and keeps the sentence in `props.error`; a throw is a refusal too.
+    void (async () => {
+      const started = await props.handlers.onCreateLane(check.request).catch(() => false);
+      if (started) form.reset();
+    })();
   }}>
     <label class="factory-quick__label" for="factory-quick-prompt">Quick task prompt</label>
     <textarea class="input factory-quick__prompt" id="factory-quick-prompt" name="prompt" rows="4" placeholder="One prompt: the lane writes the spec, then runs the pipeline." ?disabled=${props.busy}></textarea>
@@ -219,7 +234,7 @@ function renderQuickTask(props: FactorySidebarProps): TemplateResult {
     })}</div>
     <div class="factory-quick__switch"><span class="factory-quick__switch-label">Create a worktree</span>${renderSettingsToggle("Create a worktree", props.quickTaskWorktree, (checked) => props.onQuickTaskWorktree(checked), props.busy)}</div>
     <p class="factory-error" data-quick-error hidden role="alert"></p>
-    ${props.error ? html`<p class="factory-error" role="alert">${props.error}</p>` : nothing}
+    ${props.error ? html`<p class="factory-error" role="alert" data-testid="factory-quick-error">${props.error}</p>` : nothing}
     ${props.notice ? html`<p class="factory-notice" role="status">${props.notice}</p>` : nothing}
     ${props.pipelinesError ? html`<p class="factory-error">${props.pipelinesError}</p>` : nothing}
     ${props.poolsError ? html`<p class="factory-error">${props.poolsError}</p>` : nothing}

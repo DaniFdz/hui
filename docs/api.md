@@ -2090,12 +2090,15 @@ queue order and `artifacts` are its newest 100, newest first. 404 for an unknown
 ### `POST /__hui/factory/lanes`
 
 Create a lane: `{ title?, prompt?, cwd?, draftId?, group?, pipeline?, workerPool?, worker?, worktree?, branchName?, baseRef? }`.
-`title` is at most 200 characters and `prompt` at most 16000 bytes, and a lane still needs both once a named draft has
-filled what the request left out. `cwd` is the repository the lane works in; when the request names none the engine
-takes the group's `factory.cwd`, then the group's `cwd`, and refuses with 400 `invalid-request` carrying
-`GROUP_PROJECT_MISSING`'s sentence when the group has neither — the same sentence the session routes answer, and a
-request that names its own `cwd` needs no group project. `group` defaults to `default`; the group's binding lends
-a pipeline and a worker pool when the request names neither, and the request's own choice wins over the binding.
+`title` is at most 200 characters and `prompt` at most 16000 bytes. A lane needs a prompt once a named draft has
+filled what the request left out, and its title is the request's own, else the draft's, else the prompt's first line
+with content, its whitespace runs collapsed and clipped to 200 characters, so a prompt alone starts a lane; a request
+with neither a title nor a prompt (and a draft that lends neither) is 400 `invalid-request`. `cwd` is the repository
+the lane works in; when the request names none the engine takes the group's `factory.cwd`, then the group's `cwd`, and
+refuses with 400 `invalid-request` carrying `GROUP_PROJECT_MISSING`'s sentence when the group has neither — the same
+sentence the session routes answer — and a request that names its own `cwd` needs no group project. `group` defaults
+to `default`; the group's binding lends a pipeline and a worker pool when the request names neither, and the request's
+own choice wins over the binding.
 
 `draftId` launches a pending draft: the request is filled from it — its `title`, `spec` (as the prompt), `group`, and
 its `pipeline` and `pool` — while every field the request states itself wins over the draft's. An unknown draft is 404,
