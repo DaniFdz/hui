@@ -14,7 +14,7 @@ import "../components/factory-agent-loop.ts";
 
 export type FactoryLaneDetailHandlers = {
   onBack: () => void;
-  onSteerLane: (id: string, text: string) => void;
+  onSteerLane: (id: string, text: string) => Promise<boolean>;
   onAnswerDecision: (decisionId: string, answer: { optionId?: string; text?: string }) => void;
 };
 
@@ -59,17 +59,28 @@ function renderMinimalHeader(props: FactoryLaneDetailProps, lane: FactoryLane): 
   </header>`;
 }
 
+/**
+ * The leader prompt bar's submit: the trimmed text goes to the gateway, and the box is emptied only once the gateway
+ * took it — an idle leader runs it now, a busy one queues it behind its turn. A message the gateway refused keeps the
+ * operator's text in the box, and the page's one action message (`actionError`) says why. The box is cleared only while
+ * it still holds exactly the text that was sent: the composer is reused across tasks, so an answer that arrives after
+ * the operator moved to another task or typed the next message must not wipe what is there now.
+ */
+export async function submitLeaderPrompt(props: FactoryLaneDetailProps, lane: FactoryLane, form: HTMLFormElement): Promise<void> {
+  const field = form.querySelector<HTMLTextAreaElement>("textarea[name=leaderPrompt]");
+  const text = field?.value.trim() ?? "";
+  if (!text || props.busyLaneIds.has(lane.id) || lane.status === "closed" || lane.status === "completed") return;
+  const taken = await props.handlers.onSteerLane(lane.id, text);
+  if (!taken) return;
+  const current = form.querySelector<HTMLTextAreaElement>("textarea[name=leaderPrompt]");
+  if (current && current.value.trim() === text) current.value = "";
+}
+
 /** Compact inline HUI-styled composer bar for prompting the lane leader directly from Task View. */
 function renderLeaderPromptBar(props: FactoryLaneDetailProps, lane: FactoryLane): TemplateResult {
   const busy = props.busyLaneIds.has(lane.id);
   const disabled = busy || lane.status === "closed" || lane.status === "completed";
-  const submit = (form: HTMLFormElement) => {
-    const field = form.querySelector<HTMLTextAreaElement>("textarea[name=leaderPrompt]");
-    const text = field?.value.trim() ?? "";
-    if (!text || disabled) return;
-    props.handlers.onSteerLane(lane.id, text);
-    if (field) field.value = "";
-  };
+  const submit = (form: HTMLFormElement) => void submitLeaderPrompt(props, lane, form);
   return html`<section class="factory-task__prompt" data-testid="factory-leader-prompt" aria-label="Prompt lane leader">
     <form class="agent-chat__composer-shell factory-task__composer" @submit=${(event: SubmitEvent) => {
       event.preventDefault();

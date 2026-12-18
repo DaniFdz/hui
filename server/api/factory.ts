@@ -733,9 +733,11 @@ export const FactorySteerLaneRequest = Type.Object({
 }, { $id: "FactorySteerLaneRequest" });
 export type FactorySteerLaneRequest = Static<typeof FactorySteerLaneRequest>;
 
-/** The lane record as the ledger holds it after steering: steering is not lane state. */
+/** The lane record as the ledger holds it after steering: steering is not lane state. `queued` is true when the
+ * leader's run in flight was busy and the text waits behind it for the end of that turn. */
 export const FactoryLaneSteerResponse = Type.Object({
   lane: FactoryLane,
+  queued: Type.Boolean(),
 }, { $id: "FactoryLaneSteerResponse" });
 export type FactoryLaneSteerResponse = Static<typeof FactoryLaneSteerResponse>;
 

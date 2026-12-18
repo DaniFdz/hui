@@ -1501,6 +1501,7 @@ test("pausing, resuming, steering and taking over a lane answer its ledger and i
   expectSchema(FactoryLaneSteerResponse, steered?.body);
   assert.equal(leaderPrompts.at(-1), "Focus on the tests.");
   assert.deepEqual((steered!.body as FactoryLaneSteerResponse).lane, before.lane, "steering leaves the ledger lane as it was");
+  assert.equal((steered!.body as FactoryLaneSteerResponse).queued, false, "an idle leader took the steer itself");
 
   // Takeover pauses the lane and names the conversation an operator opens.
   const taken = await handle(request("POST", `/__hui/factory/lanes/${lane.id}/takeover`, {}));
@@ -1534,6 +1535,17 @@ test("pausing, resuming, steering and taking over a lane answer its ledger and i
   assert.equal((await handle(request("POST", `/__hui/factory/lanes/${finished.id}/close`, {})))?.status, 200);
   refused(await handle(request("POST", `/__hui/factory/lanes/${finished.id}/steer`, { text: "still there?" })), 409, "conflict");
   refused(await handle(request("POST", `/__hui/factory/lanes/${finished.id}/pause`, {})), 409, "conflict");
+});
+
+test("steering a lane whose leader conversation is mid-turn answers that the text was queued", async () => {
+  const STEER = "Check the failing login test first.";
+  // The leader's run is in flight: the delivery queues behind it, and the answer says the text waited for it.
+  const { handle } = harness({ deliver: async () => "queued" });
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Busy leader", prompt: "Do the work.", cwd: repo, worktree: false })));
+  const steered = await handle(request("POST", `/__hui/factory/lanes/${lane.id}/steer`, { text: STEER }));
+  assert.equal(steered?.status, 200);
+  expectSchema(FactoryLaneSteerResponse, steered?.body);
+  assert.equal((steered!.body as FactoryLaneSteerResponse).queued, true, "the operator is told the steer waits for the end of the turn");
 });
 
 test("steering a lane whose leader conversation cannot take the message is a conflict, never a 500", async () => {

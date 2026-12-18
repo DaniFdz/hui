@@ -18,6 +18,7 @@ import type {
   FactoryStageRun,
 } from "../api/schema/factory.ts";
 import { renderFactoryPage, type FactoryProps } from "./factory.ts";
+import { submitLeaderPrompt, type FactoryLaneDetailProps } from "./factory-detail.ts";
 import { renderTaskSuggestions } from "./chat/task-suggestion-card.ts";
 
 /** The markup a Lit template draws, without a DOM: its parts and the values bound to them, on one line. */
@@ -204,7 +205,7 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     onRefresh: () => undefined,
     onOpenLane: () => undefined,
     onAnswerDecision: () => undefined,
-    onSteerLane: () => undefined,
+    onSteerLane: async () => false,
     onFollowupIndex: () => undefined,
     onStartFactoryFromFollowup: () => undefined,
     onCreateJiraFromFollowup: () => undefined,
@@ -315,6 +316,60 @@ test("the reworked Task View has a minimal header (no Pause/Close/Take over), op
     laneArtifacts: [],
   });
   assert.doesNotMatch(withoutDecision, /data-testid=factory-task-decisions/u, "Task Decisions hides when there are no open decisions");
+});
+
+test("the leader prompt bar keeps the typed text when the gateway refused it and empties the box once it took it", async () => {
+  const laneOne = lane();
+  const field = { value: "  Check the failing login test first.  " };
+  // The composer as the submit handler reads it: the leader prompt is the only thing it queries.
+  const form = { querySelector: (selector: string) => (selector === "textarea[name=leaderPrompt]" ? field : null) };
+  const steers: Array<{ id: string; text: string }> = [];
+  let taken = false;
+  const detail: FactoryLaneDetailProps = {
+    lane: laneOne,
+    laneId: laneOne.id,
+    decisions: [],
+    artifacts: [],
+    busyDecisionIds: new Set(),
+    busyLaneIds: new Set(),
+    loading: false,
+    error: "",
+    handlers: {
+      onBack: () => undefined,
+      onSteerLane: async (id, text) => { steers.push({ id, text }); return taken; },
+      onAnswerDecision: () => undefined,
+    },
+  };
+  const submit = (): Promise<void> => submitLeaderPrompt(detail, laneOne, form as unknown as HTMLFormElement);
+
+  // A refused message (a 409 whose sentence the controller keeps in `actionError`) leaves the text in the box.
+  await submit();
+  assert.deepEqual(steers, [{ id: "lane-1", text: "Check the failing login test first." }]);
+  assert.equal(field.value, "  Check the failing login test first.  ", "the operator's text stays for another try");
+
+  // Taken — run at once by an idle leader or queued behind a busy one — the box is emptied for the next message.
+  taken = true;
+  await submit();
+  assert.equal(steers.length, 2, "the same text was sent again");
+  assert.equal(field.value, "", "the box empties once the gateway took the message");
+
+  // A taken answer that lands after the operator typed the next message never wipes it.
+  detail.handlers.onSteerLane = async (id, text) => { steers.push({ id, text }); field.value = "And then the profile test."; return true; };
+  field.value = "Look at the tests.";
+  await submit();
+  assert.equal(steers.length, 3);
+  assert.equal(steers[2]!.text, "Look at the tests.");
+  assert.equal(field.value, "And then the profile test.", "the newer text is kept");
+
+  // Blank text sends nothing, and neither does a press while the lane's action is still in flight.
+  detail.handlers.onSteerLane = async (id, text) => { steers.push({ id, text }); return false; };
+  field.value = "   ";
+  await submit();
+  field.value = "Look at the loops.";
+  detail.busyLaneIds = new Set([laneOne.id]);
+  await submit();
+  assert.equal(steers.length, 3, "no request for blank text or for a lane already at work");
+  assert.equal(field.value, "Look at the loops.");
 });
 
 test("the Chief of Staff floating bubble opens an elevated popover with the embedded live session chat", () => {
