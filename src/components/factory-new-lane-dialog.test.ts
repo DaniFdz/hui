@@ -92,3 +92,24 @@ test("the dialog offers Auto and this machine in its Worker picker, and submits 
   assert.equal(requests.length, 2);
   assert.equal((requests[1] as { worker?: string }).worker, undefined, "Auto names no worker, so the pool picks one");
 });
+
+test("the triggers run Group, Worker, Folder, and the folder asks that machine for its folders", () => {
+  const element = drawn();
+  const html = markup(element.render());
+  const at = (label: string) => html.indexOf(`>${label}</span>`);
+  assert.ok(at("Group") > -1 && at("Worker") > -1 && at("Folder") > -1, "all three triggers are drawn");
+  assert.ok(at("Group") < at("Worker"), "the group comes first: it lends the pipeline and pool the lane starts on");
+  assert.ok(at("Worker") < at("Folder"), "the machine comes before the folder, whose path is a path on that machine");
+
+  const asked: [string, string | undefined][] = [];
+  element.onDirectoryInput = (value, worker) => void asked.push([value, worker]);
+  // Opening the dialog: the group the modal starts on lends its own folder.
+  (element as unknown as { willUpdate(changed: Map<string, unknown>): void }).willUpdate(new Map([["open", false]]));
+  assert.equal(pickers(element).get("Group")?.value, "HUI");
+  const worker = pickers(element).get("Worker");
+  worker?.onChange?.("pc-dani");
+  assert.deepEqual(asked, [["/home/dani/Projects/HUI", "pc-dani"]], "picking a worker asks it for the folder's completion, not this machine");
+
+  worker?.onChange?.("");
+  assert.deepEqual(asked.at(-1), ["/home/dani/Projects/HUI", undefined], "while Auto leaves the folder completion to this machine");
+});

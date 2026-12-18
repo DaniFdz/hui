@@ -2168,7 +2168,7 @@ export class HuiApp extends HuiElement {
       .prefill=${this.factory.newLanePrefill}
       .dictation=${this.dictationProps()}
       .dictatedChunk=${this.factoryDictatedChunk}
-      .onDirectoryInput=${(value: string) => this.launcher.loadDirectorySuggestions(value)}
+      .onDirectoryInput=${(value: string, worker?: string) => this.launcher.loadDirectorySuggestions(value, worker)}
       .onSubmitLane=${(request: import("./api/schema/factory.ts").FactoryCreateLaneRequest) => {
         void this.factory.createLane(request).then((created) => {
           if (created) this.toast.show({ kind: "chat", level: "info", message: `Started Factory lane: ${created.lane.title}` });
@@ -4519,7 +4519,7 @@ export class HuiApp extends HuiElement {
         factory.openNewLane(factory.groupFilter ? { group: factory.groupFilter } : undefined);
       },
       onCloseNewLane: factory.closeNewLane,
-      onDirectoryInput: (value) => this.launcher.loadDirectorySuggestions(value),
+      onDirectoryInput: (value, worker) => this.launcher.loadDirectorySuggestions(value, worker),
       onCreateLane: (request) => void factory.createLane(request),
       onDismissActionError: factory.dismissActionError,
     };
