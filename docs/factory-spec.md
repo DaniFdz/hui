@@ -643,10 +643,12 @@ and dispatched by the gateway's agent-tool handler in `server/services.ts`.
 
 ### 1-Prompt Quick Task
 
-The Factory sidebar's second view starts a lane from one prompt: a text box, the pipeline picker and the pool
-picker, then **Start**. It posts the prompt as `spec` to `POST /__hui/factory/lanes`, which stores it verbatim
-and starts `plan`. No utility-model call is required to launch, so it works when the utility model does not;
-the plan stage writes the spec file, and anything irreversible still reaches the Decision Inbox.
+The Factory sidebar's second view starts a lane from one prompt: a text box, the group, pipeline and pool
+pickers, the worktree switch, then **Start lane**. It posts the prompt as `prompt` to `POST /__hui/factory/lanes`,
+which stores it verbatim and starts `plan`; when the request names no title the gateway derives it from the
+prompt's first line, so the form needs only a prompt. A refused launch keeps what the operator typed and picked,
+and says why once, in the form. No utility-model call is required to launch, so it works when the utility model
+does not; the plan stage writes the spec file, and anything irreversible still reaches the Decision Inbox.
 
 ## The lane leader and takeover
 

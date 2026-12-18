@@ -383,13 +383,28 @@ function parseCreateLane(body: unknown): LaneRequestFields {
   };
 }
 
+/**
+ * The title a prompt asks for when neither the request nor its draft names one: the prompt's first line with content,
+ * its whitespace runs collapsed to single spaces and clipped to the gateway's title bound. A prompt with no such line
+ * names no title at all, which the caller refuses as it refuses a request with no title.
+ */
+export function laneTitleFromPrompt(prompt: string): string {
+  const line = prompt.split(/\r\n|\r|\n/u).find((each) => each.trim() !== "");
+  if (line === undefined) return "";
+  return line.replace(/\s+/gu, " ").trim().slice(0, FACTORY_TITLE_LIMIT).trimEnd();
+}
+
 /** What a lane actually starts with: the request's own fields, and a draft's title, spec, group, pipeline and pool
- * for whatever the request left out. A lane still needs a title and a prompt once both have spoken. */
+ * for whatever the request left out. A lane still needs a prompt once both have spoken — a request with no prompt at
+ * all is refused at that field rather than at the title it would have derived — and its title is the request's own,
+ * else the draft's, else the prompt's first line. */
 function laneStartBody(fields: LaneRequestFields, draft?: FactoryDraft): CreateLaneBody {
-  const title = fields.title ?? draft?.title;
-  if (!title) throw new FactoryValidationError("A lane needs a title.");
   const prompt = fields.prompt ?? (draft !== undefined && draft.spec.trim() !== "" ? draft.spec : undefined);
   if (prompt === undefined) throw new FactoryValidationError("A lane needs a prompt.");
+  const title = fields.title
+    ?? (draft !== undefined && draft.title.trim() !== "" ? draft.title.trim() : undefined)
+    ?? laneTitleFromPrompt(prompt);
+  if (!title) throw new FactoryValidationError("A lane needs a title.");
   const pipeline = fields.pipeline ?? draft?.pipeline;
   const workerPool = fields.workerPool ?? draft?.pool;
   return {

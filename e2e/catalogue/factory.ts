@@ -77,7 +77,7 @@ const cases: UseCase[] = [
   {
     id: "FACTORY-005",
     title: "Switch the Factory sidebar between General Chief and the Quick Task",
-    behaviour: "The Control Room's right sidebar collapses to a rail whose control opens it again. Its first view names General Chief and the Agent Crew: Open General Chief ensures and opens the one conversation, each lane's crew rows carry their status, route, model, context bar and a project memory badge, and the badge opens that repository's memory file read-only with Close. Its second view is the 1-Prompt Quick Task: a prompt, the group, pipeline and worker-pool pickers (HUI's own choice control) and a worktree switch; Start refuses an empty prompt and posts a lane once one is typed.",
+    behaviour: "The Control Room's right sidebar collapses to a rail whose control opens it again. Its first view names General Chief and the Agent Crew: Open General Chief ensures and opens the one conversation, each lane's crew rows carry their status, route, model, context bar and a project memory badge, and the badge opens that repository's memory file read-only with Close. Its second view is the 1-Prompt Quick Task: a prompt, the group, pipeline and worker-pool pickers (HUI's own choice control) and a worktree switch; Start refuses an empty prompt, posts the prompt — never a title — and the gateway derives the lane's title from its first line so the lane starts from that prompt alone and appears in Agent Lanes under that title, clearing the form and naming the lane in the notice; a refused launch keeps the typed prompt and every pick and says why once, in the form.",
     spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
     surfaces: [
       "route:POST /__hui/factory/chief",
