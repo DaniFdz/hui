@@ -210,6 +210,30 @@ test("a node whose stage names no route inherits the leader's own model and the 
   assert.equal(brief.includes("Route: undefined"), false);
 });
 
+test("composeNodeBrief names the artifact kinds a stage's YAML declares, and adds nothing when it declares none", () => {
+  const brief = (artifacts?: string[], reads: ReadonlyArray<{ name: string; path?: string }> = []): string => composeNodeBrief({
+    lane: { id: "lane-1", title: "Fix the form", repoDir: "/repo", cwd: "/worktrees/lane-1", specPath: "/spec.md" },
+    stage: { id: "implement", skill: "factory-implement", ...(artifacts !== undefined ? { artifacts } : {}) },
+    attempt: { number: 1, outputDir: attemptOutputDir("/factory", "lane-1", "implement", 1) },
+    skill: { text: "Body.", path: "/skill.md" },
+    reads,
+  });
+
+  const declared = brief(["note", "log"], [{ name: "spec", path: "/spec.md" }]);
+  assert.match(
+    declared,
+    /## Read these artifacts first\n- spec: \/spec\.md\n\n## Declared artifacts\nThis stage declares these artifact kinds — expected outputs, never an advance gate: note, log\. Name each output you produce by its path in `state\.yaml`'s `artifacts`\.\n\n## What the gateway expects\n/u,
+    "the declared kinds are named in one sentence between the reads and the gateway expectations",
+  );
+  assert.equal(declared.includes("\n\n\n"), false, "no stray blank line around the declared-artifacts section");
+
+  const undeclared = brief([]);
+  const omitted = brief();
+  assert.equal(undeclared, omitted, "an empty artifacts list adds nothing beyond an omitted one");
+  assert.equal(undeclared.includes("Declared artifacts"), false, "no declared-artifacts heading when the stage declares none");
+  assert.equal(undeclared.includes("\n\n\n"), false, "no stray blank line when the stage declares none");
+});
+
 test("a session's Factory role is its registry lane, a lane's node subagent, or neither, walked cycle-safe and bounded", () => {
   const records = [
     record("leader-1", { factoryLane: "lane-7" }),
