@@ -5,10 +5,12 @@
  * the live browser preview goes. Presentation only; PI's transcript keeps the order and the data.
  */
 import type { TranscriptItem } from "../api/sessions.ts";
+import type { BotMemoryStatus } from "../api/schema/bots.ts";
 import type { QuestionnaireQuestion, QuestionnaireResult } from "../api/schema/sessions.ts";
 import { parseSubagentCompletionEvent, type SubagentCompletionItem } from "./subagent-completion.ts";
 import { agentReplyTo, botKickoffName, botTurnOrigin } from "./bots/bots.ts";
 import { parseWatcherEvent, type WatcherEvent } from "./watchers.ts";
+import { inlineArtifactCall } from "./artifacts.ts";
 
 export type ChatMessage = Extract<TranscriptItem, { kind: "message" }>;
 export type ChatCompaction = Extract<TranscriptItem, { kind: "compaction" }>;
@@ -18,6 +20,11 @@ export type ChatActivity = Exclude<TranscriptItem, { kind: "message" | "compacti
 /** Tool calls that present something to the user, or hand a message to another chat, get a row of their own, so
  * they stay visible after the turn's other activity folds into a disclosure. */
 const PRESENTATION_TOOLS = new Set(["present_media", "show_widget", "ask_user_question", "message_bot"]);
+
+function isPresentationTool(item: ChatActivity): boolean {
+  if (item.kind !== "tool") return false;
+  return PRESENTATION_TOOLS.has(item.name) || Boolean(inlineArtifactCall(item));
+}
 
 /** Who HUI delivered a user-role message from when the operator didn't write it, by the header it starts with: a bot's
  * tag, a session's tag or `sessions_send`, a subagent's task (from its parent), a bot's routine or trigger. */
@@ -32,18 +39,26 @@ export type MessageSender =
 const INTER_SESSION = /^\[Inter-session message from (.*) \(([^()\s]+)\)\]\n/u;
 /** A subagent's first prompt, its task from the session that spawned it (server/agent-tools/subagents.ts). */
 const SUBAGENT_TASK = "[Subagent Task]\n";
+/**
+ * A header a bot wrote itself into a message HUI delivered untagged: the handle without its `@`, or a note after it.
+ * Presentation only: the gateway judges a turn by HUI's own headers, never by one a bot wrote.
+ */
+const WRITTEN_BOT_TAG = /^\[from @?([a-z0-9-]+)(?: · [^\]\n]*)?\] /u;
 
 /**
  * A message's sender and the text after its header; undefined for the operator's own words. Bots' and sessions' tags,
  * routines and triggers are read by the gateway's own `botTurnOrigin`, so the chat attributes the headers its gated
- * tools refuse to treat as the operator's.
+ * tools refuse to treat as the operator's, plus the near miss a bot wrote before HUI tagged a new session's brief.
  */
 export function attributedMessage(text: string): { sender: MessageSender; body: string } | undefined {
   if (text.startsWith(SUBAGENT_TASK)) return { sender: { kind: "parent" }, body: text.slice(SUBAGENT_TASK.length) };
   const relayed = INTER_SESSION.exec(text);
   if (relayed) return { sender: { kind: "session", title: relayed[1]!, id: relayed[2]! }, body: text.slice(relayed[0].length) };
   const origin = botTurnOrigin(text);
-  if (origin.kind === "operator" || origin.kind === "kickoff" || origin.kind === "imported") return undefined;
+  if (origin.kind === "operator" || origin.kind === "kickoff" || origin.kind === "imported") {
+    const written = WRITTEN_BOT_TAG.exec(text);
+    return written ? { sender: { kind: "bot", handle: written[1]! }, body: text.slice(written[0].length) } : undefined;
+  }
   // A header ends at its first `]` (handles, sanitized titles, trigger names and summaries hold none), a routine's after
   // its name, which may hold one.
   const end = text.indexOf("]", origin.kind === "routine" ? "[routine: ".length + origin.name.length : 0);
@@ -97,7 +112,7 @@ export function projectChatTranscript(items: readonly TranscriptItem[]): ChatPro
       ordinary = [];
     };
     for (const item of items) {
-      if (item.kind === "tool" && PRESENTATION_TOOLS.has(item.name)) {
+      if (isPresentationTool(item)) {
         flushOrdinary();
         rows.push({ kind: "activity", id: item.id, items: [item] });
       } else ordinary.push(item);
@@ -183,19 +198,57 @@ export function activityLabel(items: readonly ChatActivity[], streaming: boolean
   return "Run details";
 }
 
-/** Short, user-facing description for the transient working indicator. */
-export function workingLabel(items: readonly TranscriptItem[]): string {
+/** Longest memory failure reason the working indicator shows before it ellipsizes. */
+const MEMORY_ERROR_CHARS = 90;
+
+/** What a running tool call is doing, by its name; undefined for a name HUI has no words for. */
+function toolWorkingLabel(name: string): string | undefined {
+  const normalized = name.toLocaleLowerCase().replace(/[\s-]+/g, "_");
+  if (/^(read|read_file|file_read|glob|grep|find|search|list|ls)(_|$)/u.test(normalized)) return "Reading files…";
+  if (/^(write|write_file|file_write|edit|apply_patch)(_|$)/u.test(normalized)) return "Editing files…";
+  if (/^(bash|shell|exec|run_command|command|terminal|npm|pnpm|yarn|test)(_|$)/u.test(normalized)) return "Running command…";
+  if (/^git(_|$)/u.test(normalized)) return "Checking git…";
+  return undefined;
+}
+
+/** Which of the working indicator's phases a transcript is in, in the order `workingStatus` tries them. */
+export type WorkingPhase = "tool" | "memory-failing" | "memory" | "writing" | "thinking" | "working";
+
+/** What the working indicator says: its phase and the short user-facing description of it. */
+export type WorkingStatus = { phase: WorkingPhase; label: string };
+
+/** The transient working indicator: its phase, and the short user-facing description of it. A tool call still running is
+ * what the turn is doing, so it wins over the memory's state; otherwise that state, or the transcript's last item,
+ * describes it. */
+export function workingStatus(items: readonly TranscriptItem[], memory?: BotMemoryStatus): WorkingStatus {
   const latest = items.at(-1);
-  if (latest?.kind === "message" && latest.role === "assistant") return "Writing response…";
-  if (latest?.kind === "thinking") return "Thinking…";
-  if (latest?.kind === "tool" && (latest.status ?? "running") === "running") {
-    const name = latest.name.toLocaleLowerCase().replace(/[\s-]+/g, "_");
-    if (/^(read|read_file|file_read|glob|grep|find|search|list|ls)(_|$)/u.test(name)) return "Reading files…";
-    if (/^(write|write_file|file_write|edit|apply_patch)(_|$)/u.test(name)) return "Editing files…";
-    if (/^(bash|shell|exec|run_command|command|terminal|npm|pnpm|yarn|test)(_|$)/u.test(name)) return "Running command…";
-    if (/^git(_|$)/u.test(name)) return "Checking git…";
+  const running = latest?.kind === "tool" && (latest.status ?? "running") === "running" ? toolWorkingLabel(latest.name) : undefined;
+  if (running) return { phase: "tool", label: running };
+  if (memory?.failing) {
+    const reason = memory.failing.error.replace(/\s+/gu, " ").trim();
+    const label = reason.length > MEMORY_ERROR_CHARS ? `${reason.slice(0, MEMORY_ERROR_CHARS).trimEnd()}…` : reason;
+    return { phase: "memory-failing", label: `Memory summaries retrying: ${label}` };
   }
-  return "Working…";
+  if (memory?.waiting) {
+    const total = memory.built + memory.pending;
+    return { phase: "memory", label: memory.pending > 0 ? `Summarizing memory… ${memory.built} of ${total} summaries` : "Summarizing memory…" };
+  }
+  if (latest?.kind === "message" && latest.role === "assistant") return { phase: "writing", label: "Writing response…" };
+  if (latest?.kind === "thinking") return { phase: "thinking", label: "Thinking…" };
+  return { phase: "working", label: "Working…" };
+}
+
+/** The working indicator's label alone; `workingStatus` adds the phase that produced it. */
+export function workingLabel(items: readonly TranscriptItem[], memory?: BotMemoryStatus): string {
+  return workingStatus(items, memory).label;
+}
+
+/** Whether the working indicator would only repeat what the chat already draws: a live activity trail as the newest
+ * row carries its own `Thinking…`/`Working…` line, so the separate indicator beside it would say the same words
+ * twice. A writing or memory phase still gets the indicator — the trail says nothing about either. */
+export function workingIndicatorRedundant(status: WorkingStatus, lastRowIsLiveTrail: boolean): boolean {
+  if (!lastRowIsLiveTrail) return false;
+  return status.phase === "tool" || status.phase === "thinking" || status.phase === "working";
 }
 
 /** Where the chat shows its live browser preview: the index of the activity row

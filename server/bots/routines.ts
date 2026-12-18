@@ -1,5 +1,5 @@
 /**
- * A bot's own routines (HUI-18; SPEC.md, "Schedules are a CLI, and bots schedule their own routines"): what the
+ * A bot's own routines (SPEC.md, "Schedules are a CLI, and bots schedule their own routines"): what the
  * `routines` tool of a bot's chat (`durable-routines.ts`) asks the gateway, as that chat's session,
  * wherever the chat runs. Routines are Automation tasks aimed at the bot's chat, and this is their one gate:
  *
@@ -19,7 +19,7 @@
  */
 import { type BotRecord } from "../bots-format.ts";
 import { botTurnOrigin, runTurnOrigins, type BotTurnOrigin } from "../runtimes/turn-origins.ts";
-import type { AutomationSchedule, AutomationTask } from "../automation.ts";
+import type { AutomationSchedule, AutomationTask, AutomationTaskInput } from "../automation.ts";
 import { AutomationInputError, normalizeSchedule, type AutomationService } from "../automation.ts";
 import { BotConflictError, BotInputError } from "./bots.ts";
 import { BOT_ROUTINE_LIMITS, ROUTINE_ACTIONS, ROUTINES_TOOL } from "./durable-routines.ts";
@@ -40,6 +40,19 @@ const FIELDS = new Set(["action", "routine", "name", "prompt", "every", "cron", 
 const DURATION = /^(\d{1,9})(s|m|h|d)$/u;
 const UNIT_MS = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
 const PROMPT_PREVIEW = 160;
+
+/**
+ * What `routines.disable` sends when a bot is archived: a task's own fields with it switched off. An update replaces
+ * what a task is, so the body carries the task's `kind` and, for a script routine, its `script`; leaving them out would
+ * rewrite a script routine into a prompt task, which a routine's empty prompt cannot survive.
+ */
+export function routineDisableBody(task: AutomationTask): AutomationTaskInput {
+  return {
+    name: task.name, description: task.description, sessionId: task.sessionId, prompt: task.prompt, kind: task.kind,
+    ...(task.kind === "script" ? { script: task.script ?? "" } : {}),
+    schedule: task.schedule, enabled: false, timeoutSeconds: task.timeoutSeconds,
+  };
+}
 
 /** `every 5m`, `cron 0 9 * * 1-5 (Europe/Madrid)`, `once at …`. */
 export function routineScheduleText(schedule: AutomationSchedule): string {
@@ -231,6 +244,8 @@ export class BotRoutines {
     const task = this.#find(own, params);
     const changes = ["name", "prompt", "every", "cron", "timezone", "at", "until", "runs", "enabled"].filter((key) => params[key] !== undefined);
     if (!changes.length) throw new BotInputError("Say what to change: name, prompt, every, cron, timezone, at, until, runs or enabled.");
+    // The tool knows no `kind`: sending an update without one would make a script routine a prompt task.
+    if (task.kind === "script") throw new BotInputError(`"${task.name}" is a script routine, and only the operator can edit a script routine, in Settings → Automation.`);
     if (params["enabled"] !== undefined && typeof params["enabled"] !== "boolean") throw new BotInputError("enabled must be true or false.");
     const name = textField(params["name"], "name", 200) ?? task.name;
     if (name !== task.name && own.some((other) => other.id !== task.id && other.name === name)) throw new BotConflictError(`You already have a routine named "${name}".`);

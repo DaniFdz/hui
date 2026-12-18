@@ -1,0 +1,208 @@
+/** The Software Factory records the shared tests and the fixture seed draw from: one lane waiting on a two-candidate decision, its artifacts, its follow-up and the crew the sidebar lists. */
+import type {
+  FactoryArtifact,
+  FactoryCrewResponse,
+  FactoryDecision,
+  FactoryFollowup,
+  FactoryLane,
+  FactoryLaneSummary,
+  FactoryStateResponse,
+} from "../../src/api/schema/factory.ts";
+
+// Timestamps sit relative to the moment the fixture loads, so the Agent Lanes timeline always has a live window.
+const BOOT = Date.now();
+const ago = (minutes: number) => new Date(BOOT - minutes * 60_000).toISOString();
+const AT = ago(30);
+
+/** The lane every factory test draws: plan done, verify waiting on the operator after two loop-backs. */
+export const LANE_ID = "lane-e2e";
+
+/** The inline SVG both the decision's screenshot evidence and the lane's screenshot artifact draw, so no test needs a
+ * file on disk or a network image: the shared Artifacts renderer draws any `data:image/…` href as zoomable media. */
+const SCREENSHOT_SVG = "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22520%22%20height%3D%22180%22%3E%3Crect%20width%3D%22520%22%20height%3D%22180%22%20fill%3D%22%23f6f8fa%22%2F%3E%3Crect%20x%3D%2216%22%20y%3D%2216%22%20width%3D%22488%22%20height%3D%2236%22%20rx%3D%226%22%20fill%3D%22%23ffffff%22%20stroke%3D%22%23d0d7de%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%2228%22%20width%3D%22120%22%20height%3D%2212%22%20rx%3D%223%22%20fill%3D%22%231f2328%22%2F%3E%3Crect%20x%3D%2216%22%20y%3D%2264%22%20width%3D%22488%22%20height%3D%2244%22%20rx%3D%226%22%20fill%3D%22%23ffffff%22%20stroke%3D%22%23d0d7de%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%2276%22%20width%3D%22220%22%20height%3D%2210%22%20rx%3D%223%22%20fill%3D%22%2357606a%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%2292%22%20width%3D%22300%22%20height%3D%228%22%20rx%3D%223%22%20fill%3D%22%238c959f%22%2F%3E%3Crect%20x%3D%2216%22%20y%3D%22120%22%20width%3D%22488%22%20height%3D%2244%22%20rx%3D%226%22%20fill%3D%22%23ffffff%22%20stroke%3D%22%23d0d7de%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%22132%22%20width%3D%22260%22%20height%3D%2210%22%20rx%3D%223%22%20fill%3D%22%2357606a%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%22148%22%20width%3D%22180%22%20height%3D%228%22%20rx%3D%223%22%20fill%3D%22%238c959f%22%2F%3E%3C%2Fsvg%3E";
+
+/** The Markdown a lane's `test-report` artifact carries, drawn by the shared Artifacts renderer. */
+const VERIFY_REPORT = "## Verify report\n\n- `npm test` passed\n- 2 checks green";
+
+/** The unified diff a lane's `diff` artifact carries: the renderer fences it as a `diff` code block. Exported so the
+ * shared test can name the exact diff the block copies. */
+export const STORE_DIFF = [
+  "diff --git a/src/store.ts b/src/store.ts",
+  "--- a/src/store.ts",
+  "+++ b/src/store.ts",
+  "@@ -1,3 +1,3 @@",
+  "-export const readers = [oldReader];",
+  "+export const readers = [newReader];",
+  " export function read(key: string) {",
+].join("\n");
+
+export function factoryLane(overrides: Partial<FactoryLane> = {}): FactoryLane {
+  return {
+    id: LANE_ID,
+    title: "Ship the inbox",
+    prompt: "Ship the inbox",
+    group: "E2E Factory",
+    repoDir: "/tmp/factory-repo",
+    cwd: "/tmp/factory-repo",
+    pipeline: {
+      name: "default-sdlc",
+      worktree: true,
+      stages: ["plan", "implement", "verify", "review", "pr", "shepherd"].map((id) => ({ id, skill: `factory-${id}`, maxRetries: 2 })),
+    },
+    status: "waiting_decision",
+    currentStageId: "verify",
+    stageRuns: [
+      { id: "run-plan", laneId: LANE_ID, stageId: "plan", skill: "factory-plan", attempt: 1, status: "passed", startedAt: ago(24), endedAt: ago(22), durationMs: 120_000, summary: "Wrote the spec" },
+      { id: "run-implement", laneId: LANE_ID, stageId: "implement", skill: "factory-implement", attempt: 1, status: "passed", startedAt: ago(22), endedAt: ago(16), durationMs: 360_000, summary: "Rewrote the store" },
+      { id: "run-verify-1", laneId: LANE_ID, stageId: "verify", skill: "factory-verify", attempt: 1, status: "failed", startedAt: ago(16), endedAt: ago(11), durationMs: 300_000, summary: "Two checks red", failure: "npm test exited 1" },
+      { id: "run-verify-2", laneId: LANE_ID, stageId: "verify", skill: "factory-verify", attempt: 2, status: "waiting_decision", startedAt: ago(11), decisionId: "decision-e2e" },
+    ],
+    loopEvents: [],
+    loopCounts: { verify: 2 },
+    verdicts: [],
+    stageVisits: { plan: 1, implement: 1, verify: 3 },
+    stageTimeMs: { plan: 12_000, implement: 60_000, verify: 96_000 },
+    transitions: [
+      { id: "t-plan-impl", from: "plan", to: "implement", label: "advance", count: 1 },
+      { id: "t-verify-impl", from: "verify", to: "implement", label: "loop-back", count: 2, lastDetail: "The store rewrite" },
+      { id: "t-verify-verify", from: "verify", to: "verify", label: "retry", count: 1 },
+      { id: "t-impl-verify", from: "implement", to: "verify", label: "advance", count: 3 },
+    ],
+    waitingDecisionId: "decision-e2e",
+    leaderSessionId: "leader-e2e",
+    worker: "local",
+    workerPool: "default",
+    worktree: { path: "/tmp/factory-worktree", branch: "factory/ship-the-inbox", repository: "/tmp/factory-repo" },
+    createdAt: AT,
+    updatedAt: AT,
+    ...overrides,
+  };
+}
+
+/** The lane as `GET /__hui/factory/lanes` and `/state` list it. */
+export function factoryLaneSummary(overrides: Partial<FactoryLaneSummary> = {}): FactoryLaneSummary {
+  const lane = factoryLane();
+  return {
+    id: lane.id,
+    title: lane.title,
+    group: lane.group,
+    repoDir: lane.repoDir,
+    cwd: lane.cwd,
+    pipelineName: lane.pipeline.name,
+    status: lane.status,
+    stageCount: lane.pipeline.stages.length,
+    loopCount: 2,
+    stageVisits: lane.stageVisits,
+    stageTimeMs: lane.stageTimeMs,
+    transitions: lane.transitions,
+    ...(lane.currentStageId ? { currentStageId: lane.currentStageId } : {}),
+    worker: lane.worker,
+    workerPool: lane.workerPool,
+    worktree: lane.worktree,
+    waitingDecisionId: lane.waitingDecisionId,
+    leaderSessionId: lane.leaderSessionId,
+    createdAt: AT,
+    updatedAt: AT,
+    ...overrides,
+  };
+}
+
+/** The open card in the Decision Inbox: two candidates of a tier-2 Arena, each with its own proof. */
+export function factoryDecision(overrides: Partial<FactoryDecision> = {}): FactoryDecision {
+  return {
+    id: "decision-e2e",
+    laneId: LANE_ID,
+    stageId: "verify",
+    loop: 2,
+    kind: "escalation",
+    priority: 10,
+    header: { project: "E2E Factory", lane: "Ship the inbox", stage: "verify", loop: 2 },
+    impact: {
+      headline: "Both candidates pass, and B keeps the old reader one release longer.",
+      detail: "A cuts over in one step; B leaves a compatibility read path for the release after this one.",
+    },
+    evidence: [
+      { kind: "diff", label: "store.diff", summary: "+180 -60 across 4 files" },
+      { kind: "screenshot", label: "Inbox after merge", href: SCREENSHOT_SVG },
+      { kind: "arena-option", label: "Candidate A", optionId: "a" },
+      { kind: "arena-option", label: "Candidate B", optionId: "b" },
+    ],
+    recommendation: "Take B: the old reader costs one release and one test.",
+    options: [
+      {
+        id: "b", label: "Candidate B", description: "Keeps both readers", consequence: "One release of extra code", recommended: true,
+        previewHtml: "<p>Candidate B keeps the old reader</p>", metrics: { "p95 ms": 41, "bundle kB": 218 }, diffSize: "+180 -60", openRisk: "Low",
+      },
+      {
+        id: "a", label: "Candidate A", description: "Cuts over at once", consequence: "One-way door", recommended: false,
+        previewHtml: "<p>Candidate A cuts over</p>", metrics: { "p95 ms": 39, "bundle kB": 196 }, diffSize: "+320 -210", openRisk: "High",
+      },
+    ],
+    freeText: true,
+    status: "open",
+    createdAt: AT,
+    ...overrides,
+  };
+}
+
+/** The follow-up the lane raised. */
+export function factoryFollowup(overrides: Partial<FactoryFollowup> = {}): FactoryFollowup {
+  return {
+    id: "followup-e2e",
+    laneId: LANE_ID,
+    group: "E2E Factory",
+    title: "Drop the legacy reader",
+    problem: "The old reader is unreachable after this lane.",
+    severity: "nit",
+    files: ["src/store.ts"],
+    promoted: false,
+    status: "open",
+    createdAt: AT,
+    ...overrides,
+  };
+}
+
+/** The lane's artifacts: a pull request, a screenshot the gateway staged, a Markdown verify report and a diff. */
+export function factoryArtifacts(): FactoryArtifact[] {
+  return [
+    { id: "art-pr", laneId: LANE_ID, stageId: "pr", kind: "pr", label: "Pull request", href: "https://github.com/owner/repo/pull/42", createdAt: AT },
+    { id: "art-screenshot", laneId: LANE_ID, stageId: "verify", kind: "screenshot", label: "Inbox after merge", path: "/tmp/factory-worktree/inbox.png", href: SCREENSHOT_SVG, createdAt: AT },
+    { id: "art-report", laneId: LANE_ID, stageId: "verify", kind: "test-report", label: "Verify report", path: "/tmp/factory-worktree/report.md", content: VERIFY_REPORT, createdAt: AT },
+    { id: "art-diff", laneId: LANE_ID, stageId: "implement", kind: "diff", label: "Store rewrite", path: "/tmp/factory-worktree/store.diff", content: STORE_DIFF, createdAt: AT },
+  ];
+}
+
+/** The whole factory as `GET /__hui/factory/state` answers it. */
+export function factoryState(overrides: Partial<FactoryStateResponse> = {}): FactoryStateResponse {
+  return {
+    revision: 7,
+    lanes: [factoryLaneSummary()],
+    decisions: [factoryDecision()],
+    followups: [factoryFollowup()],
+    counts: { lanes: 1, running: 0, waitingDecision: 1, paused: 0, openDecisions: 1, completed: 0, failed: 0, closed: 0 },
+    ...overrides,
+  };
+}
+
+/** The crew the sidebar lists: one leader row, one subagent with a context bar and a project memory badge. */
+export function factoryCrew(): FactoryCrewResponse {
+  return {
+    lanes: [{
+      id: LANE_ID,
+      title: "Ship the inbox",
+      group: "E2E Factory",
+      status: "waiting_decision",
+      leader: {
+        id: "leader-e2e", laneId: LANE_ID, title: "Ship the inbox", group: "E2E Factory", status: "waiting_decision",
+        stage: "verify", visits: 3, timeMs: 168_000, memory: { repo: "e2e-factory", bytes: 2_400, updatedAt: AT },
+      },
+      subagents: [{
+        id: "run-verify", laneId: LANE_ID, stage: "verify", role: "factory-verify", attempt: 2, visits: 2,
+        route: "verifier", model: "fixture", status: "waiting_decision",
+        context: { used: 42_000, window: 200_000 }, brief: "Run the suite and report every red check", returned: "Two checks red",
+      }],
+      memory: { repo: "e2e-factory", bytes: 2_400, updatedAt: AT },
+    }],
+    counts: { lanes: 1, subagents: 1, running: 0 },
+  };
+}

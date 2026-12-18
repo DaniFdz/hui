@@ -14,10 +14,12 @@
 import type { TranscriptMetrics } from "./transcript-metrics.ts";
 export type { RuntimeInspection, RuntimeTool, ToolCatalogEntry, ToolsCatalog, SessionTools } from "../api/tools.ts";
 export type {
-  CompactionReason, QueuedMessage, RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQuestion, RuntimeQueue, RuntimeUsage,
+  CompactionReason, ContextUsagePart, QueuedMessage, SessionSpend, RuntimeCommand, RuntimeCompaction, RuntimeModel, RuntimeQuestion, RuntimeQueue, RuntimeRecovery, RuntimeUsage,
 } from "../api/session-events.ts";
-import type { CompactionReason, RuntimeCommand, RuntimeModel, RuntimeQuestion, RuntimeQueue, RuntimeUsage } from "../api/session-events.ts";
+import type { CompactionReason, RuntimeCommand, RuntimeModel, RuntimeQuestion, RuntimeQueue, RuntimeRecovery, RuntimeUsage } from "../api/session-events.ts";
+import type { AutonomousMode } from "../api/sessions.ts";
 import type { CallRecord } from "../calls-format.ts";
+import type { ModelMetric } from "../api/model-metrics.ts";
 
 export type RuntimeQuestionResponse = { value: string } | { confirmed: boolean };
 
@@ -31,12 +33,15 @@ export type RuntimeEvent =
   | { type: "queue_update"; queue: RuntimeQueue }
   | { type: "question"; question: RuntimeQuestion }
   | { type: "notice"; message: string; level: "info" | "warning" | "error"; recovery?: true }
+  | { type: "recovery"; recovery: RuntimeRecovery | null }
   | { type: "turn_start" }
   | { type: "turn_end" }
   /** `blocking` and `background` as in `RuntimeCompaction`; absent, it blocks and is not background. */
   | { type: "compaction_start"; reason: CompactionReason; blocking?: false; background?: true }
   /** `willRetry`: PI resumes the overflowed turn itself after a summary. */
   | { type: "compaction_end"; reason: CompactionReason; outcome: "done" | "failed" | "cancelled"; willRetry: boolean; message?: string }
+  /** A completed model request measured by HUI: time to first token, generation throughput and usage. */
+  | { type: "model_metric"; metric: ModelMetric }
   /** The agent stopped entirely. Distinct from `turn_end`: a turn can end while
    * the agent is still working, and the prompt guard follows this one. */
   | { type: "settled"; historyRefreshed?: boolean }
@@ -82,6 +87,10 @@ export type StartOptions = {
   huiSessionId?: string;
   /** Remote worker that hosts the session; absent means this machine. */
   worker?: string;
+  /** Per-conversation MCP connector enablement overrides (merged Group → Chat `+`). */
+  connectors?: Record<string, boolean>;
+  /** The bot whose own skills this subagent's prompt loads (a bot's workers carry the staff pack). */
+  botSkills?: string;
 };
 
 /** A caller-owned input identity, deduplicated by runtimes that expose tracked prompt receipts. */
@@ -137,6 +146,14 @@ export type RuntimeSession = {
   /** Fast mode: the session's requests to a model with one (`RuntimeModel.fast`) ask for it. */
   currentFast?(): boolean;
   setFast?(on: boolean): Promise<void>;
+  /** Update per-session MCP connector overrides (`connectorId -> enabled`); applies from the next turn. */
+  setConnectors?(overrides: Record<string, boolean>): Promise<void>;
+  /** Autonomous mode: the session's prompt makes it the lead of its own task, reporting to its chief of staff. */
+  currentAutonomous?(): boolean;
+  setAutonomous?(on: boolean): Promise<void>;
+  /** The mode behind the toggle. A runtime that keeps a mode of its own supplies this; one that only knows the toggle
+   * leaves it out and the gateway keeps the mode on the record. */
+  setAutonomousMode?(mode: AutonomousMode): Promise<void>;
   pendingQueue?(): RuntimeQueue;
   pendingQuestions?(): readonly RuntimeQuestion[];
   respondQuestion?(id: string, response: RuntimeQuestionResponse): Promise<void>;
@@ -188,7 +205,9 @@ export type TranscriptAttachment = {
   source?: { message: number; image: number } | { message: number; file: number };
 };
 
-export type TranscriptEntry = { metrics?: TranscriptMetrics } & (
+/** `model` (`provider/modelId`) and `thinkingLevel` say which model and effort produced an assistant message's entries;
+ * neither is set on a user message or on an entry a runtime could not attribute. */
+export type TranscriptEntry = { metrics?: TranscriptMetrics; model?: string; thinkingLevel?: string } & (
   | {
       kind: "message";
       role: "user" | "assistant";
@@ -217,6 +236,9 @@ export type TranscriptEntry = { metrics?: TranscriptMetrics } & (
 export type AgentRuntime = {
   /** Runtime adapter ID, such as `pi`. */
   readonly id: string;
+  /** Every session this adapter starts continues an interrupted run itself when it reopens. A worker's sessions say
+   * so only once it answers, so a remote adapter leaves this out. */
+  readonly resumesInterruptedRuns?: boolean;
   start(options: StartOptions): Promise<RuntimeSession>;
 };
 

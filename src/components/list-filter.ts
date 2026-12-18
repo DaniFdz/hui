@@ -1,9 +1,12 @@
 /**
- * The search field on long settings lists (skills, plugins, tools). It hides its page's `[data-filter]` rows and the
- * sections they leave empty, and re-applies when rows arrive or change, so late loads and re-renders stay filtered.
- * The app's Cmd/Ctrl+F shortcut focuses it.
+ * The search field on long settings lists (skills, plugins, tools). It hides its page's `[data-filter]` rows, the
+ * sections they leave empty, and any `[data-filter-group]` (a source's heading and its rows) left without a match, and
+ * re-applies when rows arrive or change, so late loads and re-renders stay filtered. It marks the page while a search
+ * runs, because a total on it must not contradict the rows the search left. The app's Cmd/Ctrl+F shortcut focuses it.
  */
 import { LitElement, html } from "lit";
+
+import { renderSettingsInput } from "../views/settings-layout.ts";
 
 export function renderListFilter(label: string) {
   return html`<hui-list-filter class="settings-list-filter" role="search" .label=${label}></hui-list-filter>`;
@@ -42,18 +45,28 @@ export class HuiListFilter extends LitElement {
       item.hidden = !item.dataset.filter?.toLocaleLowerCase().includes(this.#query);
       if (!item.hidden) visible += 1;
     }
-    for (const section of page?.querySelectorAll<HTMLElement>(".settings-section:has([data-filter])") ?? []) {
+    for (const section of page?.querySelectorAll<HTMLElement>("[data-settings-section]:has([data-filter])") ?? []) {
       section.hidden = !section.querySelector("[data-filter]:not([hidden])");
     }
+    for (const group of page?.querySelectorAll<HTMLElement>("[data-filter-group]") ?? []) {
+      group.hidden = !group.querySelector("[data-filter]:not([hidden])");
+    }
+    // A page reads the filtered state for what it must not claim during a search (a source's total count).
+    page?.toggleAttribute("data-filtering", this.#query !== "");
     const empty = this.#query !== "" && visible === 0;
     if (empty !== this.#empty) { this.#empty = empty; this.requestUpdate(); }
   }
 
   override render() {
-    return html`<input class="settings-input settings-list-filter__input" type="search" autocomplete="off" spellcheck="false"
-        aria-label=${this.label} placeholder=${`${this.label}…`}
-        @input=${(event: Event) => { this.#query = (event.target as HTMLInputElement).value.trim().toLocaleLowerCase(); this.#apply(); }} />
-      <p class="settings-row__muted settings-list-filter__empty" role="status">${this.#empty ? "No matches." : ""}</p>`;
+    return html`${renderSettingsInput({
+        label: this.label,
+        type: "search",
+        placeholder: `${this.label}…`,
+        className: "settings-list-filter__input",
+        autocomplete: "off",
+        onInput: (value) => { this.#query = value.trim().toLocaleLowerCase(); this.#apply(); },
+      })}
+      <p class="settings-list-filter__empty" role="status">${this.#empty ? "No matches." : ""}</p>`;
   }
 }
 

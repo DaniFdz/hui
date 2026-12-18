@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { formatSubagentCompletionEvent } from "./subagent-completion.ts";
-import { activityLabel, attributedMessage, browserPreviewRow, projectChatTranscript, rowOfMessage, transcriptWindowStart, TRANSCRIPT_WINDOW_ROWS, workingLabel } from "./chat-projection.ts";
+import { activityLabel, attributedMessage, browserPreviewRow, projectChatTranscript, rowOfMessage, transcriptWindowStart, TRANSCRIPT_WINDOW_ROWS, workingIndicatorRedundant, workingLabel, workingStatus, type WorkingPhase } from "./chat-projection.ts";
+import type { BotMemoryStatus } from "../api/schema/bots.ts";
 
 test("a message HUI delivered names its sender and keeps only what they wrote", () => {
   assert.deepEqual(attributedMessage("[from @grace · hop 2] PR #7 needs **your** decision."), { sender: { kind: "bot", handle: "grace" }, body: "PR #7 needs **your** decision." });
   assert.deepEqual(attributedMessage("[from @ada] hi"), { sender: { kind: "bot", handle: "ada" }, body: "hi" });
+  // A header a bot wrote itself before HUI tagged the brief a new session starts with.
+  assert.deepEqual(attributedMessage("[from roboto · relayed from Dani's Slack instruction through @slack-notifications-bot] This session owns PR #7."),
+    { sender: { kind: "bot", handle: "roboto" }, body: "This session owns PR #7." });
   // The gateway's own header for a session's tag, return address and hop included.
   assert.deepEqual(attributedMessage("[from agent: Fix retry now · reply-to agent:9b2e-41 · hop 2] Please babysit PR #7."),
     { sender: { kind: "session", title: "Fix retry now", id: "9b2e-41" }, body: "Please babysit PR #7." });
@@ -52,6 +56,21 @@ test("a widget call keeps a row of its own between assistant messages", () => {
   const widget = rows.find((row) => row.kind === "activity" && row.items.some((item) => item.kind === "tool" && item.name === "show_widget"));
   assert.equal(widget?.kind === "activity" && widget.items.length, 1);
   assert.equal(rows.at(-1)?.kind === "messages" && rows.at(-1)?.id, "a");
+});
+
+test("an inline artifact call keeps its own row while silent background upserts fold with ordinary tools", () => {
+  const items = [
+    { kind: "message" as const, id: "u", role: "user" as const, text: "update artifacts" },
+    { kind: "tool" as const, id: "r", name: "read", status: "succeeded" as const, output: "ok" },
+    { kind: "tool" as const, id: "silent", name: "artifact", status: "succeeded" as const, args: { action: "upsert", id: "pr" }, details: { status: "updated", artifact: { id: "pr", kind: "pr", title: "PR" } } },
+    { kind: "tool" as const, id: "shown", name: "artifact", status: "succeeded" as const, args: { action: "show", id: "poc" }, details: { status: "shown", inline: true, artifact: { id: "poc", kind: "html", title: "POC" } } },
+    { kind: "message" as const, id: "a", role: "assistant" as const, text: "Check `artifact:poc`." },
+  ];
+  const rows = projectChatTranscript(items);
+  const ordinary = rows.find((row) => row.kind === "activity" && row.id === "r");
+  const inline = rows.find((row) => row.kind === "activity" && row.id === "shown");
+  assert.equal(ordinary?.kind === "activity" && ordinary.items.length, 2, "read + silent upsert stay folded together");
+  assert.equal(inline?.kind === "activity" && inline.items.length, 1, "inline artifact gets its own row");
 });
 
 test("keeps every assistant message in sight and folds only the thinking and tools between them", () => {
@@ -176,6 +195,77 @@ test("working labels stay contextual without exposing thinking content", () => {
   assert.equal(workingLabel([{ kind: "tool", id: "t", name: "apply_patch", status: "running" }]), "Editing files…");
   assert.equal(workingLabel([{ kind: "tool", id: "t", name: "bash", status: "running" }]), "Running command…");
   assert.equal(workingLabel([{ kind: "message", id: "a", role: "assistant", text: "partial" }]), "Writing response…");
+});
+
+test("a working status names the phase it took, in the order the phases occur", () => {
+  const tool = [{ kind: "tool" as const, id: "t", name: "read_file", status: "running" as const }];
+  const thinking = [...tool, { kind: "thinking" as const, id: "r", text: "private reasoning" }];
+  const writing = [...thinking, { kind: "message" as const, id: "a", role: "assistant" as const, text: "partial" }];
+  const memory = (extra: Partial<BotMemoryStatus>): BotMemoryStatus => ({
+    messages: 0, built: 0, pending: 0, viewBytes: 0, viewLines: 0,
+    usage: { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, ...extra,
+  });
+
+  assert.equal(workingStatus(tool).phase, "tool");
+  assert.equal(workingStatus(thinking).phase, "thinking");
+  assert.equal(workingStatus(writing).phase, "writing");
+  assert.equal(workingStatus(writing, memory({ waiting: true })).phase, "memory");
+  assert.equal(workingStatus(writing, memory({ failing: { node: "1+4", error: "boom", since: "2026-10-05T08:59:00.000Z" } })).phase, "memory-failing");
+  assert.equal(workingStatus([]).phase, "working");
+  // A tool that names nothing HUI has words for is not the phase the turn is in, exactly as the label alone said before.
+  assert.equal(workingStatus([{ kind: "tool", id: "t", name: "mcp__thing", status: "running" }]).phase, "working");
+
+  assert.equal(workingStatus(tool).label, workingLabel(tool), "the phase comes with the label it always had");
+  assert.equal(workingStatus(thinking).label, workingLabel(thinking));
+  assert.equal(workingStatus(writing).label, workingLabel(writing));
+  assert.equal(workingStatus(writing, memory({ waiting: true })).label, workingLabel(writing, memory({ waiting: true })));
+});
+
+test("a bot's working label says its memory is summarizing", () => {
+  const memory = (extra: Partial<BotMemoryStatus>): BotMemoryStatus => ({
+    messages: 0, built: 0, pending: 0, viewBytes: 0, viewLines: 0,
+    usage: { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }, ...extra,
+  });
+  const writing = [{ kind: "message" as const, id: "a", role: "assistant" as const, text: "partial" }];
+
+  assert.equal(workingLabel(writing, memory({ waiting: true, built: 2, pending: 3 })), "Summarizing memory… 2 of 5 summaries");
+  assert.equal(workingLabel(writing, memory({ waiting: true })), "Summarizing memory…");
+  assert.equal(
+    workingLabel(writing, memory({ failing: { node: "1+4", error: "429 rate limited\n  by the provider", since: "2026-10-05T08:59:00.000Z" } })),
+    "Memory summaries retrying: 429 rate limited by the provider",
+  );
+  const long = "x".repeat(200);
+  assert.equal(
+    workingLabel(writing, memory({ failing: { node: "1+4", error: long, since: "2026-10-05T08:59:00.000Z" } })),
+    `Memory summaries retrying: ${"x".repeat(90)}…`,
+  );
+  assert.equal(workingLabel(writing, memory({})), "Writing response…");
+  assert.equal(workingLabel(writing), "Writing response…");
+
+  const reading = [{ kind: "tool" as const, id: "t", name: "read_file", status: "running" as const }];
+  assert.equal(
+    workingLabel(reading, memory({ failing: { node: "1+4", error: "429 rate limited", since: "2026-10-05T08:59:00.000Z" } })),
+    "Reading files…",
+    "a tool that is still running says what the turn is doing, whatever the memory is up to",
+  );
+  assert.equal(workingLabel(reading, memory({ waiting: true, built: 2, pending: 3 })), "Reading files…");
+});
+
+test("the working indicator steps aside only for a live summary fold that already says what it would", () => {
+  const status = (phase: WorkingPhase, label = "Working…") => ({ phase, label });
+  assert.equal(workingIndicatorRedundant(status("tool", "Running command…"), true), true);
+  assert.equal(workingIndicatorRedundant(status("thinking", "Thinking…"), true), true);
+  assert.equal(workingIndicatorRedundant(status("working"), true), true);
+
+  assert.equal(workingIndicatorRedundant(status("writing", "Writing response…"), true), false,
+    "the fold says nothing while the reply streams, so the indicator still says it is writing");
+  assert.equal(workingIndicatorRedundant(status("memory", "Summarizing memory…"), true), false);
+  assert.equal(workingIndicatorRedundant(status("memory-failing", "Memory summaries retrying: boom"), true), false);
+
+  const phases: readonly WorkingPhase[] = ["tool", "thinking", "working", "writing", "memory", "memory-failing"];
+  for (const phase of phases) {
+    assert.equal(workingIndicatorRedundant(status(phase), false), false, `${phase} without a live summary fold`);
+  }
 });
 
 test("collapses a long tool-heavy run into one activity row", () => {

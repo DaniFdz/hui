@@ -6,7 +6,7 @@
  * gateway.
  */
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, test, vi } from "vitest";
@@ -29,7 +29,7 @@ await writeFile(join(agentDir, "models.json"), JSON.stringify({ providers: { "hu
 } } }));
 await writeFile(join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "hui-e2e", defaultModel: "fixture" }));
 
-const { durableContext, durableHost } = await import("./runtimes/durable-host.ts");
+const { durableContext, durableHost, DURABLE_DIR } = await import("./runtimes/durable-host.ts");
 const { recordUsage } = await import(new URL("./harness/usage.js", import.meta.resolve("@earendil-works/pi-durable")).href) as {
   recordUsage(tx: unknown, conversationId: unknown, bucket: "models" | "tools", key: string, usage: unknown): Promise<void>;
 };
@@ -508,6 +508,107 @@ test("a session that leaves the registry stops being reported", async () => {
 
   records = [kept];
   assert.deepEqual((await reports.get(june)).sessions.map(({ id }) => id), ["kept"]);
+});
+
+test("a restarted gateway resumes a Usage scan from its cache and reads only entries past its marks", async () => {
+  const { UsageReports, scanUsage } = await import("./usage.ts");
+  const { createUsageScanCache } = await import("./usage-cache.ts");
+  const file = join(root, "usage-cache-restart.json");
+  const { older, newer } = await harness.commit(async (tx) => {
+    const older = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    await tx.appendEntry(older, { kind: UserEntry.kind, model: [user(T1, "first") as never] });
+    await tx.appendEntry(older, { kind: AssistantEntry.kind, model: [assistant(T1, priced(10, 5, 20, 0.5)) as never] });
+    await tx.appendEntry(older, { kind: AssistantEntry.kind, model: [assistant(T2, priced(1, 1, 2, 0.1)) as never] });
+    const newer = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    await tx.appendEntry(newer, { kind: AssistantEntry.kind, model: [assistant(T2, priced(6, 2, 8, 0.25)) as never] });
+    return { older, newer };
+  }, durableContext);
+  const registry = [record("older", `durable:${older}`, new Date(T1 - DAY).toISOString()), record("newer", `durable:${newer}`, new Date(T2).toISOString())];
+  let activity = new Date(T3).toISOString();
+  const reports = () => new UsageReports(async () => registry.map((session) => ({ ...session, updatedAt: activity })), scanUsage, createUsageScanCache({ file, store: DURABLE_DIR }));
+  const june = usageQuery(new URLSearchParams({ from: "2026-06-01", to: "2026-06-02", timeZone: "UTC" }));
+
+  const first = await reports().get(june);
+  assert.deepEqual(sessionTotals(first), [["newer", 8, 0.25], ["older", 22, 0.6]]);
+  assert.ok((await readFile(file, "utf8")).includes("\"version\":1"), "a full read is written before its report answers");
+
+  activity = new Date(T3 + 1000).toISOString();
+  const reads = watchEntryReads();
+  let resumed: UsageReport;
+  try {
+    resumed = await reports().get(june);
+    assert.equal(reads.payloads.get(older) ?? 0, 0, "a conversation the cache already counted reads no payload again");
+    assert.equal(reads.payloads.get(newer) ?? 0, 0);
+  } finally {
+    reads.restore();
+  }
+  assert.deepEqual(sessionTotals(resumed), sessionTotals(first), "the counters come back from the cache");
+  const baseline = sliceUsage(await scanUsage(registry, "UTC"), june);
+  assert.deepEqual({ sessions: resumed.sessions, coverage: resumed.coverage, unplacedSpend: resumed.unplacedSpend },
+    { sessions: baseline.sessions, coverage: baseline.coverage, unplacedSpend: baseline.unplacedSpend }, "and answer what a full read answers");
+});
+
+test("a registry that has not moved answers from the cache without reading a history", async () => {
+  const { UsageReports, scanUsage } = await import("./usage.ts");
+  const { createUsageScanCache } = await import("./usage-cache.ts");
+  const file = join(root, "usage-cache-unmoved.json");
+  const conversation = await harness.commit(async (tx) => {
+    const id = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    await tx.appendEntry(id, { kind: UserEntry.kind, model: [user(T1, "steady") as never] });
+    await tx.appendEntry(id, { kind: AssistantEntry.kind, model: [assistant(T1, priced(4, 2, 6, 0.1)) as never] });
+    return id;
+  }, durableContext);
+  const registry = [record("steady", `durable:${conversation}`, new Date(T1).toISOString())];
+  const june = usageQuery(new URLSearchParams({ from: "2026-06-01", to: "2026-06-02", timeZone: "UTC" }));
+  let scans = 0;
+  const reports = () => new UsageReports(async () => registry.map((session) => ({ ...session })), (given, timeZone) => {
+    scans += 1;
+    return scanUsage(given, timeZone);
+  }, createUsageScanCache({ file, store: DURABLE_DIR }));
+  const first = await reports().get(june);
+  assert.equal(scans, 1);
+  const reopened = await reports().get(june);
+  assert.equal(scans, 1, "a gateway restarted on an unchanged registry never reads the histories again");
+  assert.deepEqual(reopened.sessions, first.sessions);
+});
+
+test("deleting a session reads the histories again, so a fork that survived it keeps what it inherited", async () => {
+  const { UsageReports, scanUsage } = await import("./usage.ts");
+  const { createUsageScanCache } = await import("./usage-cache.ts");
+  const file = join(root, "usage-cache-deleted.json");
+  const parent = await harness.commit(async (tx) => {
+    const conversation = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    const head = (await tx.appendEntry(conversation, { kind: AssistantEntry.kind, model: [assistant(T1, priced(10, 0, 10, 0.5)) as never] })).id;
+    await recordUsage(tx, conversation, "models", "fixture/model-a", priced(10, 0, 10, 0.5));
+    await recordUsage(tx, conversation, "models", "fixture/model-a", priced(100, 0, 100, 0.75));
+    return { conversation, head };
+  }, durableContext);
+  const fork = await harness.commit(async (tx) => {
+    const conversation = (await tx.forkConversation(parent.conversation, parent.head, { ownership: { kind: "ownerless" } })).id;
+    await tx.appendEntry(conversation, { kind: AssistantEntry.kind, model: [assistant(T2, priced(2, 1, 3, 0.05)) as never] });
+    await recordUsage(tx, conversation, "models", "fixture/model-a", priced(2, 1, 3, 0.05));
+    return conversation;
+  }, durableContext);
+  const forkRecord = record("fork", `durable:${fork}`, new Date(T1 - DAY).toISOString());
+  const parentRecord = record("parent", `durable:${parent.conversation}`, new Date(T1).toISOString());
+  let registry = [forkRecord, parentRecord];
+  const reports = new UsageReports(async () => registry, scanUsage, createUsageScanCache({ file, store: DURABLE_DIR }));
+  const june = usageQuery(new URLSearchParams({ from: "2026-06-01", to: "2026-06-02", timeZone: "UTC" }));
+  assert.deepEqual(sessionTotals(await reports.get(june)), [["fork", 3, 0.05], ["parent", 10, 0.5]]);
+
+  registry = [forkRecord];
+  const reads = watchEntryReads();
+  let deleted: UsageReport;
+  try {
+    deleted = await reports.get(june);
+    assert.ok((reads.payloads.get(fork) ?? 0) > 0, "a smaller registry is read again rather than answered from counters that no longer say who owns the history");
+  } finally {
+    reads.restore();
+  }
+  const baseline = sliceUsage(await scanUsage(registry, "UTC"), june);
+  assert.deepEqual({ sessions: deleted.sessions, coverage: deleted.coverage, unplacedSpend: deleted.unplacedSpend },
+    { sessions: baseline.sessions, coverage: baseline.coverage, unplacedSpend: baseline.unplacedSpend }, "and the fork holds the history it inherited, with the spend kept outside the entries");
+  assert.deepEqual(sessionTotals(deleted), [["fork", 13, 0.55]], "the fork holds the price its source recorded and its own");
 });
 
 test("a later pass reads only newer entries and a fork made afterwards still counts its history once", async () => {

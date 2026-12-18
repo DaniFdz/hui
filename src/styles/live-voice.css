@@ -1,0 +1,85 @@
+/*
+ * The composer's live call: the primary round button beside the microphone.
+ *
+ * It reuses the composer's own input-button box (openclaw-reference/chat/composer-surface.css) for its size, radius and
+ * hit area, and overrides only the fill. Those rules are scoped under `.agent-chat__input` at two classes, so every
+ * rule here is scoped there too and carries the modifier class as well: a bare `.agent-chat__input-btn--live` lost the
+ * icon colour to `.agent-chat__input .agent-chat__input-btn` (the 65% secondary mix), which put a muted waveform on a
+ * near-black circle at about 2:1.
+ *
+ * The pair is the page's strongest: `--bg` on `--text`, which is the send button's own contrast and well past 4.5:1 in
+ * both themes. Hover keeps that pair and only steps the fill toward the background, so the icon never fades out.
+ *
+ * Two things cost that pair on a phone, and both are answered below: the footer's shared glyph tier repaints every icon
+ * it holds with `--muted` (the waveform fell to 2.01:1 on its own circle), and the reference box sizes the glyph at 17px
+ * while the composer's inherited 1.5px stroke draws it as a hairline at 1x.
+ */
+/* The call sits in the composer's one primary slot (renderComposerPrimaryAction in views/home.ts), so it takes that
+   slot's box rather than the generic input-button size: 32px beside a 36px Send on desktop, and the same size Send
+   carries on a phone (--chat-composer-send-size). It is drawn only while the composer is empty and idle, so no row ever
+   carries two primary actions. */
+.agent-chat__input .agent-chat__input-btn.agent-chat__input-btn--live {
+  width: var(--chat-composer-send-size);
+  min-width: var(--chat-composer-send-size);
+  height: var(--chat-composer-send-size);
+  background: var(--text);
+  color: var(--bg);
+}
+
+.agent-chat__live-voice { display: inline-flex; align-items: center; }
+
+/* Six bars 4 units apart need the box and the stroke to grow together: at 17px the inherited 1.5px stroke is a 1px
+   hairline, and thickening it in place merges the bars. 19px with 2.25 units keeps 1.4px between neighbours and gives
+   every bar a solid core, so the pair above reads as crisp ink rather than a sketch of one. */
+.agent-chat__input .agent-chat__input-btn--live > svg {
+  width: 19px;
+  height: 19px;
+  stroke-width: 2.25px;
+}
+
+/* The phone's footer paints one glyph tier (`--muted`) over every icon it holds (openclaw-reference/chat/
+   composer-surface.css), which is the right tier for the quiet controls and the wrong one for a fill that carries its
+   own ink: under it the waveform read 2.01:1 on `--text` at 390px, and every palette failed the same way in both modes.
+   The circle's own pair is what the glyph wears, restated for the narrower cascade. A disabled call keeps the tier's
+   muted ink, since it is not the control being pressed. */
+@media (max-width: 560px) {
+  .agent-chat__input--mobile-toolbar
+    .agent-chat__composer-footer
+    .agent-chat__input-btn--live:not(:disabled)
+    > svg {
+    color: var(--bg);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agent-chat__input .agent-chat__input-btn.agent-chat__input-btn--live:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--text) 88%, var(--bg));
+    color: var(--bg);
+  }
+}
+
+.agent-chat__input .agent-chat__input-btn.agent-chat__input-btn--live:focus-visible {
+  color: var(--bg);
+}
+
+/* A call is up and this returns to it: the filled circle gains the call's own live dot, the one the strip wears. */
+.agent-chat__input .agent-chat__input-btn--live-on::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-end: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.agent-chat__input .agent-chat__input-btn--live-on {
+  position: relative;
+}
+
+/* A disabled button is not an active control: it stays readable without competing with the ones that work. */
+.agent-chat__input .agent-chat__input-btn.agent-chat__input-btn--live:disabled {
+  background: color-mix(in srgb, var(--muted) 40%, transparent);
+  color: var(--muted);
+}

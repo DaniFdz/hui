@@ -175,10 +175,6 @@ hui-vscode-view {
   to { transform: rotate(360deg); }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .hui-vscode-view__spinner { animation-duration: 2.4s; }
-}
-
 /* The first-open card: the choices this machine offers, each in its own section. */
 .hui-vscode-view__overlay--scroll {
   place-items: start center;
@@ -256,7 +252,7 @@ hui-vscode-view {
   height: 100%;
   border-radius: inherit;
   background: var(--accent);
-  transition: width 0.3s ease;
+  transition: width var(--duration-slow) var(--ease-out);
 }
 
 .hui-vscode-view__copy .hui-vscode-view__copy-wrap {

@@ -27,8 +27,8 @@
     {
       "file": "base.css",
       "source": "ui/src/styles/base.css",
-      "kind": "verbatim",
-      "sha256": "fa8ced2ada608efe523e1154aaf15b4fc57d04cc5c8aec2f7ac263e63e36cd63",
+      "kind": "excerpt",
+      "sha256": "ee630455ad2ce3b3ca3c76438fef18acdc5c43071de1e0602459c02414c763eb",
       "sourceSha256": "fa8ced2ada608efe523e1154aaf15b4fc57d04cc5c8aec2f7ac263e63e36cd63"
     },
     {
@@ -62,8 +62,8 @@
     {
       "file": "chat/composer-surface.css",
       "source": "ui/src/styles/chat/composer-surface.css",
-      "kind": "verbatim",
-      "sha256": "5fd1c343992971fc686ab42b8c109258895f275c5346a8fedf0e6bd3b1864655",
+      "kind": "excerpt",
+      "sha256": "aaedd6a84c767f5ec67cbb8cfa2a4e6ad57eda957f6f4311e33ee28e5eaf2749",
       "sourceSha256": "5fd1c343992971fc686ab42b8c109258895f275c5346a8fedf0e6bd3b1864655"
     },
     {
@@ -209,8 +209,8 @@
     {
       "file": "select-picker.css",
       "source": "ui/src/styles/select-picker.css",
-      "kind": "verbatim",
-      "sha256": "a8439e4a4a25f8e62b5487686a2743c1c1519b9e72afd2a5e024afdd2cefb082",
+      "kind": "excerpt",
+      "sha256": "255922962e46633fdd64e42c70570b710a13d5ae63e7895d236e28d8dd2f9208",
       "sourceSha256": "a8439e4a4a25f8e62b5487686a2743c1c1519b9e72afd2a5e024afdd2cefb082"
     },
     {

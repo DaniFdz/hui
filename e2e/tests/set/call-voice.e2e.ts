@@ -6,12 +6,12 @@ test("Models → Calls chooses the default GPT-Live voice and keeps it after a r
   const page = screen.getByTestId("settings-page");
 
   await hui.open("/settings/models");
-  await expect(page.getByRole("button", "Default GPT-Live voice: Cove (GPT-Live's default)")).toBeVisible();
+  await expect(hui.picker(page, "Default GPT-Live voice: Cove (GPT-Live's default)")).toBeVisible();
   await expect(page.getByText("ChatGPT login", { exact: true })).toBeVisible();
 
-  await page.getByRole("button", "Default GPT-Live voice: Cove (GPT-Live's default)").tap();
-  await screen.getByLabel("Default GPT-Live voice").getByText("Juniper", { exact: true }).tap();
-  const chosen = page.getByRole("button", "Default GPT-Live voice: Juniper");
+  await hui.picker(page, "Default GPT-Live voice: Cove (GPT-Live's default)").tap();
+  await screen.getByTestId("picker-list", { visible: true }).getByText("Juniper", { exact: true }).tap();
+  const chosen = hui.picker(page, "Default GPT-Live voice: Juniper");
   await expect(chosen).toBeVisible();
   expect((await hui.api<{ calls: { voice: string } }>("GET", "/__hui/settings")).calls.voice).toBe("juniper");
 

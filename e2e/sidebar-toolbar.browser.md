@@ -7,7 +7,7 @@
 > See the latest section of e2e/bots.browser.md for that check. Searching the
 > session list, on desktop and from the mobile top bar, is now proven by
 > `e2e/tests/sess/sidebar-filters.e2e.ts` (SESS-019). The header's single
-> control, Collapse and Expand sidebar, Exit Settings returning Home and the
+> control, Collapse and Expand sidebar, choosing Agents returning Home and the
 > phone's drawers are proven by `e2e/tests/shell/routes.e2e.ts` and
 > `e2e/tests/shell/drawers.e2e.ts` (SHELL-001, SHELL-007, SHELL-011, SHELL-012,
 > SHELL-015); the touch targets, keyboard order and short-landscape scrolling
@@ -41,12 +41,12 @@ Verified on 2026-09-24 in the running HUI app through the Browser tool.
   group. There is no duplicate search button there and no bottom Settings bar.
 - Keyboard Shift+Tab from the search input reaches New session, Collapse
   sidebar, then Settings. Settings has a visible focus ring; Enter opens the
-  real Appearance page. **Exit Settings** returns to Home.
+  real Appearance page. Choosing **Agents** on the rail returns to Home.
 - Collapse and Expand sidebar still work and restore both new header controls.
 - On mobile, Search, Settings and New session have **44×44 px** touch targets; desktop-only
   Collapse remains hidden. The main area is inert only while the drawer is open.
 - Mobile Settings closes the app drawer and opens Appearance without stale
-  inert state. Opening Settings navigation and using Exit Settings returns to
+  inert state. Opening Settings navigation and choosing Agents on the rail returns to
   Home with its drawer closed. Escape from session search also closes the app
   drawer and restores interactivity.
 - In short landscape, scrolling the final session row into view moves the

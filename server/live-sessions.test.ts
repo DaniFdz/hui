@@ -19,6 +19,7 @@ import type {
   TranscriptEntry,
 } from "./runtimes/types.ts";
 import { DEFAULT_SETTINGS } from "./hui-settings.ts";
+import { CONTINUE_AFTER_ERROR_PROMPT } from "./sessions/digest.ts";
 import { RuntimeOutputError, RuntimeUnreachableError } from "./runtimes/types.ts";
 import { waitFor } from "./test-support/wait-for.ts";
 
@@ -58,7 +59,9 @@ class FakeSession implements RuntimeSession {
   aborts = 0;
   switched: string[] = [];
   steered: string[] = [];
+  steerAttachments: (readonly PromptAttachment[] | undefined)[] = [];
   followedUp: string[] = [];
+  followedUpAttachments: (readonly PromptAttachment[] | undefined)[] = [];
   thinking = "medium";
   questionResponses: Array<{ id: string; response?: RuntimeQuestionResponse; cancelled?: true }> = [];
   queue: RuntimeQueue = { steering: [], followUp: [] };
@@ -97,8 +100,9 @@ class FakeSession implements RuntimeSession {
     this.#streaming = true;
   }
 
-  async steer(text: string): Promise<void> {
+  async steer(text: string, attachments?: readonly PromptAttachment[]): Promise<void> {
     this.steered.push(text);
+    this.steerAttachments.push(attachments);
   }
 
   compactions: (string | undefined)[] = [];
@@ -111,8 +115,9 @@ class FakeSession implements RuntimeSession {
     this.compactionCancels += 1;
   }
 
-  async followUp(text: string): Promise<void> {
+  async followUp(text: string, attachments?: readonly PromptAttachment[]): Promise<void> {
     this.followedUp.push(text);
+    this.followedUpAttachments.push(attachments);
   }
 
   currentModel(): RuntimeModel | undefined {
@@ -425,6 +430,52 @@ test("a follow-up reports its queue item, which leaves the queue when HUI sends 
   manager.disposeAll();
 });
 
+test("a queued follow-up tells the browser its attachments' names and kinds, never their bytes or paths", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  const frames: SessionStreamMessage[] = [];
+  manager.ensure(recordFor("queued-attachments"));
+  await waitForBoot(manager, "queued-attachments");
+  await manager.prompt("queued-attachments", "first");
+  manager.subscribe("queued-attachments", (message) => frames.push(message));
+
+  await manager.followUp("queued-attachments", "look at these", [
+    { kind: "image", mimeType: "image/png", dataBase64: "iVBORw0KGgo=", name: "shot.png" },
+    { kind: "file", path: "/tmp/hui/notes.pdf", name: "notes.pdf" },
+  ]);
+
+  assert.deepEqual(manager.snapshot("queued-attachments").queue.items?.[0]?.attachments, [
+    { name: "shot.png", kind: "image", mimeType: "image/png" },
+    { name: "notes.pdf", kind: "file" },
+  ]);
+  // A queue_update goes out on every queue change, so whatever it carries reaches every open browser.
+  const updates = frames.filter((message) => message.kind === "event" && message.event.type === "queue_update");
+  assert.ok(updates.length > 0, "the queue change is announced");
+  assert.doesNotMatch(JSON.stringify(updates), /iVBORw0KGgo=|dataBase64|\/tmp\/hui/u, "no bytes and no path leave the gateway");
+  manager.disposeAll();
+});
+
+test("the drain hands a queued follow-up's image bytes and file path to the runtime", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  manager.ensure(recordFor("queued-drain"));
+  await waitForBoot(manager, "queued-drain");
+  await manager.prompt("queued-drain", "first");
+  const attachments: readonly PromptAttachment[] = [
+    { kind: "image", mimeType: "image/png", dataBase64: "iVBORw0KGgo=", name: "shot.png" },
+    { kind: "file", path: "/tmp/hui/notes.pdf", name: "notes.pdf" },
+  ];
+  await manager.followUp("queued-drain", "look at these", attachments);
+
+  started[0]!.emit({ type: "settled" });
+  await waitFor("the queued follow-up to reach the runtime", () => (started[0]?.prompts.length ?? 0) >= 2, {
+    state: () => ({ prompts: started[0]?.prompts, queue: manager.snapshot("queued-drain").queue }),
+  });
+  assert.equal(started[0]?.prompts.at(-1), "look at these");
+  assert.deepEqual(started[0]?.attachments.at(-1), attachments, "the image's bytes and the file's path arrive intact");
+  manager.disposeAll();
+});
+
 test("every session announces a prompt with a snapshot before its run, so screens show it above the reply", async () => {
   const started: FakeSession[] = [];
   const manager = new LiveSessions(factory(started));
@@ -510,6 +561,40 @@ test("a browser's stream starts from the transcript it holds: nothing again, or 
   const stale = watch({ slim: true, heldRevision: opened });
   assert.deepEqual(stale.frames, ["snapshot"], "a revision from before a new transcript gets the whole one");
   for (const watcher of [browser, script, late, slow, stale]) watcher.stop();
+  manager.disposeAll();
+});
+
+test("a browser that attaches after the settle starts from the session's latest model request", async () => {
+  const { watchSessionEvents } = await import("./http/events.ts");
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  const record = recordFor(`metric-${crypto.randomUUID()}`);
+  manager.ensure(record);
+  await waitForBoot(manager, record.id);
+  const opened = manager.revision(record.id);
+  const snapshotOf = (heldRevision?: number) => {
+    const snapshots: SessionSnapshot[] = [];
+    const stop = watchSessionEvents(record.id, (event, data) => {
+      if (event === "snapshot") snapshots.push(data as SessionSnapshot);
+    }, manager, { slim: true, heldRevision });
+    stop();
+    return snapshots;
+  };
+  assert.equal(snapshotOf(opened).length, 1, "the open paint is a whole snapshot");
+  assert.equal("modelMetric" in snapshotOf(opened)[0]!, false, "a session with no completed request carries no sample, not an empty one");
+  const metric = {
+    at: Date.now(), provider: "anthropic", model: "sonnet", status: "ok" as const, inputTokens: 2, outputTokens: 1,
+    ttftMs: 110, durationMs: 500, generationMs: 500, tokensPerSecond: 2,
+  };
+  await manager.prompt(record.id, "Count to two");
+  // The request is measured while no browser is attached, then the settle broadcasts the whole transcript. That
+  // snapshot is not kept as a recent message, so a page asking to replay from its older open gets a fresh one.
+  started[0]!.emit({ type: "model_metric", metric });
+  started[0]!.emit({ type: "settled", historyRefreshed: true });
+  const [attached] = snapshotOf(opened);
+  assert.ok(attached?.transcript, "the page starts from a fresh whole snapshot");
+  assert.equal(attached?.modelMetric?.ttftMs, 110, "the frame it starts from carries the session's last request");
+  assert.deepEqual(attached?.modelMetric, metric, "the sample is the one the run measured");
   manager.disposeAll();
 });
 
@@ -871,7 +956,7 @@ test("a run end names the message that started its run, through recoveries and s
   manager.disposeAll();
 });
 
-test("continue after a failed answer restates the request the run was handling", async () => {
+test("continue after a failed answer uses prompt-free continueRun when supported and restates only on legacy runtimes", async () => {
   const started: FakeSession[] = [];
   const manager = new LiveSessions(factory(started));
   manager.ensure(recordFor("continue-failed"));
@@ -884,17 +969,93 @@ test("continue after a failed answer restates the request the run was handling",
   started[0]!.emit({ type: "history" });
 
   await manager.continueInterrupted("continue-failed");
+  assert.equal(started[0]!.continuations, 1, "resumes prompt-free via continueRun without polluting context");
+  assert.deepEqual(started[0]!.prompts, [], "no synthetic user message is appended");
+  started[0]!.emit({ type: "settled" });
+
+  // Legacy runtime without continueRun still falls back to restating the original request.
+  (started[0]! as Partial<RuntimeSession>).continueRun = undefined;
+  await manager.continueInterrupted("continue-failed");
   assert.equal(
     started[0]!.prompts.at(-1),
     "The previous run was interrupted while handling this request:\n\nUse pup\n\nReview the latest transcript and workspace state, finish the unfinished task, and avoid repeating work that is already complete.",
   );
   const stored = (await readRegistry()).find((session) => session.id === "continue-failed");
   assert.equal(stored?.runPrompt, "Use pup");
-  // Settle the resumed run so the marker it wrote cannot reach another test file: a registry record left
-  // mid-run is one a later gateway would try to recover by booting a real runtime for it.
   started[0]!.emit({ type: "settled" });
   await waitForStored(manager, "continue-failed", "the run marker to be cleared", (record) => !record?.runStartedAt);
   manager.disposeAll();
+});
+
+test("a session whose run failed before this gateway started retries when it opens", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started), undefined, undefined, [0]);
+  manager.ensure({ ...recordFor("restart-retry"), runFailedAt: new Date().toISOString() });
+  await waitForBoot(manager, "restart-retry");
+  const runtime = started[0]!;
+  runtime.history = [
+    { kind: "message", role: "user", text: "Use pup" },
+    { kind: "message", role: "assistant", text: "" },
+  ];
+  runtime.emit({ type: "history" });
+  await waitFor("the failed run to retry itself", () => runtime.prompts.length === 1);
+  assert.equal(
+    runtime.prompts[0],
+    "The previous run was interrupted while handling this request:\n\nUse pup\n\nReview the latest transcript and workspace state, finish the unfinished task, and avoid repeating work that is already complete.",
+  );
+  const retried = (await readRegistry()).find((session) => session.id === "restart-retry");
+  assert.equal(retried?.runFailedAt, undefined, "the retry clears the recorded failure");
+  runtime.history = [...runtime.history, { kind: "message", role: "assistant", text: "done" }];
+  runtime.emit({ type: "settled" });
+  manager.disposeAll();
+});
+
+test("a run that ends on a dropped connection retries itself, and one that ends on a refusal waits for the operator", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started), undefined, undefined, [0]);
+  manager.ensure(recordFor("auto-resume"));
+  await waitForBoot(manager, "auto-resume");
+  const runtime = started[0]!;
+  await manager.prompt("auto-resume", "Use pup");
+  runtime.history = [
+    { kind: "message", role: "user", text: "Use pup" },
+    { kind: "error", message: "fetch failed" },
+  ];
+  runtime.emit({ type: "settled" });
+  await waitFor("the dropped run to retry itself", () => runtime.prompts.length === 2);
+  assert.equal(
+    runtime.prompts[1],
+    "The previous run was interrupted while handling this request:\n\nUse pup\n\nReview the latest transcript and workspace state, finish the unfinished task, and avoid repeating work that is already complete.",
+  );
+  runtime.history = [...runtime.history, { kind: "message", role: "assistant", text: "done" }];
+  runtime.emit({ type: "settled" });
+  manager.disposeAll();
+
+  const refused: FakeSession[] = [];
+  const other = new LiveSessions(factory(refused), undefined, undefined, [0]);
+  other.ensure(recordFor("no-auto-resume"));
+  await waitForBoot(other, "no-auto-resume");
+  const stuck = refused[0]!;
+  await other.prompt("no-auto-resume", "Use pup");
+  stuck.history = [
+    { kind: "message", role: "user", text: "Use pup" },
+    { kind: "error", message: "API key auth failed for provider keyed: exit 1" },
+  ];
+  stuck.emit({ type: "settled" });
+  // A dropped run in the same manager retries on the timer a refused request must never arm: its retry prompt is the
+  // proof the refused session's timer was never scheduled.
+  other.ensure(recordFor("retries"));
+  await waitForBoot(other, "retries");
+  const retries = refused[1]!;
+  await other.prompt("retries", "Use pup");
+  retries.history = [
+    { kind: "message", role: "user", text: "Use pup" },
+    { kind: "error", message: "fetch failed" },
+  ];
+  retries.emit({ type: "settled" });
+  await waitFor("the dropped run to retry itself", () => retries.prompts.length === 2);
+  assert.deepEqual(stuck.prompts, ["Use pup"], "a refused request is not retried");
+  other.disposeAll();
 });
 
 test("continue refuses a session with neither a lost run nor a failed answer", async () => {
@@ -991,49 +1152,137 @@ test("a turn that settles unwatched while a read is still being saved is marked 
   manager.disposeAll();
 });
 
-test("a primary failure before output retries once on the configured fallback", async () => {
+test("closing the gateway waits for a settle continuation that is still running", async () => {
+  const registry = lateRegistry();
   const started: FakeSession[] = [];
-  let retried!: () => void;
-  const retryAccepted = new Promise<void>((resolve) => { retried = resolve; });
+  const manager = new LiveSessions(factory(started), registry.update);
+  let release!: () => void;
+  const claim = new Promise<void>((resolve) => { release = resolve; });
+  manager.setGoalContinuation(async () => {
+    await claim;
+    return undefined;
+  });
+  const id = `settling-${crypto.randomUUID()}`;
+  manager.ensure(recordFor(id));
+  await waitForBoot(manager, id);
+  await manager.prompt(id, "finish in background");
+  started[0]!.emit({ type: "settled" });
+  await waitForStored(manager, id, "the unread mark to reach the file", (record) => record?.unread === true);
+
+  let disposed = false;
+  const disposal = manager.disposeAll().then(() => { disposed = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(disposed, false, "the disposal waits for the continuation the test still holds");
+
+  release();
+  await disposal;
+  assert.equal(disposed, true, "the disposal finishes once the continuation has");
+});
+
+test("background sessions fail over stickily through ordered fallbacks without duplicating prompts, while interactive sessions switch only when requested", async () => {
+  const started: FakeSession[] = [];
   const runtime = factory(started);
   const manager = new LiveSessions(runtime, undefined, async () => ({
     ...DEFAULT_SETTINGS,
-    models: { primary: "openai/gpt", fallback: "anthropic/sonnet", utility: "openai/tiny", thinking: "", routes: [] },
+    models: { primary: "openai/gpt", fallback: "anthropic/sonnet", fallbacks: ["anthropic/sonnet"], utility: "openai/tiny", thinking: "", retryAttempts: 3, routes: [] },
   }));
-  manager.ensure(recordFor("fallback"));
-  await waitForBoot(manager, "fallback");
+
+  // 1. Background session (subagent) fails over automatically, stickily, and prompt-free.
+  let bgContinued!: () => void;
+  const bgRetryAccepted = new Promise<void>((resolve) => { bgContinued = resolve; });
+  manager.ensure({ ...recordFor("bg-fallback"), parentId: "parent-1" });
+  await waitForBoot(manager, "bg-fallback");
+  const bgSession = started[0]!;
+  await bgSession.setModel("openai", "gpt");
+  bgSession.switched = [];
+  const origBgContinue = bgSession.continueRun!.bind(bgSession);
+  bgSession.continueRun = async () => {
+    await origBgContinue();
+    bgContinued();
+  };
+  const notices: unknown[] = [];
+  manager.subscribe("bg-fallback", (message) => { if (message.kind === "event" && message.event.type === "notice") notices.push(message.event); });
+  await manager.prompt("bg-fallback", "keep working");
+  bgSession.history = [
+    { kind: "message", role: "user", text: "keep working" },
+    { kind: "error", message: "provider unavailable" },
+  ];
+  bgSession.emit({ type: "settled" });
+  await bgRetryAccepted;
+
+  assert.deepEqual(notices, [{ type: "notice", level: "warning", message: "Switched to anthropic/sonnet after openai/gpt failed.", recovery: true }]);
+  assert.deepEqual(bgSession.switched, ["anthropic/sonnet"]);
+  assert.deepEqual(bgSession.prompts, ["keep working"], "no duplicate prompt sent on fallback");
+  assert.equal(bgSession.continuations, 1, "continued prompt-free on fallback");
+  bgSession.emit({ type: "settled" });
+  assert.deepEqual(bgSession.switched, ["anthropic/sonnet"], "stays on fallback instead of reverting to the dead primary");
+
+  // 2. Interactive session never switches silently; explicit recovery switch changes model stickily and continues prompt-free.
+  manager.ensure(recordFor("interactive-fallback"));
+  await waitForBoot(manager, "interactive-fallback");
+  const userSession = started[1]!;
+  await userSession.setModel("openai", "gpt");
+  userSession.switched = [];
+  await manager.prompt("interactive-fallback", "analyze this");
+  userSession.history = [
+    { kind: "message", role: "user", text: "analyze this" },
+    { kind: "error", message: "quota reached" },
+  ];
+  const userEnded = new Promise<void>((resolve) => {
+    manager.watchRunEnds((end) => { if (end.id === "interactive-fallback") resolve(); });
+  });
+  userSession.emit({ type: "settled" });
+  await userEnded;
+  assert.deepEqual(userSession.switched, [], "interactive session does not silently switch models");
+  assert.deepEqual(userSession.prompts, ["analyze this"]);
+
+  manager.setRecovery("interactive-fallback", {
+    kind: "quota",
+    phase: "paused",
+    provider: "openai",
+    model: "openai/gpt",
+    message: "Quota reached on openai/gpt",
+    suggestedFallback: "anthropic/sonnet",
+  });
+  assert.equal(manager.snapshot("interactive-fallback").recovery?.kind, "quota");
+
+  await manager.handleRecoveryAction("interactive-fallback", { action: "switch", provider: "anthropic", modelId: "sonnet" });
+  assert.deepEqual(userSession.switched, ["anthropic/sonnet"]);
+  assert.equal(userSession.continuations, 1, "switches and continues prompt-free");
+  assert.equal(manager.snapshot("interactive-fallback").recovery, undefined);
+  userSession.emit({ type: "settled" });
+  manager.disposeAll();
+});
+
+test("a primary failure whose fallback is the same model retries nothing and says nothing", async () => {
+  const started: FakeSession[] = [];
+  const runtime = factory(started);
+  const manager = new LiveSessions(runtime, undefined, async () => ({
+    ...DEFAULT_SETTINGS,
+    models: { primary: "openai/gpt", fallback: "openai/gpt", fallbacks: ["openai/gpt"], utility: "openai/tiny", thinking: "", retryAttempts: 3, routes: [] },
+  }));
+  manager.ensure(recordFor("same-model"));
+  await waitForBoot(manager, "same-model");
   const session = started[0]!;
   await session.setModel("openai", "gpt");
   session.switched = [];
-  const originalPrompt = session.prompt.bind(session);
-  session.prompt = async (text, attachments) => {
-    await originalPrompt(text, attachments);
-    if (session.prompts.length === 2) retried();
-  };
 
   const notices: unknown[] = [];
-  manager.subscribe("fallback", (message) => { if (message.kind === "event" && message.event.type === "notice") notices.push(message.event); });
-  await manager.prompt("fallback", "keep working");
+  manager.subscribe("same-model", (message) => { if (message.kind === "event" && message.event.type === "notice") notices.push(message.event); });
+  const ended = new Promise<void>((resolve) => { manager.watchRunEnds((end) => { if (end.id === "same-model") resolve(); }); });
+  await manager.prompt("same-model", "keep working");
+  assert.equal(manager.status("same-model"), "running", "the run is under way before the failure arrives");
   session.history = [
     { kind: "message", role: "user", text: "keep working" },
     { kind: "error", message: "provider unavailable" },
   ];
   session.emit({ type: "settled" });
-  await retryAccepted;
+  await ended;
 
-  assert.deepEqual(notices, [{ type: "notice", level: "warning", message: "Primary model failed before producing output. Retrying with anthropic/sonnet.", recovery: true }]);
-  assert.deepEqual(session.switched, ["anthropic/sonnet"]);
-  assert.deepEqual(session.prompts, ["keep working", "keep working"]);
-  const restored = new Promise<void>((resolve) => {
-    const unsubscribe = manager.subscribe("fallback", (message) => {
-      if (message.kind === "model") { unsubscribe(); resolve(); }
-    });
-  });
-  session.history.push({ kind: "error", message: "fallback unavailable" });
-  session.emit({ type: "settled" });
-  assert.deepEqual(session.prompts, ["keep working", "keep working"], "fallback is attempted only once");
-  await restored;
-  assert.deepEqual(session.switched, ["anthropic/sonnet", "openai/gpt"], "the session returns to its own model");
+  assert.deepEqual(notices, [], "the fallback is the primary, so there is no second model to announce");
+  assert.deepEqual(session.switched, [], "nothing to switch to");
+  assert.deepEqual(session.prompts, ["keep working"], "the failed turn is not sent again");
+  assert.equal(manager.status("same-model"), "idle", "and the run has stopped");
 });
 
 test("the manager closes the prompt race before a runtime reports streaming", async () => {
@@ -1394,7 +1643,9 @@ test("a runtime error's process output reaches diagnostics but never the browser
   assert.deepEqual(seen.flatMap((message) => message.kind === "event" ? [message.event] : []), [
     { type: "error", message: "pi exited with code 1" },
   ]);
-  assert.deepEqual(manager.transcript(record.id).at(-1), { kind: "error", message: "pi exited with code 1" });
+  assert.deepEqual(manager.transcript(record.id).at(-1), {
+    model: "anthropic/sonnet", thinkingLevel: "medium", kind: "error", message: "pi exited with code 1",
+  });
 });
 
 test("a turn that settles on a provider error is logged once with its cause", async () => {
@@ -1768,6 +2019,28 @@ test("abort stops the turn but keeps the session usable", async () => {
   assert.equal(started.length, 1);
 });
 
+test("the stop behind a browser takeover keeps the tabs the operator took", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  const aborted: string[] = [];
+  manager.setAbortListener((id) => aborted.push(id));
+  manager.ensure(recordFor("taken"));
+  await waitForBoot(manager, "taken");
+
+  await manager.prompt("taken", "sign in for me");
+  started[0]?.emit({ type: "turn_start" });
+  await manager.abort("taken", { keepBrowserTabs: true });
+  assert.equal(started[0]?.aborts, 1);
+  assert.deepEqual(aborted, [], "the tab the operator is working in is not closed under them");
+
+  // An ordinary Stop still releases the tabs it held.
+  await manager.prompt("taken", "long job");
+  started[0]?.emit({ type: "turn_start" });
+  await manager.abort("taken");
+  assert.equal(started[0]?.aborts, 2);
+  assert.deepEqual(aborted, ["taken"]);
+});
+
 test("rewind refreshes the authoritative transcript and broadcasts a snapshot", async () => {
   const started: FakeSession[] = [];
   const manager = new LiveSessions(factory(started));
@@ -2089,6 +2362,7 @@ test("prompt-free continuation enters running state and rewind stops it", async 
 
   await manager.continueRun(record.id);
   assert.equal(started[0]?.continuations, 1);
+  assert.deepEqual(started[0]?.prompts, [], "a runtime that continues prompt-free gets no prompt");
   assert.equal(manager.status(record.id), "running");
   await assert.rejects(() => manager.continueRun(record.id), SessionBusyError);
   await manager.rewind(record.id, "user-1");
@@ -2227,10 +2501,16 @@ test("a reconnect snapshot replays the projected in-flight turn and settle repla
   const watched = manager.watch("replay", () => {});
   assert.deepEqual(watched.snapshot.transcript.slice(-5), [
     { kind: "message", role: "user", text: "stream this" },
-    { kind: "thinking", text: "checking" },
-    { kind: "tool", id: "call-1", name: "read", args: { path: "a.txt" }, output: "partial", failed: false },
-    { kind: "tool", id: "call-2", name: "codemode", args: { code: "x" }, details: { calls } },
-    { kind: "message", role: "assistant", text: "Hello " },
+    { model: "anthropic/sonnet", thinkingLevel: "medium", kind: "thinking", text: "checking" },
+    {
+      model: "anthropic/sonnet", thinkingLevel: "medium",
+      kind: "tool", id: "call-1", name: "read", args: { path: "a.txt" }, output: "partial", failed: false,
+    },
+    {
+      model: "anthropic/sonnet", thinkingLevel: "medium",
+      kind: "tool", id: "call-2", name: "codemode", args: { code: "x" }, details: { calls },
+    },
+    { model: "anthropic/sonnet", thinkingLevel: "medium", kind: "message", role: "assistant", text: "Hello " },
   ]);
   assert.equal(watched.snapshot.status, "running");
   watched.unsubscribe();
@@ -2242,6 +2522,36 @@ test("a reconnect snapshot replays the projected in-flight turn and settle repla
   started[0]?.emit({ type: "settled" });
   assert.deepEqual(manager.snapshot("replay").transcript, started[0]!.history);
   assert.equal(manager.snapshot("replay").status, "idle");
+});
+
+test("streamed transcript rows carry the model and effort they started under, even across a mid-call switch", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  manager.ensure(recordFor("attributed-projection"));
+  await waitForBoot(manager, "attributed-projection");
+  const session = started[0]!;
+  await manager.prompt("attributed-projection", "go");
+
+  session.thinking = "high";
+  session.emit({ type: "thinking", delta: "plan" });
+  session.emit({ type: "tool_start", id: "call-1", name: "read", args: { path: "a.txt" } });
+  // The runtime switches model and effort while the call runs: the row it completes keeps the origin it started under.
+  await session.setModel("openai", "gpt");
+  session.thinking = "low";
+  session.emit({ type: "tool_update", id: "call-1", name: "read", output: "par" });
+  session.emit({ type: "tool_end", id: "call-1", name: "read", output: "done", failed: false });
+  session.emit({ type: "text", delta: "answer" });
+
+  const watched = manager.watch("attributed-projection", () => {});
+  assert.deepEqual(watched.snapshot.transcript.slice(-3), [
+    { model: "anthropic/sonnet", thinkingLevel: "high", kind: "thinking", text: "plan" },
+    {
+      model: "anthropic/sonnet", thinkingLevel: "high",
+      kind: "tool", id: "call-1", name: "read", args: { path: "a.txt" }, output: "done", failed: false,
+    },
+    { model: "openai/gpt", thinkingLevel: "low", kind: "message", role: "assistant", text: "answer" },
+  ], "a mid-turn snapshot carries each row's start attribution, and a later row takes the new origin");
+  watched.unsubscribe();
 });
 
 test("a failed history refresh settles idle without replacing the streamed projection", async () => {
@@ -2289,6 +2599,84 @@ test("fast mode is saved with the session and turned back on when it boots again
   await restarted.setFast("fast", false);
   assert.equal((await stored("fast"))?.fast, undefined);
   restarted.disposeAll();
+});
+
+test("Autonomous mode is saved with the session, turned back on when it boots again, and never offered in a bot's chat", async () => {
+  class AutonomousSession extends FakeSession {
+    autonomous = false;
+    currentAutonomous(): boolean { return this.autonomous; }
+    async setAutonomous(on: boolean): Promise<void> { this.autonomous = on; }
+  }
+  const started: AutonomousSession[] = [];
+  const runtime: AgentRuntime = { id: "pi", start: async () => { const session = new AutonomousSession(); started.push(session); return session; } };
+  const manager = new LiveSessions(runtime);
+  const changes: Array<[string, boolean]> = [];
+  manager.watchAutonomy((id, on) => changes.push([id, on]));
+  manager.ensure(recordFor("autonomous"));
+  await waitForBoot(manager, "autonomous");
+  const messages: SessionStreamMessage[] = [];
+  manager.subscribe("autonomous", (message) => messages.push(message));
+  assert.equal(manager.snapshot("autonomous").autonomous, false);
+
+  assert.equal(await manager.setAutonomous("autonomous", true), true);
+  assert.equal(manager.isAutonomous("autonomous"), true);
+  assert.equal(await manager.setAutonomous("autonomous", true), true);
+  assert.deepEqual(changes, [["autonomous", true]], "only a change is told");
+  assert.equal((await stored("autonomous"))?.autonomous, true);
+  assert.ok(messages.some((message) => message.kind === "autonomous" && message.autonomous));
+  manager.disposeAll();
+
+  const restarted = new LiveSessions(runtime);
+  restarted.ensure((await stored("autonomous"))!);
+  await waitForBoot(restarted, "autonomous");
+  assert.equal(started[1]?.autonomous, true);
+  assert.equal(restarted.snapshot("autonomous").autonomous, true);
+  await restarted.setAutonomous("autonomous", false);
+  assert.equal((await stored("autonomous"))?.autonomous, undefined);
+
+  restarted.ensure({ ...recordFor("chief-chat"), bot: "chief" });
+  await waitForBoot(restarted, "chief-chat");
+  assert.equal(restarted.snapshot("chief-chat").autonomous, undefined);
+  await assert.rejects(restarted.setAutonomous("chief-chat", true), /A bot's chat or a subagent has no Autonomous mode/u);
+  const now = new Date().toISOString();
+  restarted.ensure({ ...recordFor("worker-child"), parentId: "autonomous", subagent: { taskId: "task", task: "Check it", status: "running", startedAt: now, updatedAt: now } });
+  await waitForBoot(restarted, "worker-child");
+  assert.equal(restarted.snapshot("worker-child").autonomous, undefined);
+  await assert.rejects(restarted.setAutonomous("worker-child", true), /A bot's chat or a subagent has no Autonomous mode/u);
+  restarted.disposeAll();
+});
+
+test("an Autonomous session's goal waits for its chief instead of continuing by itself", async () => {
+  class AutonomousSession extends FakeSession {
+    autonomous = false;
+    currentAutonomous(): boolean { return this.autonomous; }
+    async setAutonomous(on: boolean): Promise<void> { this.autonomous = on; }
+  }
+  const started: AutonomousSession[] = [];
+  const runtime: AgentRuntime = { id: "pi", start: async () => { const session = new AutonomousSession(); started.push(session); return session; } };
+  const manager = new LiveSessions(runtime);
+  let claims = 0;
+  manager.setGoalContinuation(async () => (claims += 1) === 1 ? "Continue the goal." : undefined);
+  const ends: import("./sessions/live-sessions.ts").RunEnd[] = [];
+  manager.watchRunEnds((end) => ends.push(end));
+  const id = `autonomous-goal-${crypto.randomUUID()}`;
+  manager.ensure(recordFor(id));
+  await waitForBoot(manager, id);
+  const session = started[0]!;
+
+  await manager.prompt(id, "first");
+  session.emit({ type: "settled" });
+  await waitFor("the goal to continue by itself", () => session.prompts.at(-1) === "Continue the goal.");
+  session.emit({ type: "settled" });
+  await waitFor("that run to end", () => ends.length === 1);
+
+  await manager.setAutonomous(id, true);
+  await manager.prompt(id, "second");
+  session.emit({ type: "settled" });
+  await waitFor("the autonomous run to end", () => ends.length === 2, { state: () => ends });
+  assert.deepEqual(session.prompts, ["first", "Continue the goal.", "second"]);
+  assert.equal(claims, 2, "the autonomous run never asked for a continuation");
+  manager.disposeAll();
 });
 
 test("queue, thinking and questions share the reconnect snapshot and delegate commands", async () => {
@@ -2409,6 +2797,36 @@ test("HUI-owned follow-ups can be edited, reordered, removed and steered before 
   });
   assert.deepEqual(started[0]?.prompts, ["active turn", "second edited"]);
   assert.equal(manager.snapshot("editable-queue").queue.items, undefined);
+});
+
+test("a queued follow-up keeps its attachments through an edit and hands them to the runtime when steered", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  manager.ensure(recordFor("queued-steer"));
+  await waitForBoot(manager, "queued-steer");
+  const attachments: readonly PromptAttachment[] = [
+    { kind: "image", mimeType: "image/png", dataBase64: "iVBORw0KGgo=", name: "shot.png" },
+    { kind: "file", path: "/tmp/hui/notes.pdf", name: "notes.pdf" },
+  ];
+
+  await manager.prompt("queued-steer", "active turn");
+  await manager.followUp("queued-steer", "look at these", attachments);
+  const queued = manager.snapshot("queued-steer").queue.items?.[0];
+  assert.ok(queued, "the follow-up waits in HUI's own editable queue");
+
+  // Editing changes the text alone: the row keeps the files it will send.
+  manager.editFollowUp("queued-steer", queued.id, "look at these and these");
+  assert.deepEqual(manager.snapshot("queued-steer").queue.items, [{
+    id: queued.id, text: "look at these and these", mode: "followUp",
+    attachments: [{ name: "shot.png", kind: "image", mimeType: "image/png" }, { name: "notes.pdf", kind: "file" }],
+  }]);
+
+  // Steering delivers the edited text together with both attachments, and drains the row.
+  await manager.steerFollowUp("queued-steer", queued.id);
+  assert.deepEqual(started[0]?.steered, ["look at these and these"]);
+  assert.deepEqual(started[0]?.steerAttachments, [attachments], "the steer carries the image's bytes and the file's path");
+  assert.equal(manager.snapshot("queued-steer").queue.items, undefined);
+  manager.disposeAll();
 });
 
 /** A worker connection scripted in memory: a prompt streams on the worker
@@ -2719,6 +3137,28 @@ test("a pending question is claimed before awaiting PI so double-submit cannot a
   );
   await first;
   assert.equal(started[0]?.questionResponses.length, 1);
+});
+
+test("a runtime without prompt-free continuation resumes with the continuation prompt", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  const record = recordFor("continue-durable");
+  manager.ensure(record);
+  await waitForBoot(manager, record.id);
+  // Durable keeps conversation state but has no prompt-free resume primitive.
+  Object.assign(started[0]!, { continueRun: undefined });
+
+  await manager.continueRun(record.id);
+
+  assert.deepEqual(started[0]?.prompts, [CONTINUE_AFTER_ERROR_PROMPT], "the run goes on through HUI's continuation prompt");
+  assert.equal(started[0]?.continuations, 0);
+  assert.equal(manager.status(record.id), "running", "the prompt path starts the turn instead of throwing");
+  const transcript = manager.transcript(record.id);
+  assert.deepEqual(transcript.at(-1), { kind: "message", role: "user", text: CONTINUE_AFTER_ERROR_PROMPT }, "the prompt is a visible user turn");
+  await assert.rejects(() => manager.continueRun(record.id), SessionBusyError, "the resumed run is the session's only one");
+  started[0]!.emit({ type: "settled" });
+  assert.equal(manager.status(record.id), "idle", "the resumed turn settles back to idle");
+  manager.disposeAll();
 });
 
 test("continue after a normally completed turn sends a continuation prompt", async () => {

@@ -8,7 +8,7 @@ section in [`README.md`](README.md) for the user-facing commands.
 
 - Node.js **24.8 or newer** and npm.
 - Git.
-- GitHub CLI (`gh`) authenticated when opening or maintaining pull requests.
+- GitHub CLI (`gh`) authenticated when opening or maintaining pull requests, with the `gh-pr-artifact` extension (`gh extension install github/gh-pr-artifact`) for publishing PR evidence. Enable **Pull Request Artifacts** under GitHub's **Feature preview** for your account.
 
 ```sh
 git clone https://github.com/DaniFdz/hui.git ~/Projects/HUI
@@ -26,8 +26,9 @@ version bumps and release commits. Do not commit to or push `main` directly.
    `feat:`, `fix:`, `docs:`, `refactor:`, `test:` or `chore:`.
 3. Keep each PR to one coherent change and run the checks below.
 4. Push the branch and open the PR with `gh pr create`. The description follows
-   the template: what changed, why, the exact checks that ran, screenshots for
-   visible UI changes (desktop and mobile when relevant) and any proof gap.
+   the template: what changed, why, the exact checks that ran, a link to the
+   pull request artifact holding visual evidence for visible UI changes
+   (desktop and mobile when relevant) and any proof gap.
 5. The owner reviews every PR. Address feedback with new commits on the same
    branch; merge only after the owner explicitly approves and checks are green.
 6. Leave no review comment unattended: resolve the thread once its suggested
@@ -62,7 +63,6 @@ npm run typecheck
 npm run build
 npm run test:package
 npm run e2e
-npm run e2e:ios
 ```
 
 The Test workflow runs `npm run typecheck` and `npm test` on every pull request
@@ -79,21 +79,10 @@ The E2E workflow runs the suite on every pull request and push to `main`, and
 Nightly and Release run it before publishing. `e2e/AGENTS.md` has the rules for
 writing a test.
 
-`npm run e2e:ios` runs the same tests on the iOS app, on a simulator named "HUI
-iPhone". It needs Xcode 27.1 with the iOS 27.0 simulator runtime and the app
-installed. Add `--tag <ID>` to run one use case's tests.
-
-To debug a failing iOS test, open `trace.md` in its directory under
-`.e2e/results/`. It lists each step with the screen the app showed, and links the
-screenshot and the screen dump taken at the failure. Add
-`--video retain-on-failure` to keep a recording of a failed test. The app's own
-log is in
-`xcrun simctl spawn "HUI iPhone" log show --last 1h --predicate 'process == "HUI"'`.
-
-While the iOS app is being built, the E2E workflow's `ios` job runs only when
-started by hand (`gh workflow run e2e.yml --ref <branch>`), so run
-`npm run e2e:ios` locally for an iOS change. Nightly and Release run the iOS
-suite before publishing.
+Add `--tag <ID>` to run one use case's tests. To debug a failing test, open
+`trace.md` in its directory under `.e2e/results/`. It lists each step with the
+screen the app showed, and links the screenshot and the screen dump taken at the
+failure. Add `--video retain-on-failure` to keep a recording of a failed test.
 
 User-visible changes also need a real Browser-tool E2E check. Documentation-only
 changes need at least `git diff --check` and verification that commands and links
@@ -129,14 +118,16 @@ node e2e/visual-verification.mjs doctor --receipt /path/to/receipt.json
 node e2e/visual-verification.mjs cleanup --receipt /path/to/receipt.json
 ```
 
-For UI changes, upload fresh inspected desktop/mobile screenshots to the **PR
-body**, using the PR template, and share them in the conversation. Never commit
-screenshots. The [feature map](.agents/skills/hui-visual-verification/references/features.md)
-routes to the existing targeted journeys; a screenshot alone does not prove the
-interaction or backend. If GitHub image attachment is unavailable, keep the PR
-draft and state the delivery gap. With GitHub CLI 2.99.0+, combine `--body-file`
-with repeated `--attach` flags to upload images without a browser login; see the
-skill's [evidence handoff](.agents/skills/hui-visual-verification/references/pr-evidence.md).
+For UI changes, publish fresh inspected desktop/mobile screenshots or videos as a
+GitHub pull request **Artifact** with `gh pr-artifact publish`, tied to the
+verified commit, and link that artifact from the PR description's Visual
+evidence section using the PR template. Share the same captures in the
+conversation. Never embed screenshots or videos in the PR description or commit
+them. The [feature map](.agents/skills/hui-visual-verification/references/features.md)
+routes to the existing targeted journeys; a capture alone does not prove the
+interaction or backend. If pull request artifacts are unavailable, keep the PR
+draft and state the delivery gap; see the skill's
+[evidence handoff](.agents/skills/hui-visual-verification/references/pr-evidence.md).
 
 Run the launcher's focused lifecycle tests when changing it:
 
@@ -296,15 +287,21 @@ No new token or PAT is needed: publication uses the workflow's `GITHUB_TOKEN`.
 
 The Nightly workflow runs on every push to `main`, as parallel jobs so one slow
 proof cannot hold the others or outgrow a single budget: typecheck and the full
-test suite, the web suite in four shards, the smoke tests three times over with
-retries off, and the installed-package proof on Linux and again on macOS, where
-the installation, desktop and update paths differ. It stamps the package with
-`scripts/nightly-version.mjs` (a prerelease of the next patch, such as
-`0.1.3-nightly.20261004131149.gb0f30d5`) and replaces the rolling `nightly`
-GitHub prerelease with that archive and its checksum. A newer push cancels an
-older run. GitHub never reports a prerelease as the latest release, so stable
-`hui update`, `/update` and the release changelog are unaffected. Installations
-opt in with `hui update --nightly`.
+test suite, the web suite in six shards, the smoke tests three times over with
+retries off, the installed-package proof on Linux, and the phone app's APK. It
+stamps the package with `scripts/nightly-version.mjs` (a prerelease of the next
+patch, such as `0.1.3-nightly.20261004131149.gb0f30d5`) and replaces the rolling
+`nightly` GitHub prerelease with that archive, its checksum and the APK. A newer
+push cancels an older run. GitHub never reports a prerelease as the latest
+release, so stable `hui update`, `/update` and the release changelog are
+unaffected. Installations opt in with `hui update --nightly`.
+
+Every proof the nightly publish waits on runs on Ubuntu, so a macOS runner that
+never arrives cannot gate the release or freeze it. `.github/workflows/nightly-macos.yml`
+builds the unsigned IPA and the SideStore source, and runs the installed-package
+proof a second time on macOS, where the installation, desktop and update paths
+differ; it attaches the IPA only while the `nightly` release still targets that
+commit, and retries on its `17,47 * * * *` schedule.
 
 Once the release exists, another machine can download its archive and checksum
 from the public GitHub Release, verify them, and install the archive. Existing

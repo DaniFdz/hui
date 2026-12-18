@@ -20,8 +20,6 @@ const groups: SessionGroup[] = [{
     tool: "pi",
     status: "idle",
     displayCwd: "",
-    stage: "investigation",
-    stageOrigin: "default",
     createdAt: "2026-09-23T00:00:00.000Z",
     updatedAt: "2026-09-23T00:00:00.000Z",
   }],

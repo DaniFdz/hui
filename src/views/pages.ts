@@ -5,17 +5,20 @@
 import { html, type TemplateResult } from "lit";
 import type { HuiPageId } from "../lib/pages.ts";
 import { renderAutomationSurface } from "./automation.ts";
+import { renderConnectorsPage, type ConnectorsPageProps } from "./connectors.ts";
 import { renderDashboard, type DashboardProps } from "./dashboard.ts";
 import { renderNewSession, type HomeProps } from "./home.ts";
 import { renderSessionsPage, type SessionsPageProps } from "./sessions.ts";
 import type { AutomationProps } from "./settings-automation.ts";
+import { renderFactoryPage, type FactoryProps } from "./factory.ts";
 
 export type DedicatedPageProps = {
   home: () => HomeProps;
   automation: () => AutomationProps;
   sessions: () => SessionsPageProps;
   dashboard: () => DashboardProps;
-  onOpenSettings: () => void;
+  factory: () => FactoryProps;
+  connectors: () => ConnectorsPageProps;
   onOpenSession: (id: string) => void;
   /** Opens a session the gateway has just created: the client list must hold it first. */
   onOpenStartedSession: (id: string) => void;
@@ -27,10 +30,10 @@ export const PAGE_RENDERERS = {
   tasks: (props) => renderAutomationSurface(props.automation(), "Tasks"),
   sessions: (props) => renderSessionsPage(props.sessions()),
   dashboard: (props) => renderDashboard(props.dashboard()),
+  connectors: (props) => renderConnectorsPage(props.connectors()),
+  factory: (props) => renderFactoryPage(props.factory()),
   usage: (props) => html`<hui-usage-page .onOpenSession=${props.onOpenSession}
     .onOpenStartedSession=${props.onOpenStartedSession}></hui-usage-page>`,
-  contributions: (props) => html`<hui-contributions-page .onOpenSettings=${props.onOpenSettings}
-    .onOpenSession=${props.onOpenSession}></hui-contributions-page>`,
 } satisfies Partial<Record<HuiPageId, (props: DedicatedPageProps) => TemplateResult>>;
 
 export function dedicatedPageRenderer(id: string): ((props: DedicatedPageProps) => TemplateResult) | undefined {

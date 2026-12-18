@@ -1,0 +1,454 @@
+/**
+ * The affectUI Agent Plan-style card for a conversation's Task progress, drawn
+ * in the Run status popover's Plan section. Colour comes from HUI's theme tokens
+ * so light, dark and custom themes stay in step with the shell; the card
+ * tightens its gutters below 340px and every animation yields to reduced motion.
+ * No backdrop-filter: the card composites nothing behind it.
+ */
+
+/* The 16px step disc sits at the card's 13px icon scale, not towering over the 13px step text. Inside it the tick holds
+   a 12px box — an even 2px inset, so Chromium paints the check centred on whole pixels instead of snapping it half a
+   pixel off — while the check keeps the drawn size it had in the old 11px box (scaled into the 12px box) and the 13px
+   ray spinner keeps its original size; the rail derives from the same token. */
+.agent-plan {
+  container-type: inline-size;
+  --agent-plan-marker-size: 16px;
+  min-width: 0;
+}
+
+.agent-plan__card {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius-md) + 2px);
+  background: var(--card);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--text-strong) 6%, transparent);
+  color: var(--muted);
+  text-align: start;
+}
+
+.agent-plan__head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 13px 14px 8px;
+}
+
+.agent-plan__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 16px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.agent-plan__state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.agent-plan__state-icon {
+  display: inline-flex;
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--muted);
+}
+
+.agent-plan__state-icon svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.agent-plan__state-icon circle[r=".6"] {
+  fill: currentColor;
+  stroke: none;
+}
+
+.agent-plan__state-label {
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-plan__title {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.agent-plan__summary {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.agent-plan__summary > :is(p, ul, ol, blockquote, pre):first-child {
+  margin-top: 0;
+}
+
+.agent-plan__summary > :is(p, ul, ol, blockquote, pre):last-child {
+  margin-bottom: 0;
+}
+
+.chat-run-status__steps-region {
+  min-width: 0;
+}
+
+.agent-plan__list {
+  position: relative;
+  margin: 0;
+  padding: 2px 6px 6px;
+  list-style: none;
+}
+
+.agent-plan__step {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--agent-plan-marker-size) minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: start;
+  padding: 8px;
+  border-radius: calc(var(--radius-sm) + 2px);
+}
+
+.agent-plan__marker {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  align-self: start;
+  width: var(--agent-plan-marker-size);
+  height: var(--agent-plan-marker-size);
+  margin-top: 1px;
+  border-radius: var(--radius-full);
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--muted);
+  font-size: calc(var(--agent-plan-marker-size) - 6px);
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  transition: background-color var(--duration-slow) var(--ease-out), color var(--duration-slow) var(--ease-out), box-shadow var(--duration-slow) var(--ease-out);
+}
+
+.agent-plan__marker > * {
+  grid-area: 1 / 1;
+  animation: agent-plan-pop 300ms var(--ease-out) both;
+}
+
+.agent-plan__num {
+  animation: none !important;
+}
+
+.agent-plan__marker > .agent-plan__spinner {
+  width: calc(var(--agent-plan-marker-size) - 3px);
+  height: calc(var(--agent-plan-marker-size) - 3px);
+}
+
+.agent-plan__step[data-status="in_progress"] .agent-plan__marker {
+  box-shadow: none;
+  color: var(--accent);
+}
+
+.agent-plan__step[data-status="completed"] .agent-plan__marker {
+  background: var(--ok);
+  box-shadow: none;
+  color: var(--bg);
+}
+
+.agent-plan__mark {
+  width: calc(var(--agent-plan-marker-size) - 4px);
+  height: calc(var(--agent-plan-marker-size) - 4px);
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.74px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.agent-plan__draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: agent-plan-draw 420ms var(--ease-out) 80ms forwards;
+}
+
+.agent-plan__spinner {
+  width: 13px;
+  height: 13px;
+  overflow: visible;
+}
+
+.agent-plan__spinner line {
+  stroke: currentColor;
+  stroke-width: 1.7px;
+  stroke-linecap: round;
+  opacity: 0.18;
+  animation: agent-plan-ray 800ms linear infinite;
+}
+
+.agent-plan__spinner line:nth-child(1) { animation-delay: -800ms; }
+.agent-plan__spinner line:nth-child(2) { animation-delay: -700ms; }
+.agent-plan__spinner line:nth-child(3) { animation-delay: -600ms; }
+.agent-plan__spinner line:nth-child(4) { animation-delay: -500ms; }
+.agent-plan__spinner line:nth-child(5) { animation-delay: -400ms; }
+.agent-plan__spinner line:nth-child(6) { animation-delay: -300ms; }
+.agent-plan__spinner line:nth-child(7) { animation-delay: -200ms; }
+.agent-plan__spinner line:nth-child(8) { animation-delay: -100ms; }
+
+.agent-plan__rail {
+  position: absolute;
+  top: calc(var(--agent-plan-marker-size) + 10px);
+  bottom: -8px;
+  left: calc(8px + var(--agent-plan-marker-size) / 2 - 0.5px);
+  width: 1px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--border-strong) 70%, transparent);
+  pointer-events: none;
+}
+
+.agent-plan__rail::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--ok);
+  transform: scaleY(0);
+  transform-origin: top;
+  transition: transform var(--duration-slow) var(--ease-out);
+}
+
+.agent-plan__step[data-status="completed"] .agent-plan__rail::after {
+  transform: scaleY(1);
+}
+
+.agent-plan__main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.agent-plan__name {
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.agent-plan__step[data-status="pending"] .agent-plan__name {
+  color: var(--muted);
+}
+
+.agent-plan__step[data-status="completed"] .agent-plan__name {
+  color: var(--text);
+}
+
+.agent-plan__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.agent-plan__foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 8px 0 12px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.agent-plan__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--text);
+}
+
+.agent-plan__foot[data-phase="draft"] .agent-plan__status {
+  color: var(--muted);
+}
+
+.agent-plan__status-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  width: 13px;
+  height: 13px;
+  color: inherit;
+}
+
+.agent-plan__status-icon svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.agent-plan__foot[data-phase="running"] .agent-plan__status-icon {
+  color: var(--accent);
+}
+
+.agent-plan__foot[data-phase="done"] .agent-plan__status-icon {
+  color: var(--ok);
+}
+
+.agent-plan__status-label {
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-plan__count {
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-plan__action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  margin-inline-start: auto;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
+}
+
+.agent-plan__action:hover {
+  background: var(--bg-hover);
+  color: var(--text-strong);
+}
+
+.agent-plan__action:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.agent-plan__action:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.agent-plan__action:disabled:hover {
+  background: transparent;
+  color: var(--muted);
+}
+
+.agent-plan__error {
+  margin: 0 12px 10px;
+}
+
+@container (max-width: 340px) {
+  .agent-plan__head {
+    padding: 12px 12px 6px;
+  }
+
+  .agent-plan__list {
+    padding-inline: 4px;
+  }
+
+  .agent-plan__step {
+    column-gap: 8px;
+    padding-inline: 8px;
+  }
+
+  .agent-plan__foot {
+    padding-inline: 10px 6px;
+  }
+
+  .agent-plan__action {
+    padding: 0 8px;
+  }
+}
+
+@keyframes agent-plan-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes agent-plan-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes agent-plan-ray {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.18;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-plan__marker,
+  .agent-plan__rail::after,
+  .agent-plan__action {
+    transition: none;
+  }
+
+  .agent-plan__marker > *,
+  .agent-plan__spinner line,
+  .agent-plan__draw {
+    animation: none;
+  }
+
+  .agent-plan__spinner line {
+    opacity: 0.55;
+  }
+
+  .agent-plan__draw {
+    stroke-dashoffset: 0;
+  }
+}

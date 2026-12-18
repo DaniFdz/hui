@@ -13,6 +13,7 @@ import type { BotOwnSkill } from "./skills.ts";
 import { BotConflictError, BotInputError } from "./bots.ts";
 import { readZip } from "./templates/zip.ts";
 import { hostsIn, NEEDS_MERGE_PROMPT, reviewChunks } from "./templates/review.ts";
+import { waitFor } from "../test-support/wait-for.ts";
 
 const SOUL = [
   "# Who I am",
@@ -64,6 +65,8 @@ function harnessDeps(state: { soul: string | null; bootstrap?: string | null; pr
       list: async () => [BOT, { ...BOT, id: "b2", handle: "retro", name: "Retro" }],
       soul: async () => state.soul,
       file: async (_id: string, file: string) => file === "bootstrap" ? (state.bootstrap ?? null) : null,
+      // Every fixture bot is the operator's own: none carries HUI's mark (`defaults.ts`).
+      shippedKey: async () => undefined,
     } as unknown as BotExportDeps["bots"],
     offer: async () => ({
       tools: [
@@ -165,7 +168,9 @@ test("a long list of what the bot needs is merged by one quick request, and kept
   const needs = ["GitHub CLI signed in", "A GitHub account", "Slack access", "Slack MCP", "A listener", "A trigger", "Network access"];
   for (const fails of [false, true]) {
     const merges: { least?: boolean }[] = [];
+    const sessions = new Set<string>();
     const service = new BotExportService({ ...harnessDeps(), completion: async (_model, request) => {
+      sessions.add(request.session);
       if (request.system !== NEEDS_MERGE_PROMPT) return JSON.stringify({ changes: [], needs: request.prompt.startsWith("Part: SOUL.md") ? needs : [] });
       merges.push(request);
       if (fails) throw new Error("down");
@@ -174,6 +179,7 @@ test("a long list of what the bot needs is merged by one quick request, and kept
     const review = await service.review("ada");
     assert.deepEqual(review.needs.map((need) => need.text), fails ? needs : ["GitHub signed in", "Slack access and a listener"]);
     assert.deepEqual(merges.map((request) => request.least), [true]);
+    assert.deepEqual([...sessions], ["b1"], "every read and the merge go as the bot's provider session");
   }
 });
 
@@ -424,7 +430,7 @@ test("the profile can't hold a blank or a point to agree: an ask only it holds l
   const bot = { ...BOT, title: "Runs gh pr list for the platform team" };
   const service = new BotExportService({
     ...harnessDeps(),
-    bots: { get: async () => bot, list: async () => [bot], soul: async () => SOUL, file: async () => null } as unknown as BotExportDeps["bots"],
+    bots: { get: async () => bot, list: async () => [bot], soul: async () => SOUL, file: async () => null, shippedKey: async () => undefined } as unknown as BotExportDeps["bots"],
     completion: async (_model, request) => JSON.stringify({ changes: request.prompt.startsWith("Part: Profile")
       ? [{ quote: "the platform team", group: "ask", reason: "Their team.", label: "your team", question: "Which team?" }, { quote: "Runs gh pr list", group: "confirm", reason: "A rule.", question: "Run it?" }]
       // A script's ask, which only the profile also holds.
@@ -444,7 +450,7 @@ test("a change to the bot's whole name starts kept: the name travels unless the 
   const bot = { ...BOT, name: "Master" };
   const service = new BotExportService({
     ...harnessDeps(),
-    bots: { get: async () => bot, list: async () => [bot], soul: async () => SOUL, file: async () => null } as unknown as BotExportDeps["bots"],
+    bots: { get: async () => bot, list: async () => [bot], soul: async () => SOUL, file: async () => null, shippedKey: async () => undefined } as unknown as BotExportDeps["bots"],
     completion: async (_model, request) => JSON.stringify({ changes: request.prompt.startsWith("Part: Profile") ? [{ quote: "Master", group: "remove", reason: "The bot's name.", replacement: "" }, { quote: "PR review assistant", group: "remove", reason: "x", replacement: "helper" }] : [] }),
   });
   const review = await service.review("ada");
@@ -500,7 +506,8 @@ test("a name the picks remove whole travels as a plain one; a newer review repla
     },
   });
   const first = racing.review("ada");
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  // The second review may only start once the first's reviewer calls are in flight, where every one of them waits.
+  await waitFor("the first review's reviewer calls to start", () => calls >= 1);
   const second = await racing.review("ada");
   release();
   const late = await first;
@@ -566,4 +573,14 @@ test("BOOTSTRAP.md travels with the soul; USER.md and MEMORY.md never enter the 
   assert.ok(files.has("SOUL.md"));
   assert.match(files.get("BOOTSTRAP.md") ?? "", /Ask what they need/u);
   assert.equal(files.has("USER.md") || files.has("MEMORY.md"), false);
+});
+
+test("a bot HUI ships can't be exported: its instructions rely on HUI's own capabilities", async () => {
+  const deps = harnessDeps();
+  deps.bots.shippedKey = async (target: string) => target === BOT.id ? "steve" : undefined;
+  const service = new BotExportService(deps);
+  const refusal = (error: unknown) => error instanceof BotConflictError
+    && /^Ada is one of HUI's own bots: its instructions rely on HUI's built-in capabilities, so it can't be exported as a template\./u.test(error.message);
+  await assert.rejects(service.review("ada"), refusal, "a review would have read and cleaned it");
+  await assert.rejects(service.export("ada", { review: "r1" }), refusal, "and no zip is built, reviewed or not");
 });

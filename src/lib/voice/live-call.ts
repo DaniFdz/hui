@@ -1,5 +1,5 @@
 /**
- * A GPT-Live call with a bot (HUI-18): full-duplex speech with ChatGPT's voice
+ * A GPT-Live call with a bot: full-duplex speech with ChatGPT's voice
  * model over WebRTC, and the bot's own turns for whatever needs its tools,
  * files or memory. The gateway sets the call up and keeps the ChatGPT
  * credential; the browser carries the audio and the call's data channel.
@@ -9,7 +9,9 @@
  * GPT-Live hears while it speaks and handles interruptions itself: the call
  * adds no barge-in of its own. Speaking follows the bot's audio as it plays
  * (the remote stream's level), hearing the microphone's level and the user's
- * turns as GPT-Live reports them. Every finished turn becomes a line of the
+ * turns as GPT-Live reports them. The same samples measure the pause between the
+ * user's last word and the bot's first, which the call view shows. Every
+ * finished turn becomes a line of the
  * bot's chat, in the order the turns began; a task GPT-Live delegates goes to
  * the gateway as a bot turn, after the line of the request that asked for it,
  * and its reply comes back on the speakable channel.
@@ -27,7 +29,7 @@ import type { GptLiveVoice } from "../../api/schema/bots.ts";
 export type CallPhase = "connecting" | "listening" | "hearing" | "thinking" | "speaking" | "ended" | "failed";
 
 /** What the call view, its minimized bar and the bot's face read of a call. */
-export type CallView = Pick<LiveCallState, "phase" | "startedAt" | "endedAt" | "micMuted" | "speakerMuted" | "you" | "bot" | "voice" | "tool" | "delegating" | "notice" | "error">;
+export type CallView = Pick<LiveCallState, "phase" | "startedAt" | "endedAt" | "micMuted" | "speakerMuted" | "you" | "bot" | "voice" | "tool" | "delegating" | "notice" | "error" | "turn" | "pauseMs" | "pauses">;
 
 /** The call's status line, in its view and its bar. */
 export function callStatusLabel(state: Pick<CallView, "phase" | "micMuted" | "tool" | "delegating">, summarizing = false, botName = ""): string {
@@ -43,6 +45,18 @@ export function callStatusLabel(state: Pick<CallView, "phase" | "micMuted" | "to
     case "ended": return "Call ended";
     case "failed": return "Call failed";
   }
+}
+
+/**
+ * The newest thing said on the call, for its strip: the operator's words while the call hears them, the bot's
+ * otherwise, each falling back to the other while one side has said nothing yet. Undefined before anything is said.
+ */
+export function newestCaption(state: Pick<CallView, "phase" | "you" | "bot">): { speaker: "you" | "bot"; text: string } | undefined {
+  const you = state.you.trim();
+  const bot = state.bot.trim();
+  if (state.phase === "hearing" && you) return { speaker: "you", text: you };
+  if (bot) return { speaker: "bot", text: bot };
+  return you ? { speaker: "you", text: you } : undefined;
 }
 
 /* ── what the data channel says ───────────────────────────────────────── */
@@ -123,6 +137,32 @@ export function sessionAppends(channel: "speakable" | "commentary", note: string
   return chunkUtf8(note).map((chunk) => ({ type: "session.context.append", channel, content: [{ type: "input_text", text: chunk }] }));
 }
 
+/** What ChatGPT's route takes for a user's own turn on the call: one bounded item, not a note cut into appends. */
+export type UserTurnEvent = {
+  type: "conversation.item.create";
+  item: { type: "message"; role: "user"; content: { type: "input_text"; text: string }[] };
+};
+
+/**
+ * The operator's typed words as their own turn on the call's data channel, so the live model hears what they type and a
+ * mixed sentence ("look at the third one") has something to refer to. Empty for text that is only whitespace.
+ */
+export function userTurnAppends(text: string): UserTurnEvent[] {
+  const said = text.replace(/\s+/gu, " ").trim();
+  return said
+    ? [{ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text: boundText(said, CALL_LIMITS.line) }] } }]
+    : [];
+}
+
+/**
+ * What asks GPT-Live for the call's first words. It names the bot, because a voice model left to itself opens as
+ * ChatGPT; the bot's own instructions say who it is, and this cue says it again where it is certain to be read.
+ */
+export function greetingCue(botName: string): string {
+  const name = botName.trim() || "the bot";
+  return `The call just connected. You are ${name}, the bot the user is calling: never introduce yourself as ChatGPT or as an assistant. Greet the user briefly, as yourself, as ${name}.`;
+}
+
 /* ── audio activity ───────────────────────────────────────────────────── */
 
 /**
@@ -172,6 +212,10 @@ export const VOICE_GATE = { on: 0.4, off: 0.3, holdMs: 500 } as const;
 export const GREETING_FALLBACK_MS = 8_000;
 /** The microphone: a quiet room stays under it, speech near the microphone goes well over. */
 export const MIC_GATE = { on: 0.55, off: 0.4, holdMs: 700 } as const;
+/** Longer than this between your last word and the bot's first is not a reply to it: the exchange had ended. */
+export const PAUSE_LIMIT_MS = 10_000;
+/** Pauses the call keeps for its median. */
+export const PAUSE_SAMPLES = 20;
 
 /* ── the state machine ────────────────────────────────────────────────── */
 
@@ -198,6 +242,12 @@ export type LiveCallState = {
   /** Captions: the user's current or last turn, and the bot's. */
   you: string;
   bot: string;
+  /** The number of the caller's turn: how many of theirs have started. */
+  turn: number;
+  /** Your last word to the bot's first on the latest reply, in ms. */
+  pauseMs?: number;
+  /** The pauses measured on this call, oldest first, at most the last `PAUSE_SAMPLES`. */
+  pauses: number[];
   voice?: GptLiveVoice;
   /** The latest problem the call survived. */
   notice?: string;
@@ -210,6 +260,8 @@ export type LiveCallEvent =
   | { type: "failed"; message: string }
   | { type: "closed"; reason: string }
   | { type: "turn"; role: "user" | "assistant"; text: string; done: boolean }
+  | { type: "typed"; text: string }
+  | { type: "pause"; ms: number }
   | { type: "mic-activity"; active: boolean }
   | { type: "bot-audio"; active: boolean }
   | { type: "delegation"; running: boolean }
@@ -223,7 +275,7 @@ export type LiveCallEvent =
 export function initialLiveCallState(now: number): LiveCallState {
   return {
     phase: "connecting", startedAt: now, connected: false, micMuted: false, speakerMuted: false,
-    micActive: false, userTurn: false, botAudio: false, delegating: 0, tasks: 0, you: "", bot: "",
+    micActive: false, userTurn: false, botAudio: false, delegating: 0, tasks: 0, you: "", bot: "", turn: 0, pauses: [],
   };
 }
 
@@ -258,6 +310,10 @@ export function reduceLiveCall(state: LiveCallState, event: LiveCallEvent, now: 
       break;
     case "failed":
       return { ...next, phase: "failed", error: event.message, endedAt: now, botAudio: false, micActive: false, userTurn: false };
+    case "typed":
+      // What the operator typed is their newest turn; the live model's own events replace it when it hears them.
+      next.you = event.text;
+      break;
     case "closed": {
       const outcome = closedMessage(event.reason);
       if (outcome.error) return { ...next, phase: "failed", error: outcome.error, endedAt: now, botAudio: false };
@@ -266,10 +322,15 @@ export function reduceLiveCall(state: LiveCallState, event: LiveCallEvent, now: 
     case "turn":
       if (event.role === "user") {
         next.you = event.text.trim() || next.you;
+        if (!state.userTurn && !event.done) next.turn = state.turn + 1;
         next.userTurn = !event.done;
       } else {
         next.bot = event.text.trim() || next.bot;
       }
+      break;
+    case "pause":
+      next.pauseMs = event.ms;
+      next.pauses = [...state.pauses, event.ms].slice(-PAUSE_SAMPLES);
       break;
     case "mic-activity":
       next.micActive = event.active;
@@ -396,6 +457,11 @@ export type LiveConnection = {
 export type LiveCallPlatform = {
   /** Asks for the microphone (the call was started by a click), with echo cancellation. */
   openMicrophone(): Promise<LiveMicrophone>;
+  /**
+   * The ringback tone while the call is placed (the gateway writes the bot's handoff note before it answers): started and
+   * stopped by the call, and silent when the platform has no audio to make it with. Returns its stop.
+   */
+  ring?(): () => void;
   /** The peer connection with the microphone and the data channel; the gateway exchanges its offer with ChatGPT. */
   connect(microphone: LiveMicrophone, handlers: LiveConnectionHandlers): Promise<LiveConnection>;
   /** Asks the bot's helper (or hands the request to the bot's chat) and resolves with what to tell GPT-Live. */
@@ -415,6 +481,8 @@ export type LiveCallPlatform = {
 
 export type LiveCallOptions = {
   botName: string;
+  /** A sentence the call opens with, such as why another one ended. */
+  notice?: string;
   /** How long a task's request may wait for the end of the user's turn that asked it. */
   requestWaitMs?: number;
   /** Level sampling period, for activity and faces. */
@@ -446,9 +514,15 @@ export class LiveCall {
   #stops: (() => void)[] = [];
   /** Writes go one after another, in order. */
   #writes: Promise<void> = Promise.resolve();
+  /** The ringback tone's stop, while it plays. */
+  #ring: (() => void) | undefined;
   #turnWaiters = new Map<string, () => void>();
+  /** The last sample at which the microphone heard speech while the bot was quiet: where a pause is measured from. */
+  #lastSpeechAt: number | undefined;
   /** The task the latest progress note belongs to, and when the last one went. */
   #activeDelegation: string | undefined;
+  /** Typed turns recorded so far: their ids in the transcript. */
+  #typed = 0;
   #lastProgress = Number.NEGATIVE_INFINITY;
   #greeted = false;
   /** The data channel opened before `connect` resolved. */
@@ -459,7 +533,7 @@ export class LiveCall {
   constructor(platform: LiveCallPlatform, options: LiveCallOptions) {
     this.#platform = platform;
     this.#options = options;
-    this.#state = initialLiveCallState(platform.now());
+    this.#state = { ...initialLiveCallState(platform.now()), ...(options.notice ? { notice: options.notice } : {}) };
   }
 
   get state(): LiveCallState { return this.#state; }
@@ -483,6 +557,8 @@ export class LiveCall {
   }
 
   async start(): Promise<void> {
+    // The ringback begins in the click that placed the call: the browser only lets audio start there.
+    this.#startRing();
     let microphone: LiveMicrophone;
     try {
       microphone = await this.#platform.openMicrophone();
@@ -536,6 +612,26 @@ export class LiveCall {
     this.#dispatch({ type: "mute-speaker", muted });
   }
 
+  /**
+   * The operator typed this into the conversation while the call runs: it goes to the live model as their own turn and
+   * into the record beside what is said, so one conversation keeps one transcript. False when the call is over or its
+   * channel is closed — nothing is recorded that the model never heard, and nothing is sent to an ended call.
+   */
+  say(text: string): boolean {
+    const connection = this.#connection;
+    const [event] = userTurnAppends(text);
+    // Only a call that is answered and still running has a channel to type on.
+    if (!connection || !event || !this.#state.connected || terminal(this.#state.phase)) return false;
+    if (!connection.send(event)) return false;
+    const said = event.item.content[0]!.text;
+    // Into the transcript, not around it: a line takes its place in the order the turns began, behind one still open.
+    this.#typed += 1;
+    this.#transcript.apply({ kind: "turn", phase: "done", id: `typed-${this.#typed}`, role: "user", text: said }, this.#platform.now());
+    this.#dispatch({ type: "typed", text: said });
+    this.#write();
+    return true;
+  }
+
   /** Ends the session, writes the last lines, then hangs up in the gateway. A task still running finishes in the chat. */
   hangUp(leaving = false): void {
     if (this.#ended) return;
@@ -549,6 +645,8 @@ export class LiveCall {
       this.#openedEarly = true;
       return;
     }
+    // The call is answered: the ringback stops here, before the bot's first words.
+    this.#stopRing();
     this.#dispatch({ type: "connected", voice: this.#connection.voice });
     // The greeting cue waits for session.started: sent before it, GPT-Live may drop it while its session rolls over.
     this.#stops.push(this.#platform.setTimer(() => this.#greet(), GREETING_FALLBACK_MS));
@@ -558,7 +656,31 @@ export class LiveCall {
   #greet(): void {
     if (this.#greeted || this.#ended || !this.#connection) return;
     this.#greeted = true;
-    for (const event of sessionAppends("speakable", "The call just connected. Greet the user briefly, as yourself.")) this.#connection.send(event);
+    for (const event of sessionAppends("speakable", greetingCue(this.#options.botName))) this.#connection.send(event);
+  }
+
+  /**
+   * The ringback tone for the wait before the call is answered (the gateway writes the bot's handoff note first). It
+   * starts in the click that placed the call, so the browser lets it play, and every way a call ends stops it.
+   */
+  #startRing(): void {
+    if (this.#ring) return;
+    try {
+      this.#ring = this.#platform.ring?.();
+    } catch {
+      this.#ring = undefined;
+    }
+    if (this.#ring) this.#stops.push(() => this.#stopRing());
+  }
+
+  #stopRing(): void {
+    const stop = this.#ring;
+    this.#ring = undefined;
+    try {
+      stop?.();
+    } catch {
+      // A closed audio context cannot stop its tone; it is already silent.
+    }
   }
 
   #onMessage(data: unknown): void {
@@ -684,11 +806,19 @@ export class LiveCall {
     if (terminal(this.#state.phase)) return;
     const now = this.#platform.now();
     if (!this.#state.micMuted) {
-      const mic = this.#micGate.update(this.#microphone?.level() ?? 0, now);
-      if (mic !== undefined) this.#dispatch({ type: "mic-activity", active: mic });
+      const mic = this.#microphone?.level() ?? 0;
+      const active = this.#micGate.update(mic, now);
+      if (active !== undefined) this.#dispatch({ type: "mic-activity", active });
+      // The bot's own voice reaches the microphone too; only speech over its quiet counts as the caller's.
+      if (mic >= MIC_GATE.off && !this.#voiceGate.active) this.#lastSpeechAt = now;
     }
     const voice = this.#voiceGate.update(this.#connection?.level() ?? 0, now);
     if (voice !== undefined) this.#dispatch({ type: "bot-audio", active: voice });
+    if (voice === true && this.#lastSpeechAt !== undefined) {
+      const pause = now - this.#lastSpeechAt;
+      this.#lastSpeechAt = undefined;
+      if (pause <= PAUSE_LIMIT_MS) this.#dispatch({ type: "pause", ms: pause });
+    }
   }
 
   #send(events: readonly object[]): void {
@@ -719,6 +849,7 @@ export class LiveCall {
   #finish(leaving: boolean, sessionGone = false): void {
     if (this.#ended) return;
     this.#ended = true;
+    this.#lastSpeechAt = undefined;
     for (const stop of this.#stops.splice(0)) stop();
     for (const waiter of [...this.#turnWaiters.values()]) waiter();
     const connection = this.#connection;

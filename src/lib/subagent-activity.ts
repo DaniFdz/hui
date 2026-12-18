@@ -5,6 +5,9 @@ export type SubagentTiming = {
   startedAt: string;
   endedAt?: string;
   updatedAt?: string;
+  /** A child's stable ids: ties on startedAt sort by them, so cards never swap places between snapshots. */
+  taskId?: string;
+  sessionId?: string;
 };
 
 const ACTIVE = new Set(["queued", "starting", "running"]);
@@ -55,7 +58,9 @@ export function subagentVisualState(status: string): SubagentVisualState {
 export function latestSubagentBatch<T extends SubagentTiming>(tasks: readonly T[], now = Date.now()): T[] {
   let batch: T[] = [];
   let end = -Infinity;
-  for (const task of tasks.toSorted((a, b) => a.startedAt.localeCompare(b.startedAt))) {
+  const byStart = (a: SubagentTiming, b: SubagentTiming) =>
+    a.startedAt.localeCompare(b.startedAt) || (a.taskId ?? a.sessionId ?? "").localeCompare(b.taskId ?? b.sessionId ?? "");
+  for (const task of tasks.toSorted(byStart)) {
     if (Date.parse(task.startedAt) > end) batch = [];
     batch.push(task);
     end = Math.max(end, isSubagentActive(task.status) ? Infinity : Date.parse(task.endedAt ?? task.updatedAt ?? task.startedAt));

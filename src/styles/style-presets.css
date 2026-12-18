@@ -1,0 +1,69 @@
+/* Style presets: the one sheet that draws a device's Style (Settings → Appearance → Style). The choice is kept on this
+ * device (lib/appearance/store.ts) and reaches the page as `data-style` on <html>, which every rule here keys on.
+ * A preset changes type, geometry and label voice, and never a color: no palette, surface, accent or theme token is
+ * set here, and no rule below names one. Fonts are not set here either: they come from the Font settings, because
+ * `applyAppearance` (lib/theme/appearance.ts) writes them as inline properties on <html>, which beat any rule in a
+ * sheet, so choosing a style writes those settings (`styleChange`) instead of styling them.
+ * scripts/style-presets.test.mjs guards this file.
+ */
+
+/* Grok: corners of 4, 7 and 10px, an editorial face for empty states, a lighter display voice, mono labels. */
+:root[data-style="grok"] {
+  /* Corners. --radius-xl and --radius-full are left alone on purpose: xl feeds the large panels and the message
+   * surfaces, and full is the pill, which a smaller corner would only flatten. */
+  --radius-sm: 4px;
+  --radius-md: 7px;
+  --radius-lg: 10px;
+  --radius: 7px;
+
+  /* Corners on Chromium. The @supports (corner-shape) block in openclaw-reference/base.css (about lines 376 to 500)
+   * hard-codes 10, 14 and 20px times this scale for .card, .settings-group, .btn, .nav-item, .chat-bubble, the
+   * composer and the menus, so the tokens above do not reach them there; 0.7 maps 10 to 7px, 14 to 9.8px and 20 to
+   * 14px. An engine without corner-shape never reads the scale and takes the --radius-* tokens instead. */
+  --openclaw-corner-radius-scale: 0.7;
+
+  /* Editorial face: the title of an empty chat and of an empty bot list, named only by the editorial rules below.
+   * Fraunces is already vendored and imported by tokens.css, so this adds no font file and no request. */
+  --font-editorial: "Fraunces", Georgia, "Times New Roman", serif;
+
+  /* Display voice: the weight and tracking of the names of a page, of Settings and of a bot, named only by the
+   * display rules below. */
+  --display-weight: 600;
+  --display-tracking: -0.04em;
+}
+
+/* Editorial: the title lines of an empty state, in the editorial face at its regular weight. These three take the face,
+ * weight and tracking only; the empty chat's title is the one that is also sized, in the rule after this one. A bot's
+ * title is the span right after its name (`strong + span`), never a bare `span`: the avatar drawn before that name is
+ * made of spans too, and a title rule has no business with its glyph. */
+:root[data-style="grok"] .agent-chat__empty strong,
+:root[data-style="grok"] .bot-chat-empty strong + span,
+:root[data-style="grok"] .bot-roster__empty-title {
+  font-family: var(--font-editorial);
+  font-weight: 400;
+  letter-spacing: normal;
+}
+
+/* The empty chat's title ("Start a conversation", "Say hi to <bot>"), sized in the same unit the interface's own sizes
+ * use, so the text size setting scales it like them. */
+:root[data-style="grok"] .agent-chat__empty strong {
+  font-size: calc(26px * var(--control-ui-text-scale));
+}
+
+/* Display: the names of a page, of Settings and of a bot. */
+:root[data-style="grok"] .page-title,
+:root[data-style="grok"] .settings-sidebar__title,
+:root[data-style="grok"] .bot-profile__name {
+  font-weight: var(--display-weight);
+  letter-spacing: var(--display-tracking);
+}
+
+/* Label: what names a group or a section is set in the mono face: a session group, the new-session page's "Recent chats",
+ * the sidebar's session toolbar, a Settings section and a Settings sidebar group. */
+:root[data-style="grok"] .session-group__label,
+:root[data-style="grok"] .agent-chat__recents-title,
+:root[data-style="grok"] .sidebar-recent-sessions__toolbar,
+:root[data-style="grok"] .settings-section__heading,
+:root[data-style="grok"] .settings-sidebar__group-label {
+  font-family: var(--mono);
+}

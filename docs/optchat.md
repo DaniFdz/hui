@@ -7,6 +7,9 @@ the log into a binary tree of one-line summaries; and every turn starts fresh
 from a bounded **view** of the whole chat (recent messages one line each, older
 ones many per line) followed by the new message. The agent opens a line with
 `zoom(id, n)`, down to the original message, and asks `date(id)` for its time.
+HUI also gives it `search_chat(query)`, which reads the whole log for the
+messages that mention a word: the recipe's view can only be opened where it
+already names a line, so this is the one navigation tool the recipe lacks.
 
 HUI was built from the recipe's first revision (`f51fe5c`, 2026-10-04), whose
 section numbers the "spec section" references here and in the code use. How the
@@ -27,7 +30,7 @@ HUI implements it in two parts:
   per Durable conversation that enables it, kept current from the conversation's
   entries, and a fresh-turn request for each of its generations.
 
-Bots use it (roadmap HUI-18): a bot's chat enables it in the commit that
+Bots use it: a bot's chat enables it in the commit that
 creates its conversation, and `hui bot history`, `hui bot memory --zoom`/
 `--html` and the `/__hui/bots/:id/memory` routes ([api.md](api.md#bots)) read it
 through `DurableHost.optchat`. It is the chat's **history**: a bot's curated
@@ -49,8 +52,12 @@ type OptChatState = { enabled: boolean; name: string; model?: string; thinking?:
 | `model` | the compactor's model as `provider/id`; default: HUI's utility model, else the conversation's own |
 | `thinking` | the compactor's thinking level; default `medium` (the reference's choice), or the nearest level below it that the model has |
 
-The document is `latest` and `fork: "initial"`: a fork, such as a rewind, starts
-without OptChat. Change it only with the helpers, which also select OptChat's
+The document is `latest` and `fork: "current"`: a fork, such as a bot's rewind,
+keeps OptChat on, and the fork's memory holds only the entries the fork carries
+(the abandoned branch's memory is forgotten). A clear (`reset`) starts the memory
+over at the reset: `cutoff.json` in the memory's directory names the latest
+reset the memory is built after, and an abandoned memory is marked there. Change
+the document only with the helpers, which also select OptChat's
 tools for the conversation in the same commit:
 
 ```ts
@@ -72,6 +79,29 @@ same with `enabled: true`. They reject an enabled document without a name, a mod
 that is not `provider/id` and an unknown thinking level. A running turn picks a
 change up at its next request.
 
+### A document an older HUI wrote
+
+A rewind keeping a chat's OptChat is what made the document `fork: "current"`;
+before that it was `fork: "initial"`, so a fork started without OptChat. Durable
+refuses a typed read whose fork semantics disagree with the incarnation it stored,
+so a store written before that change would fail to start every bot chat it holds
+(`Document <id> (hui.optchat) does not match the supplied definition semantics`).
+Durable cannot change an incarnation's fork semantics either, so HUI rewrites it:
+
+- `readOptChat(read, conversationId, context)` is how every read of the document
+goes ahead (the section, the hooks, the tools, the manager's queries): it reads the
+current document and falls back to the legacy token, so a chat works before its
+document is rewritten.
+- `adoptOptChat(store, conversationId, context)` retires the legacy incarnation and
+creates the current one with the same value, in one commit, and answers whether it
+adopted anything. A gateway adopts a conversation's document when it opens the chat
+(`DurableSession.attach`), the bots' boundaries adopt it before a setting changes or
+a deleted bot's chat is forgotten, and `hui doctor --fix` adopts every document in a
+store at rest.
+
+OptChat's memory files are never touched by an adoption: only the document's
+incarnation changes, and its value (`enabled`, `name`, `model`, `thinking`) is kept.
+
 ## How a turn runs
 
 **The log follows Durable.** Durable's entries are the authority; OptChat's log is
@@ -81,6 +111,7 @@ a projection of them, one line per item, each tagged with its source
 | Durable entry | OptChat log |
 |---|---|
 | `pi.user` | `user`: its text blocks, images as `[image]` (custom inputs as plain text) |
+| `pi.user` starting `[HUI subagent completion event]` | `user` prefixed with the entry's id, which OptChat's compactor reads as a subagent's report rather than the operator's words |
 | `pi.assistant` that stopped (`stop`, `length`, `toolUse`) | `talk` for its text, if any; one `tool` per call: `name {json}` |
 | `pi.tool-result` | `echo`: its text, `error: ` first when it failed, capped at 30,000 characters (head and tail) |
 | anything else | nothing: system, reset, compaction and extension entries; failed, aborted and deferred answers |
@@ -109,20 +140,39 @@ first user message after the last answer or tool result stands in, and a
 
 **A run's view is frozen.** A run is keyed by its first input submission, which
 stays the same across the generations of one run. At its first request the hook
-waits until every line of the view before the run's input is a summary (the
-memory's status says `waiting` meanwhile; Stop ends the wait and the turn), then
-freezes the view's parts before that input and writes them to `runs.jsonl` before
-the request is sent (fsync, first record of a run wins). Every later request of
-the run, a retry and a request Durable resends after a crash or restart carry the
-same view, even when the memory has merged lines meanwhile or merges them
-differently after a restart (a smaller view budget, say). Node texts never change
-once built, so the frozen parts always render the same bytes.
+freezes the view before the run's input at once, without waiting on the
+compactor: every line summarized by then goes as its summary, and every message
+not summarized yet goes as its own log line, `id+1|kind: text` cut at a
+summary's size, which `zoom(id, 1)` and `date(id)` still open. No request carries
+`(not summarized yet: zoom it)`, and no turn waits on a summary: what the
+compactor builds meanwhile is in the next turn's view, not this one's.
+
+The raw lines a view carries are bounded by the view's own budget (128,000
+bytes): the newest raw lines that fit are kept, and the oldest are left out
+behind one line that says how many and gives the id of the first of them, which
+`zoom(158, 1)` opens whole. An `optchat_view_partial` diagnostic records both
+counts for the operator. What the
+request carries is written to `runs.jsonl` before it is sent (fsync, first record
+of a run wins): the view's parts, and the block's bytes when part of it was raw.
+Every later request of the run, a retry and a request Durable resends after a
+crash or restart carry those same bytes, even when the memory has summarized or
+merged lines meanwhile or merges them differently after a restart (a smaller view
+budget, say); a partial block past the reader's 1 MiB limit is the one exception,
+not persisted at all, and that run re-freezes on a replay. Node texts never change
+once built, so a frozen list of parts always renders the same bytes. A block frozen
+while it held raw lines is no turn's cache prefix: it carries no cache mark, and no
+later request looks for a mark in it.
 
 **Prompt and tools.** The `optchat` prompt section is the spec's MASTER and
 VIEW_DOC for the document's name: no date and no state, so it is byte-identical
 across calls. It renders after HUI's own sections. `zoom(id, n)` and `date(id)`
 use the spec's descriptions, answer in its formats (`id+0|kind: text` for a whole
 message, two `id+n|text` lines otherwise, `No line id+n.`) and are replay-safe.
+VIEW_DOC ends with the paragraph HUI adds for `search_chat(query)`: the messages
+mentioning the query, newest first, each the line `id+1` that `zoom(id, 1)`
+opens whole (`server/optchat/search.ts`). It reads the newest 50,000 messages or
+8 MB of them, whichever comes first, answers at most 20 lines (100 when asked)
+with 200 bytes of each, and says in a line which limits applied.
 
 **Durable compaction is declined.** The memory is the history: OptChat's
 `beforeCompact` answers `{ decline: true }` for enabled conversations, ahead of
@@ -136,20 +186,33 @@ one long run cannot be compacted either: that run fails (Durable section 8.3).
 **The compactor** (spec section 4) runs in the gateway: one model conversation per
 node, at most 8 per memory and 8 across the gateway, through the gateway's models
 with the document's model, else HUI's utility model, else the conversation's own,
-which also takes over a call the utility model fails. It thinks at medium unless
+which also takes over a call the utility model fails. Each call carries the
+memory's own provider session (`hui-optchat-<conversation>`), apart from its
+turns' session, since a provider that routes by session, such as OpenCode,
+rejects a call without one. It thinks at medium unless
 the document says otherwise, or at the nearest level below that the model has: a
-summary is quick work a turn may be waiting on, so a model without medium gets
-low, not high. Its context is the compaction view's lines before
+summary is quick work, so a model without medium gets low, not high. Its context is the compaction view's lines before
 the node ([The view](#the-view)), up to the first one that is not a summary yet:
 as revision `3c190e0` allows, a message starts while at most 7 earlier ones still
-wait for theirs, so a turn that brought many messages is summarized 8 at a time
-and the next turn's wait is that much shorter. Models cannot count bytes, so each
+wait for theirs, so a turn that brought many messages can be summarized in parallel
+instead of one by one. Models cannot count bytes, so each
 step shows the limit as a ruler of that many dashes: the realistic sample line it
-replaces could end up copied into summaries, as revision `3c190e0` observed. A
-call that has not answered after 2 minutes fails like any other. A failed node
-is retried every 10 seconds; only its first failure is reported
-(`optchat_memory` diagnostic) and shown in the memory's status. Its usage
-(tokens, cache, cost) is counted in the status since the memory opened.
+replaces could end up copied into summaries, as revision `3c190e0` observed.
+Ready message and merge jobs take turns, with a slot available to each kind when
+both are ready; higher ready merges run first so a backlog can fold its oldest
+context while newer messages are summarized. A call that has not answered after
+2 minutes is aborted. A failed node retries after 10 seconds, doubling the delay
+on repeated failures up to five minutes, to limit repeated paid failures; only its
+first failure is reported (`optchat_memory` diagnostic) and shown in the
+memory's status. A cooling failure occupies no job; once eight failures of one
+kind are cooling, no new paid node of that kind starts (calls already running and
+due retries can still finish). An unavailable model therefore cannot sweep an
+entire backlog with failing requests. Free nodes and the other kind can still
+advance, and due retries take precedence over new work of their kind. Model
+changes apply on the next attempt, which may wait for a pending retry. Its usage
+(tokens, cache, estimated cost) is counted in the status in total and kept across
+restarts ([Storage](#storage)); failed and aborted model attempts may be billed
+but are not counted when their usage is not returned to the compactor.
 
 ## The view
 
@@ -180,12 +243,18 @@ message and each finished node until it reaches its mark. A line not summarized
 yet counts the bytes of its placeholder.
 
 **The compaction view.** Compactions read a view of their own: the chat view
-merged further, between 16,000 and 32,000 bytes. It gets the chat view's new
-lines and batches the same way, past 32,000 bytes down to 16,000, and also
-whenever the chat view starts a batch. A compaction's context is its lines before
-the node's end (for a merge, through the merge's last message), bare, stopping at
-the first line not built yet. Every compaction shares the start of that view, so
-each reads the others' prefix from the cache.
+merged further, between 16,000 and 32,000 bytes when the needed parents are
+built. It gets the chat view's new lines and batches the same way, past 32,000
+bytes down to 16,000, and also whenever the chat view starts a batch. A
+compaction's context is its lines before the node's end (for a merge, through
+the merge's last message), bare, stopping at the first line not built yet. If a
+backlog leaves the view above its high mark because its parents are not built,
+the request's context is independently capped at that mark: it keeps the newest
+built lines and marks that it was shortened. An oversized single line is cut at
+a UTF-8 character boundary. This affects only the model's context for that
+request; the complete log, tree and chat view are unchanged. Normally every
+compaction shares the start of that view, so each reads the others' prefix from
+the cache.
 
 **Kept across restarts.** Both views are saved in `view.json` ([Storage](#storage))
 whenever they change, and loaded when the memory opens, then caught up with the
@@ -238,8 +307,10 @@ Each memory lives in `<HUI_DURABLE_DIR>/optchat/<conversation id>/` (by default
 |---|---|
 | `main/YYYY-MM-DD.jsonl` | the log, one message per line: `{i, kind, text, size, date, src}` |
 | `tree/YYYY-MM-DD.jsonl` | the summaries, one node per line: `{l, i, text, size}` |
-| `runs.jsonl` | the frozen view of each run: `{run, entry, t0, parts}` |
+| `runs.jsonl` | the frozen view of each run: `{run, entry, t0, parts}`, and `text` holding the bytes a view frozen with raw lines carried |
+| `usage.json` | the compactor's totals: `{version: 1, usage: {calls, input, output, cacheRead, cacheWrite, cost}}` |
 | `view.json` | the chat view and the compaction view: `{version: 1, chat: {parts, batch}, compaction: {parts, batch}}`, parts as `[level, index]`, `batch` true while a batch is under way |
+| `cutoff.json` | the latest reset (a clear) the memory is built after, `{entry}`, and `{abandoned: true}` for the memory of a branch a rewind left behind; a record written whole, absent until a reset or a rewind. A memory with no log starts projecting from `entry` |
 
 A line goes to the file of the local day it is written on; ids are global. Each
 line is one write and an fsync before the append resolves. A torn line is reported
@@ -260,11 +331,12 @@ that holds the Durable store lock (`harness.lock`).
 otherwise (or while this process does not own the store):
 
 ```ts
-const status = await host.optchat.status(id); // messages, built, pending, viewBytes, viewLines, waiting, failing, usage
+const status = await host.optchat.status(id); // messages, built, pending, viewBytes, viewLines, waiting (the compactor is building now), failing, usage
 const view = await host.optchat.view(id); // the current view, rendered
 await host.optchat.zoom(id, 0, 8); await host.optchat.date(id, 0);
+const hits = await host.optchat.search(id, "deploy window"); // id+1 lines, newest first
 const page = await host.optchat.html(id); // view, every message and each tree level, escaped
-const stop = host.optchat.subscribe(id, (status) => render(status)); // e.g. "Summarizing memory…" while waiting
+const stop = host.optchat.subscribe(id, (status) => render(status)); // e.g. "Summarizing memory…" while the compactor builds
 ```
 
 For a bot, `hui bot memory <bot>` prints the status and the view, `--zoom id+n`
@@ -275,16 +347,24 @@ grow), for example `jq -r '"\(.i) \(.kind): \(.text)"' main/*.jsonl`.
 ## Deviations from the spec, and why
 
 - **OptChat's tools are an extension of their own.** `hui-optchat-tools` (zoom,
-  date) is selected only by enabled conversations, in their stored agent, and
-  `DurableSession.applyTools()` keeps it selected; the global `hui-optchat`
-  extension (section and hooks) is in every conversation's default selection. A
-  tools filter removing them from every other conversation would hide a PI
-  extension's own `zoom` or `date` tool everywhere, would rewrite every existing
-  conversation's stored agent, and would still offer them to a conversation whose
-  run resumes before its session reopens.
+  date, search_chat) is selected only by enabled conversations, in their stored
+  agent, and `DurableSession.applyTools()` keeps it selected; the global
+  `hui-optchat` extension (section and hooks) is in every conversation's default
+  selection. A tools filter removing them from every other conversation would
+  hide a PI extension's own `zoom` or `date` tool everywhere, would rewrite every
+  existing conversation's stored agent, and would still offer them to a
+  conversation whose run resumes before its session reopens.
+- **`search_chat` is HUI's own.** The recipe's agent can reach an old message only
+  by zooming a line its view still names. HUI's reads the log the memory already
+  holds for the messages that mention a word, newest first, and names each as the
+  view's line `id+1`, so the answer costs one line per hit instead of a summary's
+  place in the view. Its own call is skipped, or every search would answer with
+  the line that asked. It never appends, edits or summarizes.
 - **The view is frozen per run and stored.** The spec renders the view once per
   turn in its own process. Durable reruns a request after a retry, a crash or a
-  restart, so the view is stored before the request is sent.
+  restart, so the view is stored before the request is sent. The spec's turn waits
+  for the view's summaries first; HUI does not, and freezes what exists together
+  with the log lines for the rest.
 - **Input boundaries are Durable's.** Several inputs placed together stay separate
   user messages (the spec joins them into one block), and steering input reaches
   the run between tool calls, logged as `user`, as in the spec.
@@ -297,8 +377,13 @@ grow), for example `jq -r '"\(.i) \(.kind): \(.text)"' main/*.jsonl`.
   The bots' own base prompt is for a later change.
 - **The lock is the store's.** The spec holds a Unix socket per chat directory;
   here the gateway's Durable store lock covers every memory.
-- **Usage is per process.** The compactor's spend is in the status since the
-  memory opened; it is not persisted, nor added to Durable's `pi.usage`.
+- **Usage is kept per memory, not per process.** The compactor's spend is in
+  the status in total, in `usage.json` beside the log and the tree, so a restart
+  keeps counting where it left off and a bot's memory cost can be compared with
+  what the memory is worth. A memory older than that file starts at zero: the
+  spend before it is not reconstructed, and nothing reads it back into Durable's
+  `pi.usage`. Clearing or rewinding abandons that memory and its usage, so the
+  replacement's total excludes spend on the previous memory.
 - **Subagents and computer use (spec section 9) are not implemented.** MASTER
   keeps its paragraph about them, verbatim.
 - **Turns and compactions keep their own system prompts.** Revision `3c190e0`
@@ -313,22 +398,24 @@ grow), for example `jq -r '"\(.i) \(.kind): \(.text)"' main/*.jsonl`.
   Anthropic-specific: a follow-up.
 - **Merges wait for every line before their end.** The revision starts a merge
   once both its halves are built; HUI waits until every line before the merge's
-  end is, so a merge reads its whole context. A turn never waits on a merge, so
-  this costs it no time.
+  end is, so a merge reads its whole context. A turn waits on no summary or
+  merge, so this costs it no time.
 - **The revision's new prompt is not used.** The gist has no license, so this
   change takes the revision's ideas in HUI's own code and words and copies none of
   its text.
 
 ## Limits
 
-- Only bots' chats enable it; ordinary sessions have no switch for it.
+- Only bots' chats enable it; ordinary sessions have no switch for it. A bot's chat can be
+  cleared and rewound (its memory follows both), but not compacted or forked.
 - PI extension messages written outside a run (`before_agent_start` context,
   `sendMessage`) and a reset's handoff message are neither logged nor sent in
   an OptChat turn.
 - Compactor requests carry the gateway's own provider identity, not the
   conversation's HUI session, and do not run PI extensions' provider handlers.
-- Enabling a conversation that has history logs all of it; its first turn waits
-  until that history is summarized.
+- Enabling a conversation that has history logs all of it; its first turn carries
+  that history as raw log lines within the view's budget until the compactor has
+  summarized it.
 - A memory that cannot be opened (a log with a missing message is refused) fails
   the hook: Durable reports it and sends its own request for that turn.
 - HUI's prompt inspection and context meter show Durable's view of the

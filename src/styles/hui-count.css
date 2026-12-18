@@ -1,0 +1,6 @@
+/* `<hui-count>` (src/components/hui-count.ts): a number that travels to its new value. A custom element already takes the
+ * line box, the font and the weight of the text it replaces; this only gives its digits one width each, so a count from
+ * 9 to 10 pushes nothing aside. The loop is the element's own; this sheet only draws. */
+hui-count {
+  font-variant-numeric: tabular-nums;
+}

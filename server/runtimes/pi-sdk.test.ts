@@ -4,7 +4,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { copyFile, mkdtemp, mkdir, readFile, writeFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, test, type TestContext } from "vitest";
 import type { PiSession } from "./pi.ts";
@@ -84,10 +84,16 @@ function assertRestoredTranscript(restored: TranscriptEntry[], live: TranscriptE
 
 test("SDK owns schemas and prompt, executes tools, preserves history, models, thinking and attachments", { timeout: 45_000 }, async (t) => {
   const f = await fixture(t);
+  // The shipped catalog is what a session gets with HUI's own tool switches on; the screen tool is off by default, so
+  // this session turns it on and the parity below is real.
+  const settingsPath = join(configDir, "hui", "settings.json");
+  await mkdir(join(configDir, "hui"), { recursive: true });
+  await writeFile(settingsPath, JSON.stringify({ screen: { enabled: true } }));
+  t.onTestFinished(() => writeFile(settingsPath, "{}"));
   const session = await f.start();
   const initial = await session.inspect!();
   assert.deepEqual(initial.tools.map((tool) => tool.name).sort(), shippedTools().map((tool) => tool.name).sort());
-  assert.equal(initial.tools.filter((tool) => tool.active).length, 22);
+  assert.equal(initial.tools.filter((tool) => tool.active).length, 39);
   assert.equal(initial.tools.find((tool) => tool.name === "terminal")?.source, "HUI");
   assert.equal(initial.tools.find((tool) => tool.name === "browser")?.source, "HUI");
   assert.equal(initial.tools.find((tool) => tool.name === "show_widget")?.source, "HUI");
@@ -271,6 +277,31 @@ test("SDK resumes long worktree transcripts without putting the launch in the wo
   assert.equal(resumed.sessionFile, sessionFile);
   const args = execFileSync("ps", ["-ww", "-o", "args=", "-p", String(resumed.processId)], { encoding: "utf8" });
   assert.match(args.trim(), /pi-sdk-worker\.ts$/u, "nothing may follow the worker's script path");
+});
+
+test("SDK keeps a new extension session in the opened session's directory", { timeout: 45_000 }, async (t) => {
+  const f = await fixture(t);
+  const first = await f.start();
+  const settled = nextEvent(first, (event) => event.type === "settled");
+  await first.prompt("Create the transcript"); await settled;
+  assert(first.sessionFile);
+  const original = first.sessionFile;
+  first.dispose();
+  const customDir = join(f.dir, "custom-sessions");
+  await mkdir(customDir);
+  const opened = join(customDir, "opened.jsonl");
+  await copyFile(original, opened);
+  await mkdir(join(f.agentDir, "extensions"), { recursive: true });
+  await writeFile(join(f.agentDir, "extensions", "new-session.js"), `export default function (pi) {
+    pi.registerCommand("new-session", { description: "Start a new session", handler: async (_args, ctx) => { await ctx.newSession(); } });
+  }`);
+  const resumed = await f.start({ sessionFile: opened });
+  await resumed.prompt("/new-session");
+  const settledNew = nextEvent(resumed, (event) => event.type === "settled");
+  await resumed.prompt("Persist the new session"); await settledNew;
+  await waitFor("the new session file in the opened session's directory", async () =>
+    (await readdir(customDir)).filter((name) => name.endsWith(".jsonl")).length >= 2);
+  assert.equal(dirname(opened), customDir);
 });
 
 for (const backend of ["sdk", "cli"] as const) {
@@ -537,7 +568,14 @@ test("CLI fallback and SDK can resume each other's PI transcripts", { timeout: 4
   await fallback.prompt("Fallback compatibility turn"); await settled;
   const { metrics, ...last } = fallback.transcript().at(-1)!;
   assert(last.kind === "message" && last.entryId, JSON.stringify(last));
-  assert.deepEqual(last, { kind: "message", role: "assistant", text: "Fixture response.", entryId: last.entryId });
+  assert.deepEqual(last, {
+    kind: "message",
+    role: "assistant",
+    text: "Fixture response.",
+    entryId: last.entryId,
+    model: "hui-e2e/fixture",
+    thinkingLevel: "high",
+  });
   assert.equal(metrics?.outputTokens, 1);
   assert.equal(metrics?.inputTokens, 1);
   assert.equal(typeof metrics?.completedAt, "number");

@@ -1,0 +1,155 @@
+/** Every `/__hui/factory/*` route has one client function: its URL, method, JSON body and the caller's signal are what
+ * the gateway has to receive. */
+import assert from "node:assert/strict";
+import { afterEach, test, vi } from "vitest";
+import {
+  answerFactoryDecision, assignFactoryFollowup, closeFactoryLane, compileFactoryDraftSpec, createFactoryLane,
+  dismissFactoryFollowup, ensureFactoryChief, fetchFactoryCrew, fetchFactoryDecisions, fetchFactoryDraft,
+  fetchFactoryFollowups, fetchFactoryLane, fetchFactoryLanes, fetchFactoryMemory, fetchFactoryPipelines,
+  fetchFactoryState, fetchFactoryWorkerPools, pauseFactoryLane, promoteFactoryFollowup, resumeFactoryLane,
+  saveFactoryWorkerPools, selectFactoryWorker, steerFactoryLane, takeoverFactoryLane,
+} from "./factory.ts";
+
+type Call = { url: string; init: RequestInit };
+
+/** One tick, so the client's build check can hand a write to `fetch`. */
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+afterEach(() => vi.unstubAllGlobals());
+
+function stubFetch(payload: unknown = {}) {
+  const calls: Call[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+    calls.push({ url, init });
+    return Response.json(payload);
+  });
+  return calls;
+}
+
+const headers = (call: Call) => call.init.headers as Record<string, string>;
+const body = (call: Call) => JSON.parse(String(call.init.body)) as unknown;
+
+test("every read asks its own route with GET and hands the caller's signal to the request", async () => {
+  const calls = stubFetch({});
+  const withdraw = new AbortController();
+  const signal = withdraw.signal;
+  await fetchFactoryState(signal);
+  await fetchFactoryLanes(signal);
+  await fetchFactoryLane("lane/1 a", signal);
+  await fetchFactoryDecisions(signal);
+  await fetchFactoryDraft("draft 1", signal);
+  await fetchFactoryFollowups(undefined, signal);
+  await fetchFactoryFollowups("proj one", signal);
+  await fetchFactoryPipelines({}, signal);
+  await fetchFactoryPipelines({ cwd: "/repo", group: "proj" }, signal);
+  await fetchFactoryWorkerPools(signal);
+  await fetchFactoryCrew(signal);
+  await fetchFactoryMemory("owner/name", signal);
+
+  assert.deepEqual(calls.map((call) => call.url), [
+    "/__hui/factory/state",
+    "/__hui/factory/lanes",
+    "/__hui/factory/lanes/lane%2F1%20a",
+    "/__hui/factory/decisions",
+    "/__hui/factory/drafts/draft%201",
+    "/__hui/factory/followups",
+    "/__hui/factory/followups?group=proj+one",
+    "/__hui/factory/pipelines",
+    "/__hui/factory/pipelines?cwd=%2Frepo&group=proj",
+    "/__hui/factory/worker-pools",
+    "/__hui/factory/crew",
+    "/__hui/factory/memory/owner%2Fname",
+  ]);
+  for (const call of calls) {
+    assert.equal(call.init.method, undefined, "a read is a plain GET");
+    assert.equal(call.init.body, undefined, "a read sends no body");
+    assert.equal(headers(call)["x-hui"], "1");
+  }
+});
+
+test("a read the caller withdraws rejects, and the request itself is cancelled", async () => {
+  const signals: (AbortSignal | undefined)[] = [];
+  vi.stubGlobal("fetch", (_url: string, init: RequestInit = {}) => new Promise((_resolve, reject) => {
+    signals.push(init.signal ?? undefined);
+    init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+  }));
+  const withdraw = new AbortController();
+  const pending = fetchFactoryState(withdraw.signal);
+  await settle();
+  assert.equal(signals[0]?.aborted, false);
+  withdraw.abort();
+  await assert.rejects(pending);
+  assert.equal(signals[0]?.aborted, true);
+  // The lane detail read is the same path.
+  const laneWithdraw = new AbortController();
+  const laneRead = fetchFactoryLane("l1", laneWithdraw.signal);
+  await settle();
+  laneWithdraw.abort();
+  await assert.rejects(laneRead);
+  assert.equal(signals[1]?.aborted, true);
+});
+
+test("every action writes its own route, method and JSON body", async () => {
+  const calls = stubFetch({});
+  await createFactoryLane({ title: "Ship it", prompt: "Do the work", group: "proj", pipeline: "default-sdlc", workerPool: "default" });
+  await closeFactoryLane("l1");
+  await closeFactoryLane("l1", { force: true });
+  await pauseFactoryLane("l1");
+  await resumeFactoryLane("l1");
+  await steerFactoryLane("l1", { text: "look at the tests" });
+  await takeoverFactoryLane("l1");
+  await answerFactoryDecision("d1", { optionId: "approve", requestId: "req-1" });
+  await compileFactoryDraftSpec({ sessionId: "s1" });
+  await promoteFactoryFollowup("f1");
+  await dismissFactoryFollowup("f1");
+  await assignFactoryFollowup("f1");
+  await assignFactoryFollowup("f1", { lane: "l2" });
+  await saveFactoryWorkerPools({ pools: [{ name: "default", workers: ["local"], strategy: "least-loaded" }] });
+  await selectFactoryWorker();
+  await selectFactoryWorker({ pool: "default", pipeline: "default-sdlc", group: "proj", cwd: "/repo" });
+  await ensureFactoryChief();
+
+  assert.deepEqual(calls.map((call) => [call.init.method, call.url]), [
+    ["POST", "/__hui/factory/lanes"],
+    ["POST", "/__hui/factory/lanes/l1/close"],
+    ["POST", "/__hui/factory/lanes/l1/close"],
+    ["POST", "/__hui/factory/lanes/l1/pause"],
+    ["POST", "/__hui/factory/lanes/l1/resume"],
+    ["POST", "/__hui/factory/lanes/l1/steer"],
+    ["POST", "/__hui/factory/lanes/l1/takeover"],
+    ["POST", "/__hui/factory/decisions/d1/answer"],
+    ["POST", "/__hui/factory/draft-spec"],
+    ["POST", "/__hui/factory/followups/f1/promote"],
+    ["POST", "/__hui/factory/followups/f1/dismiss"],
+    ["POST", "/__hui/factory/followups/f1/assign"],
+    ["POST", "/__hui/factory/followups/f1/assign"],
+    ["PUT", "/__hui/factory/worker-pools"],
+    ["POST", "/__hui/factory/worker-pools/select"],
+    ["POST", "/__hui/factory/worker-pools/select"],
+    ["POST", "/__hui/factory/chief"],
+  ]);
+  for (const call of calls) {
+    assert.equal(headers(call)["content-type"], "application/json");
+    assert.equal(headers(call)["x-hui"], "1");
+  }
+  assert.deepEqual(body(calls[0]!), { title: "Ship it", prompt: "Do the work", group: "proj", pipeline: "default-sdlc", workerPool: "default" });
+  assert.deepEqual(body(calls[1]!), {}, "closing without a force flag sends the empty body the gateway reads");
+  assert.deepEqual(body(calls[2]!), { force: true });
+  assert.deepEqual([calls[3]!.init.body, calls[4]!.init.body, calls[6]!.init.body, calls[16]!.init.body], [undefined, undefined, undefined, undefined], "pause, resume, takeover and chief send no body");
+  assert.deepEqual(body(calls[5]!), { text: "look at the tests" });
+  assert.deepEqual(body(calls[7]!), { optionId: "approve", requestId: "req-1" });
+  assert.deepEqual(body(calls[8]!), { sessionId: "s1" });
+  assert.deepEqual(body(calls[9]!), {});
+  assert.deepEqual(body(calls[10]!), {});
+  assert.deepEqual(body(calls[11]!), {}, "assigning with no lane starts a new one from the follow-up");
+  assert.deepEqual(body(calls[12]!), { lane: "l2" });
+  assert.deepEqual(body(calls[13]!), { pools: [{ name: "default", workers: ["local"], strategy: "least-loaded" }] });
+  assert.deepEqual(body(calls[14]!), {});
+  assert.deepEqual(body(calls[15]!), { pool: "default", pipeline: "default-sdlc", group: "proj", cwd: "/repo" });
+});
+
+test("a refusal keeps the gateway's own sentence", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ error: "labs.factory is off.", code: "factory-disabled" }, { status: 409 }));
+  await assert.rejects(fetchFactoryState(), (error: unknown) =>
+    error instanceof Error && error.message === "labs.factory is off.");
+});

@@ -42,4 +42,11 @@ test("latestSubagentBatch keeps the children spawned while one was active, until
   const finished = tasks.map((task) => task.id === "still" ? { ...task, status: "completed", endedAt: at(12) } : task);
   assert.deepEqual(ids(at(12), finished), ["long", "joins", "still"]);
   assert.deepEqual(latestSubagentBatch(finished, Date.parse(at(12)) + FINISHED_BATCH_VISIBLE_MS), []);
+  // Children spawned in the same millisecond keep one order between snapshots: ties break on their task ids.
+  const tied = [
+    { id: "b", taskId: "task-b", status: "running", startedAt: at(3) },
+    { id: "a", taskId: "task-a", status: "running", startedAt: at(3) },
+  ];
+  assert.deepEqual(ids(at(4), tied), ["a", "b"]);
+  assert.deepEqual(ids(at(4), [...tied].reverse()), ["a", "b"]);
 });

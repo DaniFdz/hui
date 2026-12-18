@@ -1,0 +1,567 @@
+/* The Markdown code block (src/lib/markdown/blocks.ts): a tray with a filename/language header, wrap and copy controls, a
+ * card code surface with optional line numbers, highlighted rows and syntax tokens, and a fold control. Drawn from
+ * HUI's own tokens so it follows light, dark and custom themes, and loaded after openclaw-chat.css so its rules outrank
+ * the reference code-block geometry (components.css, chat/text.css) without editing the pinned snapshot. */
+
+/* ── the tray ── */
+
+.code-block-wrapper {
+  position: relative;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  margin-block: 1em;
+  padding: 3px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--bg-muted);
+}
+
+/* base.css doubles this selector inside @supports (corner-shape) to round every card; the tray keeps --radius-md in both
+ * engines so its geometry matches the inner card's corners. */
+@supports (corner-shape: superellipse(1.5)) {
+  .code-block-wrapper.code-block-wrapper {
+    border-radius: var(--radius-md);
+    corner-shape: superellipse(1.5);
+  }
+}
+
+/* ── header: filename/language label, then wrap and copy ── */
+
+.code-block-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 3px 0 13px;
+  background: transparent;
+  font-size: 12.5px;
+  line-height: 1;
+}
+
+.code-block-lang {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-transform: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.code-block-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.code-block-copy,
+.code-block-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: var(--cursor-action);
+  transition:
+    color var(--duration-fast) var(--ease-out),
+    background var(--duration-fast) var(--ease-out);
+}
+
+.code-block-copy:focus-visible,
+.code-block-wrap:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 0;
+}
+
+/* The wrap control appears only when a line measurably overflows, or once wrap is on. */
+.code-block-wrapper .code-block-wrap {
+  display: none;
+}
+
+.code-block-wrapper.has-horizontal-overflow .code-block-wrap,
+.code-block-wrapper.is-wrapped .code-block-wrap {
+  display: inline-flex;
+}
+
+/* A folded block has no use for the wrap control. */
+.code-block-wrapper.is-collapsible:not(.is-expanded) .code-block-wrap {
+  display: none;
+}
+
+.code-block-wrapper .code-block-copy:hover,
+.code-block-wrapper .code-block-wrap:hover,
+:root[data-theme-mode="light"] .code-block-wrapper .code-block-copy:hover,
+:root[data-theme-mode="light"] .code-block-wrapper .code-block-wrap:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+
+/* Copy → check morph: the three glyphs stack and cross-fade rather than swap. */
+.code-block-copy__idle,
+.code-block-copy__done,
+.code-block-copy__failed {
+  position: absolute;
+  inset: 0;
+  width: 16px;
+  height: 16px;
+  margin: auto;
+  transition:
+    opacity var(--duration-normal) var(--ease-out),
+    transform var(--duration-normal) var(--ease-out),
+    filter var(--duration-normal) var(--ease-out);
+}
+
+.code-block-copy__idle,
+.code-block-copy__done {
+  display: block;
+  background: currentColor;
+  mask: var(--code-block-copy-icon) center / contain no-repeat;
+  -webkit-mask: var(--code-block-copy-icon) center / contain no-repeat;
+}
+
+.code-block-copy__idle {
+  --code-block-copy-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='14' height='14' x='8' y='8' rx='2'/%3E%3Cpath d='M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'/%3E%3C/svg%3E");
+  opacity: 1;
+  transform: scale(1);
+  filter: blur(0);
+}
+
+.code-block-copy__done {
+  --code-block-copy-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m20 6-11 11-5-5'/%3E%3C/svg%3E");
+  opacity: 0;
+  transform: scale(0.72);
+  filter: blur(0.6px);
+}
+
+.code-block-copy__failed {
+  display: grid;
+  place-items: center;
+  color: var(--danger);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  opacity: 0;
+  transform: scale(0.72);
+  filter: blur(0.6px);
+}
+
+.code-block-copy:is(.copied, .copy-failed) .code-block-copy__idle {
+  display: block;
+  opacity: 0;
+  transform: scale(0.72);
+  filter: blur(0.6px);
+}
+
+.code-block-copy.copied .code-block-copy__done {
+  color: var(--ok);
+  opacity: 1;
+  transform: scale(1);
+  filter: blur(0);
+}
+
+.code-block-copy.copy-failed .code-block-copy__failed {
+  color: var(--danger);
+  opacity: 1;
+  transform: scale(1);
+  filter: blur(0);
+}
+
+/* The 16px glyphs keep their reference masks (components.css/text.css); only their box is restated above. */
+.code-block-chevron,
+.code-block-wrap__enable,
+.code-block-wrap__disable {
+  display: block;
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  mask: var(--code-block-icon) center / contain no-repeat;
+  -webkit-mask: var(--code-block-icon) center / contain no-repeat;
+}
+
+.code-block-wrap__enable {
+  --code-block-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h18M3 12h15a3 3 0 1 1 0 6h-4m2-2-2 2 2 2M3 18h7'/%3E%3C/svg%3E");
+}
+
+.code-block-wrap__disable {
+  --code-block-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14m-4-4 4 4-4 4'/%3E%3C/svg%3E");
+  display: none;
+}
+
+.code-block-wrapper.is-wrapped .code-block-wrap__enable {
+  display: none;
+}
+
+.code-block-wrapper.is-wrapped .code-block-wrap__disable {
+  display: block;
+}
+
+/* ── the code card ── */
+
+.code-block-viewport {
+  --code-block-line-height: 20px;
+
+  min-width: 0;
+  max-width: 100%;
+  overflow: auto;
+  overscroll-behavior-inline: contain;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 62%, var(--card));
+  border-radius: max(0px, calc(var(--radius-md) - 3px));
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: var(--code-block-line-height);
+}
+
+.code-block-viewport:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+/* The reference sheet fades the right edge of a fence that scrolls sideways (openclaw-reference/chat/text.css). The
+ * card draws its own surface up to the viewport edge, so the mask is switched off at the same specificity here. */
+.code-block-wrapper.has-horizontal-overflow:not(.is-wrapped) .code-block-viewport {
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+
+.code-block-wrapper pre {
+  margin: 0;
+  padding: 12px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+/* The PI resource reader's prose rules style its own pre; the code block's card owns it instead. */
+.md-preview-dialog__reader.sidebar-markdown .code-block-wrapper pre {
+  margin: 0;
+  padding: 12px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.code-block-viewport pre code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-variant-ligatures: none;
+  line-height: var(--code-block-line-height);
+  white-space: pre;
+}
+
+/* Line-layout blocks carry the horizontal inset on each line instead of on the code box. */
+.code-block-wrapper:has(.code-block-line) .code-block-viewport pre code {
+  padding: 0;
+}
+
+.code-block-wrapper.is-wrapped .code-block-viewport pre code {
+  width: auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* ── line layout with gutter numbers and highlighted rows ── */
+
+.code-block-line {
+  display: flex;
+  align-items: flex-start;
+  min-height: 20px;
+  padding: 0 16px;
+}
+
+.code-block-line-number {
+  position: sticky;
+  left: 0;
+  flex: none;
+  min-width: calc(var(--code-block-digits, 2) * 1ch + 32px);
+  padding: 0 14px 0 18px;
+  background: var(--card);
+  color: color-mix(in srgb, var(--muted) 65%, var(--card));
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+}
+
+.code-block-text {
+  flex: 1 0 auto;
+  white-space: pre;
+}
+
+.code-block-wrapper.has-line-numbers .code-block-line {
+  padding-left: 0;
+}
+
+/* A highlighted row washes the whole row and marks its left edge; the sticky number repeats both over the opaque
+ * gutter fill so it never punches a hole in the wash while the code scrolls beneath it. */
+.code-block-line.is-highlighted {
+  background: color-mix(in srgb, var(--accent) 12%, var(--card));
+  box-shadow: inset 2px 0 0 0 var(--accent);
+}
+
+.code-block-line.is-highlighted .code-block-line-number {
+  background: color-mix(in srgb, var(--accent) 12%, var(--card));
+  box-shadow: inset 2px 0 0 0 var(--accent);
+}
+
+.code-block-wrapper.is-wrapped .code-block-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* ── fold and max height ── */
+
+/* The preview keeps exactly seven 20px lines: the pre's 12px top padding and the viewport's 1px top and bottom
+ * borders. It clips before the eighth line, so no hidden line peeks below the fold. */
+.code-block-wrapper.is-collapsible:not(.is-expanded) .code-block-viewport {
+  max-height: calc(20px * 7 + 14px);
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.code-block-wrapper.is-collapsible:not(.is-expanded) .code-block-viewport::-webkit-scrollbar {
+  display: none;
+}
+
+.code-block-wrapper.has-max-height .code-block-viewport {
+  max-height: var(--code-block-max-height, 320px);
+  overflow-y: auto;
+}
+
+.code-block-expand {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  margin-inline-start: 0;
+  padding: 0 3px 0 13px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: var(--cursor-action);
+}
+
+.code-block-expand:hover {
+  color: var(--text);
+}
+
+.code-block-wrapper.is-expanded .code-block-expand {
+  display: none;
+}
+
+.code-block-expand:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+/* ── syntax tokens ── */
+
+.code-block-token--com {
+  color: var(--muted);
+}
+
+.code-block-token--str {
+  color: var(--hljs-string);
+}
+
+.code-block-token--kw {
+  color: var(--hljs-keyword);
+}
+
+.code-block-token--num,
+.code-block-token--lit {
+  color: var(--hljs-number);
+}
+
+.code-block-token--fn {
+  color: var(--hljs-title);
+}
+
+.code-block-token--key {
+  color: var(--hljs-attribute);
+}
+
+.code-block-token--var {
+  color: var(--hljs-title);
+}
+
+/* ── code blocks inside a message bubble ── */
+
+/* The pinned reference sheet strips a message bubble's fence back to the body face
+ * (`openclaw-reference/chat/text.css`: `.chat-group.user .chat-text :where(pre)` and
+ * `.chat-group.user .chat-text :where(pre code, pre code *)`), and openclaw-chat.css restyles the operator's own
+ * prompt with a 12px/1.55 monospace face and `overflow: auto`. A bot's or a session's message carries
+ * `chat-group user` too, so every fence in a bubble would lose its card, gutter, tokens and fold to those rules.
+ * Restating the code block under `.chat-text.chat-text .code-block-wrapper.code-block-wrapper` outranks both sheets
+ * while this file loads after them, keeping the same 12.5px face, 20px line, 12px pre padding and 16px horizontal
+ * inset so the seven-line fold geometry still holds. */
+
+.chat-group.user .chat-text.chat-text .code-block-wrapper.code-block-wrapper pre {
+  margin: 0;
+  padding: 12px 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: var(--code-block-line-height, 20px);
+  white-space: pre;
+}
+
+.chat-group.user .chat-text.chat-text .code-block-wrapper.code-block-wrapper pre code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  padding: 0 16px;
+  overflow: visible;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-variant-ligatures: none;
+  line-height: 20px;
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.chat-group.user .chat-text.chat-text .code-block-wrapper.code-block-wrapper:has(.code-block-line) pre code {
+  padding: 0;
+}
+
+.chat-group.user .chat-text.chat-text .code-block-wrapper.code-block-wrapper.is-wrapped pre code {
+  width: auto;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The bubble's `pre code *` reset strips every span in the fence, so the line layout and the token colours are
+ * restated below it, each one a class stronger than the reset. */
+.chat-group.user .chat-text.chat-text .code-block-wrapper.code-block-wrapper pre code span {
+  width: auto;
+  min-width: 0;
+  color: inherit;
+  font: inherit;
+  white-space: inherit;
+  overflow-wrap: inherit;
+  word-break: inherit;
+}
+
+.chat-group.user .chat-text.chat-text .code-block-wrapper.code-block-wrapper pre code .code-block-line {
+  white-space: normal;
+}
+
+.chat-group.user .chat-text.chat-text .code-block-wrapper.code-block-wrapper pre code .code-block-line-number {
+  min-width: calc(var(--code-block-digits, 2) * 1ch + 32px);
+  padding: 0 14px 0 18px;
+  color: color-mix(in srgb, var(--muted) 65%, var(--card));
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+}
+
+.chat-group.user .chat-text.chat-text .code-block-wrapper.code-block-wrapper pre code .code-block-text {
+  white-space: pre;
+}
+
+.chat-group.user .chat-text.chat-text .code-block-wrapper.code-block-wrapper.is-wrapped pre code .code-block-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-group.user .chat-text.chat-text .code-block-wrapper.code-block-wrapper pre code .code-block-token--com {
+  color: var(--muted);
+}
+
+.chat-group.user .chat-text.chat-text .code-block-wrapper.code-block-wrapper pre code .code-block-token--str {
+  color: var(--hljs-string);
+}
+
+.chat-group.user .chat-text.chat-text .code-block-wrapper.code-block-wrapper pre code .code-block-token--kw {
+  color: var(--hljs-keyword);
+}
+
+.chat-group.user .chat-text.chat-text .code-block-wrapper.code-block-wrapper pre code .code-block-token--num,
+.chat-group.user .chat-text.chat-text .code-block-wrapper.code-block-wrapper pre code .code-block-token--lit {
+  color: var(--hljs-number);
+}
+
+.chat-group.user .chat-text.chat-text .code-block-wrapper.code-block-wrapper pre code .code-block-token--fn,
+.chat-group.user .chat-text.chat-text .code-block-wrapper.code-block-wrapper pre code .code-block-token--var {
+  color: var(--hljs-title);
+}
+
+.chat-group.user .chat-text.chat-text .code-block-wrapper.code-block-wrapper pre code .code-block-token--key {
+  color: var(--hljs-attribute);
+}
+
+/* ── touch and motion ── */
+
+/* The 26px header controls grow a 44px finger target without widening the header row. */
+@media (pointer: coarse) {
+  /* Keep the two 44px hit areas side by side without overlapping (26px buttons + 18px gap). */
+  .code-block-actions {
+    gap: 18px;
+  }
+
+  .code-block-copy::after,
+  .code-block-wrap::after {
+    content: "";
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .code-block-copy,
+  .code-block-wrap,
+  .code-block-copy__idle,
+  .code-block-copy__done,
+  .code-block-copy__failed {
+    transition: none;
+  }
+}
