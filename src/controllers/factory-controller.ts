@@ -16,7 +16,9 @@
  * timer and abort the reads in flight, whose rejections are then ignored rather than reported as errors.
  *
  * Actions. One action at a time per lane (`busyLaneIds`) and per card (`busyDecisionIds`, `answeringIds`), each
- * action's failure kept in `actionError` and its outcome in `actionNotice`. Every write the gateway answers with lane
+ * action's failure kept in `actionError` and its outcome in `actionNotice`. The Quick Task form's launch keeps its own
+ * refusal (`quickTaskError`) and its in-flight flag (`quickTaskPending`), so a lane that could not start says why once,
+ * in the form, and the page's action banner never repeats it. Every write the gateway answers with lane
  * or card records is merged into the lists the poll fills, so the page never shows a stale lane while waiting for the
  * next read.
  */
@@ -137,6 +139,10 @@ export class FactoryController implements ReactiveController {
   newLanePrefill: FactoryNewLanePrefill | undefined;
   /** The Quick Task form's own worktree choice: a lane gets one unless the operator turned it off. */
   quickTaskWorktree = true;
+  /** The Quick Task form's own launch refusal, said once in the form instead of in the page's action banner. */
+  quickTaskError = "";
+  /** A Quick Task launch is in flight: the form's controls rest and a second submit is ignored. */
+  quickTaskPending = false;
   chief: FactoryChiefResponse | undefined;
   chiefLoading = false;
   chiefError = "";
@@ -373,10 +379,13 @@ export class FactoryController implements ReactiveController {
 
   /** Creates a lane from a confirmed spec or the New Agent Lane modal, refreshes the snapshot, and answers the gateway's reply. */
   createLane = async (request: FactoryCreateLaneRequest): Promise<FactoryLaneCreateResponse | undefined> => {
-    if (!this.#enabled()) return undefined;
+    if (!this.#enabled() || this.newLaneLaunching || this.quickTaskPending) return undefined;
     this.actionError = "";
+    this.actionNotice = "";
     this.newLaneLaunching = true;
+    this.quickTaskPending = true;
     this.newLaneError = "";
+    this.quickTaskError = "";
     this.#host.requestUpdate();
     try {
       const response = await this.#deps.createLane(request);
@@ -389,13 +398,22 @@ export class FactoryController implements ReactiveController {
       return response;
     } catch (error) {
       const message = MESSAGE(error);
-      this.actionError = message;
       this.newLaneError = message;
+      this.quickTaskError = message;
       return undefined;
     } finally {
       this.newLaneLaunching = false;
+      this.quickTaskPending = false;
       this.#host.requestUpdate();
     }
+  };
+
+  /** Drops the form's refusal the moment the operator tries the launch again. */
+  clearQuickTaskError = (): void => {
+    if (!this.quickTaskError && !this.newLaneError) return;
+    this.quickTaskError = "";
+    this.newLaneError = "";
+    this.#host.requestUpdate();
   };
 
   setFollowupIndex = (index: number): void => {
@@ -420,6 +438,7 @@ export class FactoryController implements ReactiveController {
     if (!this.#enabled()) return;
     this.newLanePrefill = prefill;
     this.newLaneError = "";
+    this.quickTaskError = "";
     this.newLaneOpen = true;
     this.#host.requestUpdate();
   };
@@ -428,6 +447,7 @@ export class FactoryController implements ReactiveController {
     if (this.newLaneLaunching) return;
     this.newLaneOpen = false;
     this.newLaneError = "";
+    this.quickTaskError = "";
     this.newLanePrefill = undefined;
     this.#host.requestUpdate();
   };
@@ -647,9 +667,11 @@ export class FactoryController implements ReactiveController {
     this.#host.requestUpdate();
   };
 
+  /** Switches the sidebar's view; the Quick Task form's refusal belongs to the view it was said in. */
   chooseSidebarView = (view: FactorySidebarView): void => {
     if (view === this.sidebarView) return;
     this.sidebarView = view;
+    this.quickTaskError = "";
     this.#host.requestUpdate();
   };
 

@@ -197,9 +197,10 @@ reads another lane's context.
   follows their methods: the pack's `delegate` for a brief with a named scope and evidence, its `verify` for
   proving a claim. They are never added to `bundledSkills` or to a session's skill offer.
 - **It composes each node's brief.** The brief carries the node's `SKILL.md` body, the path of the lane's spec,
-  the artifact paths the node's YAML `reads` list names, and one line naming the loop-back when the node is
-  entered on one. A custom node gets the identical brief shape: its `SKILL.md` is its behaviour and the YAML is
-  its wiring.
+  the artifact paths the node's YAML `reads` list names, the artifact kinds the stage's YAML `artifacts` list
+  declares (expected outputs, never an advance gate), and one line naming the loop-back when the node is entered
+  on one. A custom node gets the identical brief shape: its `SKILL.md` is its behaviour and the YAML is its
+  wiring.
 - **It judges the evidence; the gateway checks the shape.** The leader reads the attempt's `report.md` and
   `state.yaml`, the command logs and screenshots in the lane's artifacts, and the pull request the lane opened,
   and its verdict — `advance`, `loop_back` or `escalate`, with a one-line reason — is recorded in the lane
@@ -642,10 +643,12 @@ and dispatched by the gateway's agent-tool handler in `server/services.ts`.
 
 ### 1-Prompt Quick Task
 
-The Factory sidebar's second view starts a lane from one prompt: a text box, the pipeline picker and the pool
-picker, then **Start**. It posts the prompt as `spec` to `POST /__hui/factory/lanes`, which stores it verbatim
-and starts `plan`. No utility-model call is required to launch, so it works when the utility model does not;
-the plan stage writes the spec file, and anything irreversible still reaches the Decision Inbox.
+The Factory sidebar's second view starts a lane from one prompt: a text box, the group, pipeline and pool
+pickers, the worktree switch, then **Start lane**. It posts the prompt as `prompt` to `POST /__hui/factory/lanes`,
+which stores it verbatim and starts `plan`; when the request names no title the gateway derives it from the
+prompt's first line, so the form needs only a prompt. A refused launch keeps what the operator typed and picked,
+and says why once, in the form. No utility-model call is required to launch, so it works when the utility model
+does not; the plan stage writes the spec file, and anything irreversible still reaches the Decision Inbox.
 
 ## The lane leader and takeover
 

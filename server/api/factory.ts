@@ -621,9 +621,10 @@ export const FactoryLaneCreateResponse = Type.Object({
 }, { $id: "FactoryLaneCreateResponse" });
 export type FactoryLaneCreateResponse = Static<typeof FactoryLaneCreateResponse>;
 
-/** What `POST /__hui/factory/lanes` may carry. `title`, `prompt` and `cwd` are required unless `draftId` names a
- * pending draft, which fills what the request leaves out (the request's own fields win); an absent `cwd` is resolved
- * by the engine from the group's `factory.cwd`, then the group's `cwd`. */
+/** What `POST /__hui/factory/lanes` may carry. `prompt` is required unless `draftId` names a pending draft, which
+ * fills what the request leaves out (the request's own fields win); an absent `cwd` is resolved by the engine from the
+ * group's `factory.cwd`, then the group's `cwd`. An explicit `title` wins, and an omitted one is derived from the
+ * prompt's first line, clipped to 200 characters, so a lane can start from a prompt alone. */
 export const FactoryCreateLaneRequest = Type.Object({
   title: Type.Optional(Type.String()),
   prompt: Type.Optional(Type.String()),
