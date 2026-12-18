@@ -281,7 +281,7 @@ export class FactoryNewLaneDialogElement extends HuiElement {
           </div>` : nothing}
           <label class="sr-only" for="factory-new-lane-prompt">Prompt</label>
           <textarea id="factory-new-lane-prompt" class="factory-new-lane__prompt" name="prompt" rows="4"
-            placeholder="Describe what you want the Agent Lane to build… (paste screenshots or drop files)"
+            placeholder="Describe what you want the Agent Lane to build…"
             ?disabled=${this.launching}
             .value=${this.prompt}
             @input=${(event: InputEvent) => {
@@ -315,7 +315,6 @@ export class FactoryNewLaneDialogElement extends HuiElement {
                 @click=${() => this.querySelector<HTMLInputElement>("[data-factory-lane-file-input]")?.click()}>
                 ${attachIcon}
               </button>
-              <span class="factory-new-lane__hint">Drop files or paste screenshots</span>
             </div>
             <div class="agent-chat__composer-actions">
               ${renderDictateButton(this.dictation, this.launching)}
