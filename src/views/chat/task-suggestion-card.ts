@@ -75,7 +75,7 @@ function renderBody(props: TaskSuggestionCardProps, suggestion: TaskSuggestion) 
   return html`<div class="chat-suggestion__body">
     <div class="chat-suggestion__full-title">${suggestion.title}</div>
     <div class="chat-suggestion__meta">
-      <code class="chat-suggestion__path" data-hui-tooltip=${suggestion.cwd}>${suggestion.cwd}</code>
+      <code class="chat-suggestion__path" title=${suggestion.cwd}>${suggestion.cwd}</code>
       <span class="chat-suggestion__tools">
         <button type="button" class="task-suggestion__header-action" aria-label=${copied ? "Copied task" : "Copy task"} data-hui-tooltip=${copied ? "Copied" : "Copy problem and fix"} @click=${() => props.onCopy(suggestion)}>${copied ? icons.check : icons.copy}</button>
         <button type="button" class="task-suggestion__header-action" aria-label="Dismiss suggestion" data-hui-tooltip="Dismiss suggestion" ?disabled=${held} @click=${() => props.onDismiss(suggestion)}>${icons.close}</button>
