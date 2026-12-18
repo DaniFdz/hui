@@ -1,5 +1,5 @@
 /** The node `state.yaml` manifest: strict keys and types, bounded fields, the empty list a node leaves when it did
- * nothing, and the YAML document a node writes read back unchanged. */
+ * nothing, `blocked_by` as one optional line of text, and the YAML document a node writes read back unchanged. */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 
@@ -105,6 +105,49 @@ test("a manifest's text is bounded as a whole, not only field by field", () => {
   // The same fields stay legal while the document fits: the bound is on the sum, not on how much one field may carry.
   const roomy = validateNodeManifest({ ...BASE, memory_notes: Array.from({ length: 4 }, (_, index) => `${index}`.padEnd(2000, "z")) });
   assert.equal(roomy.memory_notes.length, 4);
+});
+
+test("blocked_by is one line of text: a list or an empty string is refused, and a bare key reads as absent", () => {
+  const listShaped = (error: unknown): boolean =>
+    error instanceof ManifestValidationError
+    && /blocked_by is one line of text, not a list/u.test(error.message)
+    && /write it only when status is blocked, and omit the key otherwise/u.test(error.message);
+  assert.throws(() => validateNodeManifest({ ...BASE, blocked_by: [] }), listShaped);
+  assert.throws(() => validateNodeManifest({ ...BASE, blocked_by: ["waiting on the design"] }), listShaped);
+  assert.throws(() => validateNodeManifest({ ...BASE, blocked_by: "" }), (error: unknown) =>
+    error instanceof ManifestValidationError && /blocked_by must not be empty/u.test(error.message));
+  assert.throws(() => validateNodeManifest({ ...BASE, blocked_by: 7 }), (error: unknown) =>
+    error instanceof ManifestValidationError && /blocked_by must be a string/u.test(error.message));
+
+  // A bare `blocked_by:` key is YAML null: the node said nothing, the same as omitting the key.
+  const bare = parseNodeManifest([
+    "node: implement",
+    "attempt: 1",
+    "status: ok",
+    "summary: Nothing blocked this attempt",
+    "blocked_by:",
+    "",
+  ].join("\n"));
+  assert.equal("blocked_by" in bare, false, "a bare key leaves the field out of the manifest");
+  assert.deepEqual(bare, {
+    node: "implement",
+    attempt: 1,
+    status: "ok",
+    summary: "Nothing blocked this attempt",
+    artifacts: [],
+    checks: [],
+    findings: [],
+    escalations: [],
+    followups: [],
+    memory_notes: [],
+  });
+});
+
+test("a list-shaped field of the wrong element type is refused naming the field and its index", () => {
+  assert.throws(() => validateNodeManifest({ ...BASE, memory_notes: ["a note", { note: "a mapping" }] }), (error: unknown) =>
+    error instanceof ManifestValidationError && /memory_notes\[1\] must be a string/u.test(error.message));
+  assert.throws(() => validateNodeManifest({ ...BASE, artifacts: [{ path: "a" }] }), (error: unknown) =>
+    error instanceof ManifestValidationError && /artifacts\[0\] must be a string/u.test(error.message));
 });
 
 test("a state.yaml document parses into the same manifest it was written from", () => {

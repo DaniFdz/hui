@@ -1,3 +1,5 @@
+/** The live-session state machine: prompts and follow-ups, status, steering, questions, snapshots and stream replay,
+ * recovery and deletion, queues and run ends. */
 import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -954,6 +956,116 @@ test("a run end names the message that started its run, through recoveries and s
   await waitFor("the failed run to end", () => ends.length === 5);
   assert.deepEqual(ends[4], { id: "origins", failed: true, prompt: "fails after the stop" }, "the stopped run sent nothing, and an error the history drops still fails the run");
   manager.disposeAll();
+});
+
+test("a tracked follow-up to a busy session goes to its runtime's own inbox, while an idle session is prompted", async () => {
+  // The two paths the Factory session port chooses between when it delivers a stage brief: `prompt` refuses a session
+  // whose run is in flight, and a tracked `followUp` queues behind that run in the runtime's own durable inbox.
+  const tracked: Array<{ text: string; requestId: string | undefined }> = [];
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions({
+    id: "durable",
+    start: async () => {
+      const session = Object.assign(new FakeSession(), {
+        followUp: async (text: string, _attachments?: readonly PromptAttachment[], options?: { requestId: string }) => {
+          tracked.push({ text, requestId: options?.requestId });
+        },
+        waitForTrackedPrompt: async () => ({}),
+        cancelTrackedPrompt: async () => undefined,
+      });
+      started.push(session);
+      return session;
+    },
+  });
+  const id = "factory-brief-target";
+  manager.ensure({ ...recordFor(id), tool: "durable" });
+  await waitForBoot(manager, id);
+  assert.equal(manager.supportsTrackedPrompts(id), true, "the runtime takes tracked inputs, so the port takes this path");
+
+  // Idle: the brief runs now, under its own tracked request id.
+  await manager.prompt(id, "first brief", undefined, "first brief", { requestId: "factory-brief-1" });
+  assert.equal(started[0]!.prompts[0], "first brief");
+  assert.equal(manager.status(id), "running");
+
+  // Busy: the prompt is refused, which is why the port falls back to a tracked follow-up.
+  await assert.rejects(() => manager.prompt(id, "second brief"), SessionBusyError);
+  assert.equal(started[0]!.prompts.includes("second brief"), false, "the refused brief never started a run");
+  const item = await manager.followUp(id, "second brief", undefined, { requestId: "factory-brief-2" });
+  assert.equal(item, undefined, "the runtime queued it itself, so HUI's editable queue holds nothing");
+  assert.deepEqual(tracked, [{ text: "second brief", requestId: "factory-brief-2" }], "the brief reached the runtime's tracked inbox");
+  assert.equal(manager.snapshot(id).queue.items, undefined, "no ephemeral queue item was created for it");
+  manager.disposeAll();
+});
+
+test("deliver runs the text now on an idle conversation and queues it behind a run in flight", async () => {
+  // What the Factory session port asks for when it delivers a stage brief: the leader that called a verdict tool from
+  // inside its own turn must take the next brief queued behind that turn instead of refusing it.
+  const tracked: Array<{ text: string; requestId: string | undefined }> = [];
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions({
+    id: "durable",
+    start: async () => {
+      const session = Object.assign(new FakeSession(), {
+        followUp: async (text: string, _attachments?: readonly PromptAttachment[], options?: { requestId: string }) => {
+          tracked.push({ text, requestId: options?.requestId });
+        },
+        waitForTrackedPrompt: async () => ({}),
+        cancelTrackedPrompt: async () => undefined,
+      });
+      started.push(session);
+      return session;
+    },
+  });
+  const id = "factory-deliver-target";
+  manager.ensure({ ...recordFor(id), tool: "durable" });
+  await waitForBoot(manager, id);
+
+  assert.equal(await manager.deliver(id, "first brief", { requestId: "factory-brief-1" }), "sent");
+  assert.equal(started[0]!.prompts[0], "first brief", "an idle conversation runs the brief at once");
+  assert.equal(manager.status(id), "running");
+
+  assert.equal(await manager.deliver(id, "second brief", { requestId: "factory-brief-2" }), "queued");
+  assert.deepEqual(tracked, [{ text: "second brief", requestId: "factory-brief-2" }], "the busy delivery went to the runtime's tracked inbox");
+  assert.equal(started[0]!.prompts.includes("second brief"), false, "it never started a second run on top of the first");
+  assert.equal(manager.snapshot(id).queue.items, undefined, "no ephemeral queue item was created for it");
+  manager.disposeAll();
+});
+
+test("deliver queues behind a conversation waiting on a question, and refuses one whose runtime is gone", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  const waitingId = `deliver-waiting-${crypto.randomUUID()}`;
+  manager.ensure(recordFor(waitingId));
+  await waitForBoot(manager, waitingId);
+  started[0]!.emit({ type: "question", question: { id: "q-1", method: "input", title: "Name" } });
+  assert.equal(manager.status(waitingId), "waiting");
+  assert.equal(await manager.deliver(waitingId, "the brief"), "queued", "a conversation waiting on the operator takes the text behind its turn");
+  assert.deepEqual(manager.snapshot(waitingId).queue.items?.map((item) => item.text), ["the brief"], "the text waits in HUI's queue");
+  manager.disposeAll();
+
+  // A boot that failed leaves no runtime for anything to reach.
+  const failed = new LiveSessions({
+    id: "pi",
+    start: async () => {
+      throw new Error("400 validation failed for this model");
+    },
+  });
+  const failedId = "deliver-boot-failed";
+  failed.ensure(recordFor(failedId));
+  await waitForStatus(failed, failedId, "error");
+  await assert.rejects(() => failed.deliver(failedId, "the brief"), SessionBusyError);
+  failed.disposeAll();
+
+  // A worker this gateway lost the connection to has no runtime either.
+  const worker = scriptedWorker();
+  const lostId = "deliver-disconnected";
+  const remote = new LiveSessions(factory([]));
+  remote.ensure({ ...recordFor(lostId), worker: "w" });
+  await waitForBoot(remote, lostId);
+  worker.lose(false);
+  await waitForStatus(remote, lostId, "disconnected");
+  await assert.rejects(() => remote.deliver(lostId, "the brief"), SessionBusyError);
+  remote.disposeAll();
 });
 
 test("continue after a failed answer uses prompt-free continueRun when supported and restates only on legacy runtimes", async () => {
