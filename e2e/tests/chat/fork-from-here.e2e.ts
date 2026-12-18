@@ -15,12 +15,17 @@ test("Fork from here offers a new worktree or the same checkout, keeps a refusal
   const sourceGroup = (await hui.textOf(header)).split("·")[1]?.trim();
 
   // The fork inherits the model and the reasoning level the session runs on.
-  await screen.getByTestId("model-picker-trigger").tap();
+  const chip = screen.getByTestId("model-picker-trigger");
+  await chip.tap();
   await screen.getByRole("listbox", { name: "Model" }).getByRole("option", { name: /Opus fixture/u }).tap();
-  await screen.getByTestId("model-picker-trigger").tap();
+  // The effort slider's stops are the chosen model's own levels and both scales hold five of them: stop 4 is High while
+  // the session is still on the fixture model and Maximum once it runs on Opus. The chip names the model the gateway
+  // applied, so the effort control is read only after it has said so.
+  await expect(chip).toHaveAccessibleName(/^Model: Opus fixture · Thinking: High$/u);
+  await chip.tap();
   await screen.getByLabel("Thinking effort").fill("4");
-  await expect(screen.getByTestId("model-picker-trigger")).toHaveAccessibleName(/^Model: Opus fixture · Thinking: Maximum$/u);
-  await screen.getByTestId("model-picker-trigger").tap();
+  await expect(chip).toHaveAccessibleName(/^Model: Opus fixture · Thinking: Maximum$/u);
+  await chip.tap();
   await screen.getByLabel("Message").fill("Keep this turn");
   await screen.getByRole("button", "Send message").tap();
   await expect(transcript.getByText("Fixture response.")).toBeVisible();

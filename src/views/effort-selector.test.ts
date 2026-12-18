@@ -29,6 +29,17 @@ test("Ultra is its own stop with its own boost, and a runtime without it sends t
   assert.equal(shownThinking("ultra", ["off", "low", "high"]), "high");
 });
 
+test("a stop names its own model's level, so the same stop reads differently on two models' scales", () => {
+  // PI's levels for a reasoning model with no map end at High; Opus's map starts at Low and reaches Maximum. Both
+  // scales hold five stops, so stop 4 is High on one and Maximum on the other: a panel reports the model it was drawn
+  // for, never the one a selection has not yet applied.
+  const plain = valueText("high", ["off", "minimal", "low", "medium", "high"]);
+  const opus = valueText("high", ["low", "medium", "high", "xhigh", "max"]);
+  assert.equal(plain(4), "High");
+  assert.equal(opus(4), "Maximum");
+  assert.equal(opus(2), "High", "the level both models share sits on its own model's stop");
+});
+
 test("no level is the unset state, not Off", () => {
   assert.deepEqual(effortState("", ["off", "low", "high"]), { level: "off", unset: true, index: 0, fraction: 0, boost: "" });
 });
