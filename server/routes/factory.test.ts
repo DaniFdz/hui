@@ -1023,6 +1023,36 @@ test("answering a decision card puts its lane back to work, idempotently and wit
   assert.equal((await handle(request("GET", `/__hui/factory/decisions/${dismissed.id}/answer`)))?.status, 405);
 });
 
+test("answering an escalation card with abort refuses a risky worktree with the close route's 409 and writes nothing", async () => {
+  const { handle, store } = harness();
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Abort with work to lose", prompt: "Escalate, then abort.", cwd: repo })));
+  const worktree = lane.worktree!;
+  await writeFile(join(worktree.path, "notes.txt"), "committed in the lane\n", "utf8");
+  for (const args of [["add", "."], ["commit", "-q", "-m", "lane work"]]) {
+    assert.equal((await runGit(worktree.path, args)).code, 0, args.join(" "));
+  }
+  const card = await store.escalate({ laneId: lane.id, reason: "The retry budget is spent." });
+  const before = await store.read();
+
+  const risky = refused(await handle(request("POST", `/__hui/factory/decisions/${card.id}/answer`, { optionId: "abort" })), 409, "worktree-risk");
+  assert.match(risky.error, /uncommitted or unpushed/u);
+  assert.deepEqual(risky.risks, ["unpushed"]);
+  assert.equal(risky.worktree?.unpushedCommits, 1);
+  assert.equal(risky.worktree?.dirty, false);
+  assert.equal(await exists(worktree.path), true, "nothing is removed while the lane stays open");
+
+  const after = await store.read();
+  assert.equal(after.revision, before.revision + 1, "the guard wrote only its own tier-3 card");
+  const stillOpen = after.lanes.find((each) => each.id === lane.id)!;
+  assert.equal(stillOpen.status, "waiting_decision");
+  assert.equal(stillOpen.closedAt, undefined, "the lane is not closed");
+  assert.equal(after.decisions.find((each) => each.id === card.id)!.status, "open", "the abort card is unanswered");
+  assert.equal(after.decisions.find((each) => each.id === card.id)!.answer, undefined);
+  const guardCards = after.decisions.filter((each) => each.impact.headline === "Lane worktree has work to lose");
+  assert.equal(guardCards.length, 1, "the guard raised its tier-3 card");
+  assert.equal(guardCards[0]!.kind, "escalation");
+});
+
 test("the pipelines route lists the built-in, the user files and the repository file", async () => {
   const { handle, dir, store } = harness();
   await mkdir(join(dir, "pipelines"), { recursive: true });

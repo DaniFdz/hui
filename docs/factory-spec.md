@@ -703,7 +703,8 @@ The operator's controls:
 **Close** stops the lane, records the dismissal of its open cards as superseded, and then runs the guarded worktree
 cleanup: a checkout with uncommitted or unpushed work refuses the close with 409 and raises a tier-3 card, removing
 nothing, unless the caller forces it, and a lane that opened no pull request removes only its checkout and keeps its
-local branch.
+local branch. Answering an escalation card with its `abort` option takes the same guarded close, so closing a lane from
+the Decision Inbox never skips the guard.
 
 **Take over session** is a real handover, not a viewer. The lane's leader is a session record in the registry,
 so `{ kind: "session", id }` (`src/lib/navigation.ts`, path `/sessions/<id>`) opens the ordinary session
@@ -751,6 +752,9 @@ bundle: a card never needs the chat behind it, the terminal beside it or another
   answer. An answer the gateway could not deliver leaves the card answered with its reason, never lost.
 - **The card folds and the lane resumes at once.** The lane's blocked stage re-enters on the answer in the
   same turn: no separate "continue" press.
+- **An `abort` closes the lane under the same guard as the close route.** An escalation answered with `abort`
+  inspects its worktree first: a dirty or unpushed checkout refuses the answer with 409 and leaves the lane open on its
+  tier-3 card, and a safe close removes the checkout, keeping the branch of a lane that opened no pull request.
 
 ### Distinct from the Dashboard's coordination board
 
