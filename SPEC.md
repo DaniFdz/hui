@@ -6663,3 +6663,16 @@ autonomy mode on the form* (2026-12-14) for the form; what it says about the com
 - **The composer's Autonomy group keeps its printed line**, under the choices in the popover, which has the room for it.
 - **On the phone's card the switch gives every option an even column** of the row it takes, drawn from the number of
   options it holds rather than a count written into the stylesheet.
+
+### New Session's checkout pick says Worktree, and the names in that row give way (2026-12-18)
+
+Stress-testing New Session's chip row with a 106-character path, a long group and a long branch showed the worktree
+trigger reading *New worktree from feature/an-extremely-long-branch…* and pushing the row onto a second line. The
+trigger now names the mode alone, and every name in the row is capped.
+
+- **The worktree trigger reads `Worktree`.** The ref it branches from stays in the popover's **From** field and in the
+  control's accessible name, `Checkout: Worktree from <ref>`, so a branch name never widens the pill. In Current
+  checkout mode the trigger still names the branch it switches to, under the same cap.
+- **Every name in the row ellipsises at its cap.** The worker's name and the checkout ref take the trigger label's
+  10rem cap, the group's value keeps its own, and the directory field clips its path with an ellipsis, so a long
+  worker, path, group or branch changes what a pick reads rather than where the picks sit.

@@ -1605,6 +1605,34 @@ test("New Session draws the mode it will start on as one two-way switch, and a c
   assert.match(styles, /\.new-session-page__triggers \.new-session-page__autonomy-switch \{ grid-area: 3 \/ 1 \/ 4 \/ 3; display: grid; grid-auto-flow: column; grid-auto-columns: minmax\(0, 1fr\); width: 100%; \}/u, "the phone's card gives every option an even cut of the row");
 });
 
+test("the checkout pick names a worktree in one word, and every long name in the chip row ellipsises at its cap", async () => {
+  const styles = readStyles("../styles/openclaw-launch.css");
+  const gitCheckout = { available: true, headBranch: "release/1.0", defaultBranch: "main", branches: ["main", "release/1.0"] };
+  const form = (overrides: Record<string, unknown> = {}) => renderWorkerSession("idle", {
+    session: undefined, groups: [], workers: [], directorySuggestions: [], launchModels: [OPUS], launchModel: OPUS,
+    gitCheckout, workspaceBaseRef: "release/1.0", ...overrides,
+  });
+
+  // A worktree's trigger reads the mode alone: the ref it branches from stays in the popover's From field and in the
+  // accessible name, so a long branch never stretches the row.
+  const worktree = await form({ workspaceWorktree: true });
+  assert.ok(worktree.includes("aria-label=Checkout: Worktree from release/1.0"), "the accessible name keeps the ref it branches from");
+  assert.ok(worktree.includes('<span class="new-session-page__trigger-label">Worktree</span>'), "the pill says Worktree alone");
+  assert.ok(!worktree.includes("New worktree from"), "no sentence under or inside the pill");
+  // The current checkout names the branch it switches to, and its accessible name is that branch.
+  const current = await form({ workspaceWorktree: false });
+  assert.ok(current.includes("aria-label=Checkout: release/1.0"));
+  assert.ok(current.includes('<span class="new-session-page__trigger-label">release/1.0</span>'));
+
+  // Every name in the row gives way to the controls beside it: the worker's name and the checkout ref use the trigger
+  // label's own ellipsis, the group's value keeps its cap, and the path clips inside its own field.
+  const worker = await form({ launchWorkers: [{ id: "w", name: "a-worker-with-a-very-long-name", state: "connected" }], launchWorker: "w" });
+  assert.ok(worker.includes('<span class="new-session-page__trigger-label" data-launch-worker>a-worker-with-a-very-long-name</span>'), "the worker's name is a capped label");
+  assert.match(styles, /\.new-session-page__triggers \.new-session-page__trigger-label \{ max-width: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/u);
+  assert.match(styles, /\.new-session-page__group-value \{ max-width: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/u);
+  assert.match(styles, /\.new-session-page__directory-picker > input \{ width: 100%; min-width: 0; text-overflow: ellipsis; \}/u);
+});
+
 test("each activity stretch draws one activity trail whose steps wait for the reader", () => {
   const source = readFileSync(new URL("./home.ts", import.meta.url), "utf8");
   const card = readFileSync(new URL("./chat/reasoning-summary.ts", import.meta.url), "utf8");

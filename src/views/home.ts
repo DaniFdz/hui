@@ -707,7 +707,7 @@ function renderWorkerPicker(props: HomeProps) {
   return html`<details class="new-session-page__group-picker new-session-page__worker-picker" @keydown=${closeComposerPicker}
     @toggle=${(event: Event) => { if ((event.currentTarget as HTMLDetailsElement).open) props.onRefreshLaunchWorkers?.(); }}>
     <summary class="new-session-page__trigger new-session-page__runtime" aria-label="Choose where the session runs">
-      <span class="new-session-page__target-icon">${selected ? icons.globe : icons.terminal}</span><span data-launch-worker>${selected?.name ?? "Local"}</span>
+      <span class="new-session-page__target-icon">${selected ? icons.globe : icons.terminal}</span><span class="new-session-page__trigger-label" data-launch-worker>${selected?.name ?? "Local"}</span>
       <span class="new-session-page__trigger-chevron" aria-hidden="true">${chevronDownIcon}</span>
     </summary>
     <div class="new-session-page__group-menu new-session-page__worker-menu" role="menu" aria-label="Run on">
@@ -741,9 +741,10 @@ function renderCheckoutPicker(props: HomeProps) {
   const checkout = props.gitCheckout;
   if (!checkout?.available) return nothing;
   const baseRef = props.workspaceBaseRef || checkout.headBranch || checkout.defaultBranch || "HEAD";
-  const label = props.workspaceWorktree
-    ? `New worktree from ${baseRef}`
-    : baseRef;
+  // "Worktree" alone is the whole pill, so a branch name never stretches the chip row or pushes its picks onto another
+  // line: the ref it branches from is in the popover's From field and in the accessible name.
+  const label = props.workspaceWorktree ? "Worktree" : baseRef;
+  const ariaLabel = `Checkout: ${props.workspaceWorktree ? `Worktree from ${baseRef}` : baseRef}`;
   const branchQuery = props.workspaceBaseRef.trim().toLocaleLowerCase();
   const defaultBranchSuggestion = checkout.defaultBranch.trim();
   const matchingBranches = checkout.branches
@@ -761,7 +762,7 @@ function renderCheckoutPicker(props: HomeProps) {
         type="button"
         class="new-session-page__trigger"
         title="Checkout"
-        aria-label=${`Checkout: ${label}`}
+        aria-label=${ariaLabel}
         aria-haspopup="dialog"
         ?disabled=${props.launching || props.gitCheckoutLoading}
       >
