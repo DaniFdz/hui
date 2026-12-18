@@ -67,7 +67,8 @@ export type QuickTaskPayload =
 /**
  * Validates the Quick Task form into the body of `POST /__hui/factory/lanes`: the prompt is required, trimmed, and
  * within the gateway's own 16000-byte bound; a pipeline or pool the operator did not pick is left out rather than sent
- * blank, so the group's binding or the pipeline's own pool decides; the group defaults to `default`.
+ * blank, so the group's binding or the pipeline's own pool decides; the group defaults to `default`. No title is sent:
+ * the gateway derives the lane's title from the prompt's first line when `title` is omitted.
  */
 export function quickTaskPayload(form: QuickTaskForm): QuickTaskPayload {
   const prompt = form.prompt.trim();

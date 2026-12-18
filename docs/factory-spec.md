@@ -197,9 +197,10 @@ reads another lane's context.
   follows their methods: the pack's `delegate` for a brief with a named scope and evidence, its `verify` for
   proving a claim. They are never added to `bundledSkills` or to a session's skill offer.
 - **It composes each node's brief.** The brief carries the node's `SKILL.md` body, the path of the lane's spec,
-  the artifact paths the node's YAML `reads` list names, and one line naming the loop-back when the node is
-  entered on one. A custom node gets the identical brief shape: its `SKILL.md` is its behaviour and the YAML is
-  its wiring.
+  the artifact paths the node's YAML `reads` list names, the artifact kinds the stage's YAML `artifacts` list
+  declares (expected outputs, never an advance gate), and one line naming the loop-back when the node is entered
+  on one. A custom node gets the identical brief shape: its `SKILL.md` is its behaviour and the YAML is its
+  wiring.
 - **It judges the evidence; the gateway checks the shape.** The leader reads the attempt's `report.md` and
   `state.yaml`, the command logs and screenshots in the lane's artifacts, and the pull request the lane opened,
   and its verdict — `advance`, `loop_back` or `escalate`, with a one-line reason — is recorded in the lane
@@ -217,6 +218,19 @@ checks the calling conversation before it reads anything else.
 | `factory_loop_back` | `{ lane, stage, reason }` | Verifies the `loop_to` arc and the budget, counts the arc, refuses at `max_retries` with `budget_spent`, records the `loop_back` verdict and opens the new attempt from the `HEAD` the last settle left |
 | `factory_record_artifact` | `{ lane, stage, kind, label, path \| href \| text }` — `kind` is one of the six YAML artifact kinds (`spec`, `diff`, `log`, `screenshot`, `note`, `pr`), and a `path` must sit inside the lane's checkout (its worktree, or the group's directory when `worktree: false`) | For an artifact the leader itself records, such as an Arena comparison: copies or measures it, records it against the attempt, and refuses a `path` outside the lane's checkout |
 | `factory_escalate` | `{ lane, stage, tier, title, question, options, recommendation, evidence? }` — `tier` is `2` or `3`; `options` is a non-empty array of `{ id, label, detail?, recommended?, proof? }` with exactly one option carrying `recommended: true`; `recommendation` is the one sentence saying why | Callable by the leader **and** by a node subagent of that attempt. A subagent's call bubbles to the lane's leader, which resolves it or forwards it. The leader's call validates the tier: a tier-2 call runs the Arena (`server/factory/arena.ts`), whose clear winner proceeds and whose split becomes a tier-3 card; a tier-3 call raises a Decision Inbox card |
+
+- **The next brief is delivered, not prompted blind.** Every settled `factory_advance`, `factory_loop_back` and tier-2
+  `factory_escalate` winner that opens the next attempt delivers that attempt's brief into the leader conversation and
+  reports it as `nextBrief: { delivered, delivery?, error? }`; a decision answered on the card the lane waited on
+  reports the same re-entry in `delivery`. `delivery` is `sent` when the conversation ran the brief at once and
+  `queued` when it went behind the run already in flight: the leader that records a verdict normally calls the tool
+  from inside its own streaming turn, so its next brief is normally `queued` and arrives as the leader's next user
+  message once that turn ends. A `queued` brief is only as durable as the inbox that holds it: a Durable leader keeps
+  it in its own persisted inbox, while a legacy PI session keeps it in the gateway's memory until the turn ends, so a
+  gateway that stops in between loses it (the next `recover()` re-reads the ledger and delivers the stage's brief
+  again). A brief nothing could take is recorded as a lane note and still settles the verdict it belongs to
+  (`nextBrief.delivered: false` with its `error`), and a lane whose recovery prompt is refused reports
+  `reentry_failed` and is tried again by the next `recover()`.
 
 A recorded artifact is drawn, and mirrored, without changing the ledger:
 
@@ -366,31 +380,35 @@ node: verify
 attempt: 2
 status: ok            # ok | failed | blocked
 summary: one paragraph
-artifacts: [...]      # artifact records this attempt produced
-checks:
+artifacts: []         # list of strings: artifact paths or ids this attempt produced
+checks:               # list of { cmd, exit, ref? }; exit is an integer
   - cmd: npm test -- server/x.test.ts
     exit: 0
     ref: artifacts/lane-12/verify/2/checks/x.log
-findings:
+findings:             # list of { severity, title, files }; files is a list of strings
   - severity: blocking # blocking | nit
     title: ...
     files: [src/x.ts]
-blocked_by: ...       # when status is blocked
-escalations:
+# blocked_by: ...     # one line of text, ONLY in a manifest whose status is blocked; omitted otherwise
+escalations:          # list of { tier (1-5), reason, proposed_resolution }
   - tier: 3
     reason: ...
     proposed_resolution: ...
-followups:
+followups:            # list of { title, problem, severity, files }
   - title: ...
     problem: ...
     severity: ...
     files: [src/x.ts]
-memory_notes: [...]
+memory_notes: []      # list of one-line strings
 ```
 
 - **The node owns the manifest; the leader owns the verdict.** The node writes `state.yaml`. The leader's
   verdict — `advance`, `loop_back` or `escalate`, with a one-line reason — lives only in the lane ledger, so
   nothing a node writes can move a lane.
+- **Lists are lists.** Write `[]` for a list with nothing in it; `artifacts` and `memory_notes` are lists of
+  strings. `blocked_by` is one line of text naming what blocked the node, written only when `status: blocked` and
+  omitted otherwise: never `[]`, `""` or an empty key. The sample above has `status: ok`, so its `blocked_by` line is
+  commented out; a blocked node uncomments it and writes its one line there.
 - **A skipped check reads `skipped`.** It is never recorded as green.
 - **`memory_notes` is the only way memory is written.** A node proposes a note; the leader accepts it and the
   gateway writes it into the repository's memory file.
@@ -642,10 +660,12 @@ and dispatched by the gateway's agent-tool handler in `server/services.ts`.
 
 ### 1-Prompt Quick Task
 
-The Factory sidebar's second view starts a lane from one prompt: a text box, the pipeline picker and the pool
-picker, then **Start**. It posts the prompt as `spec` to `POST /__hui/factory/lanes`, which stores it verbatim
-and starts `plan`. No utility-model call is required to launch, so it works when the utility model does not;
-the plan stage writes the spec file, and anything irreversible still reaches the Decision Inbox.
+The Factory sidebar's second view starts a lane from one prompt: a text box, the group, pipeline and pool
+pickers, the worktree switch, then **Start lane**. It posts the prompt as `prompt` to `POST /__hui/factory/lanes`,
+which stores it verbatim and starts `plan`; when the request names no title the gateway derives it from the
+prompt's first line, so the form needs only a prompt. A refused launch keeps what the operator typed and picked,
+and says why once, in the form. No utility-model call is required to launch, so it works when the utility model
+does not; the plan stage writes the spec file, and anything irreversible still reaches the Decision Inbox.
 
 ## The lane leader and takeover
 

@@ -22,6 +22,7 @@
  * `labs.factory` is off, like every factory route: the Labs gate above runs before their path is looked at.
  */
 import { reply, type JsonResult, type RouteRequest } from "../http/route.ts";
+import { SessionBusyError } from "../sessions/live-sessions.ts";
 import {
   FactoryAnswerDecisionResponse,
   FactoryChiefResponse,
@@ -213,6 +214,8 @@ function failure(error: unknown, fallback: string): JsonResult {
   const message = error instanceof Error ? error.message : fallback;
   if (error instanceof FactoryNotFoundError) return reply(FactoryError, { error: message, code: "not-found" }, 404);
   if (error instanceof FactoryConflictError) return reply(FactoryError, { error: message, code: "conflict" }, 409);
+  // A steer or a resume racing a leader conversation that is busy is a conflict, never a 500.
+  if (error instanceof SessionBusyError) return reply(FactoryError, { error: message, code: "conflict" }, 409);
   if (error instanceof DraftSpecError) return reply(FactoryError, { error: message, code: "draft-failed" }, 400);
   if (error instanceof PipelineValidationError) return reply(FactoryError, { error: message, code: "pipeline-invalid" }, 400);
   if (error instanceof WorkerPoolValidationError) return reply(FactoryError, { error: message, code: "worker-pool-invalid" }, 400);
@@ -383,13 +386,28 @@ function parseCreateLane(body: unknown): LaneRequestFields {
   };
 }
 
+/**
+ * The title a prompt asks for when neither the request nor its draft names one: the prompt's first line with content,
+ * its whitespace runs collapsed to single spaces and clipped to the gateway's title bound. A prompt with no such line
+ * names no title at all, which the caller refuses as it refuses a request with no title.
+ */
+export function laneTitleFromPrompt(prompt: string): string {
+  const line = prompt.split(/\r\n|\r|\n/u).find((each) => each.trim() !== "");
+  if (line === undefined) return "";
+  return line.replace(/\s+/gu, " ").trim().slice(0, FACTORY_TITLE_LIMIT).trimEnd();
+}
+
 /** What a lane actually starts with: the request's own fields, and a draft's title, spec, group, pipeline and pool
- * for whatever the request left out. A lane still needs a title and a prompt once both have spoken. */
+ * for whatever the request left out. A lane still needs a prompt once both have spoken — a request with no prompt at
+ * all is refused at that field rather than at the title it would have derived — and its title is the request's own,
+ * else the draft's, else the prompt's first line. */
 function laneStartBody(fields: LaneRequestFields, draft?: FactoryDraft): CreateLaneBody {
-  const title = fields.title ?? draft?.title;
-  if (!title) throw new FactoryValidationError("A lane needs a title.");
   const prompt = fields.prompt ?? (draft !== undefined && draft.spec.trim() !== "" ? draft.spec : undefined);
   if (prompt === undefined) throw new FactoryValidationError("A lane needs a prompt.");
+  const title = fields.title
+    ?? (draft !== undefined && draft.title.trim() !== "" ? draft.title.trim() : undefined)
+    ?? laneTitleFromPrompt(prompt);
+  if (!title) throw new FactoryValidationError("A lane needs a title.");
   const pipeline = fields.pipeline ?? draft?.pipeline;
   const workerPool = fields.workerPool ?? draft?.pool;
   return {
@@ -637,12 +655,12 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const text = trimmed(raw["text"]);
     if (optionId === undefined && text === undefined) throw new FactoryValidationError("An answer needs an option or some text.");
     const requestId = trimmed(raw["requestId"]);
-    const { decision, lane } = await deps.engine.answerDecision(id, {
+    const { decision, lane, delivery } = await deps.engine.answerDecision(id, {
       ...(optionId !== undefined ? { optionId } : {}),
       ...(text !== undefined ? { text } : {}),
       ...(requestId !== undefined ? { requestId } : {}),
     });
-    return reply(FactoryAnswerDecisionResponse, { decision, lane });
+    return reply(FactoryAnswerDecisionResponse, { decision, lane, ...(delivery !== undefined ? { delivery } : {}) });
   }
 
   async function pipelines(request: RouteRequest): Promise<JsonResult> {

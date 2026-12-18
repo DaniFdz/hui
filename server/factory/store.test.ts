@@ -4,7 +4,9 @@
  * fresh document the next write commits, only the newest terminal lanes kept, and the leader session, pause, draft
  * and follow-up assignment the runtime records persisted and read back. A stage that finished with accepted
  * `memory_notes` hands them to the store's optional sink once the transition is committed, and a sink that throws
- * cannot undo that commit. */
+ * cannot undo that commit. A verdict commits beside the transition it belongs to: `settleStage` records the verdict
+ * and finishes the stage in one update, `loopWithVerdict` takes the arc and records its verdict in one update, and a
+ * paused lane refuses both with neither recorded. */
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1055,6 +1057,136 @@ test("a completeStage that names no stage hands the sink the stage that finished
     });
     assert.equal(advanced.currentStageId, "implement", "the transition advanced to the next stage");
     assert.deepEqual(handed.map((each) => each.stageId), ["plan"], "the sink heard the stage that finished");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("settleStage records the verdict and finishes the stage in one update, and hands the sink the stage that finished", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const handed: HandedNotes[] = [];
+    const store = new FactoryStore({
+      file,
+      ...clock(),
+      memory: (accepted) => {
+        handed.push({ ...accepted, notes: [...accepted.notes] });
+      },
+    });
+    const lane = await store.createLane(laneInput("Settled lane"));
+    const updates: FactoryStoreUpdate[] = [];
+    store.subscribe((update) => updates.push(update));
+    const before = (await store.read()).revision;
+
+    const settled = await store.settleStage({
+      verdict: { laneId: lane.id, stageId: "plan", decision: "advance", reason: "The plan names the files." },
+      completion: {
+        laneId: lane.id,
+        stageId: "plan",
+        outcome: "passed",
+        summary: "plan done",
+        manifest: { node: "plan", attempt: 1, status: "ok", summary: "planned the change", artifacts: [], memory_notes: ["Plan notes."] },
+      },
+    });
+
+    assert.equal(updates.length, 1, "the verdict and the completion are one store update, not two");
+    assert.equal((await store.read()).revision, before + 1, "and one revision");
+    assert.deepEqual(updates[0]!.events.map((event) => event.type), ["verdict.recorded", "stage.finished", "stage.started"]);
+    assert.equal(settled.verdict.decision, "advance");
+    assert.equal(settled.verdict.stageId, "plan");
+    assert.equal(settled.lane.currentStageId, "implement", "the stage finished and the lane moved on");
+    assert.deepEqual(settled.lane.verdicts.map((verdict) => [verdict.stageId, verdict.decision]), [["plan", "advance"]]);
+    assert.deepEqual(handed, [{ laneId: lane.id, stageId: "plan", repoDir: lane.repoDir, notes: ["Plan notes."] }]);
+
+    const reloaded = await new FactoryStore({ file, ...clock() }).read();
+    assert.deepEqual(reloaded.lanes[0]!.verdicts.map((verdict) => verdict.decision), ["advance"], "the verdict is on disk");
+    assert.equal(reloaded.lanes[0]!.stageRuns[0]!.status, "passed");
+    assert.equal(reloaded.lanes[0]!.currentStageId, "implement");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a paused lane refuses settleStage and loopWithVerdict with neither the verdict nor the transition recorded", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const store = new FactoryStore({ file, ...clock() });
+    const lane = await store.createLane(laneInput("Paused lane"));
+    await store.completeStage({ laneId: lane.id, stageId: "plan", outcome: "passed", summary: "plan done" });
+    await store.completeStage({ laneId: lane.id, stageId: "implement", outcome: "passed", summary: "implemented" });
+    await store.pauseLane({ laneId: lane.id });
+    const updates: FactoryStoreUpdate[] = [];
+    store.subscribe((update) => updates.push(update));
+    const before = await store.read();
+    assert.equal(before.lanes[0]!.currentStageId, "verify");
+
+    await assert.rejects(
+      () => store.settleStage({
+        verdict: { laneId: lane.id, stageId: "verify", decision: "advance", reason: "The verify run passed." },
+        completion: { laneId: lane.id, stageId: "verify", outcome: "passed", summary: "verify done" },
+      }),
+      FactoryConflictError,
+    );
+    await assert.rejects(
+      () => store.loopWithVerdict({
+        loop: { laneId: lane.id, targetStageId: "implement", reason: "verify failed" },
+        verdict: { laneId: lane.id, stageId: "verify", decision: "loop_back", reason: "verify failed" },
+      }),
+      FactoryConflictError,
+    );
+
+    const after = await store.read();
+    assert.equal(updates.length, 0, "no subscriber heard of a transition that was refused");
+    assert.equal(after.revision, before.revision);
+    assert.deepEqual(after.lanes[0]!.verdicts, [], "neither refusal left a verdict behind");
+    assert.equal(after.lanes[0]!.currentStageId, "verify", "and the stage in hand is still the one it was");
+    assert.equal(after.lanes[0]!.stageRuns.find((run) => run.stageId === "verify")!.status, "running");
+    assert.deepEqual(after.lanes[0]!.loopCounts, {}, "no loop arc was counted");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("loopWithVerdict counts one arc beside its verdict in one update, and a spent budget records no verdict", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const store = new FactoryStore({ file, ...clock() });
+    const lane = await store.createLane(laneInput("Looped lane"));
+    await store.completeStage({ laneId: lane.id, stageId: "plan", outcome: "passed", summary: "plan done" });
+    await store.completeStage({ laneId: lane.id, stageId: "implement", outcome: "passed", summary: "implemented" });
+    const updates: FactoryStoreUpdate[] = [];
+    store.subscribe((update) => updates.push(update));
+
+    const looped = await store.loopWithVerdict({
+      loop: { laneId: lane.id, targetStageId: "implement", reason: "verify failed" },
+      verdict: { laneId: lane.id, stageId: "verify", decision: "loop_back", reason: "verify failed" },
+    });
+    assert.equal(updates.length, 1, "the arc and its verdict are one store update");
+    assert.deepEqual(updates[0]!.events.map((event) => event.type), ["lane.looped", "stage.started", "verdict.recorded"]);
+    assert.equal(looped.verdict?.decision, "loop_back");
+    assert.equal(looped.lane.currentStageId, "implement");
+    assert.deepEqual(looped.lane.loopCounts, { "verify->implement": 1 });
+    assert.deepEqual(looped.lane.verdicts.map((verdict) => [verdict.stageId, verdict.decision]), [["verify", "loop_back"]]);
+
+    // Spend the rest of the verify arc's budget, then ask once more: `loopTo` raises its card instead of counting the
+    // arc, so no verdict is recorded for an arc that was never taken.
+    for (let spent = 1; spent < 3; spent += 1) {
+      await store.completeStage({ laneId: lane.id, stageId: "implement", outcome: "passed" });
+      await store.loopWithVerdict({
+        loop: { laneId: lane.id, targetStageId: "implement", reason: "verify failed again" },
+        verdict: { laneId: lane.id, stageId: "verify", decision: "loop_back", reason: "verify failed again" },
+      });
+    }
+    await store.completeStage({ laneId: lane.id, stageId: "implement", outcome: "passed" });
+    const exhausted = await store.loopWithVerdict({
+      loop: { laneId: lane.id, targetStageId: "implement", reason: "verify failed a third time" },
+      verdict: { laneId: lane.id, stageId: "verify", decision: "loop_back", reason: "verify failed a third time" },
+    });
+    assert.equal(exhausted.verdict, undefined, "no verdict is recorded for an arc the budget refused");
+    assert.equal(exhausted.lane.status, "waiting_decision", "the escalation card moved the lane instead");
+    assert.deepEqual(exhausted.lane.loopCounts, { "verify->implement": 3 }, "the refused arc counted nothing");
+    assert.deepEqual(exhausted.lane.verdicts.map((verdict) => verdict.decision), ["loop_back", "loop_back", "loop_back"]);
+    assert.equal((await store.read()).decisions.length, 1, "the budget spent raised one escalation card");
   } finally {
     await cleanup();
   }

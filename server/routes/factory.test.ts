@@ -37,6 +37,7 @@ import type { FactoryCounts, FactoryLane, FactoryWorkerPool, FactoryWorkerSelect
 import { BodyTooLargeError, type JsonResult, type RouteRequest } from "../http/route.ts";
 import { expectSchema } from "../test-support/api-schema.ts";
 import { createFactoryRoutes, type FactoryDraftSpecCompiler } from "./factory.ts";
+import { laneTitleFromPrompt } from "./factory.ts";
 import type { FactoryRouteDeps } from "./factory.ts";
 import { createFactoryChief } from "../factory/chief.ts";
 import { appendMemoryNotes, readProjectMemory } from "../factory/memory.ts";
@@ -46,6 +47,7 @@ import { DraftSpecError } from "../factory/draft-spec.ts";
 import { resolvePipeline } from "../factory/pipelines.ts";
 import { FactoryNotFoundError } from "../factory/state-machine.ts";
 import { FACTORY_TERMINAL_LANE_LIMIT } from "../factory/state-machine.ts";
+import { FACTORY_TITLE_LIMIT } from "../factory/state-machine.ts";
 import { GROUP_PROJECT_MISSING } from "../sessions/group-session-defaults.ts";
 import type { SessionGroupConfig } from "../sessions/sessions.ts";
 import { createLaneWorktree, inspectLaneWorktree, removeLaneWorktree } from "../factory/worktrees.ts";
@@ -53,6 +55,8 @@ import type { FactoryWorktreeRisk } from "../factory/worktrees.ts";
 import { runGit } from "../git/worktrees.ts";
 import { normalizeSettings, type Settings } from "../hui-settings.ts";
 import type { FactoryActiveLane, FactoryWorkerView } from "../factory/worker-pools.ts";
+import { SessionBusyError } from "../sessions/live-sessions.ts";
+import type { FactorySessionDelivery } from "../factory/engine.ts";
 import type { runPiUtilityPrompt } from "../runtimes/pi.ts";
 
 const root = await mkdtemp(join(tmpdir(), "hui-factory-routes-"));
@@ -108,6 +112,9 @@ type HarnessOptions = {
   /** Whether a recorded General Chief session still exists; by default every conversation this harness created is
    * still there, and one a test forgot is replaced by the next ensure. */
   sessionExists?: (sessionId: string) => Promise<boolean>;
+  /** What the lane leader's conversation answers a delivery with: a port that refuses the text, as a conversation with
+   * no runtime that can take it does. By default every delivery is accepted as `sent`. */
+  deliver?: (sessionId: string, text: string) => Promise<FactorySessionDelivery>;
 };
 
 let counter = 0;
@@ -159,9 +166,10 @@ function harness(options: HarnessOptions = {}) {
         leaders += 1;
         return { id: `leader-${leaders}` };
       },
-      prompt: async (_sessionId, text) => {
+      deliver: options.deliver ?? (async (_sessionId, text) => {
         leaderPrompts.push(text);
-      },
+        return "sent";
+      }),
       live: async () => false,
       exists: async () => true,
       parentOf: async () => undefined,
@@ -388,6 +396,89 @@ test("creating a lane resolves its pipeline, picks a worker and checks out a fac
   assert.equal(await exists(pinned.worktree!.path), true);
 });
 
+test("a lane started from a prompt alone derives its title from the prompt's first line", async () => {
+  const { handle, store } = harness();
+
+  const plain = createdLane(await handle(request("POST", "/__hui/factory/lanes", {
+    prompt: "Fix the flaky test",
+    cwd: repo,
+    worktree: false,
+  })));
+  assert.equal(plain.title, "Fix the flaky test", "a prompt alone names the lane");
+  assert.equal(plain.prompt, "Fix the flaky test");
+
+  const multiline = createdLane(await handle(request("POST", "/__hui/factory/lanes", {
+    prompt: "\n  \n\t  Fix \t the   flaky  test  \nAnd then the rest of the brief.",
+    cwd: repo,
+    worktree: false,
+  })));
+  assert.equal(multiline.title, "Fix the flaky test", "the first line with content, its whitespace collapsed");
+  assert.equal(multiline.prompt, "Fix \t the   flaky  test  \nAnd then the rest of the brief.", "the prompt itself is kept verbatim, trimmed of its edges");
+
+  // A blank title states none at all: the prompt decides, as it does when the field is absent.
+  const blank = createdLane(await handle(request("POST", "/__hui/factory/lanes", {
+    title: "   ",
+    prompt: "Derive this one.",
+    cwd: repo,
+    worktree: false,
+  })));
+  assert.equal(blank.title, "Derive this one.");
+
+  // An explicit title still wins over the prompt's first line.
+  const named = createdLane(await handle(request("POST", "/__hui/factory/lanes", {
+    title: "The operator's title",
+    prompt: "Something else entirely.",
+    cwd: repo,
+    worktree: false,
+  })));
+  assert.equal(named.title, "The operator's title");
+  assert.equal(named.prompt, "Something else entirely.");
+  assert.equal((await store.read()).lanes.length, 4);
+
+  // A draft's own title wins over the one the prompt would give.
+  const draft = await store.createDraft({ title: "Draft title", spec: "Draft spec.", group: "default", pipeline: "default-sdlc", pool: "default" });
+  const fromDraft = createdLane(await handle(request("POST", "/__hui/factory/lanes", { draftId: draft.id, cwd: repo, worktree: false })));
+  assert.equal(fromDraft.title, "Draft title", "a draft's title outranks the prompt's first line");
+});
+
+test("a derived title is clipped to the gateway's title bound with no trailing space", async () => {
+  const { handle } = harness();
+  const long = createdLane(await handle(request("POST", "/__hui/factory/lanes", {
+    prompt: "p".repeat(FACTORY_TITLE_LIMIT + 50),
+    cwd: repo,
+    worktree: false,
+  })));
+  assert.equal(long.title.length, FACTORY_TITLE_LIMIT);
+
+  const clipped = createdLane(await handle(request("POST", "/__hui/factory/lanes", {
+    prompt: `${"q".repeat(FACTORY_TITLE_LIMIT - 1)} tail`,
+    cwd: repo,
+    worktree: false,
+  })));
+  assert.equal(clipped.title, "q".repeat(FACTORY_TITLE_LIMIT - 1), "the clip leaves no trailing space on the title");
+});
+
+test("a lane request with no prompt is refused at the prompt, not at the title it would have derived", async () => {
+  const { handle, store } = harness();
+  const noTitle = refused(await handle(request("POST", "/__hui/factory/lanes", { cwd: repo, worktree: false })), 400, "invalid-request");
+  assert.match(noTitle.error, /A lane needs a prompt\./u);
+  const blankPrompt = refused(await handle(request("POST", "/__hui/factory/lanes", { prompt: "   ", cwd: repo, worktree: false })), 400, "invalid-request");
+  assert.match(blankPrompt.error, /A lane needs a prompt\./u);
+  assert.deepEqual((await store.read()).lanes, [], "no refused request created a lane");
+});
+
+test("a lane title derived from a prompt reads its first line with content, collapsed and clipped", () => {
+  assert.equal(laneTitleFromPrompt("Fix the login form"), "Fix the login form");
+  assert.equal(laneTitleFromPrompt("  Fix   the\tlogin\t\tform  "), "Fix the login form");
+  assert.equal(laneTitleFromPrompt("\n\n   \n  First with content\nsecond line"), "First with content");
+  assert.equal(laneTitleFromPrompt("\r\n  ship  it \r\nmore"), "ship it");
+  assert.equal(laneTitleFromPrompt(""), "");
+  assert.equal(laneTitleFromPrompt("   \n\t \n"), "", "a prompt with no line of content names no title");
+  assert.equal(laneTitleFromPrompt("r".repeat(500)).length, FACTORY_TITLE_LIMIT);
+  assert.equal(laneTitleFromPrompt(`${"s".repeat(FACTORY_TITLE_LIMIT - 1)} and more`), "s".repeat(FACTORY_TITLE_LIMIT - 1),
+    "clipping drops the space the cut left at the end");
+});
+
 test("a lane's pipeline comes from its request, its group's binding or the built-in", async () => {
   const { handle, store, dir } = harness();
   await mkdir(join(dir, "pipelines"), { recursive: true });
@@ -430,7 +521,6 @@ test("a lane request the factory refuses is a 400 naming the reason", async () =
   await mkdir(join(dir, "pipelines"), { recursive: true });
 
   const base = { title: "A lane", prompt: "Do it.", cwd: repo };
-  refused(await handle(request("POST", "/__hui/factory/lanes", { ...base, title: "   " })), 400, "invalid-request");
   refused(await handle(request("POST", "/__hui/factory/lanes", { ...base, title: "t".repeat(201) })), 400, "invalid-request");
   refused(await handle(request("POST", "/__hui/factory/lanes", { ...base, prompt: "" })), 400, "invalid-request");
   refused(await handle(request("POST", "/__hui/factory/lanes", { ...base, prompt: "p".repeat(16001) })), 400, "invalid-request");
@@ -892,6 +982,7 @@ test("answering a decision card puts its lane back to work, idempotently and wit
   assert.ok(answered.decision.answeredAt);
   assert.equal(answered.lane.status, "running");
   assert.equal(answered.lane.waitingDecisionId, undefined);
+  assert.deepEqual(answered.delivery, { delivered: true, sessionId: lane.leaderSessionId }, "the answer reports the re-entry's brief");
 
   // A resend of the same request id, or the same choice, is answered with the recorded answer.
   const resent = await handle(request("POST", `/__hui/factory/decisions/${decision.id}/answer`, { optionId: "abort", requestId: "r1" }));
@@ -918,6 +1009,7 @@ test("answering a decision card puts its lane back to work, idempotently and wit
   expectSchema(FactoryAnswerDecisionResponse, freeform?.body);
   assert.equal((freeform!.body as FactoryAnswerDecisionResponse).decision.answer?.text, "use beta");
   assert.equal((freeform!.body as FactoryAnswerDecisionResponse).lane.status, "running");
+  assert.deepEqual((freeform!.body as FactoryAnswerDecisionResponse).delivery, { delivered: true, sessionId: other.leaderSessionId }, "a card the lane did not wait on reports its message's delivery");
 
   // Refusals: nothing to answer with, an unknown option, an unknown card and a dismissed card.
   refused(await handle(request("POST", `/__hui/factory/decisions/${decision.id}/answer`, {})), 400, "invalid-request");
@@ -1382,6 +1474,20 @@ test("pausing, resuming, steering and taking over a lane answer its ledger and i
   assert.equal((await handle(request("POST", `/__hui/factory/lanes/${finished.id}/close`, {})))?.status, 200);
   refused(await handle(request("POST", `/__hui/factory/lanes/${finished.id}/steer`, { text: "still there?" })), 409, "conflict");
   refused(await handle(request("POST", `/__hui/factory/lanes/${finished.id}/pause`, {})), 409, "conflict");
+});
+
+test("steering a lane whose leader conversation cannot take the message is a conflict, never a 500", async () => {
+  const { handle } = harness({
+    // The leader conversation is disconnected: there is no runtime to take a message. `deliver` throws what a busy
+    // session throws, and the route answers it as a conflict the operator can retry.
+    deliver: async () => {
+      throw new SessionBusyError("HUI is disconnected from the machine this session runs on. Reconnect it to continue.");
+    },
+  });
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Unreachable leader", prompt: "Do the work.", cwd: repo, worktree: false })));
+  assert.equal(lane.status, "running", "the lane itself is recorded even though its first brief could not be delivered");
+  const conflict = refused(await handle(request("POST", `/__hui/factory/lanes/${lane.id}/steer`, { text: "Go on." })), 409, "conflict");
+  assert.match(conflict.error, /HUI is disconnected/u);
 });
 
 test("draft-spec compiles a session through the injected compiler and drafts read back unclaimed", async () => {
