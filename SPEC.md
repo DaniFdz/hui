@@ -1853,6 +1853,23 @@ and are removed when their conversation is deleted; HTML artifacts use HUI's
 opaque-origin widget sandbox and syntax validation, and media artifacts stage a
 fresh copy into HUI's presented-media store on every upsert.
 
+Agents are told to treat the panel as the operator's live view of the session:
+for work that takes more than a couple of steps the tool's guidance asks for a
+`status` markdown artifact with the goal, the plan and where the work stands,
+upserted at each milestone, and the PR-lead, Autonomous and chief-mode protocols
+repeat it. A gateway-hosted Durable conversation that has artifacts carries an
+`## Artifacts` prompt section on each request, composed from the store's
+summaries — each artifact's id, kind, version, title and summary with a coarse
+freshness word (updated just now, minutes ago, over 30 minutes ago, over an hour
+ago, over 6 hours ago, over a day ago), whole lines dropped past 2,048
+characters — so the agent still knows what it published after its transcript was
+compacted. A conversation on a remote worker or the legacy PI runtime carries
+the guidance but no section, as it carries no goal, lead or coordination section
+either. The freshness words are coarse, so an unchanged panel renders the same
+text until an artifact is upserted or its freshness word reaches the next
+boundary (at most five boundary changes per artifact per day), and the Durable
+harness appends a system entry only when the text actually changes.
+
 While the Work pane is collapsed and artifacts exist for the conversation, the
 rail shows **Show Artifacts** with a live count badge so the operator can open
 the Artifacts view with one click without interrupting chat. Agents can also

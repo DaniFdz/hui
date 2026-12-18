@@ -696,14 +696,15 @@ The operator's controls:
 |---|---|---|
 | **Pause** | `POST /__hui/factory/lanes/:id/pause` | Lets the running attempt settle and starts nothing else; a subagent's completion is recorded, and the lane stays paused |
 | **Resume** | `POST /__hui/factory/lanes/:id/resume` | Re-enters the leader from the ledger |
-| **Steer** | `POST /__hui/factory/lanes/:id/steer` (`{ text }`) | One prompt into the leader's Durable conversation, as a session's own steer or follow-up; steering is not lane state |
+| **Leader Prompt** (steer) | `POST /__hui/factory/lanes/:id/steer` (`{ text }`) | One message into the leader's Durable conversation, as a session's own steer or follow-up: an idle leader runs it now and one with a run in flight queues it behind that run, in order, for the end of the turn; steering is not lane state and the answer is `{ lane, queued }`. The Task View's Leader Prompt composer empties only once the gateway took the message, so a refusal (409) keeps the operator's text |
 | **Take over session** | navigation target `{ kind: "session", id }` | Opens the leader's Pi Durable conversation as an ordinary session; the conversation's Artifacts view carries the lane's mirrored artifacts, under `factory-<artifact id>` |
 | **Close** | `POST /__hui/factory/lanes/:id/close` | Stops the lane (`status: "closed"`); the leader's Durable conversation stays as an ordinary session and is never deleted; any open card for the lane is dismissed as superseded and the dismissal is recorded; artifacts stay readable and the ledger record stays; then the worktree cleanup path runs with its guard — where the guard refuses, the lane raises a tier-3 card and removes nothing |
 
 **Close** stops the lane, records the dismissal of its open cards as superseded, and then runs the guarded worktree
 cleanup: a checkout with uncommitted or unpushed work refuses the close with 409 and raises a tier-3 card, removing
 nothing, unless the caller forces it, and a lane that opened no pull request removes only its checkout and keeps its
-local branch.
+local branch. Answering an escalation card with its `abort` option takes the same guarded close, so closing a lane from
+the Decision Inbox never skips the guard.
 
 **Take over session** is a real handover, not a viewer. The lane's leader is a session record in the registry,
 so `{ kind: "session", id }` (`src/lib/navigation.ts`, path `/sessions/<id>`) opens the ordinary session
@@ -751,6 +752,11 @@ bundle: a card never needs the chat behind it, the terminal beside it or another
   answer. An answer the gateway could not deliver leaves the card answered with its reason, never lost.
 - **The card folds and the lane resumes at once.** The lane's blocked stage re-enters on the answer in the
   same turn: no separate "continue" press.
+- **An `abort` closes the lane under the same guard as the close route.** An escalation answered with `abort`
+  inspects its worktree first: a dirty or unpushed checkout refuses the answer with 409 and leaves the lane open on its
+  tier-3 card, and a safe close removes the checkout, keeping the branch of a lane that opened no pull request. A
+  cleanup that fails after the close committed is recorded as a `Lane worktree left behind` lane note naming the
+  checkout and the reason, because the answer carries `{ decision, lane }` and no `cleanup`.
 
 ### Distinct from the Dashboard's coordination board
 

@@ -16,7 +16,8 @@ Keep the HUI surfaces current. `read_coordination` is the group's live status: e
 waits on, the cards on the operator's board, and the revisions in flight, so a status answer needs no
 transcript. `set_stage` when the work enters a stage (`investigation`, `implementation`, `testing`, `done`).
 `update_goal` only when the operator set a goal and the work is done or blocked three turns; HUI's
-refusal when none is active is normal.
+refusal when none is active is normal. `artifact` keeps the conversation's artifacts current: a `status`
+markdown artifact, upserted as the work moves, is the panel the operator reads for this chat's status.
 
 When what the group must deliver changes, say it once with `record_revision`: `statement` verbatim,
 `note` for the reason, and the sessions it affects (none means the whole group). That is revision `rN`, and
