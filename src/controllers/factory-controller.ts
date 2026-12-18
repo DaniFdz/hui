@@ -90,11 +90,33 @@ const requestId = (): string =>
 /** One card's request id, kept with the answer it was sent for: the same answer resends it, another gets its own. */
 type AnswerRequest = { key: string; requestId: string };
 
+export type FactoryNewLanePrefill = {
+  title?: string;
+  spec?: string;
+  group?: string;
+  cwd?: string;
+};
+
+const FACTORY_SIDEBAR_WIDTH_KEY = "hui.factory.sidebarWidth";
+
+function readSidebarWidth(): number {
+  try {
+    const raw = globalThis.localStorage?.getItem(FACTORY_SIDEBAR_WIDTH_KEY);
+    const parsed = raw ? Number.parseInt(raw, 10) : NaN;
+    if (Number.isFinite(parsed) && parsed >= 300 && parsed <= 680) return parsed;
+  } catch {
+    // Ignore storage access errors in private/test environments.
+  }
+  return 400;
+}
+
 export class FactoryController implements ReactiveController {
   revision = 0;
   lanes: readonly FactoryLaneSummary[] = [];
   decisions: readonly FactoryDecision[] = [];
   followups: readonly FactoryFollowup[] = [];
+  followupIndex = 0;
+  followupCopiedId = "";
   counts: FactoryCounts | undefined;
   stateLoaded = false;
   stateError = "";
@@ -105,8 +127,16 @@ export class FactoryController implements ReactiveController {
   laneArtifacts: readonly FactoryArtifact[] = [];
   laneLoading = false;
   laneError = "";
-  sidebarCollapsed = false;
+  /** Floating Chief of Staff popover state (starts collapsed to the bottom-right bubble). */
+  sidebarCollapsed = true;
+  chiefFullscreen = false;
+  sidebarWidth = readSidebarWidth();
   sidebarView: FactorySidebarView = "chief";
+  /** New Agent Lane modal state, usable both from the Factory main page and from any session's Followup card. */
+  newLaneOpen = false;
+  newLaneLaunching = false;
+  newLaneError = "";
+  newLanePrefill: FactoryNewLanePrefill | undefined;
   /** The Quick Task form's own worktree choice: a lane gets one unless the operator turned it off. */
   quickTaskWorktree = true;
   /** The Quick Task form's own launch refusal, said once in the form instead of in the page's action banner. */
@@ -347,37 +377,90 @@ export class FactoryController implements ReactiveController {
       return response;
     });
 
-  /** Creates a lane from a confirmed spec or a Quick Task, refreshes the snapshot, and answers the gateway's reply.
-   * A refusal is the Quick Task form's own (`quickTaskError`) rather than the page's action banner, so one failed
-   * launch says why once, in the form the operator is looking at. A launch already in flight takes no second submit;
-   * an attempt drops the previous attempt's refusal and the notice another action left. */
+  /** Creates a lane from a confirmed spec or the New Agent Lane modal, refreshes the snapshot, and answers the gateway's reply. */
   createLane = async (request: FactoryCreateLaneRequest): Promise<FactoryLaneCreateResponse | undefined> => {
-    if (!this.active || this.quickTaskPending) return undefined;
+    if (!this.#enabled() || this.newLaneLaunching || this.quickTaskPending) return undefined;
     this.actionError = "";
-    this.quickTaskError = "";
     this.actionNotice = "";
+    this.newLaneLaunching = true;
     this.quickTaskPending = true;
+    this.newLaneError = "";
+    this.quickTaskError = "";
     this.#host.requestUpdate();
     try {
       const response = await this.#deps.createLane(request);
       this.#mergeLane(response.lane);
       for (const decision of response.decisions) this.#mergeDecision(decision);
       this.actionNotice = `Lane started: ${response.lane.title}`;
-      void this.#readState();
+      this.newLaneOpen = false;
+      this.newLanePrefill = undefined;
+      if (this.active) void this.#readState();
       return response;
     } catch (error) {
-      this.quickTaskError = MESSAGE(error);
+      const message = MESSAGE(error);
+      this.newLaneError = message;
+      this.quickTaskError = message;
       return undefined;
     } finally {
+      this.newLaneLaunching = false;
       this.quickTaskPending = false;
       this.#host.requestUpdate();
     }
   };
 
-  /** Drops the Quick Task form's refusal the moment the operator tries the launch again. */
+  /** Drops the form's refusal the moment the operator tries the launch again. */
   clearQuickTaskError = (): void => {
-    if (!this.quickTaskError) return;
+    if (!this.quickTaskError && !this.newLaneError) return;
     this.quickTaskError = "";
+    this.newLaneError = "";
+    this.#host.requestUpdate();
+  };
+
+  setFollowupIndex = (index: number): void => {
+    const next = Math.max(0, Math.trunc(index));
+    if (next === this.followupIndex) return;
+    this.followupIndex = next;
+    this.#host.requestUpdate();
+  };
+
+  markFollowupCopied = (id: string): void => {
+    this.followupCopiedId = id;
+    this.#host.requestUpdate();
+    setTimeout(() => {
+      if (this.followupCopiedId === id) {
+        this.followupCopiedId = "";
+        this.#host.requestUpdate();
+      }
+    }, 1800);
+  };
+
+  openNewLane = (prefill?: FactoryNewLanePrefill): void => {
+    if (!this.#enabled()) return;
+    this.newLanePrefill = prefill;
+    this.newLaneError = "";
+    this.quickTaskError = "";
+    this.newLaneOpen = true;
+    this.#host.requestUpdate();
+  };
+
+  closeNewLane = (): void => {
+    if (this.newLaneLaunching) return;
+    this.newLaneOpen = false;
+    this.newLaneError = "";
+    this.quickTaskError = "";
+    this.newLanePrefill = undefined;
+    this.#host.requestUpdate();
+  };
+
+  setSidebarWidth = (widthPx: number): void => {
+    const clamped = Math.max(300, Math.min(680, Math.round(widthPx)));
+    if (clamped === this.sidebarWidth) return;
+    this.sidebarWidth = clamped;
+    try {
+      globalThis.localStorage?.setItem(FACTORY_SIDEBAR_WIDTH_KEY, String(clamped));
+    } catch {
+      // Ignore storage failures.
+    }
     this.#host.requestUpdate();
   };
 
@@ -575,6 +658,12 @@ export class FactoryController implements ReactiveController {
 
   toggleSidebar = (): void => {
     this.sidebarCollapsed = !this.sidebarCollapsed;
+    if (this.sidebarCollapsed) this.chiefFullscreen = false;
+    this.#host.requestUpdate();
+  };
+
+  toggleChiefFullscreen = (): void => {
+    this.chiefFullscreen = !this.chiefFullscreen;
     this.#host.requestUpdate();
   };
 

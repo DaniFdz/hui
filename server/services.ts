@@ -1145,6 +1145,16 @@ export const factoryRoutes = createFactoryRoutes({
       ? { used: found.contextTokens, window: found.contextWindow }
       : undefined;
   },
+  sessionCost: (sessionId) => {
+    const found = liveSessions.currentUsage(sessionId);
+    if (!found) return undefined;
+    const costUsd = found.sessionTotal?.usd ?? found.costUsd ?? undefined;
+    const tokens = found.sessionTotal?.tokens ?? (found.inputTokens + found.outputTokens);
+    return {
+      ...(typeof costUsd === "number" && Number.isFinite(costUsd) ? { costUsd } : {}),
+      ...(typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0 ? { tokens } : {}),
+    };
+  },
 });
 liveSessions.setTaskSuggestionProvider((id) => taskSuggestions.list(id));
 liveSessions.setArtifactProvider((id) => artifacts.summaries(id));
