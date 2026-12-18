@@ -111,6 +111,8 @@ test("an Autonomous session loads the staff pack's own skills, and a supervised 
   assert.match(on, /Execute the plan by delegating bounded steps to subagents/u);
   assert.match(on, /Never mark it ready for review, never merge it, never deploy/u);
   assert.match(on, /For non-PR work \(starting a repo, hillclimbing a configuration, running an investigation\)/u);
+  // The panel the operator reads without the transcript: an Autonomous session keeps a status artifact of its plan.
+  assert.match(on, /Nobody waits to approve it, so do not stop for an answer\. Keep a `status` markdown artifact of the goal, the plan and what is running now, upserted with `artifact` as the work moves, so the operator can follow this session from the Artifacts panel\./u);
 });
 
 test("the coordination section is composed for each request, so a compacted history still reads it", async () => {
@@ -121,4 +123,14 @@ test("the coordination section is composed for each request, so a compacted hist
   assert.match(rendered, /## Coordination\nGroup «hui», requirement revision r3\./u, "a chief and an executing session carry the group's live status");
   prompt.coordinationFor = async () => undefined;
   assert.doesNotMatch(await prompt.render(cwd, ["read"], conversation), /## Coordination/u, "and a session with none carries no empty heading");
+});
+
+test("the artifacts section is composed for each request, so a compacted history still reads it", async () => {
+  const prompt = new DurablePrompt(agentDir, async () => settings);
+  const conversation = 11 as Parameters<typeof prompt.render>[2];
+  prompt.artifactsFor = async () => "## Artifacts\n- `status` (markdown, v2, updated just now): Status";
+  const rendered = await prompt.render(cwd, ["read"], conversation);
+  assert.match(rendered, /## Artifacts\n- `status` \(markdown, v2, updated just now\): Status/u, "a conversation with artifacts carries what its panel shows");
+  prompt.artifactsFor = async () => undefined;
+  assert.doesNotMatch(await prompt.render(cwd, ["read"], conversation), /## Artifacts/u, "and a conversation that published none carries no empty heading");
 });

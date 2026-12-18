@@ -115,7 +115,7 @@ const HUI_TOOL_CONTRIBUTIONS: Record<string, Contribution> = {
  * `before_agent_start` follow PI's, already tagged, in `extension_sections`. */
 const SECTION_KEYS = [
   "preamble", "tools", "rules", "docs", "addendum", "project_context", "skills", "cwd", "extension_sections",
-  "mcp_servers", "hui_presentation", "hui_tools", "hui_tool_guidelines", "hui_chief", "hui_factory_leader", "hui_goal", "hui_coordination", "hui_extensions", "hui_ultra",
+  "mcp_servers", "hui_presentation", "hui_tools", "hui_tool_guidelines", "hui_chief", "hui_factory_leader", "hui_goal", "hui_artifacts", "hui_coordination", "hui_extensions", "hui_ultra",
   "hui_autonomous",
 ] as const;
 const KNOWN_SECTIONS = new Set<string>(SECTION_KEYS);
@@ -192,7 +192,7 @@ export function autonomousSection(
   const shape = supervisedByChief
     ? `Write it for the chief who supervises you, following the \`technical-writing\` skill: short declarative sentences, one thought per sentence, no filler, no formatting tells, no wall of text. A chief reads text and cannot see a widget, so the plan is text; a \`mermaid\` diagram or a table stays readable to them. Give ${planParts}.`
     : `Give the plan the form that helps its supervisor judge the change, in prose that follows the \`technical-writing\` skill: short declarative sentences, one thought per sentence, no filler, no formatting tells, no wall of text. A change to a screen, a control or a layout gets a before/after card with \`show_widget\`, following the \`visualize\` skill: the current screen and the planned one, drawn small side by side. A change to how parts fit, flow or move between states gets a \`mermaid\` diagram. A comparison or a set of numbers gets a table or a chart. When none of those explains the change better than words, a short text plan is the right plan: do not force a picture. Whatever the form, the plan gives ${planParts}, and keeps in prose only what the picture cannot show.`;
-  const plan = `1. Plan, then go. Investigate enough to plan, then state the plan in your reply before you implement it: the title, the summary and the plan itself. ${shape} Nobody waits to approve it, so do not stop for an answer.`;
+  const plan = `1. Plan, then go. Investigate enough to plan, then state the plan in your reply before you implement it: the title, the summary and the plan itself. ${shape} Nobody waits to approve it, so do not stop for an answer. Keep a \`status\` markdown artifact of the goal, the plan and what is running now, upserted with \`artifact\` as the work moves, so the operator can follow this session from the Artifacts panel.`;
   const after = "2. Execute the plan you stated, then run the checks or measurements that prove it.";
   return [
     "## Autonomous mode",
@@ -245,6 +245,10 @@ export class DurablePrompt {
   coordinationFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
   /** The active goal of the conversation's session, as its own prompt section. The Durable host answers. */
   goalFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
+  /** The `## Artifacts` section of a conversation that has published artifacts: what its panel shows the operator and
+   * how fresh each one stands. Read on every request, never cached, so a compacted conversation still knows what it
+   * published. The Durable host answers. */
+  artifactsFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
   /** The enabled MCP connectors section for this conversation. The Durable host answers. */
   mcpServersFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
   /** The PR-lead section of a session a chief created, if it is one. The Durable host answers. */
@@ -391,6 +395,8 @@ export class DurablePrompt {
     });
     const goal = conversationId === undefined ? undefined : await this.goalFor(conversationId);
     if (goal) base.sections = { ...base.sections, hui_goal: goal };
+    const artifacts = conversationId === undefined ? undefined : await this.artifactsFor(conversationId);
+    if (artifacts) base.sections = { ...base.sections, hui_artifacts: artifacts };
     const mcpServers = conversationId === undefined ? undefined : await this.mcpServersFor(conversationId);
     if (mcpServers) base.sections = { ...base.sections, mcp_servers: mcpServers };
     const coordination = conversationId === undefined ? undefined : await this.coordinationFor(conversationId);
