@@ -66,6 +66,9 @@ export type FactorySettingsProps = {
   onCheckSelection: (request: { pool?: string; pipeline?: string; group?: string }) => void;
   onChangeNodeRoute: (node: string, route: string) => void;
   onSaveGroupFactory: (group: string, defaults: SessionGroupFactoryDefaults) => void;
+  /** The pipeline names each group resolves: the global layers plus that group's own repository's document. A group
+   * whose entry is absent — nothing read for it yet — may bind any pipeline the page lists. */
+  groupPipelines: Readonly<Record<string, readonly string[]>>;
 };
 
 /** A pool's draft rows, from the gateway's pools: the text its form edits. */
@@ -211,8 +214,8 @@ export function renderFactorySettingsPage(props: FactorySettingsProps): Template
     ${renderSettingsSection({
       section: "pipelines",
       heading: "Pipelines",
-      description: "The pipelines the factory resolves, lowest precedence first: a built-in, a file under the factory's pipelines directory, then a repository's own .hui/factory.yaml.",
-      actions: renderSettingsAction({ label: "Refresh", size: "sm", onClick: () => props.onRefreshPipelines() }),
+      description: "The pipelines the factory resolves, lowest precedence first: a built-in, a file under the factory's pipelines directory, then each group's own repository at .hui/factory.yaml.",
+      actions: renderSettingsAction({ label: "Refresh", size: "sm", testId: "settings-pipelines-refresh", onClick: () => props.onRefreshPipelines() }),
       body: props.pipelinesError
         ? renderSettingsState({ kind: "error", content: props.pipelinesError, retry: { label: "Try again", onClick: () => props.onRefreshPipelines() } })
         : props.pipelines.length === 0
@@ -249,6 +252,12 @@ export function renderFactorySettingsPage(props: FactorySettingsProps): Template
         ? renderSettingsState({ kind: "empty", content: "No session group has a project directory yet." })
         : html`${props.groups.map((group) => {
             const factory = group.factory ?? {};
+            // A group's own binding is what it can resolve, so a pipeline only another repository carries is never offered;
+            // the pipeline already saved stays drawn even when this read has not answered for that repository.
+            const own = props.groupPipelines[group.label];
+            const bindable = own === undefined
+              ? props.pipelines
+              : props.pipelines.filter((pipeline) => own.includes(pipeline.name) || pipeline.name === factory.pipeline);
             return renderSettingsForm({
               data: { "data-factory-group": group.label },
               onSubmit: (event: SubmitEvent) => {
@@ -260,7 +269,7 @@ export function renderFactorySettingsPage(props: FactorySettingsProps): Template
               body: html`
                 ${renderSettingsRow({ title: group.label, description: group.cwd ?? renderSettingsMuted("No directory stated"), control: renderSettingsValue(factory.pipeline ?? "Default pipeline") })}
                 ${renderSettingsRow({ title: "Repository", description: "A lane from this group works here unless the launch names its own.", control: renderSettingsInput({ label: `${group.label} repository`, name: "factoryCwd", value: factory.cwd ?? "", spellcheck: false, placeholder: group.cwd ?? "/abs/path", disabled: props.groupPending }) })}
-                ${renderSettingsRow({ title: "Pipeline", control: renderSettingsChoice({ label: `${group.label} pipeline`, value: factory.pipeline ?? "", disabled: props.groupPending, options: [{ value: "", label: "Default pipeline" }, ...props.pipelines.map((pipeline) => ({ value: pipeline.name, label: pipeline.name }))], onChange: (value) => props.onSaveGroupFactory(group.label, { ...factory, pipeline: value }) }) })}
+                ${renderSettingsRow({ title: "Pipeline", control: renderSettingsChoice({ label: `${group.label} pipeline`, value: factory.pipeline ?? "", disabled: props.groupPending, options: [{ value: "", label: "Default pipeline" }, ...bindable.map((pipeline) => ({ value: pipeline.name, label: pipeline.name }))], onChange: (value) => props.onSaveGroupFactory(group.label, { ...factory, pipeline: value }) }) })}
                 ${renderSettingsRow({ title: "Worker pool", control: renderSettingsChoice({ label: `${group.label} worker pool`, value: factory.pool ?? "", disabled: props.groupPending, options: [{ value: "", label: "Default pool" }, ...props.pools.map((pool) => ({ value: pool.name, label: pool.name }))], onChange: (value) => props.onSaveGroupFactory(group.label, { ...factory, pool: value }) }) })}
                 ${renderSettingsRow({ title: "Own worktree", description: "One checkout and one branch per lane.", control: renderSettingsSwitch({ label: `${group.label} own worktree`, checked: factory.worktree !== false, disabled: props.groupPending, onChange: (checked) => props.onSaveGroupFactory(group.label, { ...factory, worktree: checked }) }) })}
                 <div class="factory-settings__actions">${renderSettingsAction({ label: "Save this group", size: "sm", submit: true, disabled: props.groupPending })}</div>`,

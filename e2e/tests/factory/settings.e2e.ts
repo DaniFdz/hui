@@ -1,5 +1,7 @@
 /** Settings → Factory: the pools it reads and writes through the factory's own routes, the pipelines it names, and a
  * group's Factory defaults (FACTORY-007). Every route here is the isolated fixture gateway's real one. */
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 
@@ -40,6 +42,57 @@ test("Settings → Factory reads the pools, saves one and names the pipelines it
   // The node routes offer the pipeline's own route and every configured model route.
   await expect(screen.getByText("Node routes", { exact: true })).toBeVisible();
   await expect(hui.picker(screen, { prefix: "Plan route" })).toBeVisible();
+});
+
+test("Settings → Factory lists a group's own repository pipeline and refuses a broken file with the gateway's sentence", { tags: ["FACTORY-007"], platforms: ["web"] }, async ({ screen, hui }) => {
+  await enableFactory(hui);
+  // The workspace is the one the launcher seeds for every test, so this file is removed again whatever happens below.
+  const file = join(hui.workspace, ".hui", "factory.yaml");
+  await mkdir(dirname(file), { recursive: true });
+  try {
+    await writeFile(file, [
+      "name: sandbox-audit",
+      "description: The repository's own lane",
+      "stages:",
+      "  - id: plan",
+      "    skill: factory-plan",
+      "  - id: implement",
+      "    skill: factory-implement",
+      "",
+    ].join("\n"), "utf8");
+    await hui.api("POST", "/__hui/session-groups", { name: "Repo Layers", cwd: hui.workspace });
+
+    await hui.open("/settings/factory");
+    await hui.settingsPages();
+    const page = screen.getByTestId("settings-page");
+    // The repository's document is listed with its own source, which only a read carrying the group's repository gets.
+    await expect.poll(async () => hui.textOf(page)).toContain("sandbox-audit");
+    await expect.poll(async () => hui.textOf(page)).toContain("The repository's own lane");
+    const listed = await hui.measure("[data-testid='settings-page'] [data-factory-pipeline='sandbox-audit']");
+    expect(listed.length).toBe(1);
+    expect(listed[0]!.text).toContain("repo");
+
+    // A broken repository file is refused naming the file and the field, never drawn as an empty list.
+    await writeFile(file, [
+      "name: sandbox-audit",
+      "stages:",
+      "  - id: plan",
+      "    skill: factory-plan",
+      "  - id: implement",
+      "    skill: factory-implement",
+      "    typo_key: 1",
+      "",
+    ].join("\n"), "utf8");
+    await screen.getByTestId("settings-pipelines-refresh").tap();
+    await expect.poll(async () => (await hui.measure("[data-testid='settings-page'] [data-settings-state='error']"))[0]?.text ?? "")
+      .toContain('unknown key "typo_key" in stages[1]');
+    const refused = await hui.measure("[data-testid='settings-page'] [data-settings-state='error']");
+    expect(refused[0]!.text).toContain(join(hui.workspace, ".hui", "factory.yaml"));
+    expect(await hui.measure("[data-testid='settings-page'] [data-factory-pipeline]")).toEqual([]);
+  } finally {
+    await rm(file, { force: true });
+    await rm(join(hui.workspace, ".hui"), { recursive: true, force: true });
+  }
 });
 
 test("a group's Factory defaults save through the session-group route and say so", { tags: ["FACTORY-007"], platforms: ["web"] }, async ({ screen, hui }) => {

@@ -39,6 +39,7 @@ import type {
   FactoryWorkerPool, FactoryWorkerSelection,
 } from "../api/schema/factory.ts";
 import { answerDecisionPayload, laneSummaryOf } from "../lib/factory/control-room.ts";
+import type { FactoryPipelineQuery } from "../lib/factory/pipeline-query.ts";
 import {
   EMPTY_SEND_FORM, formFromDraftSpec, laneRequestFromSendForm, sendFailedNotice, sendLaunchedNotice, undoSendForm,
   updateSendForm, validateSendForm,
@@ -154,6 +155,9 @@ export class FactoryController implements ReactiveController {
   memoryError = "";
   pipelines: readonly FactoryPipelineInfo[] = [];
   pipelinesError = "";
+  /** The pipeline names each read answered, keyed by the repository it named (`""` for the global layers): what one
+   * group's own layer resolves, so a group is never offered a pipeline only another repository carries. */
+  pipelineLayers: Readonly<Record<string, readonly string[]>> = {};
   pools: readonly FactoryWorkerPool[] = [];
   poolsError = "";
   poolsSaving = false;
@@ -188,6 +192,8 @@ export class FactoryController implements ReactiveController {
   #started = false;
   /** One request id per card and answer. */
   #answerRequests = new Map<string, AnswerRequest>();
+  /** Counts pipeline reads, so an answer overtaken by a later read is dropped instead of overwriting it. */
+  #pipelineRead = 0;
   /** The session Send to Factory drafts from, and the step that failed, so Retry re-runs that step. */
   #sendSessionId: string | undefined;
   #sendFailedStep: "compile" | "launch" | undefined;
@@ -701,15 +707,60 @@ export class FactoryController implements ReactiveController {
   loadPipelines = async (query: { cwd?: string; group?: string } = {}): Promise<void> => {
     if (!this.active) return;
     const signal = this.#abort.signal;
+    const sequence = ++this.#pipelineRead;
     try {
       const response = await this.#deps.fetchPipelines(query, signal);
-      if (signal.aborted) return;
+      if (signal.aborted || sequence !== this.#pipelineRead) return;
       this.pipelines = response.pipelines;
       this.pipelinesError = "";
+      this.pipelineLayers = { [query.cwd ?? ""]: response.pipelines.map((pipeline) => pipeline.name) };
     } catch (error) {
-      if (aborted(signal, error)) return;
+      if (aborted(signal, error) || sequence !== this.#pipelineRead) return;
+      // A list read for another group or repository is not this read's answer: the picker offers no pipeline it could
+      // not resolve, and the sentence naming the file stands in for the list.
+      this.pipelines = [];
+      this.pipelineLayers = {};
       this.pipelinesError = MESSAGE(error);
     }
+    this.#host.requestUpdate();
+  };
+
+  /**
+   * Reads every layer a screen names at once — Settings → Factory asks for the global layers and then each group's own
+   * repository — and merges the answers the way the gateway layers its own files: a repository's document replaces the
+   * entry of the same name wholesale, and every other entry is kept once. A failed read keeps its sentence in
+   * `pipelinesError`, which Settings → Factory draws in place of the list, so a bad repository file never passes for an
+   * empty success. The newer read always wins: an answer that lands after a later read is dropped.
+   */
+  loadPipelinesFor = async (queries: readonly FactoryPipelineQuery[]): Promise<void> => {
+    if (!this.active) return;
+    const signal = this.#abort.signal;
+    const sequence = ++this.#pipelineRead;
+    const reads = queries.map((query) => this.#deps.fetchPipelines(query, signal).then(
+      (response) => ({ ok: true as const, pipelines: response.pipelines }),
+      (error: unknown) => ({ ok: false as const, error }),
+    ));
+    const results = await Promise.all(reads);
+    if (signal.aborted || sequence !== this.#pipelineRead) return;
+    const merged: FactoryPipelineInfo[] = [];
+    const layers: Record<string, readonly string[]> = {};
+    let failure = "";
+    for (const [index, result] of results.entries()) {
+      if (!result.ok) {
+        if (aborted(signal, result.error)) return;
+        if (!failure) failure = MESSAGE(result.error);
+        continue;
+      }
+      layers[queries[index]?.cwd ?? ""] = [...new Set(result.pipelines.map((pipeline) => pipeline.name))];
+      for (const pipeline of result.pipelines) {
+        const at = merged.findIndex((each) => each.name === pipeline.name);
+        if (at < 0) merged.push(pipeline);
+        else if (pipeline.source === "repo") merged[at] = pipeline;
+      }
+    }
+    this.pipelines = merged;
+    this.pipelineLayers = layers;
+    this.pipelinesError = failure;
     this.#host.requestUpdate();
   };
 
