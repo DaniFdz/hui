@@ -197,9 +197,10 @@ reads another lane's context.
   follows their methods: the pack's `delegate` for a brief with a named scope and evidence, its `verify` for
   proving a claim. They are never added to `bundledSkills` or to a session's skill offer.
 - **It composes each node's brief.** The brief carries the node's `SKILL.md` body, the path of the lane's spec,
-  the artifact paths the node's YAML `reads` list names, and one line naming the loop-back when the node is
-  entered on one. A custom node gets the identical brief shape: its `SKILL.md` is its behaviour and the YAML is
-  its wiring.
+  the artifact paths the node's YAML `reads` list names, the artifact kinds the stage's YAML `artifacts` list
+  declares (expected outputs, never an advance gate), and one line naming the loop-back when the node is entered
+  on one. A custom node gets the identical brief shape: its `SKILL.md` is its behaviour and the YAML is its
+  wiring.
 - **It judges the evidence; the gateway checks the shape.** The leader reads the attempt's `report.md` and
   `state.yaml`, the command logs and screenshots in the lane's artifacts, and the pull request the lane opened,
   and its verdict — `advance`, `loop_back` or `escalate`, with a one-line reason — is recorded in the lane
