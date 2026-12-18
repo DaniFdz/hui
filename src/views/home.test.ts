@@ -1564,17 +1564,15 @@ test("New Session draws the mode it will start on as one two-way switch, and a c
       const pressed = value === mode;
       assert.ok(html.includes(`class="new-session-page__autonomy-option" data-autonomy-option=${value} aria-pressed=${pressed} ?disabled= data-hui-tooltip=${AUTONOMY_DESCRIPTIONS[value]} @click=>${text}</button>`), `${mode} draws ${value} as ${pressed ? "pressed" : "unpressed"}: ${label}`);
     }
-    // The line under the switch says what the mode it starts on does, so the two words are never a choice whose
-    // consequence is hidden, and it is announced when the choice moves.
-    assert.ok(html.includes(`</div> <p class="new-session-page__autonomy-hint" aria-live="polite">${AUTONOMY_DESCRIPTIONS[mode]}</p>`), `${mode} shows its own sentence under the switch`);
+    // No sentence is printed under the switch: a line there made the chip row taller than its other picks and pushed
+    // the checkout pick onto a line of its own.
+    assert.doesNotMatch(html, /new-session-page__autonomy-hint/u, `${mode} prints no sentence under the switch`);
   }
   assert.doesNotMatch(autonomous, /<details[^>]*new-session-page__autonomy/u, "the switch opens nothing");
   const starting = await form({ launchAutonomous: "autonomous", launching: true });
   const switchMarkup = starting.slice(starting.indexOf('data-testid="new-session-autonomy-switch"'), starting.indexOf("</div>", starting.indexOf('data-testid="new-session-autonomy-switch"')));
   assert.equal(switchMarkup.match(/\?disabled=true/gu)?.length, 2, "every mode is disabled while the form is starting");
-  // The hint sits under the pill rather than inside the group, so it never reads as a fourth choice, and the options
-  // keep their own words as their names: no second label is invented for them.
-  assert.doesNotMatch(switchMarkup, /new-session-page__autonomy-hint/u, "the hint is under the switch, not inside it");
+  // Each option keeps its own words as its name: no second label is invented for them.
   assert.doesNotMatch(switchMarkup, /autonomy-option[^>]*aria-label/u, "an option is named by its own word");
 
   // One click reports the choice and the mode already on sticks nothing: there is no menu to close and no chip to refocus.
@@ -1598,15 +1596,41 @@ test("New Session draws the mode it will start on as one two-way switch, and a c
   assert.match(styles, /\.new-session-page__autonomy-option\[aria-pressed="true"\] \{[^}]*border-color: var\(--border-strong\);\s*background: var\(--card\);\s*color: var\(--text-strong\);[^}]*font-weight: 600;/su);
   assert.match(styles, /\.new-session-page__autonomy-option\[aria-pressed="true"\]\[data-autonomy-option="autonomous"\] \{ color: var\(--warn\); \}/u);
   assert.doesNotMatch(styles, /new-session-page__autonomy-dot/u);
-  // The phone's own sizing keeps the three options tappable under a column of chips.
+  // The phone's own sizing keeps the options tappable under a column of chips.
   assert.match(styles, /@media \(max-width: 560px\) \{\s*\.new-session-page__autonomy-option \{ min-height: 28px; padding: 0 11px; font-size: 12.5px; \}/u);
-  // The wrapper holds the pill above its muted hint, and on the phone's card the pair takes the row the switch took.
+  // The pill is one item in the chip row, with nothing wrapped around it or printed under it, so the row keeps the
+  // height of its other picks; on the phone's card it takes the whole row with an even column per option.
   const shellStyles = readStyles("../styles/openclaw-shell.css");
-  assert.match(shellStyles, /\.new-session-page__autonomy \{ display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; max-width: 100%; \}/u);
-  assert.match(shellStyles, /\.new-session-page__autonomy-hint \{ max-width: 24rem; margin: 0; color: var\(--muted\); font-size: 11px; line-height: 1\.45; \}/u);
-  assert.match(shellStyles, /\.new-session-page__triggers \.new-session-page__autonomy \{ grid-area: 3 \/ 1 \/ 4 \/ 3; width: 100%; \}/u);
-  assert.match(shellStyles, /\.new-session-page__autonomy-hint \{ max-width: none; \}/u, "the hint takes the phone card's whole width");
-  assert.match(shellStyles, /@media \(max-width: 560px\) \{\s*\.new-session-page__autonomy-hint \{ font-size: 11\.5px; \}/u);
+  assert.doesNotMatch(shellStyles, /new-session-page__autonomy/u, "nothing in the shell wraps the switch or prints under it");
+  assert.match(styles, /\.new-session-page__triggers \.new-session-page__autonomy-switch \{ grid-area: 3 \/ 1 \/ 4 \/ 3; display: grid; grid-auto-flow: column; grid-auto-columns: minmax\(0, 1fr\); width: 100%; \}/u, "the phone's card gives every option an even cut of the row");
+});
+
+test("the checkout pick names a worktree in one word, and every long name in the chip row ellipsises at its cap", async () => {
+  const styles = readStyles("../styles/openclaw-launch.css");
+  const gitCheckout = { available: true, headBranch: "release/1.0", defaultBranch: "main", branches: ["main", "release/1.0"] };
+  const form = (overrides: Record<string, unknown> = {}) => renderWorkerSession("idle", {
+    session: undefined, groups: [], workers: [], directorySuggestions: [], launchModels: [OPUS], launchModel: OPUS,
+    gitCheckout, workspaceBaseRef: "release/1.0", ...overrides,
+  });
+
+  // A worktree's trigger reads the mode alone: the ref it branches from stays in the popover's From field and in the
+  // accessible name, so a long branch never stretches the row.
+  const worktree = await form({ workspaceWorktree: true });
+  assert.ok(worktree.includes("aria-label=Checkout: Worktree from release/1.0"), "the accessible name keeps the ref it branches from");
+  assert.ok(worktree.includes('<span class="new-session-page__trigger-label">Worktree</span>'), "the pill says Worktree alone");
+  assert.ok(!worktree.includes("New worktree from"), "no sentence under or inside the pill");
+  // The current checkout names the branch it switches to, and its accessible name is that branch.
+  const current = await form({ workspaceWorktree: false });
+  assert.ok(current.includes("aria-label=Checkout: release/1.0"));
+  assert.ok(current.includes('<span class="new-session-page__trigger-label">release/1.0</span>'));
+
+  // Every name in the row gives way to the controls beside it: the worker's name and the checkout ref use the trigger
+  // label's own ellipsis, the group's value keeps its cap, and the path clips inside its own field.
+  const worker = await form({ launchWorkers: [{ id: "w", name: "a-worker-with-a-very-long-name", state: "connected" }], launchWorker: "w" });
+  assert.ok(worker.includes('<span class="new-session-page__trigger-label" data-launch-worker>a-worker-with-a-very-long-name</span>'), "the worker's name is a capped label");
+  assert.match(styles, /\.new-session-page__triggers \.new-session-page__trigger-label \{ max-width: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/u);
+  assert.match(styles, /\.new-session-page__group-value \{ max-width: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/u);
+  assert.match(styles, /\.new-session-page__directory-picker > input \{ width: 100%; min-width: 0; text-overflow: ellipsis; \}/u);
 });
 
 test("each activity stretch draws one activity trail whose steps wait for the reader", () => {

@@ -29,7 +29,7 @@ test("a worktree session on a worker is made there, from that machine's branches
   await expect(checkout).toHaveText("main");
   await checkout.tap();
   await screen.getByText("New worktree", { exact: true }).tap();
-  await expect(checkout).toHaveText("New worktree from main");
+  await expect(checkout).toHaveText("Worktree");
 
   // Its popover stays open for a second choice; Escape leaves it so Start is reachable.
   await screen.getByPlaceholder("What should this session work on?").fill("Work in a worktree on the worker");
