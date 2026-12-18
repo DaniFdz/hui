@@ -23,7 +23,7 @@ test("the chat header no longer shows Send to Factory, and Follow-ups launch a p
 
   const dialog = screen.getByTestId("factory-new-lane-dialog");
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByLabel("Spec")).toHaveValue(/Drop the legacy reader/u);
+  await expect(dialog.getByLabel("Prompt")).toHaveValue(/Drop the legacy reader/u);
 
   const launching = await hui.intercept("POST", /\/__hui\/factory\/lanes$/u);
   await dialog.getByTestId("factory-new-lane-submit").tap();

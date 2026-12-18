@@ -165,6 +165,8 @@ export type FactoryRouteDeps = {
   readSessions?: () => Promise<readonly CrewSessionRecord[]>;
   /** One live session's context bar, as `LiveSessions.currentUsage` reports it. */
   usage?: (sessionId: string) => CrewContextWindow | undefined;
+  /** One live session's cumulative USD cost and token totals (for rolling up leader + subagent spend). */
+  sessionCost?: (sessionId: string) => { costUsd?: number; tokens?: number } | undefined;
   /** The distilled project memory directory; defaults to `FACTORY_MEMORY_DIR`. */
   memoryDir?: () => string;
 };
@@ -257,6 +259,20 @@ async function readOptionalBody(request: RouteRequest, maxBytes: number): Promis
  * already projected so the Control Room draws real role hand-offs without N+1 lane reads. */
 function laneSummary(lane: FactoryLane) {
   const loops = Object.values(lane.loopCounts).reduce((total, count) => total + (Number.isFinite(count) ? count : 0), 0);
+  const stageCost = lane.stageRuns.reduce((sum, run) => sum + (typeof run.costUsd === "number" && Number.isFinite(run.costUsd) ? run.costUsd : 0), 0);
+  const stageTokens = lane.stageRuns.reduce((sum, run) => sum + (typeof run.tokens === "number" && Number.isFinite(run.tokens) ? run.tokens : 0), 0);
+  const leaderCostUsd = typeof lane.leaderCostUsd === "number" && Number.isFinite(lane.leaderCostUsd) ? lane.leaderCostUsd : undefined;
+  const subagentCostUsd = typeof lane.subagentCostUsd === "number" && Number.isFinite(lane.subagentCostUsd)
+    ? lane.subagentCostUsd
+    : stageCost > 0 ? stageCost : undefined;
+  const costUsd = typeof lane.costUsd === "number" && Number.isFinite(lane.costUsd)
+    ? lane.costUsd
+    : (leaderCostUsd !== undefined || subagentCostUsd !== undefined)
+      ? (leaderCostUsd ?? 0) + (subagentCostUsd ?? 0)
+      : undefined;
+  const totalTokens = typeof lane.totalTokens === "number" && Number.isFinite(lane.totalTokens)
+    ? lane.totalTokens
+    : stageTokens > 0 ? stageTokens : undefined;
   const timeline = lane.stageRuns.slice(-24).map((run) => ({
     id: run.id,
     stageId: run.stageId,
@@ -290,6 +306,10 @@ function laneSummary(lane: FactoryLane) {
     ...(lane.worker !== undefined ? { worker: lane.worker } : {}),
     ...(lane.workerPool !== undefined ? { workerPool: lane.workerPool } : {}),
     ...(lane.worktree !== undefined ? { worktree: { ...lane.worktree } } : {}),
+    ...(costUsd !== undefined ? { costUsd } : {}),
+    ...(leaderCostUsd !== undefined ? { leaderCostUsd } : {}),
+    ...(subagentCostUsd !== undefined ? { subagentCostUsd } : {}),
+    ...(totalTokens !== undefined ? { totalTokens } : {}),
     ...(lane.waitingDecisionId !== undefined ? { waitingDecisionId: lane.waitingDecisionId } : {}),
     ...(lane.leaderSessionId !== undefined ? { leaderSessionId: lane.leaderSessionId } : {}),
     ...(lane.pausedAt !== undefined ? { pausedAt: lane.pausedAt } : {}),
@@ -429,9 +449,73 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
   const followupStore = deps.followups.store;
   const followupEngine = deps.followups.engine;
 
+  /** Live cost & token rollup across one lane's leader session and all descendant worker/subagent sessions. */
+  async function liveCostsByLane(lanes: readonly FactoryLane[]): Promise<Map<string, { costUsd: number; leaderCostUsd: number; subagentCostUsd: number; totalTokens: number }>> {
+    const out = new Map<string, { costUsd: number; leaderCostUsd: number; subagentCostUsd: number; totalTokens: number }>();
+    if (!deps.sessionCost || !deps.readSessions) return out;
+    const records = await deps.readSessions().catch(() => []);
+    if (records.length === 0) return out;
+    const children = new Map<string, string[]>();
+    for (const rec of records) {
+      if (!rec.parentId || rec.parentId === rec.id) continue;
+      const list = children.get(rec.parentId) ?? [];
+      list.push(rec.id);
+      children.set(rec.parentId, list);
+    }
+    for (const lane of lanes) {
+      const root = lane.leaderSessionId;
+      if (!root) continue;
+      let leaderCostUsd = 0;
+      let subagentCostUsd = 0;
+      let totalTokens = 0;
+      let sawAny = false;
+      const seen = new Set<string>();
+      const walk = (id: string, isRoot: boolean, depth: number) => {
+        if (seen.has(id) || depth > 16) return;
+        seen.add(id);
+        const sample = deps.sessionCost?.(id);
+        if (sample) {
+          if (typeof sample.costUsd === "number" && Number.isFinite(sample.costUsd) && sample.costUsd > 0) {
+            sawAny = true;
+            if (isRoot) leaderCostUsd += sample.costUsd;
+            else subagentCostUsd += sample.costUsd;
+          }
+          if (typeof sample.tokens === "number" && Number.isFinite(sample.tokens) && sample.tokens > 0) {
+            sawAny = true;
+            totalTokens += sample.tokens;
+          }
+        }
+        for (const child of children.get(id) ?? []) walk(child, false, depth + 1);
+      };
+      walk(root, true, 0);
+      if (sawAny) {
+        out.set(lane.id, { costUsd: leaderCostUsd + subagentCostUsd, leaderCostUsd, subagentCostUsd, totalTokens });
+      }
+    }
+    return out;
+  }
+
+  /** Merge live session-tree cost into a lane clone without mutating the store. */
+  function withLiveCost(lane: FactoryLane, live: { costUsd: number; leaderCostUsd: number; subagentCostUsd: number; totalTokens: number } | undefined): FactoryLane {
+    if (!live) return lane;
+    const stageCost = lane.stageRuns.reduce((sum, run) => sum + (typeof run.costUsd === "number" && Number.isFinite(run.costUsd) ? run.costUsd : 0), 0);
+    const leaderCostUsd = Math.max(lane.leaderCostUsd ?? 0, live.leaderCostUsd);
+    const subagentCostUsd = Math.max(lane.subagentCostUsd ?? stageCost, live.subagentCostUsd);
+    const costUsd = Math.max(lane.costUsd ?? 0, leaderCostUsd + subagentCostUsd);
+    const totalTokens = Math.max(lane.totalTokens ?? 0, live.totalTokens);
+    return {
+      ...lane,
+      ...(costUsd > 0 ? { costUsd } : {}),
+      ...(leaderCostUsd > 0 ? { leaderCostUsd } : {}),
+      ...(subagentCostUsd > 0 ? { subagentCostUsd } : {}),
+      ...(totalTokens > 0 ? { totalTokens } : {}),
+    };
+  }
+
   async function stateResponse() {
     const state = await deps.store.read();
-    const lanes = state.lanes.map(laneSummary);
+    const liveCosts = await liveCostsByLane(state.lanes);
+    const lanes = state.lanes.map((lane) => laneSummary(withLiveCost(lane, liveCosts.get(lane.id))));
     const decisions = sortDecisionQueue(state.decisions);
     const followups = sortFollowups(state.followups);
     const count = (status: FactoryLaneStatus): number => lanes.filter((lane) => lane.status === status).length;
@@ -456,8 +540,10 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
   /** The lane record, its decisions and its newest artifacts, as the one-lane route answers. */
   async function laneBody(id: string) {
     const state = await deps.store.read();
-    const lane = state.lanes.find((each) => each.id === id);
-    if (!lane) throw new FactoryNotFoundError(`Unknown factory lane: ${id}`);
+    const found = state.lanes.find((each) => each.id === id);
+    if (!found) throw new FactoryNotFoundError(`Unknown factory lane: ${id}`);
+    const liveCosts = await liveCostsByLane([found]);
+    const lane = withLiveCost(found, liveCosts.get(found.id));
     const decisions = sortDecisionQueue(state.decisions.filter((decision) => decision.laneId === id));
     const artifacts = state.artifacts.filter((artifact) => artifact.laneId === id).slice(-FACTORY_LANE_ARTIFACT_LIMIT).reverse();
     return { lane, decisions, artifacts };

@@ -14,6 +14,7 @@ export type FactoryLanesProps = {
   decisions: readonly FactoryDecision[];
   busyDecisionIds: ReadonlySet<string>;
   onOpenLane: (id: string) => void;
+  onOpenNewLane: () => void;
   onAnswerDecision: (decisionId: string, answer: { optionId?: string; text?: string }) => void;
 };
 
@@ -24,6 +25,7 @@ export function renderFactoryLanes(props: FactoryLanesProps): TemplateResult {
     .decisions=${props.decisions}
     .busyDecisionIds=${props.busyDecisionIds}
     .onOpenLane=${props.onOpenLane}
+    .onOpenNewLane=${props.onOpenNewLane}
     .onAnswerDecision=${props.onAnswerDecision}
   ></hui-factory-task-lanes>`;
 }

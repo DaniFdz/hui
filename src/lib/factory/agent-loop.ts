@@ -14,6 +14,13 @@ import { groupLabel, laneStageLabel, laneWorktreeLabel, stageRunRoleLabel } from
 
 export type AgentLoopStepStatus = "queued" | "running" | "waiting" | "done" | "failed";
 
+export type AgentLoopContextPart = {
+  id: string;
+  label: string;
+  tokens: number;
+  tone: "system" | "tools" | "files" | "conversation";
+};
+
 export type AgentLoopStep = {
   id: string;
   index: number;
@@ -24,6 +31,11 @@ export type AgentLoopStep = {
   summary: string;
   timeMs: number;
   tokens: number | undefined;
+  costUsd: number | undefined;
+  contextUsed: number | undefined;
+  contextWindow: number;
+  contextPercent: number | undefined;
+  contextParts: readonly AgentLoopContextPart[];
   visits: number;
   tools: readonly string[];
   colorKey: "indigo" | "emerald" | "amber" | "sky" | "violet" | "rose";
@@ -59,12 +71,42 @@ export type AgentLoopModel = {
   iteration: number;
   totalTimeMs: number;
   totalTokens: number | undefined;
+  totalCostUsd: number | undefined;
+  leaderCostUsd: number | undefined;
+  subagentCostUsd: number | undefined;
   statusLabel: string;
   statusTone: "accent" | "warn" | "ok" | "danger" | "muted";
   steps: readonly AgentLoopStep[];
   loops: readonly AgentLoopBack[];
   artifacts: readonly AgentLoopArtifactTile[];
 };
+
+const DEFAULT_CONTEXT_WINDOW = 200_000;
+
+function partTone(id: string): AgentLoopContextPart["tone"] {
+  const token = id.toLowerCase();
+  if (token.includes("sys")) return "system";
+  if (token.includes("tool")) return "tools";
+  if (token.includes("file") || token.includes("read") || token.includes("artifact")) return "files";
+  return "conversation";
+}
+
+/** Build the AffectUI Context Window cell matrix (`totalCells` cells colored by category, rest empty). */
+export function buildContextCells(
+  parts: readonly AgentLoopContextPart[],
+  limit: number,
+  totalCells = 120,
+): readonly (AgentLoopContextPart["tone"] | "empty")[] {
+  const cells: (AgentLoopContextPart["tone"] | "empty")[] = [];
+  const safeLimit = Math.max(1, limit);
+  for (const part of parts) {
+    if (part.tokens <= 0) continue;
+    const share = Math.max(1, Math.round((part.tokens / safeLimit) * totalCells));
+    for (let i = 0; i < share && cells.length < totalCells; i += 1) cells.push(part.tone);
+  }
+  while (cells.length < totalCells) cells.push("empty");
+  return cells;
+}
 
 const STEP_COLORS: readonly AgentLoopStep["colorKey"][] = ["indigo", "emerald", "amber", "sky", "violet", "rose"];
 
@@ -181,6 +223,8 @@ export function buildAgentLoop(
   let totalTimeMs = 0;
   let totalTokens = 0;
   let hasTokens = false;
+  let stageCostTotal = 0;
+  let hasStageCost = false;
 
   const steps: AgentLoopStep[] = stages.map((stage, index) => {
     const runs = runsByStage.get(stage.id) ?? [];
@@ -197,23 +241,49 @@ export function buildAgentLoop(
 
     let stageTokens = 0;
     let stageHasTokens = false;
+    let stageCostUsd = 0;
+    let stageHasCost = false;
     for (const run of runs) {
       if (typeof run.tokens === "number" && Number.isFinite(run.tokens) && run.tokens > 0) {
         stageTokens += run.tokens;
         stageHasTokens = true;
+      }
+      if (typeof run.costUsd === "number" && Number.isFinite(run.costUsd) && run.costUsd > 0) {
+        stageCostUsd += run.costUsd;
+        stageHasCost = true;
       }
     }
     if (stageHasTokens) {
       totalTokens += stageTokens;
       hasTokens = true;
     }
+    if (stageHasCost) {
+      stageCostTotal += stageCostUsd;
+      hasStageCost = true;
+    }
+
+    const contextWindow = latest?.contextWindow && latest.contextWindow > 0 ? latest.contextWindow : DEFAULT_CONTEXT_WINDOW;
+    const contextUsed = latest?.contextUsed && latest.contextUsed > 0
+      ? latest.contextUsed
+      : stageHasTokens ? Math.min(contextWindow, stageTokens) : undefined;
+    const contextPercent = contextUsed !== undefined ? Math.min(100, Math.round((contextUsed / contextWindow) * 100)) : undefined;
+    const contextParts: AgentLoopContextPart[] = latest?.contextParts && latest.contextParts.length > 0
+      ? latest.contextParts.map((part) => ({ id: part.id, label: part.label, tokens: part.tokens, tone: partTone(part.id) }))
+      : contextUsed !== undefined
+        ? [
+            { id: "system", label: "System prompt", tokens: Math.round(contextUsed * 0.08), tone: "system" },
+            { id: "tools", label: "Tools", tokens: Math.round(contextUsed * 0.14), tone: "tools" },
+            { id: "files", label: "Files & outputs", tokens: Math.round(contextUsed * 0.31), tone: "files" },
+            { id: "conversation", label: "Conversation", tokens: Math.max(0, contextUsed - Math.round(contextUsed * 0.53)), tone: "conversation" },
+          ]
+        : [];
 
     const role = latest?.role ?? stageRunRoleLabel({
       stageId: stage.id,
       skill: stage.skill,
       ...(latest?.route ? { route: latest.route } : stage.route ? { route: stage.route } : {}),
     });
-    const model = latest?.model?.trim() || latest?.route?.trim() || stage.route?.trim() || stage.routes?.[0] || "";
+    const model = latest?.model?.trim() || "";
 
     return {
       id: stage.id,
@@ -225,6 +295,11 @@ export function buildAgentLoop(
       summary: deriveRunSummary(status, latest, openDecision),
       timeMs,
       tokens: stageHasTokens ? stageTokens : undefined,
+      costUsd: stageHasCost ? stageCostUsd : undefined,
+      contextUsed,
+      contextWindow,
+      contextPercent,
+      contextParts,
       visits: lane.stageVisits[stage.id] ?? runs.length,
       tools: stageTools(stage.id, stage.skill),
       colorKey: STEP_COLORS[index % STEP_COLORS.length]!,
@@ -320,12 +395,25 @@ export function buildAgentLoop(
     };
   });
 
+  const leaderCostUsd = typeof lane.leaderCostUsd === "number" && Number.isFinite(lane.leaderCostUsd) ? lane.leaderCostUsd : undefined;
+  const subagentCostUsd = typeof lane.subagentCostUsd === "number" && Number.isFinite(lane.subagentCostUsd)
+    ? lane.subagentCostUsd
+    : hasStageCost ? stageCostTotal : undefined;
+  const totalCostUsd = typeof lane.costUsd === "number" && Number.isFinite(lane.costUsd)
+    ? lane.costUsd
+    : (leaderCostUsd !== undefined || subagentCostUsd !== undefined)
+      ? (leaderCostUsd ?? 0) + (subagentCostUsd ?? 0)
+      : undefined;
+
   return {
     title: lane.pipeline.name,
     subtitle,
     iteration,
     totalTimeMs,
-    totalTokens: hasTokens ? totalTokens : undefined,
+    totalTokens: lane.totalTokens ?? (hasTokens ? totalTokens : undefined),
+    totalCostUsd,
+    leaderCostUsd,
+    subagentCostUsd,
     statusLabel: statusInfo.label,
     statusTone: statusInfo.tone,
     steps,

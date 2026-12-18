@@ -51,9 +51,20 @@ export type TaskLaneRow = {
   badgeLabel: string;
   currentStageLabel: string | undefined;
   waitingDecisionId: string | undefined;
+  costUsd: number | undefined;
+  leaderCostUsd: number | undefined;
+  subagentCostUsd: number | undefined;
+  totalTokens: number | undefined;
   blocks: readonly TaskLaneBlock[];
   lastActivityMs: number;
 };
+
+/** Compact dollar display (`$0.04`, `$1.84`, `$12.40`). */
+export function formatUsd(usd: number | undefined): string {
+  if (usd === undefined || !Number.isFinite(usd) || usd <= 0) return "";
+  if (usd < 0.01) return `<$0.01`;
+  return `$${usd.toFixed(2)}`;
+}
 
 export type TaskLaneTick = {
   label: string;
@@ -242,6 +253,10 @@ export function buildTaskLanes(
       badgeLabel: label,
       currentStageLabel: lane.currentStageId ? laneStageLabel(lane.currentStageId) : undefined,
       waitingDecisionId: openDecision?.status === "open" ? openDecision.id : undefined,
+      costUsd: typeof lane.costUsd === "number" && Number.isFinite(lane.costUsd) ? lane.costUsd : undefined,
+      leaderCostUsd: typeof lane.leaderCostUsd === "number" && Number.isFinite(lane.leaderCostUsd) ? lane.leaderCostUsd : undefined,
+      subagentCostUsd: typeof lane.subagentCostUsd === "number" && Number.isFinite(lane.subagentCostUsd) ? lane.subagentCostUsd : undefined,
+      totalTokens: typeof lane.totalTokens === "number" && Number.isFinite(lane.totalTokens) ? lane.totalTokens : undefined,
       blocks,
       lastActivityMs: latestLaneActivityMs(lane),
     };

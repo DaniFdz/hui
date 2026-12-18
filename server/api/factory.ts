@@ -157,6 +157,14 @@ export const FactoryNodeManifest = Type.Object({
 }, { $id: "FactoryNodeManifest" });
 export type FactoryNodeManifest = Static<typeof FactoryNodeManifest>;
 
+/** One part of a stage attempt's context window breakdown (System prompt, Tools, Files, Conversation). */
+export const FactoryContextPart = Type.Object({
+  id: Type.String(),
+  label: Type.String(),
+  tokens: Type.Number(),
+}, { $id: "FactoryContextPart" });
+export type FactoryContextPart = Static<typeof FactoryContextPart>;
+
 /** One attempt at one stage of a lane. */
 export const FactoryStageRun = Type.Object({
   id: Type.String(),
@@ -176,6 +184,14 @@ export const FactoryStageRun = Type.Object({
   model: Type.Optional(Type.String()),
   /** Total tokens recorded for this attempt, when known. */
   tokens: Type.Optional(Type.Number()),
+  /** Total USD cost spent on this attempt (including its subagents), when known. */
+  costUsd: Type.Optional(Type.Number()),
+  /** Current or peak context tokens used in this attempt's window, when known. */
+  contextUsed: Type.Optional(Type.Number()),
+  /** Context window size for the attempt's model, when known. */
+  contextWindow: Type.Optional(Type.Number()),
+  /** Optional category breakdown of what fills this attempt's context window. */
+  contextParts: Type.Optional(Type.Array(FactoryContextPart)),
   worker: Type.Optional(Type.String()),
   startedAt: Type.Optional(Type.String()),
   endedAt: Type.Optional(Type.String()),
@@ -264,6 +280,11 @@ export const FactoryLane = Type.Object({
   worker: Type.Optional(Type.String()),
   workerPool: Type.Optional(Type.String()),
   worktree: Type.Optional(FactoryWorktreeRef),
+  /** Total USD spent across this lane (leader + all workers and subagents), when known. */
+  costUsd: Type.Optional(Type.Number()),
+  leaderCostUsd: Type.Optional(Type.Number()),
+  subagentCostUsd: Type.Optional(Type.Number()),
+  totalTokens: Type.Optional(Type.Number()),
   createdAt: Type.String(),
   updatedAt: Type.String(),
   closedAt: Type.Optional(Type.String()),
@@ -313,6 +334,11 @@ export const FactoryLaneSummary = Type.Object({
   worker: Type.Optional(Type.String()),
   workerPool: Type.Optional(Type.String()),
   worktree: Type.Optional(FactoryWorktreeRef),
+  /** Total USD spent across this lane (leader + all workers and subagents), when known. */
+  costUsd: Type.Optional(Type.Number()),
+  leaderCostUsd: Type.Optional(Type.Number()),
+  subagentCostUsd: Type.Optional(Type.Number()),
+  totalTokens: Type.Optional(Type.Number()),
   waitingDecisionId: Type.Optional(Type.String()),
   leaderSessionId: Type.Optional(Type.String()),
   pausedAt: Type.Optional(Type.String()),

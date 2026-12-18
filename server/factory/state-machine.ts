@@ -124,6 +124,8 @@ export class FactoryRetryExhaustedError extends Error {
 
 export type FactoryStageRunStatus = "pending" | "running" | "waiting_decision" | "passed" | "failed";
 
+export type FactoryContextPart = { id: string; label: string; tokens: number };
+
 /** One attempt at one stage of a lane. */
 export type FactoryStageRun = {
   id: string;
@@ -141,6 +143,11 @@ export type FactoryStageRun = {
   model?: string;
   /** Total tokens recorded for this attempt, when known. */
   tokens?: number;
+  /** Total USD spent on this attempt, when known. */
+  costUsd?: number;
+  contextUsed?: number;
+  contextWindow?: number;
+  contextParts?: FactoryContextPart[];
   worker?: string;
   startedAt?: string;
   endedAt?: string;
@@ -431,6 +438,10 @@ export type FactoryLane = {
   worker?: string;
   workerPool?: string;
   worktree?: FactoryLaneWorktree;
+  costUsd?: number;
+  leaderCostUsd?: number;
+  subagentCostUsd?: number;
+  totalTokens?: number;
   createdAt: string;
   updatedAt: string;
   closedAt?: string;

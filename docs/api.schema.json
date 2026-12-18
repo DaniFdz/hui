@@ -7623,6 +7623,25 @@
         }
       }
     },
+    "FactoryContextPart": {
+      "type": "object",
+      "required": [
+        "id",
+        "label",
+        "tokens"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "number"
+        }
+      }
+    },
     "FactoryCounts": {
       "type": "object",
       "required": [
@@ -8748,6 +8767,18 @@
         "worktree": {
           "$ref": "#/$defs/FactoryWorktreeRef"
         },
+        "costUsd": {
+          "type": "number"
+        },
+        "leaderCostUsd": {
+          "type": "number"
+        },
+        "subagentCostUsd": {
+          "type": "number"
+        },
+        "totalTokens": {
+          "type": "number"
+        },
         "createdAt": {
           "type": "string"
         },
@@ -8964,6 +8995,18 @@
         },
         "worktree": {
           "$ref": "#/$defs/FactoryWorktreeRef"
+        },
+        "costUsd": {
+          "type": "number"
+        },
+        "leaderCostUsd": {
+          "type": "number"
+        },
+        "subagentCostUsd": {
+          "type": "number"
+        },
+        "totalTokens": {
+          "type": "number"
         },
         "waitingDecisionId": {
           "type": "string"
@@ -9681,6 +9724,21 @@
         },
         "tokens": {
           "type": "number"
+        },
+        "costUsd": {
+          "type": "number"
+        },
+        "contextUsed": {
+          "type": "number"
+        },
+        "contextWindow": {
+          "type": "number"
+        },
+        "contextParts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryContextPart"
+          }
         },
         "worker": {
           "type": "string"
@@ -21187,6 +21245,7 @@
       "FactoryChiefResponse",
       "FactoryCloseLaneRequest",
       "FactoryCloseLaneResponse",
+      "FactoryContextPart",
       "FactoryCounts",
       "FactoryCreateLaneRequest",
       "FactoryCrewContextWindow",

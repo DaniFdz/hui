@@ -1,21 +1,22 @@
 /**
  * `<hui-factory-task-lanes>`: Lit-native port of AffectUI's Agent Lanes for the Factory Control Room main page. Each
  * row represents one task (Factory lane) over a fixed rolling 30-minute timeline ending at "now", showing active,
- * waiting, idle, and 30m-recent completed tasks. Blocks along each row show which agent role worked during that span
- * (e.g. Worker → Reviewer → Worker) with dashed hand-offs, hover tooltips, inline Approve/Reject popovers on waiting
- * blocks, and click-to-open navigation to Task View.
+ * waiting, idle, and 30m-recent completed tasks, total spend ($ USD across leader + workers/subagents), spaced role
+ * blocks (Worker → Reviewer → Worker) with dashed hand-offs, hover tooltips, inline Approve/Reject popovers on waiting
+ * blocks, a bounded vertical scroll container when many lanes exist, and the "+ New Agent Lane" action in its header.
  */
 import { html, nothing, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 import type { FactoryDecision, FactoryLaneSummary } from "../api/schema/factory.ts";
 import { HuiElement } from "../lit/hui-element.ts";
-import { buildTaskLanes, type TaskLaneBlock, type TaskLaneRow } from "../lib/factory/task-lanes.ts";
+import { buildTaskLanes, formatUsd, type TaskLaneBlock, type TaskLaneRow } from "../lib/factory/task-lanes.ts";
 import { buildApproveAnswer, buildRejectAnswer } from "../lib/factory/review-center.ts";
 import { formatLoopDuration } from "../lib/factory/agent-loop.ts";
 import { prefersReducedMotion } from "../lib/motion.ts";
 
 const sparklesIcon = html`<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>`;
 const warnIcon = html`<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>`;
+const plusIcon = html`<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>`;
 
 function roleAccentKey(role: string): string {
   const token = role.trim().toLowerCase();
@@ -33,12 +34,22 @@ function taskInitials(title: string): string {
   return `${words[0]![0] ?? ""}${words[1]![0] ?? ""}`.toUpperCase();
 }
 
+function costTooltip(row: TaskLaneRow): string {
+  const total = formatUsd(row.costUsd);
+  if (!total) return "";
+  const parts = [`Total spent: ${total}`];
+  if (row.leaderCostUsd !== undefined && row.leaderCostUsd > 0) parts.push(`Leader: ${formatUsd(row.leaderCostUsd)}`);
+  if (row.subagentCostUsd !== undefined && row.subagentCostUsd > 0) parts.push(`Workers & subagents: ${formatUsd(row.subagentCostUsd)}`);
+  return parts.join(" · ");
+}
+
 export class FactoryTaskLanesElement extends HuiElement {
   @property({ attribute: false }) lanes: readonly FactoryLaneSummary[] = [];
   @property({ attribute: false }) decisions: readonly FactoryDecision[] = [];
   @property({ attribute: false }) busyDecisionIds: ReadonlySet<string> = new Set();
   @property({ attribute: false }) now: number | undefined = undefined;
   @property({ attribute: false }) onOpenLane?: (laneId: string) => void;
+  @property({ attribute: false }) onOpenNewLane?: () => void;
   @property({ attribute: false }) onAnswerDecision?: (decisionId: string, answer: { optionId?: string; text?: string }) => void;
 
   @state() private clock = Date.now();
@@ -157,6 +168,7 @@ export class FactoryTaskLanesElement extends HuiElement {
   }
 
   #renderRow(row: TaskLaneRow): TemplateResult {
+    const spent = formatUsd(row.costUsd);
     return html`<div class="factory-tl__row" data-testid="factory-lane-row" data-lane-id=${row.laneId}
       data-status=${row.status} data-badge=${row.badge}
       @click=${() => this.onOpenLane?.(row.laneId)}>
@@ -172,7 +184,10 @@ export class FactoryTaskLanesElement extends HuiElement {
               ? html`<span class="factory-tl__badge factory-tl__badge--${row.badge}">${row.badgeLabel}</span>`
               : nothing}
           </span>
-          <span class="factory-tl__task-sub">${row.groupLabel} · ${row.currentStageLabel ?? row.pipelineName}</span>
+          <span class="factory-tl__task-sub">
+            <span>${row.groupLabel} · ${row.currentStageLabel ?? row.pipelineName}</span>
+            ${spent ? html`<span class="factory-tl__cost" data-testid="factory-lane-cost" data-hui-tooltip=${costTooltip(row)}>${spent}</span>` : nothing}
+          </span>
         </span>
       </button>
       <div class="factory-tl__track" role="list" aria-label=${`${row.title} timeline`}>
@@ -199,7 +214,11 @@ export class FactoryTaskLanesElement extends HuiElement {
             ${model.rows.length === 0 ? html`<span class="factory-tl__count factory-tl__count--idle">0 lanes</span>` : nothing}
           </span>
         </div>
-        <span class="factory-tl__span-pill" data-testid="factory-tl-span">Last 30m</span>
+        <div class="factory-tl__head-right">
+          <span class="factory-tl__span-pill" data-testid="factory-tl-span">Last 30m</span>
+          ${this.onOpenNewLane ? html`<button type="button" class="btn btn--sm primary factory-tl__new-btn" data-testid="factory-new-lane"
+            @click=${() => this.onOpenNewLane?.()}>${plusIcon}<span>New Agent Lane</span></button>` : nothing}
+        </div>
       </header>
 
       ${model.rows.length === 0
@@ -213,7 +232,7 @@ export class FactoryTaskLanesElement extends HuiElement {
                 ${model.ticks.map((tick) => html`<span class="factory-tl__tick ${tick.isNow ? "factory-tl__tick--now" : ""}" style=${`left:${tick.leftPct}%`}>${tick.label}</span>`)}
               </div>
             </div>
-            <div class="factory-tl__rows">
+            <div class="factory-tl__rows" data-testid="factory-tl-rows">
               ${model.rows.map((row) => this.#renderRow(row))}
             </div>
           </div>`}

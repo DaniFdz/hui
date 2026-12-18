@@ -717,10 +717,11 @@ test("pipelines, worker pools, saving them and the worker selection each talk to
 
 test("the sidebar collapses and switches its view, and a repeated choice redraws nothing", () => {
   const h = harness();
-  h.controller.toggleSidebar();
   assert.equal(h.controller.sidebarCollapsed, true);
   h.controller.toggleSidebar();
   assert.equal(h.controller.sidebarCollapsed, false);
+  h.controller.toggleSidebar();
+  assert.equal(h.controller.sidebarCollapsed, true);
   h.controller.chooseSidebarView("quick");
   assert.equal(h.controller.sidebarView, "quick");
   h.controller.setGroupFilter("proj");

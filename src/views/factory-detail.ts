@@ -8,6 +8,7 @@
 import { html, nothing, type TemplateResult } from "lit";
 import type { FactoryArtifact, FactoryDecision, FactoryLane } from "../api/schema/factory.ts";
 import { groupLabel, laneStatusLabel, laneStatusTone, laneWorktreeLabel } from "../lib/factory/control-room.ts";
+import { formatUsd } from "../lib/factory/task-lanes.ts";
 import "../components/factory-review-center.ts";
 import "../components/factory-agent-loop.ts";
 
@@ -31,14 +32,22 @@ export type FactoryLaneDetailProps = {
 
 const sendIcon = html`<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>`;
 
-/** Minimal Task View header: Back button, task title, status chip, and group/branch meta. */
+/** Minimal Task View header: Back button, task title, status chip, total spend, and group/branch meta. */
 function renderMinimalHeader(props: FactoryLaneDetailProps, lane: FactoryLane): TemplateResult {
   const worktree = laneWorktreeLabel(lane);
+  const stageCost = lane.stageRuns.reduce((sum, run) => sum + (typeof run.costUsd === "number" && Number.isFinite(run.costUsd) ? run.costUsd : 0), 0);
+  const totalCost = formatUsd(lane.costUsd ?? (stageCost > 0 ? stageCost : undefined));
+  const costTip = [
+    totalCost ? `Total spent: ${totalCost}` : "",
+    lane.leaderCostUsd ? `Leader: ${formatUsd(lane.leaderCostUsd)}` : "",
+    lane.subagentCostUsd ? `Workers & subagents: ${formatUsd(lane.subagentCostUsd)}` : "",
+  ].filter(Boolean).join(" · ");
   return html`<header class="factory-task__head" data-testid="factory-lane-detail" data-lane-id=${lane.id} data-status=${lane.status}>
     <button type="button" class="factory-detail__back" data-testid="factory-lane-back" @click=${() => props.handlers.onBack()}>← Back to Factory</button>
     <div class="factory-task__title-row">
       <h2 class="factory-task__title">${lane.title}</h2>
       <span class="factory-lane__status" data-tone=${laneStatusTone(lane.status)}>${laneStatusLabel(lane.status)}</span>
+      ${totalCost ? html`<span class="factory-task__cost" data-testid="factory-task-cost" data-hui-tooltip=${costTip}>${totalCost} spent</span>` : nothing}
     </div>
     <p class="factory-task__meta">
       <span>${groupLabel(lane.group)}</span>

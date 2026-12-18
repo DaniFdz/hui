@@ -125,7 +125,8 @@ export class FactoryController implements ReactiveController {
   laneArtifacts: readonly FactoryArtifact[] = [];
   laneLoading = false;
   laneError = "";
-  sidebarCollapsed = false;
+  /** Floating Chief of Staff popover state (starts collapsed to the bottom-right bubble). */
+  sidebarCollapsed = true;
   sidebarWidth = readSidebarWidth();
   sidebarView: FactorySidebarView = "chief";
   /** New Agent Lane modal state, usable both from the Factory main page and from any session's Followup card. */

@@ -1102,6 +1102,8 @@ export class HuiApp extends HuiElement {
   @state() private factoryGroupPending = false;
   @state() private factoryGroupError = "";
   @state() private factoryGroupNotice = "";
+  @state() private factoryDictatedChunk: { seq: number; text: string } | undefined;
+  private factoryDictatedSeq = 0;
 
   private syncFromLocation() {
     const resolved = resolveNavigation(window.location.pathname);
@@ -1754,6 +1756,11 @@ export class HuiApp extends HuiElement {
 
   /** A transcript goes where the caret is in the composer this app draws, and never sends. */
   private insertDictation(text: string) {
+    if (this.factory.newLaneOpen) {
+      this.factoryDictatedSeq += 1;
+      this.factoryDictatedChunk = { seq: this.factoryDictatedSeq, text };
+      return;
+    }
     const host = this.ownComposerHost();
     const editor = host ? composerEditorFor(host) : undefined;
     if (editor && insertDictation(editor.control, text)) editor.focus();
@@ -2158,6 +2165,8 @@ export class HuiApp extends HuiElement {
       .workers=${this.factoryWorkerOptions()}
       .directorySuggestions=${this.launcher.directorySuggestions}
       .prefill=${this.factory.newLanePrefill}
+      .dictation=${this.dictationProps()}
+      .dictatedChunk=${this.factoryDictatedChunk}
       .onDirectoryInput=${(value: string) => this.launcher.loadDirectorySuggestions(value)}
       .onSubmitLane=${(request: import("./api/schema/factory.ts").FactoryCreateLaneRequest) => {
         void this.factory.createLane(request).then((created) => {
@@ -4431,8 +4440,7 @@ export class HuiApp extends HuiElement {
       laneArtifacts: factory.laneArtifacts,
       laneLoading: factory.laneLoading,
       laneError: factory.laneError,
-      sidebarCollapsed: factory.sidebarCollapsed,
-      sidebarWidth: factory.sidebarWidth,
+      chiefOpen: !factory.sidebarCollapsed,
       chief: factory.chief,
       chiefLoading: factory.chiefLoading,
       chiefError: factory.chiefError,
@@ -4441,6 +4449,8 @@ export class HuiApp extends HuiElement {
       newLaneLaunching: factory.newLaneLaunching,
       newLaneError: factory.newLaneError,
       newLanePrefill: factory.newLanePrefill,
+      dictation: this.dictationProps(),
+      dictatedChunk: this.factoryDictatedChunk,
       groupInfos: this.factoryGroupInfos(),
       workerOptions: this.factoryWorkerOptions(),
       directorySuggestions: this.launcher.directorySuggestions,
@@ -4462,8 +4472,10 @@ export class HuiApp extends HuiElement {
         factory.markFollowupCopied(item.id);
       },
       onDismissFollowup: (id) => void factory.dismissFollowup(id),
-      onToggleSidebar: factory.toggleSidebar,
-      onResizeSidebar: factory.setSidebarWidth,
+      onToggleChief: () => {
+        factory.toggleSidebar();
+        if (!factory.sidebarCollapsed) void this.ensureFactoryChiefChat();
+      },
       onOpenChief: () => void this.ensureFactoryChiefChat(),
       onOpenSession: (id) => this.navigate({ kind: "session", id }),
       onOpenNewLane: () => {

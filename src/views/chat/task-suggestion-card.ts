@@ -225,9 +225,9 @@ export function renderExpandedFollowupNavigator(props: ExpandedFollowupNavigator
         ${props.jiraConfigured && props.onCreateJira ? html`<button type="button" class="task-suggestion__start task-suggestion__jira" ?disabled=${held} @click=${() => props.onCreateJira?.(item)}>
           <span class="task-suggestion__jira-icon" aria-hidden="true">${brandIcons.jira}</span>Create Jira task
         </button>` : nothing}
-        <button type="button" class="task-suggestion__start task-suggestion__start--primary task-suggestion__factory"
+        <button type="button" class="btn btn--sm factory-followup-card__start-btn"
           data-testid="factory-followup-start-factory" ?disabled=${held} @click=${() => props.onStartFactoryTask(item)}>
-          ${busy ? html`<span class="hui-orbit" aria-hidden="true"><i></i><i></i><i></i></span>Starting…` : html`<span class="task-suggestion__factory-icon" aria-hidden="true">${factoryLaneIcon}</span>Start Factory task`}
+          ${busy ? html`<span class="hui-orbit" aria-hidden="true"><i></i><i></i><i></i></span>Starting…` : html`<span class="task-suggestion__factory-icon" aria-hidden="true">${factoryLaneIcon}</span><span>Start Factory task</span>`}
         </button>
       </div>
     </div>

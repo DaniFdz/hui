@@ -1,4 +1,4 @@
-/** The Factory Chief of Staff sidebar and New Agent Lane modal (FACTORY-005). */
+/** The Factory floating Chief of Staff bubble/popover and New Agent Lane prompt modal (FACTORY-005). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 import { factoryDecision, factoryLane, factoryState } from "./fixtures.ts";
@@ -16,42 +16,40 @@ async function openRoom(hui: Hui): Promise<void> {
   await state.answer(JSON.stringify(factoryState()));
 }
 
-test("the Chief of Staff sidebar collapses to a rail and reopens", { tags: ["FACTORY-005"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("the Chief of Staff floating bubble opens its chat popover and closes cleanly", { tags: ["FACTORY-005"], platforms: ["web"] }, async ({ screen, hui }) => {
   await enableFactory(hui);
   await openRoom(hui);
 
-  const sidebar = screen.getByTestId("factory-sidebar");
-  await expect(sidebar).toContainText("Chief of Staff");
-  await screen.getByTestId("factory-sidebar-collapse").tap();
-  await expect(screen.getByTestId("factory-sidebar-collapsed")).toBeVisible();
-  await screen.getByTestId("factory-sidebar-expand").tap();
-  await expect(screen.getByTestId("factory-sidebar")).toBeVisible();
+  await expect(screen.getByTestId("factory-chief-popover")).toHaveCount(0);
+  await screen.getByTestId("factory-chief-fab").tap();
+  const popover = screen.getByTestId("factory-chief-popover");
+  await expect(popover).toBeVisible();
+  await expect(popover).toContainText("Chief of Staff");
+  await screen.getByTestId("factory-chief-close").tap();
+  await expect(screen.getByTestId("factory-chief-popover")).toHaveCount(0);
 });
 
-test("New Agent Lane opens a new-chat-style modal with Group, Folder, Worker, and Spec and launches a lane", { tags: ["FACTORY-005"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("New Agent Lane inside Agent Lanes opens a New Session-style modal with Folder, Group, Worker, and Prompt", { tags: ["FACTORY-005"], platforms: ["web"] }, async ({ screen, hui }) => {
   await enableFactory(hui);
   await openRoom(hui);
 
   await screen.getByTestId("factory-new-lane").tap();
   const dialog = screen.getByTestId("factory-new-lane-dialog");
   await expect(dialog).toBeVisible();
-  await expect(hui.picker(dialog, { prefix: "Group: " })).toBeVisible();
   await expect(dialog.getByLabel("Folder")).toBeVisible();
+  await expect(hui.picker(dialog, { prefix: "Group: " })).toBeVisible();
   await expect(hui.picker(dialog, { prefix: "Worker: " })).toBeVisible();
-  await expect(dialog.getByLabel("Spec")).toBeVisible();
-
-  await dialog.getByTestId("factory-new-lane-submit").tap();
-  await expect(dialog.getByTestId("factory-new-lane-error")).toContainText("Write or paste a spec");
+  await expect(dialog.getByLabel("Prompt")).toBeVisible();
+  await expect(dialog.getByTestId("factory-new-lane-attach")).toBeVisible();
 
   const create = await hui.intercept("POST", /\/__hui\/factory\/lanes$/u);
-  await dialog.getByLabel("Spec").fill("# Add changelog entry\n\nDocument the new Factory Control Room.");
+  await dialog.getByLabel("Prompt").fill("Add a changelog entry for the new Factory Control Room.");
   await dialog.getByTestId("factory-new-lane-submit").tap();
   await create.arrived();
   const body = JSON.parse(create.request().body) as { title?: string; prompt?: string; group?: string };
-  expect(body.title).toBe("Add changelog entry");
-  expect(body.prompt).toContain("Document the new Factory Control Room.");
+  expect(body.prompt).toContain("Add a changelog entry");
   await create.answer(JSON.stringify({
-    lane: factoryLane({ id: "lane-new", title: "Add changelog entry", status: "queued", currentStageId: "plan", waitingDecisionId: undefined, worktree: undefined }),
+    lane: factoryLane({ id: "lane-new", title: "Add a changelog entry", status: "queued", currentStageId: "plan", waitingDecisionId: undefined, worktree: undefined }),
     decisions: [factoryDecision()],
     artifacts: [],
   }));

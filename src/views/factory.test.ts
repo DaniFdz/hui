@@ -176,8 +176,7 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     laneArtifacts: [],
     laneLoading: false,
     laneError: "",
-    sidebarCollapsed: false,
-    sidebarWidth: 400,
+    chiefOpen: false,
     chief: {
       sessionId: "chief-session",
       created: false,
@@ -190,6 +189,8 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     newLaneLaunching: false,
     newLaneError: "",
     newLanePrefill: undefined,
+    dictation: undefined,
+    dictatedChunk: undefined,
     groupInfos: [{ name: "default", cwd: "/repo" }, { name: "factory", cwd: "/repo" }],
     workerOptions: [{ value: "local", label: "local (connected)" }],
     directorySuggestions: [],
@@ -207,8 +208,7 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     onStartFactoryFromFollowup: () => undefined,
     onCopyFollowup: () => undefined,
     onDismissFollowup: () => undefined,
-    onToggleSidebar: () => undefined,
-    onResizeSidebar: () => undefined,
+    onToggleChief: () => undefined,
     onOpenChief: () => undefined,
     onOpenSession: () => undefined,
     onOpenNewLane: () => undefined,
@@ -233,15 +233,13 @@ test("a closed preview draws the dormant page and no factory control at all", ()
   }
 });
 
-test("the Control Room header has New Agent Lane, project pills, Refresh, and Chief sidebar toggle", () => {
+test("the Control Room header names the preview, filters by project and mounts New Agent Lane dialog + Chief bubble", () => {
   const html = draw();
   assert.match(html, /data-testid=factory-page-head/u);
   assert.match(html, /data-testid=page-title>Software Factory</u);
   assert.match(html, /data-testid=factory-preview-badge>Preview</u);
-  assert.match(html, /data-testid=factory-new-lane/u);
-  assert.match(html, /New Agent Lane/u);
   assert.match(html, /aria-label=Project filters/u);
-  assert.match(html, /data-testid=factory-sidebar-toggle aria-expanded=true/u);
+  assert.match(html, /data-testid=factory-chief-fab/u);
   assert.match(html, /<hui-factory-new-lane-dialog/u);
 });
 
@@ -315,18 +313,17 @@ test("the reworked Task View has a minimal header (no Pause/Close/Take over), op
   assert.doesNotMatch(withoutDecision, /data-testid=factory-task-decisions/u, "Task Decisions hides when there are no open decisions");
 });
 
-test("the Chief of Staff sidebar embeds the live session chat and collapses to a slim rail", () => {
-  const open = draw();
-  assert.match(open, /data-testid=factory-sidebar/u);
+test("the Chief of Staff floating bubble opens an elevated popover with the embedded live session chat", () => {
+  const closed = draw({ chiefOpen: false });
+  assert.match(closed, /data-testid=factory-chief-fab/u);
+  assert.doesNotMatch(closed, /data-testid=factory-chief-popover/u);
+  assert.doesNotMatch(closed, /data-testid=chief-embedded-chat/u);
+
+  const open = draw({ chiefOpen: true });
+  assert.match(open, /data-testid=factory-chief-popover/u);
   assert.match(open, /Chief of Staff/u);
   assert.match(open, /data-testid=chief-embedded-chat/u);
-  assert.doesNotMatch(open, /factory-crew/u, "Agent Crew is removed from the sidebar");
-  assert.doesNotMatch(open, /factory-quick-task/u, "Quick task moved to the New Agent Lane modal");
-
-  const collapsed = draw({ sidebarCollapsed: true });
-  assert.match(collapsed, /data-testid=factory-sidebar-collapsed/u);
-  assert.match(collapsed, /aria-label=Show Chief of Staff sidebar/u);
-  assert.doesNotMatch(collapsed, /data-testid=chief-embedded-chat/u);
+  assert.doesNotMatch(open, /factory-crew/u, "Agent Crew is removed from Chief widget");
 });
 
 test("the Factory stylesheet uses the theme tokens, blurs nothing behind a card, and stays mobile-safe", () => {
