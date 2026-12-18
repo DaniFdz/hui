@@ -1991,16 +1991,19 @@ confirmed, which are a note only because they wait on the operator. `--fix` chan
 issue.
 
 **What a node reports, and who decides.** A node writes its own `report.md` and `state.yaml`. The manifest's keys are
-`node`, `attempt`, `status` (`ok`, `failed` or `blocked`), `summary`, `artifacts`, `checks` (`cmd`, `exit`, optional
-`ref`), `findings` (`severity: blocking|nit`, `title`, `files`), `blocked_by`, `escalations` (`tier`, `reason`,
-`proposed_resolution`), `followups` (`title`, `problem`, `severity`, `files`) and `memory_notes`; unknown keys and wrong
-types are refused and every field is bounded, so a runaway node cannot grow the document. Those bounds are also added up:
-a manifest carries at most 32000 characters of text in total, nested paths, notes and commands included, so a document
-whose every field is legal on its own is still refused when it is too big to keep. The manifest is stored on the stage
-run it finished. The Leader's verdict on it — `advance`, `loop_back` or `escalate`, with a one-line reason — lives
-only in the lane ledger (`verdicts`), never in the node's file, so what the node said and what the Leader decided are
-always distinguishable. The advance gate reads graph legality (the lane is running, the stage is the one in hand) and the
-manifest's shape, never whether an artifact happens to be there.
+`node`, `attempt`, `status` (`ok`, `failed` or `blocked`), `summary`, `artifacts` (a list of strings), `checks` (a
+list of `cmd`, `exit` as an integer and an optional `ref`), `findings` (a list of `severity: blocking|nit`, `title` and
+`files`, a list of strings), `escalations` (a list of `tier` 1–5, `reason` and `proposed_resolution`), `followups` (a
+list of `title`, `problem`, `severity` and `files`) and `memory_notes` (a list of one-line strings), plus `blocked_by`,
+which is one line of text naming what blocked the node, written ONLY when `status: blocked` and omitted otherwise
+(never `[]`, `""` or an empty key; a bare `blocked_by:` key reads as absent). Write `[]` for a list a node has nothing
+for. Unknown keys and wrong types are refused and every field is bounded, so a runaway node cannot grow the document.
+Those bounds are also added up: a manifest carries at most 32000 characters of text in total, nested paths, notes and
+commands included, so a document whose every field is legal on its own is still refused when it is too big to keep. The
+manifest is stored on the stage run it finished. The Leader's verdict on it — `advance`, `loop_back` or `escalate`, with
+a one-line reason — lives only in the lane ledger (`verdicts`), never in the node's file, so what the node said and what
+the Leader decided are always distinguishable. The advance gate reads graph legality (the lane is running, the stage is
+the one in hand) and the manifest's shape, never whether an artifact happens to be there.
 
 **Decisions** are cards the operator answers. A card carries its header (project, lane, stage, loop), its impact
 (headline and detail), bounded evidence, its options, whether it takes free text, and its status (`open`, `answered` or
@@ -2039,9 +2042,12 @@ through the ledger's own store until the confirmation dialog that dismisses one 
 **A paused lane, and who leads it.** A lane's status is `queued`, `running`, `waiting_decision`, `blocked`, `paused`,
 `completed`, `failed` or `closed`. Pausing a `running` or `waiting_decision` lane sets `paused` and `pausedAt` and
 keeps its stage run and the card it waits on; resuming clears `pausedAt` and puts the lane back to `waiting_decision`
-while that card is still open and to `running` otherwise, re-entering its leader from the ledger. Every lane records
-`leaderSessionId`, the Pi Durable conversation that leads it: it is the caller the validated tools compare against, the
-conversation a steer prompts and the session a takeover opens. Steering writes no lane state at all.
+while that card is still open and to `running` otherwise, re-entering its leader from the ledger with a fresh stage
+brief: the brief runs now when the leader conversation is idle and queues behind the run in flight when it is busy, and
+a brief no conversation would take is recorded as a `Stage brief not delivered` lane note while the resumed lane stays
+running. Every lane records `leaderSessionId`, the Pi Durable conversation that leads it: it is the caller the validated
+tools compare against, the conversation a steer and a stage brief are delivered into and the session a takeover opens.
+Steering writes no lane state at all.
 
 **Progress a detail view draws.** A lane keeps aggregates instead of requiring a replay of its history: `stageVisits`
 (how many times each stage was attempted, retries and loop-backs included), `stageTimeMs` (the added time of each
@@ -2125,16 +2131,22 @@ lane; 409 when the lane is not pausable (a queued, blocked, paused or terminal o
 ### `POST /__hui/factory/lanes/:id/resume`
 
 Resume a paused lane: an empty body, or `{}`. It goes back to `waiting_decision` while it still holds the card it waits
-on and to `running` otherwise, `pausedAt` is cleared, and a lane back at `running` re-enters its leader from the ledger.
-Answers `{ lane, decisions, artifacts }`. 404 for an unknown lane; 409 when the lane is not paused, so a resume never
-restarts a lane that is already at work or finished.
+on and to `running` otherwise, `pausedAt` is cleared, and a lane back at `running` re-enters its leader from the ledger:
+the fresh stage brief runs now when the leader conversation is idle and queues behind the run in flight when it is busy,
+and a brief no conversation would take is recorded as a `Stage brief not delivered` lane note rather than failing the
+resume. Answers `{ lane, decisions, artifacts }`. 404 for an unknown lane; 409 when the lane is not paused, so a resume
+never restarts a lane that is already at work or finished.
 
 ### `POST /__hui/factory/lanes/:id/steer`
 
-Steer a lane's leader: `{ text }`, trimmed and non-empty, at most 16000 bytes, sent as one prompt into the
-leader's Pi Durable conversation. Steering is not lane state, so nothing is written to the ledger and the answer's
+Steer a lane's leader: `{ text }`, trimmed and non-empty, at most 16000 bytes, delivered as one message into the
+leader's Pi Durable conversation. The message runs now when the leader conversation is idle and queues behind the run in
+flight when it is busy, so steering a leader that is working never fails and never interrupts its turn. Steering is not
+lane state, so nothing is written to the ledger and the answer's
 `lane` is the lane record as the ledger reads it: `{ lane }`. 400 for a blank or missing `text` or one over its bound,
-404 for an unknown lane, and 409 for a finished lane or one with no leader session yet.
+404 for an unknown lane, and 409 for a finished lane, one with no leader session yet, or a leader conversation that
+cannot take the message right now (no runtime for it, still starting, disconnected or reconnecting, or sending a
+forced steer).
 
 ### `POST /__hui/factory/lanes/:id/takeover`
 
@@ -2165,8 +2177,13 @@ Every decision card the ledger holds, in the queue's own order: `{ decisions }`,
 ### `POST /__hui/factory/decisions/:id/answer`
 
 Answer one decision card: `{ optionId?, text?, requestId? }`, with at least one of `optionId` or `text` (trimmed).
-Answers `{ decision, lane }`: the answered card and its lane, back to `running` when the card was the one it waited on,
-or `closed` when an escalation was answered with its `abort` option, which also dismisses the lane's other open cards.
+Answers `{ decision, lane, delivery? }`: the answered card and its lane, back to `running` when the card was the one it
+waited on, or `closed` when an escalation was answered with its `abort` option, which also dismisses the lane's other
+open cards. `delivery` is `{ delivered, sessionId?, error? }` and says what carrying the answer into the lane's leader
+conversation did: a card the lane waited on re-enters the leader with a fresh stage brief (`sessionId` naming the leader
+conversation, `error` saying why a brief no conversation would take was noted in the lane instead), and any other card
+whose choice was delivered as one `[hui: factory decision <id>] <choice>` message reports that message's delivery. An
+answer that starts nothing (a closing lane, a paused one, a card answered again) carries no `delivery`.
 A resend of the same `requestId` or the same choice returns the recorded answer unchanged; a different answer to an
 already answered card is 409 and an unknown decision is 404. A body with neither field, or one naming an option the
 card does not offer, is 400, and answering a dismissed card is 409.
@@ -2263,10 +2280,10 @@ result carrying the code and the message.
 
 | Tool | Arguments | What the gateway does with it |
 |---|---|---|
-| `factory_advance` | `{ lane, stage, reason }` | Records the lane leader's `advance` verdict — that the current node's attempt passed — and commits the node's work, so `HEAD` is a known commit. Verifies that the caller leads the lane, that `stage` is the lane's current running stage and that the graph allows an advance from it, and validates the attempt's `state.yaml` against the manifest schema; it never re-judges the evidence the leader read and never refuses an advance for a missing artifact. Answers `{ laneId, stageId, verdict, commit, nextStage?, nextAttempt?, laneStatus }` |
-| `factory_loop_back` | `{ lane, stage, reason }` | Records the `loop_back` verdict: verifies the stage's `loop_to` arc and its budget, counts the arc in the ledger, and opens a fresh attempt at the target stage from the commit the last settle left. At `max_retries` it is refused with `budget_spent` and the gateway raises a Decision Inbox card straight away, with no extra attempt and no Arena. Answers `{ laneId, from, to, attempt, verdict, loop: { count, max } }` |
+| `factory_advance` | `{ lane, stage, reason }` | Records the lane leader's `advance` verdict — that the current node's attempt passed — and commits the node's work, so `HEAD` is a known commit. Verifies that the caller leads the lane, that `stage` is the lane's current running stage and that the graph allows an advance from it, and validates the attempt's `state.yaml` against the manifest schema; it never re-judges the evidence the leader read and never refuses an advance for a missing artifact. The verdict and the stage's completion commit in one store write. Answers `{ laneId, stageId, verdict, commit, nextStage?, nextAttempt?, nextBrief?, laneStatus }`, where `nextBrief` is `{ delivered, delivery?, error? }` for the next stage's brief: `delivered` says whether the leader took it, `delivery` is `sent` when the conversation ran it at once and `queued` when it went behind the leader's own streaming turn, and `error` says why a brief nothing could take was noted in the lane instead |
+| `factory_loop_back` | `{ lane, stage, reason }` | Records the `loop_back` verdict: verifies the stage's `loop_to` arc and its budget, counts the arc in the ledger and opens a fresh attempt at the target stage from the commit the last settle left, all in one store write with the verdict. At `max_retries` it is refused with `budget_spent` and the gateway raises a Decision Inbox card straight away, recording no verdict for the arc that was never taken, with no extra attempt and no Arena. Answers `{ laneId, from, to, attempt, verdict, loop: { count, max }, nextBrief }` with the target brief's `{ delivered, delivery?, error? }` as `factory_advance` reports it |
 | `factory_record_artifact` | `{ lane, stage, kind, label, path?, href?, text? }` — `kind` is one of `spec`, `diff`, `log`, `screenshot`, `note` or `pr` | Records an artifact the leader itself produced or measured against the lane's current attempt, such as an Arena comparison: copies or measures it, records it against that attempt, and refuses a `path` that does not sit inside the lane's checkout (its worktree, or the group's directory when `worktree: false`) with `artifact_outside_checkout`. A tier-1 decision is recorded as a `note`. A `screenshot` artifact recorded from a local `path` with no `href` is staged once into HUI's presented-media store and its `/__hui/media/…` URL recorded as the `href` (a staging failure keeps the path alone), and the leader-conversation mirror reuses that staged item by its URL instead of staging a second copy — a ledger screenshot with no staged `href` still mirrors by staging its path. Answers `{ laneId, artifactId, kind, path?, shepherd? }`, and a `pr` artifact whose `href` is a GitHub pull request URL also makes sure the lane has its detached shepherd watcher. A recorded artifact is mirrored best-effort into the lane leader conversation's ArtifactStore under id `factory-<artifact id>` while `labs.factory` is on, once the lane has a `leaderSessionId`, and only while that conversation is under its 30-artifact cap — a later record is skipped rather than a failed call; the factory ledger stays the source of truth, and the mirror adds no field to any payload |
-| `factory_escalate` | `{ lane, stage, tier, title, question, options, recommendation, evidence? }` — `tier` is `2` or `3`; `options` is a non-empty array of `{ id, label, detail?, recommended?, proof? }` with exactly one option carrying `recommended: true`; `evidence` is a list of `{ kind, label, summary?, href?, path?, optionId?, recommended? }` over `diff`, `screenshot`, `arena-option` and `preview` | Callable by the lane's leader **and** by a node subagent of the lane's current attempt: a subagent's call bubbles to the leader, which resolves it or forwards it. A tier-2 call runs an Arena (`server/factory/arena.ts`): a clear winner is applied to the lane's checkout and recorded as a note, a split raises a tier-3 card whose options carry the candidates' own proof, and an Arena that cannot run falls back to the same card. A tier-3 call raises a Decision Inbox card and moves the lane to `waiting_decision`. Answers `{ tier, winner?, artifactId?, decisionId?, laneStatus }` |
+| `factory_escalate` | `{ lane, stage, tier, title, question, options, recommendation, evidence? }` — `tier` is `2` or `3`; `options` is a non-empty array of `{ id, label, detail?, recommended?, proof? }` with exactly one option carrying `recommended: true`; `evidence` is a list of `{ kind, label, summary?, href?, path?, optionId?, recommended? }` over `diff`, `screenshot`, `arena-option` and `preview` | Callable by the lane's leader **and** by a node subagent of the lane's current attempt: a subagent's call bubbles to the leader, which resolves it or forwards it. A tier-2 call runs an Arena (`server/factory/arena.ts`): a clear winner is applied to the lane's checkout and recorded as a note, a split raises a tier-3 card whose options carry the candidates' own proof, and an Arena that cannot run falls back to the same card. A tier-3 call raises a Decision Inbox card and moves the lane to `waiting_decision`. Answers `{ tier, winner?, artifactId?, decisionId?, laneStatus }`, with the tier-2 winner's re-entry brief reported as `nextBrief: { delivered, delivery?, error? }` |
 | `factory_dispatch` | `{ title, spec, group?, pipeline?, pool? }` — `title` at most 200 characters, `spec` at most 16000 | Writes one pending draft through the store and answers `{ ok, draftId, title, group, pipeline?, pool?, status: "pending", message }` telling the model nothing has started. It never starts a lane, a worktree or a worker; the operator confirms the draft with `POST /__hui/factory/lanes`. Refused with `factory_disabled` while Settings → Labs holds `labs.factory` off, and refused with `invalid_request` for an empty field or one over its bound |
 
 The refusal codes, each of which is a settled result the model reads as `code: message`: `unknown_lane` (no lane has

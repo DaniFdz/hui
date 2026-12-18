@@ -73,6 +73,8 @@ export const AUTO_RESUME_MAX_AGE_MS = 12 * 60 * 60_000;
 const RETRYABLE_FAILURE = /timed? ?out|timeout|connection|disconnect|reconnect|offline|unreachable|fetch failed|socket hang up|ECONNRESET|ECONNREFUSED|network|overload|service unavailable|\b50[0234]\b|\b429\b|rate.?limit/iu;
 const MAX_RECENT_MESSAGES = 10_000;
 const RECENT_MESSAGES_MS = 60_000;
+/** How long `deliver` waits for a boot already in flight before it answers that the session is still starting. */
+const DELIVER_BOOT_TIMEOUT_MS = 60_000;
 
 /** Replace runtime-internal attachment locations with opaque gateway URLs. */
 export function publicTranscript(id: string, entries: readonly TranscriptEntry[]): TranscriptEntry[] {
@@ -1370,6 +1372,56 @@ export class LiveSessions {
     this.#broadcastQueue(live);
     if (this.#reported(live) === "idle") void this.#drainFollowUp(live);
     return item;
+  }
+
+  /**
+   * Deliver text to a conversation that may be busy: run it now when the session is idle, queue it behind the run in
+   * flight (or the pending admission) otherwise. Resolves `"sent"` or `"queued"`; throws `SessionBusyError` when no
+   * runtime can take it. A session a blocking compaction holds is never `prompt`ed: `prompt` would hold the text in
+   * the follow-up queue itself, and answering `"sent"` for something actually queued would be a lie, so that text
+   * goes through the follow-up path below and answers `"queued"`.
+   */
+  async deliver(id: string, text: string, options?: RuntimePromptOptions): Promise<"sent" | "queued"> {
+    let live = this.#live.get(id);
+    if (!live) throw this.#unavailable(live);
+    if (live.status === "starting") {
+      // A boot in flight is waited out, bounded: once it settles the entry is read again, because a failed boot leaves
+      // no runtime and `#unavailable` then names what actually happened (reconnecting, disconnected, or a retryable
+      // start).
+      await this.#awaitBoot(live);
+      live = this.#live.get(id);
+    }
+    const runtime = live?.runtime;
+    if (!live || !runtime) throw this.#unavailable(live);
+    if (this.#reported(live) === "idle" && !live.promptPending && !runtime.isStreaming && !this.#holdWhileCompacting(live)) {
+      try {
+        await this.prompt(id, text, undefined, text, options);
+        return "sent";
+      } catch (error) {
+        // The run was admitted between the status read and the prompt: the follow-up path below queues behind it.
+        if (!(error instanceof SessionBusyError)) throw error;
+      }
+    }
+    await this.followUp(id, text, undefined, options);
+    return "queued";
+  }
+
+  /** Wait for a boot already in flight to settle, bounded. The boot always resolves, so a caller that waited past the
+   * deadline hears that the session is still starting instead of waiting on it forever. */
+  async #awaitBoot(live: Live): Promise<void> {
+    const boot = live.boot;
+    if (boot === undefined) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), DELIVER_BOOT_TIMEOUT_MS);
+      timer.unref?.();
+    });
+    try {
+      const settled = await Promise.race([boot.then(() => "booted" as const), deadline]);
+      if (settled === "timeout") throw new SessionBusyError("That session is still starting.");
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
   }
 
   /** Identified inputs are supported end to end, including receipt lookup and narrowly targeted cancellation. */

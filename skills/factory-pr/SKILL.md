@@ -24,11 +24,15 @@ You finish by writing two files in your run directory:
 - `report.md`: the pull request's number and URL, what the description says, and
   every piece of evidence that was not attached and why.
 - `state.yaml`: the manifest the Leader reads. Its keys are `node`, `attempt`,
-  `status` (`ok`, `failed` or `blocked`), `summary`, `artifacts`, `checks`
-  (`cmd`, `exit`, optional `ref`), `findings` (`severity: blocking|nit`,
-  `title`, `files`), `blocked_by`, `escalations` (`tier`, `reason`,
-  `proposed_resolution`), `followups` (`title`, `problem`, `severity`, `files`)
-  and `memory_notes`. A list you have nothing for is `[]`.
+  `status` (`ok`, `failed` or `blocked`), `summary`, `artifacts` (a list of
+  strings), `checks` (a list of `cmd`, `exit` as an integer and an optional
+  `ref`), `findings` (a list of `severity: blocking|nit`, `title` and `files`,
+  a list of strings), `escalations` (a list of `tier` 1–5, `reason` and
+  `proposed_resolution`), `followups` (a list of `title`, `problem`, `severity`
+  and `files`), `memory_notes` (a list of one-line strings) and `blocked_by`,
+  which is one line of text naming what blocked you, written ONLY when
+  `status: blocked` and omitted otherwise (never `[]`, `""` or an empty key).
+  Write `[]` for a list you have nothing for.
 
 The verdict is the Leader's, in the lane ledger. Never write one into
 `state.yaml`.
