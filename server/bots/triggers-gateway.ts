@@ -2,7 +2,8 @@
  * Triggers in the gateway: the service and the route its listeners report to, wired to the gateway's bots,
  * the GitHub CLI that reads the pull requests a delivery links to, and the two things a local bot's hook URL needs —
  * its `trigger-hooks.json` (`trigger-hooks.ts`) and the gateway's own base URL (`hookBase`, from `cli/state.ts`'s
- * state, answered on loopback). `services.ts` makes one of these, `backend.ts` starts and stops it, and `hui.ts`
+ * state, answered on loopback; a backend inside a development server has none recorded and takes that server's
+ * origin). `services.ts` makes one of these, `backend.ts` starts and stops it, and `hui.ts`
  * routes `/__hui/bots/:id/triggers…` and `POST /__hui/hooks/<token>` to it.
  */
 import type { IncomingMessage } from "node:http";

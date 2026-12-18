@@ -353,7 +353,7 @@ test("stopping waits for what is going out and the run it writes, and schedules 
     ["@rodrigo in #team-reviews: e2", "@rodrigo in #team-reviews: e3"], "what waits stays for the next start");
 });
 
-test("the triggers tool lists, adds, changes, rotates, tests and removes a bot's own triggers, in any turn", async (t) => {
+test("the triggers tool lists, adds, changes, rotates and removes a bot's own triggers, in any turn", async (t) => {
   const hooks = memoryHookFiles(join(tmpdir(), "hui-trigger-hooks-nowhere"));
   const f = await fixture(t, { hookFiles: hooks.files, hookBase: async () => "http://127.0.0.1:4180" });
   await f.service.start();
@@ -371,18 +371,13 @@ test("the triggers tool lists, adds, changes, rotates, tests and removes a bot's
     "Reviews", "bot", "listener", "Look at it.", "followUp", 60, true, { match: { field: "fields.channel", op: "equals", value: "G01REVIEWS" }, prLinks: true },
   ], "the trigger is the bot's own, and only the fields the tool takes reach it");
   assert.match((await f.service.tool("chat-ada", { action: "list" })).text,
-    /- Reviews \([0-9a-f]{8}\) · Listener · fields\.channel equals "G01REVIEWS" · PR links only · cooldown 1 min · on · never fired · added by you$/mu, "a trigger the bot added says so");
+    /- Reviews \(id [\w-]+\) · Listener · fields\.channel equals "G01REVIEWS" · PR links only · cooldown 1 min · on · never fired · added by you$/mu, "a trigger the bot added says so, with the id it can name it by");
 
   // update: what it names changes, and the text says what the trigger now is.
   const changed = await f.service.tool("chat-ada", { action: "update", trigger: "reviews", enabled: false, prompt: "" });
   assert.match(changed.text, /^Updated the trigger "Reviews" \(id [\w-]+\): Listener · fields\.channel equals "G01REVIEWS" · PR links only · cooldown 1 min · off · never fired · added by you\.$/u);
   assert.deepEqual([(await f.service.list("ada")).triggers[0]!.enabled, (await f.service.list("ada")).triggers[0]!.prompt], [false, undefined], "paused, and an empty prompt clears it");
   await f.service.tool("chat-ada", { action: "update", trigger: "Reviews", enabled: true });
-
-  // test: a sample event goes into the bot's chat now.
-  assert.equal((await f.service.tool("chat-ada", { action: "test", trigger: "Reviews" })).text, 'Sent a sample event to the trigger "Reviews": fired.');
-  await f.settled(1);
-  assert.match(f.delivered[0]!.text, /^\[trigger: Reviews · test: a sample event\]/u);
 
   // rotate: a new URL, the old one dead, and neither in the text.
   const before = (await f.service.list("ada")).triggers[0]!;
@@ -403,6 +398,9 @@ test("the triggers tool refuses what it can't do: an unknown action or param, a 
   await f.service.tool("chat-ada", { action: "add", name: "Reviews" });
   for (const [params, pattern] of [
     [{ action: "explode" }, /action/u],
+    // `test` is the operator's route alone: a sample event skips the cooldown and the cap, so a trigger's own turn
+    // could wake itself without end.
+    [{ action: "test", trigger: "Reviews" }, /^action must be list, add, update, remove or rotate\.$/u],
     [{ action: "list", colour: "red" }, /^triggers does not take colour\.$/u],
     [{ action: "add", name: "Mine", bogus: 1, other: 2 }, /^triggers does not take bogus, other\.$/u],
     [{ action: "add", name: "Mine", source: "listener" }, /^triggers does not take source\.$/u],
@@ -419,7 +417,7 @@ test("the triggers tool refuses what it can't do: an unknown action or param, a 
   ] as [Record<string, unknown>, RegExp][]) {
     await assert.rejects(f.service.tool("chat-ada", params), refused(pattern), JSON.stringify(params));
   }
-  for (const action of ["remove", "rotate", "test"]) {
+  for (const action of ["remove", "rotate"]) {
     await assert.rejects(f.service.tool("chat-ada", { action }), refused(/trigger/u), action);
   }
   assert.deepEqual((await f.service.list("ada")).triggers.map((each) => each.name), ["Reviews"], "nothing was made or changed");
@@ -436,14 +434,13 @@ test("the triggers tool keeps the operator's limits: twenty a bot, one name each
     (error: unknown) => error instanceof TriggerConflictError && /already has a trigger named Reviews/u.test(error.message));
   assert.match((await f.service.tool("chat-bob", { action: "add", name: "Reviews" })).text, /"Reviews"/u);
 
-  // Another bot's trigger is not this bot's to see, change, rotate, test or remove.
+  // Another bot's trigger is not this bot's to see, change, rotate or remove.
   const bobs = (await f.service.list("bob")).triggers.find((each) => each.name === "Bob's pings")!;
   assert.doesNotMatch((await f.service.tool("chat-ada", { action: "list" })).text, /Bob's pings/u);
   for (const params of [
     { action: "update", trigger: bobs.id, enabled: false },
     { action: "update", trigger: "Bob's pings", prompt: "Mine." },
     { action: "rotate", trigger: bobs.id },
-    { action: "test", trigger: bobs.id },
     { action: "remove", trigger: bobs.id },
   ]) {
     await assert.rejects(f.service.tool("chat-ada", params),
@@ -463,7 +460,6 @@ test("the triggers tool keeps the operator's limits: twenty a bot, one name each
     { action: "add", name: "Another" },
     { action: "update", trigger: "Reviews", enabled: false },
     { action: "rotate", trigger: "Reviews" },
-    { action: "test", trigger: "Reviews" },
     { action: "remove", trigger: "Reviews" },
   ]) {
     await assert.rejects(f.service.tool("chat-ada", params),
@@ -517,14 +513,61 @@ test("the triggers tool saves a local bot's hook URL in its own folder, and answ
   assert.deepEqual(hooks.entries("id-ada"), []);
 });
 
-test("a local bot whose hook URL can't be saved is told so and gets it once in the tool's text", async (t) => {
+test("two actions at once on one bot's trigger-hooks.json take turns: the second reads what the first wrote and both entries stay", async (t) => {
+  // The file's read is held until the test lets it go. Without a per-bot chain both creates read the same empty list
+  // while in flight and the second write drops the first trigger's entry; with it the second read waits for the first
+  // write and sees it.
+  const written = new Map<string, TriggerHookEntry[]>();
+  let release!: () => void;
+  const firstRead = new Promise<void>((resolve) => { release = resolve; });
+  let reads = 0;
+  let inFlight = 0;
+  let mostInFlight = 0;
+  const step = async <T>(work: () => Promise<T>): Promise<T> => {
+    inFlight += 1;
+    mostInFlight = Math.max(mostInFlight, inFlight);
+    try {
+      return await work();
+    } finally {
+      inFlight -= 1;
+    }
+  };
+  const files: TriggerHookFiles = {
+    read: (botId) => step(async () => {
+      const seen = (written.get(botId) ?? []).map((entry) => ({ ...entry }));
+      reads += 1;
+      if (reads === 1) await firstRead;
+      return seen;
+    }),
+    write: (botId, entries) => step(async () => {
+      written.set(botId, [...entries]);
+      return join(tmpdir(), "hui-trigger-hooks-nowhere", botId, TRIGGER_HOOKS_FILE);
+    }),
+  };
+  const f = await fixture(t, { hookFiles: files, hookBase: async () => "http://127.0.0.1:4180" });
+  await f.service.start();
+  const first = f.service.tool("chat-ada", { action: "add", name: "First" });
+  const second = f.service.tool("chat-ada", { action: "add", name: "Second" });
+  // Both triggers are recorded before either URL is placed: both creates are at the file's door together.
+  await waitFor(async () => (await f.service.list("ada")).triggers.length === 2, "both triggers recorded");
+  release();
+  const [a, b] = await Promise.all([first, second]);
+  assert.deepEqual([a.text, b.text].map((text) => /^Added the trigger "(\w+)"/u.exec(text)?.[1]).sort(), ["First", "Second"], "each answered its own trigger");
+  assert.deepEqual((written.get("id-ada") ?? []).map((entry) => entry.name).sort(), ["First", "Second"], "neither write dropped the other's entry");
+  assert.equal(reads, 2, "each create read the file once");
+  assert.equal(mostInFlight, 1, "one read or write of a bot's hook file at a time");
+});
+
+test("a local bot whose hook URL can't be saved gets its path alone when the gateway has no base, and its URL once when only the file failed", async (t) => {
   const hooks = memoryHookFiles(join(tmpdir(), "hui-trigger-hooks-nowhere"));
   // No hookBase: the gateway can't say where it is reachable from.
   const f = await fixture(t, { hookFiles: hooks.files });
   await f.service.start();
   const unsaved = await f.service.tool("chat-ada", { action: "add", name: "Pings" });
-  assert.match(unsaved.text, /\/__hui\/hooks\/[A-Za-z0-9_-]{43}/u, "its URL once, for the bot to keep");
+  assert.match(unsaved.text, /\/__hui\/hooks\/[A-Za-z0-9_-]{43}/u, "its path, the one thing the gateway knows");
+  assert.match(unsaved.text, /only the hook's path is known/u, "said plainly, never dressed up as a URL");
   assert.match(unsaved.text, /could ?n[o']t be saved|not saved|wasn't saved/iu, "and that HUI could not save it");
+  assert.doesNotMatch(unsaved.text, /http:\/\//u, "and no address it could not know");
   assert.deepEqual(hooks.entries("id-ada"), [], "nothing was written");
   assert.equal((await f.service.list("ada")).triggers.length, 1, "the trigger itself was made");
 

@@ -3995,32 +3995,50 @@ an unknown bot or trigger, 409 for a state that refuses it, 500 for storage.
 `triggers({ action, trigger?, name?, prompt?, delivery?, enabled?, cooldownSeconds?,
 filter? })` lives in `hui-bots-tools` and reaches HUI's agent-tool handler as the
 calling chat's session (from a worker's host through the gateway's bridge):
-`list`, `add`, `update`, `remove`, `rotate` and `test` of that bot's own
-triggers, never another bot's, in any turn — the operator's, another bot's, a
-routine's, a trigger's. `action` takes those six and nothing else; `trigger` (its
-name or id) names one for `update`, `remove`, `rotate` and `test` and is refused
-for `list` and `add`; the trigger's own fields are `name`, `prompt`, `delivery`,
-`enabled`, `cooldownSeconds` and `filter`, and any other parameter is 400
+`list`, `add`, `update`, `remove` and `rotate` of that bot's own triggers, never
+another bot's, in any turn — the operator's, another bot's, a routine's, a
+trigger's. `action` takes those five and nothing else; `trigger` (its name or
+id) names one for `update`, `remove` and `rotate` and is refused for `list` and
+`add`; the trigger's own fields are `name`, `prompt`, `delivery`, `enabled`,
+`cooldownSeconds` and `filter`, and any other parameter is 400
 (`triggers does not take …`). `add` needs a `name`; `update` with no field is
 400 (`Nothing to change.`); a filter key given `null` or `false` is cleared. The
 operator's limits hold for the tool too: 20 triggers a bot, one name each
 whatever its case, an archived bot refused (409) for every mutation and still
 able to `list` (SPEC.md, "Bots manage their own routines and triggers, in any
 turn"). `add` records `createdBy: "bot"`, which `list` and `update` show as
-*added by you*; `test` delivers a sample event now and answers
-`Sent a sample event to the trigger "<name>": <status>.`
+*added by you*; `list` prints each trigger with its whole id
+(`- <name> (id <id>) · …`), so the bot can name it in a later call.
+
+**No `test` for the bot.** A sample event goes out at once, outside the cooldown
+and the hourly cap (`POST /__hui/bots/:id/triggers/:trigger/test`, the
+operator's). A trigger's own turn may use the tool, so a bot able to send one
+could wake itself in a loop that neither the cooldown nor the cap slows: `test`
+is the operator's route alone and the tool refuses it as an unknown action.
 
 **Where the URL goes.** A trigger's URL holds its only secret: HUI stores its
 SHA-256 and never the token. For a bot whose chat runs on this machine, `add` and
 `rotate` write `{ triggers: [{ id, name, url }] }` to `trigger-hooks.json` in the
 bot's own folder (`BOTS_DIR/<id>`, mode 0600, the folder 0700; `trigger-hooks.ts`)
-and the tool's text names that file and its mode, never the URL or its token. An
-`update` that renames a trigger renames its entry and keeps its URL; `remove`
-drops it. A bot on a worker keeps its home on that machine, which HUI has no
+and the tool's text names that file and its mode, never the URL or its token. The
+operator's own `POST /__hui/bots/:id/triggers` and
+`POST /__hui/bots/:id/triggers/:trigger/token` write the same file, beside the
+token they return once; a trigger that existed before the file did has no entry
+in it until it is rotated. `update` that renames a trigger renames its entry and
+keeps its URL; `remove` drops it. Mode 0600 is per user: it keeps the token out
+of the model's text, not out of a bot that can run commands as the operator
+(tools are the boundary, not a sandbox), and the file is written one read and
+write at a time per bot, so two creates at once keep both entries. A bot on a
+worker keeps its home on that machine, which HUI has no
 channel to write files over: no file is written and the tool's text carries that
-machine's URL once (or the worker's `error`, with no URL). A gateway that cannot
-name its own base URL, or a file it could not write, leaves the URL to be handed
-over once in the text the same way, saying it was not saved; the trigger itself
+machine's URL once (or the worker's `error`, with no URL). The base URL a saved
+entry is built from is the address the gateway's state records for this process
+(a wildcard host answered on loopback) or, when the backend runs inside
+`npm run dev` or its preview server and records none, that server's own loopback
+origin. A gateway that cannot
+name its own base URL knows only the hook's path, and says so, handing over that
+path once; a file it could not write hands the URL over once the same way,
+saying it was not saved. The trigger itself
 stands either way. A report to the URL then wakes the bot as any listener's does,
 and a script routine the bot added reads the file with `tools.bash` and reports
 to it. The tool is an ordinary switch of the Tools & skills page under Bots, on by default
@@ -4169,7 +4187,8 @@ session, like any message. `set_profile`, `bot_admin`, the `routines` tool and t
 with who brought each input of its run as the worker's host saw them (`runOrigins`), so
 the gated tools' checks here count a trigger's or another bot's follow-up that joined a running
 turn in the worker's runtime, which the session's `runPrompt` here doesn't
-name. `write_soul` runs on the worker, whose host checks every input of the run
+name (the `routines` and `triggers` tools take any turn and judge nothing about where it
+came from, so they read the fields beside it and never `runOrigins`). `write_soul` runs on the worker, whose host checks every input of the run
 from the chat there. A remote bot's `soul` in a list is what the
 worker last said, read in the background when its chat's state changes (known
 at once after a create or a `PUT`), never a request per list.

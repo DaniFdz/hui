@@ -1189,9 +1189,10 @@ can reach whatever your account can, the files of skills you turned off and
 HUI's own API included. Messaging other bots lets it ask a better-equipped bot
 to do something for it; turn **Message bots** off to prevent that. To really
 isolate a bot, run it on a worker in a container. **Manage its own routines**
-is not powerful: it only schedules prompts to the bot's own chat
+is not powerful: it only schedules prompts and scripts for the bot's own chat
 ([Routines](#routines)); turn it off and the bot keeps only the routines you
-give it.
+give it. **Triggers** beside it is not powerful either: it lists and changes the
+triggers of that bot's own chat, never another bot's.
 
 ### Bots on a worker
 
@@ -1441,12 +1442,17 @@ URL. The bot reviews from the delivery alone and answers in its chat; nothing is
 posted anywhere.
 
 **Its own triggers, in any turn.** A bot's `triggers` tool (Tools & skills page, under
-Bots) lists its own triggers and can add one, change it, give it a new URL, test
-it and remove it, in any turn: yours, another bot's, a routine's, a trigger's.
-A trigger's URL holds its only secret, so for a bot whose chat runs on this
-machine HUI writes the URL to `trigger-hooks.json` in the bot's own folder (mode
-0600, only you and the bot's scripts can read it) instead of showing it in the
-chat, where a routine's script reads it with `tools.bash`. A bot on a worker
+Bots) lists its own triggers and can add one, change it, give it a new URL and
+remove it, in any turn: yours, another bot's, a routine's, a trigger's. Testing
+a trigger — a sample event sent at once, outside the cooldown and the hourly cap
+— stays yours, on its card or with `hui bot trigger test`: a bot able to send one
+could wake itself without end. A trigger's URL holds its only secret, so for a
+bot whose chat runs on this machine HUI writes the URL to `trigger-hooks.json` in
+the bot's own folder (mode 0600, owner-only) instead of showing it in the chat,
+where a routine's script reads it with `tools.bash`. Owner-only is per user,
+though: any process running as you, a bot with the shell included, can read that
+file, so it keeps the token out of the chat and not out of a bot that can run
+commands (see *Tools are the boundary, not a sandbox* above). A bot on a worker
 keeps its folder on that machine, so there the URL comes back once in the tool's
 answer instead.
 

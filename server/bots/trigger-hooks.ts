@@ -10,6 +10,11 @@
  * HUI has no channel to write arbitrary files over, so its URL is returned once in the tool's text instead. A file
  * that is missing, unreadable or not what this module wrote reads as no triggers at all: a bot with a broken file is
  * still woken by everything its triggers receive here.
+ *
+ * This module also derives the gateway's own base URL for a hook (`hookBaseFromState`): the address `cli/state.ts`
+ * records for this process, answered on loopback when its host is a wildcard, so a saved URL is one a listener on
+ * this machine can call. A backend that runs inside a development or preview server records no state, so that server
+ * hands it the origin it listens on (`setServedOrigin`, `servedHookBase`) instead.
  */
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -36,8 +41,11 @@ function isEntry(value: unknown): value is TriggerHookEntry {
   return typeof entry["id"] === "string" && typeof entry["name"] === "string" && typeof entry["url"] === "string";
 }
 
+/** A bot's id as the rest of HUI spells it: nothing that could walk out of the bots directory. */
+const BOT_ID = /^[A-Za-z0-9_-]{1,100}$/u;
+
 /** The entries a file holds: only complete ones, under `triggers`, anything else reading as none. */
-export function parseTriggerHooks(raw: unknown): TriggerHookEntry[] {
+function parseTriggerHooks(raw: unknown): TriggerHookEntry[] {
   if (typeof raw !== "object" || raw === null) return [];
   const triggers = (raw as { triggers?: unknown }).triggers;
   if (!Array.isArray(triggers)) return [];
@@ -45,17 +53,49 @@ export function parseTriggerHooks(raw: unknown): TriggerHookEntry[] {
 }
 
 /**
+ * The gateway's own base URL as a bot on this machine reaches it (`BotTriggerServiceDeps.hookBase`): the address
+ * `cli/state.ts` records for this process, with a wildcard host (`0.0.0.0` or `::`) answered on loopback and no
+ * trailing slash. A state another process wrote — or none — answers undefined, which leaves each trigger's URL to be
+ * handed over once instead of saved.
+ */
+export function hookBaseFromState(state: { pid?: number; url?: string } | undefined, pid: number): string | undefined {
+  if (!state?.url || state.pid !== pid) return undefined;
+  const url = new URL(state.url);
+  const host = url.hostname === "0.0.0.0" || url.hostname === "[::]" ? "127.0.0.1" : url.hostname;
+  return `${url.protocol}//${host}${url.port ? `:${url.port}` : ""}`;
+}
+
+/** The origin a development or preview server serves this backend at (`server/vite-plugin.ts`), since a backend running
+ * inside one has no gateway state to read; undefined for an installed gateway, whose address the state records. */
+let servedOrigin: string | undefined;
+
+/** Sets, or clears, the development server's own origin for `BotTriggerServiceDeps.hookBase`. */
+export function setServedOrigin(origin: string | undefined): void {
+  servedOrigin = origin;
+}
+
+/** The origin the backend is served at when no installed gateway recorded one: undefined for an installed gateway. */
+export function servedHookBase(): string | undefined {
+  return servedOrigin;
+}
+
+/**
  * The hook files in `botsDir` (HUI's own bots directory by default): `trigger-hooks.json` in each bot's home folder.
  * A write replaces the file atomically, in a folder only its owner may enter (`0700`) and a file only its owner may
- * read (`0600`), and answers the file's absolute path.
+ * read (`0600`), and answers the file's absolute path. A bot's id is checked before any path is built, so a bot id
+ * from anywhere else can never reach outside that folder.
  */
 export function localTriggerHookFiles(botsDir: string = BOTS_DIR): TriggerHookFiles {
-  const file = (botId: string) => resolve(botHome(botId, botsDir), TRIGGER_HOOKS_FILE);
+  const file = (botId: string) => {
+    if (!BOT_ID.test(botId)) throw new Error(`Not a bot id: ${JSON.stringify(botId)}.`);
+    return resolve(botHome(botId, botsDir), TRIGGER_HOOKS_FILE);
+  };
   return {
     async read(botId) {
+      const target = file(botId);
       let text: string;
       try {
-        text = await readFile(file(botId), "utf8");
+        text = await readFile(target, "utf8");
       } catch {
         // A bot with no file yet, or one HUI can't read, has no hooks to report to: not a failure to wake it.
         return [];

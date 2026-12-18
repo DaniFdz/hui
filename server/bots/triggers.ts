@@ -11,12 +11,14 @@
  * and what waited goes out as one delivery that lists it all once they allow. Each delivery, and each event that
  * could not be delivered, is recorded as a run.
  *
- * The bot's own `triggers` tool (`tool`) lists, adds, changes, rotates, tests and removes the triggers of its own chat,
+ * The bot's own `triggers` tool (`tool`) lists, adds, changes, rotates and removes the triggers of its own chat,
  * in any turn: the operator's routes and the tool share `#create` and `#rotate`, so both keep the same limits and the
  * same rules (SPEC.md, "Bots manage their own routines and triggers, in any turn"). A trigger's URL holds its only
  * secret, and HUI keeps just its hash: for a bot whose chat runs on this machine the URL is written to
  * `trigger-hooks.json` in the bot's own folder (`trigger-hooks.ts`, owner-only), so the model's text never holds the
- * token unless nothing could be written and the URL has to be handed over once.
+ * token unless nothing could be written and the URL has to be handed over once. The tool has no `test`: a sample event
+ * skips the cooldown and the hourly cap, so a trigger's own turn could wake itself without end; the operator's
+ * `POST /__hui/bots/:id/triggers/:trigger/test` keeps it.
  */
 import { randomUUID } from "node:crypto";
 
@@ -37,8 +39,8 @@ const HOUR_MS = 3_600_000;
 const RESYNC_MS = 60_000;
 /** Runs one bot's list returns. */
 const LISTED_RUNS = 50;
-/** What the bot's tool may do with one of its triggers. */
-const TOOL_ACTIONS = ["list", "add", "update", "remove", "rotate", "test"] as const;
+/** What the bot's tool may do with one of its triggers. `test` is the operator's alone: see the module header. */
+const TOOL_ACTIONS = ["list", "add", "update", "remove", "rotate"] as const;
 /** The trigger's own fields the tool takes, beside `action` and `trigger`; nothing else is a trigger's. */
 const TOOL_FIELDS: readonly string[] = ["name", "prompt", "delivery", "enabled", "cooldownSeconds", "filter"];
 
@@ -51,11 +53,14 @@ function toolFields(params: Record<string, unknown>): Record<string, unknown> {
 type PlacedHook =
   | { kind: "saved"; path: string }
   | { kind: "worker"; worker: string; url?: string; error?: string }
-  | { kind: "unsaved"; url: string };
+  | { kind: "unsaved"; url: string }
+  /** No base to build a URL with: only the path the gateway answers on is known. */
+  | { kind: "path"; path: string };
 
 /**
  * The tool's line about a hook URL: where in the bot's own folder it went, or — for a bot on a worker, a file that
- * could not be written and a gateway that cannot name its own base — the URL itself, once, as the only time it is shown.
+ * could not be written and a gateway that cannot name its own base — the URL, or at least its path, once, as the
+ * only time it is shown.
  */
 function placementText(placed: PlacedHook): string {
   if (placed.kind === "saved") {
@@ -65,6 +70,9 @@ function placementText(placed: PlacedHook): string {
     return placed.url
       ? `Its hook URL is ${placed.url}: this bot's chat runs on ${placed.worker}, so only that machine answers it and HUI saved no file here.`
       : `HUI could not give it a URL: ${placed.error ?? `${placed.worker} offered none.`}`;
+  }
+  if (placed.kind === "path") {
+    return `Its hook URL could not be saved in a file here, and HUI cannot say which host reaches this gateway: only the hook's path is known, ${placed.path}, shown this once. Prepend the gateway's own URL to call it. HUI keeps only a hash of its token, so this is the only time it is shown.`;
   }
   return `Its hook URL could not be saved in a file here; here it is once: ${placed.url}. HUI keeps only a hash of its token, so this is the only time it is shown.`;
 }
@@ -96,8 +104,9 @@ export type BotTriggerServiceDeps = {
   /** The `trigger-hooks.json` files of the bots on this machine (`trigger-hooks.ts`): where a local bot's hook URLs
    * are written. Absent, every URL is handed to the caller instead. */
   hookFiles?: TriggerHookFiles;
-  /** The gateway's own base URL as a bot here can reach it, without a trailing slash; undefined while it cannot say
-   * (no gateway state, say), which leaves the URL to be handed over once rather than written. */
+  /** The gateway's own base URL as a bot here can reach it, without a trailing slash (an installed gateway's recorded
+   * address, or the origin of the development server the backend runs inside); undefined while it cannot say, which
+   * leaves only the hook's path to hand over once rather than the URL to write. */
   hookBase?: () => Promise<string | undefined>;
 };
 
@@ -199,6 +208,9 @@ export class BotTriggerService {
   readonly #work = new InFlight();
   /** Trigger id → when its listener last reported, and the problem it reported then; since the gateway started. */
   readonly #heard = new Map<string, { at: number; error?: string }>();
+  /** Per bot, the last read-modify-write of its `trigger-hooks.json` in flight: the next waits for it, so two
+   * concurrent creates, renames or removals never lose an entry. */
+  readonly #hookWrites = new Map<string, Promise<void>>();
 
   constructor(deps: BotTriggerServiceDeps) {
     this.#deps = deps;
@@ -365,8 +377,9 @@ export class BotTriggerService {
   /**
    * Where a created or rotated trigger's URL goes: `trigger-hooks.json` in a local bot's own folder, or back to the
    * caller to hand over once. A bot on a worker keeps its home on that host, which HUI has no channel to write a file
-   * over; a file that cannot be written, or a gateway that cannot say where it is reachable, leaves the URL for the
-   * caller. The trigger itself stands either way, and a failure here never fails the call that made it.
+   * over; a file that cannot be written leaves the URL for the caller, and a gateway that cannot say where it is
+   * reachable leaves only the hook's path. The trigger itself stands either way, and a failure here never fails the call
+   * that made it.
    */
   async #place(bot: BotRecord, trigger: Pick<BotTrigger, "id" | "name">, hook: BotTriggerCreated["hook"]): Promise<PlacedHook> {
     if (hook.worker) {
@@ -375,12 +388,15 @@ export class BotTriggerService {
         : { kind: "worker", worker: hook.worker.name, ...(hook.worker.error ? { error: hook.worker.error } : {}) };
     }
     const base = await this.#deps.hookBase?.().catch(() => undefined);
-    const url = base ? `${base}${hook.path}` : hook.path;
+    if (!base) return { kind: "path", path: hook.path };
+    const url = `${base}${hook.path}`;
     const files = this.#deps.hookFiles;
-    if (!files || !base) return { kind: "unsaved", url };
+    if (!files) return { kind: "unsaved", url };
     try {
-      const kept = (await files.read(bot.id)).filter((entry) => entry.id !== trigger.id);
-      return { kind: "saved", path: await files.write(bot.id, [...kept, { id: trigger.id, name: trigger.name, url }]) };
+      return await this.#hookWrite(bot.id, async () => {
+        const kept = (await files.read(bot.id)).filter((entry) => entry.id !== trigger.id);
+        return { kind: "saved" as const, path: await files.write(bot.id, [...kept, { id: trigger.id, name: trigger.name, url }]) };
+      });
     } catch (error) {
       this.#deps.report?.("warning", "trigger_hook_unsaved", `The hook URL of the trigger "${trigger.name}" could not be saved in its bot's folder`, error instanceof Error ? error.message : String(error));
       return { kind: "unsaved", url };
@@ -392,10 +408,12 @@ export class BotTriggerService {
     const files = this.#deps.hookFiles;
     if (!files) return;
     try {
-      const kept = await files.read(bot.id);
-      const entry = kept.find((each) => each.id === id);
-      if (!entry || entry.name === name) return;
-      await files.write(bot.id, kept.map((each) => (each.id === id ? { ...each, name } : each)));
+      await this.#hookWrite(bot.id, async () => {
+        const kept = await files.read(bot.id);
+        const entry = kept.find((each) => each.id === id);
+        if (!entry || entry.name === name) return;
+        await files.write(bot.id, kept.map((each) => (each.id === id ? { ...each, name } : each)));
+      });
     } catch {
       // The trigger is renamed either way: its bot's folder is a convenience, never the record.
     }
@@ -406,12 +424,30 @@ export class BotTriggerService {
     const files = this.#deps.hookFiles;
     if (!files) return;
     try {
-      const kept = await files.read(bot.id);
-      if (!kept.some((each) => each.id === id)) return;
-      await files.write(bot.id, kept.filter((each) => each.id !== id));
+      await this.#hookWrite(bot.id, async () => {
+        const kept = await files.read(bot.id);
+        if (!kept.some((each) => each.id === id)) return;
+        await files.write(bot.id, kept.filter((each) => each.id !== id));
+      });
     } catch {
       // As `#renameHook`: the folder's file is kept true when it can be, and never blocks the record.
     }
+  }
+
+  /**
+   * One read-modify-write of a bot's `trigger-hooks.json`, after every earlier one for that bot has settled: two
+   * creates at once each read the file the other wrote instead of one write overwriting the other's entry. A bot's own
+   * chain never delays another bot's.
+   */
+  #hookWrite<T>(botId: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.#hookWrites.get(botId) ?? Promise.resolve();
+    const next = previous.then(work, work);
+    const settled = next.then(() => undefined, () => undefined);
+    this.#hookWrites.set(botId, settled);
+    void settled.then(() => {
+      if (this.#hookWrites.get(botId) === settled) this.#hookWrites.delete(botId);
+    });
+    return next;
   }
 
   /** A created (or rotated) trigger's URL: the token, this once, and its path, and, for a bot whose chat runs on a
@@ -448,7 +484,7 @@ export class BotTriggerService {
     if (!bot) throw new TriggerInputError("triggers is only available in a bot's chat.");
     const action = params["action"];
     if (typeof action !== "string" || !(TOOL_ACTIONS as readonly string[]).includes(action)) {
-      throw new TriggerInputError("action must be list, add, update, remove, rotate or test.");
+      throw new TriggerInputError("action must be list, add, update, remove or rotate.");
     }
     const unknown = Object.keys(params).filter((key) => key !== "action" && key !== "trigger" && !TOOL_FIELDS.includes(key));
     if (unknown.length) throw new TriggerInputError(`triggers does not take ${unknown.join(", ")}.`);
@@ -456,7 +492,7 @@ export class BotTriggerService {
     if (raw !== undefined && typeof raw !== "string") throw new TriggerInputError("trigger must be the trigger's name or id.");
     const ref = typeof raw === "string" ? raw.trim() : "";
     if (action === "list" || action === "add") {
-      if (raw !== undefined) throw new TriggerInputError(`triggers does not take trigger for ${action}: it names the one trigger update, remove, rotate and test work on.`);
+      if (raw !== undefined) throw new TriggerInputError(`triggers does not take trigger for ${action}: it names the one trigger update, remove and rotate work on.`);
       if (action === "list") {
         const { triggers } = await this.list(bot.id);
         if (!triggers.length) return { text: "You have no triggers. Add one with action add." };
@@ -477,10 +513,6 @@ export class BotTriggerService {
       const rotated = await this.#rotate(bot, ref);
       const placed = await this.#place(bot, rotated.trigger, rotated.hook);
       return { text: `Rotated the trigger "${rotated.trigger.name}" (id ${rotated.trigger.id}): its old URL stopped working. ${placementText(placed)}` };
-    }
-    if (action === "test") {
-      const sent = await this.test(bot.id, ref);
-      return { text: `Sent a sample event to the trigger "${sent.triggerName}": ${sent.status}.` };
     }
     const removed = await this.remove(bot.id, ref);
     return { text: `Removed the trigger "${removed.name}".` };
@@ -756,9 +788,10 @@ export class BotTriggerService {
   }
 }
 
-/** One line per trigger for the bot's tool: `- Reviews (3f2a…) · Listener · fields.channel equals "C0123" · cooldown 5 min · on`. */
+/** One line per trigger for the bot's tool, with the id it can name the trigger by: `- Reviews (id <id>) · Listener ·
+ * fields.channel equals "C0123" · cooldown 5 min · on`. */
 function describe(trigger: BotTrigger): string {
-  return `- ${trigger.name} (${trigger.id.slice(0, 8)}) · ${facts(trigger)}`;
+  return `- ${trigger.name} (id ${trigger.id}) · ${facts(trigger)}`;
 }
 
 /** What a trigger watches and how it stands, for the bot's tool. */

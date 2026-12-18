@@ -16,7 +16,7 @@ import { remoteBots } from "./bots/remote.ts";
 import { createBotRoutes } from "./routes/bots.ts";
 import { createStaffRoutes } from "./routes/staff.ts";
 import { createGatewayTriggers } from "./bots/triggers-gateway.ts";
-import { localTriggerHookFiles } from "./bots/trigger-hooks.ts";
+import { hookBaseFromState, localTriggerHookFiles, servedHookBase } from "./bots/trigger-hooks.ts";
 import { readState } from "../cli/state.ts";
 import { HOOK_REPORT_OP } from "./worker/protocol.ts";
 import { accountFullName, BotExportService } from "./bots/export.ts";
@@ -1780,15 +1780,12 @@ async function browserStatus(): Promise<BrowserStatus> {
 const GH_COMMAND = process.env["HUI_GITHUB_CLI"] || "gh";
 export const githubCli = new GitHubCli({ command: GH_COMMAND });
 durableHost().connectors.manager.setGitHubCli(githubCli);
-/** The gateway's own base URL as a bot on this machine reaches it (`BotTriggerServiceDeps.hookBase`): the address
- * `cli/state.ts` records for this process, with its wildcard host answered on loopback and no trailing slash. A process
- * that is not the managed gateway has none, which leaves each trigger's URL to be handed over once instead of saved. */
+/** The gateway's own base URL as a bot on this machine reaches it (`BotTriggerServiceDeps.hookBase`): the address the
+ * state `cli/state.ts` records for this process names (`hookBaseFromState`), or, when the backend runs inside a
+ * development or preview server that records none, the origin that server listens on (`servedHookBase`). Undefined
+ * otherwise, which leaves each trigger's URL to be handed over once instead of saved. */
 async function triggerHookBase(): Promise<string | undefined> {
-  const state = await readState().catch(() => undefined);
-  if (!state || state.pid !== process.pid) return undefined;
-  const url = new URL(state.url);
-  const host = url.hostname === "0.0.0.0" || url.hostname === "[::]" ? "127.0.0.1" : url.hostname;
-  return `${url.protocol}//${host}${url.port ? `:${url.port}` : ""}`;
+  return hookBaseFromState(await readState().catch(() => undefined), process.pid) ?? servedHookBase();
 }
 /** Bots' triggers: what listeners the operator runs report, with the pull requests it links to read through the
  * same `gh`. A bot whose chat runs on a worker takes its listeners' reports on that machine's own endpoint, which relays

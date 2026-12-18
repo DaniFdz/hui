@@ -18,7 +18,7 @@ const { DurableHost, durableContext } = await import("../runtimes/durable-host.t
 const { startDurable, durableConversationId } = await import("../runtimes/durable.ts");
 const { BotDoc } = await import("./durable.ts");
 const { durableBotConversations } = await import("./conversations.ts");
-const { builtinBotOffer, createDurableBots, describeTool, POWERFUL_TOOLS } = await import("./durable-access.ts");
+const { builtinBotOffer, createDurableBots, describeTool, BOT_TOOLS, POWERFUL_TOOLS } = await import("./durable-access.ts");
 const { ROUTINES_TOOL, BOT_ROUTINES_CONTRIBUTION } = await import("./durable-routines.ts");
 type DurableHost = import("../runtimes/durable-host.ts").DurableHost;
 
@@ -144,9 +144,11 @@ test("routines is a bot tool of the hui-bots-tools extension: it asks HUI as the
 
 test("the Tools catalog offers it as a normal switch, Manage its own routines, on by default and not powerful; off, it leaves the offer and the bridge refuses it", { timeout: 60_000 }, async (t) => {
   const f = await fixture(t);
-  // The description is the Tools page's, so what it says of the routines is checked where it is written, not pinned here.
+  // The Tools catalog's own words for the switch, kept exactly as the page reads them.
+  assert.deepEqual(BOT_TOOLS[ROUTINES_TOOL], { label: "Manage its own routines", description: "List, add, change and remove its own routines, prompt or script, temporary ones included" });
   const entry = (await builtinBotOffer(f.host)).find((tool) => tool.name === ROUTINES_TOOL);
   assert.deepEqual({ ...entry, description: "" }, { name: ROUTINES_TOOL, label: "Manage its own routines", description: "", group: "bots", source: "HUI", powerful: false }, "an ordinary switch under Bots, not powerful");
+  assert.equal(entry?.description, BOT_TOOLS[ROUTINES_TOOL]?.description, "the catalog offers it with the words the page names it by");
   assert.match(entry?.description ?? "", /routines/iu, "the Tools page says what it manages");
   assert.deepEqual(describeTool({ name: ROUTINES_TOOL }, { kind: "bot" }), entry);
   assert.deepEqual((await builtinBotOffer(f.host)).find((tool) => tool.name === ROUTINES_TOOL), entry, "listed while its chat isn't running too");

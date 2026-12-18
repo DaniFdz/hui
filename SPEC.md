@@ -3485,7 +3485,7 @@ everything the Bots tab can, through the same routes.
   remain the same in either mode. A cooldown coalesces events into one delivery
   and an hourly cap holds the rest. The bot's panel lists them on its overview
   and manages them on its Triggers page, and `hui bot trigger` manages them too;
-  the bot's `triggers` tool lists, adds, changes, rotates, tests and removes its
+  the bot's `triggers` tool lists, adds, changes, rotates and removes its
   own in any turn, and a trigger's URL is kept beside the bot rather than in the
   model's text (decision below).
 - **Tagging.** Agents and bots hand a bot work by tagging it, `@handle`. A bot
@@ -4789,6 +4789,12 @@ review from it alone. The contract is
   operator's messages (like webhook triggers, whose URL is a secret). Pull
   requests are read through the gateway's `gh` when the delivery goes out, so
   the bot needs no shell and acts on GitHub as nobody.
+  *(Superseded in part by [Bots manage their own routines and triggers, in any
+  turn](#bots-manage-their-own-routines-and-triggers-in-any-turn-2026-12-18): a
+  bot now adds and changes its own triggers in any turn, listener ones only, and
+  a trigger's turn may use the `routines` and `triggers` tools; the gated tools,
+  `set_profile`, `write_soul` and `bot_admin`, still refuse a trigger's turn, and
+  Slack triggers no longer exist at all. The rest of this bullet stands.)*
 - **Not yet, and what the first real run confirms.** Mentions of a user group
   are left for later. Slack documents the method, its tier, the `<@id>` form
   inside `in:` and `from:`, and that results follow the user's search
@@ -6685,15 +6691,23 @@ the rest of both stands. The contract is [docs/api.md#routines](docs/api.md#rout
   HUI's kickoff, another bot's (`[from @…]`), a session's agent's, a trigger's (`[trigger: …]`), a subagent's and an
   imported bot's first turn all add and change the routines of that bot's own chat. What keeps a bot from looping is
   unchanged: only its own chat's tasks, at most 20 active ones, one name each, once a minute at most, and a run limit.
-- **Any turn may add or change a trigger.** The `triggers` tool takes `list`, `add`, `update`, `remove`, `rotate` and
-  `test`, of that bot's own triggers only, under the operator's own limits (20 a bot, one name each, an archived bot
-  refused) and recorded with `createdBy: "bot"`. `set_profile`, `write_soul` and `bot_admin` still refuse every turn but
-  the operator's and HUI's kickoff: who the bot is stays the operator's to decide.
+- **Any turn may add or change a trigger.** The `triggers` tool takes `list`, `add`, `update`, `remove` and `rotate` — no
+  `test`: a sample event skips the cooldown and the hourly cap, so in a trigger's own turn it could wake the bot without
+  end, and `POST /__hui/bots/:id/triggers/:trigger/test` stays the operator's. It works on that bot's own triggers only,
+  under the operator's own limits (20 a bot, one name each, an archived bot refused) and recorded with
+  `createdBy: "bot"`. `list` prints each trigger's whole id so a later call can name it. `set_profile`, `write_soul` and
+  `bot_admin` still refuse every turn but the operator's and HUI's kickoff: who the bot is stays the operator's to decide.
 - **The trigger's secret stays out of the model.** A trigger's URL holds its only secret, and HUI keeps just its hash.
-  For a bot whose chat runs on this machine, `add` and `rotate` write `{ id, name, url }` for each trigger to
-  `trigger-hooks.json` in the bot's own folder (mode 0600, the folder 0700): the tool's text names the file, never the
-  URL or its token; a renaming `update` renames the entry, and a `remove` drops it. A bot on a worker keeps its home on
+  For a bot whose chat runs on this machine, `add` and `rotate` — the bot's and the operator's alike — write
+  `{ id, name, url }` for each trigger to `trigger-hooks.json` in the bot's own folder (mode 0600, the folder 0700): the
+  tool's text names the file, never the URL or its token; a renaming `update` renames the entry, and a `remove` drops it.
+  A trigger that existed before the file did has no entry until it is rotated. Mode 0600 is per user: every process as
+  this user, a bot with the shell included, can read it — the file keeps the token out of the model's text, not out of a
+  bot that can run commands, as tools are the boundary and not a sandbox. The file is read and written one operation at a
+  time per bot, so two creates at once keep both entries. A bot on a worker keeps its home on
   that machine, which HUI has no channel to write files over, so nothing is written there and the URL comes back once in
-  the tool's text (or the worker's error); a gateway that cannot name its own base, or a file it could not write,
-  hands the URL over once the same way. A bot's script routine reads the file with `tools.bash` and reports to the URL
-  in it, which wakes the trigger.
+  the tool's text (or the worker's error); the base a saved entry is built from is the address the gateway's state
+  records for this process, or the loopback origin of the development or preview server the backend runs inside when
+  it records none; a gateway that cannot name its own base knows only the hook's path and hands
+  that over once, saying so, and a file it could not write hands the URL over once the same way. A bot's script routine
+  reads the file with `tools.bash` and reports to the URL in it, which wakes the trigger.

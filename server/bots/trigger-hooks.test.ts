@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "vitest";
 import type { BotRecord } from "../bots-format.ts";
 import { waitFor } from "../test-support/wait-for.ts";
-import { localTriggerHookFiles, TRIGGER_HOOKS_FILE, type TriggerHookEntry } from "./trigger-hooks.ts";
+import { localTriggerHookFiles, hookBaseFromState, TRIGGER_HOOKS_FILE, type TriggerHookEntry } from "./trigger-hooks.ts";
 import { triggerStore } from "./triggers-store.ts";
 import { BotTriggerService } from "./triggers.ts";
 
@@ -123,12 +123,58 @@ test("the triggers tool writes a local bot's hook URL into its folder, and the U
   assert.equal((await h.service.hook(afterRotate.url.split("/").at(-1)!, report({ events: [] }))).status, 404, "and its URL with it");
 });
 
-test("a local bot whose gateway base is unknown gets its URL once in the tool's text and no file", async (t) => {
+test("a local bot whose gateway base is unknown is told only the hook's path, once, and no file is written", async (t) => {
   const h = await harness(t);
   const added = await h.service.tool("chat-ada", { action: "add", name: "Pings" });
-  assert.match(added.text, /\/__hui\/hooks\/[A-Za-z0-9_-]{43}/u, "its URL once, for the bot to keep");
+  assert.match(added.text, /\/__hui\/hooks\/[A-Za-z0-9_-]{43}/u, "the path of its hook, the one thing the gateway knows");
+  assert.match(added.text, /only the hook's path is known/u, "said plainly, never handed over as a URL");
   assert.match(added.text, /could ?n[o']t be saved|not saved|wasn't saved/iu, "and that HUI could not save it");
+  assert.doesNotMatch(added.text, /http:\/\//u, "and no address it could not know");
   assert.deepEqual(await h.hookFiles.read("id-ada"), [], "nothing was written");
   assert.deepEqual(await readdir(h.botsDir).catch(() => []), [], "its folder was not even made for it");
   assert.equal((await h.service.list("ada")).triggers.length, 1, "the trigger itself was made");
+});
+
+test("the gateway's own base URL for a hook comes from this process's state: wildcard hosts on loopback, no trailing slash, and none for another process or no state", () => {
+  const pid = 4242;
+  assert.equal(hookBaseFromState({ pid, url: "http://0.0.0.0:4180/" }, pid), BASE, "a wildcard host is answered on loopback");
+  assert.equal(hookBaseFromState({ pid, url: "http://[::]:4180/" }, pid), BASE, "the IPv6 wildcard too");
+  assert.equal(hookBaseFromState({ pid, url: "http://hui.local:4180/" }, pid), "http://hui.local:4180", "a hostname keeps its own name, without the slash");
+  assert.equal(hookBaseFromState({ pid, url: "http://hui.local:4180" }, pid), "http://hui.local:4180", "with or without one");
+  assert.equal(hookBaseFromState({ pid, url: "https://hui.example.com/" }, pid), "https://hui.example.com");
+  assert.equal(hookBaseFromState({ pid: pid + 1, url: "http://0.0.0.0:4180/" }, pid), undefined, "a state another process wrote names no base here");
+  assert.equal(hookBaseFromState(undefined, pid), undefined, "and neither does no state at all");
+  assert.equal(hookBaseFromState({ pid, url: "" }, pid), undefined);
+});
+
+test("the operator's routes write the same file as the tool: create saves its entry, rotate rewrites its URL and remove drops it", async (t) => {
+  const h = await harness(t, { hookBase: async () => BASE });
+  const created = await h.service.create("ada", { name: "Reviews", prompt: "Look at it.", cooldownSeconds: 0 });
+  assert.match(created.hook.token, /^[A-Za-z0-9_-]{43}$/u, "the operator still gets the token, this once");
+  const saved = await h.hookFiles.read("id-ada");
+  assert.deepEqual(saved, [{ id: created.trigger.id, name: "Reviews", url: `${BASE}${created.hook.path}` }], "the trigger's URL, saved beside the bot");
+  assert.equal((await stat(join(h.botsDir, "id-ada", TRIGGER_HOOKS_FILE))).mode & 0o777, 0o600);
+
+  const rotated = await h.service.rotate("ada", created.trigger.id);
+  assert.deepEqual(await h.hookFiles.read("id-ada"), [{ id: created.trigger.id, name: "Reviews", url: `${BASE}${rotated.hook.path}` }], "rotating rewrites the entry's URL");
+  assert.equal((await h.service.hook(created.hook.token, report({ events: [] }))).status, 404, "the old URL is dead, as the operator was told");
+  assert.equal((await h.service.hook(rotated.hook.token, report({ events: [] }))).status, 202, "and the new one answers");
+
+  await h.service.update("ada", created.trigger.id, { name: "Pull requests" });
+  assert.deepEqual(await h.hookFiles.read("id-ada"), [{ id: created.trigger.id, name: "Pull requests", url: `${BASE}${rotated.hook.path}` }], "a rename follows in the file");
+  await h.service.remove("ada", created.trigger.id);
+  assert.deepEqual(await h.hookFiles.read("id-ada"), [], "and the entry goes with the trigger");
+});
+
+test("a hook file refuses a bot id that is not one: nothing outside the bots directory is ever read or written", async (t) => {
+  const dir = await temporaryDir(t, "hui-trigger-hooks-id-");
+  const files = localTriggerHookFiles(dir);
+  const refused = (error: unknown) => error instanceof Error && /^Not a bot id/u.test(error.message);
+  for (const bad of ["../elsewhere", "ada/bob", "", "a b", "x".repeat(101)]) {
+    await assert.rejects(files.read(bad), refused, JSON.stringify(bad));
+    await assert.rejects(files.write(bad, [entry()]), refused, JSON.stringify(bad));
+  }
+  assert.deepEqual(await readdir(dir), [], "nothing was created for any of them");
+  // The ids HUI itself hands out still work.
+  assert.deepEqual(await files.read("ada-1_X"), []);
 });

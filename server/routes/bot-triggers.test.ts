@@ -244,7 +244,7 @@ test("the bot's triggers tool lists its triggers and adds one, in the operator's
   const tools = [{ name: "triggers", input: { action: "list" } }, { name: "triggers", input: { action: "add", name: "Mine", prompt: "Look at it.", cooldownSeconds: 0 } }];
   const reply = await call(`/__hui/bots/${ada.id}/messages`, "POST", { text: call64(tools), wait: true, timeoutSeconds: 60 });
   assert.equal(reply.status, 200);
-  assert.match(String(reply.body["reply"]), /^tool answered: You have 1 trigger:\n- Pings \([0-9a-f]{8}\) · Listener · fields\.channel equals "G01REVIEWS" · cooldown none · on · last fired [^|]+\| Added the trigger "Mine" \(id [\w-]+\): Listener · Any event · cooldown none · on · never fired · added by you\./u, "the tool lists what it has and adds what it names");
+  assert.match(String(reply.body["reply"]), /^tool answered: You have 1 trigger:\n- Pings \(id [\w-]+\) · Listener · fields\.channel equals "G01REVIEWS" · cooldown none · on · last fired [^|]+\| Added the trigger "Mine" \(id [\w-]+\): Listener · Any event · cooldown none · on · never fired · added by you\./u, "the tool lists what it has, with the id it can name it by, and adds what it names");
   const mine = await triggerNamed("Mine");
   assert.deepEqual([mine?.createdBy, mine?.prompt, mine?.filter], ["bot", "Look at it.", {}], "the trigger is the bot's own, with only the fields the tool takes");
 });

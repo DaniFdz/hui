@@ -466,7 +466,7 @@ test("a trigger wakes the bot on the worker through its remote session, and its 
   }, "the trigger's turn on the worker");
   assert.ok(await chatRequest("E2E_WORKER_TRIGGER look"), "the worker's run asked the provider");
   const reply = await call("/__hui/bots/rover/messages", "POST", { text: callsOf({ name: "triggers", input: { action: "list" } }), wait: true, timeoutSeconds: 120 });
-  assert.match(String(reply.body["reply"]), /^tool answered: You have 1 trigger:\n- Ridge hook \([0-9a-f]{8}\) · Listener · Any event · cooldown none · on · last fired /u, JSON.stringify(reply.body));
+  assert.match(String(reply.body["reply"]), /^tool answered: You have 1 trigger:\n- Ridge hook \(id [\w-]+\) · Listener · Any event · cooldown none · on · last fired /u, JSON.stringify(reply.body));
 });
 
 test("on the worker too, write_soul refuses a turn that a routine, a trigger or another bot started, and a trigger that joins the operator's running turn there; the operator's own turn writes", { timeout: 240_000 }, async () => {
