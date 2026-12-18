@@ -3443,8 +3443,10 @@ everything the Bots tab can, through the same routes.
   tab) before the reply to it.
 - **Routines** are Automation tasks aimed at a bot's chat, marked
   `[routine: <name>]`, queued behind a busy bot instead of skipped. A bot
-  schedules its own with a `routines` tool, temporary ones included, which end
-  by themselves at a time or after a number of runs; `hui schedule` manages
+  schedules its own with a `routines` tool, prompt routines and script ones,
+  temporary routines included, which end
+  by themselves at a time or after a number of runs; any turn may add or change
+  them, and only this chat's are ever seen (decisions below). `hui schedule` manages
   every scheduled task from a terminal (decision below).
   Routine runs reconcile saved deliveries after gateway restarts instead of
   re-sending their prompts. Durable submissions use a stable request key and
@@ -3483,8 +3485,9 @@ everything the Bots tab can, through the same routes.
   remain the same in either mode. A cooldown coalesces events into one delivery
   and an hourly cap holds the rest. The bot's panel lists them on its overview
   and manages them on its Triggers page, and `hui bot trigger` manages them too;
-  only the operator adds or changes one, and the bot's `triggers` tool lists and
-  removes its own.
+  the bot's `triggers` tool lists, adds, changes, rotates, tests and removes its
+  own in any turn, and a trigger's URL is kept beside the bot rather than in the
+  model's text (decision below).
 - **Tagging.** Agents and bots hand a bot work by tagging it, `@handle`. A bot
   is described like a skill: its description says what it does and when to tag
   it (its title stands in without one), and the operator chooses who may tag
@@ -4458,8 +4461,9 @@ its import half stands. The contract is
   in full: imported text is untrusted, as all of it. `{{user}}` becomes the
   importer's profile name ("the operator" without one) in its name, title and
   description, its Markdown and its prompts. The open points go into SOUL.md
-  under *Not agreed yet*, each saying where it is and who settles it (a trigger
-  only the operator can, on its Routines page), with room kept for them before
+  under *Not agreed yet*, each saying where it is and who settles it (a trigger,
+  which the bot may change itself in any turn or the operator can, on its Routines
+  page), with room kept for them before
   the soul's 20,000 characters cut the persona.
   The bot speaks first: a kickoff asks it to greet the operator and go through
   them, a question or two at a time, then rewrite its soul without that section
@@ -4660,6 +4664,10 @@ any of those services instead. The contract is
 - **Only the operator adds or changes a trigger.** Every trigger's URL is a
   secret, and what its listener reports can be the operator's own messages: the
   reasons webhook, Slack and listener triggers were already the operator's.
+  *(Superseded by [Bots manage their own routines and triggers, in any
+  turn](#bots-manage-their-own-routines-and-triggers-in-any-turn-2026-12-18): a
+  bot adds and changes its own triggers and routines in any turn, and the URL's
+  secret stays out of the model; the rest of this decision stands.)*
 - **Stored data.** `bot-triggers.json` keeps loading: a trigger of a kind that
   went is a record HUI can't read, kept aside and never run. `hui doctor`
   reports those triggers and the files their kinds left
@@ -4805,8 +4813,8 @@ scheduler gains a terminal and bots gain a tool over the same tasks.
   its own chat, beside `write_soul`, `set_profile` and `request_access` in the
   bot tools' extension. It is a normal switch in the Tools tab, *Manage its own
   routines*, on by default and not powerful: unlike a bot's own tools the
-  operator can turn it off, and it schedules nothing but prompts to the bot
-  itself.
+  operator can turn it off, and it schedules nothing but work for the bot itself
+  — a prompt to its chat, or a script that may prompt it.
 - **Temporary routines** end by themselves: `until` (an end time) and/or `runs`
   (a run count), after either of which HUI deletes the routine. That is the
   "every 5 minutes until #82 is green" pattern; the bot can also remove the
@@ -4825,6 +4833,10 @@ scheduler gains a terminal and bots gain a tool over the same tasks.
   removing work in any turn, since they never make more work. Changing is
   refused with adding because a change can make a routine more frequent or
   longer-lived; the operator's own routes have no cap.
+  *(Superseded by [Bots manage their own routines and triggers, in any
+  turn](#bots-manage-their-own-routines-and-triggers-in-any-turn-2026-12-18): a
+  bot's routines are its own to add and change in any turn, prompt or script;
+  the chat's tasks, the cap, the one-minute minimum and the unique name stand.)*
 - **Who made it** (the operator or a bot, by id and handle) and the limits are
   optional fields of the task, so the store keeps its version and tasks from
   before load unchanged; a route body never names a maker. The bot's Routines
@@ -6649,3 +6661,35 @@ and Live Tree* (2026-12-14); the rest of that decision stands.
 - **Archived parents no longer promote their children as roots.** When archived sessions are excluded (the bot panel's
   Work Tree), a session whose parent chain reaches an archived session leaves the index with it instead of appearing as
   a new top-level tree; a parent id that is simply missing still leaves its child a root.
+
+### Bots manage their own routines and triggers, in any turn (2026-12-18)
+
+The operator asked for a bot to be able to schedule work that runs a script, not only a prompt, and to add and change
+its own routines and triggers wherever the idea comes from — the operator, its own routines, another bot's message, a
+session's agent, a trigger's report — instead of only the turns that used to be allowed. This supersedes *Only the
+operator adds or changes a trigger* of [Listeners are the only triggers](#listeners-are-the-only-triggers-2026-10-09)
+and the origin guard of the *Guardrails* bullet of [Schedules are a CLI, and bots schedule their own routines](#schedules-are-a-cli-and-bots-schedule-their-own-routines-2026-10-07);
+the rest of both stands. The contract is [docs/api.md#routines](docs/api.md#routines) and
+[docs/api.md#triggers](docs/api.md#triggers).
+
+- **A routine is a prompt or a script.** The `routines` tool takes `kind: "prompt" | "script"` and `script`: a prompt
+  routine sends its prompt to the bot's chat as before, and a script routine runs its JavaScript in one codemode sandbox
+  of its own with `tools.bash` in the chat's directory and `hui.prompt(text)`, Automation's own script task (an update
+  sends the whole routine, its kind and body included, so nothing rewrites a script routine into a prompt task). A
+  prompt or a script is at most Automation's 20,000 characters.
+- **Any turn may add or change a routine.** The origin guard is gone from the tool: the operator's turn, a routine's,
+  HUI's kickoff, another bot's (`[from @…]`), a session's agent's, a trigger's (`[trigger: …]`), a subagent's and an
+  imported bot's first turn all add and change the routines of that bot's own chat. What keeps a bot from looping is
+  unchanged: only its own chat's tasks, at most 20 active ones, one name each, once a minute at most, and a run limit.
+- **Any turn may add or change a trigger.** The `triggers` tool takes `list`, `add`, `update`, `remove`, `rotate` and
+  `test`, of that bot's own triggers only, under the operator's own limits (20 a bot, one name each, an archived bot
+  refused) and recorded with `createdBy: "bot"`. `set_profile`, `write_soul` and `bot_admin` still refuse every turn but
+  the operator's and HUI's kickoff: who the bot is stays the operator's to decide.
+- **The trigger's secret stays out of the model.** A trigger's URL holds its only secret, and HUI keeps just its hash.
+  For a bot whose chat runs on this machine, `add` and `rotate` write `{ id, name, url }` for each trigger to
+  `trigger-hooks.json` in the bot's own folder (mode 0600, the folder 0700): the tool's text names the file, never the
+  URL or its token; a renaming `update` renames the entry, and a `remove` drops it. A bot on a worker keeps its home on
+  that machine, which HUI has no channel to write files over, so nothing is written there and the URL comes back once in
+  the tool's text (or the worker's error); a gateway that cannot name its own base, or a file it could not write,
+  hands the URL over once the same way. A bot's script routine reads the file with `tools.bash` and reports to the URL
+  in it, which wakes the trigger.

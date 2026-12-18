@@ -16,6 +16,8 @@ import { remoteBots } from "./bots/remote.ts";
 import { createBotRoutes } from "./routes/bots.ts";
 import { createStaffRoutes } from "./routes/staff.ts";
 import { createGatewayTriggers } from "./bots/triggers-gateway.ts";
+import { localTriggerHookFiles } from "./bots/trigger-hooks.ts";
+import { readState } from "../cli/state.ts";
 import { HOOK_REPORT_OP } from "./worker/protocol.ts";
 import { accountFullName, BotExportService } from "./bots/export.ts";
 import { nameFromUsername } from "./bots/templates/cleanup.ts";
@@ -1551,7 +1553,7 @@ registerAgentToolHandler(async (invocation) => {
   if (invocation.action === "message_bot") return bots.messageBot(invocation.callerSessionId, invocation.params);
   // A bot's gated tools judge its run by every input it took, as the host running the chat saw them (`runOrigins`).
   if (invocation.action === "set_profile") return bots.setProfile(invocation.callerSessionId, invocation.params, invocation.runOrigins);
-  if (invocation.action === ROUTINES_TOOL) return botRoutines.handle(invocation.callerSessionId, invocation.params, invocation.runOrigins);
+  if (invocation.action === ROUTINES_TOOL) return botRoutines.handle(invocation.callerSessionId, invocation.params);
   if (invocation.action === BOT_ADMIN_TOOL) return botAdmin.handle(invocation.callerSessionId, invocation.params, invocation.runOrigins);
   if (invocation.action === "triggers") return triggers.service.tool(invocation.callerSessionId, invocation.params);
   if (invocation.action === "suggest_task" || invocation.action === "dismiss_task") {
@@ -1778,14 +1780,26 @@ async function browserStatus(): Promise<BrowserStatus> {
 const GH_COMMAND = process.env["HUI_GITHUB_CLI"] || "gh";
 export const githubCli = new GitHubCli({ command: GH_COMMAND });
 durableHost().connectors.manager.setGitHubCli(githubCli);
+/** The gateway's own base URL as a bot on this machine reaches it (`BotTriggerServiceDeps.hookBase`): the address
+ * `cli/state.ts` records for this process, with its wildcard host answered on loopback and no trailing slash. A process
+ * that is not the managed gateway has none, which leaves each trigger's URL to be handed over once instead of saved. */
+async function triggerHookBase(): Promise<string | undefined> {
+  const state = await readState().catch(() => undefined);
+  if (!state || state.pid !== process.pid) return undefined;
+  const url = new URL(state.url);
+  const host = url.hostname === "0.0.0.0" || url.hostname === "[::]" ? "127.0.0.1" : url.hostname;
+  return `${url.protocol}//${host}${url.port ? `:${url.port}` : ""}`;
+}
 /** Bots' triggers: what listeners the operator runs report, with the pull requests it links to read through the
  * same `gh`. A bot whose chat runs on a worker takes its listeners' reports on that machine's own endpoint, which relays
- * them here (`hooks.report`). */
+ * them here (`hooks.report`). A local bot's hook URLs are kept in `trigger-hooks.json` in its own folder. */
 export const triggers = createGatewayTriggers({
   send: (botId, message) => bots.send(botId, message),
   listBots: () => botRegistry.list(),
   ghCommand: GH_COMMAND,
   report: (event) => recordDiagnosticEvent({ area: "session", ...event }),
+  hookFiles: localTriggerHookFiles(),
+  hookBase: triggerHookBase,
   hookWorker: (bot) => {
     const id = bot.worker;
     if (!id) return undefined;

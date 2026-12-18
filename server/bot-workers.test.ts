@@ -530,43 +530,49 @@ test("on the worker too, write_soul refuses a turn that a routine, a trigger or 
   assert.equal((await call("/__hui/bots/rover/soul", "PUT", { soul: before })).status, 200);
 });
 
-test("on the worker, a gated tool judges the run by every input it took: a trigger's message that joins the operator's running turn there makes set_profile, write_soul and the routines tool's add and update refuse; the triggers tool's list and remove still work", { timeout: 240_000 }, async (t) => {
+test("on the worker, a gated tool judges the run by every input it took: a trigger's message that joins the operator's running turn there makes set_profile and write_soul refuse; the routines tool's add and update and the triggers tool still work", { timeout: 240_000 }, async (t) => {
   const rover = botOf(await call("/__hui/bots/rover"));
   const soulPath = join(rover.cwd, "SOUL.md");
   const soul = await readFile(soulPath, "utf8");
   await restoreRoverAfter(t, "Drop", "Idle hook", "Joiner");
   await standingRoutine(t, rover.sessionId, "Added by a trigger");
   assert.equal((await call("/__hui/bots/rover/triggers", "POST", { name: "Drop" })).status, 201);
-  const refusals = (answer: string, trigger: string) => {
+  /** What every gated tool answered in a turn a trigger started: the two that keep who the bot is refuse, and the
+   * routines and triggers tools take the turn. Only the add differs between the two turns below, so it is checked there. */
+  const gatedAnswer = (answer: string) => {
     assert.match(answer, /Only the operator changes your name, title or look, and this turn was started by a routine, a trigger, another bot, a subagent's report, a session or your import\./u, "set_profile");
     assert.match(answer, /Only the operator changes your soul, and this turn was started by a routine, a trigger, another bot, a subagent's report, a session or your import\./u, "write_soul");
     assert.match(answer, /You have \d+ triggers:/u, "list still works");
-    assert.equal(answer.split(`This turn was started by the trigger "${trigger}", whose event comes from outside HUI: it can't make you add or change routines.`).length, 3, "the routines tool's add and update");
+    assert.match(answer, /Updated the routine "Standing"/u, "a trigger's turn may change a routine (SPEC.md, the 2026-12-18 decision)");
+    assert.doesNotMatch(answer, /can't make you add or change routines/u, "no turn is refused for where it came from");
   };
 
-  // A trigger's own turn, while Rover is idle, is refused as it always was.
+  // A trigger's own turn, while Rover is idle: the gated tools judge it as they always did, and the routines tool takes it.
   const idle = await roverListener("Idle hook", callsOf(gatedCalls("a trigger")));
   await idle();
-  refusals(await toolAnswer(rover.sessionId, "[trigger: Idle hook · ", "the idle trigger's turn"), "Idle hook");
+  const idleAnswer = await toolAnswer(rover.sessionId, "[trigger: Idle hook · ", "the idle trigger's turn");
+  gatedAnswer(idleAnswer);
+  assert.match(idleAnswer, /Added the routine "Added by a trigger"/u);
+  assert.ok(await routineOf(rover.sessionId, "Added by a trigger"), "the routine the trigger's turn asked for");
 
   // While the operator's turn runs on the worker, a trigger's message joins it there: the gateway's record still names the
-  // operator's message as the run's, but the host saw the trigger's come in, and every gated tool refuses.
+  // operator's message as the run's, but the host saw the trigger's come in, and set_profile and write_soul refuse.
   const joiner = await roverListener("Joiner", callsOf([...gatedCalls("a trigger"), { name: "triggers", input: { action: "remove", trigger: "Drop" } }]));
   await holdOperatorTurn("rover");
   await joiner();
   await joining(rover.sessionId, "[trigger: Joiner · ");
   await control("release-replay", { method: "POST" });
   const answer = await toolAnswer(rover.sessionId, "[trigger: Joiner · ", "the trigger's message that joined the operator's turn");
-  refusals(answer, "Joiner");
+  gatedAnswer(answer);
   assert.match(answer, /Removed the trigger "Drop"\./u, "removing still works");
+  assert.match(answer, /already have a routine named "Added by a trigger"/u, "its add reached the store, where that name is taken");
   assert.deepEqual(await roverProfile(), [rover.name, rover.handle, rover.title], "Rover's name and title are as they were");
   assert.equal(await readFile(soulPath, "utf8"), soul, "and its SOUL.md on the worker");
   assert.equal(await roverTrigger("Drop"), undefined);
-  assert.equal(await routineOf(rover.sessionId, "Added by a trigger"), undefined);
-  assert.deepEqual((await routineOf(rover.sessionId, "Standing"))?.schedule, { kind: "every", everyMs: 3_600_000 });
+  assert.deepEqual((await routineOf(rover.sessionId, "Standing"))?.schedule, { kind: "every", everyMs: 7_200_000 });
 });
 
-test("on the worker too, another bot's message that joins the operator's turn makes every gated tool refuse, and a routine's, which may add and change routines, neither retitles the bot nor rewrites its soul", { timeout: 240_000 }, async (t) => {
+test("on the worker too, another bot's message that joins the operator's turn makes set_profile and write_soul refuse, and a routine's: both may add and change routines, and neither retitles the bot nor rewrites its soul", { timeout: 240_000 }, async (t) => {
   const rover = botOf(await call("/__hui/bots/rover"));
   const soulPath = join(rover.cwd, "SOUL.md");
   const soul = await readFile(soulPath, "utf8");
@@ -583,8 +589,9 @@ test("on the worker too, another bot's message that joins the operator's turn ma
   assert.match(relayed, /Only the operator changes your name, title or look/u);
   assert.match(relayed, /Only the operator changes your soul/u);
   assert.match(relayed, /You have \d+ triggers?:/u);
-  assert.equal(relayed.split("This turn answers a message from @home: another bot can't make you add or change routines.").length, 3);
-  assert.equal(await routineOf(rover.sessionId, "Added by @home"), undefined);
+  assert.match(relayed, /Added the routine "Added by @home"/u, "another bot's turn may add a routine to this bot's own chat");
+  assert.match(relayed, /Updated the routine "Standing"/u, "and change one of its routines");
+  assert.ok(await routineOf(rover.sessionId, "Added by @home"));
 
   // A routine's message joins it the same way.
   const task = (await call("/__hui/automation/tasks", "POST", { name: "Survey again", sessionId: rover.sessionId, prompt: callsOf(gatedCalls("a routine")), schedule: { kind: "every", everyMs: 3_600_000 } })).body["task"] as { id: string };
@@ -605,7 +612,7 @@ test("on the worker too, another bot's message that joins the operator's turn ma
   assert.equal(await readFile(soulPath, "utf8"), soul);
 });
 
-test("on the worker, a run stays tainted to its end: the operator's message after a trigger's in the same run is refused too; an operator-only run is allowed, and so is the operator's next run", { timeout: 240_000 }, async (t) => {
+test("on the worker, a run stays tainted to its end: the operator's message after a trigger's in the same run can't retitle the bot or rewrite its soul either, though the routines tool takes it; an operator-only run is allowed, and so is the operator's next run", { timeout: 240_000 }, async (t) => {
   const rover = botOf(await call("/__hui/bots/rover"));
   const soulPath = join(rover.cwd, "SOUL.md");
   const soul = await readFile(soulPath, "utf8");
@@ -629,8 +636,8 @@ test("on the worker, a run stays tainted to its end: the operator's message afte
   assert.match(tainted, /Only the operator changes your soul/u);
   assert.deepEqual(await roverProfile(), [rover.name, rover.handle, rover.title]);
   assert.equal(await readFile(soulPath, "utf8"), soul);
-  assert.match(tainted, /This turn was started by the trigger "Ping", whose event comes from outside HUI: it can't make you add or change routines\./u);
-  assert.equal(await routineOf(rover.sessionId, "Tainted"), undefined);
+  assert.match(tainted, /Added the routine "Tainted"/u, "the routines tool takes the turn whoever started it");
+  assert.ok(await routineOf(rover.sessionId, "Tainted"));
 
   // That run ended: the operator's next one, with a message of theirs joining it, may.
   await holdOperatorTurn("rover");

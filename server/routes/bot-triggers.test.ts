@@ -239,12 +239,14 @@ test("a listener trigger: another program's reports reach the bot through the ga
   assert.equal(after.deliveries.lastHour, 1);
 });
 
-test("the bot's triggers tool lists its triggers; even the operator's own turn can't add one", { timeout: 120_000 }, async () => {
-  const tools = [{ name: "triggers", input: { action: "list" } }, { name: "triggers", input: { action: "add", name: "Mine", source: "listener" } }];
+test("the bot's triggers tool lists its triggers and adds one, in the operator's own turn too", { timeout: 120_000 }, async (t) => {
+  restoreAfter(t, "Mine");
+  const tools = [{ name: "triggers", input: { action: "list" } }, { name: "triggers", input: { action: "add", name: "Mine", prompt: "Look at it.", cooldownSeconds: 0 } }];
   const reply = await call(`/__hui/bots/${ada.id}/messages`, "POST", { text: call64(tools), wait: true, timeoutSeconds: 60 });
   assert.equal(reply.status, 200);
-  assert.match(String(reply.body["reply"]), /^tool answered: You have 1 trigger:\n- Pings \([0-9a-f]{8}\) · Listener · fields\.channel equals "G01REVIEWS" · cooldown none · on · last fired [^|]+\| [^|]*Validation failed for tool "triggers"/u, "the tool offers only list and remove");
-  assert.equal(await triggerNamed("Mine"), undefined);
+  assert.match(String(reply.body["reply"]), /^tool answered: You have 1 trigger:\n- Pings \([0-9a-f]{8}\) · Listener · fields\.channel equals "G01REVIEWS" · cooldown none · on · last fired [^|]+\| Added the trigger "Mine" \(id [\w-]+\): Listener · Any event · cooldown none · on · never fired · added by you\./u, "the tool lists what it has and adds what it names");
+  const mine = await triggerNamed("Mine");
+  assert.deepEqual([mine?.createdBy, mine?.prompt, mine?.filter], ["bot", "Look at it.", {}], "the trigger is the bot's own, with only the fields the tool takes");
 });
 
 test("hui bot trigger lists and tests a bot's triggers through the gateway", { timeout: 60_000 }, async () => {
@@ -258,7 +260,7 @@ test("hui bot trigger lists and tests a bot's triggers through the gateway", { t
   await until("the test in the bot's chat", async () => (await asked("[trigger: Pings · test: a sample event] E2E_LISTENER_PROMPT review it")) || undefined);
 });
 
-test("a gated tool judges the run by every input it took: a trigger's message steered into the operator's running turn makes set_profile, write_soul and the routines tool's add and update refuse; the triggers tool's list and remove still work", { timeout: 120_000 }, async (t) => {
+test("a gated tool judges the run by every input it took: a trigger's message steered into the operator's running turn makes set_profile and write_soul refuse; the routines tool's add and update and the triggers tool still work", { timeout: 120_000 }, async (t) => {
   restoreAfter(t, "Drop", "Joiner");
   await standingRoutine(t, "Added by a trigger");
   await listenerTrigger("Drop");
@@ -282,15 +284,16 @@ test("a gated tool judges the run by every input it took: a trigger's message st
   assert.match(answer, /Only the operator changes your soul, and this turn was started by a routine, a trigger, another bot, a subagent's report, a session or your import\./u, "write_soul");
   assert.match(answer, /You have \d+ triggers:/u, "list still works");
   assert.match(answer, /Removed the trigger "Drop"\./u, "and remove");
-  assert.equal(answer.split("This turn was started by the trigger \"Joiner\", whose event comes from outside HUI: it can't make you add or change routines.").length, 3, "the routines tool's add and update");
-  assert.equal(await routineNamed("Added by a trigger"), undefined);
-  assert.deepEqual((await routineNamed("Standing"))?.schedule, { kind: "every", everyMs: 3_600_000 });
+  assert.match(answer, /Added the routine "Added by a trigger"/u, "a trigger's turn may add a routine (SPEC.md, the 2026-12-18 decision)");
+  assert.match(answer, /Updated the routine "Standing"/u, "and change one");
+  assert.deepEqual((await routineNamed("Standing"))?.schedule, { kind: "every", everyMs: 7_200_000 });
+  assert.ok(await routineNamed("Added by a trigger"), "recorded in Ada's own chat");
   assert.deepEqual(await profileOf(), before.profile, "Ada's name and title are as they were");
   assert.equal(await soulOf(), before.soul, "and her SOUL.md");
   assert.equal(await triggerNamed("Drop"), undefined);
 });
 
-test("the same for another bot's message steered into the operator's turn, and a routine's, which may add and change routines but neither retitle Ada nor rewrite her soul", { timeout: 120_000 }, async (t) => {
+test("the same for another bot's message steered into the operator's turn: it can't retitle Ada nor rewrite her soul, and its routines are the bot's own, and so are a routine's", { timeout: 120_000 }, async (t) => {
   restoreAfter(t);
   await standingRoutine(t, "Added by @bob", "Added by a routine");
   const bob = (await call("/__hui/bots", "POST", { name: "Bob", soul: "# Bob\nAnother fixture bot." })).body["bot"] as BotView;
@@ -305,8 +308,9 @@ test("the same for another bot's message steered into the operator's turn, and a
   assert.match(relayed, /Only the operator changes your name, title or look/u);
   assert.match(relayed, /Only the operator changes your soul/u);
   assert.match(relayed, /You have \d+ triggers?:/u);
-  assert.equal(relayed.split("This turn answers a message from @bob: another bot can't make you add or change routines.").length, 3);
-  assert.equal(await routineNamed("Added by @bob"), undefined);
+  assert.match(relayed, /Added the routine "Added by @bob"/u, "another bot's turn may add a routine to this bot's own chat");
+  assert.match(relayed, /Updated the routine "Standing"/u, "and change one of its routines");
+  assert.ok(await routineNamed("Added by @bob"));
 
   const task = (await call("/__hui/automation/tasks", "POST", { name: "Tidy", sessionId: ada.sessionId, prompt: call64(gated("a routine")), schedule: { kind: "every", everyMs: 3_600_000 } })).body["task"] as { id: string };
   t.onTestFinished(async () => {
@@ -336,7 +340,7 @@ test("the same for another bot's message steered into the operator's turn, and a
   assert.equal(await soulOf(), before.soul);
 });
 
-test("a run stays tainted to its end: the operator's message after a trigger's in the same run is refused too; an operator-only run is allowed, and so is the operator's next run", { timeout: 120_000 }, async (t) => {
+test("a run stays tainted to its end: the operator's message after a trigger's in the same run can't retitle Ada or rewrite her soul either, though the routines tool takes it; an operator-only run is allowed, and so is the operator's next run", { timeout: 120_000 }, async (t) => {
   restoreAfter(t, "Ping");
   await standingRoutine(t, "Tainted", "Clean");
   const ping = await listenerTrigger("Ping", "E2E_PING look around");
@@ -358,8 +362,8 @@ test("a run stays tainted to its end: the operator's message after a trigger's i
   assert.match(tainted, /Only the operator changes your soul/u);
   assert.deepEqual(await profileOf(), before.profile);
   assert.equal(await soulOf(), before.soul);
-  assert.match(tainted, /This turn was started by the trigger "Ping", whose event comes from outside HUI: it can't make you add or change routines\./u);
-  assert.equal(await routineNamed("Tainted"), undefined);
+  assert.match(tainted, /Added the routine "Tainted"/u, "the routines tool takes the turn whoever started it");
+  assert.ok(await routineNamed("Tainted"));
 
   // That run ended: the operator's next one, with a message of theirs joining it, may.
   await holdOperatorTurn();
