@@ -3867,12 +3867,16 @@ right-hand panel, unified between bots and sessions.
   Recent) and behind its Tree mode's *Show N finished* toggle, never on the
   board. Expanding a bot draws, under
   its card, that bot's live crew tree in an affectUI Agent Crew layout: the live
-  sessions it started and any live direct subagents side by side on wide
-  screens, each with its live nested subagents indented underneath, recursively
-  and with no cap, where every node is a card (status, model, activity and its
-  own fold controls) that opens its session; a finished node that still holds
-  live work stays for what it carries, and a bot with no live work says so. Only
-  one crew is open at a time: expanding another bot closes the open one.
+  sessions it started and any live direct subagents side by side in one row
+  under a connector bus, each card keeping a readable width (what a tray too
+  narrow for the whole crew scrolls sideways, and the tree is one keyboard tab
+  stop so that scroll works without a pointer), each with its live nested
+  subagents indented underneath, recursively and with no cap, where every node
+  is a card (status, model, activity and its own fold controls) that opens its
+  session; a finished node that still holds live work stays for what it carries,
+  and a bot with no live work says so. On a phone the roots stack at the tray's
+  width and the tray does not scroll sideways. Only one crew is open at a time:
+  expanding another bot closes the open one.
   Collapsed cards cost no tree DOM. There is no Delegated sessions lane and no
   Outputs section. A bot
   card opens `/bots/<id>` and a tree node its session. With no bots the board is

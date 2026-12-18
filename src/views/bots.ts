@@ -480,7 +480,7 @@ function renderBoardBot(card: BotsBoardBot, props: BotsBoardProps) {
     ${expanded
       ? html`<div class="bot-board__crew" id=${crewId} role="region" aria-label=${`${card.name}'s active sessions and subagents`} data-testid="bot-crew">
           ${card.crew.length
-            ? html`<hui-agent-tree .roots=${card.crew} .activeSessionId=${""} .now=${props.now} .onOpenSession=${props.onOpenSession}></hui-agent-tree>`
+            ? html`<hui-agent-tree tabindex="0" .roots=${card.crew} .activeSessionId=${""} .now=${props.now} .onOpenSession=${props.onOpenSession}></hui-agent-tree>`
             : html`<p class="bot-board__crew-empty">${card.name} has no active sessions or subagents.</p>`}
         </div>`
       : nothing}

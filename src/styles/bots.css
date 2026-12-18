@@ -1245,17 +1245,33 @@
   transform: translateX(-50%);
 }
 .bot-board__crew-empty { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs); line-height: 1.45; text-align: center; }
-/* Agent Crew inside the tray: wide delegated roots sit side by side under a connector bus, wrapping when narrow,
- * while each root keeps its nested subagents in a readable indented rail below it. Scoped to the crew tray only. */
-.bot-board__crew hui-agent-tree { display: block; min-width: 0; }
+/* Agent Crew inside the tray: wide delegated roots sit side by side in one row under a connector bus, each keeping a
+ * readable card width, while each root keeps its nested subagents in an indented rail below it. A crew wider than the
+ * tray scrolls sideways instead of squeezing or wrapping its cards; the bus lives in the scrollable content, so it
+ * spans the whole crew. Scoped to the crew tray only. */
+.bot-board__crew hui-agent-tree {
+  display: block;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+  border-radius: var(--radius-sm);
+}
+.bot-board__crew hui-agent-tree:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .bot-board__crew .at-canvas { gap: 14px; min-width: 0; }
+/* max-content keeps the list as wide as its roots, so the tray scrolls the crew and the bus (inset-inline of the
+ * list) spans it; min-width keeps a crew that fits centered in the tray. */
 .bot-board__crew .at-roots {
   position: relative;
   flex-direction: row;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: flex-start;
   justify-content: center;
-  gap: 12px 14px;
+  gap: 14px;
+  width: max-content;
+  min-width: 100%;
+  box-sizing: border-box;
   padding-top: 18px;
 }
 .bot-board__crew .at-roots::before {
@@ -1266,11 +1282,21 @@
   background: var(--branch-line);
   content: "";
 }
+/* Each root keeps a readable card width (a squeezed 240px card ellipsized every session title); the tray scrolls
+ * when the roots do not all fit. */
 .bot-board__crew .at-roots > .at-node {
   position: relative;
-  flex: 1 1 240px;
-  min-width: 0;
-  max-width: 460px;
+  flex: 0 0 auto;
+  width: clamp(320px, 34vw, 400px);
+  max-width: none;
+}
+/* A crew card is wide enough for the session's name on two lines rather than a name cut short at one. */
+.bot-board__crew .at-card__title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .bot-board__crew .at-roots > .at-node::before {
   position: absolute;
@@ -1338,18 +1364,22 @@
   .bot-board__tray { padding: 12px; }
   .bot-board__crew { margin: 0 10px 10px; padding: 12px 10px 10px; }
   .bot-board__crew::before { display: none; }
-  /* Stacked on a phone the delegated roots take one column and the connector bus, stems and dots are hidden.
-   * nowrap keeps the column's cross-size bounded by the tray: a wrapping column sizes its line to max-content,
-   * which a long nowrap session title stretches past the phone width, clipping the cards. */
+  /* Stacked on a phone the delegated roots take one column at the tray's width, the tray no longer scrolls
+   * sideways, and the connector bus, stems and dots are hidden. nowrap keeps the column's cross-size bounded by the
+   * tray: a wrapping column sizes its line to max-content, which a long nowrap session title stretches past the
+   * phone width, clipping the cards. */
+  .bot-board__crew hui-agent-tree { overflow-x: visible; }
   .bot-board__crew .at-roots {
     flex-direction: column;
     flex-wrap: nowrap;
     align-items: stretch;
     gap: 10px;
+    width: auto;
+    min-width: 0;
     padding-top: 0;
   }
   .bot-board__crew .at-roots::before,
   .bot-board__crew .at-roots > .at-node::before,
   .bot-board__crew .at-roots > .at-node::after { display: none; }
-  .bot-board__crew .at-roots > .at-node { flex: none; max-width: none; }
+  .bot-board__crew .at-roots > .at-node { flex: none; width: auto; max-width: none; }
 }
