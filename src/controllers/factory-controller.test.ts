@@ -759,7 +759,7 @@ test("pipelines, worker pools, saving them and the worker selection each talk to
   assert.equal(h.controller.selectionCheck, undefined);
 });
 
-test("the sidebar collapses and switches its view, and a repeated choice redraws nothing", () => {
+test("the sidebar collapses and switches its view, a rail jump expands it on that view, and a repeated choice redraws nothing", () => {
   const h = harness();
   h.controller.toggleSidebar();
   assert.equal(h.controller.sidebarCollapsed, true);
@@ -767,10 +767,20 @@ test("the sidebar collapses and switches its view, and a repeated choice redraws
   assert.equal(h.controller.sidebarCollapsed, false);
   h.controller.chooseSidebarView("quick");
   assert.equal(h.controller.sidebarView, "quick");
+  // The collapsed rail's jump: the view it names, and the panel expanded again, in one update.
+  h.controller.toggleSidebar();
+  assert.equal(h.controller.sidebarCollapsed, true);
+  const jumped = h.host.updates;
+  h.controller.showSidebar("chief");
+  assert.equal(h.controller.sidebarView, "chief");
+  assert.equal(h.controller.sidebarCollapsed, false);
+  assert.equal(h.host.updates, jumped + 1, "one update carries both the view and the panel");
+  h.controller.showSidebar("chief");
+  assert.equal(h.host.updates, jumped + 1, "a jump to the view already in front redraws nothing");
   h.controller.setGroupFilter("proj");
   assert.equal(h.controller.groupFilter, "proj");
   const updates = h.host.updates;
-  h.controller.chooseSidebarView("quick");
+  h.controller.chooseSidebarView("chief");
   h.controller.setGroupFilter("proj");
   assert.equal(h.host.updates, updates);
   const artifact: FactoryArtifact = { id: "a1", laneId: "l1", kind: "pr", label: "PR", href: "https://github.com/o/r/pull/1", createdAt: NOW };
