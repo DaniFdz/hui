@@ -6660,3 +6660,30 @@ and Live Tree* (2026-12-14); the rest of that decision stands.
 - **Archived parents no longer promote their children as roots.** When archived sessions are excluded (the bot panel's
   Work Tree), a session whose parent chain reaches an archived session leaves the index with it instead of appearing as
   a new top-level tree; a parent id that is simply missing still leaves its child a root.
+
+### New Session's autonomy switch carries its words as tooltips (2026-12-18)
+
+The owner looked at New Session's chip row and found the autonomy switch ruined it: the sentence printed under it made
+the row taller than its other picks, centered the picks against a two-line block and pushed the checkout pick onto a
+line of its own. This revises the "Each mode says what it does, in one sentence" bullet of *New Session names its
+autonomy mode on the form* (2026-12-14) for the form; what it says about the composer's Autonomy group stands.
+
+- **The form's switch prints no sentence.** The two options sit in the pill the other picks keep, so the row is one
+  line again and every control in it shares one height. Each option carries its own sentence as a `data-hui-tooltip`,
+  on hover and focus.
+- **The composer's Autonomy group keeps its printed line**, under the choices in the popover, which has the room for it.
+- **On the phone's card the switch gives every option an even column** of the row it takes, drawn from the number of
+  options it holds rather than a count written into the stylesheet.
+
+### New Session's checkout pick says Worktree, and the names in that row give way (2026-12-18)
+
+Stress-testing New Session's chip row with a 106-character path, a long group and a long branch showed the worktree
+trigger reading *New worktree from feature/an-extremely-long-branch…* and pushing the row onto a second line. The
+trigger now names the mode alone, and every name in the row is capped.
+
+- **The worktree trigger reads `Worktree`.** The ref it branches from stays in the popover's **From** field and in the
+  control's accessible name, `Checkout: Worktree from <ref>`, so a branch name never widens the pill. In Current
+  checkout mode the trigger still names the branch it switches to, under the same cap.
+- **Every name in the row ellipsises at its cap.** The worker's name and the checkout ref take the trigger label's
+  10rem cap, the group's value keeps its own, and the directory field clips its path with an ellipsis, so a long
+  worker, path, group or branch changes what a pick reads rather than where the picks sit.
