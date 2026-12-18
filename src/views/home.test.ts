@@ -3554,27 +3554,15 @@ test("the chat shows a working rewrite, its Undo card and its failure card where
 
 const plain = (html: string): string => html.replaceAll('"', "");
 
-test("an ordinary session's header offers Send to Factory only while the Labs preview is on, and never in a bot's chat", async () => {
+test("the chat header omits Send to Factory (replaced by Start Factory task on followups)", async () => {
   const send = {
     enabled: true, phase: "idle", draft: { title: "", spec: "", group: "default", pipeline: "", pool: "" }, error: "", notice: undefined,
     onSend: () => {}, onRetry: () => {}, onUndo: () => {}, onDismissNotice: () => {},
   };
   const open = plain(await renderWorkerSession("idle", { factorySend: send }));
   const header = open.slice(open.indexOf("data-testid=chat-header"), open.indexOf("data-testid=transcript"));
-  assert.match(header, /data-testid=send-to-factory-button/u, "the action sits in the chat header");
-  assert.match(header, />Send to Factory</u, "and names itself in words");
-  assert.match(header, /class=chat-pane__actions chat-pane__header-actions/u, "inside the header's action row");
-  assert.match(header, /data-testid=send-to-factory-button \?disabled=false/u, "an empty or full composer both leave it available");
+  assert.doesNotMatch(header, /data-testid=send-to-factory-button/u, "Send to Factory moved off the chat header onto followups");
   assert.doesNotMatch(open, /send-to-factory-notice/u, "an idle send draws no notice");
-
-  const off = plain(await renderWorkerSession("idle", { factorySend: { ...send, enabled: false } }));
-  assert.doesNotMatch(off, /send-to-factory-button/u, "a closed preview offers no button");
-
-  const missing = plain(await renderWorkerSession("idle"));
-  assert.doesNotMatch(missing, /send-to-factory-button/u, "a page handed no send draws none");
-
-  const bot = plain(await renderWorkerSession("idle", { factorySend: send, bot: { bot: { id: "b", name: "Grace", handle: "@grace", title: "Helper" }, panelOpen: false, onTogglePanel: () => {} } }));
-  assert.doesNotMatch(bot, /send-to-factory-button/u, "a bot's chat sends nothing to Factory");
 });
 
 test("the Send to Factory notice says which phase it is in and offers only the actions that phase has", async () => {
