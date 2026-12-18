@@ -4348,6 +4348,7 @@ export class HuiApp extends HuiElement {
       onAssignFollowup: (id) => void factory.assignFollowup(id),
       onToggleSidebar: factory.toggleSidebar,
       onChooseSidebarView: factory.chooseSidebarView,
+      onShowSidebarView: factory.showSidebar,
       onOpenChief: () => void factory.openChief(),
       onOpenSession: (id) => this.navigate({ kind: "session", id }),
       onLoadCrew: () => void factory.loadCrew(),
