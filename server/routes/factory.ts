@@ -61,7 +61,7 @@ import {
   writeWorkerPools,
 } from "../factory/worker-pools.ts";
 import type { FactoryActiveLane, FactoryWorkerView } from "../factory/worker-pools.ts";
-import type { FactoryEngine } from "../factory/engine.ts";
+import { FactoryWorktreeRiskError, type FactoryEngine } from "../factory/engine.ts";
 import { DraftSpecError } from "../factory/draft-spec.ts";
 import {
   aggregateFollowups,
@@ -87,6 +87,7 @@ import {
 } from "../factory/state-machine.ts";
 import type { FactoryDraft, FactoryLane, FactoryLaneStatus, FactoryState } from "../factory/state-machine.ts";
 import { WorktreeInputError } from "../factory/worktrees.ts";
+import type { FactoryLaneWorktreeInspection, FactoryWorktreeRisk } from "../factory/worktrees.ts";
 import type { FactoryStore } from "../factory/store.ts";
 import { CREW_ACTIVE_LANE_STATUSES, CREW_MAX_LANES, buildCrew, collectCrewSessions } from "../factory/crew.ts";
 import type { CrewContextWindow, CrewMemoryBadge } from "../factory/crew.ts";
@@ -216,6 +217,7 @@ const notAllowed = (): JsonResult => reply(FactoryError, { error: "method not al
 function failure(error: unknown, fallback: string): JsonResult {
   const message = error instanceof Error ? error.message : fallback;
   if (error instanceof FactoryNotFoundError) return reply(FactoryError, { error: message, code: "not-found" }, 404);
+  if (error instanceof FactoryWorktreeRiskError) return worktreeRisk(error.risks, error.worktree);
   if (error instanceof FactoryConflictError) return reply(FactoryError, { error: message, code: "conflict" }, 409);
   // A steer or a resume racing a leader conversation that is busy is a conflict, never a 500.
   if (error instanceof SessionBusyError) return reply(FactoryError, { error: message, code: "conflict" }, 409);
@@ -228,6 +230,20 @@ function failure(error: unknown, fallback: string): JsonResult {
   // A group with no directory for a lane refuses the same sentence the session routes answer with a 400.
   if (message === GROUP_PROJECT_MISSING) return reply(FactoryError, { error: message, code: "invalid-request" }, 400);
   return reply(FactoryError, { error: message, code: "failed" }, 500);
+}
+
+/**
+ * The 409 a close the worktree guard refused answers, whether the operator asked for the close on the lane's route or
+ * through the escalation card's `abort` option: nothing was written or removed, and the answer carries the risks the
+ * guard found and the inspection it read.
+ */
+function worktreeRisk(risks: FactoryWorktreeRisk[], worktree: FactoryLaneWorktreeInspection): JsonResult {
+  return reply(FactoryError, {
+    error: "The lane's worktree has uncommitted or unpushed work.",
+    code: "worktree-risk",
+    risks,
+    worktree,
+  }, 409);
 }
 
 /** A required JSON body. An unreadable one is a 400 with the factory's own code, never a 500. */
@@ -736,14 +752,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
   async function closeLane(request: RouteRequest, id: string): Promise<JsonResult> {
     const body = await readOptionalBody(request, SMALL_BODY_BYTES);
     const result = await deps.engine.closeLane(id, { force: body["force"] === true });
-    if (result.kind === "risk") {
-      return reply(FactoryError, {
-        error: "The lane's worktree has uncommitted or unpushed work.",
-        code: "worktree-risk",
-        risks: result.risks,
-        worktree: result.worktree,
-      }, 409);
-    }
+    if (result.kind === "risk") return worktreeRisk(result.risks, result.worktree);
     return reply(FactoryCloseLaneResponse, {
       lane: result.lane,
       ...(result.cleanup !== undefined ? { cleanup: result.cleanup } : {}),
