@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 
 import {
+  applyWithViewTransition,
   effectiveColorScheme,
   modeIsSelectable,
   nextThemeMode,
@@ -63,4 +64,87 @@ test("native palettes retain their upstream selectors in both modes", () => {
   assert.equal(resolvedPaletteSelector("miami", "light"), "miami-light");
   assert.equal(resolvedPaletteSelector("custom", "dark"), "custom");
   assert.equal(resolvedPaletteSelector("custom", "light"), "custom-light");
+});
+
+/** The page as the helper reads it, faked: a root whose classes it toggles, and
+ * the browser's API when the test gives it one. */
+function fakeDocument(startViewTransition?: (update: () => void) => Pick<ViewTransition, "ready" | "finished">) {
+  const classes = new Set<string>();
+  vi.stubGlobal("document", {
+    documentElement: {
+      classList: {
+        add: (name: string) => { classes.add(name); },
+        remove: (name: string) => { classes.delete(name); },
+      },
+    },
+    startViewTransition,
+  });
+  return classes;
+}
+
+function stubMotion(reduced: boolean): void {
+  vi.stubGlobal("matchMedia", () => ({ matches: reduced }));
+}
+
+test("a recolour happens inside the view transition and drops its class when the reveal ends", async () => {
+  let end: () => void = () => {};
+  const classes = fakeDocument((update) => {
+    update();
+    return { ready: Promise.resolve(), finished: new Promise<void>((resolve) => { end = resolve; }) };
+  });
+  stubMotion(false);
+
+  let recoloured = false;
+  applyWithViewTransition(() => { recoloured = true; });
+
+  assert.equal(recoloured, true);
+  assert.equal(classes.has("theme-transition"), true);
+  end();
+  await Promise.resolve();
+  assert.equal(classes.has("theme-transition"), false);
+});
+
+test("a browser without the view transition API recolours directly", () => {
+  const classes = fakeDocument();
+
+  let recoloured = false;
+  applyWithViewTransition(() => { recoloured = true; });
+
+  assert.equal(recoloured, true);
+  assert.equal(classes.has("theme-transition"), false);
+});
+
+test("a page asking for reduced motion recolours without starting a transition", () => {
+  let started = 0;
+  const classes = fakeDocument(() => {
+    started += 1;
+    return { ready: Promise.resolve(), finished: Promise.resolve() };
+  });
+  stubMotion(true);
+
+  let recoloured = false;
+  applyWithViewTransition(() => { recoloured = true; });
+
+  assert.equal(started, 0);
+  assert.equal(recoloured, true);
+  assert.equal(classes.has("theme-transition"), false);
+});
+
+test("a reveal that never ran still drops the class", async () => {
+  let fail: (error: Error) => void = () => {};
+  const classes = fakeDocument((update) => {
+    update();
+    return {
+      ready: Promise.reject(new Error("Transition was skipped")),
+      finished: new Promise<void>((_resolve, reject) => { fail = reject; }),
+    };
+  });
+  stubMotion(false);
+
+  applyWithViewTransition(() => {});
+  assert.equal(classes.has("theme-transition"), true);
+
+  fail(new Error("Transition was skipped"));
+  await Promise.resolve();
+  assert.equal(classes.has("theme-transition"), false);
 });

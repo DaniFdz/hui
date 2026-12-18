@@ -7,19 +7,20 @@ const between = (source: string, start: string, end: string) => source.slice(sou
 
 test("a roster row's ⋯ menu deletes any bot, active ones included, through the confirmation", () => {
   const row = between(read("./bots.ts"), "function botRow(", "/** An archived bot keeps its chat");
-  assert.match(row, /<wa-dropdown-item value="delete" variant="danger" class="session-menu__item session-menu__item--destructive">[^\n]*\$\{icons\.trash\}[^\n]*Delete…<\/span><\/wa-dropdown-item>/u);
+  assert.match(row, /<hui-menu-item value="delete" variant="danger" class="session-menu__item session-menu__item--destructive">[^\n]*\$\{icons\.trash\}[^\n]*Delete…<\/span><\/hui-menu-item>/u);
   assert.match(row, /if \(action === "delete"\) \{ drawer\.dialog\(event\); props\.onDelete\(bot\); \}/u, "the mobile drawer yields to the dialog");
   assert.match(between(read("./bots.ts"), "function archivedRow(", "/** Show hidden (N)"), /props\.onDelete\(bot\)/u, "Show archived keeps its trash icon");
 });
 
-test("the bot's chat header has a ⋯ menu: Edit bot…, Archive… and Delete…, each the app's own dialog", () => {
+test("the bot's chat header has no ⋯ menu: Archive and Delete live in the panel's Manage section", () => {
   const home = read("./home.ts");
-  const menu = between(home, "function renderBotHeaderMenu(", "/** Where HUI started a new bot's first turn");
-  for (const [value, label] of [["edit", "Edit bot…"], ["archive", "Archive…"], ["delete", "Delete…"]] as const) {
-    assert.match(menu, new RegExp(`<wa-dropdown-item value="${value}"[^\\n]*${label}<\\/span><\\/wa-dropdown-item>`, "u"), label);
-  }
-  assert.match(menu, /aria-label=\$\{`Actions for \$\{bot\.bot\.name\}`\}/u);
-  assert.match(home, /\$\{props\.bot\?\.onAction \? renderBotHeaderMenu\(props\.bot\) : nothing\}/u);
+  assert.doesNotMatch(home, /renderBotHeaderMenu|bot-header-menu|Actions for/u, "the header keeps only its panel toggle");
+  const settings = read("./bot-settings.ts");
+  const manage = between(settings, "function renderManage(", "export function renderBotSettings(");
+  assert.match(manage, /<button type="button" class="btn btn--sm bot-settings__archive" @click=\$\{props\.manage\.onArchive\}>\$\{icons\.box\}<span>Archive bot…<\/span><\/button>/u);
+  assert.match(manage, /<button type="button" class="btn btn--sm danger bot-settings__delete" @click=\$\{props\.manage\.onDelete\}>\$\{icons\.trash\}<span>Delete bot…<\/span><\/button>/u);
+  assert.match(manage, /Archiving keeps its chat, memory and workspace\. Deleting removes them for good\./u);
+  assert.match(settings, /\$\{renderWorkspace\(props\)\}\n\s+\$\{renderManage\(props\)\}/u, "Manage ends the page");
 });
 
 test("the delete confirmation says what goes and what stays", () => {

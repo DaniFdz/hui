@@ -7,15 +7,18 @@
  * runs them through PI's own `ExtensionRunner`. The runner's actions and
  * context are bound to the Durable conversation: the session's tools and hooks
  * form one Durable extension (`pi:<HUI session>`), lifecycle events come from
- * the session's event stream, and dialogs become HUI questions. Extension code
+ * the session's event stream, and dialogs become HUI questions. The extension
+ * hook that shapes each model request also carries HUI's own line about the
+ * turns a compaction summary replaced (`compaction-recall.ts`). Extension code
  * runs in the gateway process.
  */
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import type { Context, JsonValue } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { ImageContent, Message, TextContent } from "@earendil-works/pi-ai";
+import type { ImageContent, Message, TextContent, Usage } from "@earendil-works/pi-ai";
 import {
   convertToLlm, createSyntheticSourceInfo, DefaultResourceLoader, ExtensionRunner, ModelRegistry, SessionManager,
   type BuildSystemPromptOptions, type ExtensionError, type ExtensionUIContext, type ExtensionUIDialogOptions,
@@ -29,6 +32,7 @@ import {
 } from "@earendil-works/pi-durable";
 import type { AgentEvent } from "./durable-events.ts";
 import { safeSourceLabel } from "../pi/source-label.ts";
+import { messagesWithRecallFooter } from "./compaction-recall.ts";
 import { createPolicySettingsManager } from "./resource-policy.ts";
 import type { RuntimeCommand, RuntimeEvent, RuntimeQuestion, RuntimeQuestionResponse, RuntimeUsage } from "./types.ts";
 
@@ -117,6 +121,8 @@ export interface ExtensionSession {
   reload(): Promise<void>;
   /** Offers the conversation the tools its extensions keep active. */
   applyTools(): Promise<void>;
+  /** `pi.appendUsage`: record model usage the session's own messages do not carry. */
+  appendUsage(provider: string, model: string, usage: Usage): Promise<void>;
   /** `pi.sendUserMessage`: the prompt pipeline without template expansion. */
   sendUserMessage(text: string, images: readonly ImageContent[], deliverAs?: "steer" | "followUp"): Promise<void>;
   /** A custom message that starts or steers a turn: input that bypasses extension handlers. */
@@ -280,6 +286,7 @@ export class DurableExtensions {
     this.#settings = createPolicySettingsManager({ cwd, agentDir: this.#host.agentDir, disabledIds: this.#disabledPluginIds });
     const loader = new DefaultResourceLoader({
       cwd, agentDir: this.#host.agentDir, settingsManager: this.#settings,
+      disabledBuiltinExtensions: ["mcp"],
       noSkills: true, noPromptTemplates: true, noContextFiles: true, noThemes: true,
     });
     const load = loading.then(async () => {
@@ -322,6 +329,10 @@ export class DurableExtensions {
         void session.sendUserMessage(text, images, options?.deliverAs).catch((error: unknown) => this.#report("send_user_message", error));
       },
       appendEntry: (customType, data) => this.#appendEntry(customType, data),
+      appendUsage: (record) => {
+        this.#project().appendUsage(record.kind, record.provider, record.model, record.usage, record.note);
+        void session.appendUsage(record.provider, record.model, record.usage).catch((error: unknown) => this.#report("append_usage", error));
+      },
       setSessionName: (name) => { this.#project().appendSessionInfo(name); },
       getSessionName: () => this.#project().getSessionName(),
       setLabel: (entryId, label) => { this.#project().appendLabelChange(entryId, label); },
@@ -677,10 +688,16 @@ export class DurableExtensions {
       }),
       hook(GenerationTask, {
         beforeRequest: async (request) => {
-          if (!this.#runner.hasHandlers("context") && !this.#runner.hasHandlers("context_with_system")) return undefined;
+          // The extensions' context handlers decide what this request carries; the compaction summary's line about the
+          // turns it dropped is HUI's own and goes on whatever they leave.
+          const handled = this.#runner.hasHandlers("context") || this.#runner.hasHandlers("context_with_system");
           // Handlers see custom messages as PI's `custom` role; the request carries them as user messages.
-          const result = convertToLlm(await this.#runner.emitContext(request.messages.map(asPi) as never));
-          return isDeepStrictEqual(result, request.messages) ? undefined : { messages: result };
+          const messages = handled
+            ? convertToLlm(await this.#runner.emitContext(request.messages.map(asPi) as never)) as Message[]
+            : request.messages;
+          const withFooter = messagesWithRecallFooter(messages);
+          if (withFooter) return { messages: withFooter };
+          return handled && !isDeepStrictEqual(messages, request.messages) ? { messages } : undefined;
         },
       }),
       hook(CompactionTask, {
@@ -702,10 +719,10 @@ export class DurableExtensions {
             reason: compaction.reason, willRetry: compaction.reason !== "manual",
             signal: hookContext.abortSignal ?? new AbortController().signal,
           } as never) as { cancel?: boolean; compaction?: { summary?: string } } | undefined;
-          if (result?.cancel) return { decline: true as const };
+          if (result?.cancel) return { kind: "decline" as const };
           if (!result?.compaction?.summary) return undefined;
           this.#suppliedSummaries.add(result.compaction.summary);
-          return { summary: result.compaction.summary };
+          return { kind: "summary" as const, summary: result.compaction.summary };
         },
       }),
     ];

@@ -17,17 +17,16 @@ import type { PromptAttachment } from "../runtimes/types.ts";
 import { SessionNotFoundError, updateRegistry, upsert, type SessionInvestigation, type SessionRecord } from "./sessions.ts";
 import type { SubagentService } from "../agent-tools/subagents.ts";
 import type { TaskSuggestionStore } from "../agent-tools/task-suggestions.ts";
+import type { ArtifactStore } from "../agent-tools/artifacts.ts";
 import { terminals } from "../terminals/terminals.ts";
 import type { WatcherService } from "../agent-tools/watchers.ts";
 import { workers } from "../workers.ts";
 import { resolveWorkingDirectory } from "../git/working-directories.ts";
 import { checkoutSessionRef, createSessionWorktree } from "../git/worktrees.ts";
 import { fallbackBranchName } from "../git/branch-names.ts";
-import type { SessionStage } from "../api/sessions.ts";
-import { isSessionStage, SESSION_STAGES } from "./session-stages.ts";
+import { isAutonomousMode, type AutonomousMode } from "../api/sessions.ts";
 import { isThinkingLevel } from "./thinking.ts";
 import { sessionTreeIds } from "./session-tree.ts";
-import { knownPullRequestUrls } from "./stages.ts";
 import { pendingSessions, pendingStatus, publishPendingStatus, type createSessionViews, type PendingSession, type PendingStatusUpdate } from "./views.ts";
 import type { SessionStatus, SessionView, WorktreeProgress } from "../api/sessions.ts";
 
@@ -82,12 +81,10 @@ async function createSession(
   sessions: Pick<typeof liveSessions, "accept" | "ensure"> = liveSessions,
   registryUpdater: typeof updateRegistry = updateRegistry,
   onWorktreeProgress?: (progress: WorktreeProgress) => void,
-  /** Server-decided fields, never taken from a browser body: an operator
-   * stage placement (a started backlog item). `onPending` receives the
+  /** Server-decided fields, never taken from a browser body. `onPending` receives the
    * provisional record once the body is valid, again once it is named.
    * `nameSession` replaces the utility-model call in tests. */
   seed: {
-    stage?: SessionStage;
     onPending?: (record: SessionRecord) => void;
     nameSession?: typeof generateSessionNames;
     /** A bot's chat: its bot, and the Durable conversation already created for it (bot-service.ts). */
@@ -102,7 +99,9 @@ async function createSession(
   if (body["worker"] !== undefined && (typeof body["worker"] !== "string" || !body["worker"].trim())) {
     throw new Error("Worker must be a worker id.");
   }
-  const worker = typeof body["worker"] === "string" ? body["worker"].trim() : undefined;
+  // `worker_stats` calls this machine `local`, which is no entry in workers.json: a session there records no worker.
+  const asked = typeof body["worker"] === "string" ? body["worker"].trim() : undefined;
+  const worker = asked === "local" ? undefined : asked;
   let cwd: string;
   if (worker) {
     // The remote checks the directory when the session starts, so creating
@@ -174,10 +173,22 @@ async function createSession(
     throw new Error("Fast mode must be true or false.");
   }
   const fast = body["fast"] === true;
+  if (body["autonomous"] !== undefined && typeof body["autonomous"] !== "boolean") {
+    throw new Error("Autonomous mode must be true or false.");
+  }
+  if (body["autonomousMode"] !== undefined && !isAutonomousMode(body["autonomousMode"])) {
+    throw new Error("Autonomous mode must be off or autonomous.");
+  }
   // A worker runs the same runtime a local session would.
   const runtimeTool = tool || defaultSessionTool();
+  // `mode` wins over the older boolean; either one is only a Durable session's to carry.
+  const requestedMode: AutonomousMode = isAutonomousMode(body["autonomousMode"])
+    ? body["autonomousMode"]
+    : body["autonomous"] === true ? "autonomous" : "off";
+  const autonomousMode = runtimeTool === "durable" && requestedMode !== "off" ? requestedMode : undefined;
+  const autonomous = autonomousMode !== undefined;
   const settings = await readHuiSettings();
-  // Sessions started without a choice (suggestions, backlog items) use the
+  // Sessions started without a choice (suggestions) use the
   // primary route rather than whatever PI currently treats as its default.
   const model = requestedModel || settings.models.primary;
   // The same goes for reasoning: Settings' default, else PI's own default at
@@ -195,7 +206,8 @@ async function createSession(
     ...(model ? { model } : {}),
     ...(thinking ? { thinking } : {}),
     ...(fast ? { fast } : {}),
-    ...(seed.stage ? { stage: seed.stage, stageSource: "operator" as const } : {}),
+    ...(autonomous ? { autonomous } : {}),
+    ...(autonomousMode ? { autonomousMode } : {}),
     ...(seed.bot ? { bot: seed.bot.id, piSessionFile: seed.bot.piSessionFile } : {}),
     ...(seed.piSessionFile ? { piSessionFile: seed.piSessionFile } : {}),
     ...(seed.investigation ? { investigation: seed.investigation } : {}),
@@ -330,7 +342,7 @@ async function forkFromSession(
 /**
  * Registers a fork's conversation copy as a session of its own. It takes what runs the work from the source (its
  * directory, worker, group, runtime, model and reasoning) and none of the operator's marks: it starts unpinned, read,
- * without an icon, Jira links or a Kanban stage. Pull request marks come from the transcript, so pull requests the
+ * without an icon or Jira links. Pull request marks come from the transcript, so pull requests the
  * source opened before the fork point show on the copy too. It shares the source's checkout; nothing in Git changes.
  */
 async function forkSession(
@@ -458,25 +470,6 @@ async function updateSession(
     if (icon.length > 32) throw new Error("Session icon must be at most 32 characters.");
     patch.icon = icon || undefined;
   }
-  if ("stage" in body) {
-    // An operator placement; `null` hands the column back to the agent and
-    // pull-request signals, starting again from Investigation. Backlog holds
-    // backlog items, never sessions.
-    if (body["stage"] === null) {
-      patch.stage = undefined;
-      patch.stageSource = undefined;
-      patch.stagePullRequests = undefined;
-    } else if (body["stage"] === "backlog") {
-      throw new Error("Sessions cannot be moved to Backlog; it holds backlog items only.");
-    } else if (isSessionStage(body["stage"])) {
-      patch.stage = body["stage"];
-      patch.stageSource = "operator";
-      const known = knownPullRequestUrls(id);
-      patch.stagePullRequests = known.length ? known : undefined;
-    } else {
-      throw new Error(`Session stage must be null or one of: ${SESSION_STAGES.join(", ")}.`);
-    }
-  }
   if (Object.keys(patch).length === 0) {
     throw new Error("Nothing to change.");
   }
@@ -506,6 +499,7 @@ export type SessionLifecycleDeps = {
   readAttachments: (sessionId: string, raw: unknown) => Promise<{ attachments: PromptAttachment[]; cleanupRejected(): Promise<void> }>;
   subagents: () => Pick<SubagentService, "forgetSessions">;
   taskSuggestions: () => Pick<TaskSuggestionStore, "forget">;
+  artifacts?: () => Pick<ArtifactStore, "forget">;
   watchers: () => Pick<WatcherService, "forget">;
   managedBrowser: () => Pick<ManagedBrowser, "closeOwner">;
 };
@@ -610,7 +604,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
       terminals.closeOwner(sessionId);
       deps.managedBrowser().closeOwner(sessionId);
     }
-    // Watcher cleanup must not fail a deletion that already committed.
+    // Watcher and artifact cleanup must not fail a deletion that already committed.
     try {
       await deps.watchers().forget(tokens.keys());
     } catch (error) {
@@ -619,6 +613,16 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
         level: "error",
         action: "watcher_forget_failed",
         summary: error instanceof Error ? error.message : "Could not remove deleted conversations' watchers.",
+      });
+    }
+    try {
+      await deps.artifacts?.().forget(tokens.keys());
+    } catch (error) {
+      recordDiagnosticEvent({
+        area: "session",
+        level: "error",
+        action: "artifact_forget_failed",
+        summary: error instanceof Error ? error.message : "Could not remove deleted conversations' artifacts.",
       });
     }
   }

@@ -5,11 +5,14 @@ import type { UsageInvestigationRecord, UsageMetrics, UsageModel, UsageReport } 
 import type { UsageInvestigationTarget } from "../api/usage.ts";
 import { UsageController } from "../controllers/usage-controller.ts";
 import { cardGridStyle } from "../lib/card-grid.ts";
-import { sumUsage, usageChartDays, usageComparison, usageCost, usageDailyCsv, usageDetail, usageErrorDays, usageHeatmap, usageInvestigationKey, usageInvestigations, usageOverview, usagePullRequests, usageSessionCsv, type UsagePullRequest, type UsageSort } from "../lib/usage.ts";
+import { sumUsage, usageChartDays, usageComparison, usageCost, usageDailyCsv, usageDetail, usageErrorDays, usageHeatmap, usageInvestigationKey, usageInvestigations, usageOverview, usagePullRequests, usageSessionCsv, usageTypeShares, type UsagePullRequest, type UsageSort } from "../lib/usage.ts";
 import { downloadTextFile } from "../lib/download.ts";
 import { icons } from "../lib/icons.ts";
+import "../components/hui-count.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 import { renderPicker } from "../views/settings-picker.ts";
+// Registers `<hui-date-range>`, HUI's date range: the SDK's picker where the browser supports one, HUI's own inputs below it.
+import "./ui-sdk/date-range.ts";
 
 loadViewAssets(() => import("../styles/usage.css"));
 
@@ -18,7 +21,7 @@ const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumF
 const count = (value: number, noun: string) => `${number(value)} ${noun}${value === 1 ? "" : "s"}`;
 /** `unpriced`: the calls that make this sum partial. A reported session cost is complete, so its own unpriced records do not. */
 const cost = (value: UsageMetrics, unpriced = value.unpricedCalls) => value.calls === 0 && value.costUsd === null ? "Unavailable" : usageCost({ costUsd: value.costUsd, unpricedCalls: unpriced });
-const TYPES = [["outputTokens", "Output", "accent"], ["inputTokens", "Input", "ok"], ["cacheWriteTokens", "Cache write", "warn"], ["cacheReadTokens", "Cache read", "info"]] as const;
+const TYPE_COLORS = { outputTokens: "accent", inputTokens: "ok", cacheWriteTokens: "warn", cacheReadTokens: "info" } as const;
 const PRESETS = [["today", "Today"], ["7d", "7d"], ["30d", "30d"], ["90d", "90d"], ["1y", "1y"], ["all", "All"]] as const;
 const dayLabel = new Intl.DateTimeFormat(undefined, { timeZone: "UTC", month: "short", day: "numeric" });
 const monthLabel = new Intl.DateTimeFormat(undefined, { timeZone: "UTC", month: "short", year: "numeric" });
@@ -43,11 +46,20 @@ const percent = (part: number, whole: number) => `${(part / whole * 100).toFixed
 /** The period a bar selects, ready to become the reporting range. */
 type Selection = { from: string; to: string; label: string; metrics: UsageMetrics; report: UsageReport };
 
-function statCard(label: string, value: string, detail: string, delta?: { change: number; against: string }) {
-  const tone = delta === undefined || delta.change === 0 ? "flat" : delta.change > 0 ? "up" : "down";
-  const marker = delta === undefined || delta.change === 0 ? "•" : delta.change > 0 ? "▲" : "▼";
-  return html`<article class="usage-stat"><span class="usage-stat__label">${label}</span><strong class="usage-stat__value">${value}</strong><small class="usage-stat__detail">${detail}</small>
-    ${delta ? html`<span class="usage-stat__delta usage-stat__delta--${tone}">${marker} ${(Math.abs(delta.change) * 100).toFixed(delta.change > 0.095 ? 0 : 1)}% <span>${delta.against}</span></span>` : nothing}</article>`;
+type Change = { change: number; against: string };
+
+/** A figure against the same window's earlier half, or nothing when that half recorded none of it. */
+const change = (compared: ReturnType<typeof usageComparison>, recent: number | null, previous: number | null): Change | undefined => {
+  if (!compared.window || recent === null || previous === null || previous <= 0) return undefined;
+  return { change: (recent - previous) / previous, against: `vs previous ${compared.window} ${compared.window === 1 ? "day" : "days"}` };
+};
+
+const changeLabel = (value: number) => `${value === 0 ? "•" : value > 0 ? "▲" : "▼"} ${(Math.abs(value) * 100).toFixed(value > 0.095 ? 0 : 1)}%`;
+
+function changeBadge(delta: Change | undefined) {
+  if (delta === undefined) return nothing;
+  const tone = delta.change === 0 ? "flat" : delta.change > 0 ? "up" : "down";
+  return html`<span class="usage-meter__change usage-meter__change--${tone}">${changeLabel(delta.change)} <span>${delta.against}</span></span>`;
 }
 
 const TIP_MODELS = 6;
@@ -64,13 +76,18 @@ export function renderBarTip(label: string, metrics: UsageMetrics, models: reado
   </div>`;
 }
 
-function summary(title: string, value: string, description: string) {
+function summary(title: string, value: string | TemplateResult, description: string) {
   return html`<article class="stat usage-summary-card"><span class="usage-summary-title">${title}</span><strong class="usage-summary-value">${value}</strong><small class="usage-summary-sub">${description}</small></article>`;
 }
 
+/** A reported count, which travels from the figure it showed to this one instead of jumping to it. Every count is
+ * whole, so the frames on the way are read as one at every step. */
+const counted = (value: number, format: (value: number) => string) =>
+  html`<hui-count .value=${value} .format=${(frame: number) => format(Math.round(frame))}>${format(value)}</hui-count>`;
+
 function skeleton() {
   return html`<section class="settings-group usage-panel usage-loading-card" data-testid="usage-loading">
-    <div class="usage-stats">${[0, 1, 2, 3].map(() => html`<div class="skeleton usage-skeleton-stat"></div>`)}</div>
+    <div class="skeleton usage-skeleton-meter"></div>
     <div class="usage-dashboard"><div class="skeleton usage-skeleton-block usage-skeleton-block--tall"></div><div class="skeleton usage-skeleton-block usage-skeleton-block--tall"></div></div>
     <div class="usage-loading-grid">${[0, 1, 2].map(() => html`<div class="skeleton usage-skeleton-block"></div>`)}</div>
     <div class="skeleton usage-skeleton-block"></div>
@@ -125,9 +142,8 @@ export class HuiUsagePage extends LitElement {
     if (this.#tip) this.#tip.dataset.open = "false";
   };
 
-  #segments(totals: UsageMetrics) {
-    const total = TYPES.reduce((sum, [key]) => sum + totals[key], 0);
-    return TYPES.map(([key, , color]) => html`<span class="cost-segment" style=${`background: var(--${color}); flex: 0 0 ${total ? totals[key] / total * 100 : 0}%`}></span>`);
+  #segments(metrics: UsageMetrics) {
+    return usageTypeShares(metrics).map((part) => html`<span class="cost-segment" style=${`background: var(--${TYPE_COLORS[part.key]}); flex: 0 0 ${part.share * 100}%`}></span>`);
   }
 
   #chartKey(event: KeyboardEvent, index: number, count: number) {
@@ -166,7 +182,6 @@ export class HuiUsagePage extends LitElement {
 
   #chart(days: ReturnType<typeof usageChartDays>) {
     const state = this.#usage;
-    const totals = sumUsage(days.days.map(({ metrics }) => metrics));
     const selection = this.#selection?.report === state.report ? this.#selection : undefined;
     const value = (metrics: UsageMetrics) => state.metric === "cost" ? metrics.costUsd ?? 0 : metrics.totalTokens;
     const max = Math.max(0, ...days.days.map(({ metrics }) => value(metrics)));
@@ -174,7 +189,6 @@ export class HuiUsagePage extends LitElement {
       <div class="usage-card__header">
         <div class="usage-card__headline">
           <h2 class="usage-card__title">${CHART_SCOPE[days.bucket]} ${state.metric === "cost" ? "cost estimates" : "token usage"}</h2>
-          <div class="usage-card__figure"><strong>${state.metric === "cost" ? usageCost(totals) : compact(totals.totalTokens)}</strong>${state.metric === "cost" ? html`<span class="usage-summary-sub">PI estimate</span>` : html`<span class="usage-summary-sub">tokens</span>`}</div>
           <p class="usage-card__meta">${state.report?.range.from} to ${state.report?.range.to} · ${state.report?.range.timeZone}</p>
         </div>
         ${state.metric === "tokens" ? html`<div class="settings-segmented" role="group" aria-label="Token breakdown">${(["total", "types"] as const).map((mode) => html`<button type="button" class="settings-segmented__btn ${state.chart === mode ? "settings-segmented__btn--active" : ""}" aria-pressed=${state.chart === mode} @click=${() => { state.chart = mode; this.requestUpdate(); }}>${mode === "total" ? "Total" : "By type"}</button>`)}</div>` : html`<span class="usage-summary-sub">Unpriced calls excluded</span>`}
@@ -183,7 +197,7 @@ export class HuiUsagePage extends LitElement {
         ${days.days.map((bar, index) => {
           const { date, end, metrics } = bar;
           const unpriced = state.metric === "cost" && metrics.unpricedCalls > 0;
-          const byType = state.metric === "tokens" && state.chart === "types" && TYPES.some(([key]) => metrics[key] > 0);
+          const byType = state.metric === "tokens" && state.chart === "types" && usageTypeShares(metrics).some((part) => part.tokens > 0);
           const empty = metrics.calls === 0 && metrics.totalTokens === 0;
           const shown = days.bucket === "week" ? `${labelDate(date)} to ${labelDate(end)}` : labelDate(date);
           const hint = [shown, ...usageDetail(metrics)].join("\n");
@@ -197,8 +211,6 @@ export class HuiUsagePage extends LitElement {
         })}
       </div></div>
       ${selection ? this.#selectionBar(selection) : nothing}
-      <div class="cost-breakdown"><h3 class="usage-summary-title">Tokens by type</h3><div class="cost-breakdown-bar" aria-hidden="true">${this.#segments(totals)}</div>
-        <div class="cost-breakdown-legend">${TYPES.map(([key, text, color]) => html`<span class="legend-item"><span class="legend-dot" style=${`background: var(--${color})`} aria-hidden="true"></span>${text} ${compact(totals[key])}</span>`)}</div></div>
     </section>`;
   }
 
@@ -226,26 +238,44 @@ export class HuiUsagePage extends LitElement {
     </section>`;
   }
 
-  #stats(report: UsageReport, overview: ReturnType<typeof usageOverview>, totals: UsageMetrics) {
+  /** The range in one card: its tokens, its cost, what they were made of, and the ratios that have a whole to compare with. */
+  #meter(report: UsageReport, overview: ReturnType<typeof usageOverview>, totals: UsageMetrics) {
     const compared = usageComparison(overview.days, report.range.from, report.range.to);
-    const delta = (recent: number | null, previous: number | null) => {
-      if (!compared.window || recent === null || previous === null || previous <= 0) return undefined;
-      return { change: (recent - previous) / previous, against: `vs previous ${compared.window} ${compared.window === 1 ? "day" : "days"}` };
-    };
     const reported = overview.sessions.filter((session) => session.reportedCost).length;
     const unpriced = overview.sessions.reduce((sum, session) => sum + (session.reportedCost ? 0 : session.metrics.unpricedCalls), 0);
+    const parts = usageTypeShares(totals, compared.window ? compared.previous : undefined);
+    const changes = parts.some((part) => part.change !== null);
+    const days = spanDays(report.range.from, report.range.to);
+    const inputs = totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens;
     const messages = totals.userMessages + totals.assistantMessages;
-    const rate = messages ? totals.errors / messages : null;
-    const previousRate = compared.previous.userMessages + compared.previous.assistantMessages
-      ? compared.previous.errors / (compared.previous.userMessages + compared.previous.assistantMessages)
-      : null;
-    return html`<section class="usage-stats" data-testid="usage-totals">
-      ${statCard("Total tokens", compact(totals.totalTokens), count(totals.calls, "usage record"), delta(totals.totalTokens, compared.previous.totalTokens))}
-      ${statCard(reported ? "Cost" : "PI cost estimate", cost(totals, unpriced), reported
-        ? `${count(reported, "session")} reported by its own source · recorded prices elsewhere`
-        : totals.unpricedCalls ? `${count(totals.unpricedCalls, "unpriced record")}${totals.costUsd === null ? "" : " · partial estimate"}` : "Recorded prices, not a provider bill", reported ? undefined : delta(totals.costUsd, compared.previous.costUsd))}
-      ${statCard("Sessions", number(overview.sessions.length), `${number(report.coverage.readSessions)} local ${report.coverage.readSessions === 1 ? "history" : "histories"} read · ${count(report.coverage.registeredSessions, "registered session")}`)}
-      ${statCard("Error rate", rate === null ? "Unavailable" : percent(rate, 1), `${count(totals.errors, "error")} across ${count(messages, "message")}`, delta(rate, previousRate))}
+    const limits = [
+      { label: "Priced records", used: totals.calls - totals.unpricedCalls, total: totals.calls, text: `${number(totals.calls - totals.unpricedCalls)} of ${number(totals.calls)}`, tooltip: "A recorded zero is included" },
+      { label: "Cache reads", used: totals.cacheReadTokens, total: inputs, text: inputs ? percent(totals.cacheReadTokens, inputs) : "Unavailable", tooltip: "Cache-read tokens as a share of input tokens" },
+      { label: "Errors", used: totals.errors, total: messages, text: messages ? `${number(totals.errors)} of ${number(messages)}` : "Unavailable", tooltip: "Recorded model and tool failures as a share of messages" },
+    ];
+    return html`<section class="settings-group usage-panel usage-card usage-meter" data-testid="usage-meter">
+      <div class="usage-card__header">
+        <div class="usage-card__headline">
+          <h2 class="usage-card__title">This range</h2>
+          <p class="usage-card__meta">${count(overview.sessions.length, "session")} · avg ${compact(days ? totals.totalTokens / days : 0)} tokens per day</p>
+        </div>
+        ${changeBadge(change(compared, totals.totalTokens, compared.previous.totalTokens))}
+      </div>
+      <div class="usage-meter__figure"><strong>${counted(totals.totalTokens, compact)}</strong><span class="usage-meter__unit">tokens</span>
+        <span class="usage-meter__cost" data-hui-tooltip=${reported
+          ? `${count(reported, "session")} reported by its own source · recorded prices elsewhere`
+          : totals.unpricedCalls ? `${count(totals.unpricedCalls, "unpriced record")}${totals.costUsd === null ? "" : " · partial estimate"}` : "Recorded prices, not a provider bill"}>${cost(totals, unpriced)}</span>
+        <span class="usage-meter__cost-label">${reported ? "Cost" : "PI cost estimate"}</span></div>
+      <div class="usage-meter__bar" aria-hidden="true">${parts.filter((part) => part.share > 0).map((part) => html`<span class="usage-meter__part" style=${`flex: 0 0 ${part.share * 100}%; background: var(--${TYPE_COLORS[part.key]})`}
+        data-hui-tooltip=${`${part.label} · ${compact(part.tokens)} tokens · ${Math.round(part.share * 100)}% of the range${part.change === null ? "" : ` · ${changeLabel(part.change)} vs previous ${compared.window} days`}`}></span>`)}</div>
+      <table class="usage-meter__rows" aria-label="Tokens by type">
+        <thead><tr><th scope="col">Type</th><th scope="col">Tokens</th><th scope="col">Share</th>${changes ? html`<th scope="col">Change</th>` : nothing}</tr></thead>
+        <tbody>${parts.map((part) => html`<tr><th scope="row"><span class="usage-meter__dot" style=${`background: var(--${TYPE_COLORS[part.key]})`} aria-hidden="true"></span>${part.label}</th><td>${compact(part.tokens)}</td><td>${Math.round(part.share * 100)}%</td>${changes ? html`<td>${part.change === null ? "—" : changeLabel(part.change)}</td>` : nothing}</tr>`)}</tbody>
+      </table>
+      <div class="usage-meter__limits">${limits.map((limit) => html`<div class="usage-meter__limit" data-hui-tooltip=${limit.tooltip}>
+        <span class="usage-meter__limit-name">${limit.label}</span><span class="usage-meter__limit-value">${limit.text}</span>
+        ${limit.total ? html`<span class="usage-meter__track" aria-hidden="true"><span class="usage-meter__fill" style=${`inline-size: ${limit.used / limit.total * 100}%`}></span></span>` : nothing}
+      </div>`)}</div>
     </section>`;
   }
 
@@ -339,12 +369,9 @@ export class HuiUsagePage extends LitElement {
 
   #overviewCards(totals: UsageMetrics, overview: ReturnType<typeof usageOverview>) {
     const cards = [
-      summary("Messages", number(totals.userMessages + totals.assistantMessages), `${number(totals.userMessages)} user · ${number(totals.assistantMessages)} assistant`),
-      summary("Tool results", number(totals.toolResults), `${count(overview.tools.length, "tool")} recorded`),
+      summary("Messages", counted(totals.userMessages + totals.assistantMessages, number), `${number(totals.userMessages)} user · ${number(totals.assistantMessages)} assistant`),
+      summary("Tool results", counted(totals.toolResults, number), `${count(overview.tools.length, "tool")} recorded`),
       summary("Avg tokens / record", totals.calls ? compact(totals.totalTokens / totals.calls) : "Unavailable", "Across recorded usage metadata"),
-      summary("Cache hit rate", totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens ? `${(totals.cacheReadTokens / (totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens) * 100).toFixed(1)}%` : "Unavailable", `${compact(totals.cacheReadTokens)} cache-read tokens`),
-      summary("Errors", number(totals.errors), "Recorded model and tool failures"),
-      summary("Priced records", totals.calls ? `${number(totals.calls - totals.unpricedCalls)} / ${number(totals.calls)}` : "Unavailable", "A recorded zero is included"),
       summary("Avg cost / record", totals.calls && totals.costUsd !== null ? usageCost({ costUsd: totals.costUsd / totals.calls, unpricedCalls: totals.unpricedCalls }) : "Unavailable", "Recorded price per usage record"),
     ];
     return html`<section class="settings-section"><h2 class="settings-section__heading">Usage overview</h2><div class="usage-summary-grid hui-card-grid" style=${cardGridStyle(cards.length)}>${cards}</div></section>`;
@@ -368,9 +395,8 @@ export class HuiUsagePage extends LitElement {
       <section class="settings-section"><h2 class="settings-section__heading">Reporting range</h2><div class="settings-group usage-panel usage-report__controls">
         <div class="usage-controls"><div class="settings-segmented usage-presets" role="group" aria-label="Range presets">${PRESETS.map(([preset, label]) => html`<button type="button" class="settings-segmented__btn ${state.preset === preset ? "settings-segmented__btn--active" : ""}" aria-pressed=${state.preset === preset} @click=${() => state.selectPreset(preset)}>${label}</button>`)}</div>
           <form class="usage-date-range" @submit=${(event: SubmitEvent) => { event.preventDefault(); state.applyRange(); }}>
-            <input class="usage-date-input" type="date" required aria-label="From" .value=${live(state.from)} @input=${(event: Event) => { state.from = (event.currentTarget as HTMLInputElement).value; }}>
-            <span class="usage-separator" aria-hidden="true">to</span>
-            <input class="usage-date-input" type="date" required aria-label="To" .value=${live(state.to)} @input=${(event: Event) => { state.to = (event.currentTarget as HTMLInputElement).value; }}>
+            <hui-date-range data-testid="usage-range" .from=${live(state.from)} .to=${live(state.to)} .labels=${{ from: "From", to: "To" }} required
+              @hui-input=${(event: CustomEvent<{ from: string; to: string }>) => { state.from = event.detail.from; state.to = event.detail.to; }}></hui-date-range>
             <button class="btn btn--sm" type="submit">Apply range</button>
           </form>
           <div class="usage-zone-picker">${renderPicker({ label: "Time zone", value: state.zone, options: ZONE_OPTIONS, showOptionTooltips: false, onChange: (value) => state.setZone(value === "utc" ? "utc" : "local") })}</div>
@@ -379,14 +405,14 @@ export class HuiUsagePage extends LitElement {
         <div class="usage-query-bar"><input class="usage-query-input" type="search" placeholder="Search sessions by title, ID or model" aria-label="Filter sessions" .value=${state.query} @input=${(event: Event) => state.search((event.currentTarget as HTMLInputElement).value)}>${active ? html`<button class="btn btn--sm" type="button" @click=${() => state.search("")}>Clear search</button>` : html`<span class="usage-query-hint">${report ? `${count(report.sessions.length, "session")} in range` : ""}</span>`}</div>
       </div></section>
       <div class="usage-report__notes">
-        <p class="usage-report__scope">Recorded local conversation histories only. Remote workers and provider billing are not included. Shared fork history counts once.</p>
+        <p class="usage-report__scope">Recorded local conversation histories only${report ? `: ${number(report.coverage.readSessions)} read, ${number(report.coverage.registeredSessions)} registered` : ""}. Remote workers and provider billing are not included. Shared fork history counts once.</p>
         ${report && (report.unplacedSpend.totalTokens || report.unplacedSpend.costUsd) ? html`<p class="usage-report__scope" data-testid="usage-unplaced">Also recorded outside these entries: ${number(report.unplacedSpend.totalTokens)} tokens, ${usageCost({ costUsd: report.unplacedSpend.costUsd, unpricedCalls: 0 })}, for all recorded time. Compaction summaries, tool-side model calls and imported history carry no date, so the range totals and the chart leave them out.</p>` : nothing}
       </div>
       ${state.error ? html`<div class="callout danger" role="alert">${state.error}<button class="btn btn--sm" type="button" @click=${() => { this.querySelector<HTMLButtonElement>(".page-header-actions button")?.focus(); void state.load(); }}>Retry</button></div>` : nothing}
       ${!report ? state.loading ? html`${skeleton()}<div class="usage-loading-status" role="status"><span class="usage-loading-note">${state.slow ? "Still reading local histories. This can take a while the first time." : "Reading HUI diagnostics…"}</span>${state.slow ? html`<button class="btn btn--sm" type="button" @click=${() => state.cancel()}>Cancel</button>` : nothing}</div>` : html`<div class="settings-group usage-panel usage-empty-state" role="status"><strong class="usage-empty-state__title">${state.stopped ? "Reading stopped." : "Usage is unavailable."}</strong><p class="usage-summary-sub">${state.stopped ? "The report has not been read yet." : "The gateway has not reported usage yet."}</p><div class="usage-empty-state__actions"><button class="btn btn--sm" type="button" @click=${() => state.refresh()}>Read histories again</button></div></div>` : nothing}
       ${report && (report.coverage.unavailable.length || report.coverage.undatedRecords) ? html`<div class="callout warning">Totals are partial. ${number(report.coverage.unavailable.length)} histories unavailable; ${number(report.coverage.undatedRecords)} records without valid dates were excluded.</div>` : nothing}
       ${report && totals && overview ? html`
-        ${this.#stats(report, overview, totals)}
+        ${this.#meter(report, overview, totals)}
         ${overview.sessions.length ? html`<div class="usage-dashboard">${this.#chart(usageChartDays(overview.days, report.range.from, report.range.to))}${this.#donut(overview)}</div>${this.#heatmap(report, overview, this.#selection?.report === report ? this.#selection : undefined)}` : html`<div class="settings-group usage-panel usage-empty-state"><strong class="usage-empty-state__title">${active ? "No sessions match your search." : "No usage in this range."}</strong><p class="usage-summary-sub">${active ? "Try a title, session ID or model name, or clear the search above." : "Choose another range or start a conversation."}</p>${active ? nothing : html`<div class="usage-empty-state__actions"><button class="btn btn--sm" type="button" @click=${() => state.selectPreset("all")}>Show all time</button></div>`}</div>`}
         ${this.#overviewCards(totals, overview)}
         ${this.#rankings(overview)}

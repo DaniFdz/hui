@@ -1,6 +1,7 @@
 /** Copy-only adaptation of OpenClaw 2026.9.5 chat-thread-interactions.ts.
  * Native popover owns dismissal and lifetime; rewind is a separate session-tree
  * action because PI does not assign every rendered message block its own node. */
+import { codeBlockCopyContent } from "./markdown/blocks.ts";
 export function usesNativeMessageContextMenu(path: EventTarget[]): boolean {
   return path.some((target) => target instanceof Element && (
     target.matches("a,img,audio,video,iframe,input,textarea,select")
@@ -61,7 +62,10 @@ export function openMessageContextMenu(
   }
   const target = event.target instanceof Element ? event.target : null;
   const code = target?.closest("pre,code");
-  if (code && bubble.contains(code)) appendCopy("Copy code", code.textContent ?? "");
+  if (code && bubble.contains(code)) {
+    const wrapper = code.closest<HTMLElement>(".code-block-wrapper");
+    appendCopy("Copy code", wrapper && bubble.contains(wrapper) ? codeBlockCopyContent(wrapper) : code.textContent ?? "");
+  }
   appendCopy("Copy as markdown", text);
   // Keep the transient menu in its message owner so navigation removes it too.
   bubble.append(menu);

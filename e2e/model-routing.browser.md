@@ -6,24 +6,27 @@ no paid account or operator configuration was used.
 
 ## Scope and results
 
-Settings → Models' primary, fallback and utility pickers (SET-045) and the utility model's session titles and
-`/btw` side rail (SET-047) are proven by `e2e/tests/set/models.e2e.ts`. What this journey still covers:
+Settings → Models' primary and utility pickers and its read-only fallback row (SET-045), and the utility model's
+session titles and `/btw` side rail (SET-047), are proven by `e2e/tests/set/models.e2e.ts`. What this journey still
+covers:
 
 - The normal session turn stayed on `anthropic/primary-fixture`.
 - The `/btw` side rail was inspected at 1440x900 and 390x844. The mobile layout had
   zero horizontal document/body overflow. No browser runtime errors were found.
 
-Primary failure before useful output, a single cross-provider retry from OpenAI
-to Anthropic, and refusal to retry that turn twice are covered by the focused
-`LiveSessions` unit test.
+There is no fallback model to choose: the row shows the primary, and a primary
+turn that fails before useful output is reported to the chat instead of being
+replayed on another model. Only `retryAttempts` retries it, on the same model,
+which the focused `LiveSessions` unit test covers.
 
 ## Reproduction
 
 Create an isolated root containing `workspace`, `pi-agent`, `pi-sessions`,
-`xdg/hui`, and `browser`. Configure three models in `pi-agent/models.json` under
-a local Anthropic-protocol provider: `primary-fixture`, `fallback-fixture`, and
-`utility-fixture`. Point them at `e2e/fixtures/pi-provider-fixture.mjs`, and seed HUI's
-settings with those three canonical model IDs.
+`xdg/hui`, and `browser`. Configure two models in `pi-agent/models.json` under
+a local Anthropic-protocol provider: `primary-fixture` and `utility-fixture`.
+Point them at `e2e/fixtures/pi-provider-fixture.mjs`, and seed HUI's
+settings with the primary and utility model IDs. The fallback is derived from the
+primary, so nothing seeds it and the page never offers it as a choice.
 
 Start the fixture provider and Vite with `XDG_CONFIG_HOME`,
 `PI_CODING_AGENT_DIR`, and `PI_CODING_AGENT_SESSION_DIR` pointing exclusively

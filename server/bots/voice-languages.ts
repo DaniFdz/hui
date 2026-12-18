@@ -1,5 +1,5 @@
 /**
- * The language a bot speaks on calls (HUI-18), for the gateway and the CLI: the
+ * The language a bot speaks on calls, for the gateway and the CLI: the
  * codes accepted and the names the call's instructions use. The browser keeps
  * its own copy in src/lib/voice/languages.ts.
  */
@@ -29,6 +29,9 @@ const VOICE_LANGUAGES = {
 } as const satisfies Record<VoiceLanguage, string>;
 
 const LANGUAGE_CODES: ReadonlySet<string> = new Set(Object.keys(VOICE_LANGUAGES));
+
+/** Whisper's codes, in its order: what a bot's call or a dictation request may name. */
+export const VOICE_LANGUAGE_CODES: readonly string[] = Object.keys(VOICE_LANGUAGES);
 
 /** Codes a refusal names as examples. */
 export const VOICE_LANGUAGE_EXAMPLES = "en, es, fr, de or ja";

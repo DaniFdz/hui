@@ -5,8 +5,9 @@
 - Disposable `/tmp/hui-gateway-ui-*` root, empty PI directory and isolated XDG config.
 - Started with `PI_CODING_AGENT_DIR=<root>/pi XDG_CONFIG_HOME=<root>/xdg npm run dev -- --host 127.0.0.1`.
 - Browser URL: `http://localhost:5176/`; viewports 1440×1000 and 390×844.
-- No real sessions were started or changed. Fresh screenshots belong in the PR
-  description, not Git history.
+- No real sessions were started or changed. Fresh captures belong in a pull
+  request artifact linked from the PR description, not Git history or embedded
+  in the description.
 
 ## Observed journey
 

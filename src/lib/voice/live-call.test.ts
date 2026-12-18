@@ -4,7 +4,7 @@ import { test } from "vitest";
 import { CALL_LIMITS } from "./calls.ts";
 import type { CallDelegationResult, CallLine, CallTaskResult } from "../../api/schema/calls.ts";
 import {
-  ActivityGate, CallTranscript, callStatusLabel, delegationAppends, GREETING_FALLBACK_MS, initialLiveCallState, LiveCall, livePhaseOf, MIC_GATE, parseLiveEvent, reduceLiveCall, sessionAppends, VOICE_GATE,
+  ActivityGate, CallTranscript, callStatusLabel, delegationAppends, GREETING_FALLBACK_MS, greetingCue, initialLiveCallState, LiveCall, livePhaseOf, MIC_GATE, PAUSE_LIMIT_MS, PAUSE_SAMPLES, parseLiveEvent, reduceLiveCall, sessionAppends, userTurnAppends, VOICE_GATE,
   type LiveCallPlatform, type LiveConnectionHandlers, type LiveEvent,
 } from "./live-call.ts";
 
@@ -97,6 +97,80 @@ test("the phase follows the audio: speaking while the bot's voice plays, hearing
   assert.equal(reduceLiveCall(state, { type: "failed", message: "no" }, 30).error, "no");
 });
 
+test("the call counts the caller's turns and keeps the last pauses for its median", () => {
+  let state = initialLiveCallState(0);
+  assert.equal(state.turn, 0);
+  state = reduceLiveCall(state, { type: "turn", role: "user", text: "Hi", done: false }, 1);
+  assert.equal(state.turn, 1);
+  state = reduceLiveCall(state, { type: "turn", role: "user", text: "Hi there", done: false }, 2);
+  assert.equal(state.turn, 1, "a delta of the same turn is not a new turn");
+  state = reduceLiveCall(state, { type: "turn", role: "user", text: "Hi there", done: true }, 3);
+  state = reduceLiveCall(state, { type: "turn", role: "assistant", text: "Hello", done: false }, 4);
+  assert.equal(state.turn, 1, "the bot's turn is not the caller's");
+  state = reduceLiveCall(state, { type: "turn", role: "user", text: "Again", done: false }, 5);
+  assert.equal(state.turn, 2);
+  for (let ms = 1; ms <= PAUSE_SAMPLES + 5; ms += 1) state = reduceLiveCall(state, { type: "pause", ms }, ms);
+  assert.equal(state.pauses.length, PAUSE_SAMPLES, "the call keeps a bounded list for the median");
+  assert.equal(state.pauseMs, PAUSE_SAMPLES + 5, "the view shows the latest pause");
+  assert.equal(state.pauses.at(-1), PAUSE_SAMPLES + 5);
+});
+
+test("the call measures the pause between the caller's last word and the bot's first", async () => {
+  const p = platform();
+  const call = new LiveCall(p.live, { botName: "Juno" });
+  await call.start();
+  p.open();
+  // The caller talks for a second, then the room is quiet for 500 ms before the bot answers.
+  p.setMic(0.7);
+  p.advance(1_000);
+  p.setMic(0);
+  p.advance(500);
+  p.setVoice(0.8);
+  p.advance(50);
+  assert.equal(call.state.pauseMs, 550, "from the last frame the microphone heard to the first of the bot's voice");
+  assert.deepEqual(call.state.pauses, [550]);
+
+  // The bot's own voice reaches the microphone, but only speech over its quiet is the caller's: no second pause.
+  p.setMic(0.7);
+  p.advance(500);
+  p.setMic(0);
+  p.setVoice(0);
+  p.advance(1_000);
+  p.setVoice(0.8);
+  p.advance(50);
+  assert.deepEqual(call.state.pauses, [550], "the bot speaking again is not the caller's pause");
+  call.hangUp();
+});
+
+test("a gap longer than a reply is not a pause, and a muted microphone measures nothing", async () => {
+  const p = platform();
+  const call = new LiveCall(p.live, { botName: "Juno" });
+  await call.start();
+  p.open();
+  p.setMic(0.7);
+  p.advance(500);
+  p.setMic(0);
+  p.advance(PAUSE_LIMIT_MS + 500);
+  p.setVoice(0.8);
+  p.advance(50);
+  assert.equal(call.state.pauseMs, undefined, "the exchange had ended");
+  call.hangUp();
+
+  const q = platform();
+  const muted = new LiveCall(q.live, { botName: "Juno" });
+  await muted.start();
+  q.open();
+  muted.setMicMuted(true);
+  q.setMic(0.7);
+  q.advance(1_000);
+  q.setMic(0);
+  q.advance(500);
+  q.setVoice(0.8);
+  q.advance(50);
+  assert.equal(muted.state.pauseMs, undefined, "a muted microphone hears nothing to measure from");
+  muted.hangUp();
+});
+
 test("the call's status line says what the call is doing", () => {
   const base = initialLiveCallState(0);
   assert.equal(callStatusLabel(base), "Connecting…");
@@ -165,6 +239,10 @@ function platform(options: { connect?: () => Promise<void>; micError?: Error } =
   let channelOpen = true;
   let heartbeatError: Error | undefined;
   const live: LiveCallPlatform = {
+    ring: () => {
+      log.push("ring");
+      return () => log.push("ring stopped");
+    },
     openMicrophone: async () => {
       if (options.micError) throw options.micError;
       log.push("mic");
@@ -236,7 +314,7 @@ test("a call greets once its session started, follows the audio for its phase an
   assert.equal(call.state.phase, "listening");
   assert.deepEqual(p.sent, [], "the greeting waits for session.started");
   p.message(EVENTS.started);
-  assert.deepEqual(p.sent, sessionAppends("speakable", "The call just connected. Greet the user briefly, as yourself."));
+  assert.deepEqual(p.sent, sessionAppends("speakable", greetingCue("Juno")));
   p.open();
   p.message(EVENTS.started);
   p.advance(GREETING_FALLBACK_MS);
@@ -385,7 +463,7 @@ test("without session.started, the greeting is asked for after a while", async (
   p.advance(GREETING_FALLBACK_MS - 1);
   assert.deepEqual(p.sent, []);
   p.advance(1);
-  assert.deepEqual(p.sent, sessionAppends("speakable", "The call just connected. Greet the user briefly, as yourself."));
+  assert.deepEqual(p.sent, sessionAppends("speakable", greetingCue("Juno")));
   void call;
 });
 
@@ -565,4 +643,89 @@ test("a hang-up while the call is still being set up ends it as soon as it conne
   assert(p.log.includes("closed"));
   assert(p.log.includes("end"));
   assert.equal(call.state.phase, "ended");
+});
+
+test("the greeting names the bot, so a voice model left to itself does not open as ChatGPT", () => {
+  assert.equal(greetingCue("Juno"),
+    "The call just connected. You are Juno, the bot the user is calling: never introduce yourself as ChatGPT or as an assistant. Greet the user briefly, as yourself, as Juno.");
+  assert.match(greetingCue("  "), /You are the bot, the bot the user is calling/u, "a nameless bot still gets no ChatGPT identity");
+});
+
+test("a call rings while it is placed, stops when it is answered, and never rings twice", async () => {
+  const p = platform();
+  const call = new LiveCall(p.live, { botName: "Juno" });
+  await call.start();
+  assert.deepEqual(p.log.filter((line) => line.startsWith("ring")), ["ring"], "the ringback starts before the call is answered");
+  p.open();
+  assert.deepEqual(p.log.filter((line) => line.startsWith("ring")), ["ring", "ring stopped"], "answered: it stops");
+  p.message(EVENTS.started);
+  call.hangUp();
+  assert.equal(p.log.filter((line) => line === "ring stopped").length, 1, "one stop for the whole call");
+  assert.equal(call.state.phase, "ended");
+});
+
+test("a call that fails or is hung up while it is placed stops ringing", async () => {
+  const failing = platform({ connect: async () => { throw new Error("GPT-Live refused it"); } });
+  const refused = new LiveCall(failing.live, { botName: "Juno" });
+  await refused.start();
+  assert.deepEqual(failing.log.filter((line) => line.startsWith("ring")), ["ring", "ring stopped"]);
+  assert.equal(refused.state.phase, "failed");
+
+  const waiting = platform();
+  const hungUp = new LiveCall(waiting.live, { botName: "Juno" });
+  await hungUp.start();
+  assert.deepEqual(waiting.log.filter((line) => line.startsWith("ring")), ["ring"]);
+  hungUp.hangUp();
+  assert.deepEqual(waiting.log.filter((line) => line.startsWith("ring")), ["ring", "ring stopped"]);
+  assert.equal(hungUp.state.phase, "ended");
+});
+
+test("a platform without audio places the call without a ringback", async () => {
+  const p = platform();
+  const silent = { ...p.live, ring: undefined };
+  const call = new LiveCall(silent, { botName: "Juno" });
+  await call.start();
+  p.open();
+  assert.equal(call.state.phase, "listening", "the call works without a tone");
+  assert.equal(p.log.some((line) => line.startsWith("ring")), false);
+});
+
+test("what the operator types reaches the live model as their own turn, and the record keeps both sides in order", async () => {
+  const p = platform();
+  const call = new LiveCall(p.live, { botName: "Juno" });
+  await call.start();
+  assert.equal(call.say("look at the third one"), false, "nothing is sent before the call is answered");
+  assert.deepEqual(userTurnAppends("   "), [], "nothing worth a turn");
+  assert.deepEqual(userTurnAppends("  look   at the third one "), [
+    { type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text: "look at the third one" }] } },
+  ]);
+  const long = userTurnAppends("é".repeat(5_000))[0]!;
+  assert.equal(long.item.content[0]!.text.length, CALL_LIMITS.line, "one bounded turn, never a second item");
+
+  p.open();
+  p.message(EVENTS.userCreated);
+  assert.equal(call.say("look at the third one"), true);
+  assert.deepEqual(p.sent.at(-1), userTurnAppends("look at the third one")[0]);
+  assert.equal(call.state.you, "look at the third one", "the call reads what was typed as the operator's turn");
+  assert.deepEqual(p.lines, [], "the spoken turn that began first is still open: the typed line waits behind it");
+
+  p.message(EVENTS.userDone);
+  p.message(EVENTS.botCreated);
+  p.message(EVENTS.botDone);
+  await flush();
+  await flush();
+  assert.deepEqual(p.lines, [
+    [
+      { role: "user", text: "What's my favorite color and what's my dog called", at: 1_000 },
+      { role: "user", text: "look at the third one", at: 1_000 },
+    ],
+    [{ role: "assistant", text: "One sec, let me check that. Your dog's called Pancho.", at: 1_000 }],
+  ], "both sides of one conversation, in the order they began, written as they finish");
+
+  // A closed channel takes no more typing, and an ended call takes none at all.
+  p.closeChannel();
+  assert.equal(call.say("are you there"), false);
+  p.open();
+  call.hangUp();
+  assert.equal(call.say("after the call"), false);
 });

@@ -2,6 +2,12 @@ name: Nightly
 # Publishes every validated `main` commit as the rolling `nightly` prerelease,
 # which `hui update --nightly` installs. Stable releases are unaffected: GitHub
 # never reports a prerelease as the latest release.
+#
+# The gate is Ubuntu-only on purpose: every job here has to start on a Linux
+# runner for the nightly to publish. The unsigned IPA, the SideStore source and
+# the macOS installed-package proof run asynchronously in
+# `.github/workflows/nightly-macos.yml`, so a macOS runner outage cannot gate or
+# freeze the nightly publish.
 on:
   push:
     branches: [main]
@@ -35,16 +41,17 @@ jobs:
       - run: npm run typecheck
       - run: npm test
   # The web suite is sharded as the E2E workflow shards it, so the nightly's
-  # slowest proof stays a few minutes per runner instead of half an hour.
+  # slowest proof stays bounded per runner while leaving the account's 20-job
+  # budget to other work.
   e2e:
     if: github.event.repository.private == false && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # A shard takes about eight minutes once Chromium is installed.
+    # Each shard runs a sixth of the suite once Chromium is installed; the timeout is the hang guard.
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/4", "2/4", "3/4", "4/4"]
+        shard: ["1/6", "2/6", "3/6", "4/6", "5/6", "6/6"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -54,6 +61,12 @@ jobs:
       # Match the npm major used to generate the committed lockfile.
       - run: npm install -g npm@11
       - run: npm ci --ignore-scripts
+      # The same browser cache the E2E workflow keeps, keyed by the lockfile
+      # that pins the headless shell.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - run: npx e2e-web install chromium --with-deps
       - run: npm run e2e -- --shard ${{ matrix.shard }}
       # A failed shard's traces and screenshots are what explains it; a green one needs no artifact.
@@ -81,6 +94,11 @@ jobs:
       # Match the npm major used to generate the committed lockfile.
       - run: npm install -g npm@11
       - run: npm ci --ignore-scripts
+      # Reuse the same Chromium cache `e2e` keeps, keyed by the lockfile that pins the headless shell.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - run: npx e2e-web install chromium --with-deps
       - run: npm run e2e -- --tag smoke --repeat-each 3
       - if: ${{ failure() }}
@@ -124,20 +142,25 @@ jobs:
           # prepack rebuilds, so build/release.json carries the nightly version.
           npm pack
           sha256sum "hui-$NIGHTLY_VERSION.tgz" > "hui-$NIGHTLY_VERSION.tgz.sha256"
+          printf '%s\n' "$NIGHTLY_VERSION" > nightly-version.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nightly-package
           path: |
             hui-*.tgz
             hui-*.tgz.sha256
+            nightly-version.txt
           if-no-files-found: error
-  # The installed-package proof resolves installation paths and launches the
-  # desktop shell differently on macOS, which the Linux job above never sees.
-  package-macos:
+  # The phone app's nightly APK, from the same commit as the nightly archive and versioned with the version
+  # `package-linux` stamped. It is signed with the owner's release keystore like the stable APK (owner decision O4), so
+  # a nightly that could not be signed fails here instead of publishing an unsigned or debug-signed build. The IPA that
+  # nothing on Linux can archive, and the SideStore source pointing at it, are built by
+  # `.github/workflows/nightly-macos.yml` after the publish, out of this gate's way.
+  android:
     if: github.event.repository.private == false && github.ref == 'refs/heads/main'
-    runs-on: macos-latest
-    # The macOS runner is slower than the Linux one; the same proof takes up to
-    # seven minutes there, and its own budget is in e2e/package.test.ts.
+    needs: [checks, package-linux]
+    runs-on: ubuntu-latest
+    # The SDK download, the Gradle distribution and the release build; a hang fails here, not at GitHub's six hours.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -147,29 +170,74 @@ jobs:
           cache: npm
       # Match the npm major used to generate the committed lockfile.
       - run: npm install -g npm@11
-      - run: npm ci --ignore-scripts
-      - run: npm run test:package
-  publish:
-    needs: [checks, e2e, smoke, package-linux, package-macos]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      # Capacitor 8 compiles at Java release 21, and the shell's own sources do too.
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
         with:
-          name: nightly-package
-      - name: Replace the nightly prerelease
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - run: sdkmanager --install "platforms;android-37.0" "build-tools;36.0.0"
+      - run: npm ci --ignore-scripts
+      # Builds the Connect page and runs `cap sync android`, which writes the plugin list the Gradle project reads.
+      - run: npm run mobile:build
+      - name: Read the version this nightly publishes
+        id: version
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           NIGHTLY_VERSION: ${{ needs.package-linux.outputs.version }}
-          NIGHTLY_SHA: ${{ github.sha }}
         run: |
-          # Clients see no nightly for the seconds between delete and create and
-          # report that none is published; they never see a partial one.
-          gh release delete nightly --cleanup-tag --yes 2>/dev/null || true
-          printf 'Built from [%s](https://github.com/%s/commit/%s) on main. Install it with %s; it is not a stable release.\n' \
-            "${NIGHTLY_SHA:0:7}" "$GH_REPO" "$NIGHTLY_SHA" "\`hui update --nightly\`" > notes.md
-          gh release create nightly "hui-$NIGHTLY_VERSION.tgz" "hui-$NIGHTLY_VERSION.tgz.sha256" \
-            --prerelease --latest=false --target "$NIGHTLY_SHA" \
-            --title "Nightly $NIGHTLY_VERSION" --notes-file notes.md
+          set -euo pipefail
+          test -n "$NIGHTLY_VERSION"
+          echo "version=$NIGHTLY_VERSION" >> "$GITHUB_OUTPUT"
+          # Android's versionCode is a signed 32-bit int and the 14-digit nightly stamp does not fit it, so it is the
+          # commit time in minutes: it grows with every nightly and stays well inside the limit.
+          echo "code=$(( $(git log -1 --format=%ct) / 60 ))" >> "$GITHUB_OUTPUT"
+      - name: Decode the release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.HUI_ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::HUI_ANDROID_KEYSTORE_BASE64 is not set, and a nightly APK is signed with the owner's release keystore (owner decision O4, `mobile/AGENTS.md`). See mobile/AGENTS.md, Distribution, for the four secrets and how to make them."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/hui-release.keystore"
+          test -s "$RUNNER_TEMP/hui-release.keystore"
+      - name: Build and sign the nightly APK
+        working-directory: mobile/android
+        env:
+          # The three passwords never reach a command line: Gradle reads them as project properties from the
+          # environment, so they cannot be echoed by a build log either.
+          ORG_GRADLE_PROJECT_huiReleaseStorePassword: ${{ secrets.HUI_ANDROID_KEYSTORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_huiReleaseKeyAlias: ${{ secrets.HUI_ANDROID_KEY_ALIAS }}
+          ORG_GRADLE_PROJECT_huiReleaseKeyPassword: ${{ secrets.HUI_ANDROID_KEY_PASSWORD }}
+          VERSION: ${{ steps.version.outputs.version }}
+          CODE: ${{ steps.version.outputs.code }}
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --console=plain :app:assembleRelease \
+            -PhuiVersionName="$VERSION" -PhuiVersionCode="$CODE" \
+            -PhuiReleaseStoreFile="$RUNNER_TEMP/hui-release.keystore"
+      - name: Name, verify and checksum the APK
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          CODE: ${{ steps.version.outputs.code }}
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          apk="hui-$VERSION.apk"
+          cp mobile/android/app/build/outputs/apk/release/app-release.apk "$apk"
+          # apksigner fails on an unsigned APK, and the badging proves the version and versionCode the nightly was given
+          # are the ones inside it.
+          "$tools/apksigner" verify --print-certs "$apk"
+          "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+          head -1 "$RUNNER_TEMP/badging.txt"
+          grep -F "versionCode='$CODE'" "$RUNNER_TEMP/badging.txt"
+          grep -F "versionName='$VERSION'" "$RUNNER_TEMP/badging.txt"
+          sha256sum "$apk" > "$apk.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-apk
+          path: |
+            hui-*.apk
+            hui-*.apk.sha256
+          if-no-files-found: error

@@ -6,16 +6,19 @@ import {
   DEFAULT_SIDEBAR_SESSION_OPTIONS as defaults,
   filterSessionGroups,
   customGroupOrder,
+  childSessionsByParent,
+  mergeChildAndStartedSessions,
   moveGroupLabel,
   normalizeSidebarSessionOptions,
   sessionTreeRows,
   sidebarSessionGroups,
+  startedSessionsByBot,
 } from "./sidebar-sessions.ts";
 
 function session(id: string, overrides: Partial<SessionView> = {}): SessionView {
   return {
     id, title: id, group: "Work", cwd: "/work/app", tool: "pi", status: "idle",
-    displayCwd: "", stage: "investigation", stageOrigin: "default", createdAt: "2026-09-20T00:00:00Z", updatedAt: "2026-09-20T00:00:00Z", ...overrides,
+    displayCwd: "", createdAt: "2026-09-20T00:00:00Z", updatedAt: "2026-09-20T00:00:00Z", ...overrides,
   };
 }
 
@@ -64,23 +67,6 @@ test("all sorts keep pins first and never mutate the source registry order", () 
     assert.deepEqual(result.find((group) => group.label === "Work")?.sessions.map((session) => session.id), expected);
   }
   assert.deepEqual(groups, before);
-});
-
-test("stage sort follows the board order, keeps pins first and breaks ties by recency", () => {
-  const staged: SessionGroup[] = [{ label: "Work", sessions: [
-    session("Done", { stage: "done" }),
-    // No stored stage: sorts with Investigation (sessions never sit in Backlog).
-    session("Unplaced"),
-    session("Testing", { stage: "testing" }),
-    session("Investigation old", { stage: "investigation" }),
-    session("Investigation new", { stage: "investigation", updatedAt: "2026-09-25T00:00:00Z" }),
-    session("Pinned done", { stage: "done", pinned: true }),
-  ] }];
-  assert.deepEqual(
-    sidebarSessionGroups(staged, "", { ...defaults, sortBy: "stage" })[0]?.sessions.map(({ id }) => id),
-    ["Pinned done", "Investigation new", "Investigation old", "Unplaced", "Testing", "Done"],
-  );
-  assert.equal(normalizeSidebarSessionOptions({ sortBy: "stage" }).sortBy, "stage");
 });
 
 test("status filters intersect with search and preserve the collapsed-group identity", () => {
@@ -133,6 +119,92 @@ test("hiding many Swarm trees reads parent links once per projection", () => {
     assert.deepEqual(ids(sidebarSessionGroups(source, "", { ...defaults, groupBy })).sort(), ["ordinary", "outside", "parent"]);
     assert.ok(parentReads <= helpers.length * 4, `parent links were read ${parentReads} times for ${helpers.length} helpers`);
   }
+});
+
+test("child sessions are indexed once for all parents, excluding helpers and archived children", () => {
+  let parentReads = 0;
+  const children = Array.from({ length: 128 }, (_, index) => ({
+    ...session(`child-${index}`),
+    get parentId() { parentReads += 1; return `parent-${index % 8}`; },
+  }));
+  const source = [{ label: "Work", sessions: [
+    ...children,
+    session("root"),
+    session("archived", { parentId: "parent-0", archived: true }),
+    session("helper", { parentId: "parent-0", subagent: {
+      taskId: "helper", status: "running", startedAt: "", updatedAt: "",
+    } }),
+  ] }];
+  const index = childSessionsByParent(source);
+  assert.equal(parentReads, children.length, "one read per child, not one scan per parent");
+  for (let parent = 0; parent < 8; parent += 1) {
+    const siblings = index.get(`parent-${parent}`)!;
+    assert.equal(siblings.length, 16);
+    assert.strictEqual(index.get(`parent-${parent}`), siblings, "lookups retain the same array");
+  }
+  assert.equal(parentReads, children.length, "parent lookups never reread the registry");
+  assert.equal([...index.values()].flat().length, children.length);
+  const changed = childSessionsByParent([{ label: "Work", sessions: [session("new", { parentId: "parent-0" })] }]);
+  assert.deepEqual(changed.get("parent-0")?.map(({ id }) => id), ["new"], "a new registry drops deleted/archived children");
+});
+
+test("child session rows prioritize running, waiting, error, idle then other statuses", () => {
+  const statuses = ["starting", "idle", "error", "waiting", "running", "reconnecting", "disconnected", "running", "idle", "waiting"] as const;
+  const source = [{ label: "Work", sessions: statuses.map((status, i) => session(String(i), { parentId: "parent", status })) }];
+  const before = source[0]!.sessions.map(({ id }) => id);
+  const children = childSessionsByParent(source).get("parent")!;
+  assert.deepEqual(children.map(({ id }) => id), ["4", "7", "3", "9", "2", "1", "8", "0", "5", "6"]);
+  assert.deepEqual(source[0]!.sessions.map(({ id }) => id), before, "projection never mutates registry order");
+});
+
+test("sessions a bot started are indexed once for all bots, excluding archived, subagents and bot chats", () => {
+  let createdByReads = 0;
+  const bot = (index: number) => ({ id: `bot-${index % 2}`, handle: `bot-${index % 2}`, name: `Bot ${index % 2}` });
+  const started = Array.from({ length: 64 }, (_, index) => ({
+    ...session(`started-${index}`),
+    get createdBy() { createdByReads += 1; return bot(index); },
+  }));
+  const source = [{ label: "Work", sessions: [
+    session("plain"),
+    ...started,
+    session("archived", { createdBy: bot(0), archived: true }),
+    session("helper", { createdBy: bot(0), subagent: { taskId: "helper", status: "running", startedAt: "", updatedAt: "" } }),
+    session("own-chat", { createdBy: bot(0), bot: bot(0) }),
+  ] }];
+  const index = startedSessionsByBot(source);
+  assert.equal(createdByReads, started.length, "one read per candidate session, not one scan per bot");
+  assert.equal(index.get("bot-0")?.length, 32);
+  assert.equal(index.get("bot-1")?.length, 32);
+  assert.equal(index.get("bot-2"), undefined, "a session without createdBy is never indexed");
+  assert.ok(!index.get("bot-0")?.some(({ id }) => ["archived", "helper", "own-chat"].includes(id)),
+    "archived, subagent and a bot's own chat never count as sessions it started");
+});
+
+test("started sessions sort like children: running, waiting, error, idle then other statuses", () => {
+  const statuses = ["idle", "running", "error", "waiting"] as const;
+  const source = [{ label: "Work", sessions: statuses.map((status, i) =>
+    ({ ...session(String(i), { status }), createdBy: { id: "bot-1", handle: "bot-1", name: "Bot" } })) }];
+  assert.deepEqual(startedSessionsByBot(source).get("bot-1")?.map(({ id }) => id), ["1", "3", "2", "0"]);
+});
+
+test("merging a parent's children with a bot's started sessions dedupes by id and sorts status, then recency, then id", () => {
+  const child = session("shared", { status: "idle", updatedAt: "2026-09-20T00:00:00Z" });
+  const started = session("shared", { status: "running", updatedAt: "2099-01-01T00:00:00Z" });
+  assert.deepEqual(mergeChildAndStartedSessions([child], [started]).map(({ id, status }) => [id, status]), [["shared", "idle"]],
+    "a parent's own entry for an id wins over a clashing started entry");
+
+  const children = [session("child-running", { status: "running", updatedAt: "2026-01-01T00:00:00Z" })];
+  const startedOnly = [
+    session("started-older", { status: "running", updatedAt: "2025-01-01T00:00:00Z" }),
+    session("started-newer", { status: "running", updatedAt: "2027-01-01T00:00:00Z" }),
+    session("started-idle", { status: "idle", updatedAt: "2099-01-01T00:00:00Z" }),
+  ];
+  assert.deepEqual(
+    mergeChildAndStartedSessions(children, startedOnly).map(({ id }) => id),
+    ["started-newer", "child-running", "started-older", "started-idle"],
+  );
+
+  assert.strictEqual(mergeChildAndStartedSessions(children, []), children, "an empty started list returns children unchanged");
 });
 
 test("search recognizes OTHER and raw labels across every grouping mode", () => {
@@ -221,6 +293,10 @@ test("subagents stay folded until opened, except the path to a selected subagent
   assert.deepEqual(ids("other", ["parent"]), ["parent", "child", "other"]);
   assert.deepEqual(sessionTreeRows(source, { selectedId: "other", toggled: new Set() }).map(({ collapsed }) => collapsed), [true, false]);
   assert.equal(sessionTreeRows(source).length, 4);
+  // Opening the parent itself is not an opening of its subagents: only a disclosure unfolds that tree.
+  assert.deepEqual(sessionTreeRows(source, { selectedId: "parent", toggled: new Set() }).map(({ session, collapsed }) => [session.id, collapsed]), [["parent", true], ["other", false]]);
+  // And a tree the selection unfolded folds again once another session opens.
+  assert.deepEqual(ids("other"), ["parent", "other"], "nothing is left unfolded");
 });
 
 test("folding remains safe with missing parents, self-links and cycles", () => {

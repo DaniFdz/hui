@@ -122,7 +122,7 @@ export async function runGateway(options: GatewayOptions): Promise<{ state: Gate
     await mkdir(GATEWAY_DIR, { recursive: true, mode: 0o700 });
     const port = await listen(server, options.host, options.port);
     const controlPort = await listen(control, "127.0.0.1", 0);
-    await startBackend();
+    await startBackend({ seedDefaults: true });
     const urlHost = options.host.includes(":") ? `[${options.host}]` : options.host;
     state = {
       format: 1, pid: process.pid, instance, token, version,

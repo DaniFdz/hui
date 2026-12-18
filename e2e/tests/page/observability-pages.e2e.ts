@@ -28,7 +28,7 @@ test("Activity, Logs, Debug and Usage read while loading, refuse a failed read w
   const reloading = screen.getByRole("button", "Refreshing…");
   const observability = /\/__hui\/observability$/u;
   const usageRoute = /\/__hui\/usage\?/u;
-  const pages = [["/activity", screen.getByLabel("activity"), observability], ["/logs", screen.getByLabel("logs"), observability], ["/debug", screen.getByText("Snapshots", { exact: true }), observability], ["/usage", screen.getByText("Total tokens", { exact: true }), usageRoute]] as const;
+  const pages = [["/activity", screen.getByLabel("activity"), observability], ["/logs", screen.getByLabel("logs"), observability], ["/debug", screen.getByText("Snapshots", { exact: true }), observability], ["/usage", screen.getByText("This range", { exact: true }), usageRoute]] as const;
 
   for (const [path, marker, endpoint] of pages) {
     const first = await hui.intercept("GET", endpoint);
@@ -87,34 +87,35 @@ test("Debug's Snapshots lists the gateway's status and transport, its Node runti
   await expect(screen.getByText("Since gateway start", { exact: true })).toBeVisible();
   await expect(screen.getByText("Exports contain operational metadata and redacted failure causes. HUI never includes prompt text, tool arguments/output, credentials or secret values.")).toBeVisible();
 });
-test("Usage shows total tokens, PI cost estimate and sessions, the chart's input, output, cache-read and cache-write tokens, the top models and its partial-totals and unplaced-spend notes", { tags: ["PAGE-021"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("Usage's meter states the range's tokens, cost and type shares, the chart draws its bars, the top models are named and the partial-totals and unplaced-spend notes appear", { tags: ["PAGE-021"], platforms: ["web"] }, async ({ screen, hui }) => {
   const reading = await hui.intercept("GET", /\/__hui\/usage\?/u);
 
   await hui.open("/usage");
   await reading.arrived();
   await reading.answer(JSON.stringify(usageReport));
 
-  await expect(screen.getByText("Total tokens", { exact: true })).toBeVisible();
-  await expect(screen.getByText("88", { exact: true }).first()).toBeVisible();
-  await expect(screen.getByText("5 usage records", { exact: true })).toBeVisible();
-  await expect(screen.getByText("PI cost estimate", { exact: true })).toBeVisible();
-  await expect(screen.getByText("Unpriced", { exact: true }).first()).toBeVisible();
-  await expect(screen.getByText("3 unpriced records", { exact: true })).toBeVisible();
-  await expect(screen.getByText("1 local history read · 1 registered session", { exact: true })).toBeVisible();
+  const meter = screen.getByTestId("usage-meter");
+  const typeRow = (label: string) => meter.getByRole("row", { name: new RegExp(`^${label}\\b`, "u") });
+  await expect(meter.getByText("This range", { exact: true })).toBeVisible();
+  await expect(meter.getByText("88", { exact: true }).first()).toBeVisible();
+  await expect(meter.getByText("tokens", { exact: true })).toBeVisible();
+  await expect(meter.getByText("PI cost estimate", { exact: true })).toBeVisible();
+  await expect(meter.getByText("Unpriced", { exact: true })).toBeVisible();
+  await expect(meter.getByText("Unpriced", { exact: true })).toHaveAttribute("data-hui-tooltip", "3 unpriced records");
+  await expect(meter.getByText(/^1 session · avg .+ tokens per day$/u)).toBeVisible();
+  await expect(meter.getByRole("table", { name: "Tokens by type" })).toBeVisible();
+  for (const [label, tokens, share] of [["Output", "29", "33%"], ["Input", "42", "48%"], ["Cache write", "6", "7%"], ["Cache read", "11", "13%"]] as const) {
+    await expect(typeRow(label)).toContainText(tokens);
+    await expect(typeRow(label)).toContainText(share);
+  }
+  for (const text of ["Priced records", "2 of 5", "Cache reads", "18.6%", "Errors", "1 of 5"]) await expect(meter.getByText(text, { exact: true })).toBeVisible();
   await expect(screen.getByText("Daily token usage", { exact: true })).toBeVisible();
   await expect(screen.getByText("2026-01-02 to 2026-01-31 · UTC", { exact: true })).toBeVisible();
-  await expect(screen.getByText("Input 42", { exact: true })).toBeVisible();
-  await expect(screen.getByText("11 cache-read tokens", { exact: true })).toBeVisible();
-  await expect(screen.getByText("Output 29", { exact: true })).toBeVisible();
-  await expect(screen.getByText("Cache write 6", { exact: true })).toBeVisible();
-  await expect(screen.getByText("Cache read 11", { exact: true })).toBeVisible();
   await expect(screen.getByText("2 user · 3 assistant", { exact: true })).toBeVisible();
   await expect(screen.getByText("1 tool recorded", { exact: true })).toBeVisible();
-  await expect(screen.getByText("18.6%", { exact: true })).toBeVisible();
-  await expect(screen.getByText("2 / 5", { exact: true })).toBeVisible();
-  await expect(screen.getByText("Error rate", { exact: true })).toBeVisible();
   await expect(screen.getByText("Avg cost / record", { exact: true })).toBeVisible();
   await expect(screen.getByText("Days with errors", { exact: true })).toBeVisible();
+  await expect(screen.getByText("Cache hit rate", { exact: true })).toHaveCount(0);
   await expect(screen.getByRole("button", "Daily CSV")).toBeVisible();
   await expect(screen.getByRole("button", "Sessions CSV")).toBeVisible();
   await expect(screen.getByText(/^hui-e2e\/fixture/u)).toBeVisible();

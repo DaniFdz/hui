@@ -1,6 +1,11 @@
-/** Labs' Dense observability packs Activity and Logs rows closer and restores the normal spacing when off, and its Detailed debug adds Debug's Runtime detail with the heap total and snapshot time, changes no PI configuration, and both switches survive a reload (PAGE-022, PAGE-023). */
+/** Labs' Dense observability packs Activity and Logs rows closer and restores the normal spacing when off, its Detailed debug adds Debug's Runtime detail with the heap total and snapshot time, changes no PI configuration, and its Software Factory switch saves the preview opt-in and survives a reload; every switch survives a reload (PAGE-022, PAGE-023, FACTORY-001). */
 import { expect } from "e2e";
-import { test } from "../../fixtures/hui.ts";
+import { test, type Hui } from "../../fixtures/hui.ts";
+
+/** The switch flips optimistically; wait for the settings write before a reload reads it. */
+async function settleLab(hui: Hui, key: "denseObservability" | "detailedDebug" | "factory", value: boolean): Promise<void> {
+  await expect.poll(async () => (await hui.api<{ labs: { denseObservability: boolean; detailedDebug: boolean; factory: boolean } }>("GET", "/__hui/settings")).labs[key]).toBe(value);
+}
 
 const usage = { sessions: 0, filesRead: 0, records: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0, costUsd: null, models: [], unavailable: [] };
 const logs = [
@@ -43,6 +48,7 @@ test("Dense observability packs Activity and Logs rows closer, normal spacing re
   await hui.open("/labs");
   await hui.flip(dense);
   await expect(dense).toBeChecked();
+  await settleLab(hui, "denseObservability", true);
 
   await crafted("/logs");
   await expect(screen.getByLabel("logs").getByText(/^beta: Dense row beta/u)).toBeVisible();
@@ -56,6 +62,7 @@ test("Dense observability packs Activity and Logs rows closer, normal spacing re
   await expect(dense).toBeChecked();
   await hui.flip(dense);
   await expect(dense).toBeChecked({ checked: false });
+  await settleLab(hui, "denseObservability", false);
 
   await crafted("/logs");
   await expect(screen.getByLabel("logs").getByText(/^beta: Dense row beta/u)).toBeVisible();
@@ -86,6 +93,7 @@ test("Detailed debug adds Debug's Runtime detail with the heap total and snapsho
   await hui.open("/labs");
   await hui.flip(detailed);
   await expect(detailed).toBeChecked();
+  await settleLab(hui, "detailedDebug", true);
   expect(await pi()).toEqual(before);
 
   await crafted("/debug");
@@ -102,9 +110,25 @@ test("Detailed debug adds Debug's Runtime detail with the heap total and snapsho
   await expect(detailed).toBeChecked();
   await hui.flip(detailed);
   await expect(detailed).toBeChecked({ checked: false });
+  await settleLab(hui, "detailedDebug", false);
   expect(await pi()).toEqual(before);
 
   await crafted("/debug");
   await expect(screen.getByText("Snapshots", { exact: true })).toBeVisible();
   await expect(detail).toBeHidden();
+});
+
+test("Labs' Software Factory switch saves labs.factory true, stays on after a reload, and saves false again when it is turned off", { tags: ["FACTORY-001"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const factory = screen.getByRole("switch", "Software Factory (Preview)");
+  await hui.open("/labs");
+  await hui.flip(factory);
+  await expect(factory).toBeChecked();
+  await settleLab(hui, "factory", true);
+
+  await hui.reload();
+  await expect(factory).toBeChecked();
+
+  await hui.flip(factory);
+  await expect(factory).toBeChecked({ checked: false });
+  await settleLab(hui, "factory", false);
 });

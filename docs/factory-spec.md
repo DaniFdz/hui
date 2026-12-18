@@ -1,0 +1,1185 @@
+# Software Factory (Preview)
+
+An authoritative product and architecture contract for **Software Factory (Preview)**: an autonomous
+`SPEC -> PR` execution workspace in HUI. This document states what Factory is, how its engine, pipeline
+format, escalation, inbox, routing and UI behave, and where each piece of code lives. It is a contract, not
+a plan: the modules it names are implemented against it, and a change to the behaviour it describes is a
+change to this file.
+
+Factory is marked **Preview** in the product. A path, type or constant marked *(new; PR n)* does not exist on
+`main` yet: it lands in that PR. The PR that lands one removes its marker and updates the delivery table at
+the end of this document in the same change, so the table never drifts from the code. The markers cover
+`SessionGroupFactoryDefaults`, `FACTORY_STATE_VERSION`, `FACTORY_IDLE_BUDGET_MS`, `FACTORY_DIR` and its
+`HUI_FACTORY_DIR` override, the `factory` page id and every path written beside them; every other path and
+symbol named here exists on `main` today, except the names this document introduces — the five Factory tools,
+`createFactoryRoutes`, `keepBranch`, `labs.factory`, `leaderSessionId`, `repoSlug`, `NodeStateManifest` and
+the pipeline YAML keys — which land with the module that owns them.
+
+## Product boundaries
+
+HUI offers three ways to put an agent to work. They sit side by side, each with its own shape of work.
+
+| Surface | What it is | When the operator reaches for it |
+|---|---|---|
+| **Sessions** | A lightweight interactive chat: one conversation, one checkout, worktrees, rewind, `/compact`, autonomous mode | Thinking through a change with an agent, in the open |
+| **Bots** | Named, persistent agents with routines, triggers, calls and their own OptChat memory | Assisting with the work the operator returns to every day |
+| **Software Factory (Preview)** | An autonomous `SPEC -> PR` execution workspace: lanes that run a YAML pipeline of stages to a pull request and shepherd it | Handing a written specification to a pipeline and watching stages advance on evidence |
+
+- **Factory removes nothing.** Staff, the Chief of Staff, the Dashboard, the Shared status board
+  (`server/coordination/`, `src/views/dashboard.ts`) and Autonomous mode keep their behaviour and their
+  routes. Factory adds a destination, a store, a route namespace and a set of tools; it rewrites none of them.
+- **A lane is not a session, a bot or a Dashboard decision.** A lane's stage work runs in subagents Factory
+  spawns, and its escalations are Decision Inbox cards. Neither appears in the Dashboard's queue.
+- **Preview is a badge, and the opt-in is a Labs key.** The Factory **page header** carries the `Preview` badge;
+  the icon rail entry carries no visible badge — only its icon, its tooltip and its accessible name
+  "Software Factory, Preview". The single switch is `labs.factory`: the `labs` object is declared in `server/api/settings.ts`
+  (`Settings`) and held with its defaults in `server/hui-settings.ts` (`DEFAULT_SETTINGS`, `normalizeLabs`),
+  where today it holds exactly `denseObservability` and `detailedDebug`. `labs.factory` is **reserved by this
+  document** and added by PR 2. It is off by default. Gating a preview behind a Labs key is the precedent
+  SPEC.md set in *Bots stay behind an opt-in Labs setting while they are a preview* (2026-10-07) with
+  `settings.labs.bots`, an entry SPEC.md marks superseded by *Bots are always on* (2026-10-20): Factory follows
+  that precedent for the gate, not the outcome the later entry records.
+- **Off means dormant and lossless.** With `labs.factory` off, `/factory` resolves Home and every
+  `/__hui/factory/…` route answers 409 naming the setting. Nothing a lane stored is deleted; turning the key
+  on restores every lane, decision and artifact as it was.
+- **One Labs key, four files.** A Labs flag lands in `server/hui-settings.ts` (`DEFAULT_SETTINGS` and
+  `normalizeLabs`), `server/api/settings.ts` (`Settings` and the published `labs` object), the browser copy
+  `src/lib/settings/settings.ts`, and the Labs page (`renderLabs` in `src/views/hui-owned-surfaces.ts`); the
+  portable fixtures `server/hui-settings.fixture.json` and `src/lib/settings/settings.fixture.json` keep the
+  two normalizers in step.
+
+## Scope and group defaults
+
+### One global workspace
+
+`/factory` is one page over every group and every project. Project groups become **filter pills** across the
+Control Room, and a pill narrows what the page draws rather than switching to another page.
+
+The seams already exist:
+
+- **A page id.** `src/lib/pages.ts` holds `PAGE_ROWS`, an array of `[id, label, area, summary]` tuples;
+  `HUI_PAGES` is built from it and `HuiPageId` is its first column. A `factory` row types `/factory` into
+  `resolveNavigation` (`src/lib/navigation.ts`, `ROUTABLE_PAGES`) and into
+  `navigationPath({ kind: "page", page })`, so no new `NavigationTarget` kind is needed.
+- **A rail entry.** `PRIMARY_NAV` in `src/views/shell.ts` lists `{ id, label, icon }` entries, and `renderRail`
+  draws each one whose `id` it finds in `props.pages`, so an entry whose page is absent draws nothing. Factory
+  adds one entry, placed directly under Bots, above the rail's divider, beside Agents and Bots, with Dashboard,
+  Connectors and Usage below it; it is drawn only while `labs.factory` is on. The rail entry draws no `Preview`
+  badge: the icon is the whole visual, and the item's accessible name is "Software Factory, Preview" because the
+  rail's existing shape gives each item `aria-label`, `data-hui-tooltip` and an `.sr-only` label, so the word
+  lives in the label while the page header carries the visible badge.
+- **A page renderer.** `src/views/pages.ts` maps a dedicated page id to its renderer through `PAGE_RENDERERS`
+  and `dedicatedPageRenderer(id)`; `factory` joins that map.
+- **A palette row.** `src/views/command-palette.ts` turns every page in `props.pages` into a row through
+  `pageItem` and searches the id, area and summary. The palette needs no Factory code; only the default-page
+  list (`DEFAULT_PAGE_IDS`) stays as it is.
+- **Lane Detail is a view state, not a second path.** `resolveNavigation` recognises exactly four two-segment
+  path families — `settings/…`, `sessions/…`, `bots/…` and `ext/…` for an extension page — and sends every other
+  two-segment path Home, so a `/factory/lane/<id>` path would never route. A lane opens inside the page and is
+  addressable as `/factory?lane=<id>`, the same query-link form the Dashboard reads with `dashboardAskFromSearch`
+  (`/dashboard?ask=<id>`).
+
+### Group defaults
+
+A group already carries its own defaults on one record. `SessionGroupConfig` (`server/sessions/sessions.ts`)
+holds `label`, `cwd`, `workspaceMode`, `baseRef`, `worker`, `connectors`, `autonomousMode` and `supervisorMode`;
+`GroupSessionDefaults` (`server/sessions/group-session-defaults.ts`) is what the group lends a session a Chief
+of Staff starts. Factory extends that same record with one optional `factory` object:
+
+```ts
+type SessionGroupFactoryDefaults = {
+  /** Base directory a lane works in or is cut from; absent falls back to the group's `cwd`. */
+  cwd?: string;
+  /** Pipeline name a run starts on; absent is `default-sdlc`. */
+  pipeline?: string;
+  /** Worker pool name from `workers.yaml`; absent is the pool named `default`. */
+  pool?: string;
+  /** Whether a lane gets its own git worktree. Default `true`. */
+  worktree?: boolean;
+};
+```
+
+- **Resolution order.** The run's own request beats the pipeline's `worker_pool`, which beats the group's
+  `factory.pool`, which beats the group's binding (`groupBindings[group].workerPool`), which beats the pool named
+  `default`. A pipeline name and a checkout follow the same shape: the request's `pipeline` beats the group's
+  `factory.pipeline`, which beats the group's binding (`groupBindings[group].pipeline`), which beats `default-sdlc`;
+  the request's `cwd` beats the group's `factory.cwd`, which beats the group's `cwd`; `worktree` defaults to `true`
+  unless the request or `factory.worktree` says `false` (a pipeline that says `worktree: false` never gets one).
+- **A lane never lands in a bot's folder.** A lane request that names no `cwd` takes the group's
+  `factory.cwd`, then the group's `cwd`, and a group that names neither refuses the launch with the sentence
+  `GROUP_PROJECT_MISSING` already carries, as `createSession` and `sessions_spawn` do — 400 from the factory routes.
+- **The group record keeps its owner.** Factory's fields are written through the session-group routes beside
+  the existing defaults and stored in `sessions.json` with them; Factory keeps no second copy of a group.
+
+## The hybrid execution engine
+
+Factory splits judgement from state. The gateway owns everything deterministic and every safety decision; a
+lane's leader model owns only what needs a model.
+
+| The gateway owns | The lane leader owns |
+|---|---|
+| Parsing and validating the pipeline YAML, and each attempt's `state.yaml` manifest schema | Reading the spec and choosing which runbook the lane runs |
+| Ordered stage transitions, one valid next state at a time | Composing each node's brief |
+| Loop-back budgets (`max_retries`) and their refusal | Judging the evidence a node returned: its report, its manifest, its command logs and screenshots |
+| The lane, attempt, decision, artifact and follow-up ledger | Whether a node passed, failed, needs a decision or earns an Arena |
+| Committing a node's work at the leader's verdict, so `HEAD` is known when a loop-back resumes | Deciding what a node's work is, so the gateway can commit it as that node settles |
+| Every file written under `FACTORY_DIR` | Driving `verify` and scoping `review` |
+| Recovery of every run across a gateway restart | Escalating a tier-3 decision in the operator's words |
+| Worktree creation, keeping, cleanup and the Arena's candidate checkouts | Nothing else: no state, no money, no cleanup |
+| Stall detection and its one nudge | |
+
+### What the gateway enforces
+
+- **Validation before a lane exists.** `server/factory/pipelines.ts` refuses the pipeline, naming the file and the
+  field, on each of these: an unknown top-level key (`name`, `description`, `worker_pool`, `worktree`, `stages` are
+  the only ones); an unknown stage key (the file is snake_case, so `workerPool` or `retries` is an unknown key); an
+  empty stage list; two stages with the same `id`; a `name`, `skill`, `route`, `routes` entry or `worker_pool` that
+  is not a lowercase slug; an empty `description` or one over 500 characters; a `loop_to` naming a stage that is
+  neither earlier in the file nor the stage itself; a `max_retries` that is not an integer 0..10 (default 3 — a
+  `loop_to` needs none of its own); a `fanout` that is not an integer 1..16; a `route` or `routes` entry that
+  `Settings["models"]["routes"]` does not hold, when the settings are known; `worktree`, `silent` or `arena` that is
+  not true or false; an `artifacts` entry that is not a non-empty string of at most 100 characters; more than 64
+  `reads` paths, or a path that is not a non-empty string of at most 500 characters. **A stage with no `route` is
+  legal**: the pipeline file is accepted and the lane leader lets the node inherit the leader's own model, the way
+  `sessions_spawn` does for an omitted route. `arena` and `fanout` are hints, never gates: no value of either
+  refuses a pipeline or an advance.
+- **Ordered transitions.** Only the lane's current stage may complete, and only forward to the next node or
+  back along its own `loop_to` arc. Any other transition is refused (`verdict_not_allowed`), so a confused
+  leader cannot skip `verify` or jump a review.
+- **Manifest schema, not the leader's judgement.** The node writes the attempt's `state.yaml`; the gateway
+  parses it and validates it against the `NodeStateManifest` schema, refusing a malformed one with
+  `invalid_manifest`. It validates graph legality and that schema only: it does not re-judge the leader's
+  evidence, and it never refuses an advance for a missing artifact, because a task may legitimately produce
+  none.
+- **Loop budgets.** Every taken arc is counted per lane and recorded in the ledger. At `max_retries` the arc
+  is refused (`budget_spent`); that refusal raises a Decision Inbox card straight away, with no extra attempt
+  and no Arena.
+- **A commit at every settle.** The gateway owns the lane's checkout, so when the leader records an `advance`
+  it commits that node's work as the node settles and `HEAD` becomes a known commit. `implement` leaves its
+  edits uncommitted for that commit; a loop-back resumes from the commit the last settle left and fixes
+  forward from it.
+- **The ledger.** Lanes, node attempts, arc counts, verdicts, decisions, artifact records, promoted
+  follow-ups and pending drafts are committed to `FACTORY_DIR/factory.json` before the leader is asked to
+  do anything, so a crash never re-runs a node that already committed.
+- **Recovery.** On gateway start, a lane whose leader's Durable conversation has no live run is re-entered
+  from the ledger: the attempt that committed is not repeated, and the leader is told what it last recorded.
+  The Durable runtime already resumes its own conversations (`docs/api.md`, `## Durable runtime binding`); the
+  ledger supplies the lane state the conversation was working on.
+- **Stalls.** A lane with no recorded progress for the idle budget — one constant, `FACTORY_IDLE_BUDGET_MS`
+  (`server/factory/engine.ts`), 15 minutes by default — gets one automated nudge into its leader's
+  conversation. A lane still without progress after the second budget raises a **`Lane stalled`** card in the
+  Decision Inbox, naming the stage, the attempt and what the gateway last saw.
+
+### The thin lane leader
+
+A lane's leader runs in its own Pi Durable conversation (`server/runtimes/durable*.ts`, `docs/api.md`
+`## Durable runtime binding`), created through the session path so it has HUI's tools, survives a restart, and
+has a transcript the operator can open. It is a **fresh conversation per lane**, not a shared pool: no lane
+reads another lane's context.
+
+- **It follows a pstack-style delegation playbook.** The leader plans, delegates and judges; it never
+  implements. Each node attempt spawns a fresh subagent on the brief the leader composed, and a retry spawns
+  a new one rather than resuming the one that failed, so a failed attempt's context cannot leak into the
+  attempt that replaces it. `verify` is the one exception: the lane's worker runs it on the leader's word.
+- **It delegates through `sessions_spawn`.** A node names a `route`, which is a route name from
+  `Settings["models"]["routes"]`, resolved by `resolveSubagentRoute` (`server/sessions/session-route.ts`) and
+  refused when the catalog does not hold the model. The packed routes are `staff/routes.json` — entries of
+  `{ name, description }` for `planner`, `explorer`, `worker`, `reviewer` and `verifier`. `readStaffPack`
+  (`server/staff/pack.ts`) fills each `StaffRoute`'s `model: ""` (plus an optional `thinking`), so
+  `sessions_spawn` inherits the caller's model the way it does for an omitted route
+  (`server/agent-tools/subagents.ts`). `mergeRoutes` (`server/staff/service.ts`) merges the pack's routes into
+  Settings by name, never replacing a route the operator already has.
+- **It follows the staff pack's playbooks.** The packed skills live in the staff pack (`staff/skills/`, read by
+  the server through `STAFF_PACK_ROOT` in `server/staff/pack.ts`, which `scripts/build.mjs` copies to
+  `build/staff/` so an installed archive carries it the way it carries `build/skills/`), and they are offered
+  to a Chief of Staff bot's home, not to an ordinary Durable conversation. `server/factory/leader.ts` reads
+  `delegate` and `verify` from that pack root into the leader's prompt sections, so the leader
+  follows their methods: the pack's `delegate` for a brief with a named scope and evidence, its `verify` for
+  proving a claim. They are never added to `bundledSkills` or to a session's skill offer.
+- **It composes each node's brief.** The brief carries the node's `SKILL.md` body, the path of the lane's spec,
+  the artifact paths the node's YAML `reads` list names, the artifact kinds the stage's YAML `artifacts` list
+  declares (expected outputs, never an advance gate), and one line naming the loop-back when the node is entered
+  on one. A custom node gets the identical brief shape: its `SKILL.md` is its behaviour and the YAML is its
+  wiring.
+- **It judges the evidence; the gateway checks the shape.** The leader reads the attempt's `report.md` and
+  `state.yaml`, the command logs and screenshots in the lane's artifacts, and the pull request the lane opened,
+  and its verdict — `advance`, `loop_back` or `escalate`, with a one-line reason — is recorded in the lane
+  ledger. The gateway validates graph legality and the manifest schema and nothing else. "The tests passed" in
+  a node's report is not evidence; a recorded check with its command and exit status is.
+
+### The four validated tools
+
+Every lane state change goes through one of four gateway tools. None of them trusts its caller: the handler
+checks the calling conversation before it reads anything else.
+
+| Tool | Arguments | What the gateway does with it |
+|---|---|---|
+| `factory_advance` | `{ lane, stage, reason }` | Records the leader's `advance` verdict. Verifies that the stage is current, that the graph allows an advance from it and that the attempt's `state.yaml` matches the manifest schema; commits the node's work and opens the next node |
+| `factory_loop_back` | `{ lane, stage, reason }` | Verifies the `loop_to` arc and the budget, counts the arc, refuses at `max_retries` with `budget_spent`, records the `loop_back` verdict and opens the new attempt from the `HEAD` the last settle left |
+| `factory_record_artifact` | `{ lane, stage, kind, label, path \| href \| text }` — `kind` is one of the six YAML artifact kinds (`spec`, `diff`, `log`, `screenshot`, `note`, `pr`), and a `path` must sit inside the lane's checkout (its worktree, or the group's directory when `worktree: false`) | For an artifact the leader itself records, such as an Arena comparison: copies or measures it, records it against the attempt, and refuses a `path` outside the lane's checkout |
+| `factory_escalate` | `{ lane, stage, tier, title, question, options, recommendation, evidence? }` — `tier` is `2` or `3`; `options` is a non-empty array of `{ id, label, detail?, recommended?, proof? }` with exactly one option carrying `recommended: true`; `recommendation` is the one sentence saying why | Callable by the leader **and** by a node subagent of that attempt. A subagent's call bubbles to the lane's leader, which resolves it or forwards it. The leader's call validates the tier: a tier-2 call runs the Arena (`server/factory/arena.ts`), whose clear winner proceeds and whose split becomes a tier-3 card; a tier-3 call raises a Decision Inbox card |
+
+- **The next brief is delivered, not prompted blind.** Every settled `factory_advance`, `factory_loop_back` and tier-2
+  `factory_escalate` winner that opens the next attempt delivers that attempt's brief into the leader conversation and
+  reports it as `nextBrief: { delivered, delivery?, error? }`; a decision answered on the card the lane waited on
+  reports the same re-entry in `delivery`. `delivery` is `sent` when the conversation ran the brief at once and
+  `queued` when it went behind the run already in flight: the leader that records a verdict normally calls the tool
+  from inside its own streaming turn, so its next brief is normally `queued` and arrives as the leader's next user
+  message once that turn ends. A `queued` brief is only as durable as the inbox that holds it: a Durable leader keeps
+  it in its own persisted inbox, while a legacy PI session keeps it in the gateway's memory until the turn ends, so a
+  gateway that stops in between loses it (the next `recover()` re-reads the ledger and delivers the stage's brief
+  again). A brief nothing could take is recorded as a lane note and still settles the verdict it belongs to
+  (`nextBrief.delivered: false` with its `error`), and a lane whose recovery prompt is refused reports
+  `reentry_failed` and is tried again by the next `recover()`.
+
+A recorded artifact is drawn, and mirrored, without changing the ledger:
+
+- **A staged screenshot carries a URL.** A `screenshot` artifact recorded from a file inside the lane's checkout with
+  no `href` is staged once into HUI's presented-media store (`server/agent-tools/presented-media.ts`) and its
+  `/__hui/media/…` URL recorded as the `href`; a staging failure records the path alone and never refuses the tool.
+  The ledger artifact carries that `href` beside its `path` in the field the record already has: no persisted format
+  changes, only what a screenshot record fills in.
+- **The leader conversation shows it too.** Each recorded lane artifact is mirrored — best-effort, and only while
+  `labs.factory` is on — into the lane leader conversation's ArtifactStore (`~/.config/hui/artifacts.json`) under id
+  `factory-<artifact id>` (`leaderArtifactParams` and `subscribeFactoryArtifactMirror` in
+  `server/factory/artifacts.ts`), so **Take over session** shows the plan, diff, screenshot or pull request in the
+  conversation's Artifacts view. The mirror **reuses** the screenshot the ledger already staged, by handing that
+  `/__hui/media/…` URL to the ArtifactStore, so the presented-media store holds one copy for it and never a second;
+  a ledger screenshot with no staged `href` still mirrors by staging its `path`. Only a record made after the lane
+  has a `leaderSessionId` has a conversation to mirror into, and the mirror covers each recorded artifact only while
+  that conversation's own 30-artifact cap allows: a later mirror is skipped, never a failed or delayed ledger write.
+  The `factory-<artifact id>` prefix keeps a mirrored record apart from the ids a conversation normally chooses; a
+  conversation that explicitly picks the same `factory-<id>` id updates that record, since a conversation holds one
+  artifact per id. `FactoryStore` remains
+  the source of truth, and the mirror adds no field to any payload.
+
+- **A caller cannot fake an attempt.** The ledger is the record of what is current: a call naming a stage that
+  is not the lane's current one is refused with `stale_stage`, and an attempt whose `state.yaml` does not match
+  the schema is refused with `invalid_manifest`.
+- **Judgement stays with the leader.** The gateway does not verify the evidence the leader read and never
+  refuses an advance for a missing artifact: a node may legitimately produce none, and the leader is
+  accountable for the verdict it records.
+- **Refusal codes.** The gateway answers a refused call with one of these codes: `unknown_lane`,
+  `wrong_caller`, `stale_stage`, `invalid_manifest`, `verdict_not_allowed`, `budget_spent`,
+  `artifact_outside_checkout`, `tier_not_allowed`. A refusal changes no state and reaches the model as a failed
+  tool result.
+
+Where the tools join the offer:
+
+- **Declarations** live in an extension module gathered by `huiToolDefinitions`
+  (`server/runtimes/hui-tools.ts`), which is also what `shippedTools()` (`server/runtimes/tool-catalog.ts`)
+  publishes to the Tools page and what the use-case catalogue collects as `tool:` surfaces.
+- **Durable conversations** receive them through `huiDurableTools` (`server/runtimes/durable-tools.ts`), which
+  wraps each `ToolDefinition` and dispatches the call through the conversation invoker. A Factory tool is
+  marked `unsafe` by `replayPolicy` (only the read-only set is `safe`), so an interrupted call is reported to
+  the model rather than replayed after a crash.
+- **PI worker sessions** reach the same definitions over the loopback bridge (`server/agent-tools/bridge.ts`);
+  the gateway's one agent-tool handler in `server/services.ts` dispatches on `invocation.action`.
+- **One offer, and the handlers hold the line.** The five Factory tools join HUI's one tool offer through
+  `huiToolDefinitions()` (`server/runtimes/hui-tools.ts`) exactly as every other HUI tool does, so
+  `shippedTools()` (`server/runtimes/tool-catalog.ts`) lists them for the Tools page and the use-case catalogue
+  collects them as `tool:` surfaces, and the gateway's one dispatch boundary for them is
+  `server/agent-tools/factory.ts`. The four validated lane tools are offered to a lane leader's conversation alone:
+  `applyTools` (`server/runtimes/durable.ts`) removes them from every conversation that is not a Factory lane
+  leader, `isFactoryLaneLeader` (`server/runtimes/durable-host.ts`) being the predicate that decides, so no other
+  Durable conversation and no bot's chat is offered one; a PI worker session is offered them and refused by the
+  handler. `factory_dispatch` stays in every conversation's offer, because any session's model may hand the operator
+  a draft. The handlers hold the same line whatever the offer says, so an offer that drifted could not widen who may
+  move a lane:
+  - `factory_advance`, `factory_loop_back` and `factory_record_artifact` refuse with `wrong_caller` unless the
+    calling conversation is the lane's leader — the `leaderSessionId` the ledger recorded for that lane — and
+    `factory_escalate` accepts the lane's leader or a node subagent it spawned for the current attempt,
+    refusing every other caller.
+  - `factory_dispatch` only records a pending draft and never starts a lane, and refuses with `factory_disabled`
+    while `labs.factory` is off; see *`factory_dispatch`, the agent tool* below.
+
+## Pipeline topology and the schema
+
+A pipeline is a linear list of ordered stages and failure arcs back to an earlier stage. It is agent-only:
+every node is an agent, and shell work is the agent's. Node wiring is **YAML only**: a node's `SKILL.md` holds
+its behaviour, and HUI's skill front-matter parser reads only `name` and `description` — `parseFrontmatter`
+(`server/pi/config.ts:155`) returns those two fields and nothing else — so no node wiring ever comes from a
+front matter.
+
+### The document
+
+```yaml
+# ~/.hui/factory/pipelines/default-sdlc.yaml
+name: default-sdlc
+description: Plan, implement, verify, review, open the pull request, then shepherd it.
+worker_pool: default
+stages:
+  - id: plan
+    skill: factory-plan
+    route: planner
+    silent: true
+    artifacts: [spec]
+  - id: implement
+    skill: factory-implement
+    route: worker
+    reads: [spec]
+    artifacts: [diff]
+  - id: verify
+    skill: factory-verify
+    route: verifier
+    loop_to: implement
+    max_retries: 3
+    reads: [diff]
+    artifacts: [log, screenshot]
+  - id: review
+    skill: factory-review
+    route: reviewer
+    loop_to: implement
+    max_retries: 2
+    reads: [diff]
+    artifacts: [note]
+  - id: pr
+    skill: factory-pr
+    route: worker
+    artifacts: [pr]
+  - id: shepherd
+    skill: factory-shepherd
+    route: reviewer
+```
+
+The built-in `default-sdlc` (`server/factory/pipelines.ts`) is this pipeline: the six stages above with those routes,
+`silent: true` on `plan` and the loop budgets `verify` 3 and `review` 2 are the whole of it — it declares no
+`artifacts` or `reads`, which are a file's wiring for the leader's brief rather than something the gateway reads.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `id` | yes | Unique node id in the file; the stage name the ledger records and the loop arcs name |
+| `skill` | yes | The node's playbook folder under `skills/` *(new; PR 2)* — `skills/<skill>/SKILL.md`, e.g. `skills/factory-plan/SKILL.md`; the leader reads its `SKILL.md` body into the node's brief |
+| `route` | no | The one route the node's subagent runs on: a route name from `Settings["models"]["routes"]`. A stage that names none inherits the leader's own model, the way `sessions_spawn` does for an omitted route |
+| `routes` | no | A non-empty list of route names the stage may choose between (an arena or a fallback list) |
+| `loop_to` | no | The earlier node (or the node itself) a failed attempt returns to |
+| `max_retries` | no | How many times the arc may be taken, `0`..`10`; `3` when absent |
+| `artifacts` | no | The artifact kinds the node is expected to produce (`spec`, `diff`, `log`, `screenshot`, `note`, `pr`). They name the outputs the brief asks for and the manifest reports; they are **not** an advance gate |
+| `reads` | no | Paths the node's brief names (at most 64, each a non-empty string of at most 500 characters), such as `SPEC.md` or a path an earlier node recorded |
+| `silent` | no | An internal stage: it runs and records, and the lane track folds it into its neighbour rather than drawing its own step |
+| `arena` | no | A hint, never a gate: `true` marks a node where an Arena is likely. The leader opens one wherever it judges a fork real |
+| `fanout` | no | A hint, never a gate: how many candidates an Arena at this node would cut (`1`..`16`, default `1`) |
+
+- **Agent-only nodes.** There is no shell node, no test node type and no CI node. A node that must run tests,
+  read a CI status or watch a pull request does it inside its `SKILL.md`: the subagent runs the command in the
+  lane's worktree through the terminal tool it already has, and records the command and its exit status in its
+  `state.yaml` checks and as a `log` artifact. This keeps the YAML a plan a model can follow and keeps every
+  side effect inside a session the operator can open.
+- **Arc shape.** The forward chain is the document order of `nodes`. A failure arc is `loop_to`: an attempt
+  that fails in a node with `loop_to` returns to that node, and the arc's count is per lane. A node with no
+  `loop_to` and a failed attempt escalates instead of returning.
+
+### What a node writes
+
+Every node writes two files into its attempt's output directory, `FACTORY_DIR/artifacts/<lane>/<stage>/<attempt>/`:
+prose in `report.md`, and the attempt's manifest in `state.yaml`. A `ref` path in the manifest is relative to
+`FACTORY_DIR`.
+
+```yaml
+node: verify
+attempt: 2
+status: ok            # ok | failed | blocked
+summary: one paragraph
+artifacts: []         # list of strings: artifact paths or ids this attempt produced
+checks:               # list of { cmd, exit, ref? }; exit is an integer
+  - cmd: npm test -- server/x.test.ts
+    exit: 0
+    ref: artifacts/lane-12/verify/2/checks/x.log
+findings:             # list of { severity, title, files }; files is a list of strings
+  - severity: blocking # blocking | nit
+    title: ...
+    files: [src/x.ts]
+# blocked_by: ...     # one line of text, ONLY in a manifest whose status is blocked; omitted otherwise
+escalations:          # list of { tier (1-5), reason, proposed_resolution }
+  - tier: 3
+    reason: ...
+    proposed_resolution: ...
+followups:            # list of { title, problem, severity, files }
+  - title: ...
+    problem: ...
+    severity: ...
+    files: [src/x.ts]
+memory_notes: []      # list of one-line strings
+```
+
+- **The node owns the manifest; the leader owns the verdict.** The node writes `state.yaml`. The leader's
+  verdict — `advance`, `loop_back` or `escalate`, with a one-line reason — lives only in the lane ledger, so
+  nothing a node writes can move a lane.
+- **Lists are lists.** Write `[]` for a list with nothing in it; `artifacts` and `memory_notes` are lists of
+  strings. `blocked_by` is one line of text naming what blocked the node, written only when `status: blocked` and
+  omitted otherwise: never `[]`, `""` or an empty key. The sample above has `status: ok`, so its `blocked_by` line is
+  commented out; a blocked node uncomments it and writes its one line there.
+- **A skipped check reads `skipped`.** It is never recorded as green.
+- **`memory_notes` is the only way memory is written.** A node proposes a note; the leader accepts it and the
+  gateway writes it into the repository's memory file.
+- **Follow-ups are collected, not dropped.** The manifest's `followups`, and any `suggest_task` card raised
+  inside the lane's conversations, are collected against the lane; the leader promotes the important ones.
+
+### Layered resolution
+
+`FACTORY_DIR` (`server/paths.ts` *(new; PR 2)*) is Factory's state root: `join(homedir(), ".hui", "factory")`,
+which is `~/.hui/factory`, and `HUI_FACTORY_DIR` replaces it so tests and a remote-worker mirror can point at a
+root of their own. It sits **outside** `CONFIG_DIR` — which keeps HUI's own XDG config, `$XDG_CONFIG_HOME/hui`,
+`~/.config/hui` by default, and `HUI_CONFIG_DIR` replaces it (`server/paths.ts`) — so Factory adds no path
+under `CONFIG_DIR`. The state root holds four directories: `pipelines/` carries every document a pipeline
+resolves by name (the pipeline YAML, its node playbooks and the runbooks `plan` picks from), `runs/` carries
+the gateway's operational files (the ledger, General Chief's conversation id and the pool store), `memory/`
+carries one distilled file per repository, and `artifacts/` carries each attempt's output. The remote-worker
+mirror writes the same root on the worker, and the `hui doctor` check (`cli/doctor-factory.ts`) reads it.
+
+| Layer | Location | Wins when |
+|---|---|---|
+| Repo-local pipeline | `.hui/factory.yaml` at the lane's repo root, one pipeline document named by its `name:` field | Its `name:` is the pipeline the run resolved |
+| Global pipeline | `FACTORY_DIR/pipelines/<name>.yaml` | The repo's document does not carry that name |
+| Built-in | `server/factory/pipelines.ts` *(new; PR 2)*, compiled into the gateway and shipped with HUI | No layer overrides that name |
+
+- **Binding and override.** A group binds a pipeline name (`factory.pipeline`) and nothing else; a repo carries
+  one pipeline document of its own; a run may name any pipeline the layers resolve. The repo's document replaces
+  the global or built-in pipeline of the same name wholesale — a repo that changes the node list writes the full
+  document, because there is no partial node merge across files. Resolution names the file it chose, which is
+  recorded in the ledger with the resolved pipeline's digest, so editing a YAML file never changes what a
+  running lane was launched on.
+- **Node playbooks layer by name.** A node's `skill` resolves through the skill layering:
+  `FACTORY_DIR/pipelines/skills/<skill>/SKILL.md`, then `.hui/factory/skills/<skill>/SKILL.md`, then the
+  built-in `skills/<skill>/SKILL.md` *(new; PR 2)* — `skills/factory-plan/SKILL.md`,
+  `skills/factory-implement/SKILL.md`, `skills/factory-verify/SKILL.md`, `skills/factory-review/SKILL.md`,
+  `skills/factory-pr/SKILL.md` and `skills/factory-shepherd/SKILL.md`. The first two are files the operator and the repo
+  keep, so a repo replaces one node's brief by naming its own skill folder without rewriting the pipeline.
+- **Runbooks layer the same way.** A runbook `plan` picks resolves through
+  `FACTORY_DIR/pipelines/runbooks/<runbook>.md`, then `.hui/factory/runbooks/<runbook>.md` at the repo root,
+  then the bundled set in `skills/factory-plan/references/runbooks/<runbook>.md` *(new; PR 2)* (see *Built-in
+  `default-sdlc`*), so a repo adds a runbook of its own under `.hui/factory/runbooks/` and the operator
+  overrides one under the Factory state root.
+- **A malformed file refuses at launch** with the file and the field, and never falls back to a default.
+
+### Built-in `default-sdlc`
+
+| Node | Route | Arc | Role |
+|---|---|---|---|
+| `plan` | `planner` | — | Silent internal stage: picks a runbook and writes a runbook pointer as its `plan.md` |
+| `implement` | `worker` | — | One worker session writes the change and runs verify on the leader's word |
+| `verify` | `verifier` | `loop_to: implement`, 2 | A red check goes back to the worker, which decides real defect or flake |
+| `review` | `reviewer` | `loop_to: implement`, 1 | A separate worker the leader drives and scopes; blocks only on defects, regressions, security, spec misses and `AGENTS.md` violations |
+| `pr` | `worker` | — | Creates or updates a draft pull request with Factory's evidence attached |
+| `shepherd` | `reviewer` | — | One detached HUI watcher per PR, feeding the leader until the PR merges |
+
+- **`plan` is a poteto-mode adaptation.** SPEC.md's *A staff pack seeds one Chief of Staff* (2026-11-06)
+  describes the poteto workflow HUI already ships as the staff pack, and `plan` follows it: its bundled skill
+  `skills/factory-plan/SKILL.md` reads the spec, the repo map, `AGENTS.md` and the build and test commands, and
+  picks a runbook from the bundled set adapted from pstack's `poteto-mode` (MIT, Lauren Tan 2026) — fourteen:
+  `investigation`, `runtime-forensics`, `trace-forensics`, `eval`, `bug-fix`, `feature`, `refactoring`,
+  `perf-issue`, `hillclimb`, `visual-parity`, `prototype`, `multi-phase-plan`, `authoring-a-skill` and
+  `documentation`, with `figure-it-out` as the fallback. They ship at
+  `skills/factory-plan/references/runbooks/<name>.md`, beside `references/LICENSE` and
+  `references/UPSTREAM.md` the way `skills/create-verification-skill/references/` keeps its provenance. Each
+  runbook adapts pstack's step sequence and per-phase proof shape rather than vendoring it, and rewrites
+  pstack's machinery into this contract: the node brief, `report.md` + `state.yaml`, `factory_escalate` instead
+  of asking the human, and the Lane Leader — never the worker — spawning subagents. `multi-phase-plan` maps onto
+  the split rule: this lane delivers phase one and `followups` carry the rest. `prototype` and `documentation`
+  are both PR-shaped like every other runbook: a `prototype` lane's draft pull request carries the prototype
+  code plus what it proved and rejected, and its terminal state is a merge or the operator closing the PR — a
+  close ends the lane through the dirty and unpushed cleanup guard; a `documentation` lane's proof is its docs
+  build and link check. The other nine pstack playbooks are not `plan` runbooks, but nothing from pstack is
+  discarded: they feed node skills and the Lane Leader. `opening-a-pr` becomes `skills/factory-pr/SKILL.md`
+  (branch and commit preparation, the body from the repo template, the attachment rules); `babysit` and
+  `shipping` become `skills/factory-shepherd/SKILL.md` (watching checks and reviews, answering or resolving
+  threads, what stays operator-approved, merging after approval); `autonomous-run`, `autopilot-full`,
+  `autopilot-stack`, `session-pickup`, `pause-safely` and `worktree-cleanup` become Lane Leader skill and
+  engine notes (autonomous lane defaults, crash recovery, pause, and the worktree cleanup guard). Every pstack
+  playbook has a home — thirteen as `factory-plan` runbooks, nine as node or Lane Leader skill material — and
+  only moved out of `plan`'s runbook list. A repo adds its own runbook under `.hui/factory/runbooks/`, which
+  the `factory-plan` skill points at, and the operator's live under `FACTORY_DIR/pipelines/runbooks/`.
+  `plan` writes `plan.md` as a **runbook pointer** — the runbook's name and path and the files it expects to
+  touch — with no copied step list and no embedded checklist, because the runbook is what carries the steps. It
+  skips when the spec pre-declares the runbook and files. A spec that contradicts the repo raises a tier-3
+  card; an oversized spec makes the leader narrow the lane and file the rest as follow-ups.
+- **`implement` is one worker, never a fan-out.** The same session also runs verify on the leader's word and
+  keeps fixing while checks are red, reporting finished. It runs typecheck and the touched tests, recording
+  each command and its exit in `state.yaml`. It leaves its edits uncommitted for the leader to commit on
+  settle. Review findings go to a fresh `implement` worker with a digest of the failing checks and the
+  blocking findings, and every mid-implementation design fork is the leader's call.
+- **`verify` is a general bundled skill** (`skills/factory-verify/SKILL.md` *(new; PR 2)*) every repo can
+  overwrite and every node may name. A red check goes back to the worker, which decides whether it is a real
+  defect or a flake, and verification runs again: there is no fixed guardrail. Its evidence is the command logs
+  and screenshots in the lane's artifacts, and a skipped check is recorded as `skipped`, never as green.
+- **`review` is a separate worker the leader drives and scopes**, for example a diff against the lane's base.
+  It blocks only on defects, regressions, security, spec misses and `AGENTS.md` violations; everything else is
+  a nit the leader may promote to a follow-up or a PR note. There is no model-family rule: the node's route is
+  the YAML's `route:`, which Factory settings override for that node.
+- **`pr` opens a draft, always.** The operator decides ready-for-review and merge. Every pass creates or
+  updates the description from the repo's pull request template plus Factory's evidence — what changed, why,
+  which checks ran — and attaches the screenshots with `gh pr edit --attach`, which appends the attachment to
+  the body and never commits it to the branch (the installed `gh` 2.106.0 supports `--attach <file>[#alt]`).
+  An attachment failure leaves the PR a draft and reports the gap in the lane. A loop-back updates the existing
+  PR on the same branch.
+- **`shepherd` is one detached HUI `watcher` per PR**, reusing the existing watcher as it is
+  (`server/agent-tools/watchers.ts`, `watcher-events.ts`): it outlives the gateway, proves liveness and is
+  re-armed with `keepRunning` when found dead. It handles mechanical work itself — a rebase, a retry — and
+  everything else goes to the leader, which decides whether shepherd answers, resolves a comment, or a worker
+  acts first. It escalates to the operator for a merge, design pushback or repeated failure. The lane ends only
+  when the PR is merged.
+- **Custom nodes are wired the same way.** YAML declares `id`, `skill`, `route`, `loop_to`, `max_retries`,
+  `silent`, `artifacts` and `reads`; `SKILL.md` holds the behaviour; the node writes the same `report.md` +
+  `state.yaml`.
+
+`shepherd` is the customizable stage. Four different seams change it, and none is a partial pipeline edit: a
+repo's own `.hui/factory.yaml` removes or adds nodes in a full document of its own; a skill folder replaces one
+node's brief; a repo's `.hui/factory/runbooks/` adds a runbook; a group binds a pipeline name only. **A lane
+never merges.** Merging is an operator action, and the pipeline ends with a lane the operator merges.
+
+### Where the node playbooks live
+
+The six bundled node playbooks follow HUI's flat skill layout (`skills/<name>/SKILL.md`):
+`skills/factory-plan/`, `skills/factory-implement/`, `skills/factory-verify/`, `skills/factory-review/`,
+`skills/factory-pr/` and `skills/factory-shepherd/`, each holding its `SKILL.md` *(new; PR 2)*, and
+`skills/factory-plan/references/` holds the bundled runbooks, `LICENSE` and `UPSTREAM.md` the way
+`skills/create-verification-skill/references/` does. `skills/` stays strictly flat `<name>/SKILL.md` folders,
+with no loose YAML file beside them: the built-in pipeline the six belong to is a bundled default in
+`server/factory/pipelines.ts` *(new; PR 2)*, never a file in `skills/`. `scripts/build.mjs` copies the whole
+`skills/` directory into
+`build/skills/`, so a file there ships in the archive the way the bundled skills do, and is resolved relative
+to the module the way `bundledSkillRoot` (`server/pi/bundled-skills.ts`: `new URL("../../skills/",
+import.meta.url)`) is: `skills/` in source, `build/skills/` in an installed package. The `factory-*` folders are
+deliberately **not** listed in `bundledSkills` (`server/pi/bundled-skills.ts`), so none is offered to a session
+or a bot as a skill (`server/pi/config.ts` offers only the listed entries).
+
+### YAML parsing
+
+- **HUI has no direct YAML dependency today.** The one YAML-shaped read is `parseFrontmatter` imported from
+  `@earendil-works/pi-coding-agent` by `server/bots/templates/common.ts`, which parses `---`-delimited
+  frontmatter in bot templates.
+- **`yaml@2.9.0` is already installed** as a transitive dependency (`node_modules/yaml` in
+  `package-lock.json`).
+- **PR 2 adds `yaml` as a direct dependency** in `package.json`, with its `package-lock.json` update in the
+  same commit, and parses pipeline files with it. A pipeline is a standalone nested document with an ordered
+  array of stages and loop arcs; frontmatter parsing reads a block preface, discards the body and reports a
+  malformed document in its own terms. `parseFrontmatter` stays where it is, for bot templates.
+- **The same parser reads `state.yaml`.** PR 2 validates each attempt's manifest against the
+  `NodeStateManifest` schema (`server/api/factory.ts` payloads) in `server/factory/manifest.ts` *(new; PR 2)*,
+  and refuses a malformed one with `invalid_manifest`.
+
+## Three escalation tiers and Arena
+
+The leader resolves what it may, decides by evidence where it can, and brings a human only what a human must
+decide. Each tier is recorded in the ledger, so a finished lane reads as a list of decisions with their
+reasons.
+
+| Tier | Name | Kinds of decision |
+|---|---|---|
+| 1 | **Auto-decide** | A reversible implementation detail: which file a helper lives in, a test's name, a log's wording |
+| 2 | **Arena** | A design fork the leader judges real: two or more defensible shapes |
+| 3 | **Human Decision Inbox** | Anything irreversible, any security or auth boundary, a spec contradiction, a stall, an arc whose budget is spent, a merge |
+
+- **Tier 1 writes a decision record.** The leader records what it decided and why as a lane note; it raises no
+  card and costs the operator nothing. A tier-1 decision the operator disagrees with is a steer, not a re-run.
+- **Tier 2 is an Arena the leader opens.** `arena` and `fanout` in a node's YAML are hints, never gates: the
+  leader opens an Arena wherever it judges a fork real, and `arena: true` on a node only says a fork is likely
+  there. The gateway owns the checkouts as it owns every worktree: it cuts each candidate's checkout into an
+  isolated worktree under the lane's repository — never the shared checkout — and removes them when the Arena
+  settles, and the winning diff lands in the lane's own worktree. That comparison is `server/factory/arena.ts`.
+  Candidates get one brief and a rubric of
+  three to six gradeable criteria they do not see, and the method is the `arena` skill
+  (`staff/skills/arena/SKILL.md`): scores are per criterion, not on feel. **The leader compares the candidates
+  itself** — there is no cross-judge spawn.
+  - A **clear winner** proceeds automatically, with the scores and the graft recorded as artifacts (through
+    `factory_record_artifact`) and a lane decision.
+  - A **split** becomes a tier-3 card whose options are the candidates side by side, each with rendered proof:
+    screenshots, a metric table, diff size and open risk, so the operator chooses a base in one click.
+- **The Decision Inbox option carries that proof natively.** `AskOption` (`server/api/coordination.ts:19`:
+  `id`, `label`, `description`, `consequence`, `recommended`) has no preview field, and `previewHtml` exists
+  only on a chat questionnaire's options (`QuestionnaireOption`, `server/api/sessions.ts:233`), so Factory's
+  Decision Inbox option schema adds the candidate proof itself; `server/api/factory.ts` *(new; PR 2)* is the
+  seam.
+- **A spent budget is a card, not an Arena.** At `max_retries` the loop arc is refused and that refusal raises
+  a Decision Inbox card straight away: no extra attempt, no Arena.
+- **A node subagent may escalate too.** It calls `factory_escalate`, the call bubbles to the lane's leader,
+  and the leader resolves it or forwards it to the Decision Inbox.
+- **Tier 3 always escalates, whoever the leader is.** Force-pushing, deleting a branch or a worktree that
+  holds uncommitted or unpushed work, closing a pull request, writing outside the lane's repository, changing
+  authentication or authorization behaviour, a contradiction between the spec and the pipeline or the code,
+  a stall after the one nudge, any merge, and any tier-2 split.
+- **An escalation is a card, never a chat message.** A tier-3 decision raises a Decision Inbox card and
+  nothing else; it never enters General Chief's context on its own.
+
+## Launching a lane
+
+A lane starts from a specification the operator has seen. Three entries produce one; all three end at the same
+confirmation.
+
+### Send to Factory, in an ordinary session
+
+- **The button** sits in the chat header's action row: `renderHeader` in `src/views/home.ts`, inside
+  `<div class="chat-pane__actions chat-pane__header-actions">`, beside the model chip, the run-status control
+  and Continue. It is drawn when `props.bot` is absent; a bot's chat uses the same `renderHeader`, which
+  branches on `props.bot` and hides the run-status control, and Continue is drawn for a `pi` session.
+- **It survives an empty composer.** What it sends is the conversation, not the draft, so unlike a rewrite it
+  is drawn with nothing typed. It keeps to the header's minimum: the same label-compression the header's other
+  actions use, inside the header box, in the Tab order. `e2e/tests/sess/header-overflow.e2e.ts` is the proof a
+  header's controls stay inside the header and reachable at the 320px pane minimum and on a phone, and
+  Factory's button joins that walk in PR 3.
+- **The notice card** is modelled on `src/components/rewrite-draft-button.ts`: `renderRewriteDraftButton`
+  draws a `role="status" aria-live="polite"` line that is always in the DOM so its first change is announced,
+  and `renderRewriteNotice` draws the two follow-up cards — Undo of a rewrite that landed, Retry of one that
+  failed. Factory's card says what is happening (*Drafting the spec…*, *Lane 12 launched*, *Could not draft:
+  <reason>*), offers **Undo** while nothing has launched so closing the dialog leaves the conversation
+  untouched, and offers **Retry** after a failure. Dismissing a card never retries it silently.
+- **`POST /__hui/factory/draft-spec`** takes `{ sessionId }`, reads that session's transcript, compiles it with
+  `sessionDigest` (`server/sessions/digest.ts`, `SessionDigest = { text, goal }`, which keeps the operator's
+  first request, later refinements, the files the agent changed and the recent conversation) and asks HUI's
+  **utility model** for a structured spec: title, goal, in-scope, out-of-scope, and the evidence that proves
+  it. That compile is `server/factory/draft-spec.ts` (`compileDraftSpec`, and a `DraftSpecError` whose code is
+  `no_transcript`, `no_utility_model`, `timeout`, `provider_error` or `unparseable`, answered 400 with code
+  `draft-failed` and a message that already reads `Could not draft: <reason>`). The utility model is
+  `Settings["models"]["utility"]`, read the way `server/pi/model-routing.ts` reads it
+  (`utilityModel`) and called through `runPiUtilityPrompt` (`server/runtimes/pi.ts`), with the timeout and
+  abort handling every utility call has. The route answers the **draft**, never a lane: nothing starts until
+  the operator confirms.
+- **The confirmation dialog** is one screen: the editable spec, the group, the pipeline and the worker pool,
+  pre-filled from the session's group and the group's Factory defaults, with the resolved pipeline file named.
+  **Launch** posts `POST /__hui/factory/lanes`. Closing the dialog writes nothing.
+
+### `factory_dispatch`, the agent tool
+
+The main model of an ordinary session can author the spec itself, from the full context of its conversation,
+with `factory_dispatch({ title, spec, group?, pipeline?, pool? })`. It is declared in
+`server/runtimes/agent-tools-extension.mjs` like every other HUI tool, offered through `huiToolDefinitions`
+(and therefore to both Durable and PI worker sessions, and to a bot's chat until the operator turns it off),
+and dispatched by the gateway's agent-tool handler in `server/services.ts`.
+
+- **It writes a pending draft, never a lane.** The draft goes into the Factory store's `drafts` array in
+  `FACTORY_DIR/factory.json`, and the tool answers the model with
+  `{ draftId, title, group, pipeline, pool, status: "pending" }` and tells it to say that the draft is waiting
+  for the operator's confirmation. A model that has written a richer spec than a digest could can still hand
+  it to the operator before anything runs.
+- **The operator confirms it in one click.** The session UI reads that pending draft with
+  `GET /__hui/factory/drafts/:id` — the open session's controller reads it on the existing session stream or a
+  poll that assigns state only when it changed — and offers the same confirmation dialog the button opens.
+  **Launch** posts `POST /__hui/factory/lanes`; closing the dialog writes nothing.
+- **Listed and claimed.** `shippedTools()` publishes it to the Tools page and the use-case catalogue claims it
+  as a `tool:` surface.
+
+### 1-Prompt Quick Task
+
+The Factory sidebar's second view starts a lane from one prompt: a text box, the group, pipeline and pool
+pickers, the worktree switch, then **Start lane**. It posts the prompt as `prompt` to `POST /__hui/factory/lanes`,
+which stores it verbatim and starts `plan`; when the request names no title the gateway derives it from the
+prompt's first line, so the form needs only a prompt. A refused launch keeps what the operator typed and picked,
+and says why once, in the form. No utility-model call is required to launch, so it works when the utility model
+does not; the plan stage writes the spec file, and anything irreversible still reaches the Decision Inbox.
+
+## The lane leader and takeover
+
+- **The leader never writes product code.** It has no edit of its own: implementation happens in the subagents
+  it spawns. A leader that wants a file changed spawns a `worker` with a brief; a leader that finds itself
+  typing a patch has broken the contract.
+- **Fresh subagents, per node and per attempt, with `verify` the one exception.** Every node attempt spawns a
+  fresh subagent on the brief the leader composed; a retry spawns a new one. Nothing is carried between nodes
+  except the lane's spec and the artifacts the ledger recorded, so a node reads what the gateway holds, not
+  what the last one said. `verify` is the exception: the lane's worker session runs it on the leader's word,
+  keeps fixing while checks are red, and reports finished.
+- **No slice fan-out.** `implement` is always one worker. Work discovered along the way becomes a follow-up,
+  never a second worker inside the same attempt.
+- **Evidence, not prose.** Every verdict the leader records names the evidence it read: the attempt's
+  `report.md` and `state.yaml`, the command logs and screenshots in the lane's artifacts, and a pull request
+  read back through `gh`.
+- **A loop-back fixes forward from `HEAD`.** The leader commits each node's work as it settles that node —
+  through the gateway, which owns the checkout — so a loop-back resumes from a known commit and fixes forward
+  from it rather than rebuilding an earlier state. `implement` leaves its edits uncommitted for that commit.
+- **One worktree per lane.** All of a lane's node subagents work in the lane's own checkout, so a node never
+  leaves a second worktree behind and the diff a verify pass proves is the diff the PR opens. Arena is the one
+  exception and it is still the gateway's: the gateway cuts each candidate's checkout and removes it when the
+  Arena settles, and the winner lands in the lane's worktree.
+
+The operator's controls:
+
+| Control | Route | Behaviour |
+|---|---|---|
+| **Pause** | `POST /__hui/factory/lanes/:id/pause` | Lets the running attempt settle and starts nothing else; a subagent's completion is recorded, and the lane stays paused |
+| **Resume** | `POST /__hui/factory/lanes/:id/resume` | Re-enters the leader from the ledger |
+| **Steer** | `POST /__hui/factory/lanes/:id/steer` (`{ text }`) | One prompt into the leader's Durable conversation, as a session's own steer or follow-up; steering is not lane state |
+| **Take over session** | navigation target `{ kind: "session", id }` | Opens the leader's Pi Durable conversation as an ordinary session; the conversation's Artifacts view carries the lane's mirrored artifacts, under `factory-<artifact id>` |
+| **Close** | `POST /__hui/factory/lanes/:id/close` | Stops the lane (`status: "closed"`); the leader's Durable conversation stays as an ordinary session and is never deleted; any open card for the lane is dismissed as superseded and the dismissal is recorded; artifacts stay readable and the ledger record stays; then the worktree cleanup path runs with its guard — where the guard refuses, the lane raises a tier-3 card and removes nothing |
+
+**Close** stops the lane, records the dismissal of its open cards as superseded, and then runs the guarded worktree
+cleanup: a checkout with uncommitted or unpushed work refuses the close with 409 and raises a tier-3 card, removing
+nothing, unless the caller forces it, and a lane that opened no pull request removes only its checkout and keeps its
+local branch.
+
+**Take over session** is a real handover, not a viewer. The lane's leader is a session record in the registry,
+so `{ kind: "session", id }` (`src/lib/navigation.ts`, path `/sessions/<id>`) opens the ordinary session
+surface: `src/hui-app.ts` selects the session and `src/views/home.ts` draws the header and the transcript, with
+`src/views/session-pane.ts` wrapping that surface when the session sits in a split pane. The open conversation
+is `src/controllers/conversation-controller.ts`, exactly as for any other session. Takeover pauses the lane.
+The operator can then read every step the leader took, type to it, and use any tool it has; lane state still
+moves only through the four validated tools, so the operator's words can ask for a transition and the gateway
+still checks it. Leaving the session resumes nothing: the lane resumes when the operator resumes it or answers
+a card.
+
+## Decision Inbox
+
+The Decision Inbox is Factory's own queue of what only the operator can decide. It is a zero-context visual
+bundle: a card never needs the chat behind it, the terminal beside it or another screen.
+
+### A card
+
+- **Header:** project, lane, stage and loop count — `hui · lane 4 · verify · loop 2/2`.
+- **Two lines of impact:** what happens if the operator picks this, in the project's own terms.
+- **Evidence bundle:**
+  - a diff, collapsed to its changed files with the full patch a click away;
+  - a screenshot, staged into the presented-media store and read through `/__hui/media/<id>/<name>`, drawn through the
+    shared Artifacts presentation (`src/components/artifact-content.ts`, `renderArtifactBody`) so it opens in the
+    media viewer;
+  - side-by-side Arena candidates, each with rendered proof — screenshots, a metric table, diff size and open
+    risk — and its per-criterion scores;
+  - a preview, or a log's tail with the failing command and its exit status.
+
+  Evidence summaries stay the card's own Markdown. What draws through the shared Artifacts presentation the
+  Artifacts Work view uses (`src/components/artifact-content.ts`, `renderArtifactBody`, adapted by
+  `src/lib/factory/artifacts.ts`) is a staged screenshot, which zooms in the media viewer, a GitHub link, which
+  embeds, and a lane artifact's own body, which renders as it does there.
+- **The recommended option**, first, with the one sentence why.
+- **Actions:** the 1-click options, and one optional free-text steer for "neither, do this".
+
+### Ordering, answering and resuming
+
+- **Priority-sorted across projects.** Irreversible and security decisions lead; then stalls and loop
+  deadlocks; then Arena splits; then everything else. The sort is a pure function of the card, so two windows
+  sort a card the same way.
+- **Answering commits before it delivers.** `POST /__hui/factory/decisions/:id/answer` writes the answer to
+  the Factory store, then delivers it: a lane whose leader holds a pending question in process settles it
+  there, and anything else receives one prompt `[hui: factory decision <id>] …` naming the card and the
+  answer. An answer the gateway could not deliver leaves the card answered with its reason, never lost.
+- **The card folds and the lane resumes at once.** The lane's blocked stage re-enters on the answer in the
+  same turn: no separate "continue" press.
+
+### Distinct from the Dashboard's coordination board
+
+The Shared status board is `server/coordination/store.ts` (`coordination.json`, `DurableAsk`),
+`POST /__hui/asks/:id/answer` in `server/routes/coordination.ts`, and the queue `src/views/dashboard.ts`
+draws. Factory keeps **its own store** (`FACTORY_DIR/factory.json`) and **its own route namespace**
+(`/__hui/factory/decisions…`) and never writes a `DurableAsk`. A lane's question is not a Dashboard decision,
+and the two queues stay two lists with two owners. That also leaves `server/coordination/`'s rule untouched:
+it imports neither `server/bots/` nor `server/routes/`.
+
+## General Chief, Agent Crew and project memory
+
+Factory's collapsible right sidebar has two views. The first holds **General Chief** and **Agent Crew
+telemetry**; the second holds **1-Prompt Quick Task**. The sidebar wears the right-panel chrome
+`src/styles/side-panel.css` already gives the Work pane and the bot panel (`hui-side-panel`,
+`hui-side-panel__header`): a docked 344px panel under the shared 48px header, with a `<hui-tabs>` strip in place
+of a title and one collapse icon control. It has no resizer of its own.
+
+- **General Chief is one conversation per gateway.** It is one HUI-owned Pi Durable conversation, created on
+  first open through the ordinary session path, so it is a session record the operator can also open as a
+  session. Its conversation id lives in `FACTORY_DIR/runs/chief.json`. `POST /__hui/factory/chief` ensures
+  the conversation exists and returns its session id, so the sidebar embeds the ordinary session view rather
+  than a second chat of its own.
+- **Agent Crew telemetry,** beside General Chief: one row per live subagent across the visible lanes, with its
+  context bar (used-of-window), its model and route, and the live handoff — the brief it was given and what it
+  returned — read through `GET /__hui/factory/crew` (subagent id, lane, stage, attempt, route, model, context
+  used-of-window, the brief, what it returned, and the project memory file's `{ repo, bytes, updatedAt }`).
+  A project memory badge shows the memory file's size and when it last changed.
+- **Backed by OptChat.** OptChat is HUI's implementation of Victor Taelin's endless-chat memory
+  (`docs/optchat.md`): every message is kept word for word in an append-only log, a cheap model compresses the
+  log into a tree of one-line summaries, and every turn starts fresh from a bounded view the agent opens with
+  `zoom(id, n)`, `date(id)` and HUI's added `search_chat(query)`. The engine is `server/optchat/`, which
+  imports nothing from HUI or Pi Durable and takes the model call injected, and the Pi Durable glue is
+  `server/runtimes/durable-optchat.ts`, one memory per conversation that enables it through its `hui.optchat`
+  document (`OptChatState`). General Chief is such a conversation, so its history survives a restart, a
+  rewind forgets the branch it dropped, and its context stays bounded however long the operator uses it.
+- **Project memory is distilled, not accumulated.** `FACTORY_DIR/memory/<repo>.md` holds one Markdown file per
+  repository — keyed by **repo**, not by group, so two groups working in the same repository share one file
+  and a group that spans two repositories does not mix them: the conventions a verify or review node proved,
+  the decisions the operator made with their dates, and the pitfalls a lane hit. `<repo>` is `repoSlug(repo)` —
+  the repository's name (the `owner/name` its origin remote carries, else the base name of its root
+  directory), lowercased, its non-alphanumerics collapsed to `-`, capped at 64 characters, with a short
+  digest suffix when two names slugify alike — so no name can escape that directory.
+  `GET /__hui/factory/memory/:repo` answers `{ repo, text, bytes, updatedAt }`. The file is written **only**
+  through the `memory_notes` a node's `state.yaml` carries and the leader accepts: nothing else appends to it,
+  and something dropped from it cannot come back from a restarted lane. The file has a size cap; the oldest
+  distilled entries go first. Every card and every Chief answer that relies on it names the file and the entry
+  it read.
+- **Follow-ups are aggregated, not scattered.** A follow-up a lane raises — the `followups` a node puts in its
+  `state.yaml`, and any `suggest_task` card raised inside the lane's conversations
+  (`server/agent-tools/task-suggestions.ts`) — is collected against the lane. The leader promotes the
+  important ones; the rest wait. A Factory Control Room section aggregates them across lanes instead of
+  inline chat cards, and the operator reads, assigns or dismisses them there (`GET
+  /__hui/factory/followups`, `POST /__hui/factory/followups/:id/assign`). They live, each naming the lane that
+  raised it, in the `followups` array of the state document `FACTORY_DIR/factory.json`, beside the lanes' promoted
+  list.
+- **Zero unsolicited agent noise.** An escalation never enters General Chief's context on its own. A lane's
+  question is a Decision Inbox card; General Chief reads the Inbox, the lanes and the memory only when the
+  operator asks it something in its own chat. Nothing Factory does starts a turn in Chief's conversation, and
+  a turn Chief starts for a lane is one the operator asked for in that chat.
+
+## Worker pools and routing
+
+Where a lane runs is a named pool: which workers it may use, how many lanes each holds, which pool answers when none of
+them can take a lane, and the strategy that picks among them. `server/factory/worker-pools.ts` is the implementation
+and `docs/api.md` (## Software Factory, "Worker pools") publishes the same contract; this section, that one and the
+module agree.
+
+### `workers.yaml`
+
+```yaml
+# ~/.hui/factory/workers.yaml
+version: 1
+pools:
+  - name: default
+    workers: [local, node-a]
+    max_lanes_per_worker: 2
+    fallback: heavy-builds
+    strategy: "least-loaded"
+  - name: heavy-builds
+    workers: [node-a, node-b, node-c]
+    max_lanes_per_worker: 1
+    strategy: "prefer node-a for GPU or heavy builds, else least loaded"
+  - name: linux-spread
+    workers: [node-a, node-b, node-c, node-d]
+    max_lanes_per_worker: 2
+    fallback: heavy-builds
+    strategy: "split-evenly"
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | The pool's name: a lowercase slug, unique in the file, the one a group, a pipeline or a run binds |
+| `workers` | Candidate worker ids (as `GET /__hui/workers` lists them), plus `local` for this gateway's machine; at least one, each listed once |
+| `strategy` | Non-empty, at most 200 characters: one of the deterministic spellings below, or free text the utility model evaluates |
+| `max_lanes_per_worker` | How many lanes one worker may run at once, an integer 1..50 (3 when absent); a hard cap, never a preference |
+| `fallback` | Another pool's name in the same file: the pool tried when no candidate in this one is eligible. It must name another pool and must not form a cycle |
+
+- **`workers.yaml` is the store.** `GET /__hui/factory/worker-pools` reads it and `PUT /__hui/factory/worker-pools`
+  replaces it through the same module; no browser code writes the file. On disk it is `{ version: 1, pools: [...] }`,
+  mode 0600, written atomically (a temporary file, then a rename). Validation is strict: an unknown key, a repeated
+  pool name or worker id, a cap outside 1..50, an empty or over-long strategy, a `fallback` naming an unknown pool or
+  falling back in a cycle is refused with 400 naming the file or the pool. A file that exists but does not validate is
+  refused and never overwritten.
+- **An absent file is a usable default, not an error.** Without `workers.yaml` the gateway uses one implicit pool
+  `default`: `workers` this machine (`local`) first and then every connected worker, `strategy: "least-loaded"`,
+  `max_lanes_per_worker: 3` and no `fallback`.
+- **Binding.** One precedence everywhere: the run's own choice, then the pipeline YAML's `worker_pool`, then the
+  group's `factory.pool`, then the group's binding (`workerPool` in the state document's `groupBindings`), then the
+  pool named `default`. A pool name no pool defines refuses the launch with 503 `worker-pool-unavailable` naming the
+  pool; it never falls back to `default` silently.
+- **The Settings seams a Factory section uses:** the vocabulary in `src/views/settings-layout.ts`
+  (`renderSettingsIntro`, `renderSettingsHeader`, `renderSettingsSection`, `renderSettingsRow`,
+  `renderSettingsStatus`, `renderSettingsChoice`, `renderSettingsSwitch`); a page id in `ROUTABLE_SETTINGS_PAGES`
+  (`src/lib/navigation.ts`) so `/settings/factory` resolves and the palette lists it; and
+  `scripts/settings-patterns.test.mjs`, which scans every `src/views/settings*.ts` module, every module under
+  `src/components/settings/` and the list filter those pages render. A Factory page whose file is named
+  `settings-factory.ts` *(new; PR 4)* is inside that contract from its first line: `hui-select-picker` for
+  a choice and never a native `<select>` or a `<wa-select>`, `data-hui-tooltip` or a page-owned card and never
+  a native `title=`, booleans through the shared switch (`renderSettingsSwitch` over `renderSettingsToggle`),
+  and no hand-written `.settings-*` class.
+- **Node routes are set in that same Settings → Factory section.** `factory.nodeRoutes` maps a node id to the route
+  its attempts run on (`resolveNodeRoute` in `server/factory/leader.ts`), overriding the pipeline YAML's `route:` for
+  that node — `plan`, `implement`, `verify`, `review`, `pr`, `shepherd`, and any custom node the installed pipelines
+  declare — so the operator moves a node to another route without editing a YAML file. A node with neither an
+  override nor a `route:` in its pipeline inherits the lane leader's own model.
+
+### How the pool picks a worker
+
+- **A worker is eligible when it is known, connected and under its cap.** A worker the worker registry does not know,
+  a disconnected one, and one already holding `max_lanes_per_worker` active lanes in the pool are never chosen,
+  whatever the strategy says. `local` is this machine and is always connected. CPU and memory are tie-breakers and
+  context for the utility model, never a gate: pool selection has no `HEADROOM` cut-off. The `HEADROOM` limits belong
+  to the worker statistics a dashboard reads (`summarizeWorkerStats` in `server/agent-tools/worker-stats.ts`, which
+  reports a `recommended` machine only within them), and a machine over them still receives lanes when the pool's
+  strategy puts one there.
+- **The fast path is deterministic.** A strategy that is one of these spellings is a pure function of the workers'
+  live samples, the pool's order and the lanes already placed — no gateway, no network, no model. Normalization is
+  `trim().toLowerCase()` and the spelling must match exactly:
+  - `least-loaded` — fewest active lanes, then lower CPU, then lower memory, then pool order;
+  - `split-evenly` and `round-robin` — fewest active lanes, then the worker whose last assignment is oldest, then pool
+    order;
+  - `pinned` — the first eligible worker in pool order;
+  - `prefer:<worker>` — the `prefer:` prefix is case-insensitive and the worker token keeps the case it was written
+    in; the worker is matched by id or display name, exactly first and then case-insensitively. A preferred worker
+    that is not eligible leaves the choice to `least-loaded`, with the reason recorded.
+- **Anything else uses the utility model.** A strategy text that is not one of those — a sentence like
+  `"prefer node-a for GPU or heavy builds, else least loaded"` included — is evaluated as a rule over the same
+  samples: the utility model (`settings.models.utility`, else the primary) is asked to choose one worker id from the
+  closed candidate list through `runPiUtilityPrompt` (`server/runtimes/pi.ts`). An answer outside the list, an
+  unusable answer, a failed call and a gateway with no utility model configured all fall back to `least-loaded` with
+  the reason recorded. The call is asynchronous and never blocks the gateway's event loop, and a placement is decided
+  once per lane start, never on a render path or a poll.
+- **When nothing is eligible, the fallback pool answers; when it also has nothing, the launch is refused.** A pool
+  with no eligible worker tries its `fallback` pool once, and that pool's answer is returned with `fallbackUsed: true`
+  and a reason naming both pools. When no pool in the chain has an eligible worker the selection throws
+  `WorkerPoolUnavailableError`, which the routes answer 503 `worker-pool-unavailable`: nothing queues the lane and no
+  Decision Inbox card is raised for it.
+- **The selection says why.** Every selection is `{ pool, worker: { id, name? }, strategy, reason, candidates,
+  fallbackUsed }`, where `candidates` are the eligible worker ids in pool order, so an operator sees what was
+  considered and which rule chose. A lane that names its own worker is checked against the same eligibility: it must
+  be a worker its pool lists and that is connected, or the launch is refused 503.
+
+## One worktree per lane
+
+- **The default is a dedicated checkout.** `factory.worktree` (or the run's own choice) is `true` unless the
+  operator turned it off. The lane's checkout is cut with `createSessionWorktree` (`server/git/worktrees.ts`:
+  `{ sourceDirectory, title, branchName?, baseRef?, branchPrefix } → { branch, path, cwd, rollback }`), whose
+  branch name comes from `server/git/branch-names.ts` (`worktreeSlug`, `fallbackBranchName`) under the
+  configured branch prefix. Every stage's subagents work in that one checkout, so a lane leaves one worktree
+  and one branch behind, never one per stage.
+- **`worktree: false`** runs every stage in the group's directory, on its branch. The Lane Detail says so
+  plainly, because two lanes in that mode share a checkout.
+- **Kept while the PR is open.** A lane's worktree stays while its `pr` or `shepherd` stage is open, even when
+  the lane's own attempts are finished: the review the operator does reads it.
+- **Cleaned on merge or close, with a guard.** Cleanup runs `removeSessionWorktree` for the branch the lane
+  opened. The guard is the one the Worktrees page already owns:
+  - `isMergedCleanupCandidate` (`server/git/worktrees.ts`) — managed, merged, every session archived,
+    `dirty === false` and no risks — is the only case cleaned automatically;
+  - where a risk exists (a dirty checkout, unpushed commits, a running session, a locked or missing worktree),
+    `riskAcknowledged(risk, acknowledged)` decides what the operator's acknowledgement covers, and the lane
+    raises a tier-3 card instead of removing anything. The merged cleanup refuses acknowledged risks outright
+    (`parseWorktreeRemoval` in `server/routes/worktrees.ts`), and Factory takes the same stance: automatic
+    cleanup never takes an unacknowledged risk.
+- **A lane that opened no pull request** removes only its checkout, keeping its local branch until the
+  operator removes it, so no committed work is thrown away by a lane closing. `removeSessionWorktree` deletes
+  the branch as well as the checkout (`git worktree remove --force` then `git branch -D`) unless the caller
+  passes `keepBranch`, which `removeLaneWorktree` (`server/factory/worktrees.ts`) does for exactly this path:
+  the checkout goes, the local branch stays, in both the present and the missing-directory paths. Only the
+  merge/close cleanup the guard approved calls `removeSessionWorktree` with its branch deletion.
+- **Who owns what.** Creating and keeping the lane's checkout through `createSessionWorktree` belongs to the
+  engine (`server/factory/engine.ts`) — a lane cannot run `plan` to `implement` without one, and
+  `factory.worktree` defaults to `true` — and cleanup on merge and close, its dirty and unpushed guard and the
+  `keepBranch` path above belong to `server/factory/shepherd.ts`, `server/factory/worktrees.ts` and
+  `server/git/worktrees.ts`.
+
+## Factory UI
+
+### Control Room, the main canvas
+
+- **Project filter pills** across the top, one per session group with a lane, plus *All projects*.
+- **Decision Inbox**, first: the priority cards described above, each answerable in place.
+- **Agent Lanes**, below: one track per lane, `Plan -> Impl -> Verify -> Review -> PR -> Shepherd`, the current
+  stage marked, a loop-back badge on any arc the lane has taken (`2/2` from the ledger's own count, never a
+  guess), the lane's live status, and a click that opens the Lane Detail. A `silent` stage folds into its
+  neighbour rather than holding a column of its own.
+- **Follow-ups**, a section of its own: the follow-ups every visible lane raised, collected from the manifests'
+  `followups` and the `suggest_task` cards raised inside a lane, with the leader's promoted ones first. It
+  aggregates across lanes rather than drawing an inline chat card per suggestion, and it reads
+  `GET /__hui/factory/followups`; assigning one to a lane is `POST /__hui/factory/followups/:id/assign`.
+
+### Lane Detail
+
+- **Agent Lanes timeline:** a Lit port of affectUI's Agent Lanes drawn above the state machine from the lane's own
+  `stageRuns`: one lane per agent (the Lane Leader and each stage that ran), one block per attempt placed by its real
+  `startedAt` and `endedAt` with a running or waiting attempt reaching `now`, a hand-off curve from a settled attempt to
+  the next stage (or the stage it loops back to), a waiting block whose Enter opens its decision with Approve focused and
+  Escape closes, the `Needs you` count announced politely, and at most forty attempts over a window of the last thirty
+  minutes widened to fit the lane's earliest attempt (capped at a day).
+- **Agent State Machine:** the lane drawn from the gateway's own data as an agent state machine, Lit-native
+  and inspired by affectUI's Agent State Machine, with no React dependency (HUI has none; rule R7 in
+  `docs/map.md` keeps custom-element registration in `src/components/` and `src/hui-app.ts`). The pure geometry
+  and state model lives in `src/lib/factory/`, and the diagram itself is a component in `src/components/` that
+  `src/views/factory*.ts` renders.
+  - **States.** One card per pipeline node plus the control and terminal states. Each state carries `id`,
+    `label`, `kind` (`"normal" | "waiting" | "error" | "final"`), `description?`, `color?`, `tools[]`,
+    `visits`, `timeMs`, `col?` and `row?`. A `waiting` state is amber and, when the lane is escalated to the
+    Decision Inbox, opens a card carrying inline **Approve** and **Reject** inside the opened state card. An
+    `error` state is red on a failed or stalled stage. A `final` state is a green bullseye once the PR is
+    merged or the lane is completed.
+  - **Transitions.** Directed edges `{ id, from, to, label, count, detail? }`: forward transitions flow left
+    to right, loop-backs arc over or under with a counted badge showing `count`, and a same-state retry
+    (`from === to`) renders as a self-loop. The active state glows, and the glow pulses along the edge while a
+    transition is in flight — `prefersReducedMotion` (`src/lib/motion.ts`) is read before anything animates, as
+    the views already do.
+  - **Interaction and accessibility.** Clicking a state card, or a transition's count, opens an inline detail
+    card: artifacts, checks, the verdict reason, or the inline Approve/Reject for a `waiting` state. Full
+    keyboard navigation, with `aria-expanded` on the opened card, Enter or Space to open it and Esc to close.
+  - **Layout and responsiveness.** A multi-row layout driven by each state's `col` and `row`, scaling to the
+    container width with zero horizontal scrolling on desktop and phone, drawn with the tokens in
+    `src/styles/tokens.css` so dark and light themes both hold, with no `backdrop-filter` on the diagram cards.
+  - **Payload.** The lane payload exposes per-stage `visits` and cumulative `timeMs` and the counted
+    `transitions` (`from`, `to`, `label`, `count`, `detail?`), so nothing is inferred in the browser. Both the
+    per-lane fields and `GET /__hui/factory/state` are PR 2's; PR 5 consumes them in the diagram.
+- **Artifacts:** screenshots, diffs, logs and the pull request link for the selected attempt — the same
+  evidence the Decision Inbox shows, browsable, drawn through the shared Artifacts presentation
+  (`src/components/artifact-content.ts`, `renderArtifactBody`): a staged screenshot opens in the media viewer, a
+  GitHub link embeds, and a Markdown body renders like the Artifacts Work view.
+- **Steer input** and **Pause/Resume**, then **Take over session**.
+
+### The collapsible right sidebar
+
+Two views, switched by one control: **General Chief + Agent Crew** and **1-Prompt Quick Task**. It wears the
+chrome `src/styles/side-panel.css` owns (`hui-side-panel` and `hui-side-panel__header`): a docked 344px panel
+whose shared 48px header holds a `<hui-tabs>` strip instead of a title and one collapse icon control, with no
+resizer. Collapsed it leaves a 44px rail carrying an expand control and one jump per view; below 1100px the
+panel stacks full width under the main column instead, and the page header's opener reopens it on the view it
+was showing.
+
+### Controls, tokens and layouts
+
+- **HUI's own controls.** A choice is `hui-select-picker` (`src/components/select-picker.ts`), never a native
+  `<select>`. A hover or focus detail opens HUI's tooltip through `data-hui-tooltip` or a page-owned card with
+  `role="tooltip"`, never a native `title=`. A boolean is the shared switch, a modal is `<hui-dialog>`, a menu
+  is `<hui-menu>`, a tab strip is `<hui-tabs>`, and a card stack uses `src/lib/card-grid.ts` with
+  `src/styles/card-grid.css` so no last row trails off with one card. These are the same rules
+  `scripts/settings-patterns.test.mjs` enforces on Settings pages, and Factory views follow them without an
+  exclusion: a Factory stylesheet is written against the tokens in `src/styles/tokens.css`, never a second
+  palette or geometry scale.
+- **Desktop and phone.** The Control Room, the Lane Detail and the sidebar hold from the wide three-column
+  layout down to a 390px phone, where the sidebar stacks full width under the main column rather than opening
+  as a drawer, on the three targets `e2e/AGENTS.md` names (`web`, `android`,
+  `webkit-phone`): a lane track scrolls horizontally inside its own box rather than widening the page, the
+  Agent State Machine scales to its container width with no horizontal scrolling of its own, a card's actions
+  wrap under its evidence, and every control keeps a touch target on the phone.
+
+### Performance rules the views obey
+
+A session's cost must not grow with its length, and neither must a lane's. Each rule below is the one
+`AGENTS.md` names, with the test that enforces it.
+
+| Rule | Enforcing test |
+|---|---|
+| A lane draws one card per pipeline node and state, bounded by the pipeline's node count plus the control states — never one card per attempt — and the opened detail card draws its items when it opens | `src/views/home.test.ts` "a long conversation renders its latest rows…" is the pattern; the Factory view's own equivalent lands with the diagram's PR in `src/views/factory.test.ts` *(new; PR 5)* |
+| No lane card, transcript card or evidence panel blurs what is behind it (no `backdrop-filter`) | `src/views/home.test.ts` "subagent and watcher cards blur nothing behind them…" |
+| The browser reads an event stream only through `readEventStream`, which is linear | `src/api/sessions.test.ts` "the browser reads every event stream through readEventStream" |
+| Streamed frames and lane updates redraw at most once per animation frame | `src/controllers/conversation-controller.test.ts` "streamed text, thinking and tool output redraw…" is the pattern; `src/controllers/factory-controller.test.ts` *(new; PR 3)* lands the equivalent |
+| An idle Factory view redraws only for its clocks, and a poll assigns state only when it changed and asks again only once its last read answered | `src/controllers/dashboard-controller.test.ts` "the dashboard poll asks again only once…" and `src/controllers/settings-controller.test.ts` "the power poll asks again only once…" |
+| A snapshot that leaves the transcript as the page has it goes out without it | `#broadcast` takes no snapshot in `server/sessions/live-sessions.ts`; `server/live-sessions.test.ts` "answering a question or settling without refreshed history…" |
+| A card carries what it shows: an artifact record and its link, never its bytes | the Factory payload types in `server/api/factory.ts` *(new; PR 2)*, as `Api.SessionSubagent` does in `server/sessions/session-payloads.test.ts` |
+
+## Architecture, API surface and persistence
+
+### Module boundaries
+
+| Path | Owns | PR |
+|---|---|---|
+| `server/factory/pipelines.ts` | The built-in `default-sdlc` pipeline — its six stages with `plan: planner`, `implement: worker`, `verify: verifier`, `review: reviewer`, `pr: worker` and `shepherd: reviewer`, `silent: true` on `plan` and the loop budgets `verify` 3 and `review` 2 — and no other bundled pipeline, never a loose YAML file in `skills/`, which holds only `<name>/SKILL.md` folders; the snake_case `yaml`-backed parser, strict validation, layered resolution (built-in, user files under `pipelines/`, a repository's `.hui/factory.yaml`), group and per-run overrides, and `pipelineToYaml` | 2 |
+| `server/factory/manifest.ts` | The node `state.yaml` parser and the validator for the `NodeStateManifest` schema: strict keys, strict types, every field bounded and the total text cap, which the advance gate reads | 2 |
+| `server/factory/state-machine.ts` | The pure lane transitions: stage runs, loop budgets, escalations, decisions and answers, artifacts, the Leader's verdict ledger, follow-ups, drafts, group bindings, the aggregated `stageVisits`/`stageTimeMs`/`transitions` a detail view draws, every cap, and the events each transition emits | 2 |
+| `server/factory/store.ts` | The ledger `factory.json`: one writer at a time behind a queue, atomic writes, committed events for subscribers, the caps applied on load, and preserving a ledger it cannot parse or does not know the version of as `factory.json.corrupt-<timestamp>` before the next write commits a fresh document | 2 |
+| `server/factory/worker-pools.ts` | `workers.yaml`: pool validation, the implicit `default` pool a missing file reads as, the deterministic strategies, the utility-model path, the fallback chain, and the `{ pool, worker, strategy, reason, candidates, fallbackUsed }` selection record | 2 |
+| `server/factory/engine.ts` | The hybrid execution engine: pipeline, pool, worker and checkout resolution (the request's `cwd`, then the group's `factory.cwd`, then the group's `cwd`), the Lane Leader conversation, entering a stage with its brief, the four validated tool handlers, the commit at each settle, stall detection under `FACTORY_IDLE_BUDGET_MS`, recovery from the ledger, the operator's pause, resume, steer and takeover, and the guarded close | 2 |
+| `server/factory/leader.ts` | The Lane Leader's prompt and prompt sections, the staff pack's `delegate` and `verify` playbooks, each node attempt's brief, the layered node-skill reader (`FACTORY_DIR/pipelines/skills/`, the repository's `.hui/factory/skills/`, the bundled `skills/`), the per-node route override (`resolveNodeRoute`) and the refusal vocabulary of the validated tools | 2 |
+| `server/factory/arena.ts` | Tier 2: the gateway's candidate checkouts off the lane's `HEAD`, the hidden rubric, the per-criterion comparison, the proof a split card carries and removing the candidate checkouts when it settles | 2 |
+| `server/factory/shepherd.ts` | The `shepherd` glue: one detached HUI watcher per pull request, re-armed when found dead, and what a merge or a close does to the lane | 2 |
+| `server/factory/followups.ts` | Collecting a lane's follow-ups from the manifests and the `suggest_task` store, the cross-lane aggregate, promote, dismiss, assign to a lane and start a lane from one | 2 |
+| `server/factory/draft-spec.ts` | Compiling one session's transcript into a draft spec with the utility model: the bounded prompt over `sessionDigest`, the normalized answer and the typed `DraftSpecError` | 2 |
+| `server/factory/worktrees.ts` | One git checkout per lane on a `factory/` branch, its read-only inspection, and removal that refuses work at risk unless forced, with `keepBranch` for a lane that opened no pull request | 2 |
+| `server/agent-tools/factory.ts` | The five Factory tools' gateway dispatch: the `labs.factory` refusal before anything is touched, the argument checks, `factory_dispatch`'s pending draft through the store, and the forward of the four lane tools to the engine's handlers | 2 |
+| `server/api/factory.ts` | TypeBox payloads and `routeSchemas` for the Factory area, including `NodeStateManifest`, the Decision Inbox option's candidate proof and the draft-launching `POST /__hui/factory/lanes` request and answer | 2 |
+| `server/routes/factory.ts` | `createFactoryRoutes(deps)`: the `/__hui/factory/…` routes — state, the lane list and one lane, creating a lane (from a draft when `draftId` names one), pause, resume, steer, takeover and close, decisions and answering a card, pipelines, worker pools and the worker selector, draft-spec and one draft, and the follow-ups — all behind the `labs.factory` 409 gate | 2 |
+| `cli/doctor-factory.ts` | The `hui doctor` check for the state Factory leaves behind under `FACTORY_DIR`: a ledger it cannot parse or does not know the version of (moved aside under `--fix`), a lane still in hand whose worktree checkout is gone, an open card whose lane is closed or missing, and unconfirmed drafts as a note only | 2 |
+| `e2e/catalogue/factory.ts` | The `"FACTORY"` entry in `AREAS` (`e2e/catalogue/types.ts`) and its use cases — the `labs.factory` opt-in and its `setting:` surface — with `e2e/catalogue/not-ui.ts` entries wherever a surface has no screen | 2–3 |
+| `skills/factory-{plan,implement,verify,review,pr,shepherd}/SKILL.md` | The six bundled node playbooks, `verify` among them; `skills/factory-plan/references/` carries the bundled runbooks, `LICENSE` and `UPSTREAM.md` | 2 |
+| `src/api/factory.ts` *(new; PR 3)* | The browser's calls into `/__hui/factory/…`, using the generated types | 3 |
+| `src/lib/factory/` *(new; PR 3)* | Pure browser logic: the Control Room's lane track, the inbox's ordering and the card's view model; PR 5 adds the Agent State Machine's geometry and state model there | 3, 5 |
+| `src/components/factory-state-machine.ts` *(new; PR 5)* | The Lit-native Agent State Machine custom element the Lane Detail renders, registered where R7 allows | 5 |
+| `src/components/factory-agent-lanes.ts` *(new; PR 5)* | The Lit-native Agent Lanes timeline the Lane Detail renders, a port of affectUI's Agent Lanes over the lane's own stage runs, registered where R7 allows | 5 |
+| `src/controllers/factory-controller.ts` *(new; PR 3)* | The Control Room's state, its poll or stream, and the actions it sends | 3 |
+| `src/views/factory.ts` and `src/views/factory-*.ts` *(new; PR 3)* | The Control Room, the Decision Inbox cards, the Follow-ups section, the Lane Detail and the sidebar views | 3 |
+| `src/views/settings-factory.ts` *(new; PR 4)* | The Settings page that edits `workers.yaml` through the `worker-pools` routes, sets each node's route, and follows the settings-layout contract | 4 |
+| `server/factory/runbooks.ts` *(new; PR 5)* | The runbook layering `plan` picks from: the operator's and the repository's directories over the bundled `skills/factory-plan/references/runbooks/` | 5 |
+| `server/factory/memory.ts` *(new; PR 5)* | The distilled project memory keyed by repo, the `memory_notes` the leader accepts, and the size cap | 5 |
+| `e2e/tests/factory/` *(new; PR 3)* | The shared tests that prove the Factory UI use cases | 3 |
+
+**What is still pending.** Every row above is in the tree today except one: the runbook layering
+(`server/factory/runbooks.ts` — the bundled runbooks exist under `skills/factory-plan/references/runbooks/`, and no module
+layers the operator's and the repository's runbook directories over them yet). The Control Room, the Lane Detail with its
+Agent State Machine, the Decision Inbox, the collapsible sidebar with General Chief, the Agent Crew and project memory,
+Send to Factory and 1-Prompt Quick Task are `src/views/factory*.ts`, `src/lib/factory/`, `src/controllers/factory-controller.ts`
+and `<hui-factory-state-machine>`; Settings → Factory is `src/views/settings-factory.ts`; the shared proofs are
+`e2e/tests/factory/`. `server/routes/factory.ts` still has no route that dismisses a draft: the store dismisses one
+(`dismissDraft`), and only launching a draft claims it, and the Send to Factory dialog is handed the id of a
+`factory_dispatch` draft it confirms rather than looking one up, because no route lists pending drafts.
+
+### API surface
+
+Each route is declared once as a TypeBox payload plus a `routeSchemas` entry in `server/api/factory.ts`,
+collected by `apiAreas` (`server/api/index.ts`) and published into `docs/api.schema.json` by
+`npm run api:schema`, whose generated browser types land in `src/api/schema/factory.ts` *(new; PR 2)*.
+`server/api/` imports only `typebox` and itself (rule R15 in `docs/map.md`), so no payload type reaches into
+the gateway's modules. PR 2 also publishes each Factory tool's arguments, verdicts and refusal codes in
+`docs/api.md` beside the existing tool tables, the way *The coordination tools* documents HUI's agent tools.
+
+The PR column below is the delivery table's: a route's owner is the PR that lands its handler.
+
+| Route | Purpose | PR |
+|---|---|---|
+| `POST /__hui/factory/lanes` | Start a lane from a confirmed spec, or from a Quick Task prompt | 2 |
+| `GET /__hui/factory/lanes` | Every lane the ledger holds, for the Control Room, each with its per-stage `visits`, cumulative `timeMs` and counted `transitions` | 2 |
+| `GET /__hui/factory/lanes/:id` | One lane: its states, transitions, attempts, arc counts, artifacts, follow-ups and usage | 2 |
+| `GET /__hui/factory/state` | The Agent State Machine payload the Lane Detail draws: per-stage `visits` and `timeMs`, the counted `transitions` and the live `current` state | 2 |
+| `POST /__hui/factory/lanes/:id/pause`, `…/resume`, `…/steer`, `…/takeover`, `…/close` | The operator's controls on a lane | 2 |
+| `GET /__hui/factory/decisions` | The Decision Inbox, priority-sorted | 2 |
+| `POST /__hui/factory/decisions/:id/answer` | Answer a card; commits before delivery, then resumes the lane | 2 |
+| `GET /__hui/factory/pipelines` | The pipelines the layers resolve, with the file each came from | 2 |
+| `GET /__hui/factory/worker-pools`, `PUT /__hui/factory/worker-pools` | The worker pools, read and written through `workers.yaml` | 2 |
+| `GET /__hui/factory/drafts/:id` | One pending draft written by `factory_dispatch`, for the confirmation dialog | 3 |
+| `POST /__hui/factory/draft-spec` | A session's transcript compiled into a draft spec by the utility model (`server/factory/draft-spec.ts`) | 3 |
+| `GET /__hui/factory/followups` | The follow-ups collected across the visible lanes, the leader's promoted ones first | 3 |
+| `POST /__hui/factory/followups/:id/promote`, `…/dismiss` | Settle one follow-up: what it became, or dropped | 3 |
+| `POST /__hui/factory/followups/:id/assign` | Assign one follow-up to a lane, so the lane's next brief carries it, or start a new lane from it | 3 |
+| `POST /__hui/factory/chief` | Ensures General Chief's Durable conversation exists and returns its session id | 5 |
+| `GET /__hui/factory/crew` | Agent Crew telemetry: one row per live subagent across the visible lanes | 5 |
+| `GET /__hui/factory/memory/:repo` | A repository's distilled memory file: `{ repo, text, bytes, updatedAt }` | 5 |
+
+- **Wiring.** `server/services.ts` builds `factoryRoutes = createFactoryRoutes({ … })` and `server/hui.ts`
+  dispatches it beside the other route modules. `server/routes/order.test.ts` ("each route family answers in today's
+  dispatch order, recorded only after the diagnostics hook") gains Factory's cases in the same PR that adds
+  a route, so an overlapping path can never be shadowed silently.
+- **Every route lands in `docs/api.md`** under its own heading with its request and response shapes, and
+  **every surface is claimed by a use case**: `scripts/use-cases.test.ts` collects the code's `route:`, `page:`
+  and `tool:` surfaces and fails on one no `e2e/catalogue/` entry claims, and fails a use case that cites no
+  real `SPEC.md` or `docs/api.md` anchor. That is what fixes the catalogue's ownership: PR 2 adds
+  `e2e/catalogue/factory.ts` with the `"FACTORY"` entry in `AREAS` (`e2e/catalogue/types.ts`) and claims the
+  `setting:labs.factory` surface, the four lane tools' `tool:` surfaces and its own `route:` surfaces, with
+  `e2e/catalogue/not-ui.ts` and `baseline.json` entries where a surface is not drawn; PR 3 claims `page:factory`,
+  `tool:factory_dispatch` and its draft and follow-up routes, with the UI use cases and their shared tests under
+  `e2e/tests/factory/`; each later PR claims the routes and tools it adds in the same change.
+- **No new `## ` heading is needed in SPEC.md.** `scripts/use-cases.test.ts` requires every `## ` heading
+  after `# Part 2` to be cited by a use case or exempted; Factory's product decision lives as a `### ` under
+  an existing `## `, which needs neither.
+- **A new source directory is named in `docs/map.md`** by its full path, and every new module opens with a
+  header comment saying what it owns: `scripts/module-headers.test.mjs` fails on a missing header and on a
+  directory the map does not name.
+
+### Persistence
+
+Every path below is relative to the state root `FACTORY_DIR` (`~/.hui/factory`, `HUI_FACTORY_DIR` overrides it,
+`server/paths.ts` *(new; PR 2)*). The remote-worker mirror and the `hui doctor` check read the same root.
+
+| File | Contents |
+|---|---|
+| `pipelines/*.yaml` | The operator's global pipelines |
+| `pipelines/skills/<node>/SKILL.md` | The operator's global node playbooks |
+| `pipelines/runbooks/<runbook>.md` | The operator's runbooks, the ones `plan` picks from — the layering that reads them (`server/factory/runbooks.ts`) is still pending |
+| `workers.yaml` | The worker pools: candidates, caps, fallback and strategy |
+| `runs/chief.json` | General Chief's conversation id (pending) |
+| `factory.json` | The ledger: `version` (`FACTORY_STATE_VERSION = 1`), lanes, node attempts, verdicts, arc counts, decisions, artifact records, collected and promoted follow-ups, drafts and group bindings. An unparseable or other-version file is preserved as `factory.json.corrupt-<timestamp>` beside the fresh document the next write commits |
+| `memory/<repo>.md` | A repository's distilled project memory, where `<repo>` is `repoSlug(repo)` |
+| `artifacts/<lane>/<stage>/<attempt>/` | An attempt's output: `report.md`, `state.yaml` and the artifact bytes it recorded, written once |
+
+- **One writer, and a recoverable file.** The ledger is written by the gateway alone, one operation at a time,
+  through a temporary file and a rename, exactly as `server/coordination/store.ts` documents, so a crash
+  mid-write cannot leave half a document. Gateway start reads it and reconciles it with the worktrees and the
+  Durable conversations that exist.
+- **State an upgrade leaves behind is a doctor check.** `cli/doctor-factory.ts`, registered in `doctorChecks`
+  (`cli/doctor.ts`), reports what a build cannot read or reconcile: a `factory.json` it cannot parse or does not know
+  the version of, a lane still in hand (`queued`, `running`, `waiting_decision`, `blocked` or `paused`) whose recorded
+  worktree checkout is gone from disk, a Decision Inbox card still open for a lane that is closed or no longer in the
+  ledger, and — as a note only — drafts nobody confirmed. `inspect` only reads; `fix` changes only what `inspect`
+  reported as an issue, which here is one thing: it renames an unparseable or other-version ledger to
+  `factory.json.corrupt-<timestamp>` (the same preservation the store makes before its next write), so nothing is
+  deleted and the gateway starts on a fresh document. A missing checkout, an orphaned card and a ledger whose file
+  cannot be opened are reported as `blocked` with what the operator can do, and no lane record, worktree or card is ever
+  removed by the check.
+
+## Delivery boundaries
+
+The PR column of every table above is this table's; the PR that lands a path removes its *(new; PR n)* marker
+and updates these rows in the same change. The numbering is the plan's: this PR is 2, and it also carries the
+runtime parts the tables above still mark 3 and 4 (the draft and follow-up routes, the Arena, the shepherd glue and
+the guarded cleanup with `keepBranch`), so the PR column names the row that owns a path, not an unlanded promise.
+
+| PR | Owns | Still pending |
+|---|---|---|
+| **1** | This specification, and its links from `SPEC.md`, `docs/map.md` and `docs/AGENTS.md` | — |
+| **2** | The pipeline schema and `yaml` dependency, the manifest parser and `NodeStateManifest`, the lane ledger (`server/factory/store.ts`) and the state machine (`server/factory/state-machine.ts`), the engine (`server/factory/engine.ts`) and its checkout keeping, the leader (`server/factory/leader.ts`) and its four validated tools, `server/agent-tools/factory.ts` with the five tools' dispatch, `server/api/factory.ts`, `server/routes/factory.ts` with every route the API surface table lists behind the `labs.factory` 409 gate and its `order.test.ts` cases, `docs/api.md`, the `labs.factory` key and the `factory.nodeRoutes` settings, `FACTORY_DIR`/`HUI_FACTORY_DIR`, worker pools (`server/factory/worker-pools.ts`), the deterministic evaluator and the utility-model path, the draft-spec compiler (`server/factory/draft-spec.ts`), the draft routes and `factory_dispatch`, follow-up collection and its routes (`server/factory/followups.ts`), the Arena (`server/factory/arena.ts`), the shepherd watcher and the guarded cleanup with `keepBranch` (`server/factory/shepherd.ts`, `server/factory/worktrees.ts`, `server/git/worktrees.ts`), `e2e/catalogue/factory.ts` with its `"FACTORY"` area, the `labs.factory` claim and its shared test, `e2e/catalogue/not-ui.ts` wherever a surface has no screen, the bundled node playbooks, the `factory-plan` runbooks with their `LICENSE`/`UPSTREAM.md`, and the built-in `default-sdlc` definition in `server/factory/pipelines.ts` | The Control Room, the Lane Detail, the Decision Inbox UI, `page:factory`, the browser modules (`src/api/factory.ts`, `src/lib/factory/`, the controller and the Factory views), `e2e/tests/factory/` and the UI use cases that prove them; the runbook layering (`server/factory/runbooks.ts`), whose bundled runbook files ship under `skills/factory-plan/references/runbooks/`; and a route that dismisses a draft (`store.dismissDraft` exists and no route calls it) |
+| **3** | The Control Room, the Lane Detail, the Decision Inbox UI, the Follow-ups section, Send to Factory's button and notice card, the browser modules, `e2e/tests/factory/` and the UI use cases that prove them | The whole row: nothing of the Factory UI has landed, and its routes and `factory_dispatch` landed with PR 2's runtime |
+| **4** | The `settings-factory.ts` Settings page with the worker pools and each node's route, and its page id in `ROUTABLE_SETTINGS_PAGES` | The Settings → Factory page; the worktree cleanup, its guard, `keepBranch`, the `shepherd` glue and the Arena comparison landed with PR 2's runtime |
+| **5** | General Chief and `POST /__hui/factory/chief`, the OptChat-backed conversation, distilled project memory and `GET /__hui/factory/memory/:repo`, Agent Crew telemetry and `GET /__hui/factory/crew`, the Agent State Machine component and its `src/lib/factory/` model, 1-Prompt Quick Task, and the polish pass | The whole row |

@@ -3,6 +3,7 @@
  * summary and the quoted reply draft. Presentation only; the metrics themselves come from the gateway.
  */
 import type { TranscriptMetrics } from "../api/schema/sessions.ts";
+import { metricRate, metricSecondsCompact } from "./model-metrics.ts";
 
 export function elapsedLabel(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)} ms`;
@@ -26,14 +27,20 @@ export function formatCount(value: number): string {
   return countFormat.format(value);
 }
 
+/** One line for a message's measured run. Every part it did not measure is left out, so a row written before HUI timed
+ * the first token or the decode rate reads exactly as it did, and one it did ends with both: the same `tok/s` and
+ * seconds the Settings metrics dialog formats, from the same measurements. */
 export function metricSummary(metrics?: TranscriptMetrics): string {
   if (!metrics) return "";
   return [metrics.durationMs !== undefined ? `Completed in ${elapsedLabel(metrics.durationMs)}` : "",
-    metrics.outputTokens !== undefined ? `${formatCount(metrics.outputTokens)} output ${metrics.outputTokens === 1 ? "token" : "tokens"}` : ""].filter(Boolean).join(" · ");
+    metrics.outputTokens !== undefined ? `${formatCount(metrics.outputTokens)} output ${metrics.outputTokens === 1 ? "token" : "tokens"}` : "",
+    metrics.tokensPerSecond !== undefined ? metricRate(metrics.tokensPerSecond) : "",
+    metrics.ttftMs !== undefined ? `${metricSecondsCompact(metrics.ttftMs)} TTFT` : ""].filter(Boolean).join(" · ");
 }
 
 /** Plain Markdown quote: persists with the existing draft/prompt format. */
 export function replyDraft(draft: string, text: string): string {
   const quote = text.split(/\r?\n/).map(line => `> ${line}`).join("\n");
-  return `${draft}${draft ? "\n\n" : ""}${quote}\n\n`;
+  const separator = !draft ? "" : draft.endsWith("\n\n") ? "" : draft.endsWith("\n") ? "\n" : "\n\n";
+  return `${draft}${separator}${quote}\n\n`;
 }

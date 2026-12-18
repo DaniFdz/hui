@@ -1,16 +1,31 @@
 /**
  * The chat view and the New Session form, as render functions of `HomeProps`: launch form, transcript (with who sent
- * each message HUI delivered from a bot, a session, a routine or a trigger, and what the agent handed a bot),
- * composer and its pickers, queue, questions, session header and bot identity. All state arrives in props and changes
+ * each message HUI delivered from a bot, a session, a routine or a trigger, and what the agent handed a bot), each
+ * stretch's one activity trail (`views/chat/reasoning-summary.ts` over `lib/reasoning-summary.ts`),
+ * composer and its pickers, queue, the pending question and then the suggested tasks at the transcript's end (the
+ * question is the last interactive row,
+ * the rows follow it), session header and bot identity. All state arrives in props and changes
  * leave through callbacks; the app element owns that state, and the chat projection decides the transcript's rows.
  */
 import { formatCount, metricSummary, relativeTime, replyDraft } from "../lib/message-metadata.ts";
+import { compactTokens, contextBreakdown, type ContextBreakdownRow } from "../lib/context-breakdown.ts";
+import { CONTEXT_WINDOW_FULL, CONTEXT_WINDOW_WARN, contextWindowCells, contextWindowLevel, contextWindowPartShare, contextWindowRemaining } from "../lib/context-window.ts";
+import { metricCache, metricCount, metricPrefillRate, metricRate, metricSeconds, metricSecondsCompact } from "../lib/model-metrics.ts";
+import { messageShare, nativeShell, type NativeShell } from "../lib/native-shell.ts";
 import { renderDirectoryPicker } from "./directory-picker.ts";
+import { renderPicker } from "./settings-picker.ts";
+import { recoveryBannerCopy, recoveryWorkingLabel } from "../lib/recovery.ts";
 import { html, nothing, type TemplateResult } from "lit";
+import { live } from "lit/directives/live.js";
+import { unsafeHTML } from "lit/directives/unsafe-html.js";
 import { ref } from "lit/directives/ref.js";
 import { repeat } from "lit/directives/repeat.js";
+import type { ConnectorLogin, ConnectorView } from "../api/connectors.ts";
+import { connectorStateTone, effectiveSessionConnectorEnabled, sessionConnectorsNeedingAuth } from "../lib/connectors.ts";
+import { renderConnectorIconGlyph, resolveConnectorIcon } from "../lib/connector-icons.ts";
 import { renderPaneMoveHandle } from "./pane-move-handle.ts";
-import { matchesModelSearch, modelSearchText } from "../lib/model-selection.ts";
+import { renderPowerNotice, type PowerNoticeProps } from "./power-notice.ts";
+import { matchesModelSearch, modelSearchText, formatModelDisplayName, groupModelsByProvider } from "../lib/model-selection.ts";
 import { sessionGroupLabel, unreachableHost } from "../lib/session/sessions.ts";
 import type {
   Attachment,
@@ -22,10 +37,11 @@ import type {
   QueueSnapshot,
   RewindTarget,
   RuntimeCompaction,
+  RuntimeRecovery,
+  SessionRecoveryRequest,
   TranscriptAttachment,
   SessionConnection,
   SessionGroup,
-  SessionGoal,
   SessionView,
   SubagentTaskView,
   TranscriptItem,
@@ -33,74 +49,85 @@ import type {
   WorktreeProgress,
 } from "../api/sessions.ts";
 import type { WorkerView } from "../api/workers.ts";
+import type { ModelMetric } from "../api/schema/model-metrics.ts";
+import type { AutonomousMode } from "../api/schema/sessions.ts";
 import { attachmentPreview } from "../lib/attachments.ts";
 import { renderAttachmentFileIcon, resolveAttachmentFileIcon } from "../lib/attachment-file-icon.ts";
-import { latestSubagentBatch, subagentElapsed, subagentVisualState, type SubagentVisualState } from "../lib/subagent-activity.ts";
-import { composerEnterMode, composerPlaceholder, queueRows } from "../lib/composer/state.ts";
+import { subagentElapsed, subagentVisualState } from "../lib/subagent-activity.ts";
+import { composerPlaceholder, promptHasContent, queueRows } from "../lib/composer/state.ts";
+import { observeAttachmentRail } from "../lib/composer/attachment-rail.ts";
+import { composerFocusAfterSend, type ComposerFocusOwner } from "../lib/chat/composer-focus.ts";
 import { APPLE_PLATFORM } from "../lib/shortcut-binding.ts";
 import { compactionBlocks, noteAnnouncement, type NoteLevel } from "../lib/session/ui-state.ts";
 import { sessionStatusLabel } from "../lib/session/labels.ts";
-import { adjustTextareaHeight as syncComposerTextarea } from "../lib/composer/textarea.ts";
-import { icons } from "../lib/icons.ts";
-import { renderEffortSelector } from "./effort-selector.ts";
+import { mountEditorAtEnd } from "../lib/composer/textarea.ts";
+import { composerEditorFor, mountComposerEditor, type ComposerControl, type ComposerEditor, type ComposerEditorOptions } from "../lib/composer/editor.ts";
+import { markdownToSlack, slackToMarkdown } from "../lib/composer/slack-markdown.ts";
+import { micIcon } from "../lib/dictation/icon.ts";
+import { renderRewriteDraftButton, renderRewriteNotice, type PromptRewriteProps } from "../components/rewrite-draft-button.ts";
+import { huiIcons, icons } from "../lib/icons.ts";
+import { AUTONOMY_CHOICES, autonomyDescription, effortLevelLabel, effortState, renderEffortGauge, renderEffortPanelBody, type EffortPanelOptions } from "./effort-selector.ts";
+import { dismissRunStatusPanel, renderRunStatus, type GoalPanelState } from "./chat/run-status.ts";
 import { forkPoint } from "../lib/fork-point.ts";
-import { closeDropdownOnEscape, labelDropdown } from "../lib/web-awesome.ts";
-import type { SplitDirection } from "../lib/session/multiplexer.ts";
 import { renderAgentMarkdown, renderMarkdown } from "../lib/markdown/markdown.ts";
 import "../components/file-link.ts";
+import "../components/working-label.ts";
+import "../components/hui-count.ts";
+import "../components/session-ref.ts";
 import "../components/github-embeds.ts";
 import "../components/datadog-embeds.ts";
 import "../components/browser-preview.ts";
 import "../components/widget-card.ts";
+import "../components/artifact-inline.ts";
+import "../components/artifact-link.ts";
 import "../components/questionnaire-card.ts";
 import { markdownBlocks } from "../lib/markdown/blocks.ts";
 import { openMessageContextMenu } from "../lib/message-context-menu.ts";
 import { mediaSizeLabel, presentedMediaFromDetails, type PresentedMediaItem } from "../lib/presented-media.ts";
 import { widgetView, type WidgetView } from "../lib/widgets.ts";
+import { inlineArtifactCall, type InlineArtifactCall } from "../lib/artifacts.ts";
 import type { RunErrorNotice } from "../lib/run-error.ts";
+import type { SendForm, SendNotice, SendPhase } from "../lib/factory/send-to-factory.ts";
 import { renderProviderBrandIcon } from "../lib/provider-icons.ts";
 import { parseSlackLink } from "../lib/markdown/slack-link.ts";
 import { expandedSkillText, splitSkillBlock } from "../lib/skill-block.ts";
-import { activityLabel, attributedMessage, questionnaireSummary, type QuestionnaireSummary, browserPreviewRow, projectChatTranscript, rowOfMessage, TRANSCRIPT_WINDOW_ROWS, transcriptWindowStart, workingLabel, type ChatActivity, type ChatMessage, type ChatProjectionRow, type MessageSender } from "../lib/chat-projection.ts";
+import { attributedMessage, questionnaireSummary, type QuestionnaireSummary, browserPreviewRow, projectChatTranscript, rowOfMessage, TRANSCRIPT_WINDOW_ROWS, transcriptWindowStart, workingIndicatorRedundant, workingStatus, type ChatActivity, type ChatMessage, type ChatProjectionRow, type MessageSender } from "../lib/chat-projection.ts";
+import { reasoningSummary, type TrailItem } from "../lib/reasoning-summary.ts";
 import { conversationMarkers } from "./chat/position-rail-model.ts";
 import { positionRail } from "./chat/position-rail.ts";
-import { renderReadToolCard, renderToolFileReference } from "./chat/read-tool-card.ts";
-import { renderCommandToolCard } from "./chat/command-tool-card.ts";
-import { renderCodemodeToolCard } from "./chat/codemode-tool-card.ts";
-import { renderToolCallGroup, type ToolItem as ToolCallItem } from "./chat/tool-call-group.ts";
-import { codemodeToolPresentation, commandToolPresentation, printable, readToolPresentation, toolFilePath } from "../lib/tool-cards.ts";
-import { renderTaskSuggestionCard, type TaskSuggestionCardProps } from "./chat/task-suggestion-card.ts";
-import { renderWatcherActivity, renderWatcherEvent, type WatcherActivityProps } from "./chat/watcher-activity.ts";
-import { browserToolSummary } from "../lib/browser-tool-display.ts";
+import { stickyPrompt } from "./chat/sticky-prompt.ts";
+import { currentCallLabel, type ToolItem as ToolCallItem } from "./chat/tool-call-group.ts";
+import { renderReasoningSummary } from "./chat/reasoning-summary.ts";
+import { renderTaskSuggestions, type TaskSuggestionCardProps } from "./chat/task-suggestion-card.ts";
+import { renderWatcherEvent, type WatcherActivityProps } from "./chat/watcher-activity.ts";
 import { toggleNavigationDrawer } from "./shell.ts";
 import { renderBotAvatar } from "./bots.ts";
 import { chatFaceState, hasRunningTool, type BotFaceState } from "../lib/bots/face.ts";
-import { renderCallButton } from "./bot-voice.ts";
 import { renderCallCard } from "./chat-call.ts";
 import { botLook, previewLine, type BotView } from "../lib/bots/bots.ts";
+import { botActivity } from "../lib/bots/roster.ts";
 import { navigationPath } from "../lib/navigation.ts";
 import { slashCommandQuery, type CommandQuery } from "../lib/composer/slash-commands.ts";
-import { renderSlashMenu, SLASH_MENU_ID, slashOptionId, type SlashMenuProps } from "./slash-menu.ts";
+import { renderSlashMenu, SLASH_MENU_ID, type SlashMenuProps } from "./slash-menu.ts";
 import { localPathQuery, type LocalPathQuery } from "../lib/local-paths.ts";
 import { worktreeProgressLabel } from "../lib/worktree-progress.ts";
 import {
   LOCAL_PATH_MENU_ID,
-  localPathOptionId,
   renderLocalPathMenu,
   type LocalPathMenuProps,
 } from "./local-path-menu.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
+import { listboxOptionId } from "../components/ui-sdk/listbox.ts";
+import "../components/ui-sdk/menu.ts";
+import "../components/ui-sdk/progress.ts";
 
-loadViewAssets(() => import("../styles/openclaw-chat.css"), () => import("../styles/openclaw-launch.css"));
+loadViewAssets(() => import("../styles/openclaw-chat.css"), () => import("../styles/openclaw-launch.css"), () => import("../styles/live-voice.css"));
 
 if (typeof document !== "undefined") {
   document.addEventListener("pointerdown", (event) => {
     document.querySelectorAll<HTMLDetailsElement>(".agent-chat__input details[open]").forEach((picker) => {
       if (event.target instanceof Node && !picker.contains(event.target)) picker.open = false;
     });
-  });
-  window.addEventListener("resize", () => {
-    document.querySelectorAll<HTMLDetailsElement>(".agent-chat__input details[open]").forEach(positionNativePicker);
   });
 }
 
@@ -110,13 +137,19 @@ export const QUESTION_FOCUS_SELECTOR = '.session-question-card :is([role="radio"
 const sendLongPressTimers = new WeakMap<HTMLElement, number>();
 const consumedSendLongPresses = new WeakSet<HTMLElement>();
 const composerDragDepth = new WeakMap<HTMLElement, number>();
+/** The chat composer's send, recorded where it started and closed out by the render that enables the editor again. */
+type ComposerSendFocus = { fromComposer: boolean; control: Element | null; sending: boolean };
+const composerSendFocus = new WeakMap<ComposerEditor, ComposerSendFocus>();
 
 const arrowUpIcon = icons.arrowUp;
 const chevronDownIcon = icons.chevronDown;
 const checkIcon = icons.check;
-const circleIcon = icons.circle;
 const stopIcon = icons.stop;
 const copyIcon = icons.copy;
+/** Lucide "audio-lines": the live conversation's waveform, which the composer draws as its primary round button. */
+const liveVoiceIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10v3"></path><path d="M6 6v11"></path><path d="M10 3v18"></path><path d="M14 8v7"></path><path d="M18 5v13"></path><path d="M22 10v3"></path></svg>`;
+/** Lucide "share": the phone's own sheet, which a browser never draws (see `renderShare`). */
+const shareIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path><polyline points="16 6 12 2 8 6"></polyline><line x1="12" x2="12" y1="2" y2="15"></line></svg>`;
 const rewindIcon = icons.rotateCcw;
 const continueIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 5 11 7-11 7Z"></path></svg>`;
 const queueIcon = html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 5H3"></path><path d="M16 12H3"></path><path d="M9 19H3"></path><path d="m16 16-3 3 3 3"></path><path d="M21 5v12a2 2 0 0 1-2 2h-6"></path></svg>`;
@@ -138,38 +171,107 @@ function hasCoarsePointer(): boolean {
   return window.matchMedia?.("(pointer: coarse)").matches === true || navigator.maxTouchPoints > 0;
 }
 
-function updateComposerDraft(props: HomeProps, textarea: HTMLTextAreaElement) {
-  props.onDraftInput(textarea.value);
-  updateCompletionQueries(props, textarea);
-  syncComposerTextarea(textarea);
+function updateCompletionQueries(props: HomeProps, host: HTMLElement, control: ComposerControl) {
+  const { start, end } = control.selection();
+  const text = control.text();
+  props.onCommandQuery(slashCommandQuery(text, start, end));
+  const cwd = host.closest("form")?.elements.namedItem("cwd");
+  props.onLocalPathQuery(localPathQuery(text, start, end), cwd instanceof HTMLInputElement ? cwd.value : undefined);
 }
 
-function updateCompletionQueries(props: HomeProps, textarea: HTMLTextAreaElement) {
-  props.onCommandQuery(slashCommandQuery(textarea.value, textarea.selectionStart, textarea.selectionEnd));
-  const cwd = textarea.closest("form")?.elements.namedItem("cwd");
-  props.onLocalPathQuery(
-    localPathQuery(textarea.value, textarea.selectionStart, textarea.selectionEnd),
-    cwd instanceof HTMLInputElement ? cwd.value : undefined,
-  );
+/** Runs the completion queries off the live editor after anything that moved the caret. */
+function syncComposerQueries(props: HomeProps, host: HTMLElement): void {
+  const control = composerEditorFor(host)?.control;
+  if (control) updateCompletionQueries(props, host, control);
 }
 
-function onComposerPaste(props: HomeProps) {
-  return (event: ClipboardEvent) => {
-    if (props.sending || !event.clipboardData) return;
-    const images = Array.from(event.clipboardData.items)
-      .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
-      .map((item) => item.getAsFile())
-      .filter((file): file is File => file !== null);
-    if (images.length > 0) {
-      event.preventDefault();
-      props.onAddAttachments(images);
-      return;
-    }
-    const text = event.clipboardData.getData("text/plain");
-    if (text.length < PASTED_TEXT_ATTACHMENT_THRESHOLD) return;
-    event.preventDefault();
-    props.onAddAttachments([new File([text], "pasted-text.txt", { type: "text/plain" })]);
+/**
+ * A pasted image becomes an attachment, and a pasted wall of text is attached rather than dropping 40 KB into the
+ * draft. True when the composer took the clipboard, which is the editor's cue to leave the paste alone.
+ */
+function onComposerPaste(props: HomeProps, event: ClipboardEvent): boolean {
+  if (props.sending || !event.clipboardData) return false;
+  const images = Array.from(event.clipboardData.items)
+    .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+    .map((item) => item.getAsFile())
+    .filter((file): file is File => file !== null);
+  if (images.length > 0) {
+    props.onAddAttachments(images);
+    return true;
+  }
+  const text = event.clipboardData.getData("text/plain");
+  if (text.length < PASTED_TEXT_ATTACHMENT_THRESHOLD) return false;
+  props.onAddAttachments([new File([text], "pasted-text.txt", { type: "text/plain" })]);
+  return true;
+}
+
+/** Which surface a composer is: the chat's own prompt, or the New Session draft that starts a session. */
+type ComposerSurface = "chat" | "launch";
+
+/**
+ * What one render tells the editor. The editor owns the document and the wire; this owns what the draft means — the
+ * menus' open state, the placeholder, the Enter mode of the running turn, and the form the send belongs to.
+ */
+function composerEditorOptions(props: HomeProps, host: HTMLElement, surface: ComposerSurface, locked: boolean): ComposerEditorOptions {
+  const chat = surface === "chat";
+  const options: ComposerEditorOptions = {
+    name: chat ? "text" : "prompt",
+    label: chat ? "Message" : "What should this session work on?",
+    placeholder: chat
+      ? composerPlaceholder({
+        streaming: props.streaming,
+        coarsePointer: hasCoarsePointer(),
+        sendShortcut: props.chatPreferences.sendShortcut,
+        applePlatform: APPLE_PLATFORM,
+      })
+      : "What should this session work on?",
+    markdown: props.draft,
+    locked,
+    streaming: chat ? props.streaming : false,
+    sendShortcut: props.chatPreferences.sendShortcut,
+    ariaExpanded: props.localPathMenu.open || props.commandMenu.open,
+    ariaControls: props.localPathMenu.open
+      ? sessionControlId(props, LOCAL_PATH_MENU_ID)
+      : props.commandMenu.open ? sessionControlId(props, SLASH_MENU_ID) : undefined,
+    ariaActiveDescendant: props.localPathMenu.open && props.localPathMenu.paths.length
+      ? listboxOptionId(sessionControlId(props, LOCAL_PATH_MENU_ID), props.localPathMenu.activeIndex)
+      : props.commandMenu.open && (props.commandMenu.commands.length || props.commandMenu.paths?.length)
+        ? listboxOptionId(sessionControlId(props, SLASH_MENU_ID), props.commandMenu.activeIndex)
+        : undefined,
+    onChange: (markdown) => {
+      props.onDraftInput(markdown);
+      syncComposerQueries(props, host);
+    },
+    onSelection: () => syncComposerQueries(props, host),
+    onBeforeKeyDown: (event) => {
+      props.onLocalPathKeydown(event);
+      if (event.defaultPrevented) return;
+      props.onCommandKeydown(event);
+    },
+    onSubmit: (mode) => {
+      const form = host.closest("form");
+      if (!form) return;
+      // New Session's Enter is the form's own start; the chat's is a prompt, a steer or a follow-up. Both read the
+      // hidden wire, which is fresher than the draft this render closed over.
+      if (!chat) {
+        const field = form.elements.namedItem("prompt");
+        if ((field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) && field.value.trim()) form.requestSubmit();
+        return;
+      }
+      submitPromptFromForm(props, form, mode);
+    },
+    onPaste: (event) => onComposerPaste(props, event),
+    onFocus: () => syncComposerQueries(props, host),
+    onBlur: (event) => {
+      if (!(event.relatedTarget instanceof Element) || !event.relatedTarget.closest(".slash-menu")) {
+        props.onCommandQuery(null);
+        props.onLocalPathQuery(null);
+      }
+    },
   };
+  if (chat) options.keyShortcuts = "Enter Control+Enter Meta+Enter";
+  else options.id = "launch-prompt";
+  return options;
 }
 
 function hasDraggedFiles(transfer: DataTransfer | null): boolean {
@@ -201,19 +303,54 @@ function clearComposerDrag(surface: HTMLElement) {
 
 function focusComposerFromSurface(event: MouseEvent) {
   const target = event.target;
-  if (!(target instanceof Element) || target.closest("button, summary, select, input, textarea, details, a")) return;
-  (event.currentTarget as HTMLElement).querySelector<HTMLTextAreaElement>("textarea")?.focus();
+  // A click inside the editor is already where the caret belongs; re-focusing would move it to the last selection.
+  if (!(target instanceof Element) || target.closest("button, summary, select, input, textarea, details, a, [contenteditable]")) return;
+  const host = (event.currentTarget as HTMLElement).querySelector<HTMLElement>("[data-composer-editor]");
+  if (host) composerEditorFor(host)?.focus();
 }
 
-/** The goal pill's transient state: whether its detail block is open, whether the objective is being retyped, and a
- * refused save. */
-export type GoalPanelState = { expanded: boolean; editing: boolean; error: string };
+/** The goal editor's transient state, owned by the composer controller and read by the Run status popover. */
+export type { GoalPanelState };
+
+/** What the New Session form itself holds: the values the user submitted, which outlive the folder's inspection. */
+export type LaunchIntent = { cwd: string; group?: string; prompt?: string; commandDraft?: string };
+
+/** Everything a launch sends: the form's intent plus the choices the pickers own, read when the launch starts. */
+export type LaunchInput = LaunchIntent & {
+  title?: string;
+  model?: string;
+  thinking?: string;
+  fast?: boolean;
+  /** The Autonomous mode the new session starts in; absent leaves it off. */
+  autonomousMode?: Exclude<AutonomousMode, "off">;
+  worker?: string;
+  worktree?: boolean;
+  branchName?: string;
+  baseRef?: string;
+};
+
+/**
+ * Send to Factory in an ordinary session: the button in the chat header and the notice card beside the composer. The
+ * confirmation dialog and the gateway calls belong to the app (`src/hui-app.ts` over the Factory controller); this is
+ * what the chat draws and the callbacks a press reports.
+ */
+export type FactorySendProps = {
+  /** Settings → Labs holds `labs.factory` on. Off draws no button and no notice. */
+  enabled: boolean;
+  phase: SendPhase;
+  draft: SendForm;
+  error: string;
+  notice: SendNotice | undefined;
+  onSend: (sessionId: string) => void;
+  onRetry: () => void;
+  onUndo: () => void;
+  onDismissNotice: () => void;
+};
 
 export type HomeProps = {
   session: SessionView | undefined;
   /** File references in the agent's replies and tool cards may open in this conversation's Files view. */
-  fileLinks?: boolean;
-  mobileNavLayout?: boolean;
+  fileLinks?: boolean;  mobileNavLayout?: boolean;
   /** The destination chooser, when the phone layout puts it in this conversation's header instead of its own row. */
   panelPicker?: TemplateResult;
   groups: readonly SessionGroup[];
@@ -235,7 +372,6 @@ export type HomeProps = {
   forkPending: boolean;
   draft: string;
   chatPreferences: {
-    collapseTaskProgress: boolean;
     sendShortcut: "enter" | "modifierEnter";
     githubEmbeds: boolean;
     datadogEmbeds: boolean;
@@ -248,11 +384,19 @@ export type HomeProps = {
   thinking: string;
   /** Fast mode; absent while the runtime cannot change speed. */
   fast?: boolean;
+  /** The Autonomous mode the session runs in; absent while it cannot carry one, or is off. */
+  autonomousMode?: AutonomousMode;
   question: RuntimeQuestion | undefined;
+  /** The questionnaire the operator just answered, kept on screen until its fold ends. `question` is already clear, so
+   * the working indicator and the waiting badge are back while it plays. */
+  resolvedQuestion?: RuntimeQuestion;
   connection: SessionConnection;
   copiedId: string;
   /** Activity disclosures explicitly opened by the user. Runs are collapsed by default. */
   expandedActivityIds: ReadonlySet<string>;
+  /** When the open conversation's live turn began, so its activity trail can count from there while no step has
+   * reported a timestamp yet; absent while no turn runs. */
+  turnStartedAt?: number;
   transcriptWindowStart?: number;
   showScrollToBottom: boolean;
   /** Models the session can switch to; empty when the tool cannot list any. */
@@ -260,45 +404,43 @@ export type HomeProps = {
   /** The model in use, when the tool reports one. */
   currentModel: RuntimeModel | undefined;
   usage: RuntimeUsage | undefined;
+  /** The latest model request HUI measured for this session; absent until one completes. */
+  modelMetric: ModelMetric | undefined;
+  /** What a bot has cost: its chat's, its subagents' and its memory summaries' spend, as its panel totals it. */
+  botCost?: { usd?: number | null; memory?: number; subagents?: number; reading?: true; unavailable?: true; remote?: string };
   /** A running compaction, or one that ended without a summary. */
   compaction: RuntimeCompaction | undefined;
   /** Files picked but not yet sent. */
   attachments: readonly Attachment[];
   launching: boolean;
+  /** The launch form's own feedback, drawn beside the form that started the session (`renderLaunchFeedback`): a chat
+   * notice reaches the page through the shell's toast instead, never here. */
   note: string;
   noteLevel: NoteLevel;
-  sideChat?: {
-    question: string;
-    answer: string;
-    model: string;
-    loading: boolean;
-    error: string;
-  };
-  onCloseSideChat: () => void;
-  onDismissNote: () => void;
+  /** The chat draws the inline side chat rail: it has no Work pane to put the Side chat view in (a bot's chat). */
+  sideChatRail?: boolean;
   /** The composer status line under the editor: why the stream stopped, when it is not simply reconnecting. */
   connectionNote: string;
   savedCopy?: { savedAt: number; truncated: boolean };
-  offlineSupported?: boolean;
   onForgetSaved?: () => void;
-  onLaunch: (input: { cwd: string; title?: string; group?: string; prompt?: string; commandDraft?: string; model?: string; thinking?: string; fast?: boolean; worktree?: boolean; branchName?: string; baseRef?: string; worker?: string }) => void;
+  onLaunch: (intent: LaunchIntent, form: HTMLFormElement) => void;
   onSelectSession: (session: SessionView) => void;
-  /** Pane identity keeps controls unique when the same session is split twice. */
+  /** Pane identity keeps controls unique between the workspace's panes. */
   controlScope?: string;
-  onSplitPane?: (direction: SplitDirection) => void;
-  onOpenTerminal?: () => void;
-  /** Shown once the agent has used the browser in this conversation. */
-  onOpenBrowser?: () => void;
   /** Live preview of the agent's browser under its latest browser activity;
    * absent while the browser tool is off. `visible` is false for hidden panes. */
   browserPreview?: { visible: boolean; onExpand?: () => void };
-  terminalOpening?: boolean;
-  terminalError?: string;
+  /** The sleep-prevention notice this chat draws in flow under its header; absent when no chat is open. */
+  powerNotice?: PowerNoticeProps;
   /** Present while the workspace has more than one pane. */
   onClosePane?: () => void;
   paneMovable?: boolean;
   onSelectSubagent: (sessionId: string) => void;
-  /** Pending `suggest_task` cards for the open session. */
+  /** Stable, preindexed ordinary children; streamed frames never scan the registry. */
+  childSessions: readonly SessionView[];
+  runStatusPanelOpen: boolean;
+  onRunStatusPanelOpenChange: (open: boolean) => void;
+  /** Pending `suggest_task` rows for the open session, at the transcript's live edge. */
   taskSuggestions?: TaskSuggestionCardProps;
   /** HUI-run background watchers for the open session. */
   watchers?: WatcherActivityProps;
@@ -312,11 +454,12 @@ export type HomeProps = {
   onLocalPathKeydown: (event: KeyboardEvent) => void;
   onSendPrompt: (text: string, attachments: readonly Attachment[], mode: PromptMode) => void;
   onContinueInterrupted: () => void;
-  /** Pauses, resumes or clears the conversation's goal from the pill above the composer. */
+  /** Pauses, resumes or clears the conversation's goal from the Run status popover. */
   onGoalChange: (action: "pause" | "resume" | "clear") => void;
-  /** The goal pill's detail block: whether it is open, whether the objective is being retyped, and a refused save. */
+  /** The goal editor inside the Run status popover: whether the objective is being retyped, and a refused save. */
   goalPanel: GoalPanelState;
-  onGoalToggle: () => void;
+  progressRefresh: { pending: boolean; error: string | undefined };
+  onRecomputeProgress: () => void;
   onGoalEdit: () => void;
   onGoalSave: (objective: string) => void;
   onGoalCancelEdit: () => void;
@@ -333,12 +476,41 @@ export type HomeProps = {
   onQueueSteerNow: () => void;
   /** The settled run's terminal error, unless the operator dismissed it. */
   runError?: RunErrorNotice;
+  /** Send to Factory, offered in an ordinary session's header while Settings → Labs holds `labs.factory` on. */
+  factorySend?: FactorySendProps;
   onContinueAfterError: () => void;
   onDismissRunError: () => void;
+  /** Active retry countdown or paused recovery state for this session. */
+  recovery?: RuntimeRecovery;
+  onRecoveryAction?: (request: SessionRecoveryRequest) => void;
   onSelectModel: (provider: string, modelId: string) => void;
   onSelectThinking: (level: string) => void;
   onSelectFast: (fast: boolean) => void;
+  /** Configured HUI MCP connectors, for the composer `+` menu (normal chats only) and in-chat OAuth sign-in card. */
+  connectors?: readonly ConnectorView[];
+  connectorLogin?: ConnectorLogin;
+  connectorRedirectDraft?: string;
+  onToggleSessionConnector?: (connectorId: string, enabled: boolean) => void;
+  onResetSessionConnectors?: () => void;
+  onOpenConnectorsPage?: () => void;
+  onStartConnectorOAuth?: (connectorId: string) => void;
+  onConnectorRedirectDraft?: (value: string) => void;
+  onSubmitConnectorRedirect?: (loginId: string, url: string) => void;
+  onCancelConnectorOAuth?: (loginId: string) => void;
+  onSelectAutonomous: (mode: AutonomousMode) => void;
   onAbort: () => void;
+  /** The composer's microphone, in the chat and on New Session. Absent where nothing can record. */
+  dictation?: DictationProps;
+  /** The composer's rewrite of its own draft, drawn in both action rows; the shell always hands one. */
+  promptRewrite: PromptRewriteProps;
+  /** Rewrites the composer's draft through the gateway's utility model. */
+  onRewritePrompt: () => void;
+  /** Puts back the exact text the rewrite it applied replaced. */
+  onUndoPromptRewrite: () => void;
+  /** Asks for the rewrite again from whatever the draft holds now. */
+  onRetryPromptRewrite: () => void;
+  /** The composer's live call, in a conversation. Absent where a call cannot start from here. */
+  liveVoice?: LiveVoiceProps;
   onContinue: () => void;
   /** Rewind to before a user message, restoring its text and attachments to the composer. */
   onRewind: (target: RewindTarget, text: string, attachments?: readonly (string | TranscriptAttachment)[]) => void;
@@ -380,9 +552,11 @@ export type HomeProps = {
   launchModel: RuntimeModel | undefined;
   launchThinking: string;
   launchFast: boolean;
+  launchAutonomous: AutonomousMode;
   onSelectLaunchModel: (provider: string, modelId: string) => void;
   onSelectLaunchThinking: (level: string) => void;
   onSelectLaunchFast: (fast: boolean) => void;
+  onSelectLaunchAutonomous: (mode: AutonomousMode) => void;
   directorySuggestions: readonly string[];
   onDirectoryInput: (value: string) => void;
   branchPrefix: string;
@@ -407,21 +581,17 @@ export type HomeProps = {
   bots?: readonly Pick<BotView, "id" | "handle" | "name" | "avatar">[];
   /** Opens a bot's chat; without it a bot's name is not a link. */
   onOpenBot?: (botId: string) => void;
-  /** The bot header's Call button: present while the bot can be called; starts a call or returns to the one under way. */
-  call?: { inCall: boolean; onCall: () => void };
 };
 
-/** What the bot header's ⋯ menu asks the app to do. */
-export type BotHeaderAction = "edit" | "archive" | "delete";
-
-/** The bot view's header: who the bot is, its panel (Routines | Memory | Soul | Tools | Settings) and its ⋯ menu. */
+/** The bot view's header: who the bot is and the toggle for its panel (Routines, Triggers, Tools, Memory and Settings).
+ * A closed panel's toggle carries the run's state as a dot, because the bot's chat draws no Run status pill of its own. */
 export type HomeBot = {
   bot: Pick<BotView, "id" | "name" | "title" | "avatar" | "memory" | "worker">;
   panelOpen: boolean;
   panelId: string;
+  /** What the closed panel would answer: a question, a failure, or work under way. */
+  indicator?: "waiting" | "attention" | "running";
   onTogglePanel: () => void;
-  /** The ⋯ menu: Edit bot…, Archive…, Delete…; without it the header has none. */
-  onAction?: (action: BotHeaderAction) => void;
 };
 
 function sessionControlId(props: HomeProps, suffix: string): string {
@@ -429,21 +599,10 @@ function sessionControlId(props: HomeProps, suffix: string): string {
   return `${suffix}-${props.controlScope ? `${props.controlScope}-` : ""}${owner}`;
 }
 
-/** Every chat notification, runtime notices included, uses the shell toast in
- * the trailing top corner. Info toasts carry no icon, as upstream's do. */
-function renderNote(props: HomeProps) {
-  if (!props.note) {
-    return nothing;
-  }
-  return html`<div class="app-toast chat-operation-toast" data-level=${props.noteLevel} role=${noteAnnouncement(props.noteLevel)} aria-atomic="true">
-    ${props.noteLevel === "info" ? nothing : html`<span class="app-toast__icon" aria-hidden="true">${icons.alertTriangle}</span>`}
-    <span class="app-toast__message">${props.note}</span>
-    <button type="button" class="app-toast__dismiss" aria-label="Dismiss notification" @click=${props.onDismissNote}>${icons.close}</button>
-  </div>`;
-}
-
-/* ── new session ─────────────────────────────────────────────────────────── */
-
+/**
+ * The New Session page's own launch feedback: why a session could not start, in the page that started it. Every chat
+ * notice is the shell's toast (`components/ui-sdk/toast.ts`) and is drawn once for the page, never here.
+ */
 function renderLaunchFeedback(props: HomeProps) {
   if (!props.note) return nothing;
   const failed = props.noteLevel === "error";
@@ -460,10 +619,33 @@ function renderLaunchFeedback(props: HomeProps) {
   `;
 }
 
+/** The picks a submitted intent carries beyond what the form holds. They are read when the launch starts, not when the
+ * user asked for it: a launch kept back until the folder's checkout answers still uses what the pickers say then. */
+type LaunchPicks = Pick<HomeProps, "launchModel" | "launchThinking" | "launchFast" | "launchAutonomous" | "launchWorker"
+  | "workspaceWorktree" | "workspaceBranch" | "workspaceBaseRef" | "gitCheckout">;
+
+export function launchInput(intent: LaunchIntent, props: LaunchPicks): LaunchInput {
+  return {
+    ...intent,
+    ...(intent.prompt ? { prompt: slackToMarkdown(intent.prompt) } : {}),
+    ...(props.launchModel ? { model: modelValue(props.launchModel) } : {}),
+    ...(props.launchThinking ? { thinking: props.launchThinking } : {}),
+    ...(props.launchFast && props.launchModel?.fast ? { fast: true } : {}),
+    ...(props.launchAutonomous === "off" ? {} : { autonomousMode: props.launchAutonomous }),
+    ...(props.launchWorker ? { worker: props.launchWorker } : {}),
+    ...(props.workspaceWorktree ? {
+      worktree: true,
+      ...(props.workspaceBranch ? { branchName: props.workspaceBranch } : {}),
+      ...(props.workspaceBaseRef ? { baseRef: props.workspaceBaseRef } : {}),
+    } : props.workspaceBaseRef && props.workspaceBaseRef !== props.gitCheckout?.headBranch ? {
+      baseRef: props.workspaceBaseRef,
+    } : {}),
+  };
+}
+
 function onSubmit(props: HomeProps) {
   return (event: SubmitEvent) => {
     event.preventDefault();
-    if (props.gitCheckoutLoading) return;
     const form = event.currentTarget;
     if (!(form instanceof HTMLFormElement)) {
       return;
@@ -476,23 +658,14 @@ function onSubmit(props: HomeProps) {
     };
     const browseCommands = event.submitter instanceof HTMLButtonElement && event.submitter.value === "commands";
     const prompt = browseCommands ? "" : value("prompt");
+    // The form is the submit's liveness: the app may start this launch only after the folder's checkout answers, and
+    // by then the form it came from may be gone. Every other choice is read when the launch starts.
     props.onLaunch({
       cwd: value("cwd"),
       ...(browseCommands ? { commandDraft: value("prompt") } : {}),
       ...(prompt ? { prompt } : {}),
       ...(value("group") ? { group: value("group") } : {}),
-      ...(props.launchModel ? { model: modelValue(props.launchModel) } : {}),
-      ...(props.launchThinking ? { thinking: props.launchThinking } : {}),
-      ...(props.launchFast && props.launchModel?.fast ? { fast: true } : {}),
-      ...(props.launchWorker ? { worker: props.launchWorker } : {}),
-      ...(props.workspaceWorktree ? {
-        worktree: true,
-        ...(props.workspaceBranch ? { branchName: props.workspaceBranch } : {}),
-        ...(props.workspaceBaseRef ? { baseRef: props.workspaceBaseRef } : {}),
-      } : props.workspaceBaseRef && props.workspaceBaseRef !== props.gitCheckout?.headBranch ? {
-        baseRef: props.workspaceBaseRef,
-      } : {}),
-    });
+    }, form);
   };
 }
 
@@ -547,6 +720,23 @@ function renderWorkerPicker(props: HomeProps) {
       ${workers.map((worker) => renderWorkerOption(props, worker))}
     </div>
   </details>`;
+}
+
+/** The mode this session will start on, drawn as one quiet switch on the form itself: the two modes sit side by side,
+ * so the operator reads the choice without opening the model chip and changes it with one click rather than a menu. The
+ * line under it says what the pressed mode does, so the switch is never two words with no consequence: the chosen
+ * mode's sentence is announced when it changes, and every option carries its own as a tooltip. */
+function renderAutonomySwitch(props: HomeProps) {
+  const mode = props.launchAutonomous;
+  return html`<div class="new-session-page__autonomy">
+    <div class="new-session-page__autonomy-switch" role="group" aria-label="Choose autonomy mode" data-testid="new-session-autonomy-switch">
+      ${AUTONOMY_CHOICES.map(([value, text]) => html`<button type="button" class="new-session-page__autonomy-option" data-autonomy-option=${value}
+        aria-pressed=${String(mode === value)} ?disabled=${props.launching}
+        data-hui-tooltip=${autonomyDescription(value)}
+        @click=${() => { if (mode !== value) props.onSelectLaunchAutonomous(value); }}>${text}</button>`)}
+    </div>
+    <p class="new-session-page__autonomy-hint" aria-live="polite">${autonomyDescription(mode)}</p>
+  </div>`;
 }
 
 function renderCheckoutPicker(props: HomeProps) {
@@ -720,7 +910,8 @@ function renderLaunchForm(props: HomeProps) {
       <form class="launch new-session-page__draft" aria-describedby=${props.note ? "launch-feedback" : nothing} @submit=${onSubmit(props)}>
         <div class="new-session-page__triggers">
           ${renderWorkerPicker(props)}
-          ${renderDirectoryPicker({ id: "launch-cwd", label: "Project directory", value: props.launchDefaults?.cwd ?? "~/", suggestions: props.directorySuggestions, onInput: props.onDirectoryInput, inputClass: "new-session-page__trigger", required: true })}
+          <label class="new-session-page__choice-caption" for="launch-cwd">Project directory</label>
+          ${renderDirectoryPicker({ id: "launch-cwd", label: "Project directory", externalLabel: true, value: props.launchDefaults?.cwd ?? "~/", suggestions: props.directorySuggestions, onInput: props.onDirectoryInput, inputClass: "new-session-page__trigger", required: true })}
           <details class="new-session-page__group-picker" @keydown=${closeComposerPicker}>
             <summary class="new-session-page__trigger" aria-label="Choose session group">
               <span class="new-session-page__group-label">Group</span>
@@ -745,62 +936,23 @@ function renderLaunchForm(props: HomeProps) {
             </div>
           </details>
           <input id="launch-group" name="group" type="hidden" .value=${initialGroup} />
+          ${renderAutonomySwitch(props)}
           ${renderCheckoutPicker(props)}
         </div>
-        <div class="agent-chat__composer-shell new-session-page__composer">
-          <div class="agent-chat__input agent-chat__input--mobile-toolbar" data-testid="new-session-composer" @click=${focusComposerFromSurface}>
+        <div class="agent-chat__composer-shell new-session-page__composer" data-testid="new-session-composer-shell">
+          <div class="agent-chat__input agent-chat__input--mobile-toolbar" data-testid="new-session-composer" @click=${focusComposerFromSurface} @keydown=${dictationEscape(props.dictation)}>
+            ${renderDictationStatus(props.dictation)}
             ${renderLocalPathMenu({ ...props.localPathMenu, id: sessionControlId(props, LOCAL_PATH_MENU_ID) })}
             ${renderSlashMenu({ ...props.commandMenu, id: sessionControlId(props, SLASH_MENU_ID), loading: false, error: "", streaming: false,
               commands: props.commandMenu.commands, browseSession: !props.launching && commandQuery?.start === 0,
               open: props.commandMenu.open && commandQuery !== null })}
             <div class="agent-chat__composer-lede">${renderAttachments(props)}</div>
             <div class="agent-chat__composer-input-row">
-              <div class="agent-chat__composer-combobox">
-                <textarea id="launch-prompt" class="new-session-page__message" name="prompt" rows="1" dir="auto" required
-                  placeholder="What should this session work on?" .value=${props.draft} ?disabled=${props.launching}
-                  @paste=${onComposerPaste(props)}
-                  @input=${(event: Event) => updateComposerDraft(props, event.target as HTMLTextAreaElement)}
-                  @keydown=${(event: KeyboardEvent) => {
-                    props.onLocalPathKeydown(event);
-                    if (event.defaultPrevented) return;
-                    props.onCommandKeydown(event);
-                    if (!event.defaultPrevented && event.key === "Enter" && composerEnterMode({
-                      streaming: false,
-                      shiftKey: event.shiftKey,
-                      ctrlKey: event.ctrlKey,
-                      metaKey: event.metaKey,
-                      isComposing: event.isComposing,
-                      coarsePointer: hasCoarsePointer(),
-                      sendShortcut: props.chatPreferences.sendShortcut,
-                    }) === "prompt") {
-                      event.preventDefault();
-                      (event.target as HTMLTextAreaElement).form?.requestSubmit();
-                    }
-                  }}
-                  @focus=${(event: FocusEvent) => {
-                    const textarea = event.target as HTMLTextAreaElement;
-                    syncComposerTextarea(textarea);
-                    updateCompletionQueries(props, textarea);
-                  }}
-                  @click=${(event: Event) => updateCompletionQueries(props, event.target as HTMLTextAreaElement)}
-                  @select=${(event: Event) => updateCompletionQueries(props, event.target as HTMLTextAreaElement)}
-                  @blur=${(event: FocusEvent) => {
-                    if (!(event.relatedTarget instanceof Element) || !event.relatedTarget.closest(".slash-menu")) {
-                      props.onCommandQuery(null);
-                      props.onLocalPathQuery(null);
-                    }
-                  }}
-                  role="combobox" aria-autocomplete="list" aria-haspopup="listbox"
-                  aria-expanded=${String(props.localPathMenu.open || props.commandMenu.open)}
-                  aria-controls=${props.localPathMenu.open
-                    ? sessionControlId(props, LOCAL_PATH_MENU_ID)
-                    : props.commandMenu.open ? sessionControlId(props, SLASH_MENU_ID) : nothing}
-                  aria-activedescendant=${props.localPathMenu.open && props.localPathMenu.paths.length
-                    ? localPathOptionId(props.localPathMenu.activeIndex, sessionControlId(props, LOCAL_PATH_MENU_ID))
-                    : props.commandMenu.open && (props.commandMenu.commands.length || props.commandMenu.paths?.length)
-                      ? slashOptionId(props.commandMenu.activeIndex, sessionControlId(props, SLASH_MENU_ID))
-                      : nothing}></textarea>
-              </div>
+              <div class="agent-chat__composer-combobox" data-composer-editor
+                ${ref((element) => {
+                  if (!(element instanceof HTMLElement)) return;
+                  mountComposerEditor(element, composerEditorOptions(props, element, "launch", props.launching));
+                })}></div>
             </div>
             <div class="agent-chat__composer-footer">
               <div class="agent-chat__composer-lead">
@@ -813,21 +965,20 @@ function renderLaunchForm(props: HomeProps) {
                     current: props.launchModel,
                     disabled: props.launching,
                     onSelect: props.onSelectLaunchModel,
-                  })}
-                  ${renderEffortSelector({
-                    label: "Thinking",
-                    level: props.launchThinking,
-                    // New sessions run on Durable, which adds Ultra to the model's own levels.
-                    levels: props.launchModel?.thinkingLevels && [...props.launchModel.thinkingLevels, "ultra"],
-                    disabled: props.launching,
-                    onSelect: props.onSelectLaunchThinking,
-                    ...(props.launchModel?.fast ? { fast: { on: props.launchFast, onSelect: props.onSelectLaunchFast } } : {}),
-                    onToggle: positionComposerPicker,
-                    onKeydown: closeComposerPicker,
-                    onOpen: prepareComposerPicker,
+                    reasoning: {
+                      label: "Thinking",
+                      level: props.launchThinking,
+                      // New sessions run on Durable, which adds Ultra to the model's own levels.
+                      levels: props.launchModel?.thinkingLevels && [...props.launchModel.thinkingLevels, "ultra"],
+                      disabled: props.launching,
+                      onSelect: props.onSelectLaunchThinking,
+                      ...(props.launchModel?.fast ? { fast: { on: props.launchFast, onSelect: props.onSelectLaunchFast } } : {}),
+                    },
                   })}
                 </div>
                 <div class="agent-chat__composer-actions">
+                  ${renderDictateButton(props.dictation, props.launching)}
+                  ${renderRewriteDraftButton(props.promptRewrite, { hasDraft: props.draft.trim() !== "", locked: props.launching, onRewrite: props.onRewritePrompt })}
                   <button type="submit" class="chat-send-btn chat-send-btn--send launch__submit" value="session" aria-label="Start session" ?disabled=${props.launching || props.gitCheckoutLoading || !props.draft.trim()}>
                     ${props.launching ? html`<span class="btn__spinner"></span>` : arrowUpIcon}
                   </button>
@@ -836,6 +987,7 @@ function renderLaunchForm(props: HomeProps) {
             </div>
           </div>
           ${renderLaunchFeedback(props)}
+          ${renderRewriteNotice(props.promptRewrite, { onUndo: props.onUndoPromptRewrite, onRetry: props.onRetryPromptRewrite })}
         </div>
       </form>
       ${recent.length > 0 ? html`
@@ -896,13 +1048,20 @@ function renderCopy(props: HomeProps, text: string, id: string, label = "Copy") 
   </button>`);
 }
 
+/** Offers the phone's own sheet beside Copy, and is drawn only where `nativeShell()` answers a shell: a browser keeps
+ * exactly the action row it had. The row's words are what Copy hands over, so both actions share what is on screen. */
+function renderShare(sheet: NativeShell, props: HomeProps, text: string, id: string, label: string) {
+  const tooltipId = sessionControlId(props, `share-tooltip-${id}`);
+  return renderActionTooltip(tooltipId, "Share", html`<button type="button" class="chat-copy-btn chat-group-share" aria-label=${label} aria-describedby=${tooltipId} @click=${() => void sheet.share(messageShare({ text, session: props.session }, window.location.href))}>${shareIcon}</button>`);
+}
+
 /** Long prompts collapse by default, like ChatGPT; expansion is session-scoped UI state. */
 export function isLongPrompt(text: string): boolean {
   return text.length > 700 || text.split("\n").length > 10;
 }
 
-/** A user-role message's text: the operator's own (or a routine's or trigger's) plain, a bot's or a session's (`markdown`)
- * rendered as the agents write it. */
+/** A user-role message's text: the operator's own and a bot's or a session's (`markdown`) rendered as their Markdown, a
+ * routine's or a trigger's plain. */
 function renderUserText(props: HomeProps, item: ChatMessage, embeds: boolean, text = item.text, markdown = false) {
   // A turn that invoked a skill carries PI's wrapper for the model; the reader gets the skill's name and the words
   // the turn added around it instead.
@@ -912,16 +1071,16 @@ function renderUserText(props: HomeProps, item: ChatMessage, embeds: boolean, te
     : nothing;
   const content = invoked ? expandedSkillText(invoked) : text;
   const slack = embeds ? parseSlackLink(content.trim()) : undefined;
-  if (slack) return html`<div class="chat-text chat-text--plain chat-text--rich-link"><hui-slack-link
+  if (slack) return html`<div class="chat-text chat-text--plain chat-text--rich-link" data-testid="message-text"><hui-slack-link
     data-url=${slack.url}
     data-workspace=${slack.workspace}
     data-channel-id=${slack.channelId}
     data-kind=${slack.kind}
   ></hui-slack-link></div>`;
-  if (!isLongPrompt(content)) return html`${skill}${markdown ? html`<div class="chat-text">${renderAgentMarkdown(content, embeds)}</div>` : html`<div class="chat-text chat-text--plain">${content}</div>`}`;
+  if (!isLongPrompt(content)) return html`${skill}${markdown ? html`<div class="chat-text" data-testid="message-text">${renderAgentMarkdown(content, embeds)}</div>` : html`<div class="chat-text chat-text--plain" data-testid="message-text">${content}</div>`}`;
   const id = `${props.session?.id ?? "session"}:prompt:${item.id}`;
   const expanded = props.expandedActivityIds.has(id);
-  return html`${skill}<div class="chat-text ${markdown ? "" : "chat-text--plain"} chat-text--collapsible ${expanded ? "" : "chat-text--collapsed"}">${markdown ? renderAgentMarkdown(content, embeds) : content}</div>
+  return html`${skill}<div class="chat-text ${markdown ? "" : "chat-text--plain"} chat-text--collapsible ${expanded ? "" : "chat-text--collapsed"}" data-testid="message-text">${markdown ? renderAgentMarkdown(content, embeds) : content}</div>
     <button type="button" class="chat-prompt-toggle" aria-expanded=${expanded ? "true" : "false"} @click=${() => props.onActivityExpanded(id, !expanded)}>
       ${expanded ? "Show less" : "Show more"}<span class="chat-prompt-toggle__icon ${expanded ? "is-open" : ""}" aria-hidden="true">${chevronDownIcon}</span>
     </button>`;
@@ -930,13 +1089,21 @@ function renderUserText(props: HomeProps, item: ChatMessage, embeds: boolean, te
 function renderMetrics(item: TranscriptItem) {
   const metrics = item.metrics;
   if (!metrics || !metricSummary(metrics)) return nothing;
+  const { ttftMs, tokensPerSecond } = metrics;
+  // The same two readings the header's context popover reports, so a finished turn says its own speed and time to first
+  // token where the words it produced are, and a row written before HUI timed them keeps exactly the rows it had.
+  const rows: readonly (readonly [string, string])[] = [
+    ["Decode speed", tokensPerSecond === undefined ? "" : metricRate(tokensPerSecond)],
+    ["Time to first token", ttftMs === undefined ? "" : metricSecondsCompact(ttftMs)],
+    ["Input tokens", metrics.inputTokens === undefined ? "" : formatCount(metrics.inputTokens)],
+    ["Output tokens", metrics.outputTokens === undefined ? "" : formatCount(metrics.outputTokens)],
+    ["Cache read tokens", metrics.cacheReadTokens === undefined ? "" : formatCount(metrics.cacheReadTokens)],
+    ["Cache write tokens", metrics.cacheWriteTokens === undefined ? "" : formatCount(metrics.cacheWriteTokens)],
+    ["Cost (USD)", metrics.costUsd === undefined ? "" : `$${metrics.costUsd.toFixed(6)}`],
+  ];
   return html`<details class="hui-message-metrics">
     <summary>${metricSummary(metrics)}</summary>
-    <dl>${([
-      ["Input tokens", metrics.inputTokens], ["Output tokens", metrics.outputTokens],
-      ["Cache read tokens", metrics.cacheReadTokens], ["Cache write tokens", metrics.cacheWriteTokens],
-      ["Cost (USD)", metrics.costUsd],
-    ] as const).filter(([, value]) => value !== undefined).map(([label, value]) => html`<div><dt>${label}</dt><dd>${label === "Cost (USD)" ? `$${value!.toFixed(6)}` : formatCount(value!)}</dd></div>`)}</dl>
+    <dl>${rows.filter(([, value]) => value !== "").map(([label, value]) => html`<div><dt>${label}</dt><dd>${value}</dd></div>`)}</dl>
     <small>Tokens and cost belong to the model call, including reasoning; not individual text fragments. Tool timing excludes model generation.</small>
   </details>`;
 }
@@ -944,13 +1111,14 @@ function renderMetrics(item: TranscriptItem) {
 function replyToMessage(event: Event, props: HomeProps, text: string) {
   const source = event.currentTarget as HTMLElement;
   const root = source.closest("hui-app") ?? source.getRootNode() as Document | ShadowRoot;
-  // Typing does not re-render, so props.draft can trail the textarea: quote onto
-  // the live value instead of the one this click handler closed over.
-  const editor = root.querySelector<HTMLTextAreaElement>(".agent-chat__input textarea");
-  props.onDraftChange(replyDraft(editor?.value ?? props.draft, text));
+  // Typing does not re-render, so props.draft can trail the editor: quote onto the live
+  // wire instead of the one this click handler closed over.
+  const host = root.querySelector<HTMLElement>("[data-composer-editor]");
+  const editor = host ? composerEditorFor(host) : undefined;
+  props.onDraftChange(replyDraft(editor?.control.markdown() ?? props.draft, markdownToSlack(text)));
   requestAnimationFrame(() => {
     editor?.focus();
-    if (editor) editor.setSelectionRange(editor.value.length, editor.value.length);
+    editor?.caretAtEnd();
   });
 }
 
@@ -971,57 +1139,13 @@ function renderMessage(props: HomeProps, item: ChatMessage, embeds: boolean, att
         </div>`
       : nothing}
     ${attributed ? renderUserText(props, item, embeds, attributed.body, attributed.sender.kind !== "routine" && attributed.sender.kind !== "trigger")
-      : item.role === "user" ? renderUserText(props, item, embeds) : html`<div class="chat-text">${renderAgentMarkdown(item.text, embeds)}</div>`}
+      : item.role === "user" ? renderUserText(props, item, embeds, item.text, true) : html`<div class="chat-text" data-testid="message-text">${renderAgentMarkdown(item.text, embeds)}</div>`}
     ${!embeds || item.pending || item.failed || !props.chatPreferences.githubEmbeds ? nothing : html`<hui-github-embeds .text=${item.text}></hui-github-embeds>`}
     ${!embeds || item.pending || item.failed || !props.chatPreferences.datadogEmbeds ? nothing : html`<hui-datadog-embeds .text=${item.text}></hui-datadog-embeds>`}
     ${renderMetrics(item)}
     ${item.pending ? html`<span class="chat-send-status" role="status">Sending…</span>` : nothing}
     ${item.failed ? html`<span class="chat-send-status chat-send-status--failed" role="alert">Not sent — draft recovered.</span>` : nothing}
   </div>`;
-}
-
-function renderActivityItem(props: HomeProps, item: ChatActivity): TemplateResult {
-  if (item.kind === "thinking") {
-    return html`<div class="chat-activity-message">${renderMarkdown(item.text)}</div>`;
-  }
-  if (item.kind === "error") {
-    return html`<p class="chat-run-error" role="alert">${item.text}</p>`;
-  }
-  const status = item.status ?? "running";
-  const toolRenderer = readToolPresentation(item) ? renderReadToolCard : commandToolPresentation(item) ? renderCommandToolCard
-    : codemodeToolPresentation(item) ? renderCodemodeToolCard : null;
-  if (toolRenderer) {
-    const expansionId = `${props.session?.id ?? "session"}:tool:${props.transcript.indexOf(item)}:${item.id}`;
-    const expanded = props.expandedActivityIds.has(expansionId);
-    return toolRenderer(item, {
-      expanded,
-      onToggle: () => props.onActivityExpanded(expansionId, !expanded),
-      onCopy: (text) => props.onCopy(text, `tool-${item.id}`),
-    });
-  }
-  const statusLabel = status === "running" ? "Running" : status === "failed" ? "Failed" : "Completed";
-  const summary = item.name === "browser" ? browserToolSummary(item.args) : "";
-  const filePath = toolFilePath(item);
-  return html`<details class="chat-tool-msg-collapse ${status === "running" ? "chat-tool-row--running" : ""}"
-    @toggle=${(event: Event) => { const details = event.currentTarget as HTMLDetailsElement; details.classList.toggle("is-open", details.open); }}>
-    <summary class="chat-inline-disclosure chat-tool-msg-summary">
-      <span class="chat-tool-msg-summary__icon" data-status=${status}>${status === "failed" ? icons.alertTriangle : icons.terminal}</span>
-      <span class="chat-tool-disclosure__content">
-        <span class="chat-tool-msg-summary__label">${item.name}</span>
-        <span class="chat-tool-msg-summary__names">${summary ? `${statusLabel} · ${summary}` : statusLabel}</span>
-      </span>
-      <span class="chat-tool-row__chevron" aria-hidden="true">${chevronDownIcon}</span>
-    </summary>
-    <div class="chat-tool-msg-body">
-      <div class="chat-tool-card">
-        <div class="chat-tool-card__header"><span class="chat-tool-card__detail">${item.name}${filePath ? html` · ${renderToolFileReference(filePath)}` : nothing}</span>
-          ${item.output !== undefined ? html`<div class="chat-tool-card__actions">${renderCopy(props, item.output, `tool-${item.id}`, "Copy output")}</div>` : nothing}
-        </div>
-        ${item.args !== undefined ? html`<section class="chat-tool-card__block"><div class="chat-tool-card__block-header"><span class="chat-tool-card__block-label">Input</span></div><pre class="chat-tool-card__block-content"><code>${printable(item.args)}</code></pre></section>` : nothing}
-        ${item.output !== undefined ? html`<section class="chat-tool-card__block"><div class="chat-tool-card__block-header"><span class="chat-tool-card__block-label">Output</span></div><pre class="chat-tool-card__block-content"><code>${item.output || "No output"}</code></pre></section>` : nothing}
-      </div>
-    </div>
-  </details>`;
 }
 
 function renderPresentedMediaItem(item: PresentedMediaItem): TemplateResult {
@@ -1099,6 +1223,24 @@ function renderWidgetRow(id: string, widget: WidgetView): TemplateResult {
   </div>`;
 }
 
+function inlineArtifactActivity(items: readonly ChatActivity[]): InlineArtifactCall | undefined {
+  const item = items.length === 1 ? items[0] : undefined;
+  return item ? inlineArtifactCall(item) : undefined;
+}
+
+function renderInlineArtifactRow(id: string, sessionId: string, artifact: InlineArtifactCall): TemplateResult {
+  return html`<div class="chat-group assistant chat-group--with-footer chat-group--artifact" data-chat-row-key=${id}>
+    <div class="chat-group-messages"><hui-artifact-inline
+      .sessionId=${sessionId}
+      .artifactId=${artifact.artifactId}
+      .fallbackTitle=${artifact.title ?? ""}
+      .fallbackKind=${artifact.kind ?? ""}
+      .pending=${artifact.pending}
+    ></hui-artifact-inline></div>
+    <div class="chat-group-footer"><div class="chat-group-footer__meta"><span class="chat-sender-name">pi</span></div></div>
+  </div>`;
+}
+
 /** Who sent a message, as its row shows them: a face or an icon, a name, what the name opens and the bubble's color. */
 type SenderView = { name: string; avatar: TemplateResult; color?: string; source?: string; link?: { href: string; open: () => void } };
 
@@ -1158,7 +1300,9 @@ function renderHandoff(props: HomeProps, rowId: string, { item, to, message }: N
     ? { kind: "session", title: "the calling agent", id: to.slice("agent:".length) }
     : { kind: "bot", handle: bot?.handle ?? handle });
   const status = item.status ?? "running";
-  const expansionId = `${props.session?.id ?? "session"}:handoff:${props.transcript.indexOf(item)}:${item.id}`;
+  // The item's own position keys the disclosure, so its id changing from a live one to its settled history id leaves it
+  // open across the rename.
+  const expansionId = `${props.session?.id ?? "session"}:handoff:${props.transcript.indexOf(item)}`;
   return html`<div class="chat-group tool chat-group--with-footer" data-chat-row-key=${rowId}>
     <div class="chat-group-messages">
       <details class="chat-tool-msg-collapse chat-handoff" data-status=${status} style=${target.color ? `--chat-sender-color: ${target.color}` : nothing}
@@ -1233,24 +1377,6 @@ function compactionRule(label: string, options: { metric?: string; glyph?: boole
   </div>`;
 }
 
-/** The bot header's ⋯ menu, like a roster row's: Edit bot…, Archive…, Delete… (both confirmed in a dialog). */
-function renderBotHeaderMenu(bot: HomeBot): TemplateResult {
-  return html`<wa-dropdown class="session-menu bot-header-menu" placement="bottom-end" distance="4"
-    @keydown=${closeDropdownOnEscape}
-    @wa-show=${labelDropdown}
-    @wa-select=${(event: CustomEvent<{ item: { value: string } }>) => {
-      (event.currentTarget as HTMLElement).querySelector<HTMLElement>('[slot="trigger"]')?.focus();
-      const action = event.detail.item.value;
-      if (action === "edit" || action === "archive" || action === "delete") bot.onAction?.(action);
-    }}>
-    <button slot="trigger" type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-header-menu__trigger" aria-label=${`Actions for ${bot.bot.name}`} title="More">${icons.moreHorizontal}</button>
-    <wa-dropdown-item value="edit" class="session-menu__item"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.edit}</span><span class="session-menu__text">Edit bot…</span></wa-dropdown-item>
-    <div class="session-menu__separator" role="separator"></div>
-    <wa-dropdown-item value="archive" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.box}</span><span class="session-menu__text">Archive…</span></wa-dropdown-item>
-    <wa-dropdown-item value="delete" variant="danger" class="session-menu__item session-menu__item--destructive"><span slot="icon" class="session-menu__icon" aria-hidden="true">${icons.trash}</span><span class="session-menu__text">Delete…</span></wa-dropdown-item>
-  </wa-dropdown>`;
-}
-
 /** Where HUI started a new bot's first turn: a small centered note, never a bubble of the operator's. */
 function renderBotCreated(props: HomeProps, row: Extract<ChatProjectionRow, { kind: "botCreated" }>): TemplateResult {
   const name = row.name || props.bot?.bot.name || "This bot";
@@ -1269,8 +1395,29 @@ function renderCompaction(row: Extract<ChatProjectionRow, { kind: "compaction" }
   </div>`;
 }
 
-function renderTranscriptRows(props: HomeProps, rows: readonly ChatProjectionRow[], start: number): TemplateResult {
+/** Whether an activity row is a stretch drawn as a live trail: the one row that can carry the working status on its
+ * own line (`lib/chat-projection.ts#workingIndicatorRedundant`) and the one row that draws a live summary. Only the
+ * transcript's newest row can be live while the page streams, the row must be drawn as a trail — not presented media,
+ * a widget, a questionnaire summary or a handoff — and at least one of its items must still be unsettled. */
+function isLiveTrailRow(row: ChatProjectionRow, isLast: boolean, streaming: boolean): boolean {
+  if (!streaming || !isLast || row.kind !== "activity") return false;
+  if (presentedMedia(row.items).length) return false;
+  if (widgetActivity(row.items)) return false;
+  if (questionnaireSummary(row.items)) return false;
+  if (handoffActivity(row.items)) return false;
+  return !row.items.every((item) => item.metrics?.completedAt !== undefined);
+}
+
+/** Whether the newest row is a stretch drawn as a live trail, so the working indicator steps aside for it. */
+function lastRowIsLiveTrail(rows: readonly ChatProjectionRow[], streaming: boolean): boolean {
+  const row = rows.at(-1);
+  return row !== undefined && isLiveTrailRow(row, true, streaming);
+}
+
+function renderTranscriptRows(props: HomeProps, rows: readonly ChatProjectionRow[], start: number, liveWorkingLabel?: string): TemplateResult {
   const latestAssistantRowId = rows.findLast((row) => row.kind === "messages" && row.role === "assistant")?.id;
+  // Asked once per draw rather than once per row: a browser answers `null`, and its action rows are what they were.
+  const sheet = nativeShell();
   const latestSent = (role: ChatMessage["role"]) => rows.flatMap((row) => row.kind === "messages" && row.role === role ? row.messages : []).findLast((item) => !item.pending && !item.failed);
   const withEmbeds = [latestSent("user"), latestSent("assistant")];
   const browserPreview = props.browserPreview ? browserPreviewRow(rows) : undefined;
@@ -1298,48 +1445,51 @@ function renderTranscriptRows(props: HomeProps, rows: readonly ChatProjectionRow
       }
       const widget = widgetActivity(row.items);
       if (widget) return renderWidgetRow(row.id, widget);
+      const inlineArtifact = inlineArtifactActivity(row.items);
+      if (inlineArtifact) return renderInlineArtifactRow(row.id, props.session?.id ?? "", inlineArtifact);
       const answers = questionnaireSummary(row.items);
       if (answers) return renderQuestionnaireSummary(row.id, answers);
       const handoff = handoffActivity(row.items);
       if (handoff) return renderHandoff(props, row.id, handoff);
-      const expansionId = `${props.session?.id ?? "session"}:${row.id}`;
-      const open = props.expandedActivityIds.has(expansionId);
-      // Reasoning above the card keeps its own fold: opening the tools must not unfold the thinking with them.
-      const reasoningId = `${expansionId}:reasoning`;
-      const reasoningOpen = props.expandedActivityIds.has(reasoningId);
-      // Tools read as one card of their own (tool-call-group.ts); reasoning and errors that share the row keep the
-      // fold they had, above it.
+      // The stretch's own first item in the transcript tells two stretches sharing a row id apart, stays the same key
+      // while the transcript window moves around them, and survives the row id changing from a live one (such as
+      // `streaming-thinking`) to its settled `history-N` at the end of the turn. Only a stretch whose items are not in
+      // the transcript yet falls back to the row id.
+      const firstItem = row.items[0];
+      const firstIndex = firstItem ? props.transcript.indexOf(firstItem) : -1;
+      const expansionId = firstIndex >= 0
+        ? `${props.session?.id ?? "session"}:${firstIndex}`
+        : `${props.session?.id ?? "session"}:${row.id}`;
+      // Live is the row's own: the turn's latest stretch drawn as a trail, while at least one of its items is still
+      // unsettled. An earlier stretch, or one whose items all reported a completion, settled — it must not animate or
+      // count later turns. The same rule decides whether the working indicator keeps its own row.
+      const live = isLiveTrailRow(row, rowIndex === rows.length - 1, props.streaming);
       const tools = row.items.filter((item): item is ToolCallItem => item.kind === "tool");
-      const others = row.items.filter((item) => item.kind !== "tool");
-      // Folded until the person opens it: a live turn no longer forces the card open.
-      const groupOpen = open;
+      const trailItems = row.items.filter((item): item is TrailItem => item.kind === "thinking" || item.kind === "tool" || item.kind === "error");
+      const summary = reasoningSummary(trailItems, {
+        streaming: live,
+        ...(props.turnStartedAt !== undefined ? { turnStartedAt: props.turnStartedAt } : {}),
+        ...(props.session?.cwd ? { cwd: props.session.cwd } : {}),
+        ...(props.currentModel ? { currentModel: props.currentModel } : {}),
+        ...(props.models.length ? { models: props.models } : {}),
+      });
+      // The live trail names the newest call that is still running; a settled call after it keeps its own receipt and
+      // never hides the call the turn is waiting on.
+      const runningTool = tools.findLast((item) => (item.status ?? "running") === "running");
+      const currentCall = live && runningTool ? currentCallLabel(runningTool) : undefined;
       return html`<div class="chat-group tool chat-group--activity chat-group--with-footer" data-chat-row-key=${row.id}>
         <div class="chat-group-messages">
-          ${others.length ? html`<details
-            class="chat-activity-group"
-            .open=${reasoningOpen}
-            @toggle=${(event: Event) => {
-              const details = event.currentTarget as HTMLDetailsElement;
-              props.onActivityExpanded(reasoningId, details.open);
-            }}
-          >
-            <summary class="chat-inline-disclosure chat-activity-group__summary">
-              <span class="chat-activity-group__icon">${chevronDownIcon}</span>
-              <span class="chat-activity-group__label">${activityLabel(others, props.streaming)}</span>
-            </summary>
-            ${reasoningOpen ? html`<div class="chat-activity-group__body">${others.map((item) => html`<div>${renderActivityItem(props, item)}${renderMetrics(item)}</div>`)}</div>` : nothing}
-          </details>` : nothing}
-          ${tools.length ? renderToolCallGroup(tools, {
-            id: row.id,
-            expanded: groupOpen,
-            onToggle: (next) => props.onActivityExpanded(expansionId, next),
-            expansionId: (item) => `${props.session?.id ?? "session"}:tool:${props.transcript.indexOf(item)}:${item.id}`,
+          ${renderReasoningSummary(summary, {
+            expansionId,
+            ...(currentCall !== undefined ? { currentCall } : {}),
+            ...(live && liveWorkingLabel !== undefined ? { liveWorkingLabel } : {}),
             expandedIds: props.expandedActivityIds,
-            onRowToggle: (id, next) => props.onActivityExpanded(id, next),
-            onCopy: (text, key) => void props.onCopy(text, key),
+            onToggle: (key, open) => props.onActivityExpanded(key, open),
+            onCopy: (text, copyKey) => void props.onCopy(text, copyKey),
+            renderMetrics,
             marks: props.chatPreferences.toolMarks,
             icons: props.chatPreferences.toolIcons,
-          }) : nothing}
+          })}
           ${browserPreview?.index === rowIndex ? renderBrowserPreview(props, browserPreview) : nothing}
         </div>
       </div>`;
@@ -1350,16 +1500,15 @@ function renderTranscriptRows(props: HomeProps, rows: readonly ChatProjectionRow
     const lastText = row.sender && last ? attributedMessage(last.text)?.body ?? last.text : last?.text;
     // History refreshed from PI carries entry ids; a prompt sent this run has
     // none yet. A prompt PI refused (failed) was never persisted: no rewind.
-    // A bot's chat is permanent: the gateway refuses rewinds, so none is offered.
     // Someone else's message was never the operator's to edit and send again.
-    const rewindTo: RewindTarget | undefined = props.connection !== "live" || row.role !== "user" || sender || !last || last.failed || props.session?.bot ? undefined
+    const rewindTo: RewindTarget | undefined = props.connection !== "live" || row.role !== "user" || sender || !last || last.failed ? undefined
       : last.entryId ?? { userFromEnd: new Set(props.transcript.slice(props.transcript.indexOf(last) + 1)
           .flatMap((item) => item.kind === "message" && item.role === "user" && !item.failed ? [item.entryId ?? item.id] : [])).size };
     const rewindTooltipId = sessionControlId(props, `rewind-tooltip-${row.id}`);
     // Only Pi Durable copies a history into a new conversation; a bot's chat is never forked.
     const forkAt = props.connection === "live" && props.session?.tool === "durable" && !props.session.bot ? forkPoint(props.transcript, last) : undefined;
     const forkTooltipId = sessionControlId(props, `fork-tooltip-${row.id}`);
-    return html`<div class="chat-group ${row.role} chat-group--with-footer ${row.id === latestAssistantRowId ? "chat-group--latest-assistant" : ""} ${sender ? "chat-group--peer" : ""}" data-chat-row-key=${row.id}
+    return html`<div class="chat-group ${row.role} chat-group--with-footer ${row.id === latestAssistantRowId ? "chat-group--latest-assistant" : ""} ${sender ? "chat-group--peer" : ""}" data-testid="message-row" data-chat-row-key=${row.id}
       style=${sender?.color ? `--chat-sender-color: ${sender.color}` : nothing}>
       ${sender ? html`<span class="chat-sender-avatar" aria-hidden="true">${sender.avatar}</span>` : nothing}
       <div class="chat-group-messages">${row.messages.map((item) => renderMessage(props, item, props.connection === "live" && withEmbeds.includes(item), row.sender ? attributedMessage(item.text) : undefined))}</div>
@@ -1368,7 +1517,7 @@ function renderTranscriptRows(props: HomeProps, rows: readonly ChatProjectionRow
           ${last?.metrics?.completedAt !== undefined || last?.metrics?.timestamp !== undefined ? html`<time class="chat-group-timestamp" datetime=${new Date(last.metrics.completedAt ?? last.metrics.timestamp!).toISOString()} title=${`${last.metrics.completedAt !== undefined ? "Completed" : "Message created"}: ${new Date(last.metrics.completedAt ?? last.metrics.timestamp!).toLocaleString()}`}>${relativeTime(last.metrics.completedAt ?? last.metrics.timestamp!)}</time>` : nothing}</div>
         ${last && lastText ? html`<div class="chat-group-footer-actions">${renderActionTooltip(sessionControlId(props, `reply-tooltip-${row.id}`), "Reply", html`
           <button type="button" class="chat-copy-btn" aria-label="Reply to message" aria-describedby=${sessionControlId(props, `reply-tooltip-${row.id}`)} @click=${(event: Event) => replyToMessage(event, props, lastText)}>${icons.messageSquare}</button>
-        `)}${renderCopy(props, lastText, `message-${last.id}`, sender ? "Copy message" : row.role === "assistant" ? "Copy response" : "Copy prompt")}</div>` : nothing}
+        `)}${renderCopy(props, lastText, `message-${last.id}`, sender ? "Copy message" : row.role === "assistant" ? "Copy response" : "Copy prompt")}${sheet ? renderShare(sheet, props, lastText, `message-${last.id}`, sender ? "Share message" : row.role === "assistant" ? "Share response" : "Share prompt") : nothing}</div>` : nothing}
         ${rewindTo ? html`<div class="chat-group-footer-actions">
           ${renderActionTooltip(rewindTooltipId, props.rewindPending ? "Rewinding…" : "Rewind", html`
             <button type="button" class="chat-group-rewind" aria-label=${props.rewindPending ? "Rewinding…" : "Rewind to here"} aria-describedby=${rewindTooltipId} ?disabled=${props.rewindPending} @click=${() => props.onRewind(rewindTo, last?.text ?? "", last?.attachments)}>${rewindIcon}</button>
@@ -1391,11 +1540,10 @@ function renderTranscriptBody(props: HomeProps, rows: readonly ChatProjectionRow
         <span>${worktreeProgressLabel(props.worktreeProgress)}</span>
         ${props.worktreeProgress.percent !== undefined ? html`<strong>${props.worktreeProgress.percent}%</strong>` : nothing}
       </div>
-      <wa-progress-bar
+      <hui-progress
         label="Git worktree creation progress"
-        .value=${props.worktreeProgress.percent ?? 0}
-        ?indeterminate=${props.worktreeProgress.percent === undefined}
-      ></wa-progress-bar>
+        .value=${props.worktreeProgress.percent}
+      ></hui-progress>
     </div>`;
   }
   if (props.worktreeError) {
@@ -1406,10 +1554,7 @@ function renderTranscriptBody(props: HomeProps, rows: readonly ChatProjectionRow
     </div>`;
   }
   if (props.opening) {
-    return html`<div class="agent-chat__empty agent-chat__creating" role="status" aria-live="polite">
-      <span>Loading the conversation…</span>
-      <wa-progress-bar label="Loading the conversation" indeterminate></wa-progress-bar>
-    </div>`;
+    return renderConversationSkeleton("Loading the conversation…", props.connectionNote);
   }
   if (props.openError) {
     return html`<div class="agent-chat__empty" role="alert">
@@ -1418,17 +1563,65 @@ function renderTranscriptBody(props: HomeProps, rows: readonly ChatProjectionRow
       <button type="button" class="btn btn--sm retry-session" @click=${props.onRetry}>Try again</button>
     </div>`;
   }
-  if (props.session?.status === "starting") {
-    return html`<div class="agent-chat__empty" role="status">
-      Starting pi — this takes a few seconds.
-    </div>`;
+  if (props.transcript.length === 0 && props.session?.status === "starting") {
+    return renderConversationSkeleton("Preparing the session…", props.connectionNote);
   }
   if (props.transcript.length === 0) {
     return props.bot
       ? html`<div class="agent-chat__empty bot-chat-empty" data-face-stage>${renderBotAvatar(props.bot.bot, "lg", { state: botFaceState(props) })}<strong>Say hi to ${props.bot.bot.name}</strong>${props.bot.bot.title ? html`<span>${props.bot.bot.title}</span>` : nothing}</div>`
       : html`<div class="agent-chat__empty"><strong>Start a conversation</strong><span>Send a message below.</span></div>`;
   }
-  return html`${renderTranscriptRows(props, rows, start)}${renderLiveCompaction(props.compaction, props.onCancelCompaction)}${renderWorkingIndicator(props)}`;
+  // A live trail carries the working status on its own line, so the separate indicator row would repeat it word for
+  // word. A writing or memory phase still gets the indicator: no trail says what either is doing.
+  const workStatus = props.streaming && !props.question && !compactionBlocks(props.compaction)
+    ? workingStatus(props.transcript, props.bot?.bot.memory)
+    : undefined;
+  const absorbed = workStatus !== undefined && workingIndicatorRedundant(workStatus, lastRowIsLiveTrail(rows, props.streaming));
+  return html`${renderTranscriptRows(props, rows, start, absorbed ? workStatus.label : undefined)}${renderCachedTail(props)}${renderLiveCompaction(props.compaction, props.onCancelCompaction)}${absorbed ? nothing : renderWorkingIndicator(props)}`;
+}
+
+/** The conversation's place before its first rows arrive, or while its runtime starts. Full-width rows
+ * keep the watcher and activity cards below in the conversation's own column instead of after a centered
+ * empty state. */
+function renderConversationSkeleton(label: string, note: string) {
+  return html`<div class="chat-skeleton" role="status" aria-live="polite" data-testid="conversation-skeleton">
+    <div class="chat-skeleton__status">
+      <span class="hui-orbit" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span>${label}</span>
+    </div>
+    ${note ? html`<p class="chat-skeleton__note">${note}</p>` : nothing}
+    <div class="chat-skeleton__rows" aria-hidden="true">
+      <div class="chat-skeleton__row chat-skeleton__row--user"><span class="skeleton skeleton-line"></span></div>
+      <div class="chat-skeleton__row">
+        <span class="skeleton skeleton-line skeleton-line--long"></span>
+        <span class="skeleton skeleton-line skeleton-line--medium"></span>
+      </div>
+      <div class="chat-skeleton__row chat-skeleton__row--user"><span class="skeleton skeleton-line"></span></div>
+      <div class="chat-skeleton__row">
+        <span class="skeleton skeleton-line"></span>
+        <span class="skeleton skeleton-line skeleton-line--long"></span>
+      </div>
+    </div>
+  </div>`;
+}
+
+/** Under the last row of a cached copy: the live conversation may have more than was saved. */
+function renderCachedTail(props: HomeProps) {
+  if (!props.savedCopy || props.connection !== "saved") return nothing;
+  return html`<div class="chat-cached-tail" role="status" aria-label="The live conversation may have newer messages">
+    <div class="chat-cached-tail__rows" aria-hidden="true">
+      <span class="skeleton chat-cached-tail__line"></span>
+      <span class="skeleton chat-cached-tail__line chat-cached-tail__line--short"></span>
+    </div>
+  </div>`;
+}
+
+/** A resumed conversation keeps its history while its runtime starts; this is the only line that says so. */
+function renderStartingSession() {
+  return html`<div class="chat-starting" role="status">
+    <span class="hui-orbit" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span>Preparing the session…</span>
+  </div>`;
 }
 
 /** The same divider while PI summarizes, or why it wrote no summary. The
@@ -1452,26 +1645,19 @@ function renderLiveCompaction(compaction: RuntimeCompaction | undefined, onCance
 
 function renderWorkingIndicator(props: HomeProps) {
   if (!props.streaming || props.question || compactionBlocks(props.compaction)) return nothing;
-  const label = workingLabel(props.transcript);
+  const retrying = props.recovery?.phase === "retrying" ? props.recovery : undefined;
+  const status = workingStatus(props.transcript, props.bot?.bot.memory);
+  const label = retrying ? recoveryWorkingLabel(retrying, Date.now()) : status.label;
   return html`<div class="chat-group assistant chat-group--working" aria-live="polite">
     <div class="chat-group-messages">
-      <div class="chat-working-indicator" role="status" aria-label=${`Agent activity: ${label}`}>
+      <div class="chat-working-indicator" data-recovery=${retrying ? "true" : nothing} role="status" aria-label=${`Agent activity: ${label}`}>
         <span class="chat-working-indicator__mark" aria-hidden="true"><i></i><i></i><i></i></span>
-        <span class="chat-working-indicator__label">${label}</span>
+        ${retrying
+          ? html`<span class="chat-working-indicator__label">${label}</span>${props.onRecoveryAction ? html`<button type="button" class="btn btn--ghost btn--sm chat-working-indicator__action" @click=${() => props.onRecoveryAction?.({ action: "retry" })}>Retry now</button>` : nothing}`
+          : html`<hui-working-label .label=${status.label}></hui-working-label>`}
       </div>
     </div>
   </div>`;
-}
-
-function subagentSnippet(task: SubagentTaskView): string {
-  if (task.status === "queued") return "Waiting for a free slot…";
-  if (task.status === "starting") return "Starting…";
-  if (task.status === "running") return task.summary?.trim() || "Running…";
-  if (task.status === "completed") return task.summary?.trim() || "Completed";
-  if (task.status === "cancelled") return task.error?.trim() || "Cancelled";
-  if (task.status === "timed_out") return task.error?.trim() || "Timed out";
-  if (task.status === "interrupted") return task.error?.trim() || "Interrupted";
-  return task.error?.trim() || "Failed";
 }
 
 function renderSubagentStatusIcon(status: string) {
@@ -1483,105 +1669,59 @@ function renderSubagentStatusIcon(status: string) {
   return html`<span class="hui-subagent-status hui-subagent-status--failed">${icons.alertTriangle}</span>`;
 }
 
-function renderSubagentRow(props: HomeProps, task: SubagentTaskView, now: number) {
-  const snippet = subagentSnippet(task).replace(/\s+/g, " ");
-  const elapsed = task.status === "queued" ? undefined : subagentElapsed(task, now);
-  return html`<button
-    class="chat-subagents__row chat-subagents__row--${subagentVisualState(task.status)}"
-    data-subagent-task-id=${task.taskId}
-    data-subagent-session-id=${task.sessionId}
-    type="button"
-    aria-label=${`Open subagent ${task.title}${elapsed ? `, ${elapsed}` : ""}`}
-    @click=${() => props.onSelectSubagent(task.sessionId)}
-  >
-    <span class="chat-subagents__icon">${renderSubagentStatusIcon(task.status)}</span>
-    <span class="chat-subagents__label">${task.title}</span>
-    <span class="chat-subagents__snippet">${snippet}</span>
-    ${elapsed ? html`<span class="chat-subagents__time">${elapsed}</span>` : nothing}
-  </button>`;
-}
-
-/** OpenClaw's Swarm card, between the transcript and the composer, for the latest batch of this session's subagents:
- * one dot per child, counts, and under Child details the children, each opening its session. A batch that all
- * succeeded folds into one row. */
-function renderSubagentActivity(props: HomeProps) {
-  const now = Date.now();
-  const tasks = latestSubagentBatch(props.subagents, now);
-  if (tasks.length === 0) return nothing;
-  const states = tasks.map((task) => subagentVisualState(task.status));
-  const count = (state: SubagentVisualState) => states.filter((each) => each === state).length;
-  const running = count("running");
-  const queued = count("queued");
-  const done = count("completed");
-  const failed = tasks.length - running - queued - done;
-  const finished = running + queued === 0;
-  const succeeded = finished && failed === 0;
-  const title = tasks.length === 1 ? tasks[0]!.title : "Parallel tasks";
-  const counts = finished
-    ? `${done} completed · ${failed} failed or stopped`
-    : `${running} running · ${queued} queued · ${failed} failed or stopped`;
-  const outcome = html`<span class="chat-swarm__outcome">${props.streaming
-    ? "Child runs finished. The parent is processing their results."
-    : "Child runs finished. Check the conversation for the final response."}</span>`;
-  const markers = (["running", "queued", "failed", "done"] as const).flatMap((marker) =>
-    Array.from({ length: { running, queued, failed, done }[marker] }, () => html`<span class="chat-swarm__marker chat-swarm__marker--${marker}"></span>`));
-  // Per batch, so a new batch starts folded.
-  const id = `subagents:${tasks[0]!.taskId}`;
-  const expanded = props.expandedActivityIds.has(id);
-  return html`<aside class="chat-swarm" aria-label="Parallel tasks">
-    <details class="chat-swarm__group ${succeeded ? "chat-swarm__group--completed" : ""}" .open=${expanded}
-      @toggle=${(event: Event) => {
-        const open = (event.currentTarget as HTMLDetailsElement).open;
-        if (open !== expanded) props.onActivityExpanded(id, open);
-      }}>
-      <summary class="chat-swarm__summary">${succeeded
-        ? html`<span class="chat-swarm__task-icon chat-swarm__task-icon--done" aria-hidden="true">${icons.check}</span>
-          <span class="chat-swarm__header"><strong title=${title}>${title}</strong></span>
-          <span class="chat-swarm__counts">${done} completed</span>
-          <span class="chat-swarm__disclosure"><span class="sr-only">Child details</span>${chevronDownIcon}</span>`
-        : html`<span class="chat-swarm__header"><strong title=${title}>${title}</strong><span>${done + failed} of ${tasks.length}</span></span>
-          <span class="chat-swarm__markers" aria-hidden="true">${markers}</span>
-          <span class="chat-swarm__counts">${counts}</span>
-          ${finished ? outcome : nothing}
-          <span class="chat-swarm__disclosure">Child details ${chevronDownIcon}</span>`}
-      </summary>
-      ${succeeded ? outcome : nothing}
-      <div class="chat-swarm__tasks">${tasks.map((task) => renderSubagentRow(props, task, now))}</div>
-    </details>
-  </aside>`;
-}
-
 function submitPromptFromForm(props: HomeProps, form: HTMLFormElement, mode: PromptMode) {
   const input = form.elements.namedItem("text");
-  const text = input instanceof HTMLTextAreaElement ? input.value.trim() : "";
-  // An image alone is a valid prompt; a file alone is not, because the agent
-  // still needs to be told what to do with it.
-  const hasImage = props.attachments.some((item) => item.kind === "image");
-  if (!text && !hasImage) return;
+  const text = input instanceof HTMLTextAreaElement || input instanceof HTMLInputElement ? input.value.trim() : "";
+  // An attachment alone is a valid prompt: the runtime hands the agent every attached file's absolute path, so it
+  // opens and inspects the file with its own read tool.
+  if (!promptHasContent(text, props.attachments)) return;
+  // Where the send started, for the caret's way back once the post is over (see `syncComposerFocus`): a keyboard send
+  // leaves the caret in the composer, and the locked composer the post sets takes it away. `sending` is the render
+  // edge's, so a send only records the owner here.
+  const host = (input instanceof HTMLTextAreaElement || input instanceof HTMLInputElement)
+    ? input.closest<HTMLElement>("[data-composer-editor]") : null;
+  const editor = host ? composerEditorFor(host) : undefined;
+  if (editor) {
+    const active = document.activeElement;
+    const fromComposer = active instanceof Element && form.contains(active);
+    const entry = composerSendFocus.get(editor) ?? { fromComposer, control: null, sending: false };
+    entry.fromComposer = fromComposer;
+    entry.control = fromComposer ? active : null;
+    composerSendFocus.set(editor, entry);
+  }
   props.onSendPrompt(text, props.attachments, mode);
 }
 
-function onPromptKeydown(props: HomeProps) {
-  return (event: KeyboardEvent) => {
-    props.onLocalPathKeydown(event);
-    if (event.defaultPrevented) return;
-    props.onCommandKeydown(event);
-    if (event.defaultPrevented) return;
-    if (event.key !== "Enter" || !(event.target instanceof HTMLTextAreaElement)) return;
-    const mode = composerEnterMode({
-      streaming: props.streaming,
-      shiftKey: event.shiftKey,
-      ctrlKey: event.ctrlKey,
-      metaKey: event.metaKey,
-      isComposing: event.isComposing,
-      coarsePointer: hasCoarsePointer(),
-      sendShortcut: props.chatPreferences.sendShortcut,
-    });
-    if (!mode || mode === "newline") return;
-    event.preventDefault();
-    const form = event.currentTarget;
-    if (form instanceof HTMLFormElement) submitPromptFromForm(props, form, mode);
-  };
+/**
+ * Gives the chat composer its caret back after a send that started in it: the post locks the editor, which leaves the
+ * page with no focus, so the render that unlocks it again puts the operator back where they were typing. It never takes
+ * the focus from a control the operator moved to while the send posted, and it never opens or closes the Run status
+ * panel. The ref runs before this render has committed the editor's lock, so the check waits for the commit instead of
+ * reading a stale state.
+ */
+function syncComposerFocus(editor: ComposerEditor, sending: boolean): void {
+  const entry = composerSendFocus.get(editor) ?? { fromComposer: false, control: null, sending };
+  composerSendFocus.set(editor, entry);
+  if (sending) {
+    entry.sending = true;
+    return;
+  }
+  if (!entry.sending) return;
+  const { fromComposer, control } = entry;
+  entry.fromComposer = false;
+  entry.control = null;
+  entry.sending = false;
+  if (!fromComposer) return;
+  queueMicrotask(() => {
+    if (!editor.control.editable()) return;
+    const active = document.activeElement;
+    const owner: ComposerFocusOwner = active === null || active === document.body
+      ? "body"
+      : active === control ? "send-control" : "elsewhere";
+    if (!composerFocusAfterSend({ fromComposer, owner })) return;
+    editor.focus();
+    editor.caretAtEnd();
+  });
 }
 
 function onPromptSubmit(props: HomeProps) {
@@ -1688,8 +1828,35 @@ function openAttachmentInput(event: Event, selector: string) {
   trigger.closest("details")?.querySelector<HTMLInputElement>(selector)?.click();
 }
 
+function sessionGroupOverrides(props: HomeProps): Record<string, boolean> | undefined {
+  const groupLabel = props.session?.group;
+  if (!groupLabel) return undefined;
+  return props.groups.find((group) => group.label === groupLabel)?.connectors;
+}
+
+function setAttachSubmenu(element: Element | null, view: "root" | "connectors") {
+  const details = element?.closest("details");
+  if (!details) return;
+  if (view === "connectors") details.setAttribute("data-attach-view", "connectors");
+  else details.removeAttribute("data-attach-view");
+}
+
 function renderAttachmentPicker(props: HomeProps, disabled: boolean) {
-  return html`<details class="agent-chat__attach-picker agent-chat__attach-menu" @keydown=${closeComposerPicker} @toggle=${positionComposerPicker}>
+  const isNormalChat = Boolean(props.session && !props.session.bot && !props.bot);
+  const connectors = isNormalChat ? (props.connectors ?? []) : [];
+  const groupOverrides = isNormalChat ? sessionGroupOverrides(props) : undefined;
+  const sessionOverrides = isNormalChat ? props.session?.connectors : undefined;
+  const overrideCount = sessionOverrides ? Object.keys(sessionOverrides).length : 0;
+  const enabledCount = connectors.filter((c) => effectiveSessionConnectorEnabled(c, groupOverrides, sessionOverrides)).length;
+  return html`<details
+    class="agent-chat__attach-picker agent-chat__attach-menu"
+    @keydown=${closeComposerPicker}
+    @toggle=${(event: Event) => {
+      const details = event.currentTarget;
+      if (details instanceof HTMLDetailsElement && !details.open) details.removeAttribute("data-attach-view");
+      positionComposerPicker(event);
+    }}
+  >
     <summary
       class="agent-chat__input-btn agent-chat__input-btn--attach"
       aria-label="Add attachment"
@@ -1701,14 +1868,105 @@ function renderAttachmentPicker(props: HomeProps, disabled: boolean) {
         }
         prepareComposerPicker(event);
       }}
-    >${icons.plus}</summary>
-    <div class="agent-chat__attach-popup" popover="manual" role="menu" aria-label="Add attachment">
-      <button type="button" class="agent-chat__attach-menu-option" role="menuitem" ?disabled=${disabled}
-        @click=${(event: Event) => openAttachmentInput(event, ".agent-chat__camera-input")}><span slot="icon" aria-hidden="true">${icons.camera}</span><span data-part="label">Take photo</span></button>
-      <button type="button" class="agent-chat__attach-menu-option" role="menuitem" ?disabled=${disabled}
-        @click=${(event: Event) => openAttachmentInput(event, ".agent-chat__photo-input")}><span slot="icon" aria-hidden="true">${icons.image}</span><span data-part="label">Photo</span></button>
-      <button type="button" class="agent-chat__attach-menu-option" role="menuitem" ?disabled=${disabled}
-        @click=${(event: Event) => openAttachmentInput(event, ".agent-chat__generic-file-input")}><span slot="icon" aria-hidden="true">${icons.folder}</span><span data-part="label">File</span></button>
+    >${icons.plus}${overrideCount ? html`<span class="agent-chat__attach-badge" aria-hidden="true">${overrideCount}</span>` : nothing}</summary>
+    <div class="agent-chat__attach-popup agent-chat__attach-popup--connectors" popover="manual" role="menu" aria-label="Add attachment">
+      <div class="agent-chat__attach-root-view">
+        <button type="button" class="agent-chat__attach-menu-option" role="menuitem" ?disabled=${disabled}
+          @click=${(event: Event) => openAttachmentInput(event, ".agent-chat__camera-input")}><span slot="icon" aria-hidden="true">${icons.camera}</span><span data-part="label">Take photo</span></button>
+        <button type="button" class="agent-chat__attach-menu-option" role="menuitem" ?disabled=${disabled}
+          @click=${(event: Event) => openAttachmentInput(event, ".agent-chat__photo-input")}><span slot="icon" aria-hidden="true">${icons.image}</span><span data-part="label">Photo</span></button>
+        <button type="button" class="agent-chat__attach-menu-option" role="menuitem" ?disabled=${disabled}
+          @click=${(event: Event) => openAttachmentInput(event, ".agent-chat__generic-file-input")}><span slot="icon" aria-hidden="true">${icons.folder}</span><span data-part="label">File</span></button>
+        ${isNormalChat && props.onToggleSessionConnector ? html`
+          <div class="agent-chat__attach-separator" role="separator"></div>
+          <button
+            type="button"
+            class="agent-chat__attach-menu-option"
+            role="menuitem"
+            aria-haspopup="menu"
+            ?disabled=${disabled}
+            @click=${(event: Event) => {
+              event.stopPropagation();
+              setAttachSubmenu(event.currentTarget as Element, "connectors");
+            }}
+          >
+            <span class="agent-chat__connector-trigger">
+              <span class="agent-chat__connector-trigger-left">
+                <span slot="icon" aria-hidden="true">${icons.plug}</span>
+                <span data-part="label">Connectors</span>
+              </span>
+              <span class="agent-chat__connector-trigger-meta">${connectors.length ? `${enabledCount} on` : "None"} ›</span>
+            </span>
+          </button>
+        ` : nothing}
+      </div>
+      ${isNormalChat && props.onToggleSessionConnector ? html`
+        <div class="agent-chat__attach-connectors-view">
+          <div class="agent-chat__attach-submenu-head">
+            <button
+              type="button"
+              class="agent-chat__attach-back"
+              @click=${(event: Event) => {
+                event.stopPropagation();
+                setAttachSubmenu(event.currentTarget as Element, "root");
+              }}
+            >‹ Connectors</button>
+            ${overrideCount && props.onResetSessionConnectors ? html`
+              <button
+                type="button"
+                class="agent-chat__attach-reset"
+                @click=${(event: Event) => {
+                  event.stopPropagation();
+                  props.onResetSessionConnectors?.();
+                }}
+              >Reset</button>
+            ` : nothing}
+          </div>
+          ${!connectors.length
+            ? html`<div class="agent-chat__attach-menu-option agent-chat__manage-row">No connectors configured</div>`
+            : connectors.map((connector) => {
+              const enabled = effectiveSessionConnectorEnabled(connector, groupOverrides, sessionOverrides);
+              const tone = connectorStateTone(connector.state);
+              return html`<button
+                type="button"
+                class="agent-chat__attach-menu-option"
+                role="menuitemcheckbox"
+                aria-checked=${String(enabled)}
+                ?disabled=${disabled}
+                @click=${(event: Event) => {
+                  event.stopPropagation();
+                  props.onToggleSessionConnector?.(connector.id, !enabled);
+                }}
+              >
+                <span class="agent-chat__connector-option">
+                  <span class="agent-chat__connector-name">
+                    <span class="agent-chat__connector-icon" style=${(() => {
+                      const ic = resolveConnectorIcon(connector);
+                      return ic.kind === "svg" && ic.logo ? `--logo-key:${ic.logo}` : "";
+                    })()}>${renderConnectorIconGlyph(resolveConnectorIcon(connector))}</span>
+                    <span>${connector.name}</span>
+                    ${tone === "ok" || tone === "warn" || tone === "danger"
+                      ? html`<span class="agent-chat__connector-dot agent-chat__connector-dot--${tone}" aria-hidden="true"></span>`
+                      : nothing}
+                  </span>
+                  <span class="agent-chat__mini-switch ${enabled ? "agent-chat__mini-switch--on" : ""}" aria-hidden="true"></span>
+                </span>
+              </button>`;
+            })}
+          ${props.onOpenConnectorsPage ? html`
+            <div class="agent-chat__attach-separator" role="separator"></div>
+            <button
+              type="button"
+              class="agent-chat__attach-menu-option agent-chat__manage-row"
+              role="menuitem"
+              @click=${(event: Event) => {
+                (event.currentTarget as HTMLElement).closest("details")?.removeAttribute("open");
+                props.onOpenConnectorsPage?.();
+              }}
+            ><span slot="icon" aria-hidden="true">${icons.plug}</span><span data-part="label">Manage connectors…</span></button>
+          ` : nothing}
+        </div>
+      ` : nothing}
     </div>
     <input type="file" accept="image/*" capture="environment" class="agent-chat__file-input agent-chat__camera-input"
       aria-label="Take photo" ?disabled=${disabled} @change=${onPickFiles(props)} />
@@ -1719,11 +1977,212 @@ function renderAttachmentPicker(props: HomeProps, disabled: boolean) {
   </details>`;
 }
 
+/** Non-model in-chat Sign-in card for enabled connectors that require OAuth; authorization URLs never enter model text. */
+function renderConnectorAuthCards(props: HomeProps) {
+  if (!props.session || !props.connectors?.length || !props.onStartConnectorOAuth) return nothing;
+  const isBot = Boolean(props.session.bot || props.bot);
+  const needs = sessionConnectorsNeedingAuth(props.connectors, {
+    isBot,
+    groupOverrides: isBot ? undefined : sessionGroupOverrides(props),
+    sessionOverrides: isBot ? undefined : props.session.connectors,
+  });
+  if (!needs.length) return nothing;
+  return html`${needs.map((connector) => {
+    const active = props.connectorLogin?.connectorId === connector.id && props.connectorLogin.phase === "pending"
+      ? props.connectorLogin
+      : undefined;
+    return html`<div class="chat-connector-auth" role="region" aria-label=${`Sign in to ${connector.name}`}>
+      <div class="chat-connector-auth__row">
+        <span><strong>${connector.name}</strong> requires sign-in to use its tools.</span>
+        <div class="connectors-page__actions">
+          ${active?.url
+            ? html`<a class="btn primary btn--sm" href=${active.url} target="_blank" rel="noopener noreferrer">Open sign-in page</a>
+                   <button type="button" class="btn btn--sm" @click=${() => props.onCancelConnectorOAuth?.(active.id)}>Cancel</button>`
+            : html`<button type="button" class="btn primary btn--sm" @click=${() => props.onStartConnectorOAuth?.(connector.id)}>Sign in</button>`}
+        </div>
+      </div>
+      ${active?.userCode
+        ? html`<div class="connectors-oauth-card__code">
+            <span>One-time code</span>
+            <code>${active.userCode}</code>
+          </div>`
+        : active && props.onSubmitConnectorRedirect ? html`
+        <form class="connectors-oauth-card__paste" @submit=${(event: Event) => {
+          event.preventDefault();
+          const url = (props.connectorRedirectDraft ?? "").trim();
+          if (url) props.onSubmitConnectorRedirect?.(active.id, url);
+        }}>
+          <input
+            type="url"
+            class="settings-input"
+            aria-label=${`Paste redirect URL for ${connector.name}`}
+            placeholder="Remote or phone: paste the redirect URL here"
+            .value=${live(props.connectorRedirectDraft ?? "")}
+            @input=${(event: Event) => props.onConnectorRedirectDraft?.((event.currentTarget as HTMLInputElement).value)}
+          />
+          <button type="submit" class="btn btn--sm" ?disabled=${!(props.connectorRedirectDraft ?? "").trim()}>Complete sign-in</button>
+        </form>
+      ` : nothing}
+    </div>`;
+  })}`;
+}
+
+/** What a composer's microphone draws and calls: plain state and callbacks, never the controller itself. */
+export type DictationProps = {
+  state: {
+    phase: "idle" | "requesting" | "recording" | "transcribing" | "error";
+    /** The sentence a failure shows; present in the `error` phase. */
+    error: string | undefined;
+    /** A keyboard toggle started the recording, so pressing again ends it. */
+    latched: boolean;
+    /** The button can be pressed: it can start a dictation, or end the one in progress. */
+    enabled: boolean;
+    /** Why the button is disabled, when it is. */
+    reason: string | undefined;
+  };
+  /** The pointer went down on the button. */
+  press: () => void;
+  /** The pointer came up or was cancelled, wherever it is. */
+  release: () => void;
+  /** Space or Enter on the button. */
+  toggle: () => void;
+  /** Escape in the composer: drops the recording and inserts nothing. */
+  cancel: () => void;
+};
+
+/** A pointer or key gesture that already acted, so the click that follows it does not act a second time. */
+const dictateGestures = new WeakMap<object, "pointer" | "key">();
+
+function dictateLabel(phase: DictationProps["state"]["phase"]): string {
+  if (phase === "requesting" || phase === "recording") return "Stop dictation";
+  return phase === "transcribing" ? "Transcribing" : "Dictate";
+}
+
+/** The sentence the composer shows while dictating, or after it failed; empty when there is nothing to say. */
+function dictationStatus(state: DictationProps["state"]): string {
+  switch (state.phase) {
+    case "requesting": return "Opening the microphone…";
+    case "recording": return state.latched ? "Recording… press again to transcribe" : "Recording… release to transcribe";
+    case "transcribing": return "Transcribing…";
+    case "error": return state.error ?? "";
+    default: return "";
+  }
+}
+
+/** The microphone in a composer's action row, drawn the same in the chat and on New Session. Hold it to talk; Space or
+ * Enter starts a recording that the next press ends. A disabled microphone says why in HUI's tooltip on its wrapper,
+ * because a disabled button receives no pointer events. `locked` is a send or a start in flight. */
+export function renderDictateButton(dictation: DictationProps | undefined, locked = false) {
+  if (!dictation) return nothing;
+  const { state } = dictation;
+  const recording = state.phase === "requesting" || state.phase === "recording";
+  const disabled = !state.enabled || state.phase === "transcribing" || (locked && !recording);
+  const reason = state.enabled ? undefined : state.reason;
+  return html`<span class="agent-chat__dictate" data-hui-tooltip=${reason ?? nothing}>
+    <button type="button" class="agent-chat__input-btn agent-chat__input-btn--dictate ${recording ? "agent-chat__input-btn--recording" : ""}"
+      data-testid="dictate-button" data-state=${state.phase} aria-label=${dictateLabel(state.phase)} ?disabled=${disabled}
+      @pointerdown=${(event: PointerEvent) => onDictatePointerDown(dictation, event)}
+      @pointerup=${() => dictation.release()}
+      @pointercancel=${() => dictation.release()}
+      @keydown=${(event: KeyboardEvent) => onDictateKeyDown(dictation, event)}
+      @keyup=${onDictateKeyUp}
+      @click=${(event: Event) => onDictateClick(dictation, event)}
+      @contextmenu=${(event: Event) => event.preventDefault()}>
+      ${state.phase === "transcribing" ? html`<span class="btn__spinner"></span>` : micIcon}
+    </button>
+  </span>`;
+}
+
+function onDictatePointerDown(dictation: DictationProps, event: PointerEvent) {
+  // A mouse's secondary buttons do nothing; a touch or a pen reports button 0.
+  if (event.button !== 0) return;
+  const button = event.currentTarget;
+  if (button && typeof button === "object") dictateGestures.set(button, "pointer");
+  // Capture keeps the hold when the pointer slides off the button, which a thumb on a phone does.
+  (button as Partial<HTMLElement> | null)?.setPointerCapture?.(event.pointerId);
+  dictation.press();
+}
+
+function onDictateKeyDown(dictation: DictationProps, event: KeyboardEvent) {
+  if (event.key !== " " && event.key !== "Enter") return;
+  event.preventDefault();
+  if (event.repeat) return;
+  if (event.currentTarget && typeof event.currentTarget === "object") dictateGestures.set(event.currentTarget, "key");
+  dictation.toggle();
+}
+
+function onDictateKeyUp(event: KeyboardEvent) {
+  // Space activates a button on keyup; the keydown already acted.
+  if (event.key === " " || event.key === "Enter") event.preventDefault();
+}
+
+/** A click after a pointer or key gesture is that gesture's echo. One with neither is assistive technology activating
+ * the button, which toggles. */
+function onDictateClick(dictation: DictationProps, event: Event) {
+  event.preventDefault();
+  const button = event.currentTarget;
+  if (!button || typeof button !== "object") return;
+  const gesture = dictateGestures.get(button);
+  dictateGestures.delete(button);
+  if (!gesture) dictation.toggle();
+}
+
+/** Escape in the composer ends a dictation without inserting anything, before the editor reads the key. */
+function dictationEscape(dictation: DictationProps | undefined) {
+  return {
+    capture: true,
+    handleEvent(event: KeyboardEvent) {
+      if (!dictation || event.key !== "Escape" || dictation.state.phase === "idle") return;
+      event.preventDefault();
+      event.stopPropagation();
+      dictation.cancel();
+    },
+  };
+}
+
+/** What the composer's live-call button draws and calls: plain state and callbacks, never the controller itself. */
+export type LiveVoiceProps = {
+  /** No call for this conversation, one being placed, or one to return to. */
+  state: "idle" | "starting" | "live";
+  /** Why the button cannot start a call here, when it cannot. */
+  reason?: string;
+  /** Places the call, or returns to the one already up. */
+  press: () => void;
+};
+
+/**
+ * The conversation's live call, in the composer's action row beside the microphone: the primary round button an
+ * operator presses to start talking to the conversation hands-free (docs/api.md#post-__huisessionsidlive). It is the
+ * same call the bot header's ⋯ menu entry places, so a chat that already has one returns to it instead of forking.
+ */
+export function renderLiveVoiceButton(liveVoice: LiveVoiceProps | undefined, locked = false) {
+  if (!liveVoice) return nothing;
+  const live = liveVoice.state === "live";
+  const starting = liveVoice.state === "starting";
+  const disabled = starting || Boolean(liveVoice.reason) || (locked && !live);
+  return html`<span class="agent-chat__live-voice" data-hui-tooltip=${liveVoice.reason ?? nothing}>
+    <button type="button" class="agent-chat__input-btn agent-chat__input-btn--live ${live ? "agent-chat__input-btn--live-on" : ""}"
+      data-testid="live-voice-button" data-state=${liveVoice.state} aria-label=${live ? "Return to the live call" : "Start a live call"}
+      ?disabled=${disabled} @click=${() => liveVoice.press()}>
+      ${starting ? html`<span class="btn__spinner"></span>` : liveVoiceIcon}
+    </button>
+  </span>`;
+}
+
+/** The line that says what dictation is doing. It floats above the composer, so neither its text nor its absence moves
+ * anything, and it is always drawn so a screen reader hears the first change. */
+function renderDictationStatus(dictation: DictationProps | undefined) {
+  if (!dictation) return nothing;
+  const text = dictationStatus(dictation.state);
+  return html`<div class="agent-chat__dictation-status" role="status" data-testid="dictation-status"
+    data-tone=${dictation.state.phase === "error" ? "error" : "info"} ?data-empty=${text === ""}>${text}</div>`;
+}
+
 function renderAttachments(props: HomeProps) {
   if (props.attachments.length === 0) {
     return nothing;
   }
-  return html`<ul class="chat-attachments-preview" aria-label="Attached files">
+  return html`<ul class="chat-attachments-preview" aria-label="Attached files" ${observeAttachmentRail()}>
     ${props.attachments.map((item, index) => {
       const preview = attachmentPreview(item);
       return html`<li class="chat-attachment-thumb ${preview ? "" : "chat-attachment-thumb--file"}">
@@ -1748,20 +2207,26 @@ function renderComposer(props: HomeProps) {
   const booting = props.opening || props.session?.status === "starting";
   // Unreachable, the session runs elsewhere: drafting stays open, sending waits.
   const saved = props.connection === "saved" || props.connection === "outdated";
+  const savedCopy = props.connection === "saved" && props.savedCopy !== undefined;
   const unreachable = props.session && !saved ? unreachableHost(props.session) : undefined;
   const disconnected = props.connection !== "live" || unreachable !== undefined;
-  // One status lane under the composer: the chat never repeats it in the transcript.
-  const connectionStatus = saved
-    ? "Saved conversation · draft preserved. Send waits for a live connection."
-    : unreachable
-      ?? (props.connection === "reconnecting" ? "Reconnecting…" : props.connection === "stopped" ? props.connectionNote || "Stream stopped." : undefined);
-  // A saved copy offers no action it cannot honour, and nothing is retrying there.
-  const reconnecting = !saved && (props.session?.status === "reconnecting" || (unreachable === undefined && props.connection === "reconnecting"));
+  // One status lane under the composer: a cached copy says the live connection is still being sought, including the
+  // scheduled retry, and spins while it does. An outdated page has nothing to retry.
+  const connectionStatus = savedCopy
+    ? props.connectionNote || "Saved conversation · waiting for the live connection."
+    : saved
+      ? "Saved conversation · draft preserved. Send waits for a live connection."
+      : unreachable
+        ?? (props.connection === "reconnecting" ? "Reconnecting…" : props.connection === "stopped" ? props.connectionNote || "Stream stopped." : undefined);
+  // A saved copy offers no action it cannot honour; its own live request is retrying.
+  const reconnecting = savedCopy || (!saved && (props.session?.status === "reconnecting" || (unreachable === undefined && props.connection === "reconnecting")));
   const reconnect = !saved && props.session?.status === "disconnected";
-  const showStop = props.streaming && !props.draft.trim() && !props.attachments.some((item) => item.kind === "image");
-  const canSend = !booting && !props.sending && !disconnected && Boolean(props.draft.trim() || props.attachments.some((item) => item.kind === "image"));
+  // Sending or steering is actionable exactly when the composer holds something to send: text, or an attachment alone.
+  const hasContent = promptHasContent(props.draft, props.attachments);
+  const showStop = props.streaming && !hasContent;
+  const canSend = !booting && !props.sending && !disconnected && hasContent;
   return html`
-    <div class="agent-chat__composer-shell ${props.question ? "agent-chat__composer-shell--question-composer" : ""}"
+    <div class="agent-chat__composer-shell" data-testid="chat-composer-shell"
       @dragenter=${onComposerDragEnter}
       @dragleave=${onComposerDragLeave}
       @dragover=${(event: DragEvent) => {
@@ -1776,9 +2241,12 @@ function renderComposer(props: HomeProps) {
         if (surface instanceof HTMLElement) clearComposerDrag(surface);
         if (!props.sending && event.dataTransfer?.files.length) props.onAddAttachments(Array.from(event.dataTransfer.files));
       }}>
-      ${renderQuestion(props)}
+      ${renderConnectorAuthCards(props)}
+      ${renderRecoveryBanner(props, booting || disconnected)}
       ${renderRunError(props, booting || disconnected)}
       ${renderSavedNotice(props)}
+      ${renderRewriteNotice(props.promptRewrite, { onUndo: props.onUndoPromptRewrite, onRetry: props.onRetryPromptRewrite })}
+      ${renderFactorySendNotice(props)}
       ${props.session?.interrupted && !booting ? html`
         <div class="agent-chat__interrupted-recovery" role="status">
           <span class="agent-chat__run-status agent-chat__run-status--interrupted">
@@ -1788,98 +2256,35 @@ function renderComposer(props: HomeProps) {
           <button type="button" class="btn btn--sm" ?disabled=${props.sending || disconnected} @click=${props.onContinueInterrupted}>Continue run</button>
         </div>
       ` : nothing}
-      ${renderTaskProgress(props)}
+      ${props.session?.status === "starting" && props.transcript.length ? renderStartingSession() : nothing}
       ${renderQueue(props)}
-      ${renderGoalPill(props)}
       <form class="agent-chat__input agent-chat__input--chat agent-chat__input--mobile-toolbar ${disconnected ? "agent-chat__input--offline" : ""}"
-        @submit=${onPromptSubmit(props)} @keydown=${onPromptKeydown(props)}
-        @click=${focusComposerFromSurface}>
+        data-testid="composer-card"
+        @submit=${onPromptSubmit(props)}
+        @click=${focusComposerFromSurface}
+        @keydown=${dictationEscape(props.dictation)}>
+        ${renderDictationStatus(props.dictation)}
         ${renderLocalPathMenu({ ...props.localPathMenu, id: sessionControlId(props, LOCAL_PATH_MENU_ID) })}
         ${renderSlashMenu({ ...props.commandMenu, id: sessionControlId(props, SLASH_MENU_ID) })}
         <div class="agent-chat__composer-lede">${renderAttachments(props)}</div>
         <div class="agent-chat__composer-input-row">
-          <div class="agent-chat__composer-combobox">
-            <textarea
-              name="text"
-              rows="1"
-              dir="auto"
-              .value=${props.draft}
-              @input=${(event: Event) => updateComposerDraft(props, event.target as HTMLTextAreaElement)}
-              @focus=${(event: FocusEvent) => {
-                const textarea = event.target as HTMLTextAreaElement;
-                syncComposerTextarea(textarea);
-                updateCompletionQueries(props, textarea);
-              }}
-              @click=${(event: Event) => updateCompletionQueries(props, event.target as HTMLTextAreaElement)}
-              @select=${(event: Event) => updateCompletionQueries(props, event.target as HTMLTextAreaElement)}
-              @blur=${(event: FocusEvent) => {
-                if (!(event.relatedTarget instanceof Element) || !event.relatedTarget.closest(".slash-menu")) {
-                  props.onCommandQuery(null);
-                  props.onLocalPathQuery(null);
-                }
-              }}
-              @paste=${onComposerPaste(props)}
-              placeholder=${composerPlaceholder({
-                streaming: props.streaming,
-                coarsePointer: hasCoarsePointer(),
-                sendShortcut: props.chatPreferences.sendShortcut,
-                applePlatform: APPLE_PLATFORM,
-              })}
-              ?disabled=${booting || props.sending}
-              aria-label="Message"
-              role="combobox" aria-autocomplete="list" aria-haspopup="listbox"
-              aria-expanded=${String(props.localPathMenu.open || props.commandMenu.open)}
-              aria-controls=${props.localPathMenu.open
-                ? sessionControlId(props, LOCAL_PATH_MENU_ID)
-                : props.commandMenu.open ? sessionControlId(props, SLASH_MENU_ID) : nothing}
-              aria-activedescendant=${props.localPathMenu.open && props.localPathMenu.paths.length
-                ? localPathOptionId(props.localPathMenu.activeIndex, sessionControlId(props, LOCAL_PATH_MENU_ID))
-                : props.commandMenu.open && (props.commandMenu.commands.length || props.commandMenu.paths?.length)
-                  ? slashOptionId(props.commandMenu.activeIndex, sessionControlId(props, SLASH_MENU_ID))
-                  : nothing}
-              aria-keyshortcuts="Enter Control+Enter Meta+Enter"
-            ></textarea>
-          </div>
+          <div class="agent-chat__composer-combobox" data-composer-editor
+            ${ref((element) => {
+              if (!(element instanceof HTMLElement)) return;
+              const editor = mountComposerEditor(element, composerEditorOptions(props, element, "chat", booting || props.sending));
+              syncComposerFocus(editor, props.sending);
+            })}></div>
         </div>
         <div class="agent-chat__composer-footer">
           <div class="agent-chat__composer-lead agent-chat__composer-meta">
             ${renderAttachmentPicker(props, booting || props.sending)}
           </div>
           <div class="agent-chat__composer-trail">
-            <div class="agent-chat__composer-controls">
-          ${renderContextPicker(props.usage, disconnected || props.streaming || props.compaction?.status === "running" ? undefined : props.onCompact, !props.session?.bot)}
-          <div class="chat-controls__session chat-controls__model chat-controls__model-settings">${renderModelPicker({
-            models: props.models,
-            current: props.currentModel,
-            disabled: disconnected || props.streaming,
-            onSelect: props.onSelectModel,
-          })}
-          ${renderEffortSelector({
-            label: "Thinking",
-            level: props.thinking,
-            levels: props.currentModel?.thinkingLevels,
-            disabled: disconnected || props.streaming || props.opening,
-            onSelect: props.onSelectThinking,
-            ...(props.fast !== undefined && props.currentModel?.fast ? { fast: { on: props.fast, onSelect: props.onSelectFast } } : {}),
-            onToggle: positionComposerPicker,
-            onKeydown: closeComposerPicker,
-            onOpen: prepareComposerPicker,
-          })}</div>
-            </div>
             <div class="agent-chat__composer-actions">
-              <span class="chat-send-control chat-mobile-primary-action chat-desktop-primary-action">
-                ${showStop ? html`<button type="button" class="chat-send-btn chat-send-btn--stop" ?disabled=${props.stopping || disconnected} @click=${props.onAbort} aria-label="Stop">${props.stopping ? html`<span class="btn__spinner"></span>` : stopIcon}</button>` : html`<button type="submit" class="chat-send-btn chat-send-btn--send" ?disabled=${!canSend}
-                  aria-label=${props.streaming ? "Steer message; touch and hold to enqueue" : "Send message"}
-                  @pointerdown=${beginSendLongPress(props)} @pointerup=${endSendLongPress}
-                  @pointercancel=${cancelSendLongPress} @pointerleave=${cancelSendLongPress}
-                  @contextmenu=${(event: Event) => event.preventDefault()}
-                  @click=${consumeSendLongPress}>
-                  ${props.sending ? html`<span class="btn__spinner"></span>` : arrowUpIcon}
-                </button>
-                ${props.streaming ? html`<div class="chat-send-mode-menu" popover="auto" role="menu" aria-label="Send mode">
-                  <button type="button" role="menuitem" @click=${enqueueFromSendMenu(props)}>Enqueue</button>
-                </div>` : nothing}`}
-              </span>
+              ${renderContextChip(props)}
+              ${renderDictateButton(props.dictation, booting || props.sending || disconnected)}
+              ${renderRewriteDraftButton(props.promptRewrite, { hasDraft: props.draft.trim() !== "", locked: booting || props.sending || disconnected, onRewrite: props.onRewritePrompt })}
+              ${renderComposerPrimaryAction(props, { showStop, canSend, hasContent, locked: booting || disconnected, disconnected })}
             </div>
           </div>
         </div>
@@ -1893,9 +2298,122 @@ function renderComposer(props: HomeProps) {
   `;
 }
 
+function renderRecoveryBanner(props: HomeProps, blocked: boolean) {
+  const recovery = props.recovery;
+  if (!recovery || recovery.phase !== "paused" || props.streaming) return nothing;
+  const view = recoveryBannerCopy(recovery, props.models, Date.now());
+  const act = (request: SessionRecoveryRequest) => props.onRecoveryAction?.(request);
+  const splitRef = (ref: string) => {
+    const slash = ref.indexOf("/");
+    return slash > 0 ? { provider: ref.slice(0, slash), modelId: ref.slice(slash + 1) } : undefined;
+  };
+  const fallbackTarget = view.fallbackRef ? splitRef(view.fallbackRef) : undefined;
+  const switchOptions = props.models
+    .filter((entry) => `${entry.provider}/${entry.id}` !== recovery.model)
+    .map((entry) => ({ value: `${entry.provider}/${entry.id}`, label: entry.name || `${entry.provider}/${entry.id}` }));
+  const disabled = blocked || props.sending;
+  return html`<div class="chat-composer-neighbor-card chat-composer-neighbor-card--warning chat-recovery-notice" role="status">
+    <span class="chat-composer-neighbor-card__icon" aria-hidden="true">${icons.alertTriangle}</span>
+    <div class="chat-recovery-notice__body">
+      <div class="chat-recovery-notice__headline">
+        <strong>${view.title}</strong>
+        <span class="chat-recovery-notice__subtitle">${view.subtitle}</span>
+      </div>
+      ${recovery.detail ? html`<details class="chat-recovery-notice__details">
+        <summary>Details</summary>
+        <pre class="chat-error__diagnostic" tabindex="0" aria-label="Recovery details">${recovery.detail}</pre>
+      </details>` : nothing}
+      <div class="chat-recovery-notice__actions">
+        ${recovery.kind === "quota" && fallbackTarget ? html`<button type="button" class="btn btn--primary btn--sm" ?disabled=${disabled}
+          @click=${() => act({ action: "switch", ...fallbackTarget })}>Continue with ${view.fallbackLabel}</button>` : nothing}
+        <button type="button" class=${`btn btn--sm ${recovery.kind !== "quota" || !fallbackTarget ? "btn--primary" : ""}`} ?disabled=${disabled}
+          @click=${() => act({ action: "retry" })}>Retry now</button>
+        ${recovery.kind === "quota" && view.canAutoResume ? html`<button type="button" class="btn btn--sm" ?disabled=${disabled}
+          @click=${() => act(view.hasAutoResume ? { action: "cancel_auto_resume" } : { action: "auto_resume", ...(recovery.retryAt ? { at: recovery.retryAt } : {}) })}>
+          ${view.hasAutoResume ? "Cancel auto-resume" : view.autoResumeLabel}
+        </button>` : nothing}
+        ${switchOptions.length > 0 ? html`<div class="chat-recovery-notice__picker">${renderPicker({
+          label: "Switch model",
+          value: null,
+          options: switchOptions,
+          disabled,
+          placement: "top",
+          searchable: switchOptions.length > 6,
+          searchPlaceholder: "Switch model…",
+          onChange: (value) => {
+            const target = splitRef(value);
+            if (target) act({ action: "switch", ...target });
+          },
+        })}</div>` : nothing}
+        <button type="button" class="btn btn--ghost btn--sm" ?disabled=${disabled}
+          @click=${() => act({ action: "dismiss" })}>${recovery.kind === "quota" ? "Dismiss" : "Stop waiting"}</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+/** What the composer's one primary slot shows: the run's Stop while there is nothing to send, Send (a turn in flight
+ * makes it a Steer) once the composer holds text or a file, and, while the composer is empty and idle, the
+ * conversation's live call where this session has one — a disabled Send everywhere else. The slot stays one control
+ * wide, so a conversation that can be called never adds a fourth button to the row. */
+function renderComposerPrimaryAction(
+  props: HomeProps,
+  action: { showStop: boolean; hasContent: boolean; canSend: boolean; locked: boolean; disconnected: boolean },
+) {
+  const send = html`<button type="submit" class="chat-send-btn chat-send-btn--send" ?disabled=${!action.canSend}
+    aria-label=${props.streaming ? "Steer message; touch and hold to enqueue" : "Send message"}
+    @pointerdown=${beginSendLongPress(props)} @pointerup=${endSendLongPress}
+    @pointercancel=${cancelSendLongPress} @pointerleave=${cancelSendLongPress}
+    @contextmenu=${(event: Event) => event.preventDefault()}
+    @click=${consumeSendLongPress}>
+    ${props.sending ? html`<span class="btn__spinner"></span>` : arrowUpIcon}
+  </button>`;
+  return html`<span class="chat-send-control chat-mobile-primary-action chat-desktop-primary-action" data-testid="composer-primary-action" data-state=${action.showStop ? "stop" : action.hasContent ? "send" : props.liveVoice ? "live" : "idle"}>
+    ${action.showStop
+      ? html`<button type="button" class="chat-send-btn chat-send-btn--stop" ?disabled=${props.stopping || action.disconnected} @click=${props.onAbort} aria-label="Stop">${props.stopping ? html`<span class="btn__spinner"></span>` : stopIcon}</button>`
+      : action.hasContent
+        ? send
+        : props.liveVoice
+          ? renderLiveVoiceButton(props.liveVoice, action.locked)
+          : send}
+    ${props.streaming && action.hasContent ? html`<div class="chat-send-mode-menu" popover="auto" role="menu" aria-label="Send mode">
+      <button type="button" role="menuitem" @click=${enqueueFromSendMenu(props)}>Enqueue</button>
+    </div>` : nothing}
+  </span>`;
+}
+
+/**
+ * The Send to Factory notice, drawn among the composer's neighbour cards: what the send is doing, the draft waiting to be
+ * confirmed, the lane it started, or the sentence saying why it could not draft one — each with the actions that step
+ * offers. Nothing is drawn while no send is under way.
+ */
+function renderFactorySendNotice(props: HomeProps) {
+  const send = props.factorySend;
+  if (!send?.enabled || !props.session || props.bot || send.phase === "idle") return nothing;
+  const message = send.phase === "drafting"
+    ? "Drafting the spec…"
+    : send.phase === "ready"
+      ? "Draft ready. Review and launch it."
+      : send.notice?.message ?? (send.error || "Could not send to Factory.");
+  const failed = send.phase === "failed";
+  return html`<div class="factory-send-notice" data-testid="send-to-factory-notice" data-phase=${send.phase}
+    role=${failed ? "alert" : "status"} aria-live=${failed ? "assertive" : "polite"}>
+    <p class="factory-send-notice__text">${message}</p>
+    <span class="factory-send-notice__actions">
+      ${failed ? html`<button type="button" class="btn btn--sm" data-testid="send-to-factory-retry" @click=${() => send.onRetry()}>Retry</button>` : nothing}
+      ${send.phase === "ready" || send.phase === "launched"
+        ? html`<button type="button" class="btn btn--sm" data-testid="send-to-factory-undo" @click=${() => send.onUndo()}>${send.notice?.undoLabel ?? "Undo"}</button>`
+        : nothing}
+      ${send.phase === "launched" || failed
+        ? html`<button type="button" class="btn btn--sm" data-testid="send-to-factory-dismiss" @click=${() => send.onDismissNotice()}>${send.notice?.dismissLabel ?? "Dismiss"}</button>`
+        : nothing}
+    </span>
+  </div>`;
+}
+
 function renderRunError(props: HomeProps, blocked: boolean) {
   const error = props.runError;
-  if (!error || props.streaming) return nothing;
+  if (!error || props.streaming || props.recovery?.phase === "paused") return nothing;
   const copy = renderCopy(props, error.detail, "run-error", "Copy error");
   return html`<div class="chat-composer-neighbor-card chat-composer-neighbor-card--danger chat-error chat-run-error-notice" role="alert">
     <span class="chat-composer-neighbor-card__icon" aria-hidden="true">${icons.alertTriangle}</span>
@@ -1914,118 +2432,6 @@ function renderRunError(props: HomeProps, blocked: boolean) {
       <button type="button" class="btn btn--sm chat-run-error-notice__continue" ?disabled=${blocked || props.sending} @click=${props.onContinueAfterError}>Continue</button>
       <button type="button" class="chat-error__dismiss" aria-label="Dismiss error" title="Dismiss error" @click=${props.onDismissRunError}>${icons.close}</button>
     </span>
-  </div>`;
-}
-
-const goalTargetIcon = html`<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="3" /></svg>`;
-const goalPauseIcon = html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 5v14M14.5 5v14" /></svg>`;
-const goalPlayIcon = html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor" stroke="none" /></svg>`;
-
-/** The goal above the composer, in OpenClaw's own pill: status, objective, the operator's controls, and the detail
- * block the row expands into. The detail carries the whole objective, why the goal stopped, and the objective's editor,
- * so reading, retyping and acting on a goal all happen in the pill. */
-function renderGoalPill(props: HomeProps) {
-  const session = props.session;
-  const goal = session?.goal;
-  if (!session || !goal) return nothing;
-  const label = goalStatusLabel(goal.status);
-  const icon = goal.status === "complete" ? checkIcon
-    : goal.status === "blocked" ? icons.alertTriangle
-      : goal.status === "paused" ? goalPauseIcon
-        : goalTargetIcon;
-  const { expanded, editing, error } = props.goalPanel;
-  // Starting a goal also sends its objective, so a turn in flight refuses it.
-  const editable = !props.sending && props.connection === "live" && !props.streaming && session.status === "idle";
-  const detailId = sessionControlId(props, "goal-detail");
-  const toggle = (event: Event) => {
-    if ((event.target as Element).closest("button, form")) return;
-    props.onGoalToggle();
-  };
-  const action = (kind: "pause" | "resume" | "clear", icon: unknown, disabled: boolean) => html`<button
-    type="button" class="agent-chat__goal-action" aria-label=${`${GOAL_ACTIONS[kind]} goal`} title=${`${GOAL_ACTIONS[kind]} goal`}
-    ?disabled=${disabled} @click=${() => props.onGoalChange(kind)}>${icon}<span class="agent-chat__goal-action-label">${GOAL_ACTIONS[kind]}</span></button>`;
-  return html`<div class="agent-chat__goal-float">
-    <div class="agent-chat__goal agent-chat__goal--${goal.status}" data-expanded=${expanded} title=${goal.note ?? goal.objective} @click=${toggle}>
-      <div class="agent-chat__goal-row">
-        <span class="agent-chat__goal-icon" aria-hidden="true">${icon}</span>
-        <span class="agent-chat__goal-copy">
-          <span class="agent-chat__goal-label">${label}</span>
-          <span class="agent-chat__goal-objective">${goal.objective}</span>
-        </span>
-        <span class="agent-chat__goal-actions">
-          <span class="agent-chat__goal-command-actions">
-            ${goal.status === "active"
-              ? action("pause", goalPauseIcon, props.sending)
-              : goal.status === "complete"
-                ? nothing
-                : action("resume", goalPlayIcon, props.sending)}
-            ${action("clear", icons.trash, props.sending)}
-            <button type="button" class="agent-chat__goal-action" aria-label="Edit goal objective" title="Edit goal objective"
-              ?disabled=${!editable || editing} @click=${props.onGoalEdit}>${icons.edit}<span class="agent-chat__goal-action-label">Edit</span></button>
-          </span>
-          <button type="button" class="agent-chat__goal-action agent-chat__goal-expand" aria-expanded=${expanded}
-            aria-controls=${detailId} aria-label=${expanded ? "Collapse goal" : "Expand goal"} title=${expanded ? "Collapse goal" : "Expand goal"}
-            @click=${props.onGoalToggle}>${expanded ? icons.chevronUp : icons.chevronDown}</button>
-        </span>
-      </div>
-      <div class="agent-chat__goal-detail" id=${detailId} data-testid="goal-detail" data-expanded=${expanded} ?inert=${!expanded}>
-        <div class="agent-chat__goal-detail-content">
-          ${editing ? html`<form class="goal-edit" @submit=${(event: Event) => {
-            event.preventDefault();
-            const field = (event.currentTarget as HTMLFormElement).elements.namedItem("objective");
-            if (field instanceof HTMLTextAreaElement) props.onGoalSave(field.value);
-          }}>
-            <textarea name="objective" rows="3" aria-label="Goal objective" spellcheck="true"
-              ${ref((element) => mountEditor(element, goal.objective))}></textarea>
-            ${error ? html`<p class="goal-edit__error" role="alert">${error}</p>` : nothing}
-            <p class="goal-edit__hint">${editable
-              ? "Saving starts the goal again with this objective and sends it as the next turn."
-              : "Finish or stop the active turn before changing the objective."}</p>
-            <div class="goal-edit__actions">
-              <button type="submit" class="btn btn--sm primary" ?disabled=${!editable}>Save goal</button>
-              <button type="button" class="btn btn--sm" @click=${props.onGoalCancelEdit}>Cancel</button>
-            </div>
-          </form>` : html`<p class="agent-chat__goal-detail-objective">${goal.objective}</p>`}
-          ${goal.note ? html`<p class="agent-chat__goal-detail-note">${goal.note}</p>` : nothing}
-          ${editing ? nothing : html`<div class="agent-chat__goal-detail-meta">
-            <span class="agent-chat__goal-detail-duration">Set ${relativeTime(Date.parse(goal.createdAt))}</span>
-          </div>`}
-        </div>
-      </div>
-    </div>
-  </div>`;
-}
-
-const GOAL_ACTIONS = { pause: "Pause", resume: "Resume", clear: "Clear" } as const;
-
-function goalStatusLabel(status: SessionGoal["status"]): string {
-  return { active: "Pursuing goal", paused: "Goal paused", blocked: "Goal blocked", complete: "Goal achieved" }[status];
-}
-
-function renderTaskProgress(props: HomeProps) {
-  const card = props.session?.progress;
-  if (!card) return nothing;
-  const completed = card.steps.filter((step) => step.status === "completed").length;
-  const current = card.steps.find((step) => step.status === "in_progress")
-    ?? card.steps.find((step) => step.status === "pending")
-    ?? card.steps.at(-1);
-  const allComplete = card.steps.length > 0 && completed === card.steps.length;
-  // A phone's card sits over the conversation it documents, so it starts folded to its current step there.
-  const folded = props.chatPreferences.collapseTaskProgress || allComplete || Boolean(props.mobileNavLayout);
-  return html`<div class="agent-chat__progress-float">
-    <details class="session-progress-card session-progress-card--composer" data-testid="task-progress" ?open=${!folded}>
-      <summary class="session-progress-card__summary" data-testid="task-progress-summary">
-        <span class="session-progress-card__summary-indicator ${allComplete ? "session-progress-card__summary-indicator--complete" : ""}" data-status=${current?.status ?? "pending"} aria-hidden="true">${allComplete ? checkIcon : current?.status === "in_progress" ? html`<span class="session-run-spinner"></span>` : circleIcon}</span>
-        <span class="session-progress-card__summary-collapsed"><span class="session-progress-card__current">${current?.step ?? "Task progress"}</span></span>
-        <span class="session-progress-card__summary-count session-progress-card__summary-count--collapsed">${card.steps.length ? `${completed}/${card.steps.length}` : ""}</span>
-        <span class="session-progress-card__summary-expanded"><strong class="session-progress-card__summary-title">Task progress</strong><span class="session-progress-card__summary-count">${card.steps.length ? `${completed} of ${card.steps.length}` : ""}</span></span>
-        <span class="session-progress-card__summary-chevron" aria-hidden="true">${chevronDownIcon}</span>
-      </summary>
-      <div class="session-progress-card__body" role="region" aria-label="Task progress" data-testid="task-progress-steps">
-        ${card.markdown ? html`<div class="session-progress-card__markdown">${renderMarkdown(card.markdown)}</div>` : nothing}
-        ${card.steps.length ? html`<ol class="session-progress-card__steps">${card.steps.map((step) => html`<li class="session-progress-card__step session-progress-card__step--${step.status}" data-testid="task-progress-step" data-status=${step.status}><span class="session-progress-card__step-marker" aria-hidden="true">${step.status === "completed" ? checkIcon : step.status === "in_progress" ? html`<span class="session-run-spinner"></span>` : circleIcon}</span><span>${step.step}</span></li>`)}</ol>` : nothing}
-      </div>
-    </details>
   </div>`;
 }
 
@@ -2063,37 +2469,117 @@ function modelValue(model: RuntimeModel): string {
   return model.provider ? `${model.provider}/${model.id}` : model.id;
 }
 
-/** Composer pickers share one popover lane, so a trigger closes its sibling first. */
+/** Composer pickers share one popover lane, so a trigger closes its sibling first. The chat header's model chip shares
+ * its lane with the Run status popover, which is dismissed the same way. */
 function prepareComposerPicker(event: Event) {
   const trigger = event.currentTarget;
   if (!(trigger instanceof HTMLElement)) return;
   const details = trigger.closest("details");
   if (!(details instanceof HTMLDetailsElement)) return;
-  details.closest(".agent-chat__input")
-    ?.querySelectorAll<HTMLDetailsElement>("details[open]")
+  const lane = details.closest(".agent-chat__input, .chat-pane__header-actions");
+  lane?.querySelectorAll<HTMLDetailsElement>("details[open]")
     .forEach((candidate) => {
       if (candidate !== details) candidate.open = false;
     });
+  // Run status is a Web Awesome popover in the header's one lane: a picker opening there closes it, and its own trigger
+  // closes these (views/chat/run-status.ts).
+  lane?.querySelector<HTMLElement & { hide?: () => void }>(".chat-run-status__popover")?.hide?.();
 }
 
-/** WA uses a fixed floating host; native details needs the same viewport anchoring. */
+/** WA uses a fixed floating host; native details needs the same viewport anchoring. A picker in the chat header opens
+ * below its trigger, where the transcript is; one in a composer opens above it, clear of the keyboard. */
 function positionComposerPicker(event: Event) {
   const picker = event.currentTarget;
-  if (picker instanceof HTMLDetailsElement) positionNativePicker(picker);
+  if (!(picker instanceof HTMLDetailsElement)) return;
+  positionNativePicker(picker, picker.closest(".chat-pane__header-actions") ? "below" : "above");
 }
 
-function positionNativePicker(picker: HTMLDetailsElement) {
+/** The side a picker opens on: its preferred side while that has room for a menu, else whichever side has more. */
+export function pickerSide(preferred: "above" | "below", spaceAbove: number, spaceBelow: number): "above" | "below" {
+  const preferredSpace = preferred === "above" ? spaceAbove : spaceBelow;
+  const otherSpace = preferred === "above" ? spaceBelow : spaceAbove;
+  if (preferredSpace >= 80 || preferredSpace >= otherSpace) return preferred;
+  return preferred === "above" ? "below" : "above";
+}
+
+const composerPickerLifecycles = new WeakMap<HTMLDetailsElement, () => void>();
+
+/** Track only an open picker: native resize can precede the composer's relayout by a frame. */
+export function positionNativePicker(picker: HTMLDetailsElement, preferred: "above" | "below" = "above") {
   const trigger = picker.querySelector<HTMLElement>("summary");
   const menu = picker.querySelector<HTMLElement>(".chat-controls__inline-select-menu, .agent-chat__attach-popup, .context-usage__popover");
   if (!trigger || !menu) return;
-  if (!picker.open) { menu.hidePopover?.(); return; }
+  if (!picker.open || !picker.isConnected) {
+    composerPickerLifecycles.get(picker)?.();
+    menu.hidePopover?.();
+    return;
+  }
+  if (composerPickerLifecycles.has(picker)) return;
+  const viewport = window.visualViewport;
+  // The element's own handler closes the picker while focus sits inside it; when focus has left the `<details>` and the
+  // popover is still open, the document is the only place left to hear the Escape that closes it.
+  const doc = typeof document === "undefined" ? null : document;
+  let frame = 0;
+  const setStyle = (name: string, value: string) => {
+    if (menu.style.getPropertyValue(name) !== value) menu.style.setProperty(name, value);
+  };
+  // Capture on the document, so this press is taken before `hui-app`'s bubble-phase Escape fallback: otherwise the
+  // press that closes an outside-focus picker also reaches the global handler and aborts a streaming turn.
+  const onKeydown = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || !picker.open) return;
+    const active = doc?.activeElement ?? null;
+    if (active && picker.contains(active)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    picker.open = false;
+    trigger.focus();
+  };
+  const stop = () => {
+    window.cancelAnimationFrame(frame);
+    window.removeEventListener("resize", schedule);
+    window.removeEventListener("scroll", schedule, true);
+    viewport?.removeEventListener("resize", schedule);
+    viewport?.removeEventListener("scroll", schedule);
+    doc?.removeEventListener("keydown", onKeydown, true);
+    composerPickerLifecycles.delete(picker);
+    menu.hidePopover?.();
+  };
+  const schedule = () => {
+    if (!frame) frame = window.requestAnimationFrame(update);
+  };
+  const update = () => {
+    frame = 0;
+    if (!picker.open || !picker.isConnected) { stop(); return; }
+    const rect = trigger.getBoundingClientRect();
+    const left = viewport?.offsetLeft ?? 0;
+    const top = viewport?.offsetTop ?? 0;
+    const right = left + (viewport?.width ?? window.innerWidth);
+    const bottom = top + (viewport?.height ?? window.innerHeight);
+    const above = Math.max(top + 12, Math.min(rect.top - 8, bottom - 12));
+    const below = Math.min(bottom - 12, Math.max(top + 12, rect.bottom + 8));
+    const aboveHeight = Math.max(0, above - top - 12);
+    const belowHeight = Math.max(0, bottom - 12 - below);
+    const opensAbove = pickerSide(preferred, aboveHeight, belowHeight) === "above";
+    setStyle("--auto-size-available-height", `${opensAbove ? aboveHeight : belowHeight}px`);
+    setStyle("max-width", `${Math.max(0, right - left - 24)}px`);
+    const size = menu.getBoundingClientRect();
+    setStyle("left", `${Math.max(left + 12, Math.min(rect.right - size.width, right - size.width - 12))}px`);
+    setStyle("top", `${opensAbove ? Math.max(top + 12, above - size.height) : below}px`);
+    // A keyboard can move the anchor without another viewport event. Read once per open frame;
+    // unchanged frames write nothing, and closing/removing the picker cancels the lane entirely.
+    schedule();
+  };
+  composerPickerLifecycles.set(picker, stop);
+  setStyle("position", "fixed");
+  setStyle("right", "auto");
+  setStyle("bottom", "auto");
   menu.showPopover?.();
-  const rect = trigger.getBoundingClientRect();
-  menu.style.position = "fixed";
-  menu.style.right = "auto";
-  menu.style.left = `${Math.max(12, Math.min(rect.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 12))}px`;
-  menu.style.bottom = `${window.innerHeight - rect.top + 8}px`;
-  menu.style.setProperty("--auto-size-available-height", `${Math.max(80, rect.top - 20)}px`);
+  window.addEventListener("resize", schedule);
+  window.addEventListener("scroll", schedule, true);
+  viewport?.addEventListener("resize", schedule);
+  viewport?.addEventListener("scroll", schedule);
+  doc?.addEventListener("keydown", onKeydown, true);
+  update();
 }
 
 function closeComposerPicker(event: KeyboardEvent) {
@@ -2114,104 +2600,332 @@ function closeComposerPicker(event: KeyboardEvent) {
   details.querySelector<HTMLElement>("summary")?.focus();
 }
 
-function compactTokens(value: number): string {
-  if (value < 1_000) return String(Math.round(value));
-  if (value < 1_000_000) return `${(value / 1_000).toFixed(value >= 100_000 ? 0 : 1)}k`;
-  return `${(value / 1_000_000).toFixed(1)}m`;
+/** The latest request's own speed and timings, inside the context popover: the decode rate and time to first token the
+ * composer's old chip read, then the prefill, cache and token detail HUI measured behind them. */
+function renderModelMetricSection(metric: ModelMetric | undefined) {
+  if (!metric) return nothing;
+  return html`<div class="context-usage__section-label">Last model request</div>
+    <dl class="chat-metrics__stats">
+      <div><dt>Speed</dt><dd>${metricRate(metric.tokensPerSecond)}</dd></div>
+      <div><dt>TTFT</dt><dd>${metricSeconds(metric.ttftMs)}</dd></div>
+      <div><dt>Prefill</dt><dd>${metricPrefillRate(metric)}</dd></div>
+      <div><dt>Cache</dt><dd>${metricCache(metric)}</dd></div>
+      <div><dt>Tokens</dt><dd>${metricCount(metric.inputTokens)} in / ${metricCount(metric.outputTokens)} out</dd></div>
+      <div><dt>Duration</dt><dd>${metricSeconds(metric.durationMs)}</dd></div>
+      <div><dt>Status</dt><dd>${metric.status === "error" ? "Error" : "OK"}</dd></div>
+    </dl>
+    <p class="chat-metrics__note">Measured by HUI from request start to first token and completion. The prompt rate includes queue and prefill, so it is an estimate; decode divides output tokens by the generation span; cache is the cache-read share of the prompt tokens the provider reported.</p>`;
 }
 
-/** `onCompact` is absent while the session is busy; `compactable` is false
- * for a bot's permanent chat, whose memory summarizes older messages itself. */
-function renderContextPicker(usage: RuntimeUsage | undefined, onCompact?: () => void, compactable = true) {
+/** What a session's ledger total reads: no recorded call is said, not counted as a zero. A worker older than the
+ * `reported` field sends a total without it; that total still carries what its calls spent. */
+function sessionTotalText(total: NonNullable<RuntimeUsage["sessionTotal"]>): string {
+  if (total.reported === false) return "No calls recorded yet";
+  return `${compactTokens(total.tokens)} tokens · ${total.usd === null ? "unpriced" : `$${total.usd.toFixed(2)}`}`;
+}
+
+/** A cost in dollars, to the two decimals the readouts show. */
+const dollars = (usd: number) => usd.toFixed(2);
+
+/** The markup of the context window's cell field, built once per usage object: a render that only redraws streamed
+ * text reuses the string instead of reconciling 216 cell nodes, and a cache hit never even allocates the cells. Every
+ * interpolated value is a schema part id or a numeric index from `lib/context-window.ts`, never user text. */
+const contextFieldCache = new WeakMap<RuntimeUsage, string>();
+function contextWindowField(usage: RuntimeUsage | undefined, rows: readonly ContextBreakdownRow[], total: number | null, windowTokens: number): string {
+  if (!usage) return "";
+  const cached = contextFieldCache.get(usage);
+  if (cached !== undefined) return cached;
+  const cells = contextWindowCells(rows, total ?? 0, windowTokens);
+  const field = cells.length === 0
+    ? ""
+    : `<div class="context-window__field" data-testid="context-window-field" aria-hidden="true">${cells.map((cell) => `<span class="context-window__cell context-window__cell--${cell.part}"${cell.part === "used" || cell.part === "empty" ? "" : ` data-part="${cell.part}"`} data-testid="context-window-cell" style="--cell-index: ${cell.index}"></span>`).join("")}</div>`;
+  contextFieldCache.set(usage, field);
+  return field;
+}
+
+/** What the context popover draws. `onCompact` is absent while the session is busy; `compactable` is false for a
+ * bot's permanent chat, whose memory summarizes older messages itself. */
+type ContextPickerProps = {
+  usage: RuntimeUsage | undefined;
+  currentModel: RuntimeModel | undefined;
+  compaction: RuntimeCompaction | undefined;
+  onCompact?: () => void;
+  compactable?: boolean;
+  botCost?: HomeProps["botCost"];
+  modelMetric?: ModelMetric;
+};
+
+/** The context picker: the ring, then HUI's Context Window card (`lib/context-window.ts`) with the window's field,
+ * occupancy figure, estimated split, remaining-space caption and Compact now, then the latest request's measurement and
+ * the spend sections. */
+function renderContextPicker({ usage, currentModel, compaction, onCompact, compactable = true, botCost, modelMetric }: ContextPickerProps) {
   const percent = usage?.percent;
-  const label = percent === null || percent === undefined
+  const knownPercent = typeof percent === "number" && Number.isFinite(percent) ? percent : null;
+  const windowTokens = usage?.contextWindow ?? 0;
+  const reported = usage?.contextTokens ?? null;
+  const total = typeof reported === "number" && Number.isFinite(reported) ? reported : null;
+  // One occupancy percent agrees everywhere it is read: the runtime's own when it reported one, else derived from the
+  // measured total, and rounded once so the pill, the sentence, the ring, the level and the caption say one figure.
+  const occupancyPercent = total === null ? null : knownPercent ?? (windowTokens > 0 ? Math.min(100, (total / windowTokens) * 100) : null);
+  const roundedPercent = occupancyPercent === null ? null : Math.round(occupancyPercent);
+  const level = contextWindowLevel(roundedPercent);
+  const label = roundedPercent === null
     ? (usage?.contextWindow ? `Context window: ${compactTokens(usage.contextWindow)} · usage unavailable` : "Context usage unavailable")
-    : `Context window: ${Math.round(percent)}% used`;
+    : `Context window: ${roundedPercent}% used`;
   const circumference = 2 * Math.PI * 6.5;
-  const warningMix = Math.min(1, Math.max(0, ((percent ?? 0) - 85) / 10));
-  const color = (percent ?? 0) >= 85 ? `color-mix(in srgb, var(--warn) ${(1 - warningMix) * 100}%, var(--danger))` : "var(--muted)";
-  return html`<div class="context-usage" style=${`--ctx-color: ${color}`}><details class="chat-controls__context-picker" @keydown=${closeComposerPicker} @toggle=${positionComposerPicker}>
-    <summary class="context-ring" aria-label=${label} title=${label} @click=${prepareComposerPicker}>
-      <svg class="context-ring__dial" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle class="context-ring__track" cx="8" cy="8" r="6.5" /><circle class="context-ring__fill" cx="8" cy="8" r="6.5" stroke-dasharray=${circumference.toFixed(2)} stroke-dashoffset=${(circumference * (1 - Math.min(100, Math.max(0, percent ?? 0)) / 100)).toFixed(2)} /></svg>
+  // The dial warns from 80% and turns to the danger ink at 95%, mixing between them as the ring fills.
+  const warningMix = Math.min(1, Math.max(0, ((roundedPercent ?? 0) - CONTEXT_WINDOW_WARN * 100) / ((CONTEXT_WINDOW_FULL - CONTEXT_WINDOW_WARN) * 100)));
+  const color = level === "full" ? "var(--danger)" : level === "warn" ? `color-mix(in srgb, var(--warn) ${(1 - warningMix) * 100}%, var(--danger))` : "var(--muted)";
+  // A split fits the occupancy the runtime reported: with no total there is nothing to fit it to, so no rows.
+  const breakdown = total === null ? [] : contextBreakdown(usage?.breakdown ?? [], total, windowTokens);
+  const fieldHtml = contextWindowField(usage, breakdown, total, windowTokens);
+  const compacting = compaction?.status === "running";
+  const totalValue = total === null ? "—" : compactTokens(total);
+  const totalUnit = windowTokens > 0 ? `of ${compactTokens(windowTokens)} tokens` : "usage unavailable";
+  const percentText = roundedPercent === null ? "—" : `${roundedPercent}%`;
+  // One sentence for assistive tech carries what the decorative figure and rolling rows draw: a percent is only said
+  // when it is known or derived, so an unknown one never reads as zero.
+  const sentence = total !== null
+    ? `${compactTokens(total)} of ${compactTokens(windowTokens)} tokens used${roundedPercent === null ? "" : `, ${roundedPercent} percent`}`
+    : usage ? "Context occupancy unavailable" : "Context usage unavailable";
+  const caption = compacting ? "Compacting…" : !usage ? "" : total === null ? "Occupancy unavailable" : contextWindowRemaining(roundedPercent, total, windowTokens);
+  return html`<div class="context-usage" data-level=${level} style=${`--ctx-color: ${color}`}><details class="chat-controls__context-picker" @keydown=${closeComposerPicker} @toggle=${positionComposerPicker}>
+    <summary class="context-ring" aria-label=${label} data-hui-tooltip=${label} @click=${prepareComposerPicker}>
+      <svg class="context-ring__dial" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle class="context-ring__track" cx="8" cy="8" r="6.5" /><circle class="context-ring__fill" cx="8" cy="8" r="6.5" stroke-dasharray=${circumference.toFixed(2)} stroke-dashoffset=${(circumference * (1 - Math.min(100, Math.max(0, roundedPercent ?? 0)) / 100)).toFixed(2)} /></svg>
     </summary>
-    <section class="context-usage__popover" popover="manual" aria-label="Context usage">
-      <div class="context-usage__header"><span class="context-usage__title">Context window</span><strong class="context-usage__context-value">${usage?.contextTokens === null || usage?.contextTokens === undefined ? (usage?.contextWindow ? `${compactTokens(usage.contextWindow)} · occupancy unavailable` : "Unavailable") : `${compactTokens(usage.contextTokens)} / ${compactTokens(usage.contextWindow)} · ${Math.round(percent ?? 0)}%`}</strong></div>
-      <div class="context-usage__bar" role="progressbar" aria-label="Context window used" aria-valuemin="0" aria-valuemax="100" aria-valuenow=${percent === null || percent === undefined ? nothing : String(Math.round(percent))}><span style=${`width: ${percent ?? 0}%`}></span></div>
+    <section class="context-usage__popover chat-composer__context-popover" popover="manual" aria-label="Context usage">
+      <div class="context-window${compacting ? " context-window--compacting" : ""}" role="group" aria-label="Context window" data-level=${level}>
+        <div class="context-window__head">
+          <span class="context-window__title">Context window</span>
+          ${currentModel ? html`<span class="context-window__model">${renderProviderIcon(currentModel.provider, true)}<span class="context-window__model-name">${currentModel.name}</span></span>` : nothing}
+        </div>
+        <div class="context-window__figure" data-testid="context-window-figure" aria-hidden="true">
+          <div class="context-window__roll">
+            <span class="context-window__roll-row context-window__roll-row--total"><span class="context-window__roll-value">${totalValue}</span><span class="context-window__roll-unit">${totalUnit}</span></span>
+            ${breakdown.map((row) => html`<span class="context-window__roll-row" data-part=${row.id}><span class="context-window__roll-value">${compactTokens(row.tokens)}</span><span class="context-window__roll-unit">${row.label}</span></span>`)}
+          </div>
+          <span class="context-window__percent" data-testid="context-window-percent">${percentText}</span>
+        </div>
+        <span class="sr-only">${sentence}</span>
+        ${fieldHtml ? unsafeHTML(fieldHtml) : nothing}
+        ${breakdown.length ? html`<ul class="context-usage__breakdown">${breakdown.map((row) => html`<li class="context-usage__part context-usage__part--${row.id}" data-part=${row.id} data-testid="context-window-row"><span class="context-usage__dot"></span><span class="context-usage__part-label">${row.label}</span>${row.detail ? html`<span class="context-usage__part-detail">${row.detail}</span>` : nothing}<span class="context-usage__part-tokens">${compactTokens(row.tokens)}</span><span class="context-usage__part-percent">${contextWindowPartShare(row.tokens, windowTokens)}%</span></li>`)}</ul>
+          <p class="context-usage__note">Category breakdown is estimated</p>` : nothing}
+        <div class="context-window__tray">
+          <div class="context-window__caption" aria-live="polite">
+            <span class="context-window__caption-line context-window__caption-line--summary" data-testid="context-window-remaining">${caption}</span>
+            ${breakdown.map((row) => html`<span class="context-window__caption-line" data-part=${row.id} aria-hidden="true">${`${row.label} · ${contextWindowPartShare(row.tokens, windowTokens)}% of the window`}</span>`)}
+          </div>
+          ${compactable ? html`<button type="button" class="btn btn--ghost btn--sm context-usage__compact" ?disabled=${!onCompact}
+            @click=${(event: Event) => {
+              // The button disables itself once the compaction starts, which would drop focus to the body and take the
+              // `<details>` Escape handler with it; the summary keeps focus inside the picker.
+              (event.currentTarget as HTMLElement | null)?.closest("details")?.querySelector<HTMLElement>("summary")?.focus();
+              onCompact?.();
+            }}>Compact now</button>` : nothing}
+        </div>
+      </div>
+      ${renderModelMetricSection(modelMetric)}
+      ${!usage ? html`<p>The runtime has not reported usage for this session yet.</p>` : usage.sessionTotal || botCost ? nothing : html`
         <div class="context-usage__section-label">Latest run tokens</div>
-        ${usage
-          ? html`<dl class="context-usage__stats"><div><dt>Input</dt><dd>${compactTokens(usage.inputTokens)}</dd></div><div><dt>Output</dt><dd>${compactTokens(usage.outputTokens)}</dd></div><div><dt>Est. cost</dt><dd>${usage.costUsd === null ? "Unavailable" : `$${usage.costUsd.toFixed(2)}`}</dd></div></dl>`
-          : html`<p>The runtime has not reported usage for this session yet.</p>`}
-        ${usage?.sessionCost ? html`<div class="context-usage__section-label">Session cost</div>
-          <dl class="context-usage__stats"><div><dt>${usage.sessionCost.source}</dt><dd>$${usage.sessionCost.usd.toFixed(2)}</dd></div><div><dt>Checked</dt><dd>${relativeTime(usage.sessionCost.asOf)}</dd></div></dl>` : nothing}
-        ${compactable ? html`<button type="button" class="btn btn--ghost btn--sm context-usage__compact" ?disabled=${!onCompact}
-          @click=${(event: Event) => { (event.currentTarget as HTMLElement).closest("details")?.removeAttribute("open"); onCompact?.(); }}>Compact now</button>` : nothing}
-      </section>
+        <dl class="context-usage__stats"><div><dt>Input</dt><dd>${compactTokens(usage.inputTokens)}</dd></div><div><dt>Output</dt><dd>${compactTokens(usage.outputTokens)}</dd></div><div><dt>Est. cost</dt><dd>${usage.costUsd === null ? "Unavailable" : html`$<hui-count .value=${usage.costUsd} .format=${dollars}>${dollars(usage.costUsd)}</hui-count>`}</dd></div></dl>`}
+      ${botCost ? html`<div class="context-usage__section-label">Bot cost</div>
+        <dl class="context-usage__stats"><div><dt>${botCost.remote ? "Kept on" : botCost.reading ? "Reading" : botCost.unavailable ? "Could not read" : botCost.subagents ? (botCost.subagents === 1 ? "Includes one subagent" : `Includes ${botCost.subagents} subagents`) : "Chat, subagents and memory"}</dt><dd>${botCost.remote ?? (botCost.reading ? "cost…" : botCost.unavailable ? "Unavailable" : botCost.usd === null || (botCost.usd === undefined && !botCost.memory) ? "Not reported" : `$${((botCost.usd ?? 0) + (botCost.memory ?? 0)).toFixed(2)}`)}</dd></div></dl>` : nothing}
+      ${usage?.sessionTotal && !botCost ? html`<div class="context-usage__section-label">Session total</div>
+        <dl class="context-usage__stats"><div><dt>All model calls</dt><dd>${sessionTotalText(usage.sessionTotal)}</dd></div><div><dt>Checked</dt><dd>${relativeTime(usage.sessionTotal.asOf)}</dd></div></dl>` : nothing}
+      ${usage?.sessionCost ? html`<div class="context-usage__section-label">Session cost</div>
+        <dl class="context-usage__stats"><div><dt>${usage.sessionCost.source}</dt><dd>$<hui-count .value=${usage.sessionCost.usd} .format=${dollars}>${dollars(usage.sessionCost.usd)}</hui-count></dd></div><div><dt>Checked</dt><dd>${relativeTime(usage.sessionCost.asOf)}</dd></div></dl>` : nothing}
+    </section>
   </details></div>`;
+}
+
+/** A model picker's pane: the providers, one provider's models, or a search's matches across every provider. */
+export type ModelPickerView = { step: "providers" | "models" | "search"; provider: string };
+
+/** The pane a picker shows: a query searches every provider's models, an empty one keeps the provider the operator
+ * drilled into, and no provider at all is the list of providers. */
+export function modelPickerView(query: string, provider: string): ModelPickerView {
+  return query.trim() ? { step: "search", provider } : provider ? { step: "models", provider } : { step: "providers", provider: "" };
+}
+
+/** The pane a picker opens on: the one provider's models when there is nothing to choose between, else the providers. */
+export function modelPickerOpeningView(providers: readonly string[]): ModelPickerView {
+  return providers.length === 1 ? { step: "models", provider: providers[0]! } : { step: "providers", provider: "" };
+}
+
+/** One row's place in a pane, as the picker's DOM holds it: the provider it belongs to and the words it searches on. */
+export type ModelRowView = { provider: string; search: string };
+
+/** Whether a row is drawn in a pane: the models pane shows the provider the operator drilled into, and a search shows
+ * every provider's matches. */
+export function modelPickerShows(row: ModelRowView, query: string, view: ModelPickerView): boolean {
+  return view.step === "search"
+    ? matchesModelSearch(row.search, query)
+    : view.step === "models" && row.provider === view.provider;
+}
+
+/** The provider row a pane was drilled into: where the models pane reads its header and its count from. */
+function providerRow(menu: HTMLElement, provider: string): HTMLElement | undefined {
+  return [...menu.querySelectorAll<HTMLElement>("[data-model-picker-provider]")]
+    .find((row) => row.dataset["modelPickerProvider"] === provider);
+}
+
+/**
+ * Paints a picker's panes, header and rows from its search box and the provider it browses. Every path that changes what
+ * the open popover shows — an open, a provider, the back control, a keystroke, a streamed re-render — ends here, so the
+ * step has one owner. That state lives on the menu element, which Lit keeps across renders: browsing or typing then
+ * survives the re-render a selection or a streamed frame causes.
+ */
+function syncModelPicker(menu: HTMLElement, query: string): void {
+  // A streamed frame re-renders the chip and its menu too, and a picker nobody has opened reads nothing: no pane, row or
+  // header is queried until the toggle that opens it repaints them, which is the one path that can show them (Lit's
+  // render keeps the rows they held, and `openModelPicker` reads the search back out of the box it cleared).
+  if (menu.closest("details")?.open !== true) return;
+  const view = modelPickerView(query, menu.dataset["stepProvider"] ?? "");
+  menu.dataset["modelStep"] = view.step;
+  menu.dataset["stepProvider"] = view.provider;
+  const providers = menu.querySelector<HTMLElement>("[data-model-step-panel=providers]");
+  if (providers) providers.hidden = view.step !== "providers";
+  const models = menu.querySelector<HTMLElement>("[data-model-step-panel=models]");
+  if (models) models.hidden = view.step === "providers";
+  const head = menu.querySelector<HTMLElement>("[data-model-picker-head]");
+  if (head) head.hidden = view.step !== "models";
+  const headLabel = menu.querySelector<HTMLElement>("[data-model-picker-head-label]");
+  if (headLabel) headLabel.textContent = providerRow(menu, view.provider)?.dataset["modelPickerLabel"] ?? view.provider;
+  let shown = 0;
+  for (const row of menu.querySelectorAll<HTMLElement>("[data-model-provider]")) {
+    const visible = modelPickerShows({ provider: row.dataset["modelProvider"] ?? "", search: row.dataset["modelSearch"] ?? "" }, query, view);
+    row.hidden = !visible;
+    if (visible) shown += 1;
+  }
+  const empty = menu.querySelector<HTMLElement>("[data-model-picker-empty]");
+  if (empty) empty.hidden = view.step !== "search" || shown > 0;
+}
+
+/** Typing searches every provider's models; clearing the box returns to the provider list or the models it was showing. */
+function searchModelPicker(event: Event) {
+  const input = event.currentTarget;
+  if (!(input instanceof HTMLInputElement)) return;
+  const menu = input.closest<HTMLElement>(".chat-pane__model-menu");
+  if (menu) syncModelPicker(menu, input.value);
+}
+
+/** A provider row opens that provider's models in place: the popover stays open, one click from any of its models. */
+function browseProviderModels(event: Event) {
+  const row = event.currentTarget;
+  if (!(row instanceof HTMLElement)) return;
+  const menu = row.closest<HTMLElement>(".chat-pane__model-menu");
+  if (!menu) return;
+  menu.dataset["stepProvider"] = row.dataset["modelPickerProvider"] ?? "";
+  syncModelPicker(menu, "");
+}
+
+/** The models pane's back control returns to the provider list. */
+function backToProviders(event: Event) {
+  const button = event.currentTarget;
+  if (!(button instanceof HTMLElement)) return;
+  const menu = button.closest<HTMLElement>(".chat-pane__model-menu");
+  if (!menu) return;
+  menu.dataset["stepProvider"] = "";
+  syncModelPicker(menu, "");
+}
+
+/** A picker opens clean — its search cleared and its first pane showing — and is placed under its trigger in the chat
+ * header or above it in a composer, where the keyboard sits. */
+function openModelPicker(event: Event) {
+  const picker = event.currentTarget;
+  if (!(picker instanceof HTMLDetailsElement)) return;
+  const menu = picker.querySelector<HTMLElement>(".chat-pane__model-menu");
+  if (menu && picker.open) {
+    const search = menu.querySelector<HTMLInputElement>(".chat-controls__model-search");
+    if (search) search.value = "";
+    const providers = [...menu.querySelectorAll<HTMLElement>("[data-model-provider]")].map((row) => row.dataset["modelProvider"] ?? "");
+    menu.dataset["stepProvider"] = modelPickerOpeningView([...new Set(providers)]).provider;
+    syncModelPicker(menu, "");
+  }
+  positionComposerPicker(event);
 }
 
 type ModelPickerOptions = {
   models: readonly RuntimeModel[];
   current: RuntimeModel | undefined;
+  /** Not connected: the models are drawn but cannot be taken. */
   disabled: boolean;
   onSelect: (provider: string, modelId: string) => void;
+  /** The reasoning controls, drawn below the list in the same popover so Effort and Speed stay one click from the chip
+   * that names the model. */
+  reasoning: EffortPanelOptions;
 };
 
 function renderModelPicker(options: ModelPickerOptions) {
   const current = options.current;
-  if (options.models.length === 0) {
-    const label = current?.name ?? "PI default";
-    return html`<span
-      class="chat-controls__inline-select-trigger chat-controls__model-trigger chat-controls__inline-select-trigger--disabled"
-      role="button"
-      aria-disabled="true"
-      aria-label=${`Model: ${label}. No model catalog available`}
-      title="PI has not reported a model catalog"
-    >
-      <span class="chat-controls__inline-select-label">${label}</span>
-      <span class="chat-controls__inline-select-chevron" aria-hidden="true">${chevronDownIcon}</span>
-    </span>`;
-  }
-  return html`<details class="chat-controls__inline-select chat-controls__model-picker" @keydown=${closeComposerPicker} @toggle=${positionComposerPicker}>
-    <summary class="chat-controls__inline-select-trigger chat-controls__model-trigger" aria-label=${`Model: ${current?.name ?? "Select model"}`} @click=${prepareComposerPicker}>
+  const catalog = options.models.length > 0;
+  const groups = groupModelsByProvider(options.models);
+  const selected = current ? modelValue(current) : "";
+  const currentGroup = groups.find((group) => group.provider === current?.provider);
+  const triggerName = current ? formatModelDisplayName(current, currentGroup ? { providerLabel: currentGroup.label } : {}) : "Select model";
+  const reasoning = options.reasoning;
+  const effort = effortState(reasoning.level, reasoning.levels);
+  const effortWord = effortLevelLabel(reasoning.level, reasoning.levels, reasoning.unset);
+  const fast = Boolean(reasoning.fast?.on);
+  // The chip names the model and the level it runs at, so a screen reader hears both without opening anything; a
+  // catalog PI never reported is said here too, since the model then cannot be switched.
+  const modelText = `Model: ${triggerName}${catalog ? "" : ". No model catalog available"}`;
+  const mode = reasoning.autonomy?.mode;
+  const label = `${modelText} · Thinking: ${effortWord}${fast ? ", fast" : ""}${mode && mode !== "off" ? `, ${AUTONOMY_WORDS[mode]}` : ""}`;
+  return html`<details class="chat-controls__inline-select chat-controls__model-picker" data-testid="model-picker" @keydown=${closeComposerPicker} @toggle=${openModelPicker}>
+    <summary class="chat-controls__inline-select-trigger chat-controls__model-trigger" aria-label=${label} data-testid="model-picker-trigger" @click=${prepareComposerPicker}>
       ${current ? renderProviderIcon(current.provider, true) : nothing}
-      <span class="chat-controls__inline-select-label">${current?.name ?? "Select model"}</span>
+      <span class="chat-controls__inline-select-label">${triggerName}</span>
+      ${effort ? html`<span class="chat-pane__model-effort" aria-hidden="true">${renderEffortGauge(effort, fast)}<span class="chat-pane__model-effort-word">${effortWord}</span></span>` : nothing}
       <span class="chat-controls__inline-select-chevron" aria-hidden="true">${chevronDownIcon}</span>
     </summary>
-    <div class="chat-controls__inline-select-menu chat-controls__model-menu" popover="manual">
-      <div class="chat-controls__model-search-wrap">${icons.search}<input class="chat-controls__model-search" type="search" placeholder="Search models" aria-label="Search models" @input=${(event: Event) => {
-        const input = event.currentTarget as HTMLInputElement;
-        input.closest(".chat-controls__model-menu")?.querySelectorAll<HTMLElement>("[data-model-search]").forEach((row) => { row.hidden = !matchesModelSearch(row.dataset.modelSearch ?? "", input.value); });
-      }} /></div>
-      <div class="chat-controls__model-options" role="listbox" aria-label="Model">
-        ${options.models.map((model) => html`<button type="button"
-          class="chat-controls__inline-select-option chat-controls__model-option ${current && modelValue(current) === modelValue(model) ? "chat-controls__inline-select-option--selected" : ""}"
-          role="option" aria-selected=${String(Boolean(current && modelValue(current) === modelValue(model)))}
-          data-model-search=${modelSearchText(model)}
-          ?disabled=${options.disabled}
-          @click=${(event: Event) => {
-            options.onSelect(model.provider, model.id);
-            (event.currentTarget as HTMLElement).closest("details")?.removeAttribute("open");
-          }}><span class="chat-controls__model-option-provider">${renderProviderIcon(model.provider)}</span><span class="chat-controls__model-option-copy"><span class="chat-controls__model-option-title"><span class="chat-controls__model-option-name">${model.name}</span><span class="chat-controls__model-option-meta">${model.provider}</span></span></span><span class="chat-controls__model-option-action"><span class="chat-controls__inline-select-check">${current && modelValue(current) === modelValue(model) ? checkIcon : nothing}</span></span></button>`)}
-      </div>
+    <div class="chat-controls__inline-select-menu chat-controls__model-menu chat-pane__model-menu" popover="manual" data-testid="model-picker-popover"
+      ${ref((element) => {
+        if (!(element instanceof HTMLElement) || element.closest("details")?.open !== true) return;
+        // A re-render may have drawn rows the last pane never saw: the state on the element paints them. A closed picker
+        // returns before it reads a single element, and the toggle that opens it paints the panes it shows.
+        syncModelPicker(element, element.querySelector<HTMLInputElement>(".chat-controls__model-search")?.value ?? "");
+      })}>
+      ${catalog ? html`<div class="chat-controls__model-search-wrap">${icons.search}<input class="chat-controls__model-search" type="search" placeholder="Search models" aria-label="Search models"
+        @input=${searchModelPicker}
+        @keydown=${(event: KeyboardEvent) => { if (event.key === "Enter") event.preventDefault(); }} /></div>
+      <div class="chat-pane__model-browse">
+        <div class="chat-pane__model-step" data-model-step-panel=providers>
+          <div class="chat-controls__inline-select-section-label chat-pane__model-section">Providers</div>
+          <div class="chat-controls__model-options" role="listbox" aria-label="Providers">
+            ${groups.map((group) => html`<button type="button"
+              class="chat-controls__inline-select-option chat-controls__model-option chat-pane__model-provider-option"
+              role="option" aria-selected=${String(group.provider === current?.provider)}
+              data-model-picker-provider=${group.provider} data-model-picker-label=${group.label}
+              ?disabled=${options.disabled}
+              @click=${browseProviderModels}><span class="chat-controls__model-option-provider">${renderProviderIcon(group.provider)}</span><span class="chat-controls__model-option-copy"><span class="chat-controls__model-option-title"><span class="chat-controls__model-option-name">${group.label}</span><span class="chat-pane__model-provider-count">${group.models.length} ${group.models.length === 1 ? "model" : "models"}</span></span></span><span class="chat-controls__model-option-action">${group.provider === current?.provider ? html`<span class="chat-controls__inline-select-check">${checkIcon}</span>` : html`<span class="chat-pane__model-chevron" aria-hidden="true">${icons.chevron}</span>`}</span></button>`)}
+          </div>
+        </div>
+        <div class="chat-pane__model-step" data-model-step-panel=models>
+          <div class="chat-pane__model-head" data-model-picker-head>
+            ${groups.length > 1 ? html`<button type="button" class="chat-pane__model-back" data-model-picker-back aria-label="Back to providers" @click=${backToProviders}>${icons.arrowLeft}<span>Providers</span></button>` : nothing}
+            <span class="chat-pane__model-head-label" data-model-picker-head-label></span>
+          </div>
+          <div class="chat-controls__model-options" role="listbox" aria-label="Model">
+            ${groups.flatMap((group) => group.models.map((model) => html`<button type="button"
+              class="chat-controls__inline-select-option chat-controls__model-option ${selected && selected === modelValue(model) ? "chat-controls__inline-select-option--selected" : ""}"
+              role="option" aria-selected=${String(Boolean(selected && selected === modelValue(model)))}
+              data-model-search=${modelSearchText(model)} data-model-provider=${model.provider}
+              ?disabled=${options.disabled}
+              @click=${(event: Event) => {
+                options.onSelect(model.provider, model.id);
+                (event.currentTarget as HTMLElement).closest("details")?.removeAttribute("open");
+              }}><span class="chat-controls__model-option-provider">${renderProviderIcon(model.provider)}</span><span class="chat-controls__model-option-copy"><span class="chat-controls__model-option-title"><span class="chat-controls__model-option-name">${formatModelDisplayName(model, { providerLabel: group.label })}</span><span class="chat-controls__model-option-meta">${group.label}</span></span></span><span class="chat-controls__model-option-action"><span class="chat-controls__inline-select-check">${selected && selected === modelValue(model) ? checkIcon : nothing}</span></span></button>`))}
+          </div>
+          <p class="chat-pane__model-empty" data-model-picker-empty hidden>No model matches that search.</p>
+        </div>
+      </div>` : html`<p class="chat-pane__model-empty">PI has not reported a model catalog</p>`}
+      <section class="chat-pane__model-reasoning" aria-label="Reasoning">${renderEffortPanelBody(reasoning)}</section>
     </div>
   </details>`;
 }
 
 const QUEUE_DRAG_MIME = "application/x-hui-queued-message";
-/** One editor per element: Lit re-rendering around a textarea must not overwrite what the operator is typing. */
-const mountedEditors = new WeakSet<HTMLTextAreaElement>();
-
-function mountEditor(element: Element | undefined, value: string) {
-  if (!(element instanceof HTMLTextAreaElement) || mountedEditors.has(element)) return;
-  mountedEditors.add(element);
-  element.value = value;
-  queueMicrotask(() => {
-    if (!element.isConnected) return;
-    element.focus();
-    element.setSelectionRange(value.length, value.length);
-  });
-}
-
 function renderQueue(props: HomeProps) {
   const editable = props.queue.items ?? [];
   const rows = queueRows(props.queue);
@@ -2278,8 +2992,8 @@ function renderQueue(props: HomeProps) {
             <span class="chat-queue__grip-state chat-queue__grip-state--idle" aria-hidden="true">${queueIcon}</span>
             <span class="chat-queue__grip-state chat-queue__grip-state--active" aria-hidden="true">${gripIcon}</span>
           </button>` : html`<span class="chat-queue__leading chat-queue__icon" aria-hidden="true">${queueIcon}</span>`}
-          ${editing ? html`<textarea class="chat-queue__edit-input" rows="1"
-            ${ref((element) => mountEditor(element, props.queueEditingText))}
+          <div class="chat-queue__copy">${row.attachments.length ? html`<div class="chat-queue__attachments" role="list" aria-label="Attachments" ${observeAttachmentRail()}>${row.attachments.map((attachment) => html`<span class="chat-queue__attachment" role="listitem" aria-label=${`${attachment.name}, ${attachment.kind}`} title=${attachment.name}><span class="chat-queue__attachment-icon" aria-hidden="true">${attachment.kind === "image" ? icons.image : icons.fileText}</span><span class="chat-queue__attachment-name">${attachment.name}</span></span>`)}</div>` : nothing}${editing ? html`<textarea class="chat-queue__edit-input" rows="1"
+            ${ref((element) => mountEditorAtEnd(element, props.queueEditingText))}
             aria-label="Edit queued message"
             @input=${(event: Event) => props.onQueueEditChange((event.currentTarget as HTMLTextAreaElement).value)}
             @keydown=${(event: KeyboardEvent) => {
@@ -2291,7 +3005,7 @@ function renderQueue(props: HomeProps) {
                 event.preventDefault();
                 props.onQueueEditSubmit();
               }
-            }}></textarea>` : html`<div class="chat-queue__copy"><span class="chat-queue__text" title=${row.text}>${row.text}</span><span class="chat-queue__badge">${row.label}</span></div>`}
+            }}></textarea>` : html`<span class="chat-queue__text" title=${row.text}>${row.text}</span><span class="chat-queue__badge">${row.label}</span>`}</div>
           <span class="chat-queue__actions">
             ${row.editable && props.streaming && !compactionBlocks(props.compaction) && !editing ? html`<button class="chat-queue__action chat-queue__steer" type="button" aria-label="Steer queued message" @click=${() => props.onQueueSteer(row.id)}>${icons.arrowUp}<span>Steer</span></button>` : nothing}
             ${editing ? html`<button class="chat-queue__edit-submit" type="button" aria-label="Save queued message" @click=${props.onQueueEditSubmit}>${icons.check}</button><button class="chat-queue__edit-cancel" type="button" aria-label="Cancel edit" @click=${props.onQueueEditCancel}>${icons.close}</button>` : nothing}
@@ -2321,13 +3035,18 @@ function selectQuestionOption(form: HTMLFormElement, value: string) {
 
 function renderQuestion(props: HomeProps) {
   const question = props.question;
-  if (!question) return nothing;
-  if (question.method === "questionnaire") {
+  // An answered questionnaire stays for its fold, which is why it is looked up apart from the question in front.
+  const questionnaire = question?.method === "questionnaire" ? question
+    : question === undefined && props.resolvedQuestion?.method === "questionnaire" ? props.resolvedQuestion
+      : undefined;
+  if (questionnaire) {
     // Its previews' code blocks copy and wrap as the transcript's do.
-    return html`<div class="agent-chat__question-dock" aria-live="polite">
-      <hui-questionnaire-card .prompt=${question} .onAnswer=${props.onAnswerQuestion} .idPrefix=${sessionControlId(props, "questionnaire")}></hui-questionnaire-card>
+    return html`<div class="chat-question-dock" aria-live="polite">
+      <hui-questionnaire-card .prompt=${questionnaire} .onAnswer=${props.onAnswerQuestion}
+        .resolved=${question === undefined} .idPrefix=${sessionControlId(props, "questionnaire")}></hui-questionnaire-card>
     </div>`;
   }
+  if (!question) return nothing;
   const submit = (event: SubmitEvent) => {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
@@ -2354,7 +3073,7 @@ function renderQuestion(props: HomeProps) {
   const secret = question.method === "secret";
   const titleId = sessionControlId(props, "question-title");
   const reasonId = sessionControlId(props, "question-reason");
-  return html`<div class="agent-chat__question-dock" aria-live="polite">
+  return html`<div class="chat-question-dock" aria-live="polite">
     <form class="session-question-card chat-question-panel" data-testid="question-card" aria-labelledby=${titleId} @submit=${submit}
       @keydown=${(event: KeyboardEvent) => {
         if (event.key === "Escape") {
@@ -2494,9 +3213,11 @@ function botFaceState(props: HomeProps): BotFaceState {
   });
 }
 
-/** A bot's chat names the bot, its role, the worker it runs on and whether it is summarizing memory. */
+/** A bot's chat names the bot, its role, the worker it runs on and, last, whether it is summarizing memory. */
 function renderBotIdentity(bot: HomeBot, session: SessionView, face: BotFaceState) {
-  const status = bot.bot.memory?.waiting ? "Summarizing memory…" : sessionStatusLabel(session);
+  // The roster's precedence: a question or a failure outranks the memory, which outranks the ordinary status.
+  const activity = botActivity({ status: session.status, memory: bot.bot.memory, unread: false });
+  const status = activity === "summarizing" ? "Summarizing memory…" : sessionStatusLabel(session);
   const worker = bot.bot.worker;
   return html`<div class="transcript__identity chat-pane__crumbs bot-chat-identity">
     ${renderBotAvatar(bot.bot, "md", { state: face })}
@@ -2511,22 +3232,107 @@ function renderSessionStatus(status: string) {
   return html`<span role="status" aria-label=${`Session status: ${status}`}>${status}</span>`;
 }
 
+/** The bot that started this session, when the roster still holds it: a small face and "Started by <name>", leading to
+ * that bot's chat. A session with no creator, or one whose bot is gone, draws no chip at all. */
+function renderCreatorChip(props: HomeProps, session: SessionView) {
+  const createdBy = session.createdBy;
+  const open = props.onOpenBot;
+  const bot = createdBy && open ? props.bots?.find((candidate) => candidate.id === createdBy.id) : undefined;
+  if (!bot || !open) return nothing;
+  return html`<a
+    class="chat-pane__creator"
+    data-testid="chat-pane-creator"
+    href=${navigationPath({ kind: "bot", id: bot.id })}
+    aria-label=${`Started by ${bot.name}`}
+    @click=${(event: MouseEvent) => {
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      open(bot.id);
+    }}
+  ><span class="chat-pane__creator-face" aria-hidden="true">${renderBotAvatar(bot, "sm")}</span><span class="chat-pane__creator-label"><span class="chat-pane__creator-prefix">Started by </span><span class="chat-pane__creator-name">${bot.name}</span></span></a>`;
+}
+
+/** The open chat's title, or a phone's panel chooser where that stands, with the creator chip on the same line: the
+ * title keeps its ellipsis and the chip keeps a fixed slot. */
+function renderTitleLine(props: HomeProps, session: SessionView) {
+  const title = props.panelPicker ?? html`<h2 class="transcript__title chat-pane__session-title" data-testid="session-title" title=${session.title}>${session.title}</h2>`;
+  const creator = renderCreatorChip(props, session);
+  return creator === nothing ? title : html`<div class="chat-pane__title-line">${title}${creator}</div>`;
+}
+
+/** How the chip names the mode it runs in: the operator reads the same words the control offers. */
+const AUTONOMY_WORDS: Record<AutonomousMode, string> = { off: "", autonomous: "autonomous" };
+
+/** The chat header's Model·Reasoning chip: the way into the model list and, in the same popover, the Effort, Speed and
+ * Autonomy controls. It left the composer's bottom bar, which now holds attach, the context ring, dictate and one
+ * primary action, while the model and its reasoning stay one click away and the header says what the conversation runs
+ * on. */
+function renderModelChip(props: HomeProps) {
+  const live = props.connection === "live";
+  return html`<div class="chat-pane__model-chip" data-testid="chat-model-chip">
+    ${renderModelPicker({
+      models: props.models,
+      current: props.currentModel,
+      disabled: !live,
+      onSelect: props.onSelectModel,
+      reasoning: {
+        label: "Thinking",
+        level: props.thinking,
+        levels: props.currentModel?.thinkingLevels,
+        disabled: !live || props.opening,
+        onSelect: props.onSelectThinking,
+        ...(props.fast !== undefined && props.currentModel?.fast ? { fast: { on: props.fast, onSelect: props.onSelectFast } } : {}),
+        ...(props.autonomousMode === undefined ? {} : { autonomy: { mode: props.autonomousMode, onSelect: props.onSelectAutonomous, disabled: props.streaming } }),
+      },
+    })}
+  </div>`;
+}
+
+/** The composer's context ring, just before the microphone: HUI's Context Window card (its field, occupancy figure,
+ * estimated split, room left and Compact now), the latest request's own speed and timings, and the spend. It is a
+ * composer picker, so its popover opens above the bar rather than below its trigger. */
+function renderContextChip(props: HomeProps) {
+  return html`<div class="agent-chat__composer-context" data-testid="chat-context-chip">
+    ${renderContextPicker({
+      usage: props.usage,
+      currentModel: props.currentModel,
+      compaction: props.compaction,
+      onCompact: props.connection !== "live" || props.streaming || props.compaction?.status === "running" ? undefined : props.onCompact,
+      compactable: !props.session?.bot,
+      botCost: props.botCost,
+      modelMetric: props.modelMetric,
+    })}
+  </div>`;
+}
+
+/** Suggested tasks sit at the transcript's live edge, so the header's flag is
+ * the way back to them once they scroll out of sight. */
+function renderSuggestedTasksToggle(props: HomeProps) {
+  const count = props.taskSuggestions?.suggestions.length ?? 0;
+  if (!count) return nothing;
+  const label = `${count} suggested ${count === 1 ? "task" : "tasks"}`;
+  return html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn chat-suggestions-toggle" aria-label=${label} data-hui-tooltip=${label} @click=${props.onScrollToBottom}>${huiIcons.flag}<span class="chat-suggestions-toggle__badge" aria-hidden="true">${count}</span></button>`;
+}
+
 function renderHeader(props: HomeProps, session: SessionView) {
-  return html`
-    <header class="transcript__head chat-pane__header" tabindex="-1" data-testid="chat-header" draggable=${props.paneMovable ? "true" : "false"}>
+  return html`    <header class="transcript__head chat-pane__header" tabindex="-1" data-testid="chat-header" draggable=${props.paneMovable ? "true" : "false"}>
       <div class="chat-pane__header-leading">
-        ${renderPaneMoveHandle(props.paneMovable)}
         ${props.mobileNavLayout ? html`<button
           class="btn btn--ghost btn--icon chat-icon-btn chat-pane__nav-toggle"
           type="button"
           aria-label="Open navigation"
           aria-controls="primary-navigation-drawer"
           aria-expanded="false"
-          @click=${toggleNavigationDrawer}
+          @click=${(event: Event) => {
+            // Navigation leads the row and dismisses Run status in the same tap.
+            dismissRunStatusPanel(sessionControlId(props, "run-status"));
+            toggleNavigationDrawer(event);
+          }}
         >${icons.menu}</button>` : nothing}
+        ${renderPaneMoveHandle(props.paneMovable)}
         ${props.renaming ? renderSessionEditor(props, session) : props.bot ? renderBotIdentity(props.bot, session, botFaceState(props)) : html`<div class="transcript__identity chat-pane__crumbs ${props.panelPicker ? "chat-pane__crumbs--picker" : ""}">
           <span class="session-row__dot" data-status=${session.status} aria-hidden="true"></span>
-          ${props.panelPicker ?? html`<h2 class="transcript__title chat-pane__session-title" data-testid="session-title" title=${session.title}>${session.title}</h2>`}
+          ${renderTitleLine(props, session)}
           <span class="transcript__meta" title=${session.cwd}>
             ${session.parentId ? "Subagent" : session.tool}${session.worker ? ` on ${session.worker.name}` : ""} · ${sessionGroupLabel(session.group)} · ${renderSessionStatus(props.savedCopy ? "Saved copy" : sessionStatusLabel(session))}
           </span>
@@ -2541,45 +3347,58 @@ function renderHeader(props: HomeProps, session: SessionView) {
       </div>
       <div class="chat-pane__header-trailing">
         <div class="chat-pane__actions chat-pane__header-actions">
-          ${props.bot && props.call ? renderCallButton({ botName: props.bot.bot.name, inCall: props.call.inCall, onCall: props.call.onCall }) : nothing}
+          ${!props.bot && props.session && props.factorySend?.enabled
+            ? html`<button type="button" class="btn btn--ghost btn--sm session-history-action" data-testid="send-to-factory-button"
+                ?disabled=${props.factorySend.phase === "drafting"}
+                @click=${() => props.session && props.factorySend?.onSend(props.session.id)}>
+                <span class="session-history-action__label">Send to Factory</span>
+              </button>`
+            : nothing}
+          ${renderSuggestedTasksToggle(props)}
+          ${renderModelChip(props)}
+          ${props.bot ? nothing : renderRunStatus({
+            id: sessionControlId(props, "run-status"),
+            session,
+            loading: props.opening || session.status === "starting",
+            subagents: props.subagents,
+            ...(props.watchers ? { watchers: props.watchers } : {}),
+            streaming: props.streaming,
+            waiting: Boolean(props.question),
+            sending: props.sending,
+            connectionLive: props.connection === "live",
+            goalPanel: props.goalPanel,
+            progressRefresh: props.progressRefresh,
+            onRecomputeProgress: props.onRecomputeProgress,
+            onGoalChange: props.onGoalChange,
+            onGoalEdit: props.onGoalEdit,
+            onGoalSave: props.onGoalSave,
+            onGoalCancelEdit: props.onGoalCancelEdit,
+            onSelectSubagent: props.onSelectSubagent,
+            childSessions: props.childSessions,
+            panelOpen: props.runStatusPanelOpen,
+            onPanelOpenChange: props.onRunStatusPanelOpenChange,
+          })}
           ${props.bot ? html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn bot-panel-toggle"
             aria-label=${props.bot.panelOpen ? "Hide the bot panel" : "Show the bot panel"} title="Bot panel"
             aria-expanded=${String(props.bot.panelOpen)} aria-controls=${props.bot.panelOpen ? props.bot.panelId : nothing}
-            @click=${props.bot.onTogglePanel}>${icons.panelRightOpen}</button>` : nothing}
-          ${props.bot?.onAction ? renderBotHeaderMenu(props.bot) : nothing}
-          ${props.onOpenBrowser ? html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn chat-open-browser" aria-label="Open browser view" data-hui-tooltip="Open browser view" ?disabled=${props.connection !== "live"} @click=${props.onOpenBrowser}>${icons.globe}</button>` : nothing}
-          ${props.onOpenTerminal ? html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn" aria-label="Open terminal" title="Open terminal" ?disabled=${props.connection !== "live" || props.terminalOpening} @click=${props.onOpenTerminal}>${icons.squareTerminal}</button>` : nothing}
+            @click=${props.bot.onTogglePanel}>${icons.panelRightOpen}${!props.bot.panelOpen && props.bot.indicator
+              ? html`<span class="bot-panel-toggle__dot" data-tone=${props.bot.indicator} aria-hidden="true"></span>` : nothing}</button>` : nothing}
           ${session.tool === "pi" ? html`<button type="button" class="btn btn--ghost btn--sm session-history-action" ?disabled=${props.connection !== "live" || props.opening || props.streaming || props.continuing || props.transcript.length === 0} @click=${props.onContinue} aria-label="Continue without a prompt">
             <span class="session-history-action__icon">${continueIcon}</span><span class="session-history-action__label">${props.continuing ? "Continuing…" : "Continue"}</span>
           </button>` : nothing}
-          ${props.onSplitPane ? props.onClosePane ? html`
-            <button type="button" class="btn btn--ghost btn--icon chat-icon-btn chat-pane__split-down" aria-label="Split down" title="Split down" @click=${() => props.onSplitPane?.("down")}>${icons.panelBottomOpen}</button>
-            <button type="button" class="btn btn--ghost btn--icon chat-icon-btn chat-pane__split-right" aria-label="Split right" title="Split right" @click=${() => props.onSplitPane?.("right")}>${icons.panelRightOpen}</button>
-            <wa-dropdown class="chat-pane__split-menu" placement="bottom-end" @wa-select=${(event: CustomEvent<{ item: HTMLElement }>) => {
-              const direction = event.detail.item.getAttribute("value");
-              // WA restores trigger focus after wa-select; split only after
-              // that restoration so it cannot reactivate the source pane.
-              if (direction === "down" || direction === "right") queueMicrotask(() => props.onSplitPane?.(direction));
-            }}>
-              <button slot="trigger" type="button" class="btn btn--ghost btn--icon chat-icon-btn" aria-label="Pane actions" title="Pane actions">${icons.moreHorizontal}</button>
-              <wa-dropdown-item value="down">Split down</wa-dropdown-item>
-              <wa-dropdown-item value="right">Split right</wa-dropdown-item>
-            </wa-dropdown>
-          ` : html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn chat-open-split-view" aria-label="Open split view" title="Open split view" @click=${() => props.onSplitPane?.("right")}>${icons.columns2}</button>` : nothing}
-            ${props.onClosePane ? html`
-              <button
-                type="button"
-                class="btn btn--ghost btn--icon chat-icon-btn chat-pane__close-pane"
-                aria-label="Close session pane"
-                title="Close session pane"
-                @click=${props.onClosePane}
-              >${icons.close}</button>
-            ` : nothing}
+          ${props.onClosePane ? html`
+            <button
+              type="button"
+              class="btn btn--ghost btn--icon chat-icon-btn chat-pane__close-pane"
+              aria-label="Close session pane"
+              title="Close session pane"
+              @click=${props.onClosePane}
+            >${icons.close}</button>
+          ` : nothing}
         </div>
       </div>
     </header>
     ${renderDeleteConfirmation(props, session)}
-    ${props.terminalError ? html`<p class="hui-terminal-error" role="alert">${props.terminalError}</p>` : nothing}
   `;
 }
 
@@ -2594,6 +3413,8 @@ function projectedRows(transcript: readonly TranscriptItem[]): readonly ChatProj
 function renderTranscript(props: HomeProps, session: SessionView) {
   const rows = projectedRows(props.transcript);
   const start = transcriptWindowStart(rows.length, props.transcriptWindowStart);
+  const loadingConversation = props.opening || session.status === "starting";
+  const markers = loadingConversation ? [] : conversationMarkers(rows);
   const reveal = (messageId: string) => {
     const row = rowOfMessage(rows, messageId);
     return row >= 0 && row < start ? props.onShowEarlier(row) : undefined;
@@ -2606,41 +3427,23 @@ function renderTranscript(props: HomeProps, session: SessionView) {
           <div class="chat-split-container">
             <div class="chat-main">
               <div class="chat-main__conversation-column">
-                ${renderNote(props)}
-                ${props.offlineSupported === false ? html`<p class="transcript__note" role="status">Offline reload needs HTTPS or localhost.</p>` : nothing}
+                ${props.powerNotice ? renderPowerNotice({ ...props.powerNotice, inert: false }) : nothing}
                 ${session.status === "error" && !props.worktreeError
                   ? html`<div class="chat-error" role="alert"><div class="chat-error__content">The runtime could not start.</div><button type="button" class="btn btn--sm retry-session" @click=${props.onRetry}>Retry session</button></div>`
                   : nothing}
                 <div class="chat-main__conversation">
-                  ${props.taskSuggestions?.suggestions.length ? html`<div class="chat-gutter-stack">${renderTaskSuggestionCard(props.taskSuggestions)}</div>` : nothing}
+                  ${stickyPrompt({ prompts: markers.filter((marker) => marker.role === "user"), onNavigate: props.onTranscriptNavigate })}
                   <div class="chat-thread chat-thread--direct" role="log" aria-live="off" aria-relevant="additions" tabindex="0" data-testid="transcript" data-window-start=${start}
                     @scroll=${(event: Event) => props.onTranscriptScroll(event.currentTarget as HTMLElement)}>
-                    ${positionRail({ sessionId: session.id, markers: props.opening || session.status === "starting" ? [] : conversationMarkers(rows), onNavigate: props.onTranscriptNavigate, onReveal: reveal })}
-                    <div class="chat-thread-inner" data-hui-files-session=${props.fileLinks ? session.id : nothing} ${markdownBlocks()}>${renderTranscriptBody(props, rows, start)}${props.watchers ? renderWatcherActivity(props.watchers) : nothing}</div>
+                    ${positionRail({ sessionId: session.id, markers, onNavigate: props.onTranscriptNavigate, onReveal: reveal })}
+                    <div class="chat-thread-inner" data-hui-session=${session.id} data-hui-files-session=${props.fileLinks ? session.id : nothing} ${markdownBlocks()}>${renderTranscriptBody(props, rows, start)}${renderQuestion(props)}${props.taskSuggestions ? renderTaskSuggestions(props.taskSuggestions) : nothing}</div>
                   </div>
                 </div>
                 <div class="chat-scroll-to-bottom-wrap"><button type="button" class="chat-scroll-to-bottom" data-visible=${String(props.showScrollToBottom)} ?inert=${!props.showScrollToBottom} aria-hidden=${String(!props.showScrollToBottom)} @click=${props.onScrollToBottom} aria-label="Scroll to latest">${icons.arrowDown}</button></div>
-                ${renderSubagentActivity(props)}
                 ${renderComposer(props)}
               </div>
             </div>
-            ${props.sideChat ? html`
-              <aside class="chat-session-rail" aria-label="Side chat">
-                <header class="chat-session-rail__header">
-                  <div><strong>Side chat</strong><span>Ephemeral · ${props.sideChat.model || "utility model"}</span></div>
-                  <button type="button" class="btn btn--ghost btn--icon chat-icon-btn" aria-label="Close side chat" @click=${props.onCloseSideChat}>${icons.close}</button>
-                </header>
-                <div class="chat-session-rail__thread" role="status" aria-live="polite">
-                  <div class="chat-session-rail__question">${props.sideChat.question}</div>
-                  ${props.sideChat.loading
-                    ? html`<div class="chat-working-indicator"><span class="chat-working-indicator__mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Asking utility model…</span></div>`
-                    : props.sideChat.error
-                      ? html`<div class="chat-session-rail__error" role="alert">${props.sideChat.error}</div>`
-                      : html`<div class="chat-session-rail__answer">${renderMarkdown(props.sideChat.answer)}</div>`}
-                </div>
-                <p class="chat-session-rail__note">This exchange is not added to the main transcript.</p>
-              </aside>
-            ` : nothing}
+            ${props.sideChatRail ? html`<hui-side-chat-view class="chat-session-rail" rail role="complementary" aria-label="Side chat" .sessionId=${session.id}></hui-side-chat-view>` : nothing}
           </div>
         </div>
       </div>

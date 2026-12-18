@@ -1,12 +1,12 @@
 import { expectTypeOf, test } from "vitest";
 import type * as Api from "../api/sessions.ts";
+import type * as SessionEvents from "../api/session-events.ts";
 import type { SessionPullRequest } from "../api/github.ts";
 import type { SubagentRecord } from "./sessions.ts";
+import type { SubagentTaskView } from "./live-sessions.ts";
+import type { SubagentStep } from "./subagent-steps.ts";
 
 type LegacySessionStatus = "idle" | "running" | "waiting" | "starting" | "error" | "reconnecting" | "disconnected";
-type LegacySessionStage = "investigation" | "implementation" | "testing" | "done";
-type LegacySessionStageSource = "operator" | "agent" | "pullRequest";
-type LegacySessionStageOrigin = LegacySessionStageSource | "default";
 type LegacyWorktreeProgress = {
   phase: "naming" | "preparing" | "checkout" | "filtering" | "finalizing";
   percent?: number;
@@ -33,6 +33,13 @@ type LegacySessionView = {
   runtime?: { active: true; memoryBytes?: number; bootDurationMs?: number };
   interrupted?: true;
   runFailed?: true;
+  question?: {
+    id: string;
+    method: "select" | "confirm" | "input" | "editor" | "secret" | "questionnaire";
+    title: string;
+    options?: string[];
+  };
+  failure?: string;
   background?: true;
   model?: string;
   thinking?: string;
@@ -43,8 +50,6 @@ type LegacySessionView = {
   parentId?: string;
   subagent?: Omit<SubagentRecord, "task" | "summary">;
   bot?: { id: string; handle: string; name: string };
-  stage: LegacySessionStage;
-  stageOrigin: LegacySessionStageOrigin;
   createdAt: string;
   updatedAt: string;
 };
@@ -54,7 +59,7 @@ type LegacyLayout = (Omit<LegacySessionGroup<never>, "sessions"> & { ids: string
 type LegacySessionListUpdate = { revision: number; groups?: LegacyLayout; upserts: LegacySessionView[] };
 
 type LegacyQuestionnaireOption = { label: string; description: string; preview?: string };
-type LegacyQuestionnaireQuestion = { header: string; question: string; multiSelect: boolean; options: LegacyQuestionnaireOption[] };
+type LegacyQuestionnaireQuestion = { header: string; question: string; multiSelect: boolean; options: LegacyQuestionnaireOption[]; input: "options" | "slider" | "text"; min?: number; max?: number; step?: number; unit?: string; placeholder?: string };
 type LegacyQuestionnaireAnswer = { header: string; question: string; selected: string[]; preview?: string };
 type LegacyQuestionnaireResult = { cancelled: boolean; answers: LegacyQuestionnaireAnswer[]; timedOut?: true; timeoutMinutes?: number };
 
@@ -72,12 +77,6 @@ type LegacyTranscriptMetrics = {
 test("the session schemas preserve their existing server types", () => {
   expectTypeOf<LegacySessionStatus>().toMatchTypeOf<Api.SessionStatus>();
   expectTypeOf<Api.SessionStatus>().toMatchTypeOf<LegacySessionStatus>();
-  expectTypeOf<LegacySessionStage>().toMatchTypeOf<Api.SessionStage>();
-  expectTypeOf<Api.SessionStage>().toMatchTypeOf<LegacySessionStage>();
-  expectTypeOf<LegacySessionStageSource>().toMatchTypeOf<Api.SessionStageSource>();
-  expectTypeOf<Api.SessionStageSource>().toMatchTypeOf<LegacySessionStageSource>();
-  expectTypeOf<LegacySessionStageOrigin>().toMatchTypeOf<Api.SessionStageOrigin>();
-  expectTypeOf<Api.SessionStageOrigin>().toMatchTypeOf<LegacySessionStageOrigin>();
   expectTypeOf<LegacyWorktreeProgress>().toMatchTypeOf<Api.WorktreeProgress>();
   expectTypeOf<Api.WorktreeProgress>().toMatchTypeOf<LegacyWorktreeProgress>();
   expectTypeOf<SubagentRecord>().toMatchTypeOf<Api.SessionSubagent>();
@@ -94,4 +93,11 @@ test("the session schemas preserve their existing server types", () => {
   expectTypeOf<Api.QuestionnaireResult>().toMatchTypeOf<LegacyQuestionnaireResult>();
   expectTypeOf<LegacyTranscriptMetrics>().toMatchTypeOf<Api.TranscriptMetrics>();
   expectTypeOf<Api.TranscriptMetrics>().toMatchTypeOf<LegacyTranscriptMetrics>();
+});
+
+test("the session event schemas match the server's own snapshot, monitor and step types", () => {
+  expectTypeOf<SubagentStep>().toMatchTypeOf<SessionEvents.SubagentStep>();
+  expectTypeOf<SessionEvents.SubagentStep>().toMatchTypeOf<SubagentStep>();
+  expectTypeOf<SubagentTaskView>().toMatchTypeOf<SessionEvents.SubagentTaskView>();
+  expectTypeOf<SessionEvents.SubagentTaskView>().toMatchTypeOf<SubagentTaskView>();
 });

@@ -63,6 +63,25 @@ test("a bot's chat goes without what the operator turned off, and without its ow
   assert.equal(access.botMayCall(off(["request_access", "load_skill"]), "request_access"), true, "its own tools can't be turned off");
 });
 
+test("bot_admin is HUI's bot maker's own tool: only a host that says so offers it, and it is never a switch", () => {
+  const offer = ["read", "bash", "message_bot", "routines", "bot_admin", "request_access", "load_skill"].map((name) => ({ name }));
+  const plan = (context: { configure?: boolean } = {}, lists: BotAccess = NONE) => access.planBotTools(offer, lists, { memory: [], skillsOn: 1, skillsOff: 0, ...context });
+  // Nothing off and one skill on, read and bash kept: only its own tools it has no use for are removed.
+  // Omitted (a worker's host, which has no roster) is the same as false: nobody else is offered it.
+  assert.deepEqual(names(plan().removed), ["bot_admin", "request_access", "load_skill"]);
+  assert.deepEqual(names(plan({ configure: false }).removed), ["bot_admin", "request_access", "load_skill"]);
+  assert.deepEqual(names(plan({ configure: true }).removed), ["request_access", "load_skill"], "HUI's bot maker keeps it");
+  assert.deepEqual(names(plan({ configure: true }).listable), ["read", "bash", "message_bot", "routines"], "never a switch in anyone's list");
+  assert.deepEqual(names(plan({ configure: true }, off(["bot_admin"])).removed), ["bot_admin", "request_access", "load_skill"], "an explicit entry takes it away");
+  // One of a bot's own tools, so the bridge lets the call through and the gateway refuses a caller that may not.
+  assert.ok(access.BOT_OWN_TOOLS.includes("bot_admin"));
+  assert.equal(access.botMayCall(NONE, "bot_admin"), true);
+  assert.equal(access.botMayCall(off(["bot_admin"]), "bot_admin"), true);
+  // Never in the always-on list every bot's chat carries: the entry belongs to the one bot (`service.catalog`).
+  assert.equal(access.BOT_ALWAYS_ON.some((tool) => tool.name === "bot_admin"), false);
+  assert.equal(access.BOT_TOOLS["bot_admin"]?.label, "Manage bots", "the entry its catalog describes it with");
+});
+
 test("skills are named by name and source, bundled ones by their stable preference path", () => {
   const bundled = bundledSkills[0];
   assert.deepEqual(access.skillRef({ name: bundled.name, filePath: bundled.path }), { name: bundled.name, path: bundled.preferencePath });
@@ -416,8 +435,8 @@ test("a bot has every tool and skill a session in its directory has until the op
   const { id, session } = await f.bot(NONE);
   assert.equal(plainTools.at(-1), "message_bot", "a session tags bots too");
   assert.deepEqual(names((await session.inspect()).tools), [...plainTools, "write_soul", "update_user", "update_memory", "set_profile", "triggers", "routines"], "every tool, message_bot, its soul and profile tools, its triggers and its routines");
-  assert.deepEqual((await (await f.host.open()).snapshot(AgentDoc, id, durableContext))?.tools, { remove: ["notify_user", "request_access", "load_skill"] },
-    "its own tools wait until it has a use for them, and the notification tool until Settings turns it on");
+  assert.deepEqual((await (await f.host.open()).snapshot(AgentDoc, id, durableContext))?.tools, { remove: ["notify_user", "factory_advance", "factory_loop_back", "factory_record_artifact", "factory_escalate", "bot_admin", "request_access", "load_skill"] },
+    "its own tools wait until it has a use for them, the notification tool until Settings turns it on, and the four Factory lane tools until it leads a lane");
   assert.deepEqual(names(session.botOffer()), [...plainTools, "triggers", "routines"], "the operator can turn off any of them but its essentials");
   assert.deepEqual(session.botOffer().find((tool) => tool.name === "triggers"), {
     name: "triggers", label: "Triggers", description: "List and remove its own triggers: what its listeners report wakes it", group: "bots", source: "HUI", powerful: false,
@@ -441,7 +460,7 @@ test("what the operator turns off leaves a bot's offer, extension tools included
   const tools = names((await session.inspect()).tools);
   for (const name of ["bash", "fixture_other", "terminal", "load_skill"]) assert.ok(!tools.includes(name), name);
   for (const name of ["read", "write", "fixture_echo", "sessions_spawn", "message_bot", "request_access"]) assert.ok(tools.includes(name), name);
-  assert.deepEqual((await (await f.host.open()).snapshot(AgentDoc, id, durableContext))?.tools, { remove: ["notify_user", "bash", "terminal", "fixture_other", "load_skill"] }, "removed by name");
+  assert.deepEqual((await (await f.host.open()).snapshot(AgentDoc, id, durableContext))?.tools, { remove: ["notify_user", "factory_advance", "factory_loop_back", "factory_record_artifact", "factory_escalate", "bash", "terminal", "fixture_other", "bot_admin", "load_skill"] }, "removed by name");
   await session.prompt("plain turn");
   await settledWith(session, answered("Fixture response"));
   const [first] = await requests(f.log);
@@ -650,7 +669,7 @@ test("a bot's prompt and /skill: offer only the skills that are on; a session in
   assert.doesNotMatch(system, /<name>beta<\/name>/u, "a skill that is off is not in the prompt");
   assert.match(system, /Skills:\\n- beta: Beta procedures\./u);
   const commands = (await session.listCommands()).filter((command) => command.source === "skill").map((command) => command.name);
-  assert.deepEqual(commands, ["skill:alpha", "skill:cost-investigation", "skill:create-verification-skill", "skill:git-selective-staging", "skill:visualize"]);
+  assert.deepEqual(commands, ["skill:alpha", "skill:automate-me", "skill:browser", "skill:build-hui-extension", "skill:cost-investigation", "skill:create-formal-verification-skill", "skill:create-verification-skill", "skill:factory-implement", "skill:factory-plan", "skill:factory-pr", "skill:factory-review", "skill:factory-shepherd", "skill:factory-verify", "skill:git-selective-staging", "skill:maintain-formal-verification-skill", "skill:maintain-verification-skill", "skill:visualize"]);
   await session.prompt("/skill:beta please");
   await settledWith(session, () => replies(session) >= 2);
   await session.prompt("/skill:alpha please");
@@ -661,7 +680,7 @@ test("a bot's prompt and /skill: offer only the skills that are on; a session in
   assert.match(users[1]!, /<skill name=\\"alpha\\"[^]*SKILL_BODY_ALPHA[^]*please/u);
 
   const plainCommands = (await plain.listCommands()).filter((command) => command.source === "skill").map((command) => command.name);
-  assert.deepEqual(plainCommands.sort(), ["skill:alpha", "skill:beta", "skill:cost-investigation", "skill:create-verification-skill", "skill:git-selective-staging", "skill:visualize"]);
+  assert.deepEqual(plainCommands.sort(), ["skill:alpha", "skill:automate-me", "skill:beta", "skill:browser", "skill:build-hui-extension", "skill:cost-investigation", "skill:create-formal-verification-skill", "skill:create-verification-skill", "skill:factory-implement", "skill:factory-plan", "skill:factory-pr", "skill:factory-review", "skill:factory-shepherd", "skill:factory-verify", "skill:git-selective-staging", "skill:maintain-formal-verification-skill", "skill:maintain-verification-skill", "skill:visualize"]);
   await plain.prompt("plain session turn");
   await settledWith(plain, answered("Fixture response"));
   assert.match(JSON.stringify((await requests(f.log)).at(-1)?.system), /<name>alpha<\/name>[^]*<name>beta<\/name>/u);
@@ -688,7 +707,7 @@ test("a bot with neither read nor bash loads its skills with load_skill, which r
   assert.equal(notes, "NOTES_ALPHA\n");
   assert.equal(escape, "../beta/SKILL.md is not a file inside the alpha skill's directory.");
   assert.equal(other, "The operator turned off the beta skill. Ask for it with request_access if the job needs it.");
-  assert.equal(unknown, "You have no skill named \"gamma\". Your skills: alpha, cost-investigation, create-verification-skill, git-selective-staging, visualize.");
+  assert.equal(unknown, "You have no skill named \"gamma\". Your skills: alpha, automate-me, browser, build-hui-extension, cost-investigation, create-formal-verification-skill, create-verification-skill, factory-implement, factory-plan, factory-pr, factory-review, factory-shepherd, factory-verify, git-selective-staging, maintain-formal-verification-skill, maintain-verification-skill, visualize.");
 });
 
 test("a skill turned back on through request_access is in the next request's prompt", { timeout: 60_000 }, async (t) => {
@@ -716,7 +735,7 @@ test("the conversations port writes the lists in the creating commit, reads and 
   assert.ok(builtin.tools.some((tool) => tool.name === "bash") && builtin.tools.some((tool) => tool.name === "message_bot"));
   assert.ok(!builtin.tools.some((tool) => tool.name === "fixture_echo"), "no chat runs yet: no extension's tools");
   assert.ok(!builtin.tools.some((tool) => ["write_soul", "update_user", "update_memory", "set_profile", "request_access", "load_skill"].includes(tool.name)), "a bot's own tools are never offered");
-  assert.deepEqual(builtin.alwaysOn.map((tool) => tool.name), ["write_soul", "update_user", "update_memory", "set_profile", "request_access", "load_skill", "zoom", "date"]);
+  assert.deepEqual(builtin.alwaysOn.map((tool) => tool.name), ["write_soul", "update_user", "update_memory", "set_profile", "request_access", "load_skill", "zoom", "date", "search_chat"]);
   const bundled = builtin.skills.find((skill) => skill.name === "create-verification-skill");
   assert.equal(bundled?.source, "HUI defaults");
   assert.equal(bundled?.path, "hui:skill:create-verification-skill", "a bundled skill by its stable path");

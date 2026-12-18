@@ -1,0 +1,592 @@
+/* One activity trail per stretch of activity (src/views/chat/reasoning-summary.ts over
+src/lib/reasoning-summary.ts): a flat one-line WAI-ARIA disclosure whose button carries the chevron, the breathing H
+mark and <hui-working-label> while the stretch is live (the working status the chat would otherwise draw again below it)
+or the settled sentence and a failed pill, and nothing else while it stays closed; its opened body holds the proved
+chips row above the attributed Models list — provider mark, name, four-bar effort meter, tensed role word, time,
+proportional mini step bar and facts — above the Steps list that opens each step's own reasoning, error or tool card
+body. No card chrome behind the trail, every kind colored by its own palette variable, no blur behind anything, and
+reduced motion turns every shimmer and transition off. */
+.chat-activity-trail {
+  --rs-kind-reasoning: #a78bfa;
+  --rs-kind-read: #60a5fa;
+  --rs-kind-edit: #f59e0b;
+  --rs-kind-write: #f46d43;
+  --rs-kind-search: #22d3ee;
+  --rs-kind-run: #34d399;
+  --rs-kind-fetch: #38bdf8;
+  --rs-kind-browser: #818cf8;
+  --rs-kind-other: #94a3b8;
+  --rs-kind-error: var(--danger);
+  container-type: inline-size;
+  container-name: chat-activity-trail;
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 13px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-activity-trail [data-kind="reasoning"] { --rs-kind-color: var(--rs-kind-reasoning); }
+.chat-activity-trail [data-kind="read"] { --rs-kind-color: var(--rs-kind-read); }
+.chat-activity-trail [data-kind="edit"] { --rs-kind-color: var(--rs-kind-edit); }
+.chat-activity-trail [data-kind="write"] { --rs-kind-color: var(--rs-kind-write); }
+.chat-activity-trail [data-kind="search"] { --rs-kind-color: var(--rs-kind-search); }
+.chat-activity-trail [data-kind="run"] { --rs-kind-color: var(--rs-kind-run); }
+.chat-activity-trail [data-kind="fetch"] { --rs-kind-color: var(--rs-kind-fetch); }
+.chat-activity-trail [data-kind="browser"] { --rs-kind-color: var(--rs-kind-browser); }
+.chat-activity-trail [data-kind="other"] { --rs-kind-color: var(--rs-kind-other); }
+.chat-activity-trail [data-kind="error"] { --rs-kind-color: var(--rs-kind-error); }
+
+/* The trail is a WAI-ARIA disclosure: its button turns the chevron as it shuts and back as it opens. */
+.chat-activity-trail:not([data-open]) .chat-activity-group__icon { transform: rotate(-90deg); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .chat-activity-trail .chat-activity-group__icon { transition: transform var(--duration-fast) var(--ease-out); }
+}
+
+/* A plain button owns the disclosure: no native chrome, the trail's own ink and a visible focus ring. */
+button.chat-activity-trail__head {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+}
+
+button.chat-activity-trail__head:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The disclosure line: one flat borderless row whose label ellipsises and whose failed pill and clock keep their whole
+width. */
+.chat-activity-trail__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  padding: 5px 0;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+/* The trail's label carries the activity group's own specificity so the pinned tool-card sheet's
+   `.chat-group--activity .chat-activity-group__label { color: inherit; }` cannot swallow its ink or the live shimmer. */
+.chat-group--activity .chat-activity-trail__label {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: color-mix(in srgb, var(--text) 88%, transparent);
+  font-size: 13px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The live line: the breathing H mark and the rolling working label the chat used to draw on a row of its own, with
+the running call, the ticking clock and what the stretch counted beside them on that same line. The label and the call
+shrink and ellipsise, so even a 390px phone never scrolls sideways. */
+.chat-activity-trail__head--live {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.chat-activity-trail__working {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.chat-activity-trail__working .hui-working-label__line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-activity-trail__detail {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: color-mix(in srgb, var(--text) 88%, transparent);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-activity-trail__sep {
+  margin-right: 5px;
+  color: color-mix(in srgb, var(--muted) 70%, transparent);
+}
+
+.chat-activity-trail__total,
+.chat-activity-trail__counts {
+  flex: none;
+  color: var(--muted);
+  font-size: calc(var(--control-ui-text-xs) + 0.5px);
+  white-space: nowrap;
+}
+
+/* A phone's line keeps the label, the call and the clock, and drops the repeated kind counts. */
+@container chat-activity-trail (max-width: 430px) {
+  .chat-activity-trail__counts { display: none; }
+}
+
+/* A failed call is named on the summary line itself, never only inside the fold: the pill carries the danger colour and
+its count stays whole, so the label's ellipsis never eats it and it never reads as part of the clock. */
+.chat-activity-trail__failed {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--danger) 42%, transparent);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.chat-activity-trail__failed-mark {
+  display: inline-flex;
+  align-items: center;
+}
+
+.chat-activity-trail__failed-mark svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* The chips a stretch's calls proved: its file, its pull requests and issues and the sessions it named, opening the
+body of the opened fold, so a closed trail is its one summary line and no click inside the row can ever toggle it. A
+stretch that proved none draws no chip row at all. */
+.chat-activity-trail__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 0 6px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+/* The Models list right under the chips row keeps one hairline for the opened body rather than drawing a second. */
+.chat-activity-trail__chips + .chat-reasoning-summary__models {
+  border-top: 0;
+}
+
+/* The fold's body: the Models list above the Steps region. The trail owns the scroll: its Steps region caps and scrolls
+on its own, so the body itself never adds a second scrollbar around the model cards. */
+.chat-activity-trail > .chat-activity-group__body {
+  max-height: none;
+  overflow-y: visible;
+  padding-bottom: 2px;
+}
+
+/* Models: one borderless row per model the transcript attributed work to — provider mark, name, four-bar effort meter,
+tensed role word and time — with its proportional mini step bar and facts directly visible below the header. */
+.chat-reasoning-summary__models {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 0 6px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  list-style: none;
+}
+
+/* A borderless row lined up with the step rows below: same inline padding as .chat-reasoning-summary__step-toggle, so
+provider marks and step icons share one left edge. */
+.chat-reasoning-summary__model-item {
+  min-width: 0;
+  padding: 4px 6px;
+}
+
+.chat-reasoning-summary__model {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 20px;
+}
+
+.chat-reasoning-summary__provider {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--border) 45%, transparent);
+  overflow: hidden;
+}
+
+.chat-reasoning-summary__provider-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.chat-reasoning-summary__provider-icon.provider-brand-icon--fallback {
+  font-size: 9px;
+}
+
+.chat-reasoning-summary__provider-fallback {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.chat-reasoning-summary__model-name {
+  overflow: hidden;
+  color: color-mix(in srgb, var(--text) 92%, transparent);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-reasoning-summary__effort {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+}
+
+.chat-reasoning-summary__effort i {
+  display: block;
+  width: 3px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--muted) 30%, transparent);
+}
+
+.chat-reasoning-summary__effort i:nth-child(1) { height: 4px; }
+.chat-reasoning-summary__effort i:nth-child(2) { height: 6px; }
+.chat-reasoning-summary__effort i:nth-child(3) { height: 9px; }
+.chat-reasoning-summary__effort i:nth-child(4) { height: 12px; }
+.chat-reasoning-summary__effort i[data-on] { background: var(--accent); }
+
+.chat-reasoning-summary__role {
+  color: var(--muted);
+  font-size: calc(var(--control-ui-text-xs) + 0.5px);
+  white-space: nowrap;
+}
+
+.chat-reasoning-summary__time {
+  color: var(--muted);
+  font-size: calc(var(--control-ui-text-xs) + 0.5px);
+  white-space: nowrap;
+}
+
+.chat-reasoning-summary__model-details {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.chat-reasoning-summary__mini-bar {
+  display: flex;
+  gap: 2px;
+  height: 5px;
+  border-radius: var(--radius-full);
+  overflow: hidden;
+  background: color-mix(in srgb, var(--border) 45%, transparent);
+}
+
+.chat-reasoning-summary__mini-segment {
+  flex: var(--rs-grow, 1) 1 0;
+  min-width: 4px;
+  border-radius: var(--radius-full);
+  background: var(--rs-kind-color, var(--muted));
+}
+
+.chat-reasoning-summary__model-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin: 0;
+  color: var(--muted);
+  font-size: calc(var(--control-ui-text-xs) + 0.5px);
+}
+
+.chat-reasoning-summary__model-facts span + span::before {
+  content: "·";
+  margin-right: 8px;
+  color: color-mix(in srgb, var(--muted) 60%, transparent);
+}
+
+/* The Steps list the fold opens: one capped, focusable scroll region that opens at its end, with one row per step in
+transcript order. Only an open fold draws rows; a closed trail draws none. */
+.chat-reasoning-summary__steps {
+  max-height: min(420px, 58vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  padding: 4px 0;
+  font-size: calc(var(--control-ui-text-sm) + 2px);
+  line-height: 1.5;
+}
+
+.chat-reasoning-summary__steps:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.chat-reasoning-summary__steps > ol {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-reasoning-summary__step { min-width: 0; }
+
+.chat-reasoning-summary__step-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-reasoning-summary__step-toggle:hover,
+.chat-reasoning-summary__step-toggle:focus-visible {
+  background: color-mix(in srgb, var(--panel-hover) 55%, transparent);
+}
+
+.chat-reasoning-summary__step-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.chat-reasoning-summary__step-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--rs-kind-color, var(--muted)) 16%, transparent);
+  color: var(--rs-kind-color, var(--muted));
+}
+
+.chat-reasoning-summary__step-icon svg { width: 12px; height: 12px; }
+.chat-reasoning-summary__step-icon-img { width: 16px; height: 16px; object-fit: contain; }
+.chat-reasoning-summary__step-emoji { font-size: 12px; line-height: 1; }
+
+.chat-reasoning-summary__step-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: color-mix(in srgb, var(--text) 90%, transparent);
+  font-size: calc(var(--control-ui-text-xs) + 1.5px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-reasoning-summary__step-meta {
+  flex: none;
+  color: color-mix(in srgb, var(--muted) 78%, transparent);
+  font-family: var(--mono);
+  font-size: calc(var(--control-ui-text-xs) + 0.5px);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat-reasoning-summary__step[data-failed] .chat-reasoning-summary__step-label {
+  color: color-mix(in srgb, var(--danger) 70%, var(--text));
+}
+
+.chat-reasoning-summary__step-model {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--border) 45%, transparent);
+  color: var(--muted);
+  font-size: 8px;
+  font-weight: 700;
+  overflow: hidden;
+}
+
+.chat-reasoning-summary__step-model-icon {
+  width: 10px;
+  height: 10px;
+  flex: none;
+}
+
+.chat-reasoning-summary__step-time {
+  flex: none;
+  color: var(--muted);
+  font-size: calc(var(--control-ui-text-xs) + 0.5px);
+  white-space: nowrap;
+}
+
+.chat-reasoning-summary__step-time--live { color: var(--accent); }
+
+.chat-reasoning-summary__step-status {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+
+.chat-reasoning-summary__step-status svg { width: 12px; height: 12px; }
+.chat-reasoning-summary__step-status--done { color: var(--ok); }
+.chat-reasoning-summary__step-status--failed { color: var(--danger); }
+
+.chat-reasoning-summary__step-status--running {
+  border: 1.5px solid color-mix(in srgb, var(--muted) 35%, transparent);
+  border-top-color: var(--text);
+  border-radius: var(--radius-full);
+  animation: chat-reasoning-summary-spin 800ms linear infinite;
+}
+
+.chat-reasoning-summary__step-body {
+  padding: 4px 8px 8px 34px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Reasoning keeps the reading face its own rule gives it (`--font-chat`), the trail's scale and its quieter colour. */
+.chat-reasoning-summary__step-body .chat-activity-message {
+  color: color-mix(in srgb, var(--text) 88%, transparent);
+  font-size: inherit;
+  line-height: 1.55;
+}
+
+.chat-reasoning-summary__step-body .chat-activity-message > :first-child { margin-top: 0; }
+.chat-reasoning-summary__step-body .chat-activity-message > :last-child { margin-bottom: 0; }
+
+/* A call's own card opens into the same quiet inset well the old tool row gave it: the well is the card's one scroll
+   container capped at min(520px, 60vh), with no inner block adding a second vertical scrollbar, and a line too long
+   for the card scrolls sideways inside its own block instead of widening the card or the page. */
+.chat-reasoning-summary__step-body .chat-tool-msg-body {
+  margin: 0;
+  padding: 2px 0 0;
+  border: 0;
+  border-radius: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  max-height: min(520px, 60vh);
+}
+
+.chat-reasoning-summary__step-body .chat-tool-msg-body > .chat-tool-card {
+  padding: 2px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-elevated) 55%, transparent);
+  overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.chat-reasoning-summary__step-body :is(.chat-tool-term__out, .chat-tool-card__block-content, .chat-tool-codemode__calls, .chat-diff, .chat-tool-msg-body > .chat-text, .chat-json-content) {
+  max-height: none;
+}
+
+.chat-reasoning-summary__step-body .chat-tool-term,
+.chat-reasoning-summary__step-body .chat-tool-term__cmd,
+.chat-reasoning-summary__step-body .chat-tool-term__out,
+.chat-reasoning-summary__step-body .chat-tool-card {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.chat-reasoning-summary__step-body .chat-tool-term__out {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.chat-reasoning-summary__step-body .chat-tool-card__block-content {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.chat-reasoning-summary__step-body .chat-tool-codemode__calls {
+  overflow-y: hidden;
+}
+
+@media (max-width: 460px) {
+  .chat-reasoning-summary__step-body { padding-left: 12px; }
+}
+
+.chat-reasoning-summary__status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The live label, the live model's role word and the running step's spinner carry the trail's motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .chat-group--activity .chat-activity-trail__label--live,
+  .chat-reasoning-summary__role--live {
+    background: linear-gradient(90deg, color-mix(in srgb, var(--text) 62%, transparent) 0%, var(--text-strong) 40%, color-mix(in srgb, var(--text) 62%, transparent) 70%);
+    background-size: 220% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: chat-activity-trail-shimmer 1.6s var(--ease-in-out) infinite;
+  }
+}
+
+@keyframes chat-activity-trail-shimmer {
+  from { background-position: 120% 0; }
+  to { background-position: -80% 0; }
+}
+
+@keyframes chat-reasoning-summary-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-group--activity .chat-activity-trail__label--live,
+  .chat-reasoning-summary__role--live {
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    background: none;
+    color: var(--text-strong);
+    animation: none;
+  }
+  .chat-reasoning-summary__step-status--running { animation: none; }
+}
+
+/* A narrow trail drops the model role word so the name, meter and clock keep their room. */
+@container chat-activity-trail (max-width: 340px) {
+  .chat-reasoning-summary__role { display: none; }
+}
+
+/* A coarse pointer gets full-size targets for every toggle the trail owns. */
+@media (pointer: coarse) {
+  .chat-activity-trail__head { min-height: 40px; }
+  .chat-reasoning-summary__step-toggle { min-height: 40px; }
+}

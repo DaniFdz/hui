@@ -69,20 +69,6 @@ export const SessionPullRequest = Type.Object({
 }, { $id: "SessionPullRequest" });
 export type SessionPullRequest = Static<typeof SessionPullRequest>;
 
-export const ActivityBlock = Type.Object({
-  start: Type.Number(), end: Type.Number(), model: Type.Optional(Type.String()), firstMessage: Type.Optional(Type.String()),
-}, { $id: "ActivityBlock" });
-export type ActivityBlock = Static<typeof ActivityBlock>;
-
-export const ActivitySession = Type.Object({
-  id: Type.String(), title: Type.String(), group: Type.String(), project: Type.String(),
-  archived: Type.Optional(Type.Boolean()), blocks: Type.Array(ActivityBlock),
-}, { $id: "ActivitySession" });
-export type ActivitySession = Static<typeof ActivitySession>;
-
-export const SessionActivity = Type.Object({ sessions: Type.Array(ActivitySession) }, { $id: "SessionActivity" });
-export type SessionActivity = Static<typeof SessionActivity>;
-
 export const GitHubPreviewsResponse = Type.Object({ previews: Type.Array(GitHubPreviewResult) }, { $id: "GitHubPreviewsResponse" });
 export type GitHubPreviewsResponse = Static<typeof GitHubPreviewsResponse>;
 
@@ -95,5 +81,4 @@ export const routeSchemas = [
   { method: "DELETE", path: "/__hui/github/login", response: GitHubConnection },
   { method: "GET", path: "/__hui/github/previews", response: GitHubPreviewsResponse },
   { method: "GET", path: "/__hui/github/contributions", response: GitHubContributions },
-  { method: "GET", path: "/__hui/session-activity", response: SessionActivity },
 ];

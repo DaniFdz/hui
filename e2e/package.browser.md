@@ -12,7 +12,7 @@ Date: 2026-09-24. Linux, Node 24, HUI 0.1.0, PI SDK 0.87.1.
 2. Use the Browser tool to open `http://localhost:43129/`, labeled `hui-package`.
    At 1440×1000, open Settings → Tools before creating a session: verify 14
    shipped tools, SDK version, configured sources and the prompt disclosure.
-3. Exit Settings. Select the temporary workspace printed by the launcher and
+3. Choose Agents on the rail to leave Settings. Select the temporary workspace printed by the launcher and
    submit `E2E_RICH`. Wait for Idle / Tool complete. Expand the activity and
    `Read fixture.txt`; its output must be `Production package browser fixture`.
 4. Run the printed installed CLI with the fixture's `XDG_CONFIG_HOME`,

@@ -4,6 +4,7 @@ import {
   canSubmitComposer,
   composerEnterMode,
   composerPlaceholder,
+  promptHasContent,
   questionAnswer,
   queueRows,
   restoreRejectedSubmission,
@@ -40,9 +41,16 @@ test("a busy composer names the steer and queue shortcuts for its platform", () 
 });
 
 test("composer preserves work while disconnected or sending", () => {
-  assert.equal(canSubmitComposer({ draft: "hello", hasImage: false, opening: false, sending: false, connection: "live" }), true);
-  assert.equal(canSubmitComposer({ draft: "hello", hasImage: false, opening: false, sending: false, connection: "reconnecting" }), false);
-  assert.equal(canSubmitComposer({ draft: "hello", hasImage: false, opening: false, sending: true, connection: "live" }), false);
+  assert.equal(canSubmitComposer({ draft: "hello", attachments: [], opening: false, sending: false, connection: "live" }), true);
+  assert.equal(canSubmitComposer({ draft: "hello", attachments: [], opening: false, sending: false, connection: "reconnecting" }), false);
+  assert.equal(canSubmitComposer({ draft: "hello", attachments: [], opening: false, sending: true, connection: "live" }), false);
+});
+
+test("an empty draft with one file is a submittable prompt on a live connection", () => {
+  const file = [{ kind: "file" as const, name: "notes.txt", mimeType: "text/plain", dataBase64: "" }];
+  assert.equal(promptHasContent("", file), true, "the runtime hands the agent the file's path");
+  assert.equal(canSubmitComposer({ draft: "", attachments: file, opening: false, sending: false, connection: "live" }), true);
+  assert.equal(canSubmitComposer({ draft: "", attachments: [], opening: false, sending: false, connection: "live" }), false);
 });
 
 test("a late prompt acknowledgement cannot re-lock an already settled turn", () => {
@@ -78,8 +86,15 @@ test("a rejected deferred send recovers its payload without overwriting newer wo
 
 test("the queue lists steers, then follow-ups the runtime holds, then HUI's editable follow-ups", () => {
   assert.deepEqual(queueRows({ steering: ["Now"], followUp: ["Runtime", "Mine"], items: [{ id: "q1", text: "Mine", mode: "followUp" }] }), [
-    { id: "", text: "Now", label: "Steer", editable: false },
-    { id: "", text: "Runtime", label: "Follow up", editable: false },
-    { id: "q1", text: "Mine", label: "Follow up", editable: true },
+    { id: "", text: "Now", label: "Steer", editable: false, attachments: [] },
+    { id: "", text: "Runtime", label: "Follow up", editable: false, attachments: [] },
+    { id: "q1", text: "Mine", label: "Follow up", editable: true, attachments: [] },
+  ]);
+});
+
+test("a queued row carries the attachments it will send, so the row draws what it shows", () => {
+  const facts = [{ name: "shot.png", kind: "image" as const, mimeType: "image/png" }, { name: "notes.pdf", kind: "file" as const }];
+  assert.deepEqual(queueRows({ steering: [], followUp: ["Mine"], items: [{ id: "q1", text: "Mine", mode: "followUp", attachments: facts }] }), [
+    { id: "q1", text: "Mine", label: "Follow up", editable: true, attachments: [{ name: "shot.png", kind: "image" }, { name: "notes.pdf", kind: "file" }] },
   ]);
 });

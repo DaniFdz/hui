@@ -1,6 +1,8 @@
-/** Browser client for the `pi` configuration page: reading the snapshot and a resource, and installing or removing
- * packages and skills. The gateway reads and changes PI's files. */
-import type { PiMutationResult, PiResourceDocument, PiSnapshot } from "./schema/pi.ts";
+/** Browser client for the `pi` configuration page: reading the snapshot, the commands a directory's PI setup offers
+ * before its session exists, and a resource, and installing or removing packages and skills. The gateway reads and
+ * changes PI's files. */
+import type { PiCommands, PiMutationResult, PiResourceDocument, PiSnapshot } from "./schema/pi.ts";
+import type { RuntimeCommand } from "./schema/session-events.ts";
 import { fetchJson } from "./request.ts";
 
 const PI_URL = "/__hui/pi";
@@ -9,6 +11,13 @@ const PI_URL = "/__hui/pi";
  * the caller owns an explicit loading/error/retry state. */
 export function loadPiConfig(): Promise<PiSnapshot> {
   return fetchJson<PiSnapshot>(PI_URL);
+}
+
+/** The extension commands and prompt templates a session started in `cwd` would offer. `refresh` re-reads them, for
+ * a resource the operator installed since. */
+export function loadPiCommands(cwd: string, refresh = false): Promise<readonly RuntimeCommand[]> {
+  const query = `cwd=${encodeURIComponent(cwd)}${refresh ? "&refresh=1" : ""}`;
+  return fetchJson<PiCommands>(`${PI_URL}/commands?${query}`).then((body) => body.commands);
 }
 
 export function loadPiResource(kind: "skill" | "plugin", id: string): Promise<PiResourceDocument> {

@@ -7,6 +7,7 @@ import { html, nothing } from "lit";
 import type { PiResourceDocument } from "../lib/pi.ts";
 import { icons } from "../lib/icons.ts";
 import { renderMarkdown } from "../lib/markdown/markdown.ts";
+import { markdownBlocks } from "../lib/markdown/blocks.ts";
 
 export type PiResourceReaderState = {
   title: string;
@@ -59,7 +60,7 @@ export function renderPiResourceReader(
           : state.status === "error"
             ? html`<div class="callout danger">${state.error ?? "Could not read this resource."}</div>`
             : document?.format === "markdown"
-              ? html`<article class="md-preview-dialog__reader sidebar-markdown">${renderMarkdown(document.content)}</article>`
+              ? html`<article class="md-preview-dialog__reader sidebar-markdown" ${markdownBlocks()}>${renderMarkdown(document.content)}</article>`
               : html`<pre class="md-preview-dialog__reader pi-resource-reader__source"><code>${document?.content ?? ""}</code></pre>`}
       </div>
     </section>

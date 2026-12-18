@@ -1,4 +1,5 @@
 /** HUI-owned account order and cooldowns; PI retains credential locking/refresh. */
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ModelRuntime, readStoredCredential, type CreateModelRuntimeOptions } from "@earendil-works/pi-coding-agent";
 
@@ -12,11 +13,17 @@ const storage = await import(new URL("./core/auth-storage.js", import.meta.resol
 };
 export const fileCredentialStore = (path: string): CredentialStore => storage.AuthStorage.create(path);
 let storeFor: (path: string) => CredentialStore = fileCredentialStore;
+let brokered = false;
 /** Every credential file HUI or PI reads goes through here, so a remote worker
  * can serve them from its gateway instead of the remote disk. */
 export const credentialStore = (path: string): CredentialStore => storeFor(path);
 export function setCredentialStoreFactory(factory: (path: string) => CredentialStore): void {
   storeFor = factory;
+  brokered = factory !== fileCredentialStore;
+}
+/** Whether credentials come from a worker broker instead of the local files. */
+export function credentialStoreIsBrokered(): boolean {
+  return brokered;
 }
 export function validAccountId(id: unknown): id is string {
   return typeof id === "string" && (id === "default" || /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id));
@@ -51,6 +58,16 @@ export class ProviderAccounts {
   }
   list(provider: string): Promise<Account[]> {
     return this.#backend.withLockAsync(async (raw) => ({ result: this.#entries(parse(raw), provider) }));
+  }
+  /** Read-only account list: never locks, never creates accounts.json or an auth file. */
+  async peek(provider: string): Promise<Account[]> {
+    let raw: string | undefined;
+    try {
+      raw = await readFile(join(this.dir, "accounts.json"), "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    return this.#entries(parse(raw), provider);
   }
   update(provider: string, fn: (accounts: Account[]) => Account[]): Promise<void> {
     return this.#backend.withLockAsync(async (raw) => {
