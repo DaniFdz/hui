@@ -151,12 +151,13 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   Active, Failed with its reason).
 - Groups are flat: one label per group.
 - Groups collapse; the choice is remembered in the browser.
-- The group menu's **New session defaults** stores directory, runtime and optional
-  Git environment/base ref. A detected repo defaults to **Branch** and its default
-  branch; **New worktree** applies to each new session independently. The suffix
-  is chosen at launch, never shared by the group. Saving defaults does not mutate
-  Git. New sessions opened from the group inherit them, but choosing a different
-  directory resets Git choices; legacy groups need no migration.
+- The group menu's **New session defaults** stores directory, runtime, optional
+  Git environment/base ref and the group's **Default connectors**. A detected repo
+  defaults to **Branch** and its default branch; **New worktree** applies to each
+  new session independently. The suffix is chosen at launch, never shared by the
+  group. Saving defaults does not mutate Git. New sessions opened from the group
+  inherit them, but choosing a different directory resets Git choices; legacy
+  groups need no migration.
 - **Run on** in that dialog stores the remote worker a group's sessions start on
   (Local keeps this machine). New sessions opened from the group prefill it and
   can still change it for themselves. A group's directory is then on that
@@ -2079,9 +2080,12 @@ take longer while bytes keep arriving; 40 seconds without body progress fails
 the read and shows the existing **Try again** action instead of leaving the
 conversation loading forever. An open the gateway never answered, or a transient
 502, 503 or 504, is tried again after ten seconds and then after thirty seconds
-(three attempts in total). While a retry waits, the loading skeleton says
-**HUI did not answer. Trying again in ten seconds…** (or thirty); a refusal is not
-retried. A failed session-list read is retried on the existing reconnect backoff
+(three attempts in total), and each attempt is given a longer window to start
+answering: five seconds, then ten, then twenty. While a retry waits, the loading
+skeleton says **HUI did not answer. Trying again in ten seconds…** (or thirty); a
+refusal is not retried. Only an open still unanswered after the third attempt's
+twenty seconds fails, with the read's own deadline message. A failed
+session-list read is retried on the existing reconnect backoff
 while the shell wants the list, so a stall does not need a page reload.
 Session-stream ticket acquisition and the WebSocket handshake each have a
 20-second deadline and use the existing retry backoff. The multiplexed
@@ -3443,8 +3447,10 @@ everything the Bots tab can, through the same routes.
   tab) before the reply to it.
 - **Routines** are Automation tasks aimed at a bot's chat, marked
   `[routine: <name>]`, queued behind a busy bot instead of skipped. A bot
-  schedules its own with a `routines` tool, temporary ones included, which end
-  by themselves at a time or after a number of runs; `hui schedule` manages
+  schedules its own with a `routines` tool, prompt routines and script ones,
+  temporary routines included, which end
+  by themselves at a time or after a number of runs; any turn may add or change
+  them, and only this chat's are ever seen (decisions below). `hui schedule` manages
   every scheduled task from a terminal (decision below).
   Routine runs reconcile saved deliveries after gateway restarts instead of
   re-sending their prompts. Durable submissions use a stable request key and
@@ -3483,8 +3489,9 @@ everything the Bots tab can, through the same routes.
   remain the same in either mode. A cooldown coalesces events into one delivery
   and an hourly cap holds the rest. The bot's panel lists them on its overview
   and manages them on its Triggers page, and `hui bot trigger` manages them too;
-  only the operator adds or changes one, and the bot's `triggers` tool lists and
-  removes its own.
+  the bot's `triggers` tool lists, adds, changes, rotates and removes its
+  own in any turn, and a trigger's URL is kept beside the bot rather than in the
+  model's text (decision below).
 - **Tagging.** Agents and bots hand a bot work by tagging it, `@handle`. A bot
   is described like a skill: its description says what it does and when to tag
   it (its title stands in without one), and the operator chooses who may tag
@@ -4462,8 +4469,9 @@ its import half stands. The contract is
   in full: imported text is untrusted, as all of it. `{{user}}` becomes the
   importer's profile name ("the operator" without one) in its name, title and
   description, its Markdown and its prompts. The open points go into SOUL.md
-  under *Not agreed yet*, each saying where it is and who settles it (a trigger
-  only the operator can, on its Routines page), with room kept for them before
+  under *Not agreed yet*, each saying where it is and who settles it (a trigger,
+  which the bot may change itself in any turn or the operator can, on its Routines
+  page), with room kept for them before
   the soul's 20,000 characters cut the persona.
   The bot speaks first: a kickoff asks it to greet the operator and go through
   them, a question or two at a time, then rewrite its soul without that section
@@ -4664,6 +4672,10 @@ any of those services instead. The contract is
 - **Only the operator adds or changes a trigger.** Every trigger's URL is a
   secret, and what its listener reports can be the operator's own messages: the
   reasons webhook, Slack and listener triggers were already the operator's.
+  *(Superseded by [Bots manage their own routines and triggers, in any
+  turn](#bots-manage-their-own-routines-and-triggers-in-any-turn-2026-12-18): a
+  bot adds and changes its own triggers and routines in any turn, and the URL's
+  secret stays out of the model; the rest of this decision stands.)*
 - **Stored data.** `bot-triggers.json` keeps loading: a trigger of a kind that
   went is a record HUI can't read, kept aside and never run. `hui doctor`
   reports those triggers and the files their kinds left
@@ -4781,6 +4793,12 @@ review from it alone. The contract is
   operator's messages (like webhook triggers, whose URL is a secret). Pull
   requests are read through the gateway's `gh` when the delivery goes out, so
   the bot needs no shell and acts on GitHub as nobody.
+  *(Superseded in part by [Bots manage their own routines and triggers, in any
+  turn](#bots-manage-their-own-routines-and-triggers-in-any-turn-2026-12-18): a
+  bot now adds and changes its own triggers in any turn, listener ones only, and
+  a trigger's turn may use the `routines` and `triggers` tools; the gated tools,
+  `set_profile`, `write_soul` and `bot_admin`, still refuse a trigger's turn, and
+  Slack triggers no longer exist at all. The rest of this bullet stands.)*
 - **Not yet, and what the first real run confirms.** Mentions of a user group
   are left for later. Slack documents the method, its tier, the `<@id>` form
   inside `in:` and `from:`, and that results follow the user's search
@@ -4809,8 +4827,8 @@ scheduler gains a terminal and bots gain a tool over the same tasks.
   its own chat, beside `write_soul`, `set_profile` and `request_access` in the
   bot tools' extension. It is a normal switch in the Tools tab, *Manage its own
   routines*, on by default and not powerful: unlike a bot's own tools the
-  operator can turn it off, and it schedules nothing but prompts to the bot
-  itself.
+  operator can turn it off, and it schedules nothing but work for the bot itself
+  — a prompt to its chat, or a script that may prompt it.
 - **Temporary routines** end by themselves: `until` (an end time) and/or `runs`
   (a run count), after either of which HUI deletes the routine. That is the
   "every 5 minutes until #82 is green" pattern; the bot can also remove the
@@ -4829,6 +4847,10 @@ scheduler gains a terminal and bots gain a tool over the same tasks.
   removing work in any turn, since they never make more work. Changing is
   refused with adding because a change can make a routine more frequent or
   longer-lived; the operator's own routes have no cap.
+  *(Superseded by [Bots manage their own routines and triggers, in any
+  turn](#bots-manage-their-own-routines-and-triggers-in-any-turn-2026-12-18): a
+  bot's routines are its own to add and change in any turn, prompt or script;
+  the chat's tasks, the cap, the one-minute minimum and the unique name stand.)*
 - **Who made it** (the operator or a bot, by id and handle) and the limits are
   optional fields of the task, so the store keeps its version and tasks from
   before load unchanged; a route body never names a maker. The bot's Routines
@@ -6606,6 +6628,12 @@ disables PI's per-session `builtin:mcp` in Durable sessions.
   Connectors page.
 - **Scoping & precedence**: normal chats resolve `Global default → Sidebar Group New
   session defaults → Chat + Connectors submenu` (toggles only, plus Manage connectors…).
+  A group's **Default connectors** draw one row per configured connector — its logo, name,
+  state and one switch, named `Default connector <name> for group` — where a switch follows
+  the global default until changed, an override reads *Group override · global default:
+  on/off*, a switch set back to the global default stores no override, and **Reset default
+  connectors** clears them all. The dialog scrolls its whole card, so its rows and actions
+  stay inside its card background.
   Bot chats never show Connectors in `+` and configure connector tools exclusively through
   **Bot → Tools**. Enabled connectors in `needs-auth` state render a non-model Sign-in
   card above the composer so authorization URLs never enter model text; a seeded connector
@@ -6680,3 +6708,42 @@ trigger now names the mode alone, and every name in the row is capped.
 - **Every name in the row ellipsises at its cap.** The worker's name and the checkout ref take the trigger label's
   10rem cap, the group's value keeps its own, and the directory field clips its path with an ellipsis, so a long
   worker, path, group or branch changes what a pick reads rather than where the picks sit.
+### Bots manage their own routines and triggers, in any turn (2026-12-18)
+
+The operator asked for a bot to be able to schedule work that runs a script, not only a prompt, and to add and change
+its own routines and triggers wherever the idea comes from — the operator, its own routines, another bot's message, a
+session's agent, a trigger's report — instead of only the turns that used to be allowed. This supersedes *Only the
+operator adds or changes a trigger* of [Listeners are the only triggers](#listeners-are-the-only-triggers-2026-10-09)
+and the origin guard of the *Guardrails* bullet of [Schedules are a CLI, and bots schedule their own routines](#schedules-are-a-cli-and-bots-schedule-their-own-routines-2026-10-07);
+the rest of both stands. The contract is [docs/api.md#routines](docs/api.md#routines) and
+[docs/api.md#triggers](docs/api.md#triggers).
+
+- **A routine is a prompt or a script.** The `routines` tool takes `kind: "prompt" | "script"` and `script`: a prompt
+  routine sends its prompt to the bot's chat as before, and a script routine runs its JavaScript in one codemode sandbox
+  of its own with `tools.bash` in the chat's directory and `hui.prompt(text)`, Automation's own script task (an update
+  sends the whole routine, its kind and body included, so nothing rewrites a script routine into a prompt task). A
+  prompt or a script is at most Automation's 20,000 characters.
+- **Any turn may add or change a routine.** The origin guard is gone from the tool: the operator's turn, a routine's,
+  HUI's kickoff, another bot's (`[from @…]`), a session's agent's, a trigger's (`[trigger: …]`), a subagent's and an
+  imported bot's first turn all add and change the routines of that bot's own chat. What keeps a bot from looping is
+  unchanged: only its own chat's tasks, at most 20 active ones, one name each, once a minute at most, and a run limit.
+- **Any turn may add or change a trigger.** The `triggers` tool takes `list`, `add`, `update`, `remove` and `rotate` — no
+  `test`: a sample event skips the cooldown and the hourly cap, so in a trigger's own turn it could wake the bot without
+  end, and `POST /__hui/bots/:id/triggers/:trigger/test` stays the operator's. It works on that bot's own triggers only,
+  under the operator's own limits (20 a bot, one name each, an archived bot refused) and recorded with
+  `createdBy: "bot"`. `list` prints each trigger's whole id so a later call can name it. `set_profile`, `write_soul` and
+  `bot_admin` still refuse every turn but the operator's and HUI's kickoff: who the bot is stays the operator's to decide.
+- **The trigger's secret stays out of the model.** A trigger's URL holds its only secret, and HUI keeps just its hash.
+  For a bot whose chat runs on this machine, `add` and `rotate` — the bot's and the operator's alike — write
+  `{ id, name, url }` for each trigger to `trigger-hooks.json` in the bot's own folder (mode 0600, the folder 0700): the
+  tool's text names the file, never the URL or its token; a renaming `update` renames the entry, and a `remove` drops it.
+  A trigger that existed before the file did has no entry until it is rotated. Mode 0600 is per user: every process as
+  this user, a bot with the shell included, can read it — the file keeps the token out of the model's text, not out of a
+  bot that can run commands, as tools are the boundary and not a sandbox. The file is read and written one operation at a
+  time per bot, so two creates at once keep both entries. A bot on a worker keeps its home on
+  that machine, which HUI has no channel to write files over, so nothing is written there and the URL comes back once in
+  the tool's text (or the worker's error); the base a saved entry is built from is the address the gateway's state
+  records for this process, or the loopback origin of the development or preview server the backend runs inside when
+  it records none; a gateway that cannot name its own base knows only the hook's path and hands
+  that over once, saying so, and a file it could not write hands the URL over once the same way. A bot's script routine
+  reads the file with `tools.bash` and reports to the URL in it, which wakes the trigger.

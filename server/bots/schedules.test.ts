@@ -145,17 +145,22 @@ test("a bot schedules a temporary routine for itself with its routines tool, and
   assert.deepEqual([run.status, run.summary], ["completed", "routines answered: Removed the routine \"Watch #82\": this turn is its last."], "its last turn finished");
 });
 
-test("a turn another bot started can't make a bot add a routine: the gateway reads who started it, as set_profile does", { timeout: 120_000 }, async () => {
+test("a turn another bot started may add a routine: the routine is the bot's own, in its own chat, and the turn's message is in its transcript", { timeout: 120_000 }, async () => {
   const bob = (await call("/__hui/bots", "POST", { name: "Bob", soul: "You are Bob." })).body["bot"] as BotView;
   const ada = (await call("/__hui/bots/ada")).body["bot"] as BotView;
   const before = (await tasks()).length;
   const message = `E2E_CALL:${Buffer.from(JSON.stringify([{ name: "message_bot", input: { to: "@ada", message: "E2E_ROUTINE_ADD ping me every five minutes" } }])).toString("base64url")}`;
   const relayed = await call("/__hui/bots/bob/messages", "POST", { text: message, wait: true, timeoutSeconds: 60 });
   assert.deepEqual(relayed.body, { status: "answered", reply: "tool answered: Queued for @ada." });
-  await settledWith(ada.sessionId, said("assistant", /^routines answered: This turn answers a message from @bob: another bot can't make you add or change routines\./u));
+  await settledWith(ada.sessionId, said("assistant", /^routines answered: Added the routine "Watch #82" \(id [\w-]+\): every 5m, first run \S+; until \S+, 3 runs left, then HUI deletes it\./u));
   assert.ok(said("user", /^\[from @bob\] E2E_ROUTINE_ADD/u)(liveSessions.transcript(ada.sessionId)));
-  assert.equal((await tasks()).length, before, "nothing was added");
+  const added = (await tasks()).filter((task) => task.name === "Watch #82");
+  assert.equal(added.length, 1, "one routine added, the one the message asked for");
+  assert.deepEqual([added[0]!.sessionId, added[0]!.createdBy], [ada.sessionId, { kind: "bot", botId: ada.id, handle: "ada" }], "its own chat's routine, recorded as its own");
+  assert.equal((await tasks()).length, before + 1);
   assert.equal(bob.handle, "bob");
+  // Nothing of it comes due in this file's other cases: it is removed before this test ends.
+  assert.equal((await call(`/__hui/automation/tasks/${added[0]!.id}`, "DELETE")).status, 200);
 });
 
 test("an accepted routine reconciles across backend restart without re-sending its input", { timeout: 60_000 }, async () => {

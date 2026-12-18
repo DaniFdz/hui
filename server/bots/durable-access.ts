@@ -105,7 +105,7 @@ export const CODING_TOOLS: Readonly<Record<string, { group: BotToolGroup; label:
 };
 export const BOT_TOOLS: Readonly<Record<string, { label: string; description: string }>> = {
   [MESSAGE_BOT_TOOL]: { label: "Message bots", description: "Message another bot of this HUI, which answers in its own chat" },
-  [ROUTINES_TOOL]: { label: "Manage its own routines", description: "List, add, change and remove its own routines, temporary ones included" },
+  [ROUTINES_TOOL]: { label: "Manage its own routines", description: "List, add, change and remove its own routines, prompt or script, temporary ones included" },
   [TRIGGERS_TOOL]: TRIGGERS_TOOL_INFO,
   [BOT_ADMIN_TOOL]: { label: "Manage bots", description: "Create and change this HUI's other bots: their profile, soul, tools and skills, archive and restore" },
 };

@@ -4,12 +4,26 @@
  * Vite settings Gespenst (the terminal renderer) needs.
  */
 import type { Plugin } from "vite";
+import type { AddressInfo } from "node:net";
 import { attachLiveStreams, middleware } from "./hui.ts";
 import { startBackend, stopBackend, type BackendOptions } from "./backend.ts";
+import { setServedOrigin } from "./bots/trigger-hooks.ts";
 import { attachTerminalTransport } from "./terminals/transport.ts";
 import { recordDiagnosticEvent } from "./observability.ts";
 
 const GESPENST_NODE_STUB = "\0hui:gespenst-node-builtin";
+
+/**
+ * Where this development or preview server listens, as a listener on this machine reaches it, or undefined while it is
+ * not listening yet. A backend inside one records no gateway state, so this is the origin a local bot's
+ * `trigger-hooks.json` is written with (`BotTriggerServiceDeps.hookBase`).
+ */
+function listeningOrigin(httpServer: { address(): string | AddressInfo | null } | null | undefined): string | undefined {
+  const address = httpServer?.address();
+  if (!address || typeof address === "string") return undefined;
+  const host = address.address === "::" || address.address === "0.0.0.0" ? "127.0.0.1" : address.address;
+  return `http://${host.includes(":") ? `[${host}]` : host}:${address.port}`;
+}
 
 export function huiConfig(options: BackendOptions = {}): Plugin {
   return {
@@ -33,10 +47,13 @@ export function huiConfig(options: BackendOptions = {}): Plugin {
         // Vite restarts by creating this server, closing the previous one (its
         // `closeBundle` stops that backend and releases the Durable store) and
         // only then listening. Starting here keeps the two backends apart.
-        server.httpServer.once("listening", () => { void startBackend({ ...options, seedDefaults: true }); });
+        server.httpServer.once("listening", () => {
+          setServedOrigin(listeningOrigin(server.httpServer));
+          void startBackend({ ...options, seedDefaults: true });
+        });
         const detach = attachTerminalTransport(server.httpServer);
         const detachStreams = attachLiveStreams(server.httpServer);
-        server.httpServer.once("close", () => { detach(); detachStreams(); });
+        server.httpServer.once("close", () => { detach(); detachStreams(); setServedOrigin(undefined); });
       } else {
         void startBackend({ ...options, seedDefaults: true });
       }
@@ -46,7 +63,8 @@ export function huiConfig(options: BackendOptions = {}): Plugin {
       void startBackend({ ...options, seedDefaults: true });
       const detach = attachTerminalTransport(server.httpServer);
       const detachStreams = attachLiveStreams(server.httpServer);
-      server.httpServer.once("close", () => { detach(); detachStreams(); });
+      server.httpServer.once("listening", () => setServedOrigin(listeningOrigin(server.httpServer)));
+      server.httpServer.once("close", () => { detach(); detachStreams(); setServedOrigin(undefined); });
       server.middlewares.use(middleware);
     },
     // Called once per Vite environment; the calls share one store close. Vite

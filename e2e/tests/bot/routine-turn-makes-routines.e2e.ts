@@ -1,5 +1,5 @@
-/** A routine's own turn may add a routine: only the operator's turns, its routines' turns and HUI's kickoff may make
- * more work, while every turn that came from a trigger, another bot or a session is refused (BOT-007). */
+/** A routine's own turn adds the routine it asks for: the routines tool takes any turn (SPEC.md, "Bots manage their own
+ * routines and triggers, in any turn"), and what it adds is the bot's own, in its own chat (BOT-007). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
@@ -17,8 +17,8 @@ test("a routine's own turn adds the routine it asks for, and its chat shows the 
   const transcript = screen.getByTestId("transcript");
   await hui.open(`/bots/${bot.id}`);
 
-  // One of its routines runs with a prompt that asks for a second one. Its turn started with that routine's message,
-  // which is one of the inputs that may make more work.
+  // One of its routines runs with a prompt that asks for a second one. The routine's turn is the bot's own, so the
+  // routine it asks for is added to its own chat.
   const routine = (await hui.api<{ task: { id: string } }>("POST", "/__hui/automation/tasks", {
     name: "Daily sweep",
     sessionId: bot.sessionId,

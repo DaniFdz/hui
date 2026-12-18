@@ -26,6 +26,19 @@ export function inheritedConnectorEnabled(
     : connector.defaultEnabled;
 }
 
+/** Next group overrides map after toggling `connector` to `enabled` in a group's New session defaults.
+ * Drops an override that matches the global default, so the group follows Settings again. */
+export function nextGroupConnectorOverrides(
+  connector: Pick<ConnectorView, "id" | "defaultEnabled">,
+  enabled: boolean,
+  currentOverrides?: Readonly<Record<string, boolean>>,
+): Record<string, boolean> {
+  const next: Record<string, boolean> = { ...(currentOverrides ?? {}) };
+  if (enabled === connector.defaultEnabled) delete next[connector.id];
+  else next[connector.id] = enabled;
+  return next;
+}
+
 /** Next per-session overrides map after toggling `connector` to `enabled` in the composer `+` menu.
  * Drops redundant overrides that match the inherited Global → Group default. */
 export function nextSessionConnectorOverrides(

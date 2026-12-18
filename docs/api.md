@@ -3464,7 +3464,7 @@ turn (below), the one that started it or any since: only the operator names a
 bot or changes its look.
 
 **Every input of the run.** A bot's gated tools (`set_profile`, `write_soul`
-and the `routines` tool's `add` and `update`) judge the run they are called in
+and `bot_admin`) judge the run they are called in
 by every input it took: the message that started it and each one that joined it
 since, a steer placed after a tool round or a follow-up, which Durable answers in
 a run it chains to the last before the conversation goes idle (a message to a
@@ -3658,9 +3658,9 @@ of them: it only asks the operator, who answers each request in the chat's
 Secret card or refuses it. `message_bot` lets a bot ask
 a better-equipped bot to act for it; turning `message_bot` off prevents that.
 `routines` (*Manage its own routines*, in the Bots group) is not powerful: it
-only schedules prompts to the bot's own chat, behind the guards
-[below](#routines); turning it off leaves a bot with the routines the operator
-gives it.
+only schedules work for the bot's own chat, a prompt or a script, behind the
+guards [below](#routines); turning it off leaves a bot with the routines the
+operator gives it.
 Tools are the boundary, not a sandbox: a bot with `bash` or `read` reaches
 whatever the user's account can, the files of turned-off skills and HUI's own
 API included. Real isolation means running the bot on a worker in a container.
@@ -3727,7 +3727,8 @@ explanations; classification alone never authorizes a retry. Bot Routines,
 Activity and Automations show the next retry or actionable *Needs attention*.
 
 **A bot's own routines.** Every bot's chat has a `routines` tool (SPEC.md,
-"Schedules are a CLI, and bots schedule their own routines"), in the
+"Schedules are a CLI, and bots schedule their own routines" and "Bots manage
+their own routines and triggers, in any turn"), in the
 `hui-bots-tools` extension beside `write_soul`, `set_profile` and
 `request_access` (`server/bots/durable-routines.ts`). Unlike those, the
 operator can turn it off: the catalog lists it as *Manage its own routines*, a
@@ -3740,7 +3741,9 @@ routines({
   action: "list" | "add" | "update" | "remove",
   routine?: string,            // update, remove: an id, or a name only one of its routines has
   name?: string,               // add (required), update; 1–200, unique among its routines
-  prompt?: string,             // add (required), update; 1–20,000
+  kind?: "prompt" | "script",  // add: prompt unless it says script; update: absent keeps the routine's own kind
+  prompt?: string,             // prompt kind: add (required), update; 1–20,000. A script routine has none
+  script?: string,             // script kind: add (required), update; 1–20,000 characters of JavaScript
   every?: string,              // "30m", "2h", "1d": a number and s, m, h or d, at least 1m
   cron?: string, timezone?: string, // five fields; timezone defaults to the gateway's (and on update to the cron's own)
   at?: string,                 // once, an ISO date and time
@@ -3753,19 +3756,28 @@ routines({
 - **Its own chat only.** It lists, changes and removes only the Automation tasks
   whose `sessionId` is its chat, whoever made them; another bot's or session's
   task answers as unknown, never touched and never named.
-- **Who started the turn.** `add` and `update` are refused in a turn another bot
-  started (`[from @…]`, any hop) or a trigger did (`[trigger: …]`, whose event
-  comes from outside HUI; the refusal names the trigger), judged by every input
-  of the run as `set_profile` judges it (the one that started it, `runPrompt`, and
-  any that joined it since, `runOrigins`: see **Every input of the run**), so a
-  turn that took such a message is refused too, the first one naming the
-  refusal; turns that only the operator, a routine or HUI's kickoff brought
-  input to may. An imported bot's first turn is refused too, until the operator
-  replies. `list` and `remove` work in any turn: they never make work.
+- **Any turn.** `add` and `update` judge nothing about where the turn came from:
+  the operator's, a routine's, HUI's kickoff, another bot's (`[from @…]`), a
+  session's agent's, a trigger's (`[trigger: …]`), a subagent's and an imported
+  bot's first turn all may add and change this bot's routines, and `list` and
+  `remove` work in any turn too. The cap, the unique name and the fields a
+  routine needs are what keep it from looping.
+- **A prompt or a script.** A routine is a prompt HUI sends the bot's chat, or a
+  script (`kind: "script"`, an [Automation](#get-__huiautomation) script
+  task) that runs its
+  JavaScript in one codemode sandbox with `tools.bash` in the chat's directory and
+  `hui.prompt(text)`, which sends at most one prompt. On `add`, `prompt` needs a
+  prompt and no `script`; `kind: "script"` needs a `script` and an empty prompt
+  (400 otherwise, as Automation refuses it). On `update`, absent `kind` keeps the
+  routine's own, switching kinds needs the new body with it, and every update
+  sends the whole routine — `kind` and its script or prompt included — so an
+  update never rewrites a script routine into a prompt task. `list` ends a
+  routine's line with `Prompt: …` or `Script: …`, one line of 160 characters.
 - **Limits.** Adding a routine, or resuming one, is refused while its chat has
   20 enabled routines (the operator's count too; the operator's own routes have
   no cap); `every` is at least a minute (cron fires at most once a minute
-  anyway); names are unique among its routines.
+  anyway); names are unique among its routines; a script is at most 20,000
+  characters, like a prompt.
 - **Recorded as its own.** What it adds carries `createdBy: { kind: "bot", botId,
   handle }`; the panel's Routines page, Automations and `hui schedule` show *made by
   @handle*.
@@ -3929,8 +3941,9 @@ or that worker's own endpoint relays the listener's report here). A name is
 1–60 characters on one line without `[`, `]` or `·`,
 unique per bot in any case; a summary carries no brackets of its own.
 `botTurnOrigin` reads a turn started this way as `{ kind: "trigger", name }`:
-`set_profile`, `write_soul` and the `routines` tool's `add` and `update` refuse
-it as they refuse other bots' turns, and an access request asked in it says
+`set_profile`, `write_soul` and `bot_admin` refuse
+it as they refuse other bots' turns (the `routines` and `triggers` tools take
+any turn), and an access request asked in it says
 "Asked while handling the trigger …".
 
 A trigger steers unless the operator selects `delivery: "followUp"`. A created
@@ -3999,15 +4012,56 @@ an unknown bot or trigger, 409 for a state that refuses it, 500 for storage.
 
 #### The bot's `triggers` tool
 
-`triggers({ action, trigger? })` lives in `hui-bots-tools` and reaches HUI's
-agent-tool handler as the calling chat's session (from a worker's host through
-the gateway's bridge): `list` and `remove` (`trigger`: its name or id) of that
-bot's own triggers, never another bot's, in any turn. Only the operator adds or
-changes triggers: a trigger's URL holds a secret that would pass through the
-model, and what its listener reports can be the operator's own messages. The
-tool has no `add` or `update`, and its handler refuses any other action (400). A
-trigger a bot added while bots still could (`createdBy: "bot"`) is listed as
-such. The tool is an ordinary switch of the Tools & skills page under Bots, on by default
+`triggers({ action, trigger?, name?, prompt?, delivery?, enabled?, cooldownSeconds?,
+filter? })` lives in `hui-bots-tools` and reaches HUI's agent-tool handler as the
+calling chat's session (from a worker's host through the gateway's bridge):
+`list`, `add`, `update`, `remove` and `rotate` of that bot's own triggers, never
+another bot's, in any turn — the operator's, another bot's, a routine's, a
+trigger's. `action` takes those five and nothing else; `trigger` (its name or
+id) names one for `update`, `remove` and `rotate` and is refused for `list` and
+`add`; the trigger's own fields are `name`, `prompt`, `delivery`, `enabled`,
+`cooldownSeconds` and `filter`, and any other parameter is 400
+(`triggers does not take …`). `add` needs a `name`; `update` with no field is
+400 (`Nothing to change.`); a filter key given `null` or `false` is cleared. The
+operator's limits hold for the tool too: 20 triggers a bot, one name each
+whatever its case, an archived bot refused (409) for every mutation and still
+able to `list` (SPEC.md, "Bots manage their own routines and triggers, in any
+turn"). `add` records `createdBy: "bot"`, which `list` and `update` show as
+*added by you*; `list` prints each trigger with its whole id
+(`- <name> (id <id>) · …`), so the bot can name it in a later call.
+
+**No `test` for the bot.** A sample event goes out at once, outside the cooldown
+and the hourly cap (`POST /__hui/bots/:id/triggers/:trigger/test`, the
+operator's). A trigger's own turn may use the tool, so a bot able to send one
+could wake itself in a loop that neither the cooldown nor the cap slows: `test`
+is the operator's route alone and the tool refuses it as an unknown action.
+
+**Where the URL goes.** A trigger's URL holds its only secret: HUI stores its
+SHA-256 and never the token. For a bot whose chat runs on this machine, `add` and
+`rotate` write `{ triggers: [{ id, name, url }] }` to `trigger-hooks.json` in the
+bot's own folder (`BOTS_DIR/<id>`, mode 0600, the folder 0700; `trigger-hooks.ts`)
+and the tool's text names that file and its mode, never the URL or its token. The
+operator's own `POST /__hui/bots/:id/triggers` and
+`POST /__hui/bots/:id/triggers/:trigger/token` write the same file, beside the
+token they return once; a trigger that existed before the file did has no entry
+in it until it is rotated. `update` that renames a trigger renames its entry and
+keeps its URL; `remove` drops it. Mode 0600 is per user: it keeps the token out
+of the model's text, not out of a bot that can run commands as the operator
+(tools are the boundary, not a sandbox), and the file is written one read and
+write at a time per bot, so two creates at once keep both entries. A bot on a
+worker keeps its home on that machine, which HUI has no
+channel to write files over: no file is written and the tool's text carries that
+machine's URL once (or the worker's `error`, with no URL). The base URL a saved
+entry is built from is the address the gateway's state records for this process
+(a wildcard host answered on loopback) or, when the backend runs inside
+`npm run dev` or its preview server and records none, that server's own loopback
+origin. A gateway that cannot
+name its own base URL knows only the hook's path, and says so, handing over that
+path once; a file it could not write hands the URL over once the same way,
+saying it was not saved. The trigger itself
+stands either way. A report to the URL then wakes the bot as any listener's does,
+and a script routine the bot added reads the file with `tools.bash` and reports
+to it. The tool is an ordinary switch of the Tools & skills page under Bots, on by default
 and not powerful; turned off, the bridge refuses it as any tool that is off.
 
 ### Tagging bots
@@ -4148,12 +4202,13 @@ first conversation and `write_soul` work there, and `GET`/`PUT
 /__hui/bots/:id/soul` and calls read and write it through the host
 (`bot.soul.read`, `bot.soul.write`); 503 naming the worker while it is offline. A
 bot created without a soul has its first turn started through its remote
-session, like any message. `set_profile` and the `routines` and `triggers` tools
-reach this gateway through the agent-tool bridge as the bot's session, with who brought each
-input of its run as the worker's host saw them (`runOrigins`), so the origin
-checks here count a trigger's or another bot's follow-up that joined a running
+session, like any message. `set_profile`, `bot_admin`, the `routines` tool and the
+`triggers` tool reach this gateway through the agent-tool bridge as the bot's session,
+with who brought each input of its run as the worker's host saw them (`runOrigins`), so
+the gated tools' checks here count a trigger's or another bot's follow-up that joined a running
 turn in the worker's runtime, which the session's `runPrompt` here doesn't
-name. `write_soul` runs on the worker, whose host checks every input of the run
+name (the `routines` and `triggers` tools take any turn and judge nothing about where it
+came from, so they read the fields beside it and never `runOrigins`). `write_soul` runs on the worker, whose host checks every input of the run
 from the chat there. A remote bot's `soul` in a list is what the
 worker last said, read in the background when its chat's state changes (known
 at once after a create or a `PUT`), never a request per list.
@@ -4865,8 +4920,9 @@ Idempotent: opening an already-open session must not spawn a second pi. For a
 session with a `piSessionFile`, the runtime resumes it so the old conversation
 appears.
 
-The browser waits up to 20 seconds for response headers, not for the whole
-transcript to download. Its JSON reader fails after 40 seconds without any body
+The browser waits for an open's response headers five seconds on its first attempt, then ten and twenty seconds
+on the two retries that follow an unanswered or transiently failed one (502, 503 or 504), ten and thirty seconds
+apart. It never waits for the whole transcript to download: its JSON reader fails after 40 seconds without any body
 bytes and shows a recoverable load error with **Try again**. Progressing downloads
 may take longer. Replacing or discarding a view cancels its unfinished read,
 without stopping the runtime. The gateway skips JSON encoding for a client that

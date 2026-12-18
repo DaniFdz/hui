@@ -27,6 +27,8 @@ const { DurableHost, durableContext } = await import("../runtimes/durable-host.t
 const { startDurable, durableConversationId } = await import("../runtimes/durable.ts");
 const { BotDoc } = await import("./durable.ts");
 const access = await import("./durable-access.ts");
+const { BOT_ROUTINES_CONTRIBUTION } = await import("./durable-routines.ts");
+const { TRIGGERS_TOOL_CONTRIBUTION, TRIGGERS_TOOL_INFO } = await import("./durable-triggers.ts");
 const { durableBotConversations } = await import("./conversations.ts");
 const { isBotAccessQuestion, botKickoffText } = await import("../bots-format.ts");
 const { botTurnOrigin, parseRunOrigins, runTurnOrigins } = await import("../runtimes/turn-origins.ts");
@@ -128,6 +130,19 @@ test("the catalog describes each tool: its group, its source and whether it is p
     name: "fixture_echo", label: "fixture_echo", description: "Echoes text", group: "extension", source: "user · fixture.js · fixture.js", powerful: false,
   });
   for (const name of ["write", "edit", "terminal", "watcher", "browser", "sessions_send", "subagents"]) assert.ok(access.POWERFUL_TOOLS.has(name), name);
+});
+
+test("the triggers and routines tools say what a bot may now do with them: its own triggers and routines, added and changed in any turn", () => {
+  // The Tools & skills page and the active-tool list both say the tool adds, changes, rotates and removes.
+  assert.deepEqual(TRIGGERS_TOOL_INFO, { label: "Triggers", description: "List, add, change, rotate and remove its own triggers: what its listeners report wakes it" });
+  assert.match(TRIGGERS_TOOL_CONTRIBUTION.snippet, /add|create|new/iu, "the active-tool list says it may make one");
+  assert.doesNotMatch(TRIGGERS_TOOL_CONTRIBUTION.snippet, /only the operator/iu, "the operator is no longer the only one who adds or changes them");
+  // Testing a trigger sends a sample event that skips the cooldown and the hourly cap, so it stays the operator's
+  // route alone: neither the catalog nor the active-tool list offers the bot one.
+  assert.doesNotMatch(TRIGGERS_TOOL_INFO.description, /\btest/iu);
+  assert.doesNotMatch(TRIGGERS_TOOL_CONTRIBUTION.snippet, /\btest/iu);
+  assert.match(BOT_ROUTINES_CONTRIBUTION.snippet, /script/iu, "the active-tool list names script routines too");
+  assert.doesNotMatch(BOT_ROUTINES_CONTRIBUTION.snippet, /only the operator/iu);
 });
 
 test("the access section names what is off and how to ask for it; a bot without file tools loads skills with load_skill", () => {
@@ -439,7 +454,7 @@ test("a bot has every tool and skill a session in its directory has until the op
     "its own tools wait until it has a use for them, the notification tool until Settings turns it on, and the four Factory lane tools until it leads a lane");
   assert.deepEqual(names(session.botOffer()), [...plainTools, "triggers", "routines"], "the operator can turn off any of them but its essentials");
   assert.deepEqual(session.botOffer().find((tool) => tool.name === "triggers"), {
-    name: "triggers", label: "Triggers", description: "List and remove its own triggers: what its listeners report wakes it", group: "bots", source: "HUI", powerful: false,
+    name: "triggers", label: "Triggers", description: "List, add, change, rotate and remove its own triggers: what its listeners report wakes it", group: "bots", source: "HUI", powerful: false,
   }, "triggers is an ordinary switch under Bots, not powerful");
   assert.ok(plainTools.includes("secret_request"), "secret_request among them, on like every HUI tool");
   assert.equal(session.botOffer().find((tool) => tool.name === "fixture_other")?.group, "extension");

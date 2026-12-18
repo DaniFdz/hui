@@ -227,7 +227,8 @@ export function buildConnectorInput(draft: ConnectorFormDraft): ConnectorInput {
   };
 }
 
-function renderConnectorTile(connector: Pick<ConnectorView, "id" | "name" | "transport" | "url" | "icon">, large = false) {
+/** The connector's logo tile, shared by the Connectors page and a group's default-connector rows. */
+export function renderConnectorTile(connector: Pick<ConnectorView, "id" | "name" | "transport" | "url" | "icon">, large = false) {
   const icon = resolveConnectorIcon(connector);
   const wide = icon.kind === "svg" && (icon.logo === "cloudflare" || icon.logo === "slack");
   const style = icon.kind === "svg" && icon.logo ? `--logo-key:${icon.logo}` : "";

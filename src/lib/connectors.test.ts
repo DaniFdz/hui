@@ -4,6 +4,7 @@ import {
   connectorStateLabel,
   effectiveSessionConnectorEnabled,
   formatKeyValueLines,
+  nextGroupConnectorOverrides,
   nextSessionConnectorOverrides,
   parseKeyValueLines,
   sessionConnectorsNeedingAuth,
@@ -45,6 +46,16 @@ describe("connectors client helpers", () => {
     assert.deepEqual(nextSessionConnectorOverrides(a, true, undefined, { a: false }), {});
     assert.deepEqual(nextSessionConnectorOverrides(a, false, { a: false }, { a: true }), {});
     assert.deepEqual(nextSessionConnectorOverrides(b, true, undefined, {}), { b: true });
+  });
+
+  it("a group's connector switch stores only an override that differs from the global default", () => {
+    const off = fakeConnector({ id: "github", defaultEnabled: false });
+    const on = fakeConnector({ id: "datadog", defaultEnabled: true });
+
+    assert.deepEqual(nextGroupConnectorOverrides(off, true, { other: true }), { other: true, github: true });
+    assert.deepEqual(nextGroupConnectorOverrides(off, false, { other: true, github: true }), { other: true });
+    assert.deepEqual(nextGroupConnectorOverrides(on, false), { datadog: false });
+    assert.deepEqual(nextGroupConnectorOverrides(on, true, { datadog: false }), {});
   });
 
   it("identifies enabled connectors needing OAuth sign-in", () => {
