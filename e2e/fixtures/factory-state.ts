@@ -64,6 +64,7 @@ export function factoryLane(overrides: Partial<FactoryLane> = {}): FactoryLane {
     stageTimeMs: { plan: 12_000, implement: 60_000, verify: 96_000 },
     transitions: [
       { id: "t-plan-impl", from: "plan", to: "implement", label: "advance", count: 1 },
+      { id: "t-waiting-plan", from: "waiting", to: "plan", label: "resume", count: 1 },
       { id: "t-verify-impl", from: "verify", to: "implement", label: "loop-back", count: 2, lastDetail: "The store rewrite" },
       { id: "t-verify-verify", from: "verify", to: "verify", label: "retry", count: 1 },
       { id: "t-impl-verify", from: "implement", to: "verify", label: "advance", count: 3 },

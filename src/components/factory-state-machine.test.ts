@@ -269,6 +269,45 @@ test("counted forward, loop-back and self-retry edges draw their kinds and badge
   assert.deepEqual(drawn(lane({ transitions: [] }), { view: {} }).html.match(/factory-state-machine__edge-count/gu), null, "no counts, no badges");
 });
 
+test("a wait-and-resume recorded on an early stage draws no badge naming resume", () => {
+  const { html } = drawn(lane({
+    pipeline: {
+      name: "default-sdlc",
+      worktree: true,
+      stages: ["plan", "implement", "verify", "review", "pr", "shepherd"].map((id) => ({ id, skill: `factory-${id}`, maxRetries: 2 })),
+    },
+    status: "waiting_decision",
+    currentStageId: "shepherd",
+    waitingDecisionId: "decision-1",
+    stageVisits: { plan: 1, implement: 3, verify: 3, review: 2, pr: 1, shepherd: 1 },
+    loopCounts: { "review->implement": 1, "verify->implement": 1 },
+    transitions: [
+      transition("waiting", "plan", "resume", 1),
+      transition("plan", "implement", "advance", 1),
+      transition("implement", "verify", "advance", 3),
+      transition("verify", "review", "advance", 2),
+      transition("review", "implement", "loop-back", 1),
+      transition("verify", "implement", "loop-back", 1),
+      transition("review", "pr", "advance", 1),
+      transition("pr", "shepherd", "advance", 1),
+    ],
+  }));
+  const badges = html.match(/<button type="button" class="factory-state-machine__edge-count" [^>]*>/gu) ?? [];
+  assert.deepEqual(
+    badges.filter((badge) => /aria-label=[^>]*resume/u.test(badge)),
+    [],
+    "a wait-and-resume on plan never re-anchors onto the stage waiting now",
+  );
+  assert.doesNotMatch(html, /Shepherd to Plan|to Plan: resume/u, "no badge names an arc from the waiting card back to plan");
+  assert.equal(badges.length, 7, "five counted forward edges and the two real loop-backs, none for the wait pair");
+  for (const badge of badges) {
+    assert.match(
+      badge,
+      /aria-label=(?:Plan to Implement: advance, 1|Implement to Verify: advance, 3|Verify to Review: advance, 2|Review to Pr: advance, 1|Pr to Shepherd: advance, 1|Review to Implement: loop-back, 1|Verify to Implement: loop-back, 1) /u,
+    );
+  }
+});
+
 test("opening a state draws one inline detail with its bounded attempts, artifacts and the decision's Approve/Reject", () => {
   const runs = [1, 2, 3, 4, 5].map((attempt) => stageRun("implement", attempt));
   const artifacts = [1, 2, 3, 4, 5, 6, 7].map((index) => artifact(`a${index}`, "implement"));

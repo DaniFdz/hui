@@ -81,6 +81,8 @@ test("the Lane Detail draws the Agent State Machine, opens a waiting state from 
   await expect(machine.getByLabel("Verify to Implement: loop-back, 2")).toBeVisible();
   await expect(machine.getByLabel("Verify to Verify: retry, 1")).toBeVisible();
   await expect(machine.getByLabel("Plan to Implement: advance, 1")).toBeVisible();
+  // A wait-and-resume on plan must not re-anchor onto the stage waiting now and arc back to plan.
+  await expect(machine.getByLabel(/resume/u)).toHaveCount(0);
 
   // A keyboard press opens the state's own detail with its attempts, artifacts and the decision.
   await waiting.focus();
