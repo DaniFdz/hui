@@ -446,14 +446,30 @@ test("pausing, resuming, steering and closing a lane merge what the gateway answ
   assert.equal(h.controller.lane?.status, "running");
   assert.equal(h.controller.lanes[0]!.status, "running");
 
-  await h.controller.steerLane("l1", "   ");
-  assert.equal(h.controller.actionError, "Type a message to steer the lane.");
+  assert.equal(await h.controller.steerLane("l1", "   "), false, "blank text is never taken");
+  assert.equal(h.controller.actionError, "Type a message for the lane leader.");
   assert.equal(h.steer.calls.length, 0);
   const steering = h.controller.steerLane("l1", "  look at the tests ");
   assert.deepEqual(arg<{ text: string }>(h.steer.calls[0]!, 1), { text: "look at the tests" });
-  h.steer.calls[0]!.resolve({ lane: lane("l1") });
-  await steering;
-  assert.equal(h.controller.actionNotice, "Steer sent.");
+  h.steer.calls[0]!.resolve({ lane: lane("l1"), queued: false });
+  assert.equal(await steering, true, "an idle leader took the steer");
+  assert.equal(h.controller.actionNotice, "Message sent.");
+
+  // A leader mid-turn queues the steer behind its run, and the notice says it waits for the end of that turn.
+  const queuedSteer = h.controller.steerLane("l1", "check the login test");
+  h.steer.calls[1]!.resolve({ lane: lane("l1"), queued: true });
+  assert.equal(await queuedSteer, true);
+  assert.equal(h.controller.actionNotice, "Message queued. It reaches the leader when its turn ends.");
+
+  // A leader that still refuses the steer keeps the gateway's one sentence in `actionError` and answers false, so the
+  // view keeps what the operator typed. Starting it clears the notice the queued steer left, so that notice cannot
+  // come back once the error is dismissed.
+  const refused = h.controller.steerLane("l1", "look at the tests again");
+  h.steer.calls[2]!.reject(new GatewayHttpError(409, "The steered messages are being sent now. Try again in a moment."));
+  assert.equal(await refused, false);
+  assert.equal(h.controller.actionError, "The steered messages are being sent now. Try again in a moment.");
+  assert.equal(h.controller.actionNotice, "", "a failed action clears the notice an earlier one set");
+  assert.equal(h.controller.busyLaneIds.size, 0);
 
   const closing = h.controller.closeLane("l1", true);
   assert.deepEqual(arg<{ force?: boolean }>(h.close.calls[0]!, 1), { force: true });
@@ -463,10 +479,10 @@ test("pausing, resuming, steering and closing a lane merge what the gateway answ
   assert.equal(h.controller.lane?.status, "closed");
   assert.equal(h.controller.actionError, "");
 
-  const refused = h.controller.closeLane("l1");
+  const refusedClose = h.controller.closeLane("l1");
   assert.deepEqual(arg<{ force?: boolean }>(h.close.calls[1]!, 1), { force: false });
   h.close.calls[1]!.reject(new Error("The worktree holds uncommitted changes."));
-  await refused;
+  await refusedClose;
   assert.equal(h.controller.actionError, "The worktree holds uncommitted changes.");
   assert.equal(h.controller.busyLaneIds.size, 0);
 

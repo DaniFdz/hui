@@ -354,19 +354,25 @@ export class FactoryController implements ReactiveController {
     });
   };
 
-  steerLane = async (id: string, text: string): Promise<void> => {
-    if (!this.active) return;
+  /** One steer into the lane's leader: answers whether the gateway took it, so the view keeps the operator's text when
+   * it did not. The failure itself is kept in `actionError`, the action's one message. */
+  steerLane = async (id: string, text: string): Promise<boolean> => {
+    if (!this.active) return false;
     const words = text.trim();
     if (!words) {
-      this.actionError = "Type a message to steer the lane.";
+      this.actionError = "Type a message for the lane leader.";
       this.#host.requestUpdate();
-      return;
+      return false;
     }
-    await this.#laneAction(id, async () => {
+    const steered = await this.#laneAction(id, async () => {
       const response = await this.#deps.steerLane(id, { text: words });
       this.#mergeLane(response.lane);
-      this.actionNotice = "Steer sent.";
+      this.actionNotice = response.queued === true
+        ? "Message queued. It reaches the leader when its turn ends."
+        : "Message sent.";
+      return true;
     });
+    return steered === true;
   };
 
   /** Opens the lane's leader as an ordinary session and pauses the lane; the navigation target, or nothing on failure. */
@@ -885,11 +891,13 @@ export class FactoryController implements ReactiveController {
 
   // ---- Action plumbing --------------------------------------------------------------------------------------------
 
-  /** Runs one action for a lane: refuses a second click while it is in flight, and keeps its failure in `actionError`. */
+  /** Runs one action for a lane: refuses a second click while it is in flight, and keeps its failure in `actionError`.
+   * Starting it clears the previous action's notice too, so an old one cannot come back when its error is dismissed. */
   async #laneAction<T>(id: string, run: () => Promise<T>): Promise<T | undefined> {
     if (!this.active || this.busyLaneIds.has(id)) return undefined;
     this.busyLaneIds = new Set(this.busyLaneIds).add(id);
     this.actionError = "";
+    this.actionNotice = "";
     this.#host.requestUpdate();
     try {
       return await run();
@@ -904,11 +912,13 @@ export class FactoryController implements ReactiveController {
     }
   }
 
-  /** Runs one action for a follow-up, one at a time per follow-up, keeping its failure in `actionError`. */
+  /** Runs one action for a follow-up, one at a time per follow-up, keeping its failure in `actionError` and clearing
+   * the previous action's notice as a lane action does. */
   async #followupAction(id: string, run: () => Promise<void>): Promise<void> {
     if (!this.active || this.busyFollowupIds.has(id)) return;
     this.busyFollowupIds = new Set(this.busyFollowupIds).add(id);
     this.actionError = "";
+    this.actionNotice = "";
     this.#host.requestUpdate();
     try {
       await run();

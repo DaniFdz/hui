@@ -88,7 +88,7 @@ export type FactoryLaneResponse = { "lane": FactoryLane; "decisions": Array<Fact
 
 export type FactoryLaneStatus = ("queued") | ("running") | ("waiting_decision") | ("blocked") | ("paused") | ("completed") | ("failed") | ("closed");
 
-export type FactoryLaneSteerResponse = { "lane": FactoryLane; };
+export type FactoryLaneSteerResponse = { "lane": FactoryLane; "queued": boolean; };
 
 export type FactoryLaneSummary = { "id": string; "title": string; "group": string; "repoDir": string; "cwd": string; "pipelineName": string; "status": FactoryLaneStatus; "currentStageId"?: string; "stageCount": number; "loopCount": number; "stageVisits": Record<string, number>; "stageTimeMs": Record<string, number>; "transitions": Array<FactoryTransition>; "timeline"?: Array<FactoryLaneTimelineBlock>; "currentStageStartedAt"?: string; "worker"?: string; "workerPool"?: string; "worktree"?: FactoryWorktreeRef; "costUsd"?: number; "leaderCostUsd"?: number; "subagentCostUsd"?: number; "totalTokens"?: number; "waitingDecisionId"?: string; "leaderSessionId"?: string; "pausedAt"?: string; "createdAt": string; "updatedAt": string; "closedAt"?: string; };
 

@@ -1492,8 +1492,9 @@ export class FactoryEngine {
   }
 
   /** Steer the leader: one message into its Durable conversation, run now when it is idle and queued behind the turn in
-   * flight when it is busy. Steering is not lane state and writes nothing. */
-  async steerLane(id: string, text: string): Promise<{ laneId: string; sessionId: string }> {
+   * flight when it is busy. Steering is not lane state and writes nothing; `queued` says the text waited for the end of
+   * the leader's turn. */
+  async steerLane(id: string, text: string): Promise<{ laneId: string; sessionId: string; queued: boolean }> {
     const trimmedText = text.trim();
     if (!trimmedText) throw new FactoryValidationError("A steer needs text.");
     if (trimmedText.length > FACTORY_PROMPT_LIMIT) throw new FactoryValidationError(`A steer is at most ${FACTORY_PROMPT_LIMIT} characters.`);
@@ -1502,9 +1503,9 @@ export class FactoryEngine {
     if (!lane) throw new FactoryNotFoundError(`Unknown lane: ${id}`);
     if (isTerminalLaneStatus(lane.status)) throw new FactoryConflictError(`Lane is ${lane.status}; a finished lane cannot be steered.`);
     if (lane.leaderSessionId === undefined) throw new FactoryConflictError("Lane has no leader session to steer.");
-    await this.#deps.sessions.deliver(lane.leaderSessionId, trimmedText);
+    const delivery = await this.#deps.sessions.deliver(lane.leaderSessionId, trimmedText);
     this.#steered.set(id, this.#nowMs());
-    return { laneId: id, sessionId: lane.leaderSessionId };
+    return { laneId: id, sessionId: lane.leaderSessionId, queued: delivery === "queued" };
   }
 
   /** Take over the leader's conversation: pause the lane and return the navigation target an operator opens. */
