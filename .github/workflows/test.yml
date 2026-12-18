@@ -27,7 +27,22 @@ jobs:
       - run: npm install -g npm@11
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
-      # Plain `npm test` (matching Nightly `checks`): preloading `dd-trace@6.21.0` (`dd-trace/ci/init`) deadlocks
-      # Vitest 5 workers on `server/live-sessions.test.ts` even with Test Impact Analysis disabled, causing every
-      # run to hit the 20-minute timeout.
+      # `npm test` (matching Nightly `checks`) reports each test and suite to Datadog Test Optimization in
+      # no-worker-init mode: the tracer runs in Vitest's main process only, so the workers and the gateways the tests
+      # spawn start tracer-free. Preloading it into Vitest 5 workers deadlocked `server/live-sessions.test.ts` even with
+      # Test Impact Analysis disabled, which is why `DD_EXPERIMENTAL_TEST_OPT_VITEST_NO_WORKER_INIT` is required. The
+      # disabled flags keep Test Impact Analysis, Early Flake Detection, automatic retries and Test Management from
+      # changing what CI runs. The preload is gated on the secret, so a fork PR or local run without it never loads the
+      # tracer at all, not even in a worker.
       - run: npm test
+        env:
+          NODE_OPTIONS: ${{ secrets.DD_API_KEY != '' && '--import dd-trace/register.js -r dd-trace/ci/init' || '' }}
+          DD_CIVISIBILITY_AGENTLESS_ENABLED: "true"
+          DD_API_KEY: ${{ secrets.DD_API_KEY }}
+          DD_ENV: ci
+          DD_TEST_SESSION_NAME: hui-test
+          DD_EXPERIMENTAL_TEST_OPT_VITEST_NO_WORKER_INIT: "true"
+          DD_CIVISIBILITY_ITR_ENABLED: "false"
+          DD_CIVISIBILITY_EARLY_FLAKE_DETECTION_ENABLED: "false"
+          DD_CIVISIBILITY_FLAKY_RETRY_ENABLED: "false"
+          DD_TEST_MANAGEMENT_ENABLED: "false"

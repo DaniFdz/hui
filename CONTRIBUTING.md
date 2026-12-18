@@ -66,10 +66,13 @@ npm run e2e
 ```
 
 The Test workflow runs `npm run typecheck` and `npm test` on every pull request
-and push to `main`, on Node 24, the only version `engines` allows. `npm test` runs the suite with Vitest and fails,
-naming it, a test or hook that runs longer than five minutes instead of waiting
-for it. The workflow reports every run to Datadog Test Optimization, using the
-repository's `DD_API_KEY` secret.
+and on a push to a `mobile/**` package branch, on Node 24, the only version
+`engines` allows; pushes to `main` run the same checks in Nightly's `checks`
+job. `npm test` runs the suite with Vitest and fails, naming it, a test or hook
+that runs longer than five minutes instead of waiting for it. `npm test`, and
+the Nightly and Release workflows' Vitest steps, report each test and suite they
+run to Datadog Test Optimization through the repository's `DD_API_KEY` secret. A
+run without the secret, in a fork or locally, skips reporting and still passes.
 
 `npm run e2e` runs the shared e2e suite in `e2e/tests/` on the web, in headless
 Chromium against a disposable gateway; install the browser once with

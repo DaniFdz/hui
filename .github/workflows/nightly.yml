@@ -37,9 +37,33 @@ jobs:
       # Match the npm major used to generate the committed lockfile.
       - run: npm install -g npm@11
       - run: npm ci --ignore-scripts
-      - run: npx vitest run cli/release-workflow.test.mjs
+      # Reports each test and suite to Datadog Test Optimization in no-worker-init mode (test.yml explains why).
+      - run: npm test -- cli/release-workflow.test.mjs
+        env:
+          NODE_OPTIONS: ${{ secrets.DD_API_KEY != '' && '--import dd-trace/register.js -r dd-trace/ci/init' || '' }}
+          DD_CIVISIBILITY_AGENTLESS_ENABLED: "true"
+          DD_API_KEY: ${{ secrets.DD_API_KEY }}
+          DD_ENV: ci
+          DD_TEST_SESSION_NAME: hui-nightly-release-workflow
+          DD_EXPERIMENTAL_TEST_OPT_VITEST_NO_WORKER_INIT: "true"
+          DD_CIVISIBILITY_ITR_ENABLED: "false"
+          DD_CIVISIBILITY_EARLY_FLAKE_DETECTION_ENABLED: "false"
+          DD_CIVISIBILITY_FLAKY_RETRY_ENABLED: "false"
+          DD_TEST_MANAGEMENT_ENABLED: "false"
       - run: npm run typecheck
+      # Reports each test and suite to Datadog Test Optimization in no-worker-init mode (test.yml explains why).
       - run: npm test
+        env:
+          NODE_OPTIONS: ${{ secrets.DD_API_KEY != '' && '--import dd-trace/register.js -r dd-trace/ci/init' || '' }}
+          DD_CIVISIBILITY_AGENTLESS_ENABLED: "true"
+          DD_API_KEY: ${{ secrets.DD_API_KEY }}
+          DD_ENV: ci
+          DD_TEST_SESSION_NAME: hui-nightly-test
+          DD_EXPERIMENTAL_TEST_OPT_VITEST_NO_WORKER_INIT: "true"
+          DD_CIVISIBILITY_ITR_ENABLED: "false"
+          DD_CIVISIBILITY_EARLY_FLAKE_DETECTION_ENABLED: "false"
+          DD_CIVISIBILITY_FLAKY_RETRY_ENABLED: "false"
+          DD_TEST_MANAGEMENT_ENABLED: "false"
   # The web suite is sharded as the E2E workflow shards it, so the nightly's
   # slowest proof stays bounded per runner while leaving the account's 20-job
   # budget to other work.
