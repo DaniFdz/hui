@@ -2080,9 +2080,12 @@ take longer while bytes keep arriving; 40 seconds without body progress fails
 the read and shows the existing **Try again** action instead of leaving the
 conversation loading forever. An open the gateway never answered, or a transient
 502, 503 or 504, is tried again after ten seconds and then after thirty seconds
-(three attempts in total). While a retry waits, the loading skeleton says
-**HUI did not answer. Trying again in ten seconds…** (or thirty); a refusal is not
-retried. A failed session-list read is retried on the existing reconnect backoff
+(three attempts in total), and each attempt is given a longer window to start
+answering: five seconds, then ten, then twenty. While a retry waits, the loading
+skeleton says **HUI did not answer. Trying again in ten seconds…** (or thirty); a
+refusal is not retried. Only an open still unanswered after the third attempt's
+twenty seconds fails, with the read's own deadline message. A failed
+session-list read is retried on the existing reconnect backoff
 while the shell wants the list, so a stall does not need a page reload.
 Session-stream ticket acquisition and the WebSocket handshake each have a
 20-second deadline and use the existing retry backoff. The multiplexed

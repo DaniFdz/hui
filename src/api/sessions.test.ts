@@ -8,7 +8,6 @@ import { WebSocketServer } from "ws";
 import { reconnectDelay } from "../lib/event-stream.ts";
 import { RESPONSE_TIMEOUT_MS } from "./request.ts";
 import {
-  OPEN_HEADER_TIMEOUT_MS,
   STATUS_STREAM_STALL_MS,
   createSessionGroup,
   openSession,
@@ -19,7 +18,7 @@ import {
   type SessionStatusUpdate,
 } from "./sessions.ts";
 
-test("an open the gateway never answers is abandoned after five seconds", async (t) => {
+test("an open the gateway never answers is abandoned after the window it is given", async (t) => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   t.onTestFinished(() => { vi.useRealTimers(); });
   const nativeFetch = globalThis.fetch;
@@ -28,11 +27,16 @@ test("an open the gateway never answers is abandoned after five seconds", async 
     init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
   }));
 
-  assert.equal(OPEN_HEADER_TIMEOUT_MS, 5_000);
-  const opening = openSession("s1");
-  const failed = assert.rejects(opening, /HUI did not answer within 5 s/u);
-  await vi.advanceTimersByTimeAsync(OPEN_HEADER_TIMEOUT_MS);
-  await failed;
+  for (const window of [5_000, 10_000, 20_000]) {
+    const opening = openSession("s1", undefined, window);
+    let settled = false;
+    const failed = assert.rejects(opening, new RegExp(`HUI did not answer within ${window / 1_000} s`, "u"));
+    void opening.then(() => { settled = true; }, () => { settled = true; });
+    await vi.advanceTimersByTimeAsync(window - 1);
+    assert.equal(settled, false, `a ${window / 1_000} s window is still open just before it ends`);
+    await vi.advanceTimersByTimeAsync(1);
+    await failed;
+  }
 });
 
 test("progress recompute posts to the encoded session route and surfaces a refusal", async (t) => {

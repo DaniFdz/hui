@@ -4920,8 +4920,9 @@ Idempotent: opening an already-open session must not spawn a second pi. For a
 session with a `piSessionFile`, the runtime resumes it so the old conversation
 appears.
 
-The browser waits up to 20 seconds for response headers, not for the whole
-transcript to download. Its JSON reader fails after 40 seconds without any body
+The browser waits for an open's response headers five seconds on its first attempt, then ten and twenty seconds
+on the two retries that follow an unanswered or transiently failed one (502, 503 or 504), ten and thirty seconds
+apart. It never waits for the whole transcript to download: its JSON reader fails after 40 seconds without any body
 bytes and shows a recoverable load error with **Try again**. Progressing downloads
 may take longer. Replacing or discarding a view cancels its unfinished read,
 without stopping the runtime. The gateway skips JSON encoding for a client that

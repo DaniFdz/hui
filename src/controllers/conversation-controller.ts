@@ -37,10 +37,13 @@ type ConversationDeps = {
 
 type ConversationHost = ReactiveControllerHost & Pick<LitElement, "renderRoot">;
 
+/** How long the gateway has to start answering each open attempt. A retry is given a longer window: a runtime
+ * still booting is what the one before it usually ran into. */
+const OPEN_HEADER_TIMEOUTS_MS = [5_000, 10_000, 20_000] as const;
 /** How long the browser waits before each retry after a failed or unanswered open. */
 const OPEN_RETRY_DELAYS_MS = [10_000, 30_000] as const;
 /** A stalled gateway usually answers the next attempt, so navigating retries before asking for an error. */
-const OPEN_ATTEMPTS = 3;
+const OPEN_ATTEMPTS = OPEN_HEADER_TIMEOUTS_MS.length;
 
 /** A refusal stays refused; a request the gateway never answered may pass on the next attempt. A saved copy needs
  * no retry: it is already on screen and its stream owns the reconnection. */
@@ -297,8 +300,9 @@ export class ConversationController implements ReactiveController {
     current: () => boolean,
   ): Promise<Awaited<ReturnType<typeof openSession>>> {
     for (let attempt = 1; ; attempt += 1) {
+      const headerTimeoutMs = OPEN_HEADER_TIMEOUTS_MS[attempt - 1] ?? OPEN_HEADER_TIMEOUTS_MS.at(-1)!;
       try {
-        return await openSession(id, signal);
+        return await openSession(id, signal, headerTimeoutMs);
       } catch (error) {
         if (signal.aborted || !current() || attempt >= OPEN_ATTEMPTS || this.savedCopy || !openFailureMayPass(error)) throw error;
         const delay = OPEN_RETRY_DELAYS_MS[attempt - 1] ?? OPEN_RETRY_DELAYS_MS.at(-1)!;
