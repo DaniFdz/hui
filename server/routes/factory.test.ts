@@ -1053,6 +1053,36 @@ test("answering an escalation card with abort refuses a risky worktree with the 
   assert.equal(guardCards[0]!.kind, "escalation");
 });
 
+test("a safe abort closes the lane, removes its checkout keeping the branch, and carries no cleanup", async () => {
+  const { handle, store } = harness();
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Abort with nothing to lose", prompt: "Escalate, then abort.", cwd: repo })));
+  const worktree = lane.worktree!;
+  await store.recordArtifact({ laneId: lane.id, stageId: "plan", kind: "pr", label: "Draft PR", href: "https://example.invalid/pr/2" });
+  const card = await store.escalate({ laneId: lane.id, reason: "The retry budget is spent." });
+  const other = await store.raiseDecision({
+    laneId: lane.id,
+    kind: "question",
+    impact: { headline: "Another card", detail: "Left open by the close." },
+    options: [{ id: "later", label: "Later" }],
+  });
+
+  const closed = await handle(request("POST", `/__hui/factory/decisions/${card.id}/answer`, { optionId: "abort" }));
+  assert.equal(closed?.status, 200);
+  expectSchema(FactoryAnswerDecisionResponse, closed?.body);
+  assert.deepEqual(Object.keys(closed!.body as Record<string, unknown>).sort(), ["decision", "lane"], "the answer carries no cleanup");
+  const answered = closed!.body as FactoryAnswerDecisionResponse;
+  assert.equal(answered.decision.status, "answered");
+  assert.deepEqual(answered.decision.answer?.optionId, "abort");
+  assert.equal(answered.lane.status, "closed");
+  assert.ok(answered.lane.closedAt);
+  assert.equal(await exists(worktree.path), false, "the guarded cleanup removed the checkout");
+  assert.notEqual((await runGit(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${worktree.branch}`])).code, 0, "a lane that opened a pull request deletes its branch");
+  const after = await store.read();
+  assert.equal(after.decisions.find((each) => each.id === other.id)!.status, "dismissed", "the cards the close left open are dismissed");
+  const note = after.artifacts.find((artifact) => artifact.kind === "note" && artifact.label === "Lane closed");
+  assert.match(note?.content ?? "", /Dismissed 1 open decision card/u);
+});
+
 test("the pipelines route lists the built-in, the user files and the repository file", async () => {
   const { handle, dir, store } = harness();
   await mkdir(join(dir, "pipelines"), { recursive: true });
