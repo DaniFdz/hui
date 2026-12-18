@@ -825,6 +825,27 @@ test("steering and follow-ups queue in the Durable inbox while a tool runs", { t
   assert.equal(await host.busy(), false, "an open store with nothing to run lets a worker host stop");
 });
 
+test("a tracked follow-up to a run in flight runs as the next user message once that turn ends", { timeout: 45_000 }, async (t) => {
+  // A context window this large keeps a compaction out of the transcript the assertions read.
+  const f = await fixture(t, { contextWindow: 200_000 });
+  const host = f.host();
+  const session = await startDurable({ cwd: f.cwd, huiSessionId: "durable-tracked-follow-up" }, host);
+  await session.prompt("E2E_COMMAND_RUNNING hold the command", undefined, { requestId: "factory-brief-1" });
+  assert.equal((await f.control("/control/wait-replay-ready")).status, 200);
+  assert.equal(session.isStreaming, true, "the tool of the turn in flight is still held");
+  const queued = nextEvent(session, (event) => event.type === "queue_update" && event.queue.followUp.length === 1);
+  await session.followUp("The next node's brief", undefined, { requestId: "factory-brief-2" });
+  await queued;
+  assert.deepEqual(session.pendingQueue(), { steering: [], followUp: ["The next node's brief"] }, "the brief waits in the Durable inbox behind the turn in flight");
+  await f.control("/control/release-replay", "POST");
+  const entries = await transcriptWhere(session, (items) =>
+    items.filter((entry) => entry.kind === "message" && entry.role === "user").length === 2
+    && answers(items) === 2 && !session.isStreaming);
+  const users = entries.flatMap((entry) => entry.kind === "message" && entry.role === "user" ? [entry.text] : []);
+  assert.deepEqual(users, ["E2E_COMMAND_RUNNING hold the command", "The next node's brief"], "the queued brief ran as the next user message");
+  assert.deepEqual(session.pendingQueue(), { steering: [], followUp: [] });
+});
+
 test("every steer waiting at a boundary goes in with the others, not one per turn", { timeout: 45_000 }, async (t) => {
   const f = await fixture(t);
   const session = await startDurable({ cwd: f.cwd, huiSessionId: "durable-steer-together" }, f.host());

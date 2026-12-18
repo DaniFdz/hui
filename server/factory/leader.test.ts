@@ -49,6 +49,9 @@ test("the leader prompt states the delegation playbook, the four tools, the tier
   assert.match(LANE_LEADER_PROMPT, /tier-2/u);
   assert.match(LANE_LEADER_PROMPT, /tier-3/u);
   assert.match(LANE_LEADER_PROMPT, /never merge/u);
+  // A leader that just committed a verdict is told its next brief arrives as its next user message.
+  assert.match(LANE_LEADER_PROMPT, /next node's brief arrives as your next user message/u);
+  assert.match(LANE_LEADER_PROMPT, /end your turn/u);
 });
 
 test("the refusal vocabulary is the eight published codes and the typed refusal carries its code", () => {
@@ -176,6 +179,8 @@ test("composeNodeBrief carries the skill body, spec path, reads, checkout, attem
   assert.match(brief, /\/worktrees\/lane-1 \(repository \/repo\)/u);
   assert.match(brief, /## Node skill\nImplement the change\./u);
   assert.match(brief, /- spec: \/factory\/artifacts\/lane-1\/plan\/1\/plan\.md/u);
+  assert.match(brief, /write `\[\]` when a list has nothing in it/u);
+  assert.match(brief, /`blocked_by` is one line of text naming what blocked you, written only with `status: blocked`/u);
   assert.equal(brief.includes("Loop-back:"), false);
 
   const looped = composeNodeBrief({
