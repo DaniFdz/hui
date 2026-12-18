@@ -40,7 +40,13 @@ test("New Agent Lane inside Agent Lanes opens a New Session-style modal with Fol
   await expect(dialog.getByLabel("Close modal")).toBeVisible();
   await expect(dialog.getByLabel("Folder")).toBeVisible();
   await expect(hui.picker(dialog, { prefix: "Group: " })).toBeVisible();
-  await expect(hui.picker(dialog, { prefix: "Worker: " })).toBeVisible();
+  const worker = hui.picker(dialog, { prefix: "Worker: " });
+  await expect(worker).toHaveAttribute("aria-label", "Worker: Auto (pool picks)");
+  await worker.tap();
+  const rows = screen.getByTestId("picker-list", { visible: true });
+  await expect(rows.getByRole("option").filter({ hasText: "Auto (pool picks)" })).toBeVisible();
+  await rows.getByRole("option").filter({ hasText: "This machine (local)" }).tap();
+  await expect(worker).toHaveAttribute("aria-label", "Worker: This machine (local)");
   await expect(dialog.getByLabel("Prompt")).toBeVisible();
   await expect(dialog.getByLabel("Attach files or screenshots")).toBeVisible();
 
@@ -48,8 +54,9 @@ test("New Agent Lane inside Agent Lanes opens a New Session-style modal with Fol
   await dialog.getByLabel("Prompt").fill("Add a changelog entry for the new Factory Control Room.");
   await dialog.getByLabel("Start Agent Lane").tap();
   await create.arrived();
-  const body = JSON.parse(create.request().body) as { title?: string; prompt?: string; group?: string };
+  const body = JSON.parse(create.request().body) as { title?: string; prompt?: string; group?: string; worker?: string };
   expect(body.prompt).toContain("Add a changelog entry");
+  expect(body.worker).toBe("local");
   await create.answer(JSON.stringify({
     lane: factoryLane({ id: "lane-new", title: "Add a changelog entry", status: "queued", currentStageId: "plan", waitingDecisionId: undefined, worktree: undefined }),
     decisions: [factoryDecision()],

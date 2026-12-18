@@ -77,7 +77,7 @@ const cases: UseCase[] = [
   {
     id: "FACTORY-005",
     title: "Chat with General Chief in a floating popover and start an Agent Lane from the New Session-style modal",
-    behaviour: "A bottom-right Chief of Staff floating bubble opens an elevated popover hosting General Chief's live embedded HUI session with Fullscreen/Exit Fullscreen, Open full conversation, and Close controls. Clicking \"New Agent Lane\" inside Agent Lanes opens a New Session-style modal with aligned Folder, Group, and Worker pickers above a native HUI prompt composer supporting file/screenshot attachments, voice dictation, and fixed-height scrolling.",
+    behaviour: "A bottom-right Chief of Staff floating bubble opens an elevated popover hosting General Chief's live embedded HUI session with Fullscreen/Exit Fullscreen, Open full conversation, and Close controls. Clicking \"New Agent Lane\" inside Agent Lanes opens a New Session-style modal with aligned Folder, Group, and Worker pickers above a native HUI prompt composer supporting file/screenshot attachments, voice dictation, and fixed-height scrolling. The Worker picker offers \"Auto (pool picks)\", which names no worker so the lane's worker pool chooses the least-loaded eligible one, then \"This machine (local)\", which pins the lane to this gateway's machine, then every remote worker the registry lists.",
     spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
     surfaces: [
       "route:POST /__hui/factory/chief",

@@ -41,6 +41,19 @@ const attachIcon = html`<svg width="16" height="16" viewBox="0 0 24 24" fill="no
 const arrowUpIcon = html`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>`;
 const fileIcon = html`<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>`;
 
+/**
+ * The Worker picker's rows. Auto leaves the request without a worker, so the lane's worker pool picks the least-loaded
+ * eligible one; it is not the group's default, which nothing here reads. This machine (`local`) can be pinned outright,
+ * and then each remote worker the registry lists.
+ */
+export function laneWorkerOptions(workers: readonly PickerOption[]): PickerOption[] {
+  return [
+    { value: "", label: "Auto (pool picks)", description: "The lane's worker pool chooses the least-loaded eligible worker." },
+    { value: "local", label: "This machine (local)", description: "Run the lane here, on this gateway's machine." },
+    ...workers.filter((worker) => worker.value !== "local"),
+  ];
+}
+
 /** Extract a concise lane title from a prompt (first heading or first non-empty line). */
 export function deriveLaneTitleFromSpec(prompt: string, fallback = ""): string {
   if (fallback.trim()) return fallback.trim().slice(0, 120);
@@ -199,10 +212,7 @@ export class FactoryNewLaneDialogElement extends HuiElement {
           label: entry.name === "" || entry.name === "default" ? "Default" : entry.name,
         }))
       : [{ value: "default", label: "Default" }];
-    const workerOptions: PickerOption[] = [
-      { value: "", label: "Auto (group default)" },
-      ...this.workers,
-    ];
+    const workerOptions = laneWorkerOptions(this.workers);
     const messageError = this.localError || this.error;
     const hasInput = this.prompt.trim() !== "" || this.attachments.length > 0;
 
