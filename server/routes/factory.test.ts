@@ -1250,6 +1250,74 @@ test("the selector takes the pool from the request, the group's binding or the p
   refused(await handle(request("POST", "/__hui/factory/worker-pools/select", 7)), 400, "invalid-request");
 });
 
+/** Run `body` with the home folder pointed at `home`, as the logged-in operator's is. */
+async function withHome(home: string, body: () => Promise<void>): Promise<void> {
+  const previous = process.env["HOME"];
+  process.env["HOME"] = home;
+  try {
+    await body();
+  } finally {
+    if (previous === undefined) delete process.env["HOME"];
+    else process.env["HOME"] = previous;
+  }
+}
+
+test("a folder the picker displays as `~/…/` is resolved by the lane, pipeline and selector routes", async () => {
+  const { handle } = harness();
+  const home = join(root, "picker-home");
+  const homeRepo = join(home, "Projects", "HUI");
+  // The Folder picker suggests `~/Projects/HUI/`: a `~` for the home folder and the directory's trailing slash.
+  const picked = "~/Projects/HUI/";
+  await mkdir(join(homeRepo, ".hui"), { recursive: true });
+  await writeFile(join(homeRepo, ".hui", "factory.yaml"), [
+    "name: repo-flow",
+    "worker_pool: builders",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "",
+  ].join("\n"), "utf8");
+  await handle(request("PUT", "/__hui/factory/worker-pools", {
+    pools: [
+      { name: "default", workers: ["local"], strategy: "pinned" },
+      { name: "builders", workers: ["box"], strategy: "pinned" },
+    ],
+  }));
+  try {
+    await withHome(home, async () => {
+      // The repository's own pipeline file is read from the directory the `~` names.
+      const listed = (await handle(request("GET", "/__hui/factory/pipelines", undefined, { query: { cwd: picked } })))!.body as FactoryPipelineListResponse;
+      assert.deepEqual(listed.pipelines.filter((pipeline) => pipeline.source === "repo").map((pipeline) => pipeline.name), ["repo-flow"]);
+
+      const selection = (await handle(request("POST", "/__hui/factory/worker-pools/select", { pipeline: "repo-flow", cwd: picked })))!.body as WorkerSelection;
+      assert.equal(selection.pool, "builders", "the named pipeline is read from the repository file at the resolved directory");
+      assert.equal(selection.worker.id, "box");
+
+      const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", {
+        title: "Picked folder",
+        prompt: "Work in the folder the picker offered.",
+        cwd: picked,
+        pipeline: "repo-flow",
+        worktree: false,
+      })));
+      assert.equal(lane.repoDir, homeRepo, "the lane records the directory the `~` stands for, never the display path");
+      assert.equal(lane.cwd, homeRepo);
+      assert.equal(lane.workerPool, "builders", "the lane's pipeline is the repository file read at the resolved directory");
+
+      // A folder that is not there is the request's own 400, naming the directory it resolved to.
+      const missing = refused(await handle(request("POST", "/__hui/factory/lanes", {
+        title: "Wrong folder",
+        prompt: "Nothing to work in.",
+        cwd: "~/Projects/Missing/",
+        worktree: false,
+      })), 400, "invalid-request");
+      assert.equal(missing.error, `No such directory: ${join(home, "Projects", "Missing")}`);
+    });
+  } finally {
+    await rm(join(root, "picker-home"), { recursive: true, force: true });
+  }
+});
+
 test("the factory routes answer only their own paths and refuse a wrong method", async () => {
   const { handle } = harness();
   for (const [method, path] of [

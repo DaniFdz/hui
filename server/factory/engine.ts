@@ -34,10 +34,11 @@
  * fails the tool. Stall detection counts a live leader conversation as progress (`sessions.live`), so a long attempt
  * is never nudged or carded while its leader has a run in flight.
  */
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 import { FACTORY_WORKERS_FILE, FACTORY_DIR } from "../paths.ts";
+import { resolveWorkingDirectory } from "../git/working-directories.ts";
 import { stagePresentedMedia } from "../agent-tools/presented-media.ts";
 import type { PresentedMedia } from "../agent-tools/presented-media.ts";
 import type { Settings } from "../hui-settings.ts";
@@ -429,6 +430,17 @@ const trimmed = (value: unknown): string | undefined => (typeof value === "strin
 /** A directory a request or a group names: blank and absent both mean nothing was said, and a real path is kept as
  * written, never trimmed. */
 const namedDir = (value: unknown): string | undefined => (typeof value === "string" && value.trim() !== "" ? value : undefined);
+/** The lane's repository directory on this machine: the folder a request or a group names, resolved the way a
+ * session's working directory is (`~` is the home folder, a relative path resolves there too) and confirmed to be an
+ * existing directory before a worker, a worktree or a lane exists. The Folder picker suggests display paths such as
+ * `~/Projects/HUI/`, which no git command or `realpath` can open as written. */
+async function existingRepoDir(named: string): Promise<string> {
+  const repoDir = resolveWorkingDirectory(named);
+  const info = await stat(repoDir).catch(() => undefined);
+  if (info === undefined) throw new FactoryValidationError(`No such directory: ${repoDir}`);
+  if (!info.isDirectory()) throw new FactoryValidationError(`Not a directory: ${repoDir}`);
+  return repoDir;
+}
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -863,9 +875,12 @@ export class FactoryEngine {
    * Start one lane: resolve its pipeline, pool and worker, cut its worktree, create the lane record, launch its Lane
    * Leader conversation, record that leader and deliver the first stage's brief to it. The repository directory is
    * the request's own `cwd`, else the group's `factory.cwd`, else the group's `cwd`; a group that names none of them
-   * refuses with `GROUP_PROJECT_MISSING`. A leader that cannot be started leaves the lane at `waiting_decision` with
-   * an escalation card naming the failure; a first brief the leader's conversation refuses is recorded as a lane note
-   * and still answers the started lane, which the stall clock then drives.
+   * refuses with `GROUP_PROJECT_MISSING`. Whichever names it, the folder is resolved as a session's working directory
+   * is (`~` and a relative path against the home folder) and refused 400 `No such directory: <path>` when it is not an
+   * existing directory on this machine, before a worker is picked or a worktree is cut. A leader that cannot be started
+   * leaves the lane at `waiting_decision` with an escalation card naming the failure; a first brief the leader's
+   * conversation refuses is recorded as a lane note and still answers the started lane, which the stall clock then
+   * drives.
    */
   async startLane(input: FactoryStartLaneInput): Promise<FactoryStartLaneResult> {
     const settings = await this.#deps.settings();
@@ -877,8 +892,9 @@ export class FactoryEngine {
     const groupFactory = groupConfig?.factory;
     // The lane's repository directory: the request's own, then the group's Factory default, then the group's own
     // directory. A group that names none of them refuses with the same sentence `createSession` refuses with.
-    const repoDir = namedDir(input.cwd) ?? namedDir(groupFactory?.cwd) ?? namedDir(groupConfig?.cwd);
-    if (repoDir === undefined) throw new FactoryValidationError(GROUP_PROJECT_MISSING);
+    const namedRepo = namedDir(input.cwd) ?? namedDir(groupFactory?.cwd) ?? namedDir(groupConfig?.cwd);
+    if (namedRepo === undefined) throw new FactoryValidationError(GROUP_PROJECT_MISSING);
+    const repoDir = await existingRepoDir(namedRepo);
     const pipelineName = chooseLanePipeline({ ...(input.pipeline ? { request: input.pipeline } : {}), ...(groupFactory?.pipeline ? { groupFactory: groupFactory.pipeline } : {}), ...(binding?.pipeline ? { binding: binding.pipeline } : {}) });
     const pipeline: FactoryPipeline = await resolvePipeline({
       ...(pipelineName !== undefined ? { name: pipelineName } : {}),

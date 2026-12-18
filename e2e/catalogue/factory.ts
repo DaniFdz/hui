@@ -77,7 +77,7 @@ const cases: UseCase[] = [
   {
     id: "FACTORY-005",
     title: "Chat with General Chief in a floating popover and start an Agent Lane from the New Session-style modal",
-    behaviour: "A bottom-right Chief of Staff floating bubble opens an elevated popover hosting General Chief's live embedded HUI session with Fullscreen/Exit Fullscreen, Open full conversation, and Close controls. Clicking \"New Agent Lane\" inside Agent Lanes opens a New Session-style modal with aligned Folder, Group, and Worker pickers above a native HUI prompt composer supporting file/screenshot attachments, voice dictation, and fixed-height scrolling.",
+    behaviour: "A bottom-right Chief of Staff floating bubble opens an elevated popover hosting General Chief's live embedded HUI session with Fullscreen/Exit Fullscreen, Open full conversation, and Close controls. Clicking \"New Agent Lane\" inside Agent Lanes opens a New Session-style modal with aligned Folder, Group, and Worker pickers above a native HUI prompt composer supporting file/screenshot attachments, voice dictation, and fixed-height scrolling. A Folder written the way the picker suggests it (`~/Projects/HUI/`) starts the lane in the directory the `~` stands for, and a folder that is not there is refused in the modal as `No such directory: <resolved path>`.",
     spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
     surfaces: [
       "route:POST /__hui/factory/chief",

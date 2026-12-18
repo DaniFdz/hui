@@ -50,6 +50,7 @@ export { routeSchemas } from "../api/factory.ts";
 import type { Settings } from "../hui-settings.ts";
 import type { runPiUtilityPrompt } from "../runtimes/pi.ts";
 import { FACTORY_DIR, FACTORY_MEMORY_DIR, FACTORY_WORKERS_FILE } from "../paths.ts";
+import { resolveWorkingDirectory } from "../git/working-directories.ts";
 import { PipelineValidationError, listPipelines, resolvePipeline } from "../factory/pipelines.ts";
 import type { FactoryPipeline } from "../factory/pipelines.ts";
 import {
@@ -765,7 +766,10 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
   }
 
   async function pipelines(request: RouteRequest): Promise<JsonResult> {
-    const cwd = trimmed(request.query.get("cwd"));
+    const rawCwd = trimmed(request.query.get("cwd"));
+    // A folder the operator picked from the picker's suggestions is a display path (`~/repo/`): resolve it the way a
+    // session's working directory is resolved, so the repository's `.hui/factory.yaml` is actually read.
+    const cwd = rawCwd === undefined ? undefined : resolveWorkingDirectory(rawCwd);
     const group = trimmed(request.query.get("group"));
     const settings = await deps.settings();
     const binding = group !== undefined ? groupBindingOf(await deps.store.read(), group)?.pipeline : undefined;
@@ -797,7 +801,9 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const poolName = optionalText(body, "pool");
     const pipelineName = optionalText(body, "pipeline");
     const groupName = optionalText(body, "group");
-    const cwd = optionalText(body, "cwd");
+    const rawCwd = optionalText(body, "cwd");
+    // Resolved as a session's working directory is: the repository file and the selector's own directory are local.
+    const cwd = rawCwd === undefined ? undefined : resolveWorkingDirectory(rawCwd);
     const settings = await deps.settings();
     const state = await deps.store.read();
     const binding = groupName !== undefined ? groupBindingOf(state, groupName) : undefined;

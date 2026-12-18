@@ -2102,7 +2102,11 @@ with content, its whitespace runs collapsed and clipped to 200 characters, so a 
 with neither a title nor a prompt (and a draft that lends neither) is 400 `invalid-request`. `cwd` is the repository
 the lane works in; when the request names none the engine takes the group's `factory.cwd`, then the group's `cwd`, and
 refuses with 400 `invalid-request` carrying `GROUP_PROJECT_MISSING`'s sentence when the group has neither — the same
-sentence the session routes answer — and a request that names its own `cwd` needs no group project. `group` defaults
+sentence the session routes answer — and a request that names its own `cwd` needs no group project. Whichever of the
+three names the directory, it is resolved the way a session's working directory is (`~` is the home folder, a relative
+path resolves there too), because the Folder picker suggests display paths such as `~/Projects/HUI/` and no git command
+or `realpath` opens one as written; a directory that is not on this machine is 400 `invalid-request`
+`No such directory: <path>` naming the resolved path, before a worker is picked or a worktree is cut. `group` defaults
 to `default`; the group's binding lends a pipeline and a worker pool when the request names neither, and the request's
 own choice wins over the binding.
 
@@ -2191,7 +2195,8 @@ card does not offer, is 400, and answering a dismissed card is 409.
 ### `GET /__hui/factory/pipelines`
 
 Every pipeline the factory can resolve, lowest precedence first: `{ pipelines }`, each entry a pipeline plus its
-`source` (`builtin`, `user` or `repo`). `cwd` adds that repository's `.hui/factory.yaml`; `group` checks that the
+`source` (`builtin`, `user` or `repo`). `cwd` adds that repository's `.hui/factory.yaml`, resolved the way a session's
+working directory is, so a folder the picker suggests as `~/…/` reads the file it names; `group` checks that the
 group's binding still names a pipeline and refuses with 400 when it does not. A bad pipeline file is 400 naming the
 file. Other methods return 405.
 
@@ -2211,7 +2216,8 @@ cycle. 400 for a refused body.
 
 Pick the worker one lane would run on: `{ pool?, pipeline?, group?, cwd? }`. The pool is the request's own, else the
 group's binding, else the resolved pipeline's `workerPool`, else `default`. A named pipeline (or a `cwd`, for the
-repository's own file) is resolved first, so a pipeline that cannot be resolved is 400. Answers the selection directly:
+repository's own file) is resolved first, so a pipeline that cannot be resolved is 400; `cwd` is resolved the way a
+session's working directory is, as it is for `GET /__hui/factory/pipelines`. Answers the selection directly:
 `{ pool, worker: { id, name? }, strategy, reason, candidates, fallbackUsed }`. 503 with code
 `worker-pool-unavailable` when the pool is unknown or no worker in it or its fallback chain is eligible.
 
