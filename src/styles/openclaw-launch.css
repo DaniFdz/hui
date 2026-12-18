@@ -50,7 +50,9 @@
   .new-session-page__composer .agent-chat__input { border-radius: 0 0 var(--new-session-card-radius) var(--new-session-card-radius); }
   .new-session-page__choice-caption { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip-path: none; color: var(--muted); font-size: var(--control-ui-text-md, 13px); }
 }
-.new-session-page__directory-picker { position: relative; flex: 1 1 100px; min-width: 0; }
+/* The path keeps a readable share of the row: its long siblings take their own caps, and the row wraps the checkout
+   pick under it rather than squeezing the directory down to a few characters. */
+.new-session-page__directory-picker { position: relative; flex: 1 1 100px; min-width: min(10rem, 100%); }
 .new-session-page__directory-picker > input { width: 100%; min-width: 0; text-overflow: ellipsis; }
 /* A phone starts the session from the card itself: what the session starts on sits inside the composer card, above its
    editor, so the choices and the message are one surface under the thumb. */
