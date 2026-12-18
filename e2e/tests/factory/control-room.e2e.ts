@@ -16,6 +16,8 @@ test("the Control Room draws Review Center decisions, 30m Agent Lanes, and expan
 
   const reviewCenter = screen.getByTestId("factory-review-center");
   await expect(reviewCenter).toBeVisible();
+  await expect(reviewCenter.getByLabel("Pending decisions")).toBeVisible();
+  await expect(reviewCenter.getByLabel("Filter decisions")).toBeVisible();
   const detail = screen.getByTestId("factory-rc-detail");
   await expect(detail).toContainText("Both candidates pass, and B keeps the old reader one release longer.");
   await expect(detail).toContainText("Take B: the old reader costs one release and one test.");
@@ -23,6 +25,11 @@ test("the Control Room draws Review Center decisions, 30m Agent Lanes, and expan
   await expect(detail.getByTestId("factory-decision-arena-option").first()).toHaveAttribute("data-option-id", "b");
   await expect(detail.getByRole("img", "Inbox after merge")).toBeAttached();
   await expect(screen.getByLabel("Project filters")).toBeVisible();
+
+  // Reject opens the Rejection reason picker, and Escape closes it cleanly.
+  await screen.getByTestId("factory-rc-reject").tap();
+  await expect(reviewCenter.getByLabel("Rejection reason")).toBeVisible();
+  await reviewCenter.getByRole("button", "Cancel").tap();
 
   // Approving queues the 5 s undo banner and then commits through the gateway.
   const answering = await hui.intercept("POST", /\/__hui\/factory\/decisions\/decision-e2e\/answer$/u);
@@ -45,6 +52,7 @@ test("the Control Room draws Review Center decisions, 30m Agent Lanes, and expan
   await expect(followups).toBeVisible();
   await expect(followups).toContainText("Drop the legacy reader");
   await expect(followups.getByTestId("factory-followup-start-factory")).toBeVisible();
-  await expect(followups.getByTestId("factory-followup-prev")).toBeVisible();
-  await expect(followups.getByTestId("factory-followup-next")).toBeVisible();
+  await expect(followups.getByLabel("Previous follow-up")).toBeVisible();
+  await expect(followups.getByLabel("Next follow-up")).toBeVisible();
+  await expect(followups.getByLabel("Dismiss follow-up")).toBeVisible();
 });

@@ -49,8 +49,8 @@ const cases: UseCase[] = [
   },
   {
     id: "FACTORY-003",
-    title: "Answer a Decision Inbox card, read the lanes and settle a follow-up in the Control Room",
-    behaviour: "The Control Room draws one zero-context card per open decision with its project · lane · stage · loop header, the two lines of impact, its evidence, the recommended choice first and a free-text steer; a screenshot evidence item draws through the shared Artifacts presentation as a zoomable image and an evidence summary stays Markdown, and answering one folds the card into the settled history. Below it Agent Lanes lists each lane's status, project, pipeline, current stage, loop count and checkout with Pause, Resume and Close, and Follow-ups lists each open follow-up with Promote, Assign and Dismiss.",
+    title: "Review decisions, inspect 30m Agent Lanes with spend, and navigate expanded Follow-ups",
+    behaviour: "The Control Room renders Decisions using AffectUI's Review Center (risk-sorted split queue/detail, All/High risk/Unsure filters, flagged spans with Agent's Note tooltips, diffs, plan steps, Arena candidates, keyboard shortcuts A/E/R/S/J/K/F/Z, and a 5 s Undo window before committing), Agent Lanes as a rolling 30m task-per-row timeline with spaced role blocks (Worker -> Reviewer -> Worker), inline waiting popovers, internal vertical scrolling, per-lane total USD spend, and a \"+ New Agent Lane\" button in its header, and Follow-ups as an always-expanded arrow-navigated card offering Copy, Dismiss, Create Jira task (when configured), and \"Start Factory task\".",
     spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
     surfaces: [...FACTORY_ROUTES.filter((route) => route !== "route:POST /__hui/factory/lanes/:id/takeover")],
     web: "required",
@@ -58,8 +58,8 @@ const cases: UseCase[] = [
   },
   {
     id: "FACTORY-004",
-    title: "Read a lane's Agent Lanes timeline and Agent State Machine from the keyboard",
-    behaviour: "The Lane Detail names the lane, its project, pipeline, loops and checkout, offers Pause, Resume, Steer, Close with its force option and Take over session, and draws the Agent Lanes timeline — one lane per agent, a block per stage attempt placed by its real start and end, the running or waiting one reaching now, hand-off curves between agents, a Needs you count announced politely, and a waiting block whose Enter opens the decision with Approve focused and Escape closes — and the Agent State Machine: one card per pipeline node plus the control and terminal states with their visits, time and tools, the counted forward, loop-back and self-retry transitions, a waiting state amber and a final one a green bullseye. Each card is a button that opens its own detail with Enter or Space, closes with Escape, says `aria-expanded`, and a waiting state's open decision can be answered with Approve or Reject inside it. The lane's artifacts — pull request, screenshot, report and diff — draw through the shared Artifacts presentation in the artifacts panel: the report renders as Markdown, a screenshot as a zoomable image and a diff as a code block. Nothing scrolls sideways on a phone.",
+    title: "Inspect a task's single decision, compact animated Agent Loop, context popover, artifacts and leader prompt",
+    behaviour: "Task View (`/factory?lane=<id>`) shows a minimal header (Back, title, status, total USD spend, group/branch), a focused single \"Decision needed\" Review Center card when one decision is open (falling back to the split queue when multiple are open), a compact non-wrapping Agent Loop state machine (horizontal scroll on desktop/landscape with animated loop-back arcs underneath, vertical stack with right-side arcs on phone/portrait) showing each step's model, cost, tokens, and `% ctx` with a floating AffectUI Context Window cell-field hover popover, step-linked Artifact tiles that open HUI's shared rich artifact viewer, and an inline Leader Prompt composer. Nothing scrolls sideways on a phone.",
     spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
     surfaces: [
       "route:GET /__hui/factory/lanes/:id",
@@ -76,8 +76,8 @@ const cases: UseCase[] = [
   },
   {
     id: "FACTORY-005",
-    title: "Switch the Factory sidebar between General Chief and the Quick Task",
-    behaviour: "The Control Room's right sidebar collapses to a rail whose control opens it again. Its first view names General Chief and the Agent Crew: Open General Chief ensures and opens the one conversation, each lane's crew rows carry their status, route, model, context bar and a project memory badge, and the badge opens that repository's memory file read-only with Close. Its second view is the 1-Prompt Quick Task: a prompt, the group, pipeline and worker-pool pickers (HUI's own choice control) and a worktree switch; Start refuses an empty prompt and posts a lane once one is typed.",
+    title: "Chat with General Chief in a floating popover and start an Agent Lane from the New Session-style modal",
+    behaviour: "A bottom-right Chief of Staff floating bubble opens an elevated popover hosting General Chief's live embedded HUI session with Fullscreen/Exit Fullscreen, Open full conversation, and Close controls. Clicking \"New Agent Lane\" inside Agent Lanes opens a New Session-style modal with aligned Folder, Group, and Worker pickers above a native HUI prompt composer supporting file/screenshot attachments, voice dictation, and fixed-height scrolling.",
     spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
     surfaces: [
       "route:POST /__hui/factory/chief",
@@ -92,8 +92,8 @@ const cases: UseCase[] = [
   },
   {
     id: "FACTORY-006",
-    title: "Send an ordinary session to Factory and confirm the drafted spec",
-    behaviour: "While `labs.factory` is on, an ordinary session's header offers Send to Factory beside the model and Run status controls, also with an empty composer and never in a bot's chat. It says *Drafting the spec…*, then opens one confirmation dialog with the editable title, the compiled Spec Markdown, the group, pipeline and worker pool (HUI's pickers) and Launch; Cancel or Undo closes it and writes nothing, Launch posts the lane and the notice says *Lane started: <title>*, while a refusal keeps the gateway's own sentence and offers Retry.",
+    title: "Start a Factory lane from Follow-ups via the pre-filled New Agent Lane modal",
+    behaviour: "The chat header no longer draws the legacy Send to Factory button. Instead, the shared followup component offers \"Start Factory task\" (with the Software Factory sidebar icon) when `labs.factory` is on, opening the New Agent Lane modal pre-filled with the followup's title, problem/fix, group, and folder; `factory_dispatch` draft confirmation continues working.",
     spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
     surfaces: ["route:POST /__hui/factory/draft-spec", "route:POST /__hui/factory/lanes", "route:GET /__hui/factory/pipelines", "route:GET /__hui/factory/worker-pools"],
     web: "required",

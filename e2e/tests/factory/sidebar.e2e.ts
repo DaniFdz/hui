@@ -25,7 +25,8 @@ test("the Chief of Staff floating bubble opens its chat popover and closes clean
   const popover = screen.getByTestId("factory-chief-popover");
   await expect(popover).toBeVisible();
   await expect(popover).toContainText("Chief of Staff");
-  await screen.getByTestId("factory-chief-close").tap();
+  await expect(popover.getByLabel("Open full conversation")).toBeVisible();
+  await popover.getByLabel("Close Chief of Staff").tap();
   await expect(screen.getByTestId("factory-chief-popover")).toHaveCount(0);
 });
 
@@ -36,15 +37,16 @@ test("New Agent Lane inside Agent Lanes opens a New Session-style modal with Fol
   await screen.getByTestId("factory-new-lane").tap();
   const dialog = screen.getByTestId("factory-new-lane-dialog");
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel("Close modal")).toBeVisible();
   await expect(dialog.getByLabel("Folder")).toBeVisible();
   await expect(hui.picker(dialog, { prefix: "Group: " })).toBeVisible();
   await expect(hui.picker(dialog, { prefix: "Worker: " })).toBeVisible();
   await expect(dialog.getByLabel("Prompt")).toBeVisible();
-  await expect(dialog.getByTestId("factory-new-lane-attach")).toBeVisible();
+  await expect(dialog.getByLabel("Attach files or screenshots")).toBeVisible();
 
   const create = await hui.intercept("POST", /\/__hui\/factory\/lanes$/u);
   await dialog.getByLabel("Prompt").fill("Add a changelog entry for the new Factory Control Room.");
-  await dialog.getByTestId("factory-new-lane-submit").tap();
+  await dialog.getByLabel("Start Agent Lane").tap();
   await create.arrived();
   const body = JSON.parse(create.request().body) as { title?: string; prompt?: string; group?: string };
   expect(body.prompt).toContain("Add a changelog entry");

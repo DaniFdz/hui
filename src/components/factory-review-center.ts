@@ -672,12 +672,12 @@ export class FactoryReviewCenterElement extends HuiElement {
             </div>`
           : html`<div class="factory-rc__workspace">
             <aside class="factory-rc__queue" aria-label="Pending decisions">
-              <div class="factory-rc__filters" role="tablist" aria-label="Filter decisions">
-                <button type="button" role="tab" class="factory-rc__filter" aria-selected=${String(this.filter === "all")}
+              <div class="factory-rc__filters" role="group" aria-label="Filter decisions">
+                <button type="button" class="factory-rc__filter" aria-pressed=${String(this.filter === "all")}
                   @click=${() => { this.filter = "all"; }}>All <span>${allWaiting.length}</span></button>
-                <button type="button" role="tab" class="factory-rc__filter" aria-selected=${String(this.filter === "high")}
+                <button type="button" class="factory-rc__filter" aria-pressed=${String(this.filter === "high")}
                   @click=${() => { this.filter = "high"; }}>High risk <span>${highCount}</span></button>
-                <button type="button" role="tab" class="factory-rc__filter" aria-selected=${String(this.filter === "unsure")}
+                <button type="button" class="factory-rc__filter" aria-pressed=${String(this.filter === "unsure")}
                   @click=${() => { this.filter = "unsure"; }}>Unsure <span>${unsureCount}</span></button>
               </div>
               <div class="factory-rc__rows" role="list">

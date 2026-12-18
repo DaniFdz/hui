@@ -43,6 +43,7 @@ test("the Task View renders minimal header, Task Decisions, Agent Loop, step-lin
   await expect(screen.getByTestId("factory-al-artifact-viewer")).toBeVisible();
 
   // Inline Leader Prompt sends steer to the lane leader.
+  await expect(screen.getByLabel("Prompt lane leader")).toBeVisible();
   const steer = await hui.intercept("POST", /\/__hui\/factory\/lanes\/lane-e2e\/steer$/u);
   const promptField = screen.getByLabel("Prompt the lane leader");
   await promptField.fill("Focus on the retry test first.");

@@ -15,7 +15,7 @@ test("the chat header no longer shows Send to Factory, and Follow-ups launch a p
   const session = await hui.createSession({ title: "No header Send button" });
   await hui.open(`/sessions/${session.id}`);
   await expect(screen.getByTestId("chat-header")).toBeVisible();
-  await expect(screen.getByTestId("send-to-factory-button")).toHaveCount(0);
+  await expect(screen.getByRole("button", "Send to Factory")).toHaveCount(0);
 
   await hui.open("/factory");
   const followups = screen.getByTestId("factory-followups");

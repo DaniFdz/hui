@@ -1123,7 +1123,7 @@
   opacity: 0.78;
   font-variant-numeric: tabular-nums;
 }
-.factory-rc__filter[aria-selected="true"] {
+.factory-rc__filter[aria-pressed="true"] {
   border-color: var(--border);
   background: var(--card, var(--bg));
   color: var(--text-strong);
