@@ -2013,7 +2013,9 @@ most 20), so the operator compares two rendered options instead of two paragraph
 object's prototype instead of becoming an entry of its own (`__proto__`, `constructor`, `prototype`) is refused rather
 than dropped, so the numbers the card draws are never silently short. A lane waiting on a card is
 `waiting_decision`; answering the card the lane waits on puts both back to work. An escalation's `abort` option closes
-the lane instead of resuming it, dismissing the cards it left open. The queue order is every open card first by priority
+the lane instead of resuming it, through the same worktree guard the close route runs, dismissing the cards it left
+open: a dirty or unpushed checkout refuses it with 409 and leaves the lane open, while a safe abort removes the checkout
+and keeps the branch of a lane that opened no pull request. The queue order is every open card first by priority
 (highest first) then oldest first, followed by the settled ones newest first. An answer is `{ optionId?, text?,
 requestId? }`; a resend of the same `requestId` or the same choice is idempotent and a different answer to an already
 answered card is refused with 409. A caller that sends a `requestId` makes its retries safe through a lost response.
@@ -2184,9 +2186,14 @@ conversation did: a card the lane waited on re-enters the leader with a fresh st
 conversation, `error` saying why a brief no conversation would take was noted in the lane instead), and any other card
 whose choice was delivered as one `[hui: factory decision <id>] <choice>` message reports that message's delivery. An
 answer that starts nothing (a closing lane, a paused one, a card answered again) carries no `delivery`.
-A resend of the same `requestId` or the same choice returns the recorded answer unchanged; a different answer to an
-already answered card is 409 and an unknown decision is 404. A body with neither field, or one naming an option the
-card does not offer, is 400, and answering a dismissed card is 409.
+An `abort` closes the lane through the same worktree guard as the close route: a dirty or unpushed checkout answers 409
+`{ error, code: "worktree-risk", risks, worktree }` with the lane left open and its tier-3 card raised, and a safe
+close removes the checkout, keeping the branch of a lane that opened no pull request. The answer carries `{ decision,
+lane }` only, not the close route's `cleanup`, so a cleanup that fails after the close committed is recorded as a
+`Lane worktree left behind` lane note naming the checkout and the reason. A resend of the same `requestId`
+or the same choice returns the recorded answer unchanged; a different answer to an already answered card is 409 and an
+unknown decision is 404. A body with neither field, or one naming an option the card does not offer, is 400, and
+answering a dismissed card is 409.
 
 ### `GET /__hui/factory/pipelines`
 

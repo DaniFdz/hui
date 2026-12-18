@@ -115,6 +115,15 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "FACTORY-008",
+    title: "Reject an escalation card's Close the lane option under the worktree guard",
+    behaviour: "The Review Center's Reject answers an escalation card's `abort` option (its ledger label is \"Close the lane\"), and that answer closes the lane through the same worktree guard as `POST /__hui/factory/lanes/:id/close`. A checkout with uncommitted or unpushed work refuses the answer: the gateway's own sentence is shown as the page's alert (`factory-action-error`), the lane stays open with the guard's own *Lane worktree has work to lose* card in the queue (*Keep the lane open* recommended, *Close and discard the worktree*), and nothing is removed; answering that guard card never force-closes the lane (it resumes the lane), the force close being the close route with `force: true`. A safe close folds the answered card, records the `Lane closed` note only when the close dismissed another open card on the lane (never for the card being answered), removes the checkout and keeps the branch when the lane opened no pull request; a lane whose checkout was left behind records a `Lane worktree left behind` note instead of failing silently.",
+    spec: ["SPEC.md#behaviour", "docs/api.md#software-factory", "docs/api.md#post-__huifactorydecisionsidanswer"],
+    surfaces: ["route:POST /__hui/factory/decisions/:id/answer", "route:POST /__hui/factory/lanes/:id/close"],
+    web: "backlog",
+    phone: "backlog",
+  },
 ];
 
 export default cases;

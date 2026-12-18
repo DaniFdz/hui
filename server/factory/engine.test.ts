@@ -8,6 +8,7 @@ import { afterAll, test } from "vitest";
 import { FactoryStore } from "./store.ts";
 import {
   FACTORY_IDLE_BUDGET_MS,
+  FactoryWorktreeRiskError,
   chooseLanePipeline,
   chooseLanePool,
   chooseLaneWorktree,
@@ -1446,6 +1447,144 @@ test("answering the card a lane waits on reports a brief the port refused instea
   assert.ok(note, "the undelivered brief is recorded as a lane note");
   assert.match(note!.content ?? "", /stage "plan", attempt 1/u);
   assert.match(note!.content ?? "", /the conversation is gone/u);
+});
+
+test("answering an escalation card with abort closes the lane under the same worktree guard the close route runs", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const worktree = lane.worktree!;
+  const card = await h.store.escalate({ laneId: lane.id, reason: "The retry budget is spent." });
+  const promptsBefore = h.prompts.length;
+
+  // A dirty checkout refuses the abort: nothing is removed, the lane stays open and the guard raises its tier-3 card.
+  h.worktrees.setInspect({
+    path: worktree.path,
+    branch: worktree.branch,
+    repository: worktree.repository,
+    dirty: true,
+    changedFiles: ["src/login.ts"],
+    unpushedCommits: 0,
+    risks: ["dirty"],
+  });
+  await assert.rejects(() => h.engine.answerDecision(card.id, { optionId: "abort" }), (error: unknown) => {
+    assert.ok(error instanceof FactoryWorktreeRiskError, "the guard refuses with its own error, the route's 409");
+    assert.match(error.message, /uncommitted or unpushed/u);
+    assert.deepEqual(error.risks, ["dirty"]);
+    assert.equal(error.worktree.dirty, true);
+    assert.deepEqual(error.worktree.changedFiles, ["src/login.ts"]);
+    return true;
+  });
+  assert.equal(h.removed.length, 0, "a refused abort removes nothing");
+  const refusedState = await h.store.read();
+  const refusedLane = refusedState.lanes.find((each) => each.id === lane.id)!;
+  assert.equal(refusedLane.closedAt, undefined, "the lane is not closed");
+  assert.notEqual(refusedLane.status, "closed");
+  assert.equal(refusedState.decisions.find((decision) => decision.id === card.id)!.status, "open", "the abort card is still open");
+  const riskCards = refusedState.decisions.filter((decision) => decision.impact.headline === "Lane worktree has work to lose");
+  assert.equal(riskCards.length, 1);
+  assert.equal(riskCards[0]!.kind, "escalation");
+  assert.equal(h.prompts.length, promptsBefore, "a refused abort starts nothing");
+
+  // With the work to lose gone, the same abort closes the lane, keeps the branch and notes the dismissed card.
+  h.worktrees.setInspect(undefined);
+  const answered = await h.engine.answerDecision(card.id, { optionId: "abort" });
+  assert.equal(answered.decision.status, "answered");
+  assert.equal(answered.lane.status, "closed");
+  assert.ok(answered.lane.closedAt);
+  assert.equal(answered.delivery, undefined, "a closing lane is told nothing");
+  assert.equal(h.removed.length, 1);
+  assert.equal(h.removed[0]!.path, worktree.path);
+  assert.equal(h.removed[0]!.keepBranch, true, "a lane that opened no pull request keeps its branch");
+  assert.equal(h.removed[0]!.force, false);
+  assert.equal(h.prompts.length, promptsBefore, "no leader prompt for a closing lane");
+  const closedState = await h.store.read();
+  const note = closedState.artifacts.find((artifact) => artifact.kind === "note" && artifact.label === "Lane closed");
+  assert.ok(note, "the dismissal is recorded in the ledger");
+  assert.match(note.content ?? "", /Dismissed 1 open decision card/u);
+  assert.equal(closedState.decisions.find((decision) => decision.impact.headline === "Lane worktree has work to lose")!.status, "dismissed");
+  assert.equal(closedState.decisions.find((decision) => decision.id === card.id)!.status, "answered");
+
+  // A lane that recorded a pull-request artifact deletes its branch on the abort too.
+  const second = await setup();
+  const prLane = await startLane(second, { worktree: undefined });
+  await second.store.recordArtifact({ laneId: prLane.id, stageId: "plan", kind: "pr", label: "Draft PR", href: "https://example.invalid/pr/1" });
+  const prCard = await second.store.escalate({ laneId: prLane.id, reason: "Stop this lane." });
+  const prClosed = await second.engine.answerDecision(prCard.id, { optionId: "abort" });
+  assert.equal(prClosed.lane.status, "closed");
+  assert.equal(second.removed.length, 1);
+  assert.equal(second.removed[0]!.keepBranch, undefined, "a lane with a pull request deletes its branch");
+
+  // A cleanup that throws still closes the lane, and the checkout left behind is never silent.
+  const third = await setup();
+  const throwing = await startLane(third, { worktree: undefined });
+  const leftPath = throwing.worktree!.path;
+  third.worktrees.setRemoveError(new Error("Could not delete branch"));
+  const throwingCard = await third.store.escalate({ laneId: throwing.id, reason: "Stop this lane." });
+  const closedWithFailure = await third.engine.answerDecision(throwingCard.id, { optionId: "abort" });
+  assert.equal(closedWithFailure.lane.status, "closed", "the close committed before the cleanup ran");
+  const leftState = await third.store.read();
+  const leftNote = leftState.artifacts.find((artifact) => artifact.kind === "note" && artifact.label === "Lane worktree left behind");
+  assert.ok(leftNote, "a failed cleanup is recorded as a lane note");
+  assert.ok((leftNote.content ?? "").includes(leftPath), "the note names the checkout it left behind");
+  assert.match(leftNote.content ?? "", /Could not delete branch/u);
+});
+
+test("a padded abort option is the store's unknown-option refusal, never the close guard", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const worktree = lane.worktree!;
+  const card = await h.store.escalate({ laneId: lane.id, reason: "The retry budget is spent." });
+  // The guard reads the option id as the store does, untrimmed, so a padded id names no option the card offers.
+  h.worktrees.setInspect({
+    path: worktree.path,
+    branch: worktree.branch,
+    repository: worktree.repository,
+    dirty: true,
+    changedFiles: ["src/login.ts"],
+    unpushedCommits: 0,
+    risks: ["dirty"],
+  });
+  const before = await h.store.read();
+  await assert.rejects(() => h.engine.answerDecision(card.id, { optionId: " abort " }), (error: unknown) => {
+    assert.equal((error as Error).name, "FactoryValidationError");
+    assert.match((error as Error).message, /Unknown option/u);
+    return true;
+  });
+  const state = await h.store.read();
+  assert.equal(state.decisions.length, before.decisions.length, "the guard raised no card");
+  assert.equal(state.artifacts.length, before.artifacts.length, "the answer wrote no note");
+  assert.equal(h.removed.length, 0, "nothing was removed");
+  assert.equal(state.decisions.find((decision) => decision.id === card.id)!.status, "open", "the card is still open");
+  const unchanged = state.lanes.find((each) => each.id === lane.id)!;
+  assert.equal(unchanged.status, before.lanes.find((each) => each.id === lane.id)!.status);
+  assert.equal(unchanged.closedAt, undefined, "the lane is not closed");
+});
+
+test("a plain retry answer on an escalation card still resumes the lane, with the close guard not involved", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const worktree = lane.worktree!;
+  const card = await h.store.escalate({ laneId: lane.id, reason: "Wait for the operator." });
+  // The checkout carries work to lose, which only refuses a close: answering `retry` closes nothing.
+  h.worktrees.setInspect({
+    path: worktree.path,
+    branch: worktree.branch,
+    repository: worktree.repository,
+    dirty: true,
+    changedFiles: ["src/login.ts"],
+    unpushedCommits: 0,
+    risks: ["dirty"],
+  });
+  const promptsBefore = h.prompts.length;
+  const answered = await h.engine.answerDecision(card.id, { optionId: "retry" });
+  assert.equal(answered.decision.status, "answered");
+  assert.equal(answered.lane.status, "running");
+  assert.equal(answered.lane.closedAt, undefined);
+  assert.equal(h.removed.length, 0);
+  assert.equal(h.prompts.length, promptsBefore + 1, "the answered lane re-enters its leader with the stage brief");
+  assert.match(h.prompts[h.prompts.length - 1]!.text, /stage "plan", attempt 1/u);
+  const state = await h.store.read();
+  assert.equal(state.decisions.filter((decision) => decision.impact.headline === "Lane worktree has work to lose").length, 0, "no close guard card was raised");
 });
 
 test("start() recovers then arms the stall timer with the idle budget, and stop() clears it", async () => {
