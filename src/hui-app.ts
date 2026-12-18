@@ -4559,6 +4559,7 @@ export class HuiApp extends HuiElement {
       followupIndex: factory.followupIndex,
       followupCopiedId: factory.followupCopiedId,
       jiraConfigured: this.suggestions.jiraConfigured === true,
+      drafts: factory.drafts,
       stateLoaded: factory.stateLoaded,
       stateError: factory.stateError,
       groupFilter: factory.groupFilter,
@@ -4586,6 +4587,7 @@ export class HuiApp extends HuiElement {
       busyLaneIds: factory.busyLaneIds,
       busyDecisionIds: factory.busyDecisionIds,
       busyFollowupIds: factory.busyFollowupIds,
+      busyDraftIds: factory.busyDraftIds,
       actionError: factory.actionError,
       actionNotice: factory.actionNotice,
       onSelectGroup: factory.setGroupFilter,
@@ -4617,6 +4619,8 @@ export class HuiApp extends HuiElement {
         factory.markFollowupCopied(item.id);
       },
       onDismissFollowup: (id) => void factory.dismissFollowup(id),
+      onReviewDraft: (id) => void factory.reviewDraft(id),
+      onDismissDraft: (id) => void factory.dismissDraft(id),
       onToggleChief: () => {
         factory.toggleSidebar();
         if (!factory.sidebarCollapsed) void this.ensureFactoryChiefChat();

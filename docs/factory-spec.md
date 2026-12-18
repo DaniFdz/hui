@@ -666,10 +666,12 @@ and dispatched by the gateway's agent-tool handler in `server/services.ts`.
   `{ draftId, title, group, pipeline, pool, status: "pending" }` and tells it to say that the draft is waiting
   for the operator's confirmation. A model that has written a richer spec than a digest could can still hand
   it to the operator before anything runs.
-- **The operator confirms it in one click.** The session UI reads that pending draft with
-  `GET /__hui/factory/drafts/:id` — the open session's controller reads it on the existing session stream or a
-  poll that assigns state only when it changed — and offers the same confirmation dialog the button opens.
-  **Launch** posts `POST /__hui/factory/lanes`; closing the dialog writes nothing.
+- **The operator settles it from the Control Room.** `GET /__hui/factory/state` lists pending drafts newest first
+  with a clipped one-line `preview` (never the full 16 KB `spec`), so the Control Room draws them under
+  **Pending drafts** when any are waiting. **Review & launch** reads the full draft with
+  `GET /__hui/factory/drafts/:id` and opens the same confirmation dialog the Send to Factory button opens, prefilled
+  with the draft's fields and `draftId`; **Launch** posts `POST /__hui/factory/lanes` with `draftId`, closing the
+  dialog ignores it, and **Dismiss** calls `POST /__hui/factory/drafts/:id/dismiss`.
 - **Listed and claimed.** `shippedTools()` publishes it to the Tools page and the use-case catalogue claims it
   as a `tool:` surface.
 
@@ -975,7 +977,10 @@ pools:
 ### Control Room, the main canvas
 
 - **Project filter pills** across the top, one per session group with a lane, plus *All projects*.
-- **Decision Inbox**, first: the priority cards described above, each answerable in place.
+- **Pending drafts**, first (drawn only while at least one pending draft awaits confirmation): specs written by
+  `factory_dispatch` waiting for the operator, with a clipped preview, **Review & launch** (which reads the full draft
+  from `GET /__hui/factory/drafts/:id` into the confirmation dialog) and **Dismiss** (`POST /__hui/factory/drafts/:id/dismiss`).
+- **Decision Inbox**, next: the priority cards described above, each answerable in place.
 - **Agent Lanes**, below: one track per lane, `Plan -> Impl -> Verify -> Review -> PR -> Shepherd`, the current
   stage marked, a loop-back badge on any arc the lane has taken (`2/2` from the ledger's own count, never a
   guess), the lane's live status, and a click that opens the Lane Detail. A `silent` stage folds into its
@@ -1106,9 +1111,9 @@ layers the operator's and the repository's runbook directories over them yet). T
 Agent State Machine, the Decision Inbox, the collapsible sidebar with General Chief, the Agent Crew and project memory,
 Send to Factory and 1-Prompt Quick Task are `src/views/factory*.ts`, `src/lib/factory/`, `src/controllers/factory-controller.ts`
 and `<hui-factory-state-machine>`; Settings → Factory is `src/views/settings-factory.ts`; the shared proofs are
-`e2e/tests/factory/`. `server/routes/factory.ts` still has no route that dismisses a draft: the store dismisses one
-(`dismissDraft`), and only launching a draft claims it, and the Send to Factory dialog is handed the id of a
-`factory_dispatch` draft it confirms rather than looking one up, because no route lists pending drafts.
+`e2e/tests/factory/`. Pending drafts are listed in `GET /__hui/factory/state` with clipped previews, reviewed through
+`GET /__hui/factory/drafts/:id` into the Send to Factory confirmation dialog, launched via `POST /__hui/factory/lanes`
+with `draftId`, and dismissed via `POST /__hui/factory/drafts/:id/dismiss`.
 
 ### API surface
 

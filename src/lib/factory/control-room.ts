@@ -84,6 +84,11 @@ export function filterFactoryFollowups<T extends { group: string }>(followups: r
   return group ? followups.filter((followup) => followup.group === group) : followups;
 }
 
+/** The pending drafts one project filter shows; each draft carries its own group. */
+export function filterFactoryDrafts<T extends { group: string }>(drafts: readonly T[], group: string): readonly T[] {
+  return group ? drafts.filter((draft) => draft.group === group) : drafts;
+}
+
 /** A lane's status word. */
 export function laneStatusLabel(status: FactoryLaneStatus): string {
   switch (status) {

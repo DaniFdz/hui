@@ -8450,6 +8450,42 @@
         }
       }
     },
+    "FactoryDraftSummary": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "preview",
+        "group",
+        "createdAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "preview": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "pipeline": {
+          "type": "string"
+        },
+        "pool": {
+          "type": "string"
+        },
+        "sourceSessionId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      }
+    },
     "FactoryError": {
       "type": "object",
       "required": [
@@ -9803,6 +9839,7 @@
         "lanes",
         "decisions",
         "followups",
+        "drafts",
         "counts"
       ],
       "properties": {
@@ -9825,6 +9862,12 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/FactoryFollowup"
+          }
+        },
+        "drafts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryDraftSummary"
           }
         },
         "counts": {
@@ -21297,6 +21340,7 @@
       "FactoryDraftResponse",
       "FactoryDraftSpecRequest",
       "FactoryDraftSpecResponse",
+      "FactoryDraftSummary",
       "FactoryError",
       "FactoryFollowup",
       "FactoryFollowupAssignResponse",
@@ -22059,6 +22103,13 @@
     {
       "method": "GET",
       "path": "/__hui/factory/drafts/:id",
+      "response": {
+        "$ref": "#/$defs/FactoryDraftResponse"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/factory/drafts/:id/dismiss",
       "response": {
         "$ref": "#/$defs/FactoryDraftResponse"
       }

@@ -1,9 +1,9 @@
 /**
- * The Software Factory's `/__hui/factory/…` routes: the lane state snapshot, the lane list and one lane in full,
- * creating, closing, pausing, resuming, steering and taking over a lane, the Decision Inbox queue and answering a
- * card, the pipelines the factory can resolve, the worker pools file with the selector that picks a worker for a
- * lane, drafting a spec from one session's transcript, reading a pending draft, and the follow-ups every lane raised
- * with promoting, dismissing and assigning one.
+ * The Software Factory's `/__hui/factory/…` routes: the lane state snapshot (including pending drafts), the lane list
+ * and one lane in full, creating, closing, pausing, resuming, steering and taking over a lane, the Decision Inbox queue
+ * and answering a card, the pipelines the factory can resolve, the worker pools file with the selector that picks a
+ * worker for a lane, drafting a spec from one session's transcript, reading and dismissing a pending draft, and the
+ * follow-ups every lane raised with promoting, dismissing and assigning one.
  *
  * Every `/__hui/factory/…` request is gated first: while `Settings.labs.factory` is not exactly `true` the route
  * answers 409 `factory-disabled` naming the setting, before method or path is read. With the key on, these routes
@@ -81,6 +81,7 @@ import {
   FactoryConflictError,
   FactoryNotFoundError,
   FactoryValidationError,
+  draftPreview,
   groupBindingOf,
   roleLabelForStage,
   sortDecisionQueue,
@@ -113,6 +114,7 @@ const DECISIONS_ROUTE = /^\/__hui\/factory\/decisions$/u;
 const ANSWER_DECISION_ROUTE = /^\/__hui\/factory\/decisions\/([^/]+)\/answer$/u;
 const DRAFT_SPEC_ROUTE = /^\/__hui\/factory\/draft-spec$/u;
 const DRAFT_ROUTE = /^\/__hui\/factory\/drafts\/([^/]+)$/u;
+const DISMISS_DRAFT_ROUTE = /^\/__hui\/factory\/drafts\/([^/]+)\/dismiss$/u;
 const FOLLOWUPS_ROUTE = /^\/__hui\/factory\/followups$/u;
 const PROMOTE_FOLLOWUP_ROUTE = /^\/__hui\/factory\/followups\/([^/]+)\/promote$/u;
 const DISMISS_FOLLOWUP_ROUTE = /^\/__hui\/factory\/followups\/([^/]+)\/dismiss$/u;
@@ -339,6 +341,24 @@ function laneSummary(lane: FactoryLane) {
   };
 }
 
+/** Pending drafts for the Control Room's state snapshot: newest first, clipped to a one-line preview and never
+ * carrying the full spec. Claimed and dismissed drafts are never listed. */
+function pendingDrafts(state: FactoryState) {
+  return state.drafts
+    .filter((draft) => draft.status === "pending")
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id))
+    .map((draft) => ({
+      id: draft.id,
+      title: draft.title,
+      preview: draftPreview(draft.spec),
+      group: draft.group,
+      ...(draft.pipeline !== undefined ? { pipeline: draft.pipeline } : {}),
+      ...(draft.pool !== undefined ? { pool: draft.pool } : {}),
+      ...(draft.sourceSessionId !== undefined ? { sourceSessionId: draft.sourceSessionId } : {}),
+      createdAt: draft.createdAt,
+    }));
+}
+
 /** The lanes the store already holds that still occupy a worker, as worker selection reads them. */
 function occupiedLanes(state: FactoryState, injected: readonly FactoryActiveLane[] | undefined): FactoryActiveLane[] {
   const active: FactoryActiveLane[] = [];
@@ -553,12 +573,14 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const lanes = state.lanes.map((lane) => laneSummary(withLiveCost(lane, liveCosts.get(lane.id))));
     const decisions = sortDecisionQueue(state.decisions);
     const followups = sortFollowups(state.followups);
+    const drafts = pendingDrafts(state);
     const count = (status: FactoryLaneStatus): number => lanes.filter((lane) => lane.status === status).length;
     return {
       revision: state.revision,
       lanes,
       decisions,
       followups,
+      drafts,
       counts: {
         lanes: lanes.length,
         running: count("running"),
@@ -655,6 +677,13 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const state = await deps.store.read();
     const draft = state.drafts.find((each) => each.id === id);
     if (!draft) throw new FactoryNotFoundError(`Unknown factory draft: ${id}`);
+    return reply(FactoryDraftResponse, { draft });
+  }
+
+  /** Drop one pending draft the operator does not want; already dismissed is idempotent and claimed is 409. */
+  async function dismissDraftRoute(request: RouteRequest, id: string): Promise<JsonResult> {
+    await readOptionalBody(request, SMALL_BODY_BYTES);
+    const draft = await deps.store.dismissDraft({ draftId: id });
     return reply(FactoryDraftResponse, { draft });
   }
 
@@ -961,6 +990,15 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
         return await assignFollowup(request, decode(assigning[1]));
       } catch (error) {
         return failure(error, "The follow-up could not be assigned.");
+      }
+    }
+    const dismissingDraft = DISMISS_DRAFT_ROUTE.exec(path);
+    if (dismissingDraft) {
+      if (method !== "POST") return notAllowed();
+      try {
+        return await dismissDraftRoute(request, decode(dismissingDraft[1]));
+      } catch (error) {
+        return failure(error, "The draft could not be dismissed.");
       }
     }
     const draft = DRAFT_ROUTE.exec(path);

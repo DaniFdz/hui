@@ -589,14 +589,30 @@ export const FactoryDraft = Type.Object({
 }, { $id: "FactoryDraft" });
 export type FactoryDraft = Static<typeof FactoryDraft>;
 
-/** The whole factory as a list draws it: lanes as summaries, the decision queue and the counts. `revision` is the
- * store's write counter, so a page that holds a snapshot asks again when it moved. */
+/** One pending draft as the Control Room draws it: the full `spec` is read from `GET /__hui/factory/drafts/:id` when
+ * the operator reviews one, so a polled snapshot never carries a 16 KB spec. */
+export const FactoryDraftSummary = Type.Object({
+  id: Type.String(),
+  title: Type.String(),
+  preview: Type.String(),
+  group: Type.String(),
+  pipeline: Type.Optional(Type.String()),
+  pool: Type.Optional(Type.String()),
+  sourceSessionId: Type.Optional(Type.String()),
+  createdAt: Type.String(),
+}, { $id: "FactoryDraftSummary" });
+export type FactoryDraftSummary = Static<typeof FactoryDraftSummary>;
+
+/** The whole factory as a list draws it: lanes as summaries, the decision queue, pending drafts and the counts.
+ * `revision` is the store's write counter, so a page that holds a snapshot asks again when it moved. */
 export const FactoryStateResponse = Type.Object({
   revision: Type.Number(),
   lanes: Type.Array(FactoryLaneSummary),
   decisions: Type.Array(FactoryDecision),
   /** Every open follow-up first, newest first, then the settled ones. */
   followups: Type.Array(FactoryFollowup),
+  /** Pending drafts newest first; claimed and dismissed drafts are never listed. */
+  drafts: Type.Array(FactoryDraftSummary),
   counts: FactoryCounts,
 }, { $id: "FactoryStateResponse" });
 export type FactoryStateResponse = Static<typeof FactoryStateResponse>;
@@ -957,6 +973,7 @@ export const routeSchemas = [
   { method: "POST", path: "/__hui/factory/decisions/:id/answer", request: FactoryAnswerDecisionRequest, response: FactoryAnswerDecisionResponse },
   { method: "POST", path: "/__hui/factory/draft-spec", request: FactoryDraftSpecRequest, response: FactoryDraftSpecResponse },
   { method: "GET", path: "/__hui/factory/drafts/:id", response: FactoryDraftResponse },
+  { method: "POST", path: "/__hui/factory/drafts/:id/dismiss", response: FactoryDraftResponse },
   { method: "GET", path: "/__hui/factory/followups", response: FactoryFollowupListResponse },
   { method: "POST", path: "/__hui/factory/followups/:id/promote", response: FactoryFollowupResponse },
   { method: "POST", path: "/__hui/factory/followups/:id/dismiss", response: FactoryFollowupResponse },

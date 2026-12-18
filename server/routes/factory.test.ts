@@ -1393,6 +1393,7 @@ test("the factory routes answer only their own paths and refuse a wrong method",
     ["GET", "/__hui/factory/decisions/missing/answer"],
     ["GET", "/__hui/factory/draft-spec"],
     ["POST", "/__hui/factory/drafts/missing"],
+    ["GET", "/__hui/factory/drafts/missing/dismiss"],
     ["POST", "/__hui/factory/followups"],
     ["GET", "/__hui/factory/followups/missing/promote"],
     ["GET", "/__hui/factory/followups/missing/dismiss"],
@@ -1435,6 +1436,7 @@ test("every factory route answers 409 naming labs.factory while the Labs key is 
     ["POST", "/__hui/factory/decisions/missing/answer"],
     ["POST", "/__hui/factory/draft-spec"],
     ["GET", "/__hui/factory/drafts/missing"],
+    ["POST", "/__hui/factory/drafts/missing/dismiss"],
     ["GET", "/__hui/factory/followups"],
     ["POST", "/__hui/factory/followups/missing/promote"],
     ["POST", "/__hui/factory/followups/missing/dismiss"],
@@ -1658,6 +1660,92 @@ test("draft-spec compiles a session through the injected compiler and drafts rea
   assert.equal(after.status, "pending", "reading a draft neither claims nor dismisses it");
   assert.equal(after.claimedAt, undefined);
   refused(await handle(request("GET", "/__hui/factory/drafts/missing")), 404, "not-found");
+});
+
+test("the state snapshot lists pending drafts newest first without their full spec, and dismissing one settles it", async () => {
+  let clock = Date.parse("2026-03-01T12:00:00.000Z");
+  const { handle, store } = harness({ now: () => new Date((clock += 1_000)) });
+
+  const older = await store.createDraft({
+    title: "Older draft",
+    spec: "  First line\n\n\tSecond   line  ",
+    group: "default",
+    sourceSessionId: "sess-old",
+  });
+  const claimed = await store.createDraft({
+    title: "Claimed draft",
+    spec: "# Claimed\n\nAlready launched.",
+    group: "default",
+  });
+  const launched = await handle(request("POST", "/__hui/factory/lanes", {
+    draftId: claimed.id,
+    cwd: repo,
+    worktree: false,
+  }));
+  assert.equal(launched?.status, 200);
+
+  const dismissedSeed = await store.createDraft({
+    title: "Already dismissed",
+    spec: "Dropped before snapshot.",
+    group: "ops",
+  });
+  await store.dismissDraft({ draftId: dismissedSeed.id });
+
+  const newer = await store.createDraft({
+    title: "Newer draft",
+    spec: `${"word ".repeat(80)}tail`,
+    group: "ops",
+    pipeline: "default-sdlc",
+    pool: "default",
+    sourceSessionId: "sess-new",
+  });
+
+  const snapshot = await handle(request("GET", "/__hui/factory/state"));
+  assert.equal(snapshot?.status, 200);
+  expectSchema(FactoryStateResponse, snapshot?.body);
+  const state = snapshot!.body as FactoryStateResponse;
+  assert.deepEqual(state.drafts.map((each) => each.id), [newer.id, older.id], "pending drafts arrive newest first, without claimed or dismissed ones");
+
+  const [first, second] = state.drafts;
+  assert.equal(first!.title, "Newer draft");
+  assert.equal(first!.group, "ops");
+  assert.equal(first!.pipeline, "default-sdlc");
+  assert.equal(first!.pool, "default");
+  assert.equal(first!.sourceSessionId, "sess-new");
+  assert.equal(first!.createdAt, newer.createdAt);
+  assert.ok(first!.preview.endsWith("…"), "a long spec is clipped with an ellipsis");
+  assert.ok(first!.preview.length <= 241);
+  assert.equal("spec" in first!, false, "the state snapshot never carries a draft's full spec");
+
+  assert.equal(second!.title, "Older draft");
+  assert.equal(second!.preview, "First line Second line");
+  assert.equal(second!.group, "default");
+  assert.equal(second!.sourceSessionId, "sess-old");
+  assert.equal("pipeline" in second!, false);
+  assert.equal("pool" in second!, false);
+  assert.equal("spec" in second!, false);
+
+  // Dismissing a pending draft settles it, removes it from the snapshot, and is idempotent on repeat.
+  const firstDismiss = await handle(request("POST", `/__hui/factory/drafts/${older.id}/dismiss`, {}));
+  assert.equal(firstDismiss?.status, 200);
+  expectSchema(FactoryDraftResponse, firstDismiss?.body);
+  const settled = (firstDismiss!.body as FactoryDraftResponse).draft;
+  assert.equal(settled.id, older.id);
+  assert.equal(settled.status, "dismissed");
+  assert.ok(settled.dismissedAt);
+
+  const afterDismiss = (await handle(request("GET", "/__hui/factory/state")))!.body as FactoryStateResponse;
+  assert.deepEqual(afterDismiss.drafts.map((each) => each.id), [newer.id], "a dismissed draft disappears from the state snapshot");
+
+  const secondDismiss = await handle(request("POST", `/__hui/factory/drafts/${older.id}/dismiss`, {}));
+  assert.equal(secondDismiss?.status, 200);
+  expectSchema(FactoryDraftResponse, secondDismiss?.body);
+  assert.equal((secondDismiss!.body as FactoryDraftResponse).draft.dismissedAt, settled.dismissedAt, "dismissing twice keeps the original dismissedAt");
+
+  // Unknown -> 404, claimed -> 409, wrong method -> 405.
+  refused(await handle(request("POST", "/__hui/factory/drafts/missing/dismiss", {})), 404, "not-found");
+  refused(await handle(request("POST", `/__hui/factory/drafts/${claimed.id}/dismiss`, {})), 409, "conflict");
+  refused(await handle(request("GET", `/__hui/factory/drafts/${newer.id}/dismiss`)), 405, "method-not-allowed");
 });
 
 test("draft-spec maps an unknown session to 404 and a compiler failure to a 400 draft-failed", async () => {
