@@ -707,7 +707,7 @@ function renderWorkerPicker(props: HomeProps) {
   return html`<details class="new-session-page__group-picker new-session-page__worker-picker" @keydown=${closeComposerPicker}
     @toggle=${(event: Event) => { if ((event.currentTarget as HTMLDetailsElement).open) props.onRefreshLaunchWorkers?.(); }}>
     <summary class="new-session-page__trigger new-session-page__runtime" aria-label="Choose where the session runs">
-      <span class="new-session-page__target-icon">${selected ? icons.globe : icons.terminal}</span><span data-launch-worker>${selected?.name ?? "Local"}</span>
+      <span class="new-session-page__target-icon">${selected ? icons.globe : icons.terminal}</span><span class="new-session-page__trigger-label" data-launch-worker>${selected?.name ?? "Local"}</span>
       <span class="new-session-page__trigger-chevron" aria-hidden="true">${chevronDownIcon}</span>
     </summary>
     <div class="new-session-page__group-menu new-session-page__worker-menu" role="menu" aria-label="Run on">
@@ -723,19 +723,17 @@ function renderWorkerPicker(props: HomeProps) {
 }
 
 /** The mode this session will start on, drawn as one quiet switch on the form itself: the two modes sit side by side,
- * so the operator reads the choice without opening the model chip and changes it with one click rather than a menu. The
- * line under it says what the pressed mode does, so the switch is never two words with no consequence: the chosen
- * mode's sentence is announced when it changes, and every option carries its own as a tooltip. */
+ * so the operator reads the choice without opening the model chip and changes it with one click rather than a menu. It is
+ * a single pill in the chip row, the height every other pick in that row is: a sentence printed under it made the row
+ * taller than its neighbours and pushed the checkout pick onto a line of its own, so each option carries its own sentence
+ * as a tooltip instead, and the composer's Autonomy group keeps the printed line for the popover that has room for it. */
 function renderAutonomySwitch(props: HomeProps) {
   const mode = props.launchAutonomous;
-  return html`<div class="new-session-page__autonomy">
-    <div class="new-session-page__autonomy-switch" role="group" aria-label="Choose autonomy mode" data-testid="new-session-autonomy-switch">
-      ${AUTONOMY_CHOICES.map(([value, text]) => html`<button type="button" class="new-session-page__autonomy-option" data-autonomy-option=${value}
-        aria-pressed=${String(mode === value)} ?disabled=${props.launching}
-        data-hui-tooltip=${autonomyDescription(value)}
-        @click=${() => { if (mode !== value) props.onSelectLaunchAutonomous(value); }}>${text}</button>`)}
-    </div>
-    <p class="new-session-page__autonomy-hint" aria-live="polite">${autonomyDescription(mode)}</p>
+  return html`<div class="new-session-page__autonomy-switch" role="group" aria-label="Choose autonomy mode" data-testid="new-session-autonomy-switch">
+    ${AUTONOMY_CHOICES.map(([value, text]) => html`<button type="button" class="new-session-page__autonomy-option" data-autonomy-option=${value}
+      aria-pressed=${String(mode === value)} ?disabled=${props.launching}
+      data-hui-tooltip=${autonomyDescription(value)}
+      @click=${() => { if (mode !== value) props.onSelectLaunchAutonomous(value); }}>${text}</button>`)}
   </div>`;
 }
 
@@ -743,9 +741,10 @@ function renderCheckoutPicker(props: HomeProps) {
   const checkout = props.gitCheckout;
   if (!checkout?.available) return nothing;
   const baseRef = props.workspaceBaseRef || checkout.headBranch || checkout.defaultBranch || "HEAD";
-  const label = props.workspaceWorktree
-    ? `New worktree from ${baseRef}`
-    : baseRef;
+  // "Worktree" alone is the whole pill, so a branch name never stretches the chip row or pushes its picks onto another
+  // line: the ref it branches from is in the popover's From field and in the accessible name.
+  const label = props.workspaceWorktree ? "Worktree" : baseRef;
+  const ariaLabel = `Checkout: ${props.workspaceWorktree ? `Worktree from ${baseRef}` : baseRef}`;
   const branchQuery = props.workspaceBaseRef.trim().toLocaleLowerCase();
   const defaultBranchSuggestion = checkout.defaultBranch.trim();
   const matchingBranches = checkout.branches
@@ -763,7 +762,7 @@ function renderCheckoutPicker(props: HomeProps) {
         type="button"
         class="new-session-page__trigger"
         title="Checkout"
-        aria-label=${`Checkout: ${label}`}
+        aria-label=${ariaLabel}
         aria-haspopup="dialog"
         ?disabled=${props.launching || props.gitCheckoutLoading}
       >
