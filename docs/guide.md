@@ -1189,9 +1189,10 @@ can reach whatever your account can, the files of skills you turned off and
 HUI's own API included. Messaging other bots lets it ask a better-equipped bot
 to do something for it; turn **Message bots** off to prevent that. To really
 isolate a bot, run it on a worker in a container. **Manage its own routines**
-is not powerful: it only schedules prompts to the bot's own chat
+is not powerful: it only schedules prompts and scripts for the bot's own chat
 ([Routines](#routines)); turn it off and the bot keeps only the routines you
-give it.
+give it. **Triggers** beside it is not powerful either: it lists and changes the
+triggers of that bot's own chat, never another bot's.
 
 ### Bots on a worker
 
@@ -1295,12 +1296,13 @@ A bot can also schedule its own routines, with a tool of its own: ask it to
 "check every 5 minutes until #82 is green" and it adds a **temporary** routine
 that ends by itself, at a time (*until 18:00*) and/or after a number of runs
 (*3 runs left*), and removes it as soon as it's done, even from that routine's
-own turn. The bot's Routines page and Automations show who made each one (*made by
-@ada*) and its limits. A bot only ever sees and changes the routines of its own
-chat, can have at most 20 active ones, never more often than once a minute, and
-a message from another bot or a trigger can't make it add or change one (yours
-and its routines' can). Turn **Manage its own routines** off on its Tools & skills page
-to stop it.
+own turn. A routine is a prompt HUI sends the bot, or a **script** it runs on the
+gateway (JavaScript with `tools.bash` and `hui.prompt`, as a script Automation
+task is), and the bot may add and change either in any turn. The bot's Routines
+page and Automations show who made each one (*made by @ada*) and its limits. A
+bot only ever sees and changes the routines of its own chat, can have at most 20
+active ones, and never sets one more often than once a minute. Turn **Manage its
+own routines** off on its Tools & skills page to stop it.
 
 A routine's message reaches the bot as `[routine: <name>] <prompt>`. A busy bot
 takes it as a follow-up instead of skipping it, and the run completes when the
@@ -1439,10 +1441,20 @@ Then point a listener that reports the messages asking you for a review at its
 URL. The bot reviews from the delivery alone and answers in its chat; nothing is
 posted anywhere.
 
-**Only you add or change triggers.** A bot's `triggers` tool (Tools & skills page, under
-Bots) lists its triggers and removes one, but can't add or change any: a
-trigger's URL holds a secret that would pass through the model, and what a
-listener reports can be your own messages.
+**Its own triggers, in any turn.** A bot's `triggers` tool (Tools & skills page, under
+Bots) lists its own triggers and can add one, change it, give it a new URL and
+remove it, in any turn: yours, another bot's, a routine's, a trigger's. Testing
+a trigger — a sample event sent at once, outside the cooldown and the hourly cap
+— stays yours, on its card or with `hui bot trigger test`: a bot able to send one
+could wake itself without end. A trigger's URL holds its only secret, so for a
+bot whose chat runs on this machine HUI writes the URL to `trigger-hooks.json` in
+the bot's own folder (mode 0600, owner-only) instead of showing it in the chat,
+where a routine's script reads it with `tools.bash`. Owner-only is per user,
+though: any process running as you, a bot with the shell included, can read that
+file, so it keeps the token out of the chat and not out of a bot that can run
+commands (see *Tools are the boundary, not a sandbox* above). A bot on a worker
+keeps its folder on that machine, so there the URL comes back once in the tool's
+answer instead.
 
 **From older versions.** HUI used to read GitHub, its own sessions, webhook calls
 and Slack for triggers itself. Those triggers no longer run: `hui doctor` lists

@@ -18,8 +18,8 @@ const { DurableHost, durableContext } = await import("../runtimes/durable-host.t
 const { startDurable, durableConversationId } = await import("../runtimes/durable.ts");
 const { BotDoc } = await import("./durable.ts");
 const { durableBotConversations } = await import("./conversations.ts");
-const { builtinBotOffer, createDurableBots, describeTool, POWERFUL_TOOLS } = await import("./durable-access.ts");
-const { ROUTINES_TOOL } = await import("./durable-routines.ts");
+const { builtinBotOffer, createDurableBots, describeTool, BOT_TOOLS, POWERFUL_TOOLS } = await import("./durable-access.ts");
+const { ROUTINES_TOOL, BOT_ROUTINES_CONTRIBUTION } = await import("./durable-routines.ts");
 type DurableHost = import("../runtimes/durable-host.ts").DurableHost;
 
 function fakeMemory(): BotMemory {
@@ -75,6 +75,45 @@ async function fixture(t: TestContext, answer: (invocation: AgentToolInvocation)
 
 const textOf = (result: { output?: unknown }) => JSON.stringify(result.output);
 
+/** What one param's schema allows as its value: a union of literals, in whichever shape the schema writes it. */
+function literals(schema: unknown): string[] {
+  const field = schema as { const?: unknown; enum?: unknown; anyOf?: unknown[]; oneOf?: unknown[] } | undefined;
+  if (typeof field?.const === "string") return [field.const];
+  if (Array.isArray(field?.enum)) return field.enum.filter((value): value is string => typeof value === "string");
+  return [...field?.anyOf ?? [], ...field?.oneOf ?? []].flatMap((option) => literals(option));
+}
+
+test("the routines tool takes a kind and a script, bounded like Automation's own, and tells the model any turn may add or change them", { timeout: 60_000 }, async (t) => {
+  const f = await fixture(t);
+  const schema = (f.tool.parameters ?? {}) as { properties?: Record<string, { maxLength?: number; minLength?: number; description?: string }> };
+  assert.deepEqual(literals(schema.properties?.["kind"]).toSorted(), ["prompt", "script"], "kind is prompt or script, nothing else");
+  const script = schema.properties?.["script"];
+  assert.deepEqual([script?.minLength, script?.maxLength], [1, 20_000], "a script is 1 to 20,000 characters, Automation's own bound");
+  assert.match(script?.description ?? "", /tools\.bash/u, "its description says what a script may call");
+  assert.match(script?.description ?? "", /hui\.prompt/u, "and how it reaches the chat");
+  assert.equal(schema.properties?.["prompt"]?.maxLength, 20_000, "a prompt keeps its bound");
+
+  // What the model reads: prompt or script routines, any turn may add or change them, only this chat, the limits.
+  const description = f.tool.description ?? "";
+  assert.match(description, /script/iu, "the model is told about script routines");
+  assert.doesNotMatch(description, /Only the operator's turns/iu, "no turn is refused for where it came from");
+  assert.match(description, /(?:any|every|each) (?:turn|message|input)/iu, "any turn may add or change them");
+  assert.match(description, /this chat/iu, "its own chat only");
+  assert.match(description, /At most \d+ active routines/iu, "the cap");
+  assert.match(BOT_ROUTINES_CONTRIBUTION.snippet, /script/iu, "the active-tool list names script routines too");
+  assert.doesNotMatch(BOT_ROUTINES_CONTRIBUTION.snippet, /only the operator/iu);
+});
+
+test("a script routine's call reaches HUI as the model gave it", { timeout: 60_000 }, async (t) => {
+  const f = await fixture(t, () => ({ text: "Added the routine \"Logs\" (id task-1): every 5m, first run 2030-01-01T00:00:00.000Z." }));
+  const { id } = await f.bot([], "script-chat");
+  const params = { action: "add", name: "Logs", kind: "script", script: `text("checked");`, every: "5m" };
+  const added = await f.tool.execute(params as never, f.api(id), BACKGROUND_CONTEXT);
+  assert.equal(added.isError, undefined);
+  assert.match(textOf(added), /Added the routine/u);
+  assert.deepEqual(f.invocations, [{ callerSessionId: "script-chat", action: ROUTINES_TOOL, params, runOrigins: [] }], "kind and script ride along untouched");
+});
+
 test("routines is a bot tool of the hui-bots-tools extension: it asks HUI as the chat's session, and only from a bot's chat", { timeout: 60_000 }, async (t) => {
   const f = await fixture(t, (invocation) => invocation.params["action"] === "add"
     ? Promise.reject(new Error("This turn answers a message from @bob: another bot can't make you add or change routines."))
@@ -105,7 +144,12 @@ test("routines is a bot tool of the hui-bots-tools extension: it asks HUI as the
 
 test("the Tools catalog offers it as a normal switch, Manage its own routines, on by default and not powerful; off, it leaves the offer and the bridge refuses it", { timeout: 60_000 }, async (t) => {
   const f = await fixture(t);
-  const entry = { name: ROUTINES_TOOL, label: "Manage its own routines", description: "List, add, change and remove its own routines, temporary ones included", group: "bots", source: "HUI", powerful: false };
+  // The Tools catalog's own words for the switch, kept exactly as the page reads them.
+  assert.deepEqual(BOT_TOOLS[ROUTINES_TOOL], { label: "Manage its own routines", description: "List, add, change and remove its own routines, prompt or script, temporary ones included" });
+  const entry = (await builtinBotOffer(f.host)).find((tool) => tool.name === ROUTINES_TOOL);
+  assert.deepEqual({ ...entry, description: "" }, { name: ROUTINES_TOOL, label: "Manage its own routines", description: "", group: "bots", source: "HUI", powerful: false }, "an ordinary switch under Bots, not powerful");
+  assert.equal(entry?.description, BOT_TOOLS[ROUTINES_TOOL]?.description, "the catalog offers it with the words the page names it by");
+  assert.match(entry?.description ?? "", /routines/iu, "the Tools page says what it manages");
   assert.deepEqual(describeTool({ name: ROUTINES_TOOL }, { kind: "bot" }), entry);
   assert.deepEqual((await builtinBotOffer(f.host)).find((tool) => tool.name === ROUTINES_TOOL), entry, "listed while its chat isn't running too");
   assert.equal(POWERFUL_TOOLS.has(ROUTINES_TOOL), false);

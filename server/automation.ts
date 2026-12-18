@@ -464,7 +464,7 @@ function runsInput(value: unknown): number | null | undefined {
 }
 
 /** The most a script may hold, and the most one prompt it sends may hold: the same bound a prompt task's prompt has. */
-const MAX_SCRIPT_CHARS = 20_000;
+export const MAX_SCRIPT_CHARS = 20_000;
 /** What a script run reports, clipped so one run cannot carry the whole of a long command's output. */
 const MAX_SCRIPT_OUTPUT_CHARS = 8_000;
 /** What one `tools.bash` call returns per stream, before its truncation marker. */

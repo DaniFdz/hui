@@ -1,9 +1,12 @@
-/** Asked to check something on a schedule, a bot adds its own temporary routine, the Routines page and Automations show who made it and its limits, its own turn removes it, and its "Manage its own routines" switch gates it (BOT-043). */
+/** Asked to check something on a schedule, a bot adds its own temporary routine, the Routines page and Automations show who made it and its limits, its own turn removes it, its "Manage its own routines" switch gates it, and a script routine is added the same way (BOT-043). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 import { hideBotPanel, panelOverview, showBotPanel } from "./bot-panel.ts";
 
-type Task = { id: string; name: string; sessionId: string; until?: string; runsLeft?: number; createdBy?: { kind: string; handle?: string } };
+type Task = { id: string; name: string; sessionId: string; kind?: string; script?: string; until?: string; runsLeft?: number; createdBy?: { kind: string; handle?: string } };
+
+/** Tool call the fixture provider replays: `E2E_CALL:<base64url of { name, input }>`. */
+const call = (name: string, input: Record<string, unknown>) => `E2E_CALL:${Buffer.from(JSON.stringify({ name, input })).toString("base64url")}`;
 
 const makeBot = async (hui: Hui) =>
   (await hui.api<{ bot: { id: string; name: string; handle: string; sessionId: string } }>("POST", "/__hui/bots", { name: "Clerk", soul: "# Who I am\nA terse fixture bot.\n" })).bot;
@@ -74,4 +77,27 @@ test("Asked to check something on a schedule, a bot adds a temporary routine tha
   await expect(transcript.getByText(/^routines answered: /u)).toHaveCount(3);
   expect((await transcript.getByText(/^routines answered: /u).allTextContents()).at(-1)).not.toContain("Added the routine");
   expect(await tasks()).toEqual([]);
+
+  // Turned back on, the same tool adds a script routine: what HUI keeps is a script task with that body, and the list
+  // the tool prints beside it previews the script.
+  const script = 'await hui.prompt("Check the nightly fixture and report back.");';
+  const answered = transcript.getByText(/^tool answered: /u);
+  await panelOverview(screen, bot.name);
+  await screen.getByText("Tools & skills", { exact: true }).tap();
+  await hui.flip(screen.getByRole("switch", "Manage its own routines (routines)"));
+  await expect(screen.getByRole("switch", "Manage its own routines (routines)")).toBeChecked();
+  await hideBotPanel(screen);
+  await screen.getByLabel("Message").fill(call("routines", { action: "add", name: "Nightly check", kind: "script", script, every: "1d" }));
+  await screen.getByRole("button", "Send message").tap();
+  await expect(answered.first()).toBeVisible();
+  await expect(answered.first()).toContainText('Added the routine "Nightly check"');
+  const added = async () => (await tasks()).find((task) => task.name === "Nightly check");
+  await expect.poll(async () => (await added())?.kind).toBe("script");
+  expect((await added())?.script).toBe(script);
+  expect((await added())?.createdBy).toEqual(expect.objectContaining({ kind: "bot", handle: bot.handle }));
+
+  // The tool's own list previews the script beside the routine it prints.
+  await screen.getByLabel("Message").fill(call("routines", { action: "list" }));
+  await screen.getByRole("button", "Send message").tap();
+  await expect.poll(() => hui.textOf(transcript)).toContain(`Script: ${script}`);
 });
