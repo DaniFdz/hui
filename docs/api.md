@@ -4164,10 +4164,10 @@ first conversation and `write_soul` work there, and `GET`/`PUT
 /__hui/bots/:id/soul` and calls read and write it through the host
 (`bot.soul.read`, `bot.soul.write`); 503 naming the worker while it is offline. A
 bot created without a soul has its first turn started through its remote
-session, like any message. `set_profile` and the `routines` and `triggers` tools
-reach this gateway through the agent-tool bridge as the bot's session, with who brought each
-input of its run as the worker's host saw them (`runOrigins`), so the origin
-checks here count a trigger's or another bot's follow-up that joined a running
+session, like any message. `set_profile`, `bot_admin`, the `routines` tool and the
+`triggers` tool reach this gateway through the agent-tool bridge as the bot's session,
+with who brought each input of its run as the worker's host saw them (`runOrigins`), so
+the gated tools' checks here count a trigger's or another bot's follow-up that joined a running
 turn in the worker's runtime, which the session's `runPrompt` here doesn't
 name. `write_soul` runs on the worker, whose host checks every input of the run
 from the chat there. A remote bot's `soul` in a list is what the
