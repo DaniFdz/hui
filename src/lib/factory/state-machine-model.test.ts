@@ -354,6 +354,166 @@ test("terminal and wait transitions land on the cards the diagram draws", () => 
   assertGeometry(completed);
 });
 
+/** The six-stage pipeline and the ledger a lane waiting for a decision at shepherd after an earlier wait on plan
+ * carried: the wait pair names the synthetic `waiting` node, never the stage that waited. */
+function bugPipeline() {
+  return {
+    name: "default-sdlc",
+    worktree: true,
+    stages: ["plan", "implement", "verify", "review", "pr", "shepherd"].map((id) => stage(id)),
+  };
+}
+
+function bugTransitions(): FactoryTransition[] {
+  return [
+    transition("waiting", "plan", "resume", 1),
+    transition("plan", "implement", "advance", 1),
+    transition("implement", "verify", "advance", 3),
+    transition("verify", "review", "advance", 2),
+    transition("review", "implement", "loop-back", 1),
+    transition("verify", "implement", "loop-back", 1),
+    transition("review", "pr", "advance", 1),
+    transition("pr", "shepherd", "advance", 1),
+  ];
+}
+
+test("a resume recorded from the synthetic waiting name never arcs out of the stage that is waiting now", () => {
+  const loopCounts = { "review->implement": 1, "verify->implement": 1 };
+  const model = buildStateMachine(lane({
+    pipeline: bugPipeline(),
+    status: "waiting_decision",
+    currentStageId: "shepherd",
+    waitingDecisionId: "decision-1",
+    stageVisits: { plan: 1, implement: 3, verify: 3, review: 2, pr: 1, shepherd: 1 },
+    loopCounts: { ...loopCounts },
+    transitions: bugTransitions(),
+  }));
+  assert.equal(model.states.find((state) => state.id === "shepherd")!.kind, "waiting", "shepherd is the waiting card");
+  assert.deepEqual(model.edges.map((edge) => edge.id), [
+    "forward:plan:implement",
+    "forward:implement:verify",
+    "forward:verify:review",
+    "forward:review:pr",
+    "forward:pr:shepherd",
+    "transition:review:implement:loop-back",
+    "transition:verify:implement:loop-back",
+  ]);
+  assert.equal(model.edges.some((edge) => edge.label === "resume"), false, "a wait-and-resume draws no arc between two stages");
+  assert.equal(model.edges.some((edge) => edge.from === "shepherd"), false, "nothing arcs out of the stage waiting now");
+  assert.deepEqual(
+    model.edges.filter((edge) => edge.kind === "loop-back").map((edge) => [edge.from, edge.to, edge.count]),
+    [["review", "implement", 1], ["verify", "implement", 1]],
+    "the two real loop-backs keep their kind and count",
+  );
+  assert.deepEqual(loopCounts, { "review->implement": 1, "verify->implement": 1 }, "building the model leaves the ledger alone");
+  assertGeometry(model);
+});
+
+test("the same ledger draws the same edges whether a stage waits or the lane runs", () => {
+  const waiting = buildStateMachine(lane({
+    pipeline: bugPipeline(),
+    status: "waiting_decision",
+    currentStageId: "shepherd",
+    waitingDecisionId: "decision-1",
+    transitions: bugTransitions(),
+  }));
+  const running = buildStateMachine(lane({
+    pipeline: bugPipeline(),
+    status: "running",
+    currentStageId: "implement",
+    transitions: bugTransitions(),
+  }));
+  assert.equal(running.states.some((state) => state.kind === "waiting"), false, "no stage card waits while the lane runs");
+  assert.deepEqual(running.edges.map((edge) => edge.id), waiting.edges.map((edge) => edge.id));
+});
+
+test("an escalate onto the synthetic waiting name draws no arc from the stage that raised it", () => {
+  for (const current of ["shepherd", "plan"] as const) {
+    const model = buildStateMachine(lane({
+      pipeline: bugPipeline(),
+      status: "waiting_decision",
+      currentStageId: current,
+      waitingDecisionId: "decision-1",
+      transitions: [transition("plan", "waiting", "escalate", 1, "needs a human")],
+    }));
+    assert.equal(model.edges.some((edge) => edge.label === "escalate"), false, `no escalate arc while ${current} waits`);
+    assert.equal(model.edges.some((edge) => edge.from === "plan" && edge.to !== "implement"), false, `no plan arc onto ${current}`);
+  }
+});
+
+test("a loop-back and a self-retry beside a wait pair keep their kinds and counts", () => {
+  const model = buildStateMachine(lane({
+    pipeline: bugPipeline(),
+    status: "waiting_decision",
+    currentStageId: "shepherd",
+    waitingDecisionId: "decision-1",
+    transitions: [
+      transition("waiting", "plan", "resume", 1),
+      transition("verify", "implement", "loop-back", 2),
+      transition("shepherd", "shepherd", "retry", 1),
+    ],
+  }));
+  const loop = model.edges.find((edge) => edge.from === "verify" && edge.to === "implement")!;
+  assert.deepEqual([loop.kind, loop.label, loop.count], ["loop-back", "loop-back", 2]);
+  assert.equal(`Verify to Implement: ${loop.label}, ${loop.count}`, "Verify to Implement: loop-back, 2");
+  const retry = model.edges.find((edge) => edge.from === "shepherd" && edge.to === "shepherd")!;
+  assert.deepEqual([retry.kind, retry.label, retry.count], ["self-retry", "retry", 1]);
+  assert.equal(model.edges.some((edge) => edge.label === "resume"), false);
+});
+
+test("a stage really named waiting keeps its own card and its own arcs", () => {
+  const model = buildStateMachine(lane({
+    pipeline: { name: "waiting-stage", worktree: true, stages: [stage("plan"), stage("waiting"), stage("verify")] },
+    status: "running",
+    currentStageId: "verify",
+    transitions: [
+      transition("waiting", "plan", "loop-back", 1),
+      transition("plan", "waiting", "loop-back", 2),
+      transition("verify", "waiting", "escalate", 1),
+    ],
+  }));
+  assert.deepEqual(
+    model.edges.filter((edge) => edge.id.startsWith("transition:")).map((edge) => [edge.id, edge.kind, edge.count]),
+    [
+      ["transition:waiting:plan:loop-back", "loop-back", 1],
+      ["transition:plan:waiting:loop-back", "loop-back", 2],
+      // verify arcs back to the stage named waiting, so its kind is a loop-back too.
+      ["transition:verify:waiting:escalate", "loop-back", 1],
+    ],
+    "the synthetic name never swallows a stage really named waiting",
+  );
+  assertGeometry(model);
+});
+
+test("a paused lane keeps its own arcs for the wait pair the ledger recorded", () => {
+  const paused = buildStateMachine(lane({
+    status: "paused",
+    pausedAt: "2026-10-02T10:05:00.000Z",
+    currentStageId: "plan",
+    waitingDecisionId: "decision-1",
+    transitions: [transition("plan", "waiting", "escalate", 1), transition("waiting", "plan", "resume", 1)],
+  }));
+  const escalate = paused.edges.find((edge) => edge.id === "transition:plan:paused:escalate")!;
+  assert.deepEqual([escalate.kind, escalate.count], ["forward", 1], "the paused card keeps the escalate out of plan");
+  const resume = paused.edges.find((edge) => edge.id === "transition:paused:plan:resume")!;
+  assert.deepEqual([resume.kind, resume.count], ["forward", 1], "the paused card keeps the resume back to plan");
+  assertGeometry(paused);
+
+  // The same pair on a lane waiting for a decision at shepherd re-anchors both ends onto plan, so neither draws.
+  const waiting = buildStateMachine(lane({
+    pipeline: bugPipeline(),
+    status: "waiting_decision",
+    currentStageId: "shepherd",
+    waitingDecisionId: "decision-1",
+    transitions: [transition("plan", "waiting", "escalate", 1), transition("waiting", "plan", "resume", 1)],
+  }));
+  assert.equal(
+    waiting.edges.some((edge) => edge.label === "resume" || edge.label === "escalate"),
+    false,
+    "a wait-and-resume between stages still draws no arc",
+  );
+});
+
 test("a single-card model draws its self-retry without leaving the box or producing NaN", () => {
   const model = buildStateMachine(lane({
     pipeline: { name: "solo", worktree: true, stages: [stage("plan")] },

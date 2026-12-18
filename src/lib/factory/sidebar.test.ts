@@ -45,6 +45,7 @@ test("the pickers offer the pipelines, the pools and the groups the sidebar can 
 });
 
 test("a Quick Task needs a prompt, omits what was not picked, and defaults the group", () => {
+  // Every body here is title-less: the gateway derives the lane's title from the prompt when `title` is omitted.
   assert.deepEqual(quickTaskPayload({ prompt: "   " }), { ok: false, error: "Describe the task the lane should do." });
   assert.equal(quickTaskPayload({ prompt: "x".repeat(16_001) }).ok, false);
   assert.deepEqual(quickTaskPayload({ prompt: "  Fix the flaky test  " }), {
