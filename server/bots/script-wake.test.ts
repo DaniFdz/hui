@@ -37,18 +37,19 @@ const HAS_CURL = spawnSync("/bin/sh", ["-c", "command -v curl"], { stdio: "ignor
 /** The report the script posts, as its trigger's URL receives it. */
 const REPORT = JSON.stringify({ events: [{ id: "nightly-1", summary: "the nightly check ran" }] });
 
+/** One literal for `/bin/sh`. */
+const shellQuote = (value: string) => `'${value.replace(/'/gu, "'\\''")}'`;
+
 /**
- * The command a script runs to POST its report to `@@URL@@`. A live listener reports with curl; a machine without one
- * posts with the node that runs the gateway. Either way the body in `@@BODY@@` is the JSON `REPORT` (base64 for the
- * node one, which keeps every quote out of the shell).
+ * The command a routine runs to read its trigger's URL from `trigger-hooks.json` (the file in its folder) and POST
+ * the report to it. A live listener reports with curl; a machine without one posts with the node that runs the
+ * gateway. The URL is read from the file by the command itself, never built into the command string.
  */
-function postCommand(): { command: string; body: string } {
+function postCommand(hookFile: string): string {
+  const reader = `JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).triggers[0].url`;
   return HAS_CURL
-    ? { command: `curl -sS -X POST -H 'content-type: application/json' --data '@@BODY@@' '@@URL@@'`, body: REPORT }
-    : {
-      command: `'${process.execPath}' -e 'fetch("@@URL@@", { method: "POST", headers: { "content-type": "application/json" }, body: Buffer.from("@@BODY@@", "base64").toString() }).then((r) => r.text()).then((t) => console.log(t))'`,
-      body: Buffer.from(REPORT, "utf8").toString("base64"),
-    };
+    ? `curl -sS -X POST -H 'content-type: application/json' --data ${shellQuote(REPORT)} "$(${shellQuote(process.execPath)} -p '${reader}' ${shellQuote(hookFile)})"`
+    : `${shellQuote(process.execPath)} -e 'fetch(${reader}, { method: "POST", headers: { "content-type": "application/json" }, body: process.argv[2] }).then((r) => r.text()).then((t) => console.log(t))' ${shellQuote(hookFile)} ${shellQuote(REPORT)}`;
 }
 
 test("a script routine wakes its own trigger: it reads trigger-hooks.json from the bot's folder and reports to the URL in it", { timeout: 60_000 }, async (t) => {
@@ -138,12 +139,11 @@ test("a script routine wakes its own trigger: it reads trigger-hooks.json from t
     automation,
     timezone: () => "UTC",
   });
-  const post = postCommand();
   const script = [
-    `const read = await tools.bash({ command: "cat '${hookFile}'" });`,
-    `const url = JSON.parse(read.stdout).triggers[0].url;`,
-    `const command = ${JSON.stringify(post.command)}.replace("@@URL@@", () => url).replace("@@BODY@@", () => ${JSON.stringify(post.body)});`,
-    `const sent = await tools.bash({ command });`,
+    `const read = await tools.bash({ command: "cat ${shellQuote(hookFile)}" });`,
+    `const parsed = JSON.parse(read.stdout);`,
+    `if (!parsed.triggers[0]?.url) throw new Error("no hook URL in the file");`,
+    `const sent = await tools.bash({ command: ${JSON.stringify(postCommand(hookFile))} });`,
     `text("reported: exit " + sent.exitCode + " " + sent.stdout.trim());`,
   ].join("\n");
   const routineAdded = await routines.handle(ada.sessionId, { action: "add", name: "Wake my trigger", kind: "script", script, every: "1h" });
