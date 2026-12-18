@@ -8919,11 +8919,15 @@
     "FactoryLaneSteerResponse": {
       "type": "object",
       "required": [
-        "lane"
+        "lane",
+        "queued"
       ],
       "properties": {
         "lane": {
           "$ref": "#/$defs/FactoryLane"
+        },
+        "queued": {
+          "type": "boolean"
         }
       }
     },

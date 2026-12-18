@@ -35,6 +35,7 @@ import { stagePresentedMedia, type PresentedMedia } from "../agent-tools/present
 import { collectFollowups } from "./followups.ts";
 import type { TaskSuggestion } from "../api/task-suggestions.ts";
 import { GROUP_PROJECT_MISSING } from "../sessions/group-session-defaults.ts";
+import { SessionBusyError } from "../sessions/live-sessions.ts";
 import type { FactoryLane } from "./state-machine.ts";
 import type { FactoryLaneWorktreeInspection, FactoryWorktreeRisk } from "./worktrees.ts";
 import { normalizeSettings, type Settings } from "../hui-settings.ts";
@@ -1140,7 +1141,7 @@ test("operator controls: pause, resume, steer and takeover", async () => {
   // Steering is one prompt into the conversation and writes no ledger state.
   const beforeSteer = await h.store.read();
   const steered = await h.engine.steerLane(lane.id, "Check the failing login test first.");
-  assert.deepEqual(steered, { laneId: lane.id, sessionId: leader });
+  assert.deepEqual(steered, { laneId: lane.id, sessionId: leader, queued: false });
   assert.equal(h.prompts[h.prompts.length - 1]!.text, "Check the failing login test first.");
   const afterSteer = await h.store.read();
   assert.equal(afterSteer.revision, beforeSteer.revision, "steering writes no lane state");
@@ -1327,6 +1328,32 @@ test("steering resets the stall clock, so a steered lane is nudged again before 
   const second = await h.engine.checkStalls();
   assert.deepEqual(second, [{ laneId: lane.id, action: "nudged", prompted: true }], "steering counted as progress");
   assert.equal((await h.store.read()).decisions.length, 0);
+});
+
+test("a steer to a busy leader is answered as queued, and a leader that refuses it keeps the failure", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+
+  // The leader is mid-turn: the delivery queues behind its run, and the answer says the text waited.
+  h.sessions.busyIds.add(leader);
+  const before = await h.store.read();
+  const steered = await h.engine.steerLane(lane.id, "Check the failing login test first.");
+  assert.deepEqual(steered, { laneId: lane.id, sessionId: leader, queued: true });
+  assert.deepEqual(h.prompts[h.prompts.length - 1], { sessionId: leader, text: "Check the failing login test first.", delivery: "queued" });
+  assert.equal((await h.store.read()).revision, before.revision, "steering writes no lane state, queued or not");
+
+  // A queued steer is progress on the stall clock too, so the lane is nudged again before any card.
+  h.sessions.busyIds.delete(leader);
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS);
+  assert.deepEqual(await h.engine.checkStalls(), [{ laneId: lane.id, action: "nudged", prompted: true }], "the queued steer counted as progress");
+  assert.equal((await h.store.read()).decisions.length, 0);
+
+  // A leader that cannot take the text at all still fails the steer: it is never reported as queued or dropped.
+  h.sessions.setPromptError(leader, new SessionBusyError("That session is already working on a prompt."));
+  const promptsBefore = h.prompts.length;
+  await assert.rejects(() => h.engine.steerLane(lane.id, "Look at the tests."), /already working/u);
+  assert.equal(h.prompts.length, promptsBefore, "a refused steer delivered nothing");
 });
 
 test("recovery re-enters a lane whose leader has no live run, skips a live one, and is idempotent", async () => {

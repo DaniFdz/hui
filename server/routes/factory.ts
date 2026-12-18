@@ -613,7 +613,8 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     return laneResponse(id);
   }
 
-  /** Prompt the lane's leader once. Steering is not lane state, so the answer is the ledger's own lane record. */
+  /** Prompt the lane's leader once. Steering is not lane state, so the answer is the ledger's own lane record plus
+   * `queued`, which is true when the leader was mid-turn and the text waits behind its run. */
   async function steerLane(request: RouteRequest, id: string): Promise<JsonResult> {
     const body = await readOptionalBody(request, LANE_BODY_BYTES);
     const text = trimmed(body["text"]);
@@ -621,11 +622,11 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     if (Buffer.byteLength(text, "utf8") > FACTORY_PROMPT_LIMIT) {
       throw new FactoryValidationError(`A steer is at most ${FACTORY_PROMPT_LIMIT} bytes.`);
     }
-    await deps.engine.steerLane(id, text);
+    const steered = await deps.engine.steerLane(id, text);
     const state = await deps.store.read();
     const lane = state.lanes.find((each) => each.id === id);
     if (!lane) throw new FactoryNotFoundError(`Unknown factory lane: ${id}`);
-    return reply(FactoryLaneSteerResponse, { lane });
+    return reply(FactoryLaneSteerResponse, { lane, queued: steered.queued });
   }
 
   /** Pause the lane and answer the leader conversation the operator opens. */

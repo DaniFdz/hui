@@ -2145,10 +2145,11 @@ Steer a lane's leader: `{ text }`, trimmed and non-empty, at most 16000 bytes, d
 leader's Pi Durable conversation. The message runs now when the leader conversation is idle and queues behind the run in
 flight when it is busy, so steering a leader that is working never fails and never interrupts its turn. Steering is not
 lane state, so nothing is written to the ledger and the answer's
-`lane` is the lane record as the ledger reads it: `{ lane }`. 400 for a blank or missing `text` or one over its bound,
+`lane` is the lane record as the ledger reads it: `{ lane, queued }`, where `queued` is true when the text waited for the
+end of the leader's turn instead of running at once. 400 for a blank or missing `text` or one over its bound,
 404 for an unknown lane, and 409 for a finished lane, one with no leader session yet, or a leader conversation that
 cannot take the message right now (no runtime for it, still starting, disconnected or reconnecting, or sending a
-forced steer).
+forced steer) — and a 409 keeps the operator's text in the lane's Leader Prompt composer.
 
 ### `POST /__hui/factory/lanes/:id/takeover`
 

@@ -92,7 +92,8 @@ export function resumeFactoryLane(id: string): Promise<FactoryLaneResponse> {
   return writeAction<FactoryLaneResponse>(laneUrl(id, "/resume"));
 }
 
-/** Sends one prompt into the lane leader's conversation. Steering writes no lane state. */
+/** Sends one prompt into the lane leader's conversation. Steering writes no lane state; `queued` is true when the
+ * leader was mid-turn and the text waits behind its run. */
 export function steerFactoryLane(id: string, request: FactorySteerLaneRequest): Promise<FactoryLaneSteerResponse> {
   return writeJson<FactoryLaneSteerResponse>(laneUrl(id, "/steer"), "POST", request);
 }
