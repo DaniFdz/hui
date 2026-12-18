@@ -1,5 +1,5 @@
 /**
- * HUI's bot registry (HUI-18).
+ * HUI's bot registry.
  *
  * A bot is a named, persistent agent whose one chat is an ordinary Durable
  * session (its record carries `bot`). Only HUI writes this file; the chat's
@@ -154,6 +154,7 @@ export function parseBotRecord(raw: unknown): BotRecord | undefined {
   const level = (key: string): string | undefined => LEVELS.has(str(raw[key])) ? str(raw[key]) : undefined;
   const title = text("title", BOT_LIMITS.title);
   const description = text("description", BOT_LIMITS.description);
+  const group = text("group", 200);
   const tagging = storedTagging(raw["tagging"]);
   const chatModel = model("model");
   const thinking = level("thinking");
@@ -164,10 +165,13 @@ export function parseBotRecord(raw: unknown): BotRecord | undefined {
   const disabledTools = storedTools(raw["disabledTools"]);
   const disabledSkills = storedSkills(raw["disabledSkills"]);
   const worker = ID.test(str(raw["worker"])) ? str(raw["worker"]) : undefined;
+  const shipped = storedShipped(raw["shipped"]);
   return {
     id, handle, name,
     ...(title ? { title } : {}),
+    ...(raw["chief"] === true ? { chief: true as const } : {}),
     ...(description ? { description } : {}),
+    ...(group ? { group } : {}),
     ...(tagging ? { tagging } : {}),
     cwd,
     ...(worker ? { worker } : {}),
@@ -182,8 +186,15 @@ export function parseBotRecord(raw: unknown): BotRecord | undefined {
     ...(raw["split"] === true ? { split: true } : {}),
     ...(disabledTools.length ? { disabledTools } : {}),
     ...(disabledSkills.length ? { disabledSkills } : {}),
+    ...(shipped ? { shipped } : {}),
     sessionId, createdAt, updatedAt,
   };
+}
+
+/** HUI's mark on a bot it ships (`defaults.ts`): its key, as a record keeps it; anything else is nothing. */
+function storedShipped(raw: unknown): string | undefined {
+  const value = str(raw).trim();
+  return value && value.length <= 100 && !CONTROL.test(value) ? value : undefined;
 }
 
 /** The `instructions` a record from before SOUL.md still carries, or undefined. */
@@ -354,11 +365,11 @@ export function findBot(bots: readonly BotRecord[], target: string): BotRecord {
 }
 
 const INPUT_KEYS = new Set([
-  "name", "handle", "title", "description", "tagging", "soul", "user", "memory", "bootstrap", "cwd", "worker", "model", "thinking", "memoryModel", "utilityModel", "memoryThinking", "avatar", "voice",
+  "name", "handle", "title", "description", "group", "tagging", "soul", "user", "memory", "bootstrap", "cwd", "worker", "model", "thinking", "memoryModel", "utilityModel", "memoryThinking", "avatar", "voice",
   "hidden", "disabledTools", "disabledSkills", "split",
 ]);
 const LABELS: Record<string, string> = {
-  name: "Bot name", handle: "Bot handle", title: "Bot title", description: "Bot description", soul: "SOUL.md",
+  name: "Bot name", handle: "Bot handle", title: "Bot title", description: "Bot description", group: "Group", soul: "SOUL.md",
   cwd: "Working directory", worker: "Worker", model: "Bot model", thinking: "Thinking level", memoryModel: "Utility model", utilityModel: "Utility model", memoryThinking: "Memory thinking level",
 };
 
@@ -367,6 +378,10 @@ function body(value: unknown, what: string): Record<string, unknown> {
   // A client from before SOUL.md: say where the persona went instead of only refusing the field.
   if ("instructions" in value) {
     throw new BotInputError("Bots have no instructions any more: a bot's persona is its SOUL.md, which it writes in its first conversation. Send soul when creating it, or PUT /__hui/bots/:id/soul.");
+  }
+  // HUI marks the bots it ships itself; no request sets or changes that mark.
+  if ("shipped" in value) {
+    throw new BotInputError("shipped marks the bots HUI ships itself, and only HUI sets it. Send the other fields instead.");
   }
   const unknown = Object.keys(value).filter((key) => !INPUT_KEYS.has(key));
   if (unknown.length) throw new BotInputError(`Unknown bot field${unknown.length === 1 ? "" : "s"}: ${unknown.join(", ")}.`);
@@ -553,6 +568,7 @@ export function normalizeBotInput(value: unknown): BotInput & { name: string } {
   if (patch.handle) result.handle = patch.handle;
   if (patch.title) result.title = patch.title;
   if (patch.description) result.description = patch.description;
+  if (patch.group) result.group = patch.group;
   const tagging = storedTagging(patch.tagging);
   if (tagging) result.tagging = tagging;
   if (soul) result.soul = soul;
@@ -586,6 +602,7 @@ export function normalizeBotPatch(value: unknown): BotPatch {
   if ("handle" in input) patch.handle = handleField(input["handle"]);
   if ("title" in input) patch.title = textField(input["title"], "title", BOT_LIMITS.title, { line: true });
   if ("description" in input) patch.description = textField(input["description"], "description", BOT_LIMITS.description);
+  if ("group" in input) patch.group = textField(input["group"], "group", 200, { line: true });
   if ("tagging" in input) {
     if (!isBotTagging(input["tagging"])) throw new BotInputError(`Who can tag the bot must be one of: ${BOT_TAGGING.join(", ")}.`);
     patch.tagging = input["tagging"];

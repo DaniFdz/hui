@@ -1,0 +1,550 @@
+/** The Tier 2 Arena against fakes: the rubric and brief, the scoring rule, the candidate checkouts it cuts and always
+ * removes, the winning diff it lands, and the proof fields a split's Decision Inbox options carry. */
+import assert from "node:assert/strict";
+import { test } from "vitest";
+
+import {
+  ARENA_BRIEF_LIMIT,
+  ARENA_CRITERIA_MAX,
+  ARENA_CRITERIA_MIN,
+  ARENA_SCORE_MAX,
+  ARENA_SCORE_MIN,
+  DEFAULT_ARENA_RUBRIC,
+  FACTORY_ARENA_BRANCH_PREFIX,
+  FACTORY_ARENA_CANDIDATE_MAX,
+  arenaBrief,
+  arenaCandidateCount,
+  arenaPreviewHtml,
+  arenaRubric,
+  arenaScore,
+  arenaSplitOptions,
+  compareArenaCandidates,
+  createFactoryArena,
+  escapeHtml,
+} from "./arena.ts";
+import type { ArenaCandidateBrief, ArenaCandidateReport, ArenaCriterion, FactoryArenaDeps } from "./arena.ts";
+import type { FactoryArenaRequest, FactoryWorktreePort } from "./engine.ts";
+import { FACTORY_DECISION_OPTION_PREVIEW_LIMIT } from "./state-machine.ts";
+import type { FactoryArtifact, FactoryLane, RecordArtifactInput } from "./state-machine.ts";
+import type { FactoryLaneWorktreeInspection, FactoryWorktreeRisk } from "./worktrees.ts";
+
+const NOW = "2026-03-01T12:00:00.000Z";
+
+function pipeline(fanout?: number) {
+  return {
+    name: "default-sdlc",
+    worktree: true,
+    stages: [
+      { id: "plan", skill: "factory-plan", maxRetries: 1 },
+      { id: "implement", skill: "factory-implement", maxRetries: 2, ...(fanout !== undefined ? { fanout } : {}), arena: true },
+    ],
+  };
+}
+
+function laneWith(overrides: Partial<FactoryLane> = {}, fanout?: number): FactoryLane {
+  return {
+    id: "lane-1",
+    title: "Fix the login form",
+    prompt: "Fix the login form.",
+    group: "default",
+    repoDir: "/tmp/repo",
+    cwd: "/tmp/worktrees/lane-1",
+    pipeline: pipeline(fanout),
+    status: "running",
+    currentStageId: "implement",
+    stageRuns: [],
+    loopEvents: [],
+    loopCounts: {},
+    verdicts: [],
+    stageVisits: {},
+    stageTimeMs: {},
+    transitions: [],
+    createdAt: NOW,
+    updatedAt: NOW,
+    worktree: { path: "/tmp/worktrees/lane-1", branch: "factory/fix-the-login-form", repository: "/tmp/repo" },
+    ...overrides,
+  };
+}
+
+type SetupOptions = {
+  lane?: FactoryLane;
+  rubric?: readonly ArenaCriterion[];
+  candidates?: number;
+  reports?: Record<string, ArenaCandidateReport | Error>;
+  head?: string;
+  applyError?: Error;
+  removeError?: (branch: string) => Error | undefined;
+  removeRefused?: (branch: string) => boolean;
+  artifactError?: Error;
+};
+
+async function setup(options: SetupOptions = {}) {
+  const lane = options.lane ?? laneWith();
+  const created: Array<{ repository: string; title: string; branchPrefix?: string; baseRef?: string }> = [];
+  const removed: Array<{ repository: string; path: string; branch: string; force?: boolean }> = [];
+  const applied: Array<{ laneCwd: string; candidatePath: string; candidateBranch: string; base: string }> = [];
+  const heads: string[] = [];
+  const briefs: ArenaCandidateBrief[] = [];
+  const artifacts: RecordArtifactInput[] = [];
+  const removals: string[] = [];
+  let candidateSeq = 0;
+  let removeRefused: ((branch: string) => boolean) | undefined = options.removeRefused;
+
+  const inspection = (branch: string): FactoryLaneWorktreeInspection => ({
+    path: `/tmp/arena/${branch}`,
+    branch,
+    repository: "/tmp/repo",
+    dirty: false,
+    changedFiles: [],
+    unpushedCommits: 0,
+    risks: [] as FactoryWorktreeRisk[],
+  });
+
+  const worktrees: FactoryWorktreePort = {
+    create: async (input) => {
+      candidateSeq += 1;
+      created.push(input);
+      const branch = `${input.branchPrefix ?? "factory/"}candidate-${String(candidateSeq)}`;
+      return {
+        repository: input.repository,
+        branch,
+        path: `/tmp/arena/${branch}`,
+        cwd: `/tmp/arena/${branch}`,
+        rollback: async () => undefined,
+      };
+    },
+    inspect: async (input) => inspection(input.branch),
+    remove: async (input) => {
+      removed.push(input);
+      removals.push(input.branch);
+      const error = options.removeError?.(input.branch);
+      if (error !== undefined) throw error;
+      if (removeRefused?.(input.branch) === true) {
+        return { removed: false, risks: ["dirty"] as FactoryWorktreeRisk[], inspection: inspection(input.branch), error: "worktree is dirty" };
+      }
+      return { removed: true, risks: [] as FactoryWorktreeRisk[], inspection: inspection(input.branch) };
+    },
+  };
+
+  const deps: FactoryArenaDeps = {
+    readLane: async (laneId) => (laneId === lane.id ? lane : undefined),
+    worktrees,
+    git: {
+      head: async (cwd) => {
+        heads.push(cwd);
+        return options.head ?? "abc1234";
+      },
+      apply: async (input) => {
+        applied.push(input);
+        if (options.applyError) throw options.applyError;
+      },
+    },
+    runCandidate: async (input) => {
+      briefs.push(input);
+      const scripted = options.reports?.[input.candidate.id];
+      if (scripted instanceof Error) throw scripted;
+      return scripted ?? { scores: {} };
+    },
+    recordArtifact: async (input) => {
+      if (options.artifactError) throw options.artifactError;
+      artifacts.push(input);
+      const artifact: FactoryArtifact = {
+        id: `artifact-${String(artifacts.length)}`,
+        laneId: input.laneId,
+        ...(input.stageId !== undefined ? { stageId: input.stageId } : {}),
+        kind: input.kind,
+        label: input.label,
+        ...(input.content !== undefined ? { content: input.content } : {}),
+        createdAt: NOW,
+      };
+      return artifact;
+    },
+    ...(options.rubric !== undefined ? { rubric: options.rubric } : {}),
+    ...(options.candidates !== undefined ? { candidates: options.candidates } : {}),
+  };
+  const arena = createFactoryArena(deps);
+  return {
+    arena,
+    lane,
+    created,
+    removed,
+    applied,
+    heads,
+    briefs,
+    artifacts,
+    removals,
+    refusedRemovals(branch: string | undefined): void {
+      removeRefused = branch === undefined
+        ? undefined
+        : (each) => branch === each;
+    },
+  };
+}
+
+function request(overrides: Partial<FactoryArenaRequest> = {}): FactoryArenaRequest {
+  return {
+    laneId: "lane-1",
+    stageId: "implement",
+    title: "Two shapes for the retry queue",
+    question: "Should retries live in the worker or in the gateway?",
+    recommendation: "Keep retries in the worker.",
+    options: [
+      { id: "a", label: "Retry in the worker", description: "The worker owns its own retries.", recommended: true },
+      { id: "b", label: "Retry in the gateway", description: "The gateway re-queues a failed run." },
+    ],
+    ...overrides,
+  };
+}
+
+const winnerScores: Record<string, ArenaCandidateReport> = {
+  c1: { scores: { correctness: 5, simplicity: 4, evidence: 5, risk: 4 }, diffSize: "+120 −40", openRisk: "None known.", summary: "Worker retries." },
+  c2: { scores: { correctness: 2, simplicity: 2, evidence: 2, risk: 3 }, diffSize: "+400 −90", openRisk: "Re-queue storm.", summary: "Gateway retries." },
+};
+
+const splitScores: Record<string, ArenaCandidateReport> = {
+  c1: { scores: { correctness: 5, simplicity: 2, evidence: 4, risk: 3 }, diffSize: "+120 −40", openRisk: "Retry storm if the queue backs up.", summary: "Worker retries.", artifactIds: ["artifact-c1"] },
+  c2: { scores: { correctness: 2, simplicity: 5, evidence: 4, risk: 3 }, diffSize: "+400 −90", openRisk: "One more hop on every failure.", summary: "Gateway retries." },
+};
+
+test("the rubric is three to six gradeable criteria and defaults to four", () => {
+  assert.equal(arenaRubric().length, 4);
+  assert.deepEqual(arenaRubric(), DEFAULT_ARENA_RUBRIC);
+  assert.ok(DEFAULT_ARENA_RUBRIC.length >= ARENA_CRITERIA_MIN && DEFAULT_ARENA_RUBRIC.length <= ARENA_CRITERIA_MAX);
+  assert.equal(new Set(DEFAULT_ARENA_RUBRIC.map((criterion) => criterion.id)).size, DEFAULT_ARENA_RUBRIC.length);
+
+  const three: ArenaCriterion[] = [
+    { id: "a", label: "A", description: "first" },
+    { id: "b", label: "B", description: "second" },
+    { id: "c", label: "C", description: "third" },
+  ];
+  assert.deepEqual(arenaRubric(three).map((criterion) => criterion.id), ["a", "b", "c"]);
+
+  assert.throws(() => arenaRubric(three.slice(0, 2)), /3 to 6 gradeable criteria/u);
+  assert.throws(() => arenaRubric([...three, ...three, { id: "g", label: "G", description: "seventh" }]), /3 to 6 gradeable criteria/u);
+  assert.throws(() => arenaRubric([...three, { id: "a", label: "Again", description: "duplicate" }]), /names "a" twice/u);
+  assert.throws(() => arenaRubric([...three, { id: "d", label: "", description: "no label" }]), /needs an id, a label and a description/u);
+});
+
+test("the candidate count takes the stage's fanout hint, then the request's, clamped to two..four", () => {
+  assert.equal(arenaCandidateCount({ options: 2 }), 2);
+  assert.equal(arenaCandidateCount({ options: 1 }), 2, "never fewer than two candidates");
+  assert.equal(arenaCandidateCount({ options: 2, fanout: 3 }), 3, "the stage's fanout hint wins over the request");
+  assert.equal(arenaCandidateCount({ options: 2, fanout: 16 }), FACTORY_ARENA_CANDIDATE_MAX, "the fanout hint is capped");
+  assert.equal(arenaCandidateCount({ options: 8 }), FACTORY_ARENA_CANDIDATE_MAX, "a request offering more designs is capped too");
+  assert.equal(arenaCandidateCount({ options: 3, requested: 2 }), 2, "an explicit override is read when nothing else says");
+});
+
+test("one brief goes to every candidate and names no rubric criterion", () => {
+  const brief = arenaBrief({
+    laneId: "lane-1",
+    stageId: "implement",
+    candidate: { id: "c1", branch: "factory-arena/lane-1-implement-c1", cwd: "/tmp/arena/c1", base: "abc1234" },
+    request: request(),
+    option: request().options[0],
+    criteriaCount: 4,
+  });
+  assert.match(brief, /lane-1/u);
+  assert.match(brief, /Two shapes for the retry queue/u);
+  assert.match(brief, /Should retries live in the worker or in the gateway\?/u);
+  assert.match(brief, /Retry in the worker/u, "the candidate is told the design it implements");
+  assert.match(brief, /\/tmp\/arena\/c1/u, "the candidate is told its own checkout");
+  assert.match(brief, /factory-arena\/lane-1-implement-c1/u);
+  assert.match(brief, /abc1234/u);
+  assert.match(brief, /4 criteria/u);
+  for (const criterion of DEFAULT_ARENA_RUBRIC) {
+    assert.equal(brief.includes(criterion.label), false, `the brief must not name the criterion ${criterion.label}`);
+    assert.equal(brief.includes(criterion.description), false, `the brief must not quote the criterion ${criterion.id}`);
+  }
+  assert.ok(brief.length <= ARENA_BRIEF_LIMIT);
+  const long = arenaBrief({
+    laneId: "lane-1",
+    stageId: "implement",
+    candidate: { id: "c1", branch: "b", cwd: "/c", base: "abc" },
+    request: request({ question: "q".repeat(5_000), recommendation: "r".repeat(5_000) }),
+    criteriaCount: 4,
+  });
+  assert.ok(long.length <= ARENA_BRIEF_LIMIT, "a runaway request is bounded in the brief");
+});
+
+test("a score is clamped to the rubric's scale and a missing score earns the floor", () => {
+  assert.equal(arenaScore(undefined), ARENA_SCORE_MIN);
+  assert.equal(arenaScore(Number.NaN), ARENA_SCORE_MIN);
+  assert.equal(arenaScore(-3), ARENA_SCORE_MIN);
+  assert.equal(arenaScore(99), ARENA_SCORE_MAX);
+  assert.equal(arenaScore(3.4), 3);
+});
+
+test("the comparison names a clear winner only for a strict total leader that leads more than half the criteria", () => {
+  const rubric = arenaRubric();
+  const candidate = (id: string, optionId: string) => ({ id, path: `/p/${id}`, cwd: `/p/${id}`, branch: `factory-arena/${id}`, base: "abc", optionId });
+  const clear = compareArenaCandidates(rubric, [
+    { candidate: candidate("c1", "a"), label: "A", report: winnerScores.c1 },
+    { candidate: candidate("c2", "b"), label: "B", report: winnerScores.c2 },
+  ]);
+  assert.equal(clear.kind, "winner");
+  assert.equal(clear.winnerId, "c1");
+  assert.equal(clear.candidates.find((each) => each.candidate.id === "c1")!.criteriaWon, 4);
+  assert.equal(clear.candidates.find((each) => each.candidate.id === "c1")!.total, 18);
+  assert.match(clear.reason, /clear winner/u, "the rule is spelled out in the reason recorded in the artifact");
+
+  const split = compareArenaCandidates(rubric, [
+    { candidate: candidate("c1", "a"), label: "A", report: splitScores.c1 },
+    { candidate: candidate("c2", "b"), label: "B", report: splitScores.c2 },
+  ]);
+  assert.equal(split.kind, "split");
+  assert.equal(split.winnerId, undefined);
+  assert.match(split.reason, /No candidate is the clear winner/u);
+
+  // A majority of criteria led by one candidate is still not a win when the other leads the total.
+  const three: ArenaCriterion[] = [
+    { id: "x", label: "X", description: "x" },
+    { id: "y", label: "Y", description: "y" },
+    { id: "z", label: "Z", description: "z" },
+  ];
+  const totals = compareArenaCandidates(three, [
+    { candidate: candidate("c1", "a"), report: { scores: { x: 2, y: 2, z: 1 } } },
+    { candidate: candidate("c2", "b"), report: { scores: { x: 1, y: 1, z: 5 } } },
+  ]);
+  assert.equal(totals.candidates.find((each) => each.candidate.id === "c1")!.criteriaWon, 2, "two of three criteria led");
+  assert.equal(totals.candidates.find((each) => each.candidate.id === "c1")!.total, 5);
+  assert.equal(totals.candidates.find((each) => each.candidate.id === "c2")!.total, 7);
+  assert.equal(totals.kind, "split", "leading the criteria without the total is a split");
+
+  // A majority of criteria led is still a split when the total ties: the winner must be strictly ahead.
+  const tied = compareArenaCandidates(three, [
+    { candidate: candidate("c1", "a"), report: { scores: { x: 5, y: 4, z: 1 } } },
+    { candidate: candidate("c2", "b"), report: { scores: { x: 1, y: 5, z: 4 } } },
+  ]);
+  assert.equal(tied.candidates.find((each) => each.candidate.id === "c2")!.criteriaWon, 2, "c2 leads two of three criteria");
+  assert.equal(tied.candidates.find((each) => each.candidate.id === "c1")!.total, 10);
+  assert.equal(tied.candidates.find((each) => each.candidate.id === "c2")!.total, 10);
+  assert.equal(tied.kind, "split", "leading the criteria without a strictly higher total is a split");
+  assert.match(tied.reason, /totals c2=10, c1=10|totals c1=10, c2=10/u);
+});
+
+test("the preview escapes every candidate-supplied text and stays inside the option's bound", () => {
+  assert.equal(escapeHtml(`<img src=x onerror="a&b's">`), "&lt;img src=x onerror=&quot;a&amp;b&#39;s&quot;&gt;");
+  const rubric = arenaRubric();
+  const [scored] = compareArenaCandidates(rubric, [{
+    candidate: { id: "c1", path: "/p", cwd: "/p", branch: "factory-arena/c1", base: "abc", optionId: "a" },
+    label: "<b>bold</b>",
+    report: {
+      scores: { correctness: 5, simplicity: 5, evidence: 5, risk: 5 },
+      diffSize: "+1 −0",
+      openRisk: `<script>alert("risk")</script>`,
+      summary: `<img src=x onerror=alert(1)>`,
+    },
+  }]).candidates;
+  const html = arenaPreviewHtml(rubric, scored!);
+  assert.equal(html.includes("<script>"), false, "candidate text is never raw HTML");
+  assert.equal(html.includes("<img"), false);
+  assert.equal(html.includes("<b>bold</b>"), false);
+  assert.match(html, /&lt;script&gt;alert\(&quot;risk&quot;\)&lt;\/script&gt;/u);
+  assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/u);
+  assert.match(html, /<table>/u);
+  assert.match(html, /Correctness/u, "the rubric's own labels are drawn");
+  assert.match(html, /Diff size/u);
+  assert.match(html, /Open risk/u);
+  assert.ok(html.length <= FACTORY_DECISION_OPTION_PREVIEW_LIMIT);
+  const long = arenaPreviewHtml(rubric, {
+    ...scored!,
+    summary: "s".repeat(5_000),
+    openRisk: "r".repeat(5_000),
+    diffSize: "d".repeat(5_000),
+  });
+  assert.ok(long.length <= FACTORY_DECISION_OPTION_PREVIEW_LIMIT, "a runaway candidate cannot overflow the option");
+});
+
+test("a clear winner is applied to the lane's checkout, recorded, and every candidate checkout is removed", async () => {
+  const h = await setup({ reports: winnerScores });
+  const result = await h.arena.run(request());
+  assert.equal(result.kind, "winner");
+  if (result.kind !== "winner") return;
+  assert.equal(result.optionId, "a", "the winner names the option it implements");
+  assert.match(result.reason ?? "", /c1/u);
+
+  assert.equal(h.heads.length, 1);
+  assert.equal(h.heads[0], "/tmp/worktrees/lane-1", "candidates are cut from the lane's own checkout's HEAD");
+  assert.equal(h.created.length, 2, "one checkout per option the leader offered");
+  for (const cut of h.created) {
+    assert.equal(cut.repository, "/tmp/worktrees/lane-1", "never the shared checkout");
+    assert.equal(cut.branchPrefix, FACTORY_ARENA_BRANCH_PREFIX);
+    assert.equal(cut.baseRef, "abc1234", "every candidate is cut off the lane's HEAD commit");
+  }
+
+  assert.equal(h.briefs.length, 2);
+  assert.equal(new Set(h.briefs.map((each) => each.candidate.id)).size, 2);
+  assert.equal(h.briefs[0]!.option?.id, "a");
+  assert.equal(h.briefs[1]!.option?.id, "b");
+
+  assert.equal(h.applied.length, 1);
+  assert.equal(h.applied[0]!.laneCwd, "/tmp/worktrees/lane-1");
+  assert.equal(h.applied[0]!.candidatePath, "/tmp/arena/factory-arena/candidate-1");
+  assert.equal(h.applied[0]!.candidateBranch, "factory-arena/candidate-1");
+  assert.equal(h.applied[0]!.base, "abc1234");
+
+  assert.equal(h.artifacts.length, 1);
+  assert.equal(h.artifacts[0]!.kind, "note");
+  assert.equal(h.artifacts[0]!.stageId, "implement");
+  assert.match(h.artifacts[0]!.label, /winner c1/u);
+  assert.match(h.artifacts[0]!.content ?? "", /Correctness/u, "the comparison carries the per-criterion scores");
+  assert.match(h.artifacts[0]!.content ?? "", /\+120 −40/u, "and each candidate's diff size");
+  assert.match(h.artifacts[0]!.content ?? "", /None known\./u, "and each candidate's open risk");
+
+  assert.equal(h.removed.length, 2, "every candidate checkout is removed once the Arena settles");
+  assert.deepEqual(h.removed.map((each) => each.path).sort(), ["/tmp/arena/factory-arena/candidate-1", "/tmp/arena/factory-arena/candidate-2"]);
+  for (const removal of h.removed) {
+    assert.equal(removal.force, true, "a candidate checkout holds work by design, so it is removed with force");
+    assert.equal(removal.repository, "/tmp/worktrees/lane-1");
+    assert.match(removal.branch, /^factory-arena\//u, "and its candidate branch is deleted");
+  }
+  assert.deepEqual(h.arena.candidatesOf("lane-1"), []);
+});
+
+test("a split answers one option per candidate carrying the proof fields the store supports", async () => {
+  const h = await setup({ reports: splitScores });
+  const result = await h.arena.run(request());
+  assert.equal(result.kind, "split");
+  if (result.kind !== "split") return;
+  const options = result.options ?? [];
+  assert.deepEqual(options.map((each) => each.id), ["a", "b"], "the split's options are the leader's own option ids");
+
+  const first = options[0]!;
+  assert.equal(first.label, "Retry in the worker");
+  assert.equal(first.recommended, true, "the leader's own recommendation is not overridden");
+  assert.equal(first.diffSize, "+120 −40");
+  assert.equal(first.openRisk, "Retry storm if the queue backs up.");
+  assert.deepEqual(first.metrics, { correctness: 5, simplicity: 2, evidence: 4, risk: 3, total: 14 });
+  assert.deepEqual(first.artifactIds, ["artifact-1", "artifact-c1"], "the comparison artifact and the candidate's own evidence");
+  assert.match(first.previewHtml ?? "", /Candidate c1/u);
+  assert.equal((first.previewHtml ?? "").includes("<script>"), false);
+  const second = options[1]!;
+  assert.equal(second.diffSize, "+400 −90");
+  assert.deepEqual(second.artifactIds, ["artifact-1"]);
+  assert.equal(second.recommended, undefined, "an option the leader did not recommend stays unrecommended");
+
+  assert.equal(h.applied.length, 0, "nothing lands on the lane's checkout while the operator decides");
+  assert.equal(h.artifacts.length, 1);
+  assert.match(h.artifacts[0]!.label, /split/u);
+  assert.match(h.artifacts[0]!.content ?? "", /split/u);
+  assert.equal(h.removed.length, 2, "a split still removes every candidate checkout");
+  assert.deepEqual(h.arena.candidatesOf("lane-1"), []);
+});
+
+test("a fanout hint asks for more candidates than there are options, and a split never offers two of one option", async () => {
+  const h = await setup({
+    lane: laneWith({}, 3),
+    reports: {
+      c1: { scores: { correctness: 5, simplicity: 2, evidence: 2, risk: 2 }, diffSize: "+120 −40" },
+      c2: { scores: { correctness: 1, simplicity: 5, evidence: 5, risk: 4 } },
+      c3: { scores: { correctness: 1, simplicity: 2, evidence: 2, risk: 5 }, diffSize: "+9 −0" },
+    },
+  });
+  const result = await h.arena.run(request());
+  assert.equal(h.created.length, 3, "the stage's fanout hint set the candidate count");
+  assert.deepEqual(h.briefs.map((each) => each.candidate.optionId), ["a", "b", "a"], "the extra candidate is a second variant of an offered design");
+  assert.equal(result.kind, "split", "nobody leads more than half of the criteria");
+  if (result.kind !== "split") return;
+  assert.deepEqual(result.options?.map((each) => each.id), ["a", "b"], "a decision's option ids are unique");
+  const a = result.options!.find((each) => each.id === "a")!;
+  assert.equal(a.diffSize, "+120 −40", "the better-scoring variant of the shared option carries the proof");
+  assert.match(a.previewHtml ?? "", /Candidate c1/u);
+});
+
+test("a candidate that cannot run, an apply that fails, no lane checkout and a one-option request all fall back with the reason", async () => {
+  const broken = await setup({ reports: { ...winnerScores, c2: new Error("the candidate subagent died") } });
+  const failure = await broken.arena.run(request());
+  assert.equal(failure.kind, "error");
+  if (failure.kind === "error") assert.match(failure.message, /Candidate c2 could not run: the candidate subagent died/u);
+  assert.equal(broken.removed.length, 2, "a candidate that failed still has its checkout removed");
+  assert.equal(broken.artifacts.length, 0, "an incomplete comparison records nothing");
+  assert.equal(broken.applied.length, 0);
+
+  const unapplied = await setup({ reports: winnerScores, applyError: new Error("patch does not apply") });
+  const stale = await unapplied.arena.run(request());
+  assert.equal(stale.kind, "error");
+  if (stale.kind === "error") assert.match(stale.message, /won but its diff did not apply/u);
+  assert.equal(unapplied.removed.length, 2);
+  assert.equal(unapplied.artifacts.length, 0);
+
+  const shared = await setup({ lane: laneWith({ worktree: undefined }) });
+  const nowhere = await shared.arena.run(request());
+  assert.equal(nowhere.kind, "error");
+  if (nowhere.kind === "error") assert.match(nowhere.message, /no checkout of its own/u);
+  assert.equal(shared.created.length, 0, "an Arena never cuts candidates in the shared checkout");
+
+  const single = await setup();
+  const oneOption = await single.arena.run(request({ options: [{ id: "a", label: "Only", recommended: true }] }));
+  assert.equal(oneOption.kind, "error");
+  if (oneOption.kind === "error") assert.match(oneOption.message, /at least 2 options/u);
+
+  const unknown = await setup();
+  const noLane = await unknown.arena.run(request({ laneId: "lane-404" }));
+  assert.equal(noLane.kind, "error");
+  if (noLane.kind === "error") assert.match(noLane.message, /Unknown lane: lane-404/u);
+});
+
+test("a candidate checkout that cannot be removed keeps the outcome, names the failure and is retried by closeArena", async () => {
+  const h = await setup({ reports: winnerScores, removeRefused: () => true });
+  const result = await h.arena.run(request());
+  assert.equal(result.kind, "winner", "the winner already landed: a cleanup failure never changes the outcome");
+  assert.equal(h.applied.length, 1);
+  assert.equal(h.artifacts.length, 2, "the comparison and a note naming the failed cleanup");
+  assert.equal(h.artifacts[1]!.label, "Arena cleanup incomplete");
+  assert.match(h.artifacts[1]!.content ?? "", /worktree is dirty/u);
+  assert.equal(h.arena.candidatesOf("lane-1").length, 2, "the candidates that could not be removed are kept for a retry");
+
+  // A retried close removes what is left, and a second close changes nothing more.
+  h.refusedRemovals(undefined);
+  const closed = await h.arena.closeArena("lane-1");
+  assert.equal(closed.removed, 2);
+  assert.deepEqual(closed.errors, []);
+  assert.deepEqual(h.arena.candidatesOf("lane-1"), []);
+  const again = await h.arena.closeArena("lane-1");
+  assert.deepEqual(again, { removed: 0, errors: [] });
+});
+
+test("closeArena removes candidates named for a restarted gateway and tolerates one already gone", async () => {
+  const h = await setup({ reports: winnerScores });
+  const record = {
+    id: "c1",
+    path: "/tmp/arena/left/c1",
+    cwd: "/tmp/arena/left/c1",
+    branch: "factory-arena/left-c1",
+    base: "abc1234",
+    optionId: "a",
+    repository: "/tmp/worktrees/lane-1",
+  };
+  const closed = await h.arena.closeArena("lane-9", [record]);
+  assert.equal(closed.removed, 1);
+  assert.deepEqual(h.removed.map((each) => each.path), ["/tmp/arena/left/c1"]);
+  assert.equal(h.removed[0]!.force, true);
+
+  const gone = await setup({ reports: winnerScores, removeError: () => Object.assign(new Error("no such worktree"), { code: "ENOENT" }) });
+  const outcome = await gone.arena.closeArena("lane-1", [record]);
+  assert.equal(outcome.removed, 1, "a checkout that is already gone counts as removed");
+  assert.deepEqual(outcome.errors, []);
+  assert.deepEqual(gone.arena.candidatesOf("lane-1"), []);
+});
+
+test("split options collapse a tie the way the comparison orders candidates and keep other fields of the option", () => {
+  const rubric = arenaRubric();
+  const candidates = compareArenaCandidates(rubric, [
+    { candidate: { id: "c1", path: "/p1", cwd: "/p1", branch: "factory-arena/c1", base: "abc", optionId: "a" }, report: { scores: { correctness: 5, simplicity: 5, evidence: 2, risk: 2 } } },
+    { candidate: { id: "c2", path: "/p2", cwd: "/p2", branch: "factory-arena/c2", base: "abc", optionId: "b" }, report: { scores: { correctness: 2, simplicity: 2, evidence: 5, risk: 5 } } },
+  ]);
+  assert.equal(candidates.kind, "split", "a two-way comparison where each leads two criteria is a split");
+  const options = arenaSplitOptions({
+    request: request({ options: [
+      { id: "a", label: "A", consequence: "Keeps the queue simple." },
+      { id: "b", label: "B" },
+    ] }),
+    rubric,
+    comparison: candidates,
+  });
+  assert.equal(options[0]!.consequence, "Keeps the queue simple.");
+  assert.equal(options[0]!.openRisk, undefined, "a candidate that reported no risk carries none");
+  assert.equal(options[0]!.diffSize, undefined);
+  assert.equal(options[1]!.label, "B");
+  assert.match(options[1]!.previewHtml ?? "", /Candidate c2/u);
+});

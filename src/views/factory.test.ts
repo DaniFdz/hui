@@ -1,0 +1,341 @@
+/**
+ * The reworked Software Factory page in Node: the dormant screen, the Control Room's header with New Agent Lane button
+ * and project filter pills, the three sections (Review Center Decisions, 30m Task Lanes, and always-expanded
+ * arrow-navigated Follow-ups with "Start Factory task"), the reworked minimal Task View (with Task Decisions, Agent
+ * Loop + Artifacts, and inline Leader Prompt), the collapsible/resizable Chief of Staff live session sidebar, and the
+ * stylesheet guarantees (theme tokens, no `backdrop-filter`, reduced motion, and mobile widths).
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { html as litHtml } from "lit";
+import { test } from "vitest";
+import type {
+  FactoryArtifact,
+  FactoryDecision,
+  FactoryFollowup,
+  FactoryLane,
+  FactoryLaneSummary,
+  FactoryStageRun,
+} from "../api/schema/factory.ts";
+import { renderFactoryPage, type FactoryProps } from "./factory.ts";
+import { renderTaskSuggestions } from "./chat/task-suggestion-card.ts";
+
+/** The markup a Lit template draws, without a DOM: its parts and the values bound to them, on one line. */
+function markup(value: unknown): string {
+  if (Array.isArray(value)) return value.map(markup).join("");
+  if (typeof value === "symbol" || value === null || value === undefined || value === false) return "";
+  if (typeof value !== "object") return String(value);
+  const template = value as { strings?: readonly string[]; values?: readonly unknown[] };
+  if (template.strings && template.values) return template.strings.map((part, index) => part + markup(template.values?.[index])).join("");
+  return template.values ? markup(template.values) : "";
+}
+
+const at = (minute: number) => new Date(Date.UTC(2026, 11, 17, 10, minute)).toISOString();
+
+function summary(overrides: Partial<FactoryLaneSummary> = {}): FactoryLaneSummary {
+  return {
+    id: "lane-1",
+    title: "Ship the inbox",
+    group: "factory",
+    repoDir: "/repo",
+    cwd: "/repo",
+    pipelineName: "default-sdlc",
+    status: "waiting_decision",
+    currentStageId: "verify",
+    stageCount: 6,
+    loopCount: 2,
+    stageVisits: { plan: 1, implement: 1, verify: 2 },
+    stageTimeMs: { plan: 12_000, implement: 60_000 },
+    transitions: [],
+    timeline: [
+      { id: "r1", stageId: "implement", role: "Worker", attempt: 1, status: "passed", startedAt: at(1), endedAt: at(3), durationMs: 120_000 },
+      { id: "r2", stageId: "review", role: "Reviewer", attempt: 1, status: "failed", startedAt: at(3), endedAt: at(4), durationMs: 60_000 },
+      { id: "r3", stageId: "verify", role: "Verifier", attempt: 1, status: "waiting_decision", startedAt: at(4), decisionId: "d-1" },
+    ],
+    worker: "local",
+    worktree: { path: "/worktrees/lane-1", branch: "factory/ship-the-inbox", repository: "/repo" },
+    waitingDecisionId: "d-1",
+    leaderSessionId: "session-1",
+    createdAt: at(0),
+    updatedAt: at(5),
+    ...overrides,
+  };
+}
+
+function decision(overrides: Partial<FactoryDecision> = {}): FactoryDecision {
+  return {
+    id: "d-1",
+    laneId: "lane-1",
+    stageId: "verify",
+    loop: 2,
+    kind: "escalation",
+    priority: 10,
+    risk: "high",
+    confidence: 0.62,
+    type: "Code change",
+    agent: "Worker",
+    model: "Claude Opus",
+    reasoning: "Two migrations touch one table; the second cannot run after the first.",
+    header: { project: "factory", lane: "Ship the inbox", stage: "verify", loop: 2 },
+    impact: { headline: "Merging this deletes the old store.", detail: "Two migrations touch one table." },
+    evidence: [],
+    recommendation: "Keep the old reader one release longer.",
+    options: [
+      { id: "approve", label: "Approve", recommended: true },
+      { id: "reject", label: "Reject" },
+    ],
+    status: "open",
+    createdAt: at(4),
+    ...overrides,
+  };
+}
+
+function followup(overrides: Partial<FactoryFollowup> = {}): FactoryFollowup {
+  return {
+    id: "f-1",
+    laneId: "lane-1",
+    group: "factory",
+    title: "Drop the legacy reader",
+    problem: "The old reader is unreachable after this lane.",
+    fix: "Delete `src/legacy-reader.ts` and remove its import.",
+    severity: "nit",
+    files: ["src/store.ts"],
+    promoted: false,
+    status: "open",
+    createdAt: at(3),
+    ...overrides,
+  };
+}
+
+function run(index: number): FactoryStageRun {
+  return {
+    id: `run-${index}`,
+    laneId: "lane-1",
+    stageId: "verify",
+    skill: "factory-verify",
+    role: "Verifier",
+    attempt: index + 1,
+    status: index % 2 === 0 ? "passed" : "failed",
+    durationMs: 1_500 + index,
+    summary: `Attempt ${index + 1} ran the suite`,
+  };
+}
+
+function lane(overrides: Partial<FactoryLane> = {}): FactoryLane {
+  return {
+    id: "lane-1",
+    title: "Ship the inbox",
+    prompt: "Ship the inbox",
+    group: "factory",
+    repoDir: "/repo",
+    cwd: "/repo",
+    pipeline: {
+      name: "default-sdlc",
+      worktree: true,
+      stages: ["plan", "implement", "verify", "review", "pr", "shepherd"].map((id) => ({ id, skill: `factory-${id}`, maxRetries: 2 })),
+    },
+    status: "waiting_decision",
+    currentStageId: "verify",
+    stageRuns: [run(0), run(1)],
+    loopEvents: [],
+    loopCounts: { verify: 2 },
+    verdicts: [],
+    stageVisits: { plan: 1, verify: 2 },
+    stageTimeMs: { plan: 12_000, verify: 84_000 },
+    transitions: [
+      { id: "t1", from: "plan", to: "implement", label: "advance", count: 1 },
+      { id: "t2", from: "verify", to: "implement", label: "loop-back", count: 2 },
+    ],
+    waitingDecisionId: "d-1",
+    leaderSessionId: "session-1",
+    worker: "local",
+    workerPool: "default",
+    worktree: { path: "/worktrees/lane-1", branch: "factory/ship-the-inbox", repository: "/repo" },
+    createdAt: at(0),
+    updatedAt: at(5),
+    ...overrides,
+  };
+}
+
+function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
+  const base: FactoryProps = {
+    enabled: true,
+    revision: 4,
+    lanes: [summary()],
+    decisions: [decision(), decision({ id: "d-0", status: "answered", answer: { optionId: "approve", answeredAt: at(6) } })],
+    followups: [followup(), followup({ id: "f-2", title: "Tighten error retry", problem: "Retries run too eagerly." })],
+    followupIndex: 0,
+    followupCopiedId: "",
+    jiraConfigured: true,
+    stateLoaded: true,
+    stateError: "",
+    groupFilter: "",
+    selectedLaneId: null,
+    lane: undefined,
+    laneDecisions: [],
+    laneArtifacts: [],
+    laneLoading: false,
+    laneError: "",
+    chiefOpen: false,
+    chiefFullscreen: false,
+    chief: {
+      sessionId: "chief-session",
+      created: false,
+      context: { revision: 4, lanes: [], decisions: { open: 1, cards: [] }, memory: [], text: "" },
+    },
+    chiefLoading: false,
+    chiefError: "",
+    chiefChat: litHtml`<div data-testid="chief-embedded-chat">Live Chief chat</div>`,
+    newLaneOpen: false,
+    newLaneLaunching: false,
+    newLaneError: "",
+    newLanePrefill: undefined,
+    dictation: undefined,
+    dictatedChunk: undefined,
+    groupInfos: [{ name: "default", cwd: "/repo" }, { name: "factory", cwd: "/repo" }],
+    workerOptions: [{ value: "local", label: "local (connected)" }],
+    directorySuggestions: [],
+    busyLaneIds: new Set(),
+    busyDecisionIds: new Set(),
+    busyFollowupIds: new Set(),
+    actionError: "",
+    actionNotice: "",
+    onSelectGroup: () => undefined,
+    onRefresh: () => undefined,
+    onOpenLane: () => undefined,
+    onAnswerDecision: () => undefined,
+    onSteerLane: () => undefined,
+    onFollowupIndex: () => undefined,
+    onStartFactoryFromFollowup: () => undefined,
+    onCreateJiraFromFollowup: () => undefined,
+    onCopyFollowup: () => undefined,
+    onDismissFollowup: () => undefined,
+    onToggleChief: () => undefined,
+    onToggleChiefFullscreen: () => undefined,
+    onOpenChief: () => undefined,
+    onOpenSession: () => undefined,
+    onOpenNewLane: () => undefined,
+    onCloseNewLane: () => undefined,
+    onDirectoryInput: () => undefined,
+    onCreateLane: () => undefined,
+    onDismissActionError: () => undefined,
+  };
+  return { ...base, ...overrides };
+}
+
+const draw = (overrides: Partial<FactoryProps> = {}): string =>
+  markup(renderFactoryPage(props(overrides))).replace(/\s+/gu, " ").replaceAll("\"", "");
+
+test("a closed preview draws the dormant page and no factory control at all", () => {
+  const html = draw({ enabled: false, lanes: [], decisions: [], followups: [] });
+  assert.match(html, /data-testid=factory-dormant/u);
+  assert.match(html, /Software Factory is off/u);
+  assert.match(html, /href=\/labs data-testid=factory-open-labs>Open Labs/u);
+  for (const absent of ["factory-control-room", "factory-inbox", "factory-new-lane", "hui-factory-review-center", "hui-factory-task-lanes"]) {
+    assert.doesNotMatch(html, new RegExp(absent, "u"));
+  }
+});
+
+test("the Control Room header names the preview, filters by project and mounts New Agent Lane dialog + Chief bubble", () => {
+  const html = draw();
+  assert.match(html, /data-testid=factory-page-head/u);
+  assert.match(html, /data-testid=page-title>Software Factory</u);
+  assert.match(html, /data-testid=factory-preview-badge>Preview</u);
+  assert.match(html, /aria-label=Project filters/u);
+  assert.match(html, /data-testid=factory-chief-fab/u);
+  assert.match(html, /<hui-factory-new-lane-dialog/u);
+});
+
+test("the Control Room mounts the three sections in order: Decisions (Review Center), Agent Lanes, and expanded Follow-ups", () => {
+  const html = draw();
+  const decisionsAt = html.indexOf("<hui-factory-review-center");
+  const lanesAt = html.indexOf("<hui-factory-task-lanes");
+  const followupsAt = html.indexOf("data-testid=factory-followups");
+  assert.ok(decisionsAt > 0, "Decisions mounts Review Center");
+  assert.ok(lanesAt > decisionsAt, "Agent Lanes follows Decisions");
+  assert.ok(followupsAt > lanesAt, "Follow-ups follows Agent Lanes");
+});
+
+test("the Follow-ups section renders always expanded (non-collapsible) with arrow navigation and Start Factory task", () => {
+  const html = draw();
+  const section = html.slice(html.indexOf("data-testid=factory-followups"));
+  assert.doesNotMatch(section, /<details/u, "followups on the main page are expanded, not collapsible");
+  assert.match(section, /data-testid=factory-followup-position>1 \/ 2</u);
+  assert.match(section, /data-testid=factory-followup-prev/u);
+  assert.match(section, /data-testid=factory-followup-next/u);
+  assert.match(section, /Drop the legacy reader/u);
+  assert.match(section, /Proposed fix/u);
+  assert.match(section, /Delete <code>src\/legacy-reader\.ts<\/code>/u);
+  assert.match(section, /data-testid=factory-followup-start-factory/u);
+  assert.match(section, /Start Factory task/u);
+  assert.match(section, /Create Jira task/u);
+});
+
+test("the shared session followup component adds Start Factory task when labs.factory is enabled", () => {
+  const html = markup(renderTaskSuggestions({
+    suggestions: [{ id: "s1", title: "Split cache", cwd: "/repo", problem: "Cache too big", fix: "Partition by key", createdAt: at(2) }],
+    pendingId: "",
+    copiedId: "",
+    expanded: new Set(["suggestion:s1"]),
+    jiraConfigured: false,
+    factoryEnabled: true,
+    onToggle: () => undefined,
+    onStart: () => undefined,
+    onStartFactoryTask: () => undefined,
+    onCreateJira: () => undefined,
+    onCopy: () => undefined,
+    onDismiss: () => undefined,
+  })).replace(/\s+/gu, " ").replaceAll("\"", "");
+  assert.match(html, /data-testid=suggestion-start-factory/u);
+  assert.match(html, /Start Factory task/u);
+});
+
+test("the reworked Task View has a minimal header (no Pause/Close/Take over), optional Task Decisions, Agent Loop, and Leader Prompt", () => {
+  const withDecision = draw({
+    selectedLaneId: "lane-1",
+    lane: lane(),
+    laneDecisions: [decision()],
+    laneArtifacts: [
+      { id: "art-1", laneId: "lane-1", stageId: "verify", kind: "test-report", label: "Suite report", content: "All green", createdAt: at(4) } as FactoryArtifact,
+    ],
+  });
+  assert.match(withDecision, /data-testid=factory-lane-back[\s\S]{0,120}?>← Back to Factory</u);
+  assert.match(withDecision, /data-testid=factory-task-decisions/u);
+  assert.match(withDecision, /<hui-factory-review-center/u);
+  assert.match(withDecision, /<hui-factory-agent-loop/u);
+  assert.match(withDecision, /data-testid=factory-leader-prompt/u);
+  assert.doesNotMatch(withDecision, /factory-lane-pause/u, "minimal Task View omits Pause");
+  assert.doesNotMatch(withDecision, /factory-lane-close-details/u, "minimal Task View omits Close");
+  assert.doesNotMatch(withDecision, /factory-lane-takeover/u, "minimal Task View omits Take over");
+
+  const withoutDecision = draw({
+    selectedLaneId: "lane-1",
+    lane: lane({ status: "running", waitingDecisionId: undefined }),
+    laneDecisions: [],
+    laneArtifacts: [],
+  });
+  assert.doesNotMatch(withoutDecision, /data-testid=factory-task-decisions/u, "Task Decisions hides when there are no open decisions");
+});
+
+test("the Chief of Staff floating bubble opens an elevated popover with the embedded live session chat", () => {
+  const closed = draw({ chiefOpen: false });
+  assert.match(closed, /data-testid=factory-chief-fab/u);
+  assert.doesNotMatch(closed, /data-testid=factory-chief-popover/u);
+  assert.doesNotMatch(closed, /data-testid=chief-embedded-chat/u);
+
+  const open = draw({ chiefOpen: true });
+  assert.match(open, /data-testid=factory-chief-popover/u);
+  assert.match(open, /data-testid=factory-chief-fullscreen/u);
+  assert.match(open, /Chief of Staff/u);
+  assert.match(open, /data-testid=chief-embedded-chat/u);
+  assert.doesNotMatch(open, /factory-crew/u, "Agent Crew is removed from Chief widget");
+});
+
+test("the Factory stylesheet uses the theme tokens, blurs nothing behind a card, and stays mobile-safe", () => {
+  const css = readFileSync(new URL("../styles/factory.css", import.meta.url), "utf8");
+  assert.doesNotMatch(css, /backdrop-filter/u, "no card blurs what is behind it");
+  assert.match(css, /var\(--accent\)/u);
+  assert.match(css, /prefers-reduced-motion: reduce/u);
+  const fixed = [...css.matchAll(/(?<!max-|min-)width:\s*(\d{3,})px/gu)].map((match) => Number(match[1]));
+  assert.deepEqual(fixed.filter((value) => value > 375), [], "no fixed column is wider than a phone");
+});

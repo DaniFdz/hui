@@ -1,0 +1,64 @@
+/** The reworked Task View: minimal header, Task Decisions (Review Center), non-wrapping Agent Loop (horizontal scroll
+ * on desktop, vertical scroll on phone), step-linked Artifacts with HUI rich viewer, and inline Leader Prompt
+ * (FACTORY-004). */
+import { expect } from "e2e";
+import { test, type Hui } from "../../fixtures/hui.ts";
+import { factoryLane } from "./fixtures.ts";
+
+/** Turns the preview on through the gateway, as Labs' switch does. */
+async function enableFactory(hui: Hui): Promise<void> {
+  const settings = await hui.api<Record<string, unknown> & { labs: Record<string, unknown> }>("GET", "/__hui/settings");
+  await hui.api("PUT", "/__hui/settings", { ...settings, labs: { ...settings.labs, factory: true } });
+}
+
+async function openLane(hui: Hui): Promise<void> {
+  await hui.open("/factory?lane=lane-e2e");
+}
+
+test("the Task View renders minimal header, Task Decisions, Agent Loop, step-linked Artifacts, and inline Leader Prompt", { tags: ["FACTORY-004"], platforms: ["web"] }, async ({ screen, hui }) => {
+  await enableFactory(hui);
+  await openLane(hui);
+
+  const detail = screen.getByTestId("factory-lane-detail");
+  await expect(detail).toContainText("Ship the inbox");
+  await expect(detail).toContainText("E2E Factory");
+  await expect(detail).toContainText("factory/ship-the-inbox");
+
+  // Task Decisions uses Review Center when open decisions exist.
+  await expect(screen.getByTestId("factory-task-decisions")).toBeVisible();
+
+  // Agent Loop state machine renders steps + counted loop-back arcs + artifacts below.
+  const loop = screen.getByTestId("factory-agent-loop");
+  await expect(loop).toBeVisible();
+  await expect(loop.getByTestId("factory-al-step")).toHaveCount(6);
+  await expect(loop.getByTestId("factory-al-loop-pill").first()).toBeVisible();
+
+  // Clicking a step opens its detail card; clicking an artifact tile opens HUI's rich artifact viewer.
+  await loop.getByTestId("factory-al-step").nth(2).tap();
+  await expect(screen.getByTestId("factory-al-step-detail")).toBeVisible();
+
+  const artifacts = screen.getByTestId("factory-lane-artifacts");
+  await expect(artifacts).toBeVisible();
+  await artifacts.getByTestId("factory-al-artifact-tile").first().tap();
+  await expect(screen.getByTestId("factory-al-artifact-viewer")).toBeVisible();
+
+  // Inline Leader Prompt sends steer to the lane leader.
+  await expect(screen.getByLabel("Prompt lane leader")).toBeVisible();
+  const steer = await hui.intercept("POST", /\/__hui\/factory\/lanes\/lane-e2e\/steer$/u);
+  const promptField = screen.getByLabel("Prompt the lane leader");
+  await promptField.fill("Focus on the retry test first.");
+  await screen.getByTestId("factory-leader-prompt-send").tap();
+  await steer.arrived();
+  await steer.answer(JSON.stringify({ lane: factoryLane(), sessionId: "session-e2e" }));
+});
+
+test("the Task View stacks Agent Loop vertically on a phone without sideways page overflow", { tags: ["FACTORY-004"], platforms: ["web"] }, async ({ screen, hui }) => {
+  await enableFactory(hui);
+  await hui.phoneScreen();
+  await openLane(hui);
+  expect(await hui.overflowsSideways()).toBe(false);
+  await expect(screen.getByTestId("factory-agent-loop")).toHaveAttribute("data-orientation", "vertical");
+  await screen.getByTestId("factory-lane-back").tap();
+  await expect(screen.getByTestId("factory-control-room")).toBeVisible();
+  expect(await hui.url()).toMatch(/\/factory$/u);
+});

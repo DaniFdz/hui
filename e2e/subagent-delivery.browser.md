@@ -26,8 +26,9 @@ provider, using disposable state under `/tmp/hui-durable-browser`. Gateway:
 6. Observe one completion card and the original response, still Idle. The
    marker returns to `delivered`. The provider request count remains **4 before
    and 4 after restart**: recovery did not launch a duplicate model turn.
-7. Inspect the rendered desktop (1440x1000) and mobile (390x844) views. Fresh
-   screenshots belong in the PR description, never in repository history.
+7. Inspect the rendered desktop (1440x1000) and mobile (390x844) views. Publish
+   fresh captures in a pull request artifact linked from the PR description, never
+   in repository history.
 
 Browser page errors: zero. Development console warnings include Lit dev mode,
 Lit/Web Awesome update scheduling and the existing public-font URL warning.

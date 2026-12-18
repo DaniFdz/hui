@@ -41,6 +41,7 @@ export function parseWatchers(value: unknown): Watcher[] {
       startedAt: text(row["startedAt"], 40),
       ...(text(row["endedAt"], 40) ? { endedAt: text(row["endedAt"], 40) } : {}),
       lastLine: text(row["lastLine"], WATCHER_LIMITS.logLine),
+      ...(row["liveness"] === "unconfirmed" ? { liveness: "unconfirmed" as const } : {}),
       ...(row["keepRunning"] === true ? { keepRunning: true as const } : {}),
     };
     return watcher.id && watcher.purpose && watcher.command && watcher.startedAt ? [watcher] : [];
@@ -60,10 +61,12 @@ export function watcherStateLabel(watcher: Pick<Watcher, "state">): string {
   return STATE_LABELS[watcher.state];
 }
 
-/** Why a watcher failed or died, for its opened row; "" otherwise. */
-export function watcherStateNote(watcher: Pick<Watcher, "state" | "exitCode">): string {
+/** Why a watcher failed or died, or why a running one could not be confirmed, for
+ * its opened row; "" otherwise. */
+export function watcherStateNote(watcher: Pick<Watcher, "state" | "exitCode" | "liveness">): string {
   if (watcher.state === "failed" && watcher.exitCode !== undefined) return `Exited with status ${watcher.exitCode}.`;
   if (watcher.state === "dead") return "The process is gone and recorded no exit status, for example after a restart.";
+  if (watcher.state === "running" && watcher.liveness === "unconfirmed") return "HUI could not confirm this process is still alive, so the wait keeps running. Stop it if it should end.";
   return "";
 }
 

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { test } from "vitest";
 import { fileURLToPath } from "node:url";
 import type { SessionSnapshot } from "./sessions/live-sessions.ts";
+import { waitFor } from "./test-support/wait-for.ts";
 
 // HUI's configuration directory (and the Durable store in it) and PI's agent
 // directory are resolved at import time; never read the operator's own.
@@ -52,14 +53,11 @@ const answers = (snapshot: SessionSnapshot) =>
   snapshot.transcript.filter((entry) => entry.kind === "message" && entry.role === "assistant").length;
 
 /** A settled turn's registry write is asynchronous; resolves once its run marker is cleared. */
-function runRecorded(id: string): Promise<void> {
-  return new Promise((resolve) => {
-    const inspect = async () => {
-      if (!(await readRegistry()).find((session) => session.id === id)?.runStartedAt) resolve();
-      else setImmediate(() => void inspect());
-    };
-    void inspect();
-  });
+async function runRecorded(id: string): Promise<void> {
+  await waitFor(
+    "the registry's run marker for the settled turn to be cleared",
+    async () => !(await readRegistry()).find((session) => session.id === id)?.runStartedAt,
+  );
 }
 
 test("the backend stops and restarts in-process, and its Durable sessions open again", { timeout: 60_000 }, async (t) => {

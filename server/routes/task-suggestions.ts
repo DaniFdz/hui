@@ -1,19 +1,19 @@
 /**
- * `/__hui/sessions/:id/suggestions/:sid…`: dismiss, start or save a session's pending task suggestion to the
- * backlog. `hui.ts` supplies the lifecycle and applies the `x-hui` guard before dispatching here.
+ * `/__hui/sessions/:id/suggestions/:sid…`: dismiss a session's pending task suggestion, or start it as a session, a
+ * worktree or the conversation it came from. `hui.ts` supplies the lifecycle and applies the `x-hui` guard before
+ * dispatching here.
  */
 import { reply, type JsonResult, type RouteRequest } from "../http/route.ts";
-import { TaskSuggestionBacklogResponse, TaskSuggestionError, TaskSuggestionStartResponse, TaskSuggestionsResponse } from "../api/task-suggestions.ts";
+import { TaskSuggestionError, TaskSuggestionStartResponse, TaskSuggestionsResponse } from "../api/task-suggestions.ts";
 export { routeSchemas } from "../api/task-suggestions.ts";
-import type { createBacklogLifecycle } from "../backlog.ts";
+import type { createTaskSuggestionStart } from "../agent-tools/task-suggestion-start.ts";
 import { SessionBusyError } from "../sessions/live-sessions.ts";
 import type { readRegistry } from "../sessions/sessions.ts";
 import { TASK_SUGGESTION_START_MODES, TaskSuggestionInputError, TaskSuggestionNotFoundError, type TaskSuggestionStartMode, type TaskSuggestionStore } from "../agent-tools/task-suggestions.ts";
-import { backlogErrorStatus } from "./backlog.ts";
 
-const SESSION_SUGGESTION = /^\/__hui\/sessions\/([^/]+)\/suggestions\/([^/]+?)(?:\/(start|backlog))?$/;
+const SESSION_SUGGESTION = /^\/__hui\/sessions\/([^/]+)\/suggestions\/([^/]+?)(\/start)?$/;
 
-type SuggestionLifecycle = Pick<ReturnType<typeof createBacklogLifecycle>, "startTaskSuggestion" | "saveSuggestionToBacklog">;
+type SuggestionLifecycle = Pick<ReturnType<typeof createTaskSuggestionStart>, "startTaskSuggestion">;
 type TaskSuggestionRouteDeps = SuggestionLifecycle & {
   taskSuggestions: TaskSuggestionStore;
   readRegistry: typeof readRegistry;
@@ -23,12 +23,11 @@ type TaskSuggestionRouteDeps = SuggestionLifecycle & {
 export function createTaskSuggestionRoutes(deps: TaskSuggestionRouteDeps) {
   async function handle(request: RouteRequest): Promise<JsonResult | undefined> {
     const { path } = request;
-    const { taskSuggestions, readRegistry, startTaskSuggestion, saveSuggestionToBacklog, sessionMutationErrorStatus } = deps;
+    const { taskSuggestions, readRegistry, startTaskSuggestion, sessionMutationErrorStatus } = deps;
     const suggestionRoute = path.match(SESSION_SUGGESTION);
     if (suggestionRoute) {
-      const starting = suggestionRoute[3] === "start";
-      const saving = suggestionRoute[3] === "backlog";
-      if (request.method !== (starting || saving ? "POST" : "DELETE")) {
+      const starting = suggestionRoute[3] !== undefined;
+      if (request.method !== (starting ? "POST" : "DELETE")) {
         return reply(TaskSuggestionError, { error: "method not allowed" }, 405);
       }
       const id = decodeURIComponent(suggestionRoute[1] ?? "");
@@ -36,16 +35,6 @@ export function createTaskSuggestionRoutes(deps: TaskSuggestionRouteDeps) {
       const source = (await readRegistry()).find((session) => session.id === id);
       if (!source) {
         return reply(TaskSuggestionError, { error: `unknown session: ${id}` }, 404);
-      }
-      if (saving) {
-        try {
-          const task = await saveSuggestionToBacklog(id, suggestionId);
-          return reply(TaskSuggestionBacklogResponse, { taskId: `local:${task.id}`, suggestions: taskSuggestions.list(id) });
-        } catch (error) {
-          return reply(TaskSuggestionError, {
-            error: error instanceof Error ? error.message : "Could not add that suggestion to the backlog.",
-          }, backlogErrorStatus(error));
-        }
       }
       if (starting) {
         try {

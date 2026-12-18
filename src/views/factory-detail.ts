@@ -1,0 +1,137 @@
+/**
+ * The reworked Factory Task View (`/factory?lane=<id>`): a minimal header (Back button, task title, status pill, and
+ * group/branch subtitle), followed by Task Decisions (Review Center, rendered only when open decisions exist for this
+ * task), the non-wrapping Agent Loop state machine (horizontal scroll on landscape/desktop, vertical scroll on
+ * portrait/phone) with step-linked Artifacts + HUI rich artifact viewer directly underneath, and an inline HUI-styled
+ * prompt bar to message the lane leader directly.
+ */
+import { html, nothing, type TemplateResult } from "lit";
+import type { FactoryArtifact, FactoryDecision, FactoryLane } from "../api/schema/factory.ts";
+import { groupLabel, laneStatusLabel, laneStatusTone, laneWorktreeLabel } from "../lib/factory/control-room.ts";
+import { formatUsd } from "../lib/factory/task-lanes.ts";
+import "../components/factory-review-center.ts";
+import "../components/factory-agent-loop.ts";
+
+export type FactoryLaneDetailHandlers = {
+  onBack: () => void;
+  onSteerLane: (id: string, text: string) => void;
+  onAnswerDecision: (decisionId: string, answer: { optionId?: string; text?: string }) => void;
+};
+
+export type FactoryLaneDetailProps = {
+  lane: FactoryLane | undefined;
+  laneId: string;
+  decisions: readonly FactoryDecision[];
+  artifacts: readonly FactoryArtifact[];
+  busyDecisionIds: ReadonlySet<string>;
+  busyLaneIds: ReadonlySet<string>;
+  loading: boolean;
+  error: string;
+  handlers: FactoryLaneDetailHandlers;
+};
+
+const sendIcon = html`<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>`;
+
+/** Minimal Task View header: Back button, task title, status chip, total spend, and group/branch meta. */
+function renderMinimalHeader(props: FactoryLaneDetailProps, lane: FactoryLane): TemplateResult {
+  const worktree = laneWorktreeLabel(lane);
+  const stageCost = lane.stageRuns.reduce((sum, run) => sum + (typeof run.costUsd === "number" && Number.isFinite(run.costUsd) ? run.costUsd : 0), 0);
+  const totalCost = formatUsd(lane.costUsd ?? (stageCost > 0 ? stageCost : undefined));
+  const costTip = [
+    totalCost ? `Total spent: ${totalCost}` : "",
+    lane.leaderCostUsd ? `Leader: ${formatUsd(lane.leaderCostUsd)}` : "",
+    lane.subagentCostUsd ? `Workers & subagents: ${formatUsd(lane.subagentCostUsd)}` : "",
+  ].filter(Boolean).join(" · ");
+  return html`<header class="factory-task__head" data-testid="factory-lane-detail" data-lane-id=${lane.id} data-status=${lane.status}>
+    <button type="button" class="factory-detail__back" data-testid="factory-lane-back" @click=${() => props.handlers.onBack()}>← Back to Factory</button>
+    <div class="factory-task__title-row">
+      <h2 class="factory-task__title">${lane.title}</h2>
+      <span class="factory-lane__status" data-tone=${laneStatusTone(lane.status)}>${laneStatusLabel(lane.status)}</span>
+      ${totalCost ? html`<span class="factory-task__cost" data-testid="factory-task-cost" data-hui-tooltip=${costTip}>${totalCost} spent</span>` : nothing}
+    </div>
+    <p class="factory-task__meta">
+      <span>${groupLabel(lane.group)}</span>
+      <span>${lane.pipeline.name}</span>
+      ${worktree ? html`<span class="factory-task__worktree">${worktree}</span>` : nothing}
+      ${lane.worker ? html`<span>${lane.worker}</span>` : nothing}
+    </p>
+    ${lane.failure ? html`<p class="factory-detail__failure" role="alert">${lane.failure}</p>` : nothing}
+  </header>`;
+}
+
+/** Compact inline HUI-styled composer bar for prompting the lane leader directly from Task View. */
+function renderLeaderPromptBar(props: FactoryLaneDetailProps, lane: FactoryLane): TemplateResult {
+  const busy = props.busyLaneIds.has(lane.id);
+  const disabled = busy || lane.status === "closed" || lane.status === "completed";
+  const submit = (form: HTMLFormElement) => {
+    const field = form.querySelector<HTMLTextAreaElement>("textarea[name=leaderPrompt]");
+    const text = field?.value.trim() ?? "";
+    if (!text || disabled) return;
+    props.handlers.onSteerLane(lane.id, text);
+    if (field) field.value = "";
+  };
+  return html`<section class="factory-task__prompt" data-testid="factory-leader-prompt" aria-label="Prompt lane leader">
+    <form class="agent-chat__composer-shell factory-task__composer" @submit=${(event: SubmitEvent) => {
+      event.preventDefault();
+      submit(event.currentTarget as HTMLFormElement);
+    }}>
+      <label class="sr-only" for="factory-leader-prompt-input">Prompt the lane leader</label>
+      <textarea id="factory-leader-prompt-input" name="leaderPrompt" class="factory-task__composer-input" rows="2"
+        placeholder=${disabled && !busy ? "This task is finished." : "Prompt the lane leader… (Enter or ⌘↵ to send)"}
+        ?disabled=${disabled}
+        @keydown=${(event: KeyboardEvent) => {
+          if (event.key === "Enter" && (!event.shiftKey || event.metaKey || event.ctrlKey)) {
+            event.preventDefault();
+            const form = (event.currentTarget as HTMLTextAreaElement).closest("form");
+            if (form) submit(form);
+          }
+        }}></textarea>
+      <div class="factory-task__composer-actions">
+        <span class="factory-task__composer-hint">Sends directly to the task leader</span>
+        <button type="submit" class="btn btn--sm primary" data-testid="factory-leader-prompt-send" ?disabled=${disabled}>
+          ${sendIcon}<span>${busy ? "Sending…" : "Send"}</span>
+        </button>
+      </div>
+    </form>
+  </section>`;
+}
+
+/** The reworked Task View: minimal header, optional Task Decisions, Agent Loop + Artifacts, and Leader Prompt bar. */
+export function renderFactoryLaneDetail(props: FactoryLaneDetailProps): TemplateResult {
+  const lane = props.lane;
+  if (!lane) {
+    return html`<section class="factory-detail factory-task" data-testid="factory-lane-detail">
+      <button type="button" class="factory-detail__back" data-testid="factory-lane-back" @click=${() => props.handlers.onBack()}>← Back to Factory</button>
+      ${props.error
+        ? html`<p class="factory-error" role="alert" data-testid="factory-lane-error">${props.error}</p>`
+        : html`<p class="factory-empty" role="status">${props.loading ? "Reading the task…" : "That task is not in the ledger."}</p>`}
+    </section>`;
+  }
+
+  const openDecisions = props.decisions.filter((decision) => decision.status === "open");
+  const settledCount = props.decisions.length - openDecisions.length;
+
+  return html`<div class="factory-detail factory-task" data-testid="factory-lane-page" data-lane-id=${lane.id}>
+    ${renderMinimalHeader(props, lane)}
+    ${props.error ? html`<p class="factory-error" role="alert" data-testid="factory-lane-error">${props.error}</p>` : nothing}
+    ${openDecisions.length > 0
+      ? html`<section class="factory-task__decisions" data-testid="factory-task-decisions">
+          <hui-factory-review-center
+            .title=${openDecisions.length === 1 ? "Decision needed" : "Task decisions"}
+            .single=${openDecisions.length <= 1}
+            .decisions=${openDecisions}
+            .reviewed=${settledCount}
+            .busyIds=${props.busyDecisionIds}
+            .onCommitAnswer=${(decisionId: string, answer: { optionId?: string; text?: string }) =>
+              props.handlers.onAnswerDecision(decisionId, answer)}
+          ></hui-factory-review-center>
+        </section>`
+      : nothing}
+    <hui-factory-agent-loop
+      .lane=${lane}
+      .decisions=${props.decisions}
+      .artifacts=${props.artifacts}
+    ></hui-factory-agent-loop>
+    ${renderLeaderPromptBar(props, lane)}
+  </div>`;
+}

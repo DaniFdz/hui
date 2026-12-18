@@ -12,7 +12,7 @@ export type AutomationFailureKind = ("connection") | ("rate-limit") | ("configur
 
 export type AutomationMutationResponse = { "snapshot": AutomationSnapshot; };
 
-export type AutomationRun = { "id": string; "taskId": string; "taskName": string; "sessionId": string; "source": ("manual") | ("scheduled"); "status": AutomationRunStatus; "createdAt": string; "startedAt"?: string; "finishedAt"?: string; "summary"?: string; "error"?: string; "attempt"?: number; "retryAt"?: string; "deadlineAt"?: string; "delivery"?: { "text": string; "before": number; "requestId"?: string; }; "failure"?: { "kind": AutomationFailureKind; "needsAttention": boolean; }; };
+export type AutomationRun = { "id": string; "taskId": string; "taskName": string; "sessionId": string; "source": ("manual") | ("scheduled"); "status": AutomationRunStatus; "createdAt": string; "startedAt"?: string; "finishedAt"?: string; "summary"?: string; "error"?: string; "attempt"?: number; "retryAt"?: string; "deadlineAt"?: string; "kind"?: AutomationTaskKind; "output"?: string; "delivery"?: { "text": string; "before": number; "requestId"?: string; }; "failure"?: { "kind": AutomationFailureKind; "needsAttention": boolean; }; };
 
 export type AutomationRunResponse = { "run": AutomationRun; };
 
@@ -22,6 +22,8 @@ export type AutomationSchedule = ({ "kind": "at"; "at": string; }) | ({ "kind": 
 
 export type AutomationSnapshot = { "scheduler": { "enabled": true; "activeRuns": number; "nextWakeAt": (string) | (null); }; "tasks": Array<AutomationTask>; "runs": Array<AutomationRun>; };
 
-export type AutomationTask = { "id": string; "name": string; "description": string; "sessionId": string; "prompt": string; "schedule": AutomationSchedule; "enabled": boolean; "timeoutSeconds": number; "createdAt": string; "updatedAt": string; "nextRunAt": (string) | (null); "createdBy"?: AutomationCreator; "until"?: string; "runsLeft"?: number; };
+export type AutomationTask = { "id": string; "name": string; "description": string; "sessionId": string; "prompt": string; "kind": AutomationTaskKind; "script"?: string; "schedule": AutomationSchedule; "enabled": boolean; "timeoutSeconds": number; "createdAt": string; "updatedAt": string; "nextRunAt": (string) | (null); "createdBy"?: AutomationCreator; "until"?: string; "runsLeft"?: number; };
 
-export type AutomationTaskInput = { "name": string; "description"?: string; "sessionId": string; "prompt": string; "schedule": AutomationSchedule; "enabled"?: boolean; "timeoutSeconds"?: number; "until"?: (string) | (null); "runs"?: (number) | (null); };
+export type AutomationTaskInput = { "name": string; "description"?: string; "sessionId": string; "prompt": string; "kind"?: AutomationTaskKind; "script"?: string; "schedule": AutomationSchedule; "enabled"?: boolean; "timeoutSeconds"?: number; "until"?: (string) | (null); "runs"?: (number) | (null); };
+
+export type AutomationTaskKind = ("prompt") | ("script");

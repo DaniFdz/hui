@@ -82,15 +82,17 @@ test("New worktree starts the session in a new checkout on a utility-named branc
   await chooseDirectory(screen, repository.path);
   await screen.getByLabel("Checkout: feature/current").tap();
   await screen.getByText("New worktree").tap();
-  await expect(screen.getByLabel("Checkout: New worktree from feature/current")).toBeVisible();
+  await expect(screen.getByLabel("Checkout: Worktree from feature/current")).toBeVisible();
   await expect(name).toBeVisible();
   await expect(name).toHaveValue("");
   await expect(screen.getByText("Creates branch e2e/<name> in a separate checkout.")).toBeVisible();
   await screen.getByLabel("From").tap();
   await screen.getByLabel("Branch suggestions").getByText("release/1.0").tap();
-  await expect(screen.getByLabel("Checkout: New worktree from release/1.0")).toBeVisible();
+  await expect(screen.getByLabel("Checkout: Worktree from release/1.0")).toBeVisible();
 
-  await screen.getByText("Pick where this session works, then say what to do.").tap();
+  // The popover covers the hint below it on a phone, so it is left through its own trigger, where a sideways tap cannot
+  // reach. A native popover closes on any click outside it, which the trigger is.
+  await screen.getByLabel("Checkout: Worktree from release/1.0").tap();
   await screen.getByPlaceholder("What should this session work on?").fill("Tidy the launch form");
   await screen.getByRole("button", "Start session").tap();
   await expect(screen.getByTestId("transcript")).toContainText("Fixture response.");
@@ -117,7 +119,7 @@ test("Configure default prefix opens the worktree settings scrolled to the branc
   expect(new URL(await hui.url()).pathname).toBe("/settings/worktrees");
   const title = screen.getByTestId("settings-page-title");
   await expect(title).toHaveText("Worktrees");
-  const header = screen.getByRole("button", "Open settings navigation");
+  const header = screen.getByRole("button", "Open navigation");
   await expect.poll(async () => {
     const field = (await prefix.boundingBox())!;
     const top = (await title.boundingBox())!;

@@ -16,15 +16,15 @@ test("Escape clears the search, then leaves Settings; it closes an open select, 
   await expect(search).toHaveValue("");
   await expect(title).toHaveText("Appearance");
 
-  await screen.getByRole("button", "Message width: Comfortable").tap();
-  const widths = screen.getByRole("listbox", "Message width");
+  await hui.picker(screen, "Message width: Comfortable").tap();
+  const widths = screen.getByTestId("picker-list", { visible: true });
   await expect(widths).toBeVisible();
   await widths.press("Escape");
   await expect(widths).toBeHidden();
   await expect(title).toHaveText("Appearance");
 
   await hui.open("/settings/automation");
-  await screen.getByRole("combobox", "Schedule").tap();
+  await hui.picker(screen, { prefix: "Schedule" }).tap();
   const schedules = screen.getByRole("listbox", "Schedule");
   await expect(schedules).toBeVisible();
   await schedules.press("Escape");
@@ -42,10 +42,10 @@ test("Escape clears the search, then leaves Settings; it closes an open select, 
 
   await hui.phoneScreen();
   await hui.open("/settings/models");
-  await screen.getByRole("button", "Open settings navigation").tap();
-  await expect(screen.getByRole("button", { name: "Close settings navigation", expanded: true })).toBeVisible();
+  await screen.getByRole("button", "Open navigation").tap();
+  await expect(screen.getByRole("button", { name: "Close navigation", expanded: true })).toBeVisible();
   await search.press("Escape");
-  await expect(screen.getByRole("button", "Open settings navigation")).toBeFocused();
+  await expect(screen.getByRole("button", "Open navigation")).toBeFocused();
   await expect(title).toHaveText("Models");
   expect(await hui.url()).toMatch(/\/settings\/models$/u);
 });

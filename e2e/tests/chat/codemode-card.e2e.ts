@@ -9,6 +9,7 @@ test("a codemode script shows its calls live, then its tools, time, failures and
   const message = screen.getByLabel("Message");
   const send = screen.getByRole("button", "Send message");
   const transcript = screen.getByTestId("transcript");
+  const trail = transcript.getByTestId("activity-trail");
   const idle = screen.getByLabel("Session status: Idle");
   const session = await hui.createSession({ title: "Codemode" });
   await hui.open(`/sessions/${session.id}`);
@@ -28,9 +29,9 @@ test("a codemode script shows its calls live, then its tools, time, failures and
   ].join("\n")));
   await send.tap();
   await hui.provider.held();
-  await reveal(transcript.getByText("Using 1 tool"));
+  await reveal(trail);
   const script = transcript.getByRole("button", /^Running a codemode script 4 calls/u);
-  if (!(await script.isVisible())) await transcript.getByText("Using 1 tool").tap();
+  if (!(await script.isVisible())) await trail.tap();
   await reveal(script);
   await script.tap();
   await reveal(transcript.getByText("Running · 4 calls, 1 failed so far"));
@@ -49,10 +50,10 @@ test("a codemode script shows its calls live, then its tools, time, failures and
   const args = ['{"path":"fixture.txt"}', '{"path":"missing.txt"}', '{"text":"held"}', '{"command":"echo script-bash"}'].map((text) => transcript.getByText(text));
   await expect(args[0]!).toHaveCount(2);
   const tops: number[] = [];
-  for (const row of [args[0]!.first(), args[0]!.last(), ...args.slice(1)]) {
-    await hui.scrollTo(transcript, row);
-    tops.push((await row.boundingBox())!.y);
-  }
+  // One scroll first, then every row in one pass: a phone's transcript scrolls between measurements, and a y read after
+  // scrolling another row into view belongs to a different scroll position.
+  await hui.scrollTo(transcript, args[3]!);
+  for (const row of [args[0]!.first(), args[0]!.last(), ...args.slice(1)]) tops.push((await row.boundingBox())!.y);
   expect(tops).toEqual([...tops].sort((a, b) => a - b));
   await reveal(transcript.getByLabel("Output").getByText("script output"));
   await expect(transcript.getByRole("button", "Read fixture.txt")).toBeHidden();
@@ -64,9 +65,9 @@ test("a codemode script shows its calls live, then its tools, time, failures and
   await send.tap();
   await expect(transcript.getByText(/^tool answered: /u)).toBeVisible();
   await expect(idle).toBeVisible();
-  await reveal(transcript.getByText("Used 1 tool"));
+  await reveal(trail);
   const broken = transcript.getByRole("button", /^Ran a codemode script/u);
-  if (!(await broken.isVisible())) await transcript.getByText("Used 1 tool").tap();
+  if (!(await broken.isVisible())) await trail.tap();
   await reveal(broken);
   await broken.tap();
   await expect(transcript.getByText(/^Failed/u)).toBeVisible();
@@ -75,14 +76,15 @@ test("a codemode script shows its calls live, then its tools, time, failures and
 
 test("a codemode output PI cut links its full output", { tags: ["CHAT-027"] }, async ({ screen, hui }) => {
   const transcript = screen.getByTestId("transcript");
+  const trail = transcript.getByTestId("activity-trail");
   const session = await hui.createSession({ title: "Codemode full output" });
   await hui.open(`/sessions/${session.id}`);
   await screen.getByLabel("Message").fill(codemode("CALL", '// @options: {"max_output_tokens": 50}\nreturn "x".repeat(500);'));
   await screen.getByRole("button", "Send message").tap();
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
-  await hui.scrollTo(transcript, transcript.getByText("Used 1 tool"));
+  await hui.scrollTo(transcript, trail);
   const script = transcript.getByRole("button", /^Ran a codemode script/u);
-  if (!(await script.isVisible())) await transcript.getByText("Used 1 tool").tap();
+  if (!(await script.isVisible())) await trail.tap();
   await hui.scrollTo(transcript, script);
   await script.tap();
   await hui.scrollTo(transcript, transcript.getByText("Full output:"));

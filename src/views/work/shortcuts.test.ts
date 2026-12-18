@@ -6,6 +6,8 @@ import { BROWSER_WORK_VIEW_SHORTCUT } from "./browser.ts";
 import { FILES_WORK_VIEW_SHORTCUT, filesWorkViewKind } from "./files.ts";
 import { VSCODE_WORK_VIEW_SHORTCUT } from "./vscode.ts";
 import { DIFF_WORK_VIEW_SHORTCUT } from "./diff.ts";
+import { SCREEN_WORK_VIEW_SHORTCUT, screenWorkViewKind } from "./screen.ts";
+import { ARTIFACTS_WORK_VIEW_SHORTCUT, artifactsWorkViewKind } from "./artifacts.ts";
 import { TERMINAL_WORK_VIEW_SHORTCUT } from "./terminal.ts";
 
 test("the views and the pane toggle read their binding from the table", () => {
@@ -17,4 +19,8 @@ test("the views and the pane toggle read their binding from the table", () => {
   assert.equal(filesWorkViewKind.shortcut, WORK_SHORTCUTS.files);
   assert.equal(VSCODE_WORK_VIEW_SHORTCUT, WORK_SHORTCUTS.vscode);
   assert.equal(DIFF_WORK_VIEW_SHORTCUT, WORK_SHORTCUTS.diff);
+  assert.equal(SCREEN_WORK_VIEW_SHORTCUT, WORK_SHORTCUTS.screen);
+  assert.equal(screenWorkViewKind.shortcut, WORK_SHORTCUTS.screen);
+  assert.equal(ARTIFACTS_WORK_VIEW_SHORTCUT, WORK_SHORTCUTS.artifacts);
+  assert.equal(artifactsWorkViewKind.shortcut, WORK_SHORTCUTS.artifacts);
 });

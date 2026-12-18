@@ -13,12 +13,12 @@ import { HUI_PAGES } from "./pages.ts";
 import routes from "./navigation.fixture.json";
 
 test("every route kind, page and settings area is covered by the production reload fixture", () => {
-  const targets: { [K in NavigationTarget["kind"]]: readonly Extract<NavigationTarget, { kind: K }>[] } = {
+  const targets: { [K in Exclude<NavigationTarget["kind"], "extension-page">]: readonly Extract<NavigationTarget, { kind: K }>[] } = {
     home: [{ kind: "home" }],
-    kanban: [{ kind: "kanban" }],
     page: HUI_PAGES.map((page) => ({ kind: "page", page })),
     settings: ROUTABLE_SETTINGS_PAGES.map((page) => ({ kind: "settings", page })),
     session: [{ kind: "session", id: "fixture" }, { kind: "session", id: "4f0c2d9e-7a1b-4c3d-9e8f-0a1b2c3d4e5f" }],
+    bots: [{ kind: "bots" }],
     bot: [{ kind: "bot", id: "4f0c2d9e-7a1b-4c3d-9e8f-0a1b2c3d4e5f" }, { kind: "bot", id: "scout" }, { kind: "bot", id: "4f0c bot?#" }],
   };
   assert.deepEqual(Object.values(targets).flat().map(navigationPath).sort(), [...routes.app].sort());
@@ -26,14 +26,16 @@ test("every route kind, page and settings area is covered by the production relo
   for (const path of routes.files) assert.deepEqual(resolveNavigation(path), { target: { kind: "home" }, path: "/" });
 });
 
-test("home has a stable canonical route", () => {
-  assert.deepEqual(resolveNavigation("/"), { target: { kind: "home" }, path: "/" });
+test("an extension page is served only under /ext/<id>", () => {
+  assert.deepEqual(resolveNavigation("/ext/contributions"), { target: { kind: "extension-page", id: "contributions" }, path: "/ext/contributions" });
+  assert.equal(navigationPath({ kind: "extension-page", id: "contributions" }), "/ext/contributions");
+  for (const path of ["/ext", "/ext/", "/ext/Bad", "/ext/a/b", "/ext/../settings"]) {
+    assert.deepEqual(resolveNavigation(path), { target: { kind: "home" }, path: "/" }, path);
+  }
 });
 
-test("the Kanban board has its own canonical route", () => {
-  assert.deepEqual(resolveNavigation("/kanban"), { target: { kind: "kanban" }, path: "/kanban" });
-  assert.equal(navigationPath({ kind: "kanban" }), "/kanban");
-  assert.deepEqual(resolveNavigation("/kanban/extra"), { target: { kind: "home" }, path: "/" });
+test("home has a stable canonical route", () => {
+  assert.deepEqual(resolveNavigation("/"), { target: { kind: "home" }, path: "/" });
 });
 
 test("every page is served at its own top-level route", () => {
@@ -53,7 +55,7 @@ test("page routing survives a structurally equivalent page from an older HMR mod
 });
 
 test("the removed capability catalogue and placeholder pages resolve home", () => {
-  for (const path of ["/capabilities", "/capabilities/skills", "/chat", "/permissions", "/question", "/secrets", "/agents", "/dashboards"]) {
+  for (const path of ["/capabilities", "/capabilities/skills", "/chat", "/contributions", "/permissions", "/question", "/secrets", "/agents", "/dashboards"]) {
     assert.deepEqual(resolveNavigation(path), { target: { kind: "home" }, path: "/" }, path);
   }
 });
@@ -75,8 +77,8 @@ test("only retained settings areas are routable", () => {
   });
 });
 
-test("the old Settings → Sessions URL opens the Sessions page", () => {
-  assert.equal(resolveNavigation("/settings/sessions").path, "/sessions");
+test("Settings → Sessions keeps its settings address", () => {
+  assert.deepEqual(resolveNavigation("/settings/sessions"), { target: { kind: "settings", page: "sessions" }, path: "/settings/sessions" });
 });
 
 test("the old Worktrees page URL opens its Settings page", () => {
@@ -90,13 +92,18 @@ test("session ids are encoded and decoded without changing identity", () => {
   assert.deepEqual(resolveNavigation(path), { target, path });
 });
 
+test("the Bots landing is its own route", () => {
+  assert.deepEqual(resolveNavigation("/bots"), { target: { kind: "bots" }, path: "/bots" });
+  assert.equal(navigationPath({ kind: "bots" }), "/bots");
+});
+
 test("a bot's chat has its own route, distinct from its session's", () => {
   const target = { kind: "bot", id: "4f0c bot?#" } as const;
   const path = navigationPath(target);
   assert.equal(path, "/bots/4f0c%20bot%3F%23");
   assert.deepEqual(resolveNavigation(path), { target, path });
   assert.deepEqual(resolveNavigation("/bots/scout/"), { target: { kind: "bot", id: "scout" }, path: "/bots/scout" });
-  for (const invalid of ["/bots", "/bots/scout/memory", "/bots/%E0%A4%A"]) {
+  for (const invalid of ["/bots/scout/memory", "/bots/%E0%A4%A"]) {
     assert.deepEqual(resolveNavigation(invalid), { target: { kind: "home" }, path: "/" }, invalid);
   }
   assert.deepEqual(settingsReturnTarget({ kind: "bot", id: "scout" }), { kind: "bot", id: "scout" });

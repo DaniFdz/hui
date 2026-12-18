@@ -1,0 +1,26 @@
+/* The composer's rewrite (`components/rewrite-draft-button.ts`): the button that hands the draft to the utility model,
+   its orbit while it works, and the two cards that undo or retry the answer. `.agent-chat__input-btn` already gives the
+   button the action row's size, the 44px phone target and the hover wash, exactly as it does the microphone beside it,
+   so this sheet adds only what the rewrite has of its own. It is HUI's, not a pinned OpenClaw reference sheet. */
+
+/* The button shares the microphone's box; its wrapper carries the tooltip, because a disabled button gets no pointer
+   events. `flex: none` keeps the row's own widths whatever the button draws inside itself. */
+.agent-chat__rewrite {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+/* Working: the pencil gives way to the shared orbiting dots, in the same 14px box, so the row never reflows. The dots
+   are still under reduced motion through the shared `.hui-orbit` rule; nothing here animates on its own. */
+.agent-chat__input-btn--rewrite[data-state="running"] {
+  color: var(--muted);
+  cursor: progress;
+}
+
+/* The outcome is a neighbour card on the composer's own frame. Its message is a sentence rather than a title, so it
+   wraps instead of taking the card's one-line ellipsis: the utility-model refusal names a whole settings path. */
+.chat-composer-rewrite-notice .chat-composer-neighbor-card__copy > span {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}

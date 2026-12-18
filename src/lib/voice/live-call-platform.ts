@@ -1,5 +1,5 @@
 /**
- * A GPT-Live call's capabilities in the browser (HUI-18): the microphone with
+ * A GPT-Live call's capabilities in the browser: the microphone with
  * echo cancellation, a native RTCPeerConnection carrying it to ChatGPT with
  * the call's data channel, the bot's voice on a hidden audio element, both
  * levels from analysers (for activity and the bot's face), over the gateway's
@@ -7,6 +7,7 @@
  * holds the logic.
  */
 import type { CallDelegationResult, CallLine, CallTaskResult } from "../../api/schema/calls.ts";
+import type { GptLiveVoice } from "../../api/schema/bots.ts";
 import type { LiveCallPlatform, LiveConnection, LiveMicrophone } from "./live-call.ts";
 import type { subscribeSession } from "../../api/sessions.ts";
 import type { deleteCall, postCallDelegation, postCallHeartbeat, postCallLines, postCallTask, startBotCall } from "../../api/calls.ts";
@@ -37,8 +38,74 @@ type LiveCallApi = {
   subscribeSession: typeof subscribeSession;
 };
 
+/**
+ * A live session's routes, as a conversation's own calls take them
+ * (`docs/api.md#post-__huisessionsidlive`): every one of them names the session, so one platform
+ * serves any conversation the app decides to make live. A bot's call passes the same six calls,
+ * bound to its id, through `liveCallPlatform`.
+ */
+export type SessionLiveApi = {
+  startSessionLive(sessionId: string, sdp: string): Promise<{ callId: string; answer: string; voice: GptLiveVoice }>;
+  postSessionLiveDelegation(sessionId: string, callId: string, id: string, request: string, signal?: AbortSignal): Promise<CallDelegationResult>;
+  postSessionLiveTask(sessionId: string, callId: string, task: string, signal?: AbortSignal): Promise<CallTaskResult>;
+  postSessionLiveLines(sessionId: string, callId: string, lines: readonly (CallLine & { at: number })[]): Promise<void>;
+  postSessionLiveHeartbeat(sessionId: string, callId: string): Promise<void>;
+  deleteSessionLive(sessionId: string, callId: string, leaving?: boolean): Promise<void>;
+  subscribeSession: typeof subscribeSession;
+};
+
+/** What a call needs from whichever route family owns it: the six calls, bound to one owner. */
+type LiveCallRoutes = {
+  start(sdp: string): Promise<{ callId: string; answer: string; voice: GptLiveVoice }>;
+  delegate(callId: string, id: string, request: string, signal: AbortSignal): Promise<CallDelegationResult>;
+  waitTask(callId: string, task: string, signal: AbortSignal): Promise<CallTaskResult>;
+  writeLines(callId: string, lines: readonly (CallLine & { at: number })[]): Promise<void>;
+  heartbeat(callId: string): Promise<void>;
+  end(callId: string, leaving?: boolean): Promise<void>;
+};
+
+/** The bot routes, for one bot: the part of a call's capabilities that is HUI's own contract. */
+function botRoutes(bot: { id: string }, api: LiveCallApi): LiveCallRoutes {
+  return {
+    start: (sdp) => api.startBotCall(bot.id, sdp),
+    delegate: (callId, id, request, signal) => api.postCallDelegation(bot.id, callId, id, request, signal),
+    waitTask: (callId, task, signal) => api.postCallTask(bot.id, callId, task, signal),
+    writeLines: (callId, lines) => api.postCallLines(bot.id, callId, lines),
+    heartbeat: (callId) => api.postCallHeartbeat(bot.id, callId),
+    end: (callId, leaving) => api.deleteCall(bot.id, callId, leaving),
+  };
+}
+
+/** A conversation's own routes, for the session they belong to. */
+function sessionRoutes(sessionId: string, api: SessionLiveApi): LiveCallRoutes {
+  return {
+    start: (sdp) => api.startSessionLive(sessionId, sdp),
+    delegate: (callId, id, request, signal) => api.postSessionLiveDelegation(sessionId, callId, id, request, signal),
+    waitTask: (callId, task, signal) => api.postSessionLiveTask(sessionId, callId, task, signal),
+    writeLines: (callId, lines) => api.postSessionLiveLines(sessionId, callId, lines),
+    heartbeat: (callId) => api.postSessionLiveHeartbeat(sessionId, callId),
+    end: (callId, leaving) => api.deleteSessionLive(sessionId, callId, leaving),
+  };
+}
+
+/** The ringback while a call is placed: 425 Hz, 1.5 s on and 3 s off, the tone most of Europe rings with. */
+export const RINGBACK = { hz: 425, onMs: 1_500, offMs: 3_000, gain: 0.06 } as const;
+
 /** A GPT-Live call with one bot, through the gateway's call routes. */
 export function liveCallPlatform(bot: { id: string; sessionId: string }, api: LiveCallApi): LiveCallPlatform {
+  return buildLiveCallPlatform(bot.sessionId, botRoutes(bot, api), api);
+}
+
+/**
+ * A live session with a conversation, through the gateway's session routes: the same microphone,
+ * peer connection, levels and data channel a bot's call uses, so a conversation's call is not a
+ * second transport.
+ */
+export function sessionLiveCallPlatform(sessionId: string, api: SessionLiveApi): LiveCallPlatform {
+  return buildLiveCallPlatform(sessionId, sessionRoutes(sessionId, api), api);
+}
+
+function buildLiveCallPlatform(sessionId: string, routes: LiveCallRoutes, api: Pick<LiveCallApi, "subscribeSession">): LiveCallPlatform {
   let context: AudioContext | undefined;
   let microphoneStream: MediaStream | undefined;
   const audio = () => (context ??= new AudioContext());
@@ -58,6 +125,45 @@ export function liveCallPlatform(bot: { id: string; sessionId: string }, api: Li
         setEnabled: (enabled: boolean) => { for (const track of stream.getAudioTracks()) track.enabled = enabled; },
         level,
         close: () => { for (const track of stream.getTracks()) track.stop(); },
+      };
+    },
+
+    ring(): () => void {
+      const ctx = audio();
+      // Resumed here, in the click that placed the call: a context resumed later may stay silent.
+      void ctx.resume().catch(() => {});
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      gain.connect(ctx.destination);
+      const oscillator = ctx.createOscillator();
+      oscillator.type = "sine";
+      oscillator.frequency.value = RINGBACK.hz;
+      oscillator.connect(gain);
+      oscillator.start();
+      const burst = () => {
+        const now = ctx.currentTime;
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setValueAtTime(0, now);
+        gain.gain.linearRampToValueAtTime(RINGBACK.gain, now + 0.02);
+        gain.gain.setValueAtTime(RINGBACK.gain, now + RINGBACK.onMs / 1000);
+        gain.gain.linearRampToValueAtTime(0, now + RINGBACK.onMs / 1000 + 0.05);
+      };
+      burst();
+      const timer = setInterval(burst, RINGBACK.onMs + RINGBACK.offMs);
+      let stopped = false;
+      return () => {
+        if (stopped) return;
+        stopped = true;
+        clearInterval(timer);
+        try {
+          gain.gain.cancelScheduledValues(ctx.currentTime);
+          gain.gain.setValueAtTime(0, ctx.currentTime);
+          oscillator.stop();
+        } catch {
+          // The context closed under the tone: already silent.
+        }
+        oscillator.disconnect();
+        gain.disconnect();
       };
     },
 
@@ -106,7 +212,7 @@ export function liveCallPlatform(bot: { id: string; sessionId: string }, api: Li
       try {
         const offer = await peer.createOffer();
         await peer.setLocalDescription(offer);
-        const started = await api.startBotCall(bot.id, offer.sdp ?? "");
+        const started = await routes.start(offer.sdp ?? "");
         await peer.setRemoteDescription({ type: "answer", sdp: started.answer });
         return {
           callId: started.callId,
@@ -127,27 +233,27 @@ export function liveCallPlatform(bot: { id: string; sessionId: string }, api: Li
     },
 
     async delegate(callId, id, request, signal): Promise<CallDelegationResult> {
-      return api.postCallDelegation(bot.id, callId, id, request, signal);
+      return routes.delegate(callId, id, request, signal);
     },
 
     async waitTask(callId, task, signal): Promise<CallTaskResult> {
-      return api.postCallTask(bot.id, callId, task, signal);
+      return routes.waitTask(callId, task, signal);
     },
 
     async writeLines(callId, lines: readonly (CallLine & { at: number })[]) {
-      await api.postCallLines(bot.id, callId, lines);
+      await routes.writeLines(callId, lines);
     },
 
     async heartbeat(callId) {
-      await api.postCallHeartbeat(bot.id, callId);
+      await routes.heartbeat(callId);
     },
 
     async end(callId, leaving) {
-      await api.deleteCall(bot.id, callId, leaving);
+      await routes.end(callId, leaving);
     },
 
     watchTools(onTool) {
-      return api.subscribeSession(bot.sessionId, {
+      return api.subscribeSession(sessionId, {
         onSnapshot: () => undefined,
         onStatus: () => undefined,
         onEvent: (event) => {

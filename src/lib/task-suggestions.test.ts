@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
-import { parseTaskSuggestions, taskSuggestionJiraDescription, taskSuggestionLocation, taskSuggestionPreview, taskSuggestionPrompt } from "./task-suggestions.ts";
+import { parseTaskSuggestions, suggestionCopyId, taskSuggestionJiraDescription, taskSuggestionLocation, taskSuggestionPreview, taskSuggestionPrompt } from "./task-suggestions.ts";
 
 test("browser helpers normalize, locate and describe suggestions", () => {
   assert.deepEqual(parseTaskSuggestions([
@@ -18,6 +18,10 @@ test("browser helpers normalize, locate and describe suggestions", () => {
   assert.equal(taskSuggestionPrompt({ title: "T", problem: "It breaks.", fix: "Patch it." }), "# T\n\n## Problem\n\nIt breaks.\n\n## Proposed fix\n\nPatch it.");
   assert.match(taskSuggestionPrompt({ title: "T", problem: "It breaks.", fix: "" }), /## Proposed fix\n\nNot known yet\. Investigate and confirm the root cause before changing code\.$/);
   assert.equal(taskSuggestionPreview("## Cause\n\n- The `select` in **x.ts**\n\n```ts\ncode\n```\nsee [docs](https://x)"), "Cause The select in x.ts see docs");
+  // A copy marker names the suggested task whose button reads Copied; any other marker names none.
+  assert.equal(suggestionCopyId("suggestion:s1"), "s1");
+  assert.equal(suggestionCopyId("message:s1"), "");
+  assert.equal(suggestionCopyId(""), "");
 });
 
 

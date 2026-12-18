@@ -15,9 +15,10 @@ function notifier(options: {
 } = {}) {
   let onStatus!: (update: SessionStatusUpdate) => void;
   let onRunEnd!: (end: RunEnd) => void;
-  const questions = new Map<string, { title: string }[]>();
+  const questions = new Map<string, { id: string; title: string }[]>();
   const subagents = new Map<string, { status: SubagentTaskView["status"] }[]>();
   const sent: (DesktopNotification & { chat: string })[] = [];
+  const paths: (string | undefined)[] = [];
   watchSessionNotifications({
     sessions: {
       watchStatuses: (listener) => { onStatus = listener; return { statuses: options.initial ?? [], unsubscribe: () => {} }; },
@@ -30,9 +31,9 @@ function notifier(options: {
       if (id === "unreadable") throw new Error("The session registry could not be read.");
       return id === "gone" ? undefined : { id, title: `Chat ${id}`, subagent: false, ...options.chats?.[id] };
     },
-    deliver: options.deliver ?? (async (chat, notification) => { sent.push({ chat: chat.bot ?? chat.id, ...notification }); }),
+    deliver: options.deliver ?? (async (chat, notification) => { sent.push({ chat: chat.bot ?? chat.id, ...notification }); paths.push(chat.path); }),
   });
-  return { sent, questions, subagents, status: (id: string, status: SessionStatusUpdate["status"]) => onStatus({ id, status }), end: (end: RunEnd) => onRunEnd(end) };
+  return { sent, paths, questions, subagents, status: (id: string, status: SessionStatusUpdate["status"]) => onStatus({ id, status }), end: (end: RunEnd) => onRunEnd(end) };
 }
 
 test("a finished or failed run the operator started notifies silently, as each setting allows", async () => {
@@ -49,7 +50,7 @@ test("a finished or failed run the operator started notifies silently, as each s
   assert.deepEqual(on.sent, [{ chat: "bot-1", title: "Pager", subtitle: "Finished", priority: "low" }], "failed runs are opt-out");
 });
 
-test("runs the operator didn't start, subagents and chats still waiting on subagents don't notify that they finished", async () => {
+test("runs the operator didn't start, a subagent's report among them, never notify, and a chat waiting on subagents doesn't finish", async () => {
   const state = notifier({ settings: { runFinished: true }, chats: { child: { subagent: true } } });
   for (const prompt of ["[routine: Daily digest] summarize", "[trigger: PR merged · #7] check it", "[from @grace] done", "[from agent: Fix CI] here",
     "[Inter-session message from Fix CI (s1)]\nhello"]) {
@@ -61,13 +62,16 @@ test("runs the operator didn't start, subagents and chats still waiting on subag
   state.end({ id: "parent", failed: false, prompt: "[HUI subagent completion event]\nchild 1 done" });
   state.end({ id: "parent", failed: true, prompt: "[HUI subagent completion event]\nchild 1 done" });
   state.end({ id: "last", failed: false, prompt: "[HUI subagent completion event]\nall done" });
-  await waitFor("the two notifications that count", () => state.sent.length === 2);
-  assert.deepEqual(state.sent.map(({ chat, subtitle }) => `${chat}: ${subtitle}`), ["parent: Run failed", "last: Finished"]);
+  // A run the operator did start, so the wait synchronizes on the one notification that counts: had any automated run
+  // notified, it would be here too.
+  state.end({ id: "human", failed: false, prompt: "run the tests" });
+  await waitFor("the operator's own finished run", () => state.sent.length === 1);
+  assert.deepEqual(state.sent.map(({ chat, subtitle }) => `${chat}: ${subtitle}`), ["human: Finished"]);
 });
 
 test("a conversation that starts waiting notifies with its first question, once per wait", async () => {
   const state = notifier({ initial: [{ id: "already", status: "waiting" }] });
-  state.questions.set("a", [{ title: "Deploy to staging?" }, { title: "And prod?" }]);
+  state.questions.set("a", [{ id: "q-1", title: "Deploy to staging?" }, { id: "q-2", title: "And prod?" }]);
   state.status("already", "waiting");
   state.status("a", "running");
   state.status("a", "waiting");
@@ -96,4 +100,19 @@ test("a notification HUI can't send or the desktop app can't show is recorded in
     (await readObservability([])).logs.find((entry) => entry.sessionId === id && entry.action === "notification_skipped"));
   assert.match((await skipped("unshown")).detail ?? "", /hui install-app/u);
   assert.match((await skipped("unreadable")).detail ?? "", /registry could not be read/u);
+});
+
+test("a wait with a card behind it opens that card on the status board, and a wait without one opens the chat", async () => {
+  const state = notifier({ settings: { runFinished: true } });
+  state.questions.set("waiting", [{ id: "ask-1", title: "Ship it?" }]);
+  state.status("waiting", "waiting");
+  state.status("bare", "waiting");
+  state.end({ id: "waiting", failed: false, prompt: "fix the tests" });
+  state.end({ id: "bare", failed: false, prompt: "fix the tests" });
+  await waitFor("both waits and both finished runs", () => state.paths.length === 4);
+  // A wait opens the ask the operator answers; a finished run opens the chat it finished in.
+  assert.deepEqual(state.paths, ["/dashboard?ask=ask-1", undefined, undefined, undefined]);
+  assert.deepEqual(state.sent.map(({ chat, subtitle }) => `${chat}: ${subtitle}`), [
+    "waiting: Needs your input", "bare: Needs your input", "waiting: Finished", "bare: Finished",
+  ]);
 });

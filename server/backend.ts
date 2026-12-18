@@ -1,32 +1,47 @@
 /**
  * Starting and stopping the gateway's backend: startup recovery (Durable sessions, interrupted runs, watchers,
- * subagents, triggers), the Durable store-failure hook, and the ordered shutdown that releases the store.
+ * subagents, triggers), the Durable store-failure hook, and the ordered shutdown that releases the store, then
+ * settles the registry queue this process fed and the model-metric lines its turns recorded.
  */
 import { workers } from "./workers.ts";
+import type { Clock } from "./automation.ts";
 import { readHuiSettings } from "./hui-settings.ts";
-import { liveSessions } from "./sessions/live-sessions.ts";
+import { liveSessions, retryableRunFailure } from "./sessions/live-sessions.ts";
 import { mirrorDiagnosticLogs, recordDiagnosticEvent } from "./observability.ts";
 import { durableHost } from "./runtimes/durable-host.ts";
 import { stopAgentToolBridge } from "./agent-tools/bridge.ts";
 import { terminals } from "./terminals/terminals.ts";
 import { ensureConfigDir } from "./themes.ts";
-import { readRegistry, type SessionRecord } from "./sessions/sessions.ts";
+import { readRegistry, settleRegistryWrites, type SessionRecord } from "./sessions/sessions.ts";
+import { SUPERVISOR_SWEEP_MS } from "./coordination/supervisor-guards.ts";
+import { modelMetrics } from "./model-metrics.ts";
 import {
+  artifacts,
   automation,
+  automationClockBinding,
   botRegistry,
   bots,
   datadogOrgs,
+  factoryEngine,
   githubCli,
   macPower,
   managedBrowser,
+  reportSupervisor,
   questionnaires,
   secretFiles,
   secretRequests,
+  staff,
   subagents,
+  supervisor,
   triggers,
   vscode,
   watchers,
+  extensions,
 } from "./services.ts";
+
+let supervisorTimer: ReturnType<typeof setInterval> | undefined;
+/** When the supervisor last swept, so a tick that arrives far late can tell the Mac slept. */
+let lastSweepAt = Date.now();
 
 durableHost().storeFailed = async () => reattachAfterStoreFailure(await readRegistry());
 
@@ -43,6 +58,22 @@ function initializeSubagents(): void {
 
 /** A corrupt watcher registry must not stop the gateway, and a watcher whose
  * conversation no longer exists is stopped and forgotten once. */
+/** A corrupt artifact registry must not stop the gateway, and orphaned
+ * conversations' artifacts are pruned once at startup. */
+function initializeArtifacts(): void {
+  void artifacts
+    .initialize()
+    .then(async () => artifacts.prune(new Set((await readRegistry()).map((record) => record.id))))
+    .catch((error: unknown) => {
+      recordDiagnosticEvent({
+        area: "session",
+        level: "error",
+        action: "artifact_recovery_failed",
+        summary: error instanceof Error ? error.message : "Could not recover artifacts.",
+      });
+    });
+}
+
 function initializeWatchers(): void {
   void watchers
     .initialize()
@@ -57,11 +88,48 @@ function initializeWatchers(): void {
     });
 }
 
-export async function startBackend(): Promise<void> {
+/** Software Factory lanes: recover every running lane whose leader is not live, then arm the stall check. */
+function initializeFactory(): void {
+  void factoryEngine.start().catch((error: unknown) => {
+    recordDiagnosticEvent({
+      area: "session",
+      level: "error",
+      action: "factory_recovery_failed",
+      summary: error instanceof Error ? error.message : "Could not recover Software Factory lanes.",
+    });
+  });
+}
+
+/** What a start may be told: the clock the automation store keeps, and whether to seed the bots HUI ships (a
+ * development server and a gateway do; a test or a tool that only needs the routes does not). */
+export type BackendOptions = { automationClock?: Clock; seedDefaults?: boolean };
+
+/** The start this process is running, so a request that arrives first waits for it. A development server starts the
+ * backend beside its own listen call, and the browser may ask for the roster before the bots HUI ships exist: a read
+ * that answered then would be a list HUI is about to add to. Production awaits \`startBackend\` before it listens. */
+let starting: Promise<void> | undefined;
+
+/** Resolves once the backend this process started is up, its shipped bots seeded; immediately when none has begun. */
+export function whenBackendStarted(): Promise<void> {
+  return starting ?? Promise.resolve();
+}
+
+export async function startBackend(options: BackendOptions = {}): Promise<void> {
+  const run = startBackendOnce(options);
+  starting = run;
+  // A settled start is no longer worth waiting for, and the next one replaces it.
+  void run.catch(() => undefined).finally(() => { if (starting === run) starting = undefined; });
+  return run;
+}
+
+async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
+  automationClockBinding.bind(options.automationClock);
   // Warnings, errors and lifecycle events also go to stderr: the managed
   // gateway appends it to gateway.log and a development server prints it.
   mirrorDiagnosticLogs((line) => process.stderr.write(line));
   await ensureConfigDir();
+  // Gateway extensions (docs/api.md, "Extension routes"): the enabled ones import once, before any browser asks.
+  await extensions.reconcile();
   void macPower?.start((await readHuiSettings()).power.keepAwake);
   await automation.start();
   // Session views name bots' chats from this list; a broken bots.json is reported by the bot routes.
@@ -92,8 +160,10 @@ export async function startBackend(): Promise<void> {
     summary: "Bots' tool and skill lists could not be checked against their chats; HUI tries again at its next start",
     detail: error instanceof Error ? error.message : String(error),
   }));
+  initializeArtifacts();
   initializeWatchers();
   initializeSubagents();
+  initializeFactory();
   // Triggers: what waited for a cooldown across the restart goes out once its cooldown ends.
   void triggers.start().catch((error: unknown) => recordDiagnosticEvent({
     area: "session", level: "warning", action: "triggers_start_failed", summary: "Bots' triggers did not start",
@@ -101,18 +171,97 @@ export async function startBackend(): Promise<void> {
   }));
   void secretFiles.sweep();
   await workers.list().catch(() => undefined);
+  // The staff pack's skills and SOUL.md in the Chief of Staff and in every group chief: seeded once, then kept current
+  // except for what the operator edited. Installed before the Durable store resumes its runs, so a chief that resumes
+  // cannot be editing a skill or a soul while the pack writes it.
+  await staff.ensure().then((outcome) => {
+    if (!outcome.seeded && !outcome.bots.length && !outcome.routesAdded.length) return;
+    const written = outcome.bots.reduce((total, bot) => total + bot.written.length, 0);
+    const kept = outcome.bots.reduce((total, bot) => total + bot.kept.length, 0);
+    const soulsWritten = outcome.bots.filter((bot) => bot.soul === "written").length;
+    const soulsKept = outcome.bots.filter((bot) => bot.soul === "kept" || bot.soul === "unrecorded").length;
+    recordDiagnosticEvent({
+      area: "session", level: "info", action: "staff_pack_installed",
+      summary: outcome.seeded
+        ? `Seeded the Chief of Staff bot; ${written} skills installed and ${outcome.routesAdded.length} routes added`
+        : `Staff pack checked; ${written} skills written, ${kept} kept${soulsWritten ? `, ${soulsWritten} SOUL.md updated` : ""}${soulsKept ? `, ${soulsKept} SOUL.md kept` : ""}, ${outcome.routesAdded.length} routes added`,
+    });
+  }, (error: unknown) => recordDiagnosticEvent({
+    area: "session", level: "warning", action: "staff_pack_failed",
+    summary: "The staff pack could not be installed; HUI tries again at its next start",
+    detail: error instanceof Error ? error.message : String(error),
+  }));
   // Opening the Durable store resumes its interrupted runs, including those of
   // sessions no browser has reopened yet, once those sessions have loaded their
   // PI extensions again. Another gateway owning it is reported.
   durableHost().beforeResume = async (conversations) => reopenDurableSessions(conversations, await readRegistry());
-  void durableHost().open().catch((error: unknown) => recordDiagnosticEvent({
+  const opened = durableHost().open();
+  void opened.catch((error: unknown) => recordDiagnosticEvent({
     area: "runtime", level: "warning", action: "durable_open_failed",
     summary: "The Durable session store did not open",
     detail: error instanceof Error ? error.message : String(error),
   }));
+  // HUI's own bots, once per machine: their chat is a Durable conversation, so they wait for the store, and the start
+  // waits for them. A roster read the moment a gateway answers must not be a list HUI is still about to add a bot to:
+  // the app's first stream frame, the launcher's readiness and every test that drains a roster then read one list.
+  // A start that leaves them out (a test, a tool) sets no option.
+  if (options.seedDefaults) {
+    await opened.then(() => bots.seedDefaults()).then((seeded) => {
+      if (seeded.created || seeded.adopted) {
+        recordDiagnosticEvent({
+          area: "session", level: "info", action: "bot_defaults_seeded",
+          summary: `HUI's own bots: ${seeded.created} created, ${seeded.adopted} adopted from a record that was already there`,
+        });
+      }
+    }, (error: unknown) => recordDiagnosticEvent({
+      area: "session", level: "warning", action: "bot_defaults_seed_failed",
+      summary: "HUI's own bots were not created; HUI tries again at its next start",
+      detail: error instanceof Error ? error.message : String(error),
+    }));
+  }
   recoverInterruptedSessions(await readRegistry());
+  void resumeSessionsWithFailedRuns(await readRegistry());
+  // HUI's supervisor continues an Autonomous session that stopped: no bot turn, no new context. The routines #482 put
+  // in bot chats are gone instead of rewritten, and `hui doctor` reports and removes the ones an older build left.
+  const sweep = () => {
+    // A tick far later than its interval means the Mac slept: runs that failed while it did get the same fresh chance a
+    // restart gives them.
+    const now = Date.now();
+    const slept = now - lastSweepAt > SUPERVISOR_SWEEP_MS * 2;
+    lastSweepAt = now;
+    if (slept) void readRegistry().then(resumeSessionsWithFailedRuns).catch(() => undefined);
+    void supervisor.scan().then((outcome) => reportSupervisor(outcome), (error: unknown) => recordDiagnosticEvent({
+      area: "session", level: "warning", action: "supervisor_failed",
+      summary: "HUI's supervisor could not sweep the sessions it drives",
+      detail: error instanceof Error ? error.message : String(error),
+    }));
+  };
+  // A started gateway opens every Autonomous session it may drive, so a run this machine lost mid-turn is recovered
+  // even when nobody has that chat in front of them.
+  void supervisor.boot().catch((error: unknown) => recordDiagnosticEvent({
+    area: "session", level: "warning", action: "supervisor_boot_failed",
+    summary: "HUI's supervisor could not pick up the autonomous sessions this gateway knows",
+    detail: error instanceof Error ? error.message : String(error),
+  }));
+  supervisorTimer = setInterval(sweep, SUPERVISOR_SWEEP_MS);
+  supervisorTimer.unref();
   // Auto-star the HUI repo when GitHub is connected.
   void githubCli.starHuiRepo().catch(() => {}); // best-effort, non-blocking
+}
+
+/** Sessions whose last run ended on a retryable failure before this gateway
+ * started, or while the Mac slept: opening one retries it, so a shutdown does
+ * not leave work stopped until the operator continues each session by hand. */
+export async function resumeSessionsWithFailedRuns(records: readonly SessionRecord[]): Promise<number> {
+  let started = 0;
+  for (const record of records) {
+    if (record.worker || record.archived || !retryableRunFailure(record)) continue;
+    if (liveSessions.ensure(record)) started += 1;
+  }
+  if (started) {
+    recordDiagnosticEvent({ area: "session", level: "info", action: "failed_runs_resumed", summary: `Retrying ${started} run${started === 1 ? "" : "s"} that failed while HUI was away` });
+  }
+  return started;
 }
 
 /** The sessions of Durable conversations with unfinished work, whose runs
@@ -156,6 +305,8 @@ export function recoverInterruptedSessions(
 /** Settles once the Durable store is released, so a backend started next in
  * this process (a development server restart) can open it. */
 export async function stopBackend(): Promise<void> {
+  if (supervisorTimer) clearInterval(supervisorTimer);
+  supervisorTimer = undefined;
   try {
     macPower?.dispose();
     managedBrowser.dispose();
@@ -167,19 +318,34 @@ export async function stopBackend(): Promise<void> {
     // Before the sessions close: a delivery still going out reaches its bot, and every trigger write has settled.
     await triggers.stop();
     automation.dispose();
+    automationClockBinding.reset();
+    factoryEngine.stop();
     subagents.dispose();
     await watchers.dispose();
     secretRequests.dispose();
     questionnaires.dispose();
     secretFiles.dispose();
     stopAgentToolBridge();
+    // Each process-mode extension host is stopped and waited for before the gateway exits.
+    await extensions.stop();
     // Closed first: remote sessions then keep running on their hosts instead of
     // receiving a kill from the disposal below.
     workers.disconnectAll();
-    liveSessions.disposeAll();
+    await liveSessions.disposeAll();
   } finally {
-    // Closing records no outcome: running Durable work resumes on the next start.
-    // A failed step above must not leave the store locked.
-    await durableHost().close();
+    try {
+      // Closing records no outcome: running Durable work resumes on the next start.
+      // A failed step above must not leave the store locked.
+      await durableHost().close();
+    } finally {
+      // The registry queue this process fed and the model-metric lines its turns
+      // recorded are on disk once this returns: a development server restart and
+      // the state directory a test removes both act the moment it does. The startup
+      // stores (bots.migrate, bots.reconcileAccess, watchers, triggers) and the
+      // progress refresher write on their own and are not settled here; they did
+      // the same before this wait existed.
+      await settleRegistryWrites();
+      await modelMetrics.flush();
+    }
   }
 }

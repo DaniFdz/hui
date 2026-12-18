@@ -9,11 +9,13 @@
  * them; only a missing or invalid file folds them again from message 0.
  */
 import { browsePage } from "./html.ts";
-import { Compactor, SYSTEM_TIMERS, type Failing, type Limiter, type Summarize, type SummaryUsage, type Timers } from "./compactor.ts";
+import { Compactor, SYSTEM_TIMERS, type Failing, type Limiter, type OptChatUsage, type Summarize, type SummaryUsage, type Timers } from "./compactor.ts";
 import { compactPrompt } from "./prompts.ts";
+import { searchLog } from "./search.ts";
 import { Store, type JsonValue, type Kind, type MessageLine } from "./store.ts";
 import { bytes, capText, flatten, localDateTime } from "./text.ts";
 import { label, nodeCount, partAt, PLACEHOLDER, Tree, type Part } from "./tree.ts";
+import { NO_USAGE, readUsage, UsageFile } from "./usage-file.ts";
 import { View } from "./view.ts";
 import { checkViews, readViews, ViewFile } from "./view-file.ts";
 
@@ -56,7 +58,7 @@ export type OptChatOptions = {
   readonly report?: (problem: string, error?: unknown) => void;
 };
 
-export type OptChatUsage = { calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; cost: number };
+export type { OptChatUsage };
 
 export type OptChatStatus = {
   readonly messages: number;
@@ -66,7 +68,7 @@ export type OptChatStatus = {
   readonly pending: number;
   readonly viewBytes: number;
   readonly viewLines: number;
-  /** A turn waits for the view's summaries ("Summarizing memory…"). */
+  /** The compactor is building a node right now ("Summarizing memory…"); a turn never waits on one. */
   readonly waiting?: true;
   readonly failing?: Failing;
   /** Compactor spend since this memory opened. */
@@ -75,11 +77,16 @@ export type OptChatStatus = {
 
 const isIndex = (value: number) => Number.isSafeInteger(value) && value >= 0;
 
-/** What `open` read: the log, the tree's nodes, and `view.json` or why it cannot be used. */
+/** One line in place of the raw lines a partial view left out, naming the first of them and how to read them. */
+const leftOut = (count: number, id: number): string =>
+  `[${count} earlier message${count === 1 ? "" : "s"} not summarized yet and left out to fit the memory budget; zoom(${id}, 1) reads ${count === 1 ? "it" : "each one"} whole.]`;
+
+/** What `open` read: the log, the tree's nodes, `view.json` or why it cannot be used, and the usage kept beside them. */
 type OpenedContents = {
   readonly messages: readonly MessageLine[];
   readonly nodes: readonly { l: number; i: number; text: string }[];
   readonly saved: { readonly value: unknown } | { readonly problem: string };
+  readonly spent: { readonly usage: OptChatUsage; readonly problem?: string; readonly rewrite: boolean };
 };
 
 export class OptChatMemory {
@@ -92,20 +99,23 @@ export class OptChatMemory {
   /** What compactions read: the chat view merged further, with the same new lines. */
   readonly #context: View;
   #file: ViewFile | undefined;
+  #usageFile: UsageFile | undefined;
   readonly #compactor: Compactor;
   readonly #cap: number;
+  readonly #node: number;
   readonly #now: () => Date;
   #name: string;
   #listeners = new Set<() => void>();
   /** Appends run one at a time, so ids follow call order. */
   #appending: Promise<unknown> = Promise.resolve();
-  #usage: OptChatUsage = { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
+  #usage: OptChatUsage = { ...NO_USAGE };
   #closed = false;
 
   private constructor(dir: string, store: Store, contents: OpenedContents, options: OptChatOptions) {
     this.dir = dir;
     this.#store = store;
     this.#cap = options.cap ?? OPTCHAT_DEFAULTS.cap;
+    this.#node = options.node ?? OPTCHAT_DEFAULTS.node;
     this.#now = options.now ?? (() => new Date());
     this.#name = options.name;
     for (const node of contents.nodes) this.tree.set(node.l, node.i, node.text);
@@ -115,7 +125,7 @@ export class OptChatMemory {
     const context = options.context ?? OPTCHAT_DEFAULTS.context;
     let edits = 0;
     const edited = () => { edits++; this.#file?.changed(); };
-    this.#view = new View(this, { high: view, low: view / 2 }, { changed: () => this.#changed(), edited });
+    this.#view = new View(this, { high: view, low: view / 2 }, { edited });
     this.#context = new View(this, { high: context, low: context / 2 }, { edited });
     const saved = "problem" in contents.saved ? contents.saved.problem : checkViews(contents.saved.value, this.#log.length, this.tree);
     if (typeof saved === "string") {
@@ -134,6 +144,12 @@ export class OptChatMemory {
     }
     this.#file = new ViewFile(dir, () => ({ chat: this.#view.state(), compaction: this.#context.state() }), report);
     if (typeof saved === "string" ? this.#log.length > 0 : edits > 0) this.#file.changed();
+    this.#usage = { ...contents.spent.usage };
+    this.#usageFile = new UsageFile(dir, () => this.#usage, report);
+    if (contents.spent.problem !== undefined) {
+      report(`OptChat starts the usage of ${dir} again from zero: ${contents.spent.problem}`);
+      if (contents.spent.rewrite) this.#usageFile.changed();
+    }
     const log = this.#log;
     this.#compactor = new Compactor({
       get length() { return log.length; },
@@ -161,7 +177,7 @@ export class OptChatMemory {
   /** Opens (creating) the memory in `dir` and starts summarizing what is not summarized yet. */
   static async open(dir: string, options: OptChatOptions): Promise<OptChatMemory> {
     const { store, messages, nodes } = await Store.open(dir, { now: options.now ?? (() => new Date()), report: (problem) => options.report?.(problem) });
-    return new OptChatMemory(dir, store, { messages, nodes, saved: await readViews(dir) }, options);
+    return new OptChatMemory(dir, store, { messages, nodes, saved: await readViews(dir), spent: await readUsage(dir) }, options);
   }
 
   get length(): number { return this.#log.length; }
@@ -214,6 +230,8 @@ export class OptChatMemory {
       calls: total.calls + 1, input: total.input + usage.input, output: total.output + usage.output,
       cacheRead: total.cacheRead + usage.cacheRead, cacheWrite: total.cacheWrite + usage.cacheWrite, cost: total.cost + (usage.cost ?? 0),
     };
+    this.#usageFile?.changed();
+    this.#changed();
   }
 
   /**
@@ -237,6 +255,14 @@ export class OptChatMemory {
     return message ? localDateTime(new Date(message.date)) : `No message ${id}.`;
   }
 
+  /**
+   * The search tool: the messages mentioning `query`, newest first, each as the view's line `id+1` that
+   * `zoom(id, 1)` opens whole. It reads the log, which append-only means it changes nothing.
+   */
+  search(query: string, limit?: number): string {
+    return searchLog(this.#log, query, limit);
+  }
+
   /** The current view, rendered. */
   view(): string { return this.#view.render(); }
 
@@ -246,15 +272,52 @@ export class OptChatMemory {
   /** Renders a frozen list of parts again: node texts never change once built. */
   renderParts(parts: readonly Part[]): string { return this.#view.render(parts); }
 
+  /**
+   * The block for the messages before `before` when not all of them are summarized yet: a built part's summary, and an
+   * unbuilt message's own log line, which `zoom` and `date` open. Raw lines are kept newest first within `budget` bytes;
+   * the oldest ones left out are named by one marker, which gives the id of the first of them.
+   */
+  partial(before: number, budget = this.#view.limits.high): { readonly text: string; readonly raw: number; readonly dropped: number } {
+    const lines = this.#view.parts(before).map((part) => {
+      const text = this.tree.text(part[0], part[1]);
+      if (text !== undefined) return { line: `${label(part)}|${flatten(text)}`, raw: false, id: part[1] };
+      const message = this.#log[part[1]]!;
+      return { line: `${label(part)}|${flatten(`${message.kind}: ${capText(message.text, this.#node)}`)}`, raw: true, id: part[1] };
+    });
+    // A block is `<chat>`, one line per part and `</chat>`: each line holds its bytes plus its newline, and 14 more.
+    const summaries = lines.filter((line) => !line.raw);
+    const raws = lines.filter((line) => line.raw);
+    // The dropped lines are always the oldest, so one marker names the first of them.
+    const oldest = raws[0]?.id ?? 0;
+    const fixed = summaries.reduce((total, line) => total + bytes(line.line) + 1, 14);
+    let kept = 0;
+    let keptBytes = 0;
+    for (let k = raws.length - 1; k >= 0; k--) {
+      const line = raws[k]!;
+      // The marker stays in the budget either way: if this line does not fit, every raw line before it goes out behind it.
+      const marker = bytes(leftOut(k + 1, oldest)) + 1;
+      if (fixed + keptBytes + bytes(line.line) + 1 + marker > budget) break;
+      keptBytes += bytes(line.line) + 1;
+      kept++;
+    }
+    const dropped = raws.length - kept;
+    const out: string[] = [];
+    let seen = 0;
+    for (const { line, raw } of lines) {
+      if (!raw) { out.push(line); continue; }
+      seen++;
+      if (seen === 1 && dropped > 0) out.push(leftOut(dropped, oldest));
+      if (seen > dropped) out.push(line);
+    }
+    return { text: `<chat>\n${out.join("\n")}\n</chat>`, raw: kept, dropped };
+  }
+
   /** The compaction view: its parts, and its size in bytes (an unbuilt part counts its placeholder). */
   compaction(): { readonly parts: Part[]; readonly size: number } {
     return { parts: this.#context.parts(), size: this.#context.size };
   }
 
   settled(before: number): boolean { return this.#view.settled(before); }
-
-  /** Resolves true when every part covering messages before `before` is built, false if `signal` aborts first. */
-  settle(before: number, signal?: AbortSignal): Promise<boolean> { return this.#view.settle(before, signal); }
 
   status(): OptChatStatus {
     const failing = this.#compactor.failing;
@@ -264,7 +327,7 @@ export class OptChatMemory {
       pending: Math.max(0, nodeCount(this.#log.length) - this.tree.count),
       viewBytes: this.#view.size,
       viewLines: this.#view.length,
-      ...(this.#view.waiting > 0 ? { waiting: true as const } : {}),
+      ...(this.#compactor.busy > 0 ? { waiting: true as const } : {}),
       ...(failing ? { failing } : {}),
       usage: { ...this.#usage },
     };
@@ -287,15 +350,15 @@ export class OptChatMemory {
     return browsePage({ title, log: this.#log, tree: this.tree, view: this.#view.parts() });
   }
 
-  /** Stops summarizing, releases waiters, then closes the files once pending writes land, the views' last. */
+  /** Stops summarizing, then closes the files once pending writes land, the views' last. */
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
     this.#compactor.close();
-    this.#view.close();
     this.#listeners.clear();
     await this.#appending;
     await this.#store.close();
     await this.#file?.flush();
+    await this.#usageFile?.flush();
   }
 }

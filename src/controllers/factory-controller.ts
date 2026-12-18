@@ -1,0 +1,934 @@
+/**
+ * Owns the Software Factory page's state: the Control Room's snapshot (`GET /__hui/factory/state`) and the poll behind
+ * it, the project filter, the selected lane and its detail, answering Decision Inbox cards, the operator's controls on
+ * a lane, follow-ups, the Send to Factory flow of an ordinary session, General Chief, the Agent Crew and project memory
+ * of the sidebar, and the pipelines, worker pools and worker selection of the settings it reads.
+ *
+ * Dormancy. The whole controller is behind two gates: `enabled()` (Settings → Labs holds `labs.factory`) and `shown()`
+ * (the Factory page is in front). While either is false, `start`, `refresh` and every action issue no request at all and
+ * no timer is left running, so a Factory nobody turned on or nobody is looking at costs nothing.
+ *
+ * Polling. One read is in flight at a time and the next timer is scheduled only after the previous read settles, so a
+ * gateway that is slow to answer is never asked twice and a reader on a phone over a slow link is never queued behind
+ * itself. A snapshot is assigned — and the host asked to redraw — only when its `revision` or its content changed; an
+ * unchanged poll redraws nothing. A failed read keeps the last snapshot with `stateError` until one succeeds, and still
+ * schedules the next poll while the controller stays enabled and shown. `stop()` and `hostDisconnected()` clear the
+ * timer and abort the reads in flight, whose rejections are then ignored rather than reported as errors.
+ *
+ * Actions. One action at a time per lane (`busyLaneIds`) and per card (`busyDecisionIds`, `answeringIds`), each
+ * action's failure kept in `actionError` and its outcome in `actionNotice`. The Quick Task form's launch keeps its own
+ * refusal (`quickTaskError`) and its in-flight flag (`quickTaskPending`), so a lane that could not start says why once,
+ * in the form, and the page's action banner never repeats it. Every write the gateway answers with lane
+ * or card records is merged into the lists the poll fills, so the page never shows a stale lane while waiting for the
+ * next read.
+ */
+import type { ReactiveController, ReactiveControllerHost } from "lit";
+import {
+  answerFactoryDecision, assignFactoryFollowup, closeFactoryLane, compileFactoryDraftSpec, createFactoryLane,
+  dismissFactoryFollowup, ensureFactoryChief, fetchFactoryCrew, fetchFactoryLane, fetchFactoryMemory,
+  fetchFactoryPipelines, fetchFactoryState, fetchFactoryWorkerPools, pauseFactoryLane, promoteFactoryFollowup,
+  resumeFactoryLane, saveFactoryWorkerPools, selectFactoryWorker, steerFactoryLane, takeoverFactoryLane,
+} from "../api/factory.ts";
+import { GatewayHttpError } from "../api/gateway-error.ts";
+import type {
+  FactoryAnswerDecisionResponse, FactoryArtifact, FactoryAssignFollowupRequest, FactoryChiefResponse,
+  FactoryCloseLaneResponse, FactoryCounts, FactoryCreateLaneRequest, FactoryCrewResponse,
+  FactoryDecision, FactoryFollowup, FactoryFollowupAssignResponse, FactoryFollowupResponse, FactoryLane,
+  FactoryLaneCreateResponse, FactoryLaneResponse, FactoryLaneSteerResponse, FactoryLaneSummary,
+  FactoryLaneTakeoverResponse, FactoryPipelineInfo, FactoryProjectMemoryResponse, FactoryStateResponse,
+  FactoryWorkerPool, FactoryWorkerSelection,
+} from "../api/schema/factory.ts";
+import { answerDecisionPayload, laneSummaryOf } from "../lib/factory/control-room.ts";
+import {
+  EMPTY_SEND_FORM, formFromDraftSpec, laneRequestFromSendForm, sendFailedNotice, sendLaunchedNotice, undoSendForm,
+  updateSendForm, validateSendForm,
+  type SendForm, type SendNotice, type SendPhase,
+} from "../lib/factory/send-to-factory.ts";
+
+export const FACTORY_POLL_MS = 5_000;
+
+/** The sidebar's two views: General Chief with Agent Crew, and 1-Prompt Quick Task. */
+export type FactorySidebarView = "chief" | "quick";
+
+/** What answering one card offers: the option picked, the operator's own words, or both. */
+export type DecisionAnswer = { optionId?: string; text?: string };
+
+/** Every request the controller makes, injectable so a test drives the real state machine with no gateway. */
+export type FactoryControllerDeps = {
+  fetchState: (signal?: AbortSignal) => Promise<FactoryStateResponse>;
+  fetchLane: (id: string, signal?: AbortSignal) => Promise<FactoryLaneResponse>;
+  createLane: (request: FactoryCreateLaneRequest) => Promise<FactoryLaneCreateResponse>;
+  closeLane: (id: string, request?: { force?: boolean }) => Promise<FactoryCloseLaneResponse>;
+  pauseLane: (id: string) => Promise<FactoryLaneResponse>;
+  resumeLane: (id: string) => Promise<FactoryLaneResponse>;
+  steerLane: (id: string, request: { text: string }) => Promise<FactoryLaneSteerResponse>;
+  takeoverLane: (id: string) => Promise<FactoryLaneTakeoverResponse>;
+  answerDecision: (id: string, request: { optionId?: string; text?: string; requestId?: string }) => Promise<FactoryAnswerDecisionResponse>;
+  compileDraftSpec: (request: { sessionId: string }) => Promise<{ title: string; spec: string; group?: string }>;
+  promoteFollowup: (id: string) => Promise<FactoryFollowupResponse>;
+  dismissFollowup: (id: string) => Promise<FactoryFollowupResponse>;
+  assignFollowup: (id: string, request?: FactoryAssignFollowupRequest) => Promise<FactoryFollowupAssignResponse>;
+  fetchPipelines: (query?: { cwd?: string; group?: string }, signal?: AbortSignal) => Promise<{ pipelines: FactoryPipelineInfo[] }>;
+  fetchPools: (signal?: AbortSignal) => Promise<{ pools: FactoryWorkerPool[] }>;
+  savePools: (request: { pools: FactoryWorkerPool[] }) => Promise<{ pools: FactoryWorkerPool[] }>;
+  selectWorker: (request?: { pool?: string; pipeline?: string; group?: string; cwd?: string }) => Promise<FactoryWorkerSelection>;
+  ensureChief: () => Promise<FactoryChiefResponse>;
+  fetchCrew: (signal?: AbortSignal) => Promise<FactoryCrewResponse>;
+  fetchMemory: (repo: string, signal?: AbortSignal) => Promise<FactoryProjectMemoryResponse>;
+};
+
+const MESSAGE = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** Whether a read stopped because the controller aborted it, which is not a failure to show the operator. */
+const aborted = (signal: AbortSignal, error: unknown): boolean =>
+  signal.aborted || (error instanceof DOMException && error.name === "AbortError");
+
+/** A request id the gateway can deduplicate an answer on; an identifier only, so the platform's own is enough. */
+const requestId = (): string =>
+  globalThis.crypto?.randomUUID?.() ?? `factory-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+/** One card's request id, kept with the answer it was sent for: the same answer resends it, another gets its own. */
+type AnswerRequest = { key: string; requestId: string };
+
+export type FactoryNewLanePrefill = {
+  title?: string;
+  spec?: string;
+  group?: string;
+  cwd?: string;
+};
+
+const FACTORY_SIDEBAR_WIDTH_KEY = "hui.factory.sidebarWidth";
+
+function readSidebarWidth(): number {
+  try {
+    const raw = globalThis.localStorage?.getItem(FACTORY_SIDEBAR_WIDTH_KEY);
+    const parsed = raw ? Number.parseInt(raw, 10) : NaN;
+    if (Number.isFinite(parsed) && parsed >= 300 && parsed <= 680) return parsed;
+  } catch {
+    // Ignore storage access errors in private/test environments.
+  }
+  return 400;
+}
+
+export class FactoryController implements ReactiveController {
+  revision = 0;
+  lanes: readonly FactoryLaneSummary[] = [];
+  decisions: readonly FactoryDecision[] = [];
+  followups: readonly FactoryFollowup[] = [];
+  followupIndex = 0;
+  followupCopiedId = "";
+  counts: FactoryCounts | undefined;
+  stateLoaded = false;
+  stateError = "";
+  groupFilter = "";
+  selectedLaneId: string | null = null;
+  lane: FactoryLane | undefined;
+  laneDecisions: readonly FactoryDecision[] = [];
+  laneArtifacts: readonly FactoryArtifact[] = [];
+  laneLoading = false;
+  laneError = "";
+  /** Floating Chief of Staff popover state (starts collapsed to the bottom-right bubble). */
+  sidebarCollapsed = true;
+  chiefFullscreen = false;
+  sidebarWidth = readSidebarWidth();
+  sidebarView: FactorySidebarView = "chief";
+  /** New Agent Lane modal state, usable both from the Factory main page and from any session's Followup card. */
+  newLaneOpen = false;
+  newLaneLaunching = false;
+  newLaneError = "";
+  newLanePrefill: FactoryNewLanePrefill | undefined;
+  /** The Quick Task form's own worktree choice: a lane gets one unless the operator turned it off. */
+  quickTaskWorktree = true;
+  /** The Quick Task form's own launch refusal, said once in the form instead of in the page's action banner. */
+  quickTaskError = "";
+  /** A Quick Task launch is in flight: the form's controls rest and a second submit is ignored. */
+  quickTaskPending = false;
+  chief: FactoryChiefResponse | undefined;
+  chiefLoading = false;
+  chiefError = "";
+  crew: FactoryCrewResponse | undefined;
+  crewError = "";
+  memory: FactoryProjectMemoryResponse | undefined;
+  memoryRepo = "";
+  memoryLoading = false;
+  memoryError = "";
+  pipelines: readonly FactoryPipelineInfo[] = [];
+  pipelinesError = "";
+  pools: readonly FactoryWorkerPool[] = [];
+  poolsError = "";
+  poolsSaving = false;
+  poolsNotice = "";
+  selectionCheck: FactoryWorkerSelection | undefined;
+  selectionError = "";
+  busyLaneIds: ReadonlySet<string> = new Set();
+  busyDecisionIds: ReadonlySet<string> = new Set();
+  answeringIds: ReadonlySet<string> = new Set();
+  busyFollowupIds: ReadonlySet<string> = new Set();
+  actionError = "";
+  actionNotice = "";
+  /** Send to Factory, for one ordinary session: the phase, the confirmable form and the notice it left. */
+  sendPhase: SendPhase = "idle";
+  sendError = "";
+  /** A launch of the confirmed form is in flight: the dialog's own controls rest until it answers. */
+  sendPending = false;
+  sendDraft: SendForm = EMPTY_SEND_FORM;
+  sendNotice: SendNotice | undefined;
+
+  readonly #host: Pick<ReactiveControllerHost, "requestUpdate">;
+  readonly #shown: () => boolean;
+  readonly #enabled: () => boolean;
+  readonly #deps: FactoryControllerDeps;
+  /** The snapshot's last applied digest, so an unchanged poll assigns nothing and redraws nothing. */
+  #stateDigest = "";
+  /** The reads in flight, aborted by `stop`: a new controller is made for the next start. */
+  #abort = new AbortController();
+  #laneAbort: AbortController | undefined;
+  #pendingState: Promise<void> | undefined;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  #started = false;
+  /** One request id per card and answer. */
+  #answerRequests = new Map<string, AnswerRequest>();
+  /** The session Send to Factory drafts from, and the step that failed, so Retry re-runs that step. */
+  #sendSessionId: string | undefined;
+  #sendFailedStep: "compile" | "launch" | undefined;
+  #sendLaunching = false;
+
+  constructor(
+    host: Pick<ReactiveControllerHost, "requestUpdate" | "addController">,
+    shown: () => boolean,
+    enabled: () => boolean,
+    deps: Partial<FactoryControllerDeps> = {},
+  ) {
+    this.#host = host;
+    this.#shown = shown;
+    this.#enabled = enabled;
+    this.#deps = {
+      fetchState: fetchFactoryState,
+      fetchLane: fetchFactoryLane,
+      createLane: createFactoryLane,
+      closeLane: closeFactoryLane,
+      pauseLane: pauseFactoryLane,
+      resumeLane: resumeFactoryLane,
+      steerLane: steerFactoryLane,
+      takeoverLane: takeoverFactoryLane,
+      answerDecision: answerFactoryDecision,
+      compileDraftSpec: compileFactoryDraftSpec,
+      promoteFollowup: promoteFactoryFollowup,
+      dismissFollowup: dismissFactoryFollowup,
+      assignFollowup: assignFactoryFollowup,
+      fetchPipelines: fetchFactoryPipelines,
+      fetchPools: fetchFactoryWorkerPools,
+      savePools: saveFactoryWorkerPools,
+      selectWorker: selectFactoryWorker,
+      ensureChief: ensureFactoryChief,
+      fetchCrew: fetchFactoryCrew,
+      fetchMemory: fetchFactoryMemory,
+      ...deps,
+    };
+    host.addController(this);
+  }
+
+  /** The factory is live only while Labs holds it on and the page is in front. */
+  get active(): boolean {
+    return this.#enabled() && this.#shown();
+  }
+
+  hostDisconnected(): void {
+    this.stop();
+  }
+
+  // ---- Control Room state -----------------------------------------------------------------------------------------
+
+  start(): void {
+    if (!this.active || this.#started) return;
+    this.#started = true;
+    void this.#readState();
+  }
+
+  /** Reads the snapshot now; the poll's next timer still waits for this read to settle. */
+  refresh = (): void => {
+    void this.#readState();
+  };
+
+  stop(): void {
+    this.#started = false;
+    this.#clearTimer();
+    this.#abort.abort();
+    this.#abort = new AbortController();
+    this.#laneAbort?.abort();
+    this.#laneAbort = undefined;
+    this.#pendingState = undefined;
+    this.laneLoading = false;
+    this.memoryLoading = false;
+  }
+
+  setGroupFilter = (group: string): void => {
+    if (group === this.groupFilter) return;
+    this.groupFilter = group;
+    this.#host.requestUpdate();
+  };
+
+  /** Opens one lane's detail, or closes it with `null`; a read already on its way for another lane is dropped. */
+  selectLane = (id: string | null): void => {
+    const next = id?.trim() ? id.trim() : null;
+    this.selectedLaneId = next;
+    this.#laneAbort?.abort();
+    this.#laneAbort = undefined;
+    this.lane = undefined;
+    this.laneDecisions = [];
+    this.laneArtifacts = [];
+    this.laneError = "";
+    this.laneLoading = false;
+    this.#host.requestUpdate();
+    if (next && this.active) void this.#readLane(next);
+  };
+
+  dismissActionError = (): void => {
+    if (!this.actionError) return;
+    this.actionError = "";
+    this.#host.requestUpdate();
+  };
+
+  dismissActionNotice = (): void => {
+    if (!this.actionNotice) return;
+    this.actionNotice = "";
+    this.#host.requestUpdate();
+  };
+
+  // ---- Decision Inbox ---------------------------------------------------------------------------------------------
+
+  /** Answers one card in place; the same answer resent reuses its request id, so a retry is the same decision. */
+  answerDecision = async (id: string, answer: DecisionAnswer): Promise<void> => {
+    if (!this.active || this.busyDecisionIds.has(id)) return;
+    const payload = answerDecisionPayload(answer.optionId, answer.text);
+    if (!payload) {
+      this.actionError = "Pick an option or type an answer.";
+      this.#host.requestUpdate();
+      return;
+    }
+    const request = this.#answerRequestId(id, payload);
+    this.busyDecisionIds = new Set(this.busyDecisionIds).add(id);
+    this.answeringIds = new Set(this.answeringIds).add(id);
+    this.actionError = "";
+    this.#host.requestUpdate();
+    try {
+      const response = await this.#deps.answerDecision(id, { ...payload, requestId: request });
+      this.#answerRequests.delete(id);
+      this.#mergeDecision(response.decision);
+      this.#mergeLane(response.lane);
+    } catch (error) {
+      this.actionError = MESSAGE(error);
+    } finally {
+      const busy = new Set(this.busyDecisionIds);
+      busy.delete(id);
+      this.busyDecisionIds = busy;
+      const answering = new Set(this.answeringIds);
+      answering.delete(id);
+      this.answeringIds = answering;
+      this.#host.requestUpdate();
+    }
+  };
+
+  // ---- Lane controls ----------------------------------------------------------------------------------------------
+
+  pauseLane = async (id: string): Promise<void> => {
+    await this.#laneAction(id, async () => {
+      this.#applyLaneResponse(await this.#deps.pauseLane(id));
+    });
+  };
+
+  resumeLane = async (id: string): Promise<void> => {
+    await this.#laneAction(id, async () => {
+      this.#applyLaneResponse(await this.#deps.resumeLane(id));
+    });
+  };
+
+  closeLane = async (id: string, force = false): Promise<void> => {
+    await this.#laneAction(id, async () => {
+      const response = await this.#deps.closeLane(id, { force });
+      this.#mergeLane(response.lane);
+      this.actionNotice = `Closed ${response.lane.title}.`;
+      if (response.cleanup && !response.cleanup.removed && response.cleanup.error) {
+        this.actionError = response.cleanup.error;
+      }
+    });
+  };
+
+  steerLane = async (id: string, text: string): Promise<void> => {
+    if (!this.active) return;
+    const words = text.trim();
+    if (!words) {
+      this.actionError = "Type a message to steer the lane.";
+      this.#host.requestUpdate();
+      return;
+    }
+    await this.#laneAction(id, async () => {
+      const response = await this.#deps.steerLane(id, { text: words });
+      this.#mergeLane(response.lane);
+      this.actionNotice = "Steer sent.";
+    });
+  };
+
+  /** Opens the lane's leader as an ordinary session and pauses the lane; the navigation target, or nothing on failure. */
+  takeoverLane = (id: string): Promise<FactoryLaneTakeoverResponse | undefined> =>
+    this.#laneAction(id, async () => {
+      const response = await this.#deps.takeoverLane(id);
+      this.#mergeLane(response.lane);
+      return response;
+    });
+
+  /** Creates a lane from a confirmed spec or the New Agent Lane modal, refreshes the snapshot, and answers the gateway's reply. */
+  createLane = async (request: FactoryCreateLaneRequest): Promise<FactoryLaneCreateResponse | undefined> => {
+    if (!this.#enabled() || this.newLaneLaunching || this.quickTaskPending) return undefined;
+    this.actionError = "";
+    this.actionNotice = "";
+    this.newLaneLaunching = true;
+    this.quickTaskPending = true;
+    this.newLaneError = "";
+    this.quickTaskError = "";
+    this.#host.requestUpdate();
+    try {
+      const response = await this.#deps.createLane(request);
+      this.#mergeLane(response.lane);
+      for (const decision of response.decisions) this.#mergeDecision(decision);
+      this.actionNotice = `Lane started: ${response.lane.title}`;
+      this.newLaneOpen = false;
+      this.newLanePrefill = undefined;
+      if (this.active) void this.#readState();
+      return response;
+    } catch (error) {
+      const message = MESSAGE(error);
+      this.newLaneError = message;
+      this.quickTaskError = message;
+      return undefined;
+    } finally {
+      this.newLaneLaunching = false;
+      this.quickTaskPending = false;
+      this.#host.requestUpdate();
+    }
+  };
+
+  /** Drops the form's refusal the moment the operator tries the launch again. */
+  clearQuickTaskError = (): void => {
+    if (!this.quickTaskError && !this.newLaneError) return;
+    this.quickTaskError = "";
+    this.newLaneError = "";
+    this.#host.requestUpdate();
+  };
+
+  setFollowupIndex = (index: number): void => {
+    const next = Math.max(0, Math.trunc(index));
+    if (next === this.followupIndex) return;
+    this.followupIndex = next;
+    this.#host.requestUpdate();
+  };
+
+  markFollowupCopied = (id: string): void => {
+    this.followupCopiedId = id;
+    this.#host.requestUpdate();
+    setTimeout(() => {
+      if (this.followupCopiedId === id) {
+        this.followupCopiedId = "";
+        this.#host.requestUpdate();
+      }
+    }, 1800);
+  };
+
+  openNewLane = (prefill?: FactoryNewLanePrefill): void => {
+    if (!this.#enabled()) return;
+    this.newLanePrefill = prefill;
+    this.newLaneError = "";
+    this.quickTaskError = "";
+    this.newLaneOpen = true;
+    this.#host.requestUpdate();
+  };
+
+  closeNewLane = (): void => {
+    if (this.newLaneLaunching) return;
+    this.newLaneOpen = false;
+    this.newLaneError = "";
+    this.quickTaskError = "";
+    this.newLanePrefill = undefined;
+    this.#host.requestUpdate();
+  };
+
+  setSidebarWidth = (widthPx: number): void => {
+    const clamped = Math.max(300, Math.min(680, Math.round(widthPx)));
+    if (clamped === this.sidebarWidth) return;
+    this.sidebarWidth = clamped;
+    try {
+      globalThis.localStorage?.setItem(FACTORY_SIDEBAR_WIDTH_KEY, String(clamped));
+    } catch {
+      // Ignore storage failures.
+    }
+    this.#host.requestUpdate();
+  };
+
+  // ---- Follow-ups -------------------------------------------------------------------------------------------------
+
+  promoteFollowup = (id: string): Promise<void> =>
+    this.#followupAction(id, async () => {
+      const response = await this.#deps.promoteFollowup(id);
+      this.#mergeFollowup(response.followup);
+      this.actionNotice = "Follow-up promoted.";
+    });
+
+  dismissFollowup = (id: string): Promise<void> =>
+    this.#followupAction(id, async () => {
+      const response = await this.#deps.dismissFollowup(id);
+      this.#mergeFollowup(response.followup);
+      this.actionNotice = "Follow-up dismissed.";
+    });
+
+  /** Hands one follow-up to a lane, or starts one from it; the snapshot is read again for the new lane's counts. */
+  assignFollowup = (id: string, request: FactoryAssignFollowupRequest = {}): Promise<void> =>
+    this.#followupAction(id, async () => {
+      const response = await this.#deps.assignFollowup(id, request);
+      this.#mergeFollowup(response.followup);
+      if (response.lane) this.#mergeLane(response.lane);
+      this.actionNotice = "Follow-up assigned.";
+      void this.#readState();
+    });
+
+  // ---- Send to Factory --------------------------------------------------------------------------------------------
+
+  /** Compiles the session's transcript into a draft spec and fills the confirmation form with it. */
+  sendToFactory = async (sessionId: string): Promise<void> => {
+    if (!this.#enabled()) return;
+    this.#sendSessionId = sessionId;
+    this.#sendFailedStep = undefined;
+    this.sendPhase = "drafting";
+    this.sendError = "";
+    this.sendNotice = undefined;
+    this.#host.requestUpdate();
+    try {
+      const spec = await this.#deps.compileDraftSpec({ sessionId });
+      this.sendDraft = formFromDraftSpec(spec);
+      this.sendPhase = "ready";
+    } catch (error) {
+      const failure = MESSAGE(error);
+      this.#sendFailedStep = "compile";
+      this.sendError = failure;
+      this.sendPhase = "failed";
+      this.sendNotice = sendFailedNotice(failure);
+    }
+    this.#host.requestUpdate();
+  };
+
+  updateSendDraft = (patch: Partial<SendForm>): void => {
+    this.sendDraft = updateSendForm(this.sendDraft, patch);
+    this.sendError = "";
+    this.#host.requestUpdate();
+  };
+
+  /** Launches the confirmed form as a lane; the phase becomes `launched` with its notice, or `failed` with the refusal. */
+  launchSendDraft = async (): Promise<FactoryLaneCreateResponse | undefined> => {
+    if (!this.#enabled() || this.#sendLaunching) return undefined;
+    const check = validateSendForm(this.sendDraft);
+    if (!check.ok) {
+      this.sendError = check.error;
+      this.#host.requestUpdate();
+      return undefined;
+    }
+    this.#sendLaunching = true;
+    this.sendPending = true;
+    this.sendError = "";
+    this.sendNotice = undefined;
+    this.#host.requestUpdate();
+    try {
+      const response = await this.#deps.createLane(laneRequestFromSendForm(this.sendDraft));
+      this.#sendFailedStep = undefined;
+      this.sendPhase = "launched";
+      this.sendNotice = sendLaunchedNotice(response.lane.title);
+      this.#mergeLane(response.lane);
+      for (const decision of response.decisions) this.#mergeDecision(decision);
+      void this.#readState();
+      return response;
+    } catch (error) {
+      const failure = MESSAGE(error);
+      this.#sendFailedStep = "launch";
+      this.sendError = failure;
+      this.sendPhase = "failed";
+      this.sendNotice = sendFailedNotice(failure);
+      return undefined;
+    } finally {
+      this.#sendLaunching = false;
+      this.sendPending = false;
+      this.#host.requestUpdate();
+    }
+  };
+
+  /** Re-runs the step a failed send stopped at: the compile when no spec arrived, the launch when the lane did not start. */
+  retrySend = async (): Promise<void> => {
+    if (!this.#enabled() || this.sendPhase !== "failed" || this.#sendLaunching) return;
+    if (this.#sendFailedStep === "compile" && this.#sendSessionId) {
+      await this.sendToFactory(this.#sendSessionId);
+      return;
+    }
+    await this.launchSendDraft();
+  };
+
+  /** Puts the form back in `ready` as the operator had it; a draft a launch claimed is no longer claimed by the resend. */
+  undoSendNotice = (): void => {
+    if (!this.sendNotice) return;
+    const notice = this.sendNotice;
+    this.sendDraft = undoSendForm(this.sendDraft, notice);
+    this.sendNotice = undefined;
+    this.sendError = "";
+    this.sendPhase = "ready";
+    this.#host.requestUpdate();
+  };
+
+  dismissSendNotice = (): void => {
+    if (this.sendPhase === "idle" && !this.sendNotice && !this.sendError) return;
+    this.sendNotice = undefined;
+    this.sendError = "";
+    this.sendDraft = EMPTY_SEND_FORM;
+    this.sendPhase = "idle";
+    this.#sendSessionId = undefined;
+    this.#sendFailedStep = undefined;
+    this.#host.requestUpdate();
+  };
+
+  // ---- General Chief, Agent Crew and project memory ---------------------------------------------------------------
+
+  /** Ensures General Chief's conversation exists and holds the bounded digest it reads. */
+  openChief = async (): Promise<void> => {
+    if (!this.active || this.chiefLoading) return;
+    this.chiefLoading = true;
+    this.chiefError = "";
+    this.#host.requestUpdate();
+    try {
+      this.chief = await this.#deps.ensureChief();
+    } catch (error) {
+      this.chiefError = MESSAGE(error);
+    }
+    this.chiefLoading = false;
+    this.#host.requestUpdate();
+  };
+
+  loadCrew = async (): Promise<void> => {
+    if (!this.active) return;
+    const signal = this.#abort.signal;
+    try {
+      const crew = await this.#deps.fetchCrew(signal);
+      if (signal.aborted) return;
+      this.crew = crew;
+      this.crewError = "";
+    } catch (error) {
+      if (aborted(signal, error)) return;
+      this.crewError = MESSAGE(error);
+    }
+    this.#host.requestUpdate();
+  };
+
+  /** Reads one repository's memory file; a repository without one clears the file and says so. */
+  loadMemory = async (repo: string): Promise<void> => {
+    if (!this.active) return;
+    const name = repo.trim();
+    if (!name) return;
+    const signal = this.#abort.signal;
+    this.memoryRepo = name;
+    this.memoryLoading = true;
+    this.memoryError = "";
+    this.#host.requestUpdate();
+    try {
+      const memory = await this.#deps.fetchMemory(name, signal);
+      if (signal.aborted || this.memoryRepo !== name) return;
+      this.memory = memory;
+    } catch (error) {
+      if (aborted(signal, error) || this.memoryRepo !== name) return;
+      this.memory = undefined;
+      this.memoryError = error instanceof GatewayHttpError && error.status === 404
+        ? `No project memory yet for ${name}.`
+        : MESSAGE(error);
+    }
+    this.memoryLoading = false;
+    this.#host.requestUpdate();
+  };
+
+  clearMemory = (): void => {
+    if (!this.memory && !this.memoryRepo && !this.memoryError && !this.memoryLoading) return;
+    this.memory = undefined;
+    this.memoryRepo = "";
+    this.memoryError = "";
+    this.memoryLoading = false;
+    this.#host.requestUpdate();
+  };
+
+  toggleSidebar = (): void => {
+    this.sidebarCollapsed = !this.sidebarCollapsed;
+    if (this.sidebarCollapsed) this.chiefFullscreen = false;
+    this.#host.requestUpdate();
+  };
+
+  toggleChiefFullscreen = (): void => {
+    this.chiefFullscreen = !this.chiefFullscreen;
+    this.#host.requestUpdate();
+  };
+
+  /** Switches the sidebar's view; the Quick Task form's refusal belongs to the view it was said in. */
+  chooseSidebarView = (view: FactorySidebarView): void => {
+    if (view === this.sidebarView) return;
+    this.sidebarView = view;
+    this.quickTaskError = "";
+    this.#host.requestUpdate();
+  };
+
+  /** The collapsed rail's jump control: shows that view and expands the sidebar in one update. */
+  showSidebar = (view: FactorySidebarView): void => {
+    if (view === this.sidebarView && !this.sidebarCollapsed) return;
+    this.sidebarView = view;
+    this.sidebarCollapsed = false;
+    this.#host.requestUpdate();
+  };
+
+  /** The Quick Task form's worktree choice, held here so a re-render keeps the switch where the operator left it. */
+  setQuickTaskWorktree = (checked: boolean): void => {
+    if (checked === this.quickTaskWorktree) return;
+    this.quickTaskWorktree = checked;
+    this.#host.requestUpdate();
+  };
+
+  // ---- Pipelines, worker pools and selection ----------------------------------------------------------------------
+
+  loadPipelines = async (query: { cwd?: string; group?: string } = {}): Promise<void> => {
+    if (!this.active) return;
+    const signal = this.#abort.signal;
+    try {
+      const response = await this.#deps.fetchPipelines(query, signal);
+      if (signal.aborted) return;
+      this.pipelines = response.pipelines;
+      this.pipelinesError = "";
+    } catch (error) {
+      if (aborted(signal, error)) return;
+      this.pipelinesError = MESSAGE(error);
+    }
+    this.#host.requestUpdate();
+  };
+
+  loadPools = async (): Promise<void> => {
+    if (!this.active) return;
+    const signal = this.#abort.signal;
+    try {
+      const response = await this.#deps.fetchPools(signal);
+      if (signal.aborted) return;
+      this.pools = response.pools;
+      this.poolsError = "";
+    } catch (error) {
+      if (aborted(signal, error)) return;
+      this.poolsError = MESSAGE(error);
+    }
+    this.#host.requestUpdate();
+  };
+
+  /** Writes the pools the operator edited; the list shown is the gateway's normalized answer, never the draft. */
+  savePools = async (pools: readonly FactoryWorkerPool[]): Promise<void> => {
+    if (!this.active || this.poolsSaving) return;
+    this.poolsSaving = true;
+    this.poolsNotice = "";
+    this.poolsError = "";
+    this.#host.requestUpdate();
+    try {
+      const response = await this.#deps.savePools({ pools: [...pools] });
+      this.pools = response.pools;
+      this.poolsNotice = "Worker pools saved.";
+    } catch (error) {
+      this.poolsError = MESSAGE(error);
+    }
+    this.poolsSaving = false;
+    this.#host.requestUpdate();
+  };
+
+  /** Asks which worker one lane would run on, and why. */
+  checkSelection = async (request: { pool?: string; pipeline?: string; group?: string; cwd?: string } = {}): Promise<void> => {
+    if (!this.active) return;
+    this.selectionCheck = undefined;
+    this.selectionError = "";
+    this.#host.requestUpdate();
+    try {
+      this.selectionCheck = await this.#deps.selectWorker(request);
+    } catch (error) {
+      this.selectionError = MESSAGE(error);
+    }
+    this.#host.requestUpdate();
+  };
+
+  // ---- Reads ------------------------------------------------------------------------------------------------------
+
+  /** Reads the snapshot; one read in flight, and the next poll is only scheduled once this one settled. */
+  #readState(): Promise<void> {
+    if (!this.active) return Promise.resolve();
+    if (this.#pendingState) return this.#pendingState;
+    const signal = this.#abort.signal;
+    const read = this.#deps.fetchState(signal).then((state) => {
+      if (signal.aborted) return;
+      this.#applyState(state);
+    }, (error: unknown) => {
+      if (aborted(signal, error)) return;
+      const failure = MESSAGE(error);
+      if (failure === this.stateError) return;
+      this.stateError = failure;
+      this.#host.requestUpdate();
+    }).finally(() => {
+      if (this.#pendingState === read) this.#pendingState = undefined;
+      this.#scheduleNext();
+    });
+    this.#pendingState = read;
+    return read;
+  }
+
+  /** Assigns the snapshot only when it changed; a lane in front is read again when the snapshot's revision moved. */
+  #applyState(state: FactoryStateResponse): void {
+    const digest = JSON.stringify(state);
+    const revisionMoved = state.revision !== this.revision;
+    const changed = digest !== this.#stateDigest || !this.stateLoaded || Boolean(this.stateError);
+    this.stateError = "";
+    if (changed) {
+      this.#stateDigest = digest;
+      this.revision = state.revision;
+      this.lanes = state.lanes;
+      this.decisions = state.decisions;
+      this.followups = state.followups;
+      this.counts = state.counts;
+      this.stateLoaded = true;
+      this.#host.requestUpdate();
+    }
+    if (this.selectedLaneId && revisionMoved && this.active) void this.#readLane(this.selectedLaneId);
+  }
+
+  /** Schedules the next poll once the last read settled, and only while the factory is live. */
+  #scheduleNext(): void {
+    this.#clearTimer();
+    if (!this.#started || !this.active) {
+      this.#started = false;
+      return;
+    }
+    this.#timer = setTimeout(() => {
+      this.#timer = undefined;
+      if (!this.#started || !this.active) {
+        this.#started = false;
+        return;
+      }
+      void this.#readState();
+    }, FACTORY_POLL_MS);
+  }
+
+  #clearTimer(): void {
+    if (this.#timer !== undefined) clearTimeout(this.#timer);
+    this.#timer = undefined;
+  }
+
+  /** Reads one lane's detail, dropping a slower answer for a lane the operator already left. */
+  #readLane(id: string): Promise<void> {
+    this.#laneAbort?.abort();
+    const controller = new AbortController();
+    this.#laneAbort = controller;
+    const signal = controller.signal;
+    this.laneLoading = true;
+    this.laneError = "";
+    this.#host.requestUpdate();
+    return this.#deps.fetchLane(id, signal).then((response) => {
+      if (signal.aborted || this.selectedLaneId !== id) return;
+      this.lane = response.lane;
+      this.laneDecisions = response.decisions;
+      this.laneArtifacts = response.artifacts;
+      this.laneLoading = false;
+      this.laneError = "";
+      this.#host.requestUpdate();
+    }, (error: unknown) => {
+      if (signal.aborted || this.selectedLaneId !== id) return;
+      this.laneLoading = false;
+      this.laneError = MESSAGE(error);
+      this.#host.requestUpdate();
+    });
+  }
+
+  // ---- Merges -----------------------------------------------------------------------------------------------------
+
+  /** Merges one full lane into the list and, when it is the lane in front, into the detail. */
+  #mergeLane(lane: FactoryLane): void {
+    const summary = laneSummaryOf(lane);
+    const known = this.lanes.some((each) => each.id === lane.id);
+    this.lanes = known ? this.lanes.map((each) => (each.id === lane.id ? summary : each)) : [...this.lanes, summary];
+    if (this.selectedLaneId === lane.id) this.lane = lane;
+  }
+
+  /** Merges one card into the inbox and, when it belongs to the lane in front, into the lane's own cards. */
+  #mergeDecision(decision: FactoryDecision): void {
+    const known = this.decisions.some((each) => each.id === decision.id);
+    this.decisions = known
+      ? this.decisions.map((each) => (each.id === decision.id ? decision : each))
+      : [...this.decisions, decision];
+    if (decision.laneId !== this.selectedLaneId) return;
+    const inLane = this.laneDecisions.some((each) => each.id === decision.id);
+    this.laneDecisions = inLane
+      ? this.laneDecisions.map((each) => (each.id === decision.id ? decision : each))
+      : [...this.laneDecisions, decision];
+  }
+
+  /** Merges one follow-up record into the list, keeping the fields the list added that the record does not carry. */
+  #mergeFollowup(record: FactoryFollowup): void {
+    this.followups = this.followups.map((each) => (each.id === record.id ? { ...each, ...record } : each));
+  }
+
+  /** Merges a lane control's answer: the lane, its cards and its artifacts. */
+  #applyLaneResponse(response: FactoryLaneResponse): void {
+    this.#mergeLane(response.lane);
+    if (this.selectedLaneId === response.lane.id) {
+      this.laneDecisions = response.decisions;
+      this.laneArtifacts = response.artifacts;
+      this.laneError = "";
+    }
+    for (const decision of response.decisions) this.#mergeDecision(decision);
+  }
+
+  // ---- Action plumbing --------------------------------------------------------------------------------------------
+
+  /** Runs one action for a lane: refuses a second click while it is in flight, and keeps its failure in `actionError`. */
+  async #laneAction<T>(id: string, run: () => Promise<T>): Promise<T | undefined> {
+    if (!this.active || this.busyLaneIds.has(id)) return undefined;
+    this.busyLaneIds = new Set(this.busyLaneIds).add(id);
+    this.actionError = "";
+    this.#host.requestUpdate();
+    try {
+      return await run();
+    } catch (error) {
+      this.actionError = MESSAGE(error);
+      return undefined;
+    } finally {
+      const busy = new Set(this.busyLaneIds);
+      busy.delete(id);
+      this.busyLaneIds = busy;
+      this.#host.requestUpdate();
+    }
+  }
+
+  /** Runs one action for a follow-up, one at a time per follow-up, keeping its failure in `actionError`. */
+  async #followupAction(id: string, run: () => Promise<void>): Promise<void> {
+    if (!this.active || this.busyFollowupIds.has(id)) return;
+    this.busyFollowupIds = new Set(this.busyFollowupIds).add(id);
+    this.actionError = "";
+    this.#host.requestUpdate();
+    try {
+      await run();
+    } catch (error) {
+      this.actionError = MESSAGE(error);
+    } finally {
+      const busy = new Set(this.busyFollowupIds);
+      busy.delete(id);
+      this.busyFollowupIds = busy;
+      this.#host.requestUpdate();
+    }
+  }
+
+  /** The request id for one card and one answer: the same answer resends the id it was given. */
+  #answerRequestId(id: string, payload: { optionId?: string; text?: string }): string {
+    const key = JSON.stringify(payload);
+    const known = this.#answerRequests.get(id);
+    if (known?.key === key) return known.requestId;
+    const next: AnswerRequest = { key, requestId: requestId() };
+    this.#answerRequests.set(id, next);
+    return next.requestId;
+  }
+}

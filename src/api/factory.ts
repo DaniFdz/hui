@@ -1,0 +1,186 @@
+/**
+ * Browser client for the Software Factory's `/__hui/factory/*` routes (owned by `server/routes/factory.ts`; the contract
+ * is in `docs/api.md`, "Software Factory"): the Control Room's state snapshot, lanes and the operator's controls on one
+ * lane, the Decision Inbox and answering a card, draft specs and drafts, follow-ups, pipelines, worker pools and worker
+ * selection, General Chief's conversation, Agent Crew telemetry and a repository's distilled memory.
+ *
+ * Every payload type is the generated `schema/factory.ts`, so this module declares no shape of its own. A read takes the
+ * caller's `AbortSignal` as its third argument to `fetchJson`, which cancels the read without replacing the header
+ * deadline; a write takes its body as JSON and omits the body for the actions the gateway reads as empty (pause, resume,
+ * takeover, chief, and the ones whose request body is an optional object, which default to `{}`).
+ */
+import type {
+  FactoryAnswerDecisionRequest,
+  FactoryAnswerDecisionResponse,
+  FactoryAssignFollowupRequest,
+  FactoryChiefResponse,
+  FactoryCloseLaneRequest,
+  FactoryCloseLaneResponse,
+  FactoryCreateLaneRequest,
+  FactoryCrewResponse,
+  FactoryDecisionListResponse,
+  FactoryDraftResponse,
+  FactoryDraftSpecRequest,
+  FactoryDraftSpecResponse,
+  FactoryFollowupAssignResponse,
+  FactoryFollowupListResponse,
+  FactoryFollowupResponse,
+  FactoryLaneCreateResponse,
+  FactoryLaneListResponse,
+  FactoryLaneResponse,
+  FactoryLaneSteerResponse,
+  FactoryLaneTakeoverResponse,
+  FactoryPipelineListResponse,
+  FactoryProjectMemoryResponse,
+  FactorySelectWorkerRequest,
+  FactoryStateResponse,
+  FactorySteerLaneRequest,
+  FactoryWorkerPoolListResponse,
+  FactoryWorkerPoolsUpdateRequest,
+  FactoryWorkerSelection,
+} from "./schema/factory.ts";
+import { fetchJson } from "./request.ts";
+
+const FACTORY_URL = "/__hui/factory";
+const JSON_HEADERS = { "content-type": "application/json" } as const;
+
+const laneUrl = (id: string, suffix = "") => `${FACTORY_URL}/lanes/${encodeURIComponent(id)}${suffix}`;
+const followupUrl = (id: string, suffix = "") => `${FACTORY_URL}/followups/${encodeURIComponent(id)}${suffix}`;
+
+/** A write whose request body is a JSON object, sent with the JSON content type. */
+function writeJson<T>(url: string, method: "POST" | "PUT", body: unknown): Promise<T> {
+  return fetchJson<T>(url, { method, headers: JSON_HEADERS, body: JSON.stringify(body) });
+}
+
+/** A write an operator's click triggers with nothing to send: no body, so the gateway reads it as the empty one. */
+function writeAction<T>(url: string, method: "POST" | "PUT" = "POST"): Promise<T> {
+  return fetchJson<T>(url, { method, headers: JSON_HEADERS });
+}
+
+/** The whole factory as the Control Room draws it: `revision`, lane summaries, the decision queue, follow-ups, counts. */
+export function fetchFactoryState(signal?: AbortSignal): Promise<FactoryStateResponse> {
+  return fetchJson<FactoryStateResponse>(`${FACTORY_URL}/state`, undefined, signal);
+}
+
+/** Every lane the ledger holds, as the summaries the state snapshot carries. */
+export function fetchFactoryLanes(signal?: AbortSignal): Promise<FactoryLaneListResponse> {
+  return fetchJson<FactoryLaneListResponse>(`${FACTORY_URL}/lanes`, undefined, signal);
+}
+
+/** One lane in full, with its own cards in queue order and its newest artifacts. */
+export function fetchFactoryLane(id: string, signal?: AbortSignal): Promise<FactoryLaneResponse> {
+  return fetchJson<FactoryLaneResponse>(laneUrl(id), undefined, signal);
+}
+
+/** Starts a lane from a confirmed spec, a Quick Task prompt or a pending draft. */
+export function createFactoryLane(request: FactoryCreateLaneRequest): Promise<FactoryLaneCreateResponse> {
+  return writeJson<FactoryLaneCreateResponse>(`${FACTORY_URL}/lanes`, "POST", request);
+}
+
+/** Closes a lane and cleans up its worktree; without `force` a checkout still holding work answers 409. */
+export function closeFactoryLane(id: string, request: FactoryCloseLaneRequest = {}): Promise<FactoryCloseLaneResponse> {
+  return writeJson<FactoryCloseLaneResponse>(laneUrl(id, "/close"), "POST", request);
+}
+
+/** Pauses a running or waiting lane, keeping its stage run and the card it waits on. */
+export function pauseFactoryLane(id: string): Promise<FactoryLaneResponse> {
+  return writeAction<FactoryLaneResponse>(laneUrl(id, "/pause"));
+}
+
+/** Resumes a paused lane; the gateway refuses a lane that is not paused. */
+export function resumeFactoryLane(id: string): Promise<FactoryLaneResponse> {
+  return writeAction<FactoryLaneResponse>(laneUrl(id, "/resume"));
+}
+
+/** Sends one prompt into the lane leader's conversation. Steering writes no lane state. */
+export function steerFactoryLane(id: string, request: FactorySteerLaneRequest): Promise<FactoryLaneSteerResponse> {
+  return writeJson<FactoryLaneSteerResponse>(laneUrl(id, "/steer"), "POST", request);
+}
+
+/** Pauses the lane when it is at work and answers the navigation target that opens its leader as a session. */
+export function takeoverFactoryLane(id: string): Promise<FactoryLaneTakeoverResponse> {
+  return writeAction<FactoryLaneTakeoverResponse>(laneUrl(id, "/takeover"));
+}
+
+/** The Decision Inbox: every card the ledger holds, open ones first in the queue's own order. */
+export function fetchFactoryDecisions(signal?: AbortSignal): Promise<FactoryDecisionListResponse> {
+  return fetchJson<FactoryDecisionListResponse>(`${FACTORY_URL}/decisions`, undefined, signal);
+}
+
+/** Answers one card; the `requestId` makes a resend of the same answer idempotent at the gateway. */
+export function answerFactoryDecision(id: string, request: FactoryAnswerDecisionRequest): Promise<FactoryAnswerDecisionResponse> {
+  return writeJson<FactoryAnswerDecisionResponse>(`${FACTORY_URL}/decisions/${encodeURIComponent(id)}/answer`, "POST", request);
+}
+
+/** Compiles one session's transcript into a draft spec with HUI's utility model; nothing starts and nothing is stored. */
+export function compileFactoryDraftSpec(request: FactoryDraftSpecRequest): Promise<FactoryDraftSpecResponse> {
+  return writeJson<FactoryDraftSpecResponse>(`${FACTORY_URL}/draft-spec`, "POST", request);
+}
+
+/** One pending draft for the confirmation dialog; reading it claims and dismisses nothing. */
+export function fetchFactoryDraft(id: string, signal?: AbortSignal): Promise<FactoryDraftResponse> {
+  return fetchJson<FactoryDraftResponse>(`${FACTORY_URL}/drafts/${encodeURIComponent(id)}`, undefined, signal);
+}
+
+/** The follow-ups every visible lane raised, the leader's promoted ones first; `group` narrows the list. */
+export function fetchFactoryFollowups(group?: string, signal?: AbortSignal): Promise<FactoryFollowupListResponse> {
+  const query = group?.trim() ? `?${new URLSearchParams({ group: group.trim() })}` : "";
+  return fetchJson<FactoryFollowupListResponse>(`${FACTORY_URL}/followups${query}`, undefined, signal);
+}
+
+/** Settles one follow-up as promoted; promoting an already promoted one answers the recorded promotion. */
+export function promoteFactoryFollowup(id: string): Promise<FactoryFollowupResponse> {
+  return writeJson<FactoryFollowupResponse>(followupUrl(id, "/promote"), "POST", {});
+}
+
+/** Drops one follow-up the operator does not want; a promoted one answers 409. */
+export function dismissFactoryFollowup(id: string): Promise<FactoryFollowupResponse> {
+  return writeJson<FactoryFollowupResponse>(followupUrl(id, "/dismiss"), "POST", {});
+}
+
+/** Hands one follow-up to an existing lane, or starts a new lane from it when the request names none. */
+export function assignFactoryFollowup(id: string, request: FactoryAssignFollowupRequest = {}): Promise<FactoryFollowupAssignResponse> {
+  return writeJson<FactoryFollowupAssignResponse>(followupUrl(id, "/assign"), "POST", request);
+}
+
+/** The pipelines the factory resolves, lowest precedence first; `cwd` adds a repository's own and `group` checks its binding. */
+export function fetchFactoryPipelines(
+  query: { cwd?: string; group?: string } = {},
+  signal?: AbortSignal,
+): Promise<FactoryPipelineListResponse> {
+  const params = new URLSearchParams();
+  if (query.cwd) params.set("cwd", query.cwd);
+  if (query.group) params.set("group", query.group);
+  const search = params.toString();
+  return fetchJson<FactoryPipelineListResponse>(`${FACTORY_URL}/pipelines${search ? `?${search}` : ""}`, undefined, signal);
+}
+
+/** The configured worker pools; a missing workers file answers the implicit `default` pool. */
+export function fetchFactoryWorkerPools(signal?: AbortSignal): Promise<FactoryWorkerPoolListResponse> {
+  return fetchJson<FactoryWorkerPoolListResponse>(`${FACTORY_URL}/worker-pools`, undefined, signal);
+}
+
+/** Replaces the pools in `workers.yaml`; the gateway validates strictly and answers the normalized list. */
+export function saveFactoryWorkerPools(request: FactoryWorkerPoolsUpdateRequest): Promise<FactoryWorkerPoolListResponse> {
+  return writeJson<FactoryWorkerPoolListResponse>(`${FACTORY_URL}/worker-pools`, "PUT", request);
+}
+
+/** Picks the worker one lane would run on, with the reason and the candidates it weighed. */
+export function selectFactoryWorker(request: FactorySelectWorkerRequest = {}): Promise<FactoryWorkerSelection> {
+  return writeJson<FactoryWorkerSelection>(`${FACTORY_URL}/worker-pools/select`, "POST", request);
+}
+
+/** Ensures General Chief's conversation exists and answers it with the bounded digest it reads. No body is sent. */
+export function ensureFactoryChief(): Promise<FactoryChiefResponse> {
+  return writeAction<FactoryChiefResponse>(`${FACTORY_URL}/chief`);
+}
+
+/** Agent Crew telemetry: one row per live subagent across the lanes still in hand. */
+export function fetchFactoryCrew(signal?: AbortSignal): Promise<FactoryCrewResponse> {
+  return fetchJson<FactoryCrewResponse>(`${FACTORY_URL}/crew`, undefined, signal);
+}
+
+/** One repository's distilled memory file; `:repo` takes a memory key, an `owner/name` or a directory path. */
+export function fetchFactoryMemory(repo: string, signal?: AbortSignal): Promise<FactoryProjectMemoryResponse> {
+  return fetchJson<FactoryProjectMemoryResponse>(`${FACTORY_URL}/memory/${encodeURIComponent(repo)}`, undefined, signal);
+}

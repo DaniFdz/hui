@@ -1,30 +1,35 @@
 /**
- * One card for the tools a turn used: a mark stack and a live "Using N tools" header that settles to "Used N tools",
- * and one row per call with the call in plain words, its result size and its status. Opening a row draws that tool's
- * own card body (read, command or codemode), so a call's detail keeps living where it already did. Presentation only:
- * the transcript still owns the order and the data, and a call without a known phrasing falls back to its name.
+ * The tool row helpers and card bodies the activity trail draws from: a call's own words in its tense (done and
+ * running), its result size, its icon or emoji and its command's binary, the reference chips its summary line carries,
+ * and the tool's own card body (read, command, codemode or generic) that a step row opens. A call without a card of its
+ * own draws the generic body's Input and Output blocks, whose coloured JSON, per-section copy buttons and capped code
+ * block are adapted from affectUI's Tool Call Card. The legacy call-group renderers (`renderToolCallGroup`,
+ * `renderToolMarks` and `renderToolChips`) stay exported for the tests that still cover their wording; the activity
+ * trail owns the steps and sources. Presentation only: the transcript owns the order and the data, and a call without
+ * a known phrasing falls back to its name.
  */
 import { html, nothing, type TemplateResult } from "lit";
-import { brandMarks, icons } from "../../lib/icons.ts";
-import type { TranscriptItem } from "../../api/sessions.ts";
+import { icons } from "../../lib/icons.ts";
+import { CLI_MARKS, KIND_GLYPHS } from "../../lib/tool-marks.ts";
+import { activityDuration, toolReferenceLabel, toolReferences, type ToolReference } from "../../lib/activity-trail.ts";
+import { foldClosed } from "../../lib/fold-motion.ts";
+import {
+  COMMAND_TOOLS, EDIT_TOOLS, FETCH_TOOLS, READ_TOOLS, SEARCH_TOOLS, WEB_SEARCH_TOOLS, WRITE_TOOLS,
+  type ToolItem,
+} from "../../lib/tool-kinds.ts";
 import { readToolPresentation, commandToolPresentation, codemodeToolPresentation, toolFilePath } from "../../lib/tool-cards.ts";
-import { renderReadToolBody } from "./read-tool-card.ts";
+import { toolDisplayValue } from "../../lib/json-display.ts";
+import "../../components/tool-code-block.ts";
+import { renderReadToolBody, renderToolFileReference } from "./read-tool-card.ts";
 import { renderCommandToolBody } from "./command-tool-card.ts";
 import { renderCodemodeToolBody } from "./codemode-tool-card.ts";
+import "../../components/session-ref.ts";
 
-export type ToolItem = Extract<TranscriptItem, { kind: "tool" }>;
+export type { ToolItem };
 
 /** Where the gateway serves a user's icon files (server/tool-icons.ts). The browser only builds the URL; it never
  * reads a path, and an unset or unknown file falls back to the next mark. */
 const TOOL_ICON_BASE = "/__hui/tool-icons/";
-
-const READ_TOOLS = new Set(["read", "read_file", "readfile", "notebookread", "notebook_read"]);
-const EDIT_TOOLS = new Set(["edit", "edit_file", "apply_patch", "multiedit", "multi_edit"]);
-const WRITE_TOOLS = new Set(["write", "write_file", "create_file", "file_write"]);
-const SEARCH_TOOLS = new Set(["grep", "glob", "find", "search", "code_search", "ripgrep", "rg"]);
-const COMMAND_TOOLS = new Set(["bash", "shell", "exec", "run_command", "run_terminal_cmd", "command", "terminal"]);
-const FETCH_TOOLS = new Set(["web_fetch", "webfetch", "fetch"]);
-const WEB_SEARCH_TOOLS = new Set(["web_search", "websearch"]);
 
 function toolArgs(item: ToolItem): Record<string, unknown> {
   return item.args && typeof item.args === "object" && !Array.isArray(item.args) ? item.args as Record<string, unknown> : {};
@@ -96,6 +101,12 @@ export function toolCallLabel(item: ToolItem): { done: string; running: string }
   return { done: `Used ${readable}`, running: `Using ${readable}` };
 }
 
+/** The one call a live trail names: its own sentence in the tense its status calls for, by the row's own rule. */
+export function currentCallLabel(item: ToolItem): string {
+  const label = toolCallLabel(item);
+  return (item.status ?? "running") === "running" ? label.running : label.done;
+}
+
 /** The quiet result size before the status: how many lines, matches or rows came back. Only what the output itself
  * proves; an unknown tool gets none rather than a guess. */
 export function toolCallMeta(item: ToolItem): string | undefined {
@@ -106,6 +117,11 @@ export function toolCallMeta(item: ToolItem): string | undefined {
   }
   const output = item.output?.trimEnd() ?? "";
   if (!output) return undefined;
+  // A bot's chat search answers in lines of its memory, `id+1|…`: its header and limit notes are not results.
+  if (name === "search_chat") {
+    const hits = output.split("\n").filter((line) => /^\d+\+1\|/u.test(line)).length;
+    return hits ? `${hits} result${hits === 1 ? "" : "s"}` : undefined;
+  }
   const lines = output.split("\n").filter((line) => line.trim()).length;
   // Only a read's output is the file; an edit or write returns a confirmation, whose line count says nothing.
   if (READ_TOOLS.has(name)) return `${lines} line${lines === 1 ? "" : "s"}`;
@@ -117,6 +133,8 @@ export function toolCallMeta(item: ToolItem): string | undefined {
 
 type ToolKind = "read" | "command" | "codemode" | "edit" | "search" | "web" | "other";
 
+/** The card's own kind, which is about the mark a row shows rather than what a trail counts (`lib/tool-kinds.ts`: a
+ * browse of a page is its own globe there, and a codemode script is one other call). */
 function toolKind(item: ToolItem): ToolKind {
   const name = item.name.trim().toLowerCase();
   if (READ_TOOLS.has(name)) return "read";
@@ -129,37 +147,13 @@ function toolKind(item: ToolItem): ToolKind {
 }
 
 const KIND_ICON: Record<ToolKind, TemplateResult> = {
-  read: icons.fileText,
-  command: icons.squareTerminal,
+  read: KIND_GLYPHS.read,
+  command: KIND_GLYPHS.run,
   codemode: icons.zap,
-  edit: icons.edit,
-  search: icons.search,
-  web: icons.globe,
-  other: icons.wrench,
-};
-
-/** A command's own mark, by the CLI it runs: the binary's name is the only signal the transcript carries. `color` is
- * the tool's own brand tint; a CLI without one keeps the row's muted ink. */
-type ToolMark = { glyph: TemplateResult; color?: string };
-const CLI_ICONS: Record<string, ToolMark> = {
-  git: { glyph: brandMarks.github, color: "#e6edf3" }, gh: { glyph: brandMarks.github, color: "#e6edf3" },
-  npm: { glyph: icons.box, color: "#cb3837" }, pnpm: { glyph: icons.box, color: "#f9ad00" },
-  yarn: { glyph: icons.box, color: "#2c8ebb" }, bun: { glyph: icons.box, color: "#fbf0df" },
-  node: { glyph: icons.box, color: "#5fa04e" }, deno: { glyph: icons.box, color: "#a3e635" },
-  docker: { glyph: icons.box, color: "#2496ed" }, podman: { glyph: icons.box, color: "#c084fc" },
-  curl: { glyph: icons.globe, color: "#4aa8ff" }, wget: { glyph: icons.globe, color: "#4aa8ff" }, http: { glyph: icons.globe, color: "#4aa8ff" },
-  grep: { glyph: icons.search }, rg: { glyph: icons.search }, ag: { glyph: icons.search },
-  cat: { glyph: icons.fileText }, head: { glyph: icons.fileText }, tail: { glyph: icons.fileText }, less: { glyph: icons.fileText }, bat: { glyph: icons.fileText },
-  ls: { glyph: icons.folder }, find: { glyph: icons.folder }, tree: { glyph: icons.folder },
-  make: { glyph: icons.wrench }, cmake: { glyph: icons.wrench }, cargo: { glyph: icons.wrench, color: "#dea584" },
-  go: { glyph: icons.wrench, color: "#00add8" }, tsc: { glyph: icons.wrench },
-  vitest: { glyph: icons.wrench, color: "#8fbf3f" }, jest: { glyph: icons.wrench, color: "#c21325" }, pytest: { glyph: icons.wrench, color: "#0a9edc" },
-  kubectl: { glyph: brandMarks.kubernetes, color: "#326ce5" }, k9s: { glyph: brandMarks.kubernetes, color: "#326ce5" },
-  minikube: { glyph: brandMarks.kubernetes, color: "#326ce5" }, kind: { glyph: brandMarks.kubernetes, color: "#326ce5" },
-  kustomize: { glyph: brandMarks.kubernetes, color: "#326ce5" },
-  helm: { glyph: icons.plug, color: "#277a9f" },
-  terraform: { glyph: icons.plug, color: "#a78bfa" }, aws: { glyph: icons.plug, color: "#ff9900" },
-  gcloud: { glyph: icons.plug, color: "#4285f4" }, ssh: { glyph: icons.plug }, rsync: { glyph: icons.plug },
+  edit: KIND_GLYPHS.edit,
+  search: KIND_GLYPHS.search,
+  web: KIND_GLYPHS.web,
+  other: KIND_GLYPHS.other,
 };
 
 const COMMAND_WRAPPERS = new Set(["sudo", "time", "env", "command", "nohup", "nice", "stdbuf"]);
@@ -229,7 +223,7 @@ export function toolIconName(item: ToolItem, icons: Readonly<Record<string, stri
 function toolIcon(item: ToolItem): { key: string; glyph: TemplateResult; color?: string } {
   if (toolKind(item) === "command") {
     const binary = commandBinary(item);
-    const mark = CLI_ICONS[binary];
+    const mark = CLI_MARKS[binary];
     if (mark) return { key: `cli:${binary === "gh" ? "git" : binary}`, ...mark };
     return { key: "cli", glyph: icons.squareTerminal };
   }
@@ -238,6 +232,20 @@ function toolIcon(item: ToolItem): { key: string; glyph: TemplateResult; color?:
 }
 
 type Status = "running" | "succeeded" | "failed";
+
+/** What each call proved, remembered per item object: a live turn redraws once a second, and scanning every row's
+ * arguments and output again on each of those redraws is what a long trail cannot afford. A new item object (a call that
+ * changed) has no entry and is read then. Every reference the call proved is kept, so the caller filters and caps them
+ * and a drop never lets a reference the caller would reject take one of the chip slots. */
+const REFERENCES = new WeakMap<ToolItem, ToolReference[]>();
+
+function provenReferences(item: ToolItem): ToolReference[] {
+  const remembered = REFERENCES.get(item);
+  if (remembered) return remembered;
+  const references = toolReferences(item, Infinity);
+  REFERENCES.set(item, references);
+  return references;
+}
 
 function statusOf(item: ToolItem): Status {
   if (item.failed || item.status === "failed") return "failed";
@@ -250,40 +258,71 @@ function statusGlyph(status: Status) {
   return html`<span class="tool-call-row__status tool-call-row__status--done" role="img" aria-label="Done">${icons.check}</span>`;
 }
 
-/** The tool's own body when it has one; otherwise the arguments and output as the generic card shows them. */
-export function renderToolBody(item: ToolItem, onCopy: (text: string, key: string) => void): TemplateResult {
-  if (readToolPresentation(item)) return renderReadToolBody(item, { onCopy: (text) => Promise.resolve(onCopy(text, `tool-${item.id}`) as unknown as boolean) });
-  if (commandToolPresentation(item)) return renderCommandToolBody(item, { onCopy: (text) => Promise.resolve(onCopy(text, `tool-${item.id}`) as unknown as boolean) });
-  if (codemodeToolPresentation(item)) return renderCodemodeToolBody(item, { onCopy: (text) => Promise.resolve(onCopy(text, `tool-${item.id}`) as unknown as boolean) });
-  return html`<div class="chat-tool-msg-body"><div class="chat-tool-card">
-    <div class="chat-tool-card__header"><span class="chat-tool-card__detail">${item.name}</span>
-      ${item.output !== undefined ? html`<div class="chat-tool-card__actions"><button type="button" class="chat-copy-btn" aria-label="Copy output" title="Copy output" @click=${() => onCopy(item.output ?? "", `tool-${item.id}`)}>${icons.copy}</button></div>` : nothing}
-    </div>
-    ${item.args !== undefined ? html`<section class="chat-tool-card__block"><div class="chat-tool-card__block-header"><span class="chat-tool-card__block-label">Input</span></div><pre class="chat-tool-card__block-content"><code>${typeof item.args === "string" ? item.args : JSON.stringify(item.args, null, 2)}</code></pre></section>` : nothing}
-    ${item.output !== undefined ? html`<section class="chat-tool-card__block"><div class="chat-tool-card__block-header"><span class="chat-tool-card__block-label">Output</span></div><pre class="chat-tool-card__block-content"><code>${item.output || "No output"}</code></pre></section>` : nothing}
-  </div></div>`;
-}
-
 export type ToolCallGroupOptions = {
-  /** Marks the card as the one row id, so its open state survives a re-render. */
-  id: string;
+  /** Whether the run's own disclosure is open. The trail that holds it opens it with itself. */
   expanded: boolean;
   onToggle: (open: boolean) => void;
-  /** Why the group is open: one of its calls is open, or it is still working. */
+  /** Marks a row as the one row id, so its open state survives a re-render. */
   expansionId: (item: ToolItem) => string;
   expandedIds: ReadonlySet<string>;
   onRowToggle: (expansionId: string, open: boolean) => void;
   onCopy: (text: string, key: string) => void;
+  /** Which copy key the screen just copied, so that section's button shows its check and Copied label. */
+  copiedId?: string;
   /** `chat.toolMarks`: the user's own emoji per CLI or tool name, over the built-in set. */
   marks?: Readonly<Record<string, string>>;
   /** `chat.toolIcons`: the user's own image per CLI or tool name; it wins over an emoji or SVG mark. */
   icons?: Readonly<Record<string, string>>;
 };
 
-/** The tool calls of one activity row as one card. */
-export function renderToolCallGroup(items: readonly ToolItem[], options: ToolCallGroupOptions): TemplateResult {
-  const running = items.some((item) => statusOf(item) === "running");
-  const tools = items.length;
+/** The one mark of a reference chip: the file the call named, the pull request or issue it printed, or the session. */
+function renderReferenceChip(reference: ToolReference): TemplateResult {
+  if (reference.kind === "file") return html`<span class="tool-call-chip tool-call-chip--file">${renderToolFileReference(reference.path)}</span>`;
+  if (reference.kind === "session") {
+    // No child expression: the element writes the text it shows (`components/session-ref.ts`), and a Lit child part a
+    // chip's own `replaceChildren` would eject leaves Lit holding a marker with no parent, which throws on the next
+    // render of the transcript.
+    return html`<hui-session-ref class="tool-call-chip tool-call-chip--session" data-query=${reference.query}></hui-session-ref>`;
+  }
+  return html`<a class="tool-call-chip ${reference.kind === "pull" ? "tool-call-chip--pr" : "tool-call-chip--issue"}" href=${reference.href}
+    target="_blank" rel="noopener">${toolReferenceLabel(reference)}</a>`;
+}
+
+/** A chip's identity across the calls of one stretch: two calls that named the same file, link or session draw one. */
+function chipKey(reference: ToolReference): string {
+  if (reference.kind === "file") return `file:${reference.path}`;
+  if (reference.kind === "session") return `session:${reference.query}`;
+  return `link:${reference.href}`;
+}
+
+/** The chips a stretch's summary line carries straight from the references it already proved, in order and capped: the
+ * activity trail passes `lib/reasoning-summary.ts`'s deduplicated, filtered sources, so nothing is scanned twice. */
+export function renderReferenceChips(references: readonly ToolReference[], limit = 3): TemplateResult[] {
+  return references.slice(0, Math.max(0, Math.floor(limit))).map(renderReferenceChip);
+}
+
+/** The chips a stretch's calls proved, in transcript order, deduplicated and capped: the trail's summary carries them,
+ * so what a fold touched is read while it is closed. A call's own data is read once and reused by every redraw, and
+ * `keep` drops the references that would go nowhere before they take a slot. */
+export function renderToolChips(items: readonly ToolItem[], limit = 3, keep?: (reference: ToolReference) => boolean): TemplateResult[] {
+  const chips: TemplateResult[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    for (const reference of provenReferences(item)) {
+      if (keep && !keep(reference)) continue;
+      const key = chipKey(reference);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      chips.push(renderReferenceChip(reference));
+      if (chips.length >= limit) return chips;
+    }
+  }
+  return chips;
+}
+
+/** The distinct marks of the calls a trail holds, at most four and then `+N`: the CLI for a command, the kind for
+ * every other tool. It stays in the collapsed header, so a custom icon file shows without opening anything. */
+export function renderToolMarks(items: readonly ToolItem[], options: Pick<ToolCallGroupOptions, "marks" | "icons">): TemplateResult {
   const custom = options.marks ?? {};
   const iconsByName = options.icons ?? {};
   const distinct = new Map<string, { glyph: TemplateResult; color?: string; emoji?: string; icon?: string }>();
@@ -297,46 +336,96 @@ export function renderToolCallGroup(items: readonly ToolItem[], options: ToolCal
     });
   }
   const kinds = [...distinct];
-  const marks = kinds.slice(0, 4).map(([key, mark]) => html`<span class="tool-call-group__mark" title=${key.replace(/^cli:/u, "")}
+  return html`<span class="tool-call-group__marks" aria-hidden="true">${kinds.slice(0, 4).map(([key, mark]) => html`<span class="tool-call-group__mark" title=${key.replace(/^cli:/u, "")}
     style=${mark.color ? `--tool-mark:${mark.color}` : nothing}>${mark.icon
       ? html`<img class="tool-call-group__icon" data-testid="tool-mark-icon" src=${`${TOOL_ICON_BASE}${encodeURIComponent(mark.icon)}`} alt="" />`
-      : mark.emoji ? html`<span class="tool-call-group__emoji" aria-hidden="true">${mark.emoji}</span>` : mark.glyph}</span>`);
+      : mark.emoji ? html`<span class="tool-call-group__emoji" aria-hidden="true">${mark.emoji}</span>` : mark.glyph}</span>`)}${kinds.length > 4 ? html`<span class="tool-call-group__mark tool-call-group__mark--more">+${kinds.length - 4}</span>` : nothing}</span>`;
+}
+
+/** One row for one call, in the order the run holds it. Only the row's own toggle opens its body, so the button keeps
+ * its one label and the body waits for the reader who asked for it. */
+function renderToolCallRow(item: ToolItem, options: ToolCallGroupOptions): TemplateResult {
+  const custom = options.marks ?? {};
+  const iconsByName = options.icons ?? {};
+  const status = statusOf(item);
+  const label = toolCallLabel(item);
+  // A settled call reports its own measurement beside whatever its output proved; a running one has not measured itself.
+  const measured = status === "running" ? undefined : activityDuration(item.metrics?.durationMs);
+  const meta = [toolCallMeta(item), measured].filter(Boolean).join(" · ") || undefined;
+  const expansionId = options.expansionId(item);
+  const open = options.expandedIds.has(expansionId);
+  const title = status === "running" ? label.running : label.done;
+  const icon = toolIcon(item);
+  const emoji = toolEmoji(item, custom);
+  const iconName = toolIconName(item, iconsByName);
+  return html`<div class="tool-call-row" data-status=${status}>
+    <button type="button" class=${open ? "tool-call-row__toggle is-open" : "tool-call-row__toggle"} aria-expanded=${String(open)}
+      @click=${() => options.onRowToggle(expansionId, !open)}>
+      <span class="tool-call-row__icon${iconName ? " tool-call-row__icon--image" : emoji ? " tool-call-row__icon--emoji" : icon.color ? " tool-call-row__icon--brand" : ""}"
+        style=${icon.color ? `--tool-mark:${icon.color}` : nothing} aria-hidden="true">${iconName
+          ? html`<img class="tool-call-row__icon-img" data-testid="tool-icon" src=${`${TOOL_ICON_BASE}${encodeURIComponent(iconName)}`} alt="" />`
+          : emoji ?? icon.glyph}</span>
+      <span class=${status === "running" ? "tool-call-row__title tool-call-row__title--live" : "tool-call-row__title"}>${title}</span>
+      ${meta ? html`<span class="tool-call-row__meta">${meta}</span>` : nothing}
+      ${statusGlyph(status)}
+      <span class="tool-call-row__chevron" aria-hidden="true">${icons.chevronDown}</span>
+    </button>
+    ${open ? renderToolBody(item, options.onCopy, options.copiedId) : nothing}
+  </div>`;
+}
+
+/** The tool calls of one run as one card of their own, the card the base app drew for a turn's calls. Its header names
+ * the run and its marks; its rows wait for its own open, which the trail gives it when the trail opens. */
+export function renderToolCallGroup(items: readonly ToolItem[], options: ToolCallGroupOptions): TemplateResult {
+  const running = items.some((item) => statusOf(item) === "running");
+  const tools = items.length;
   return html`<div class="tool-call-group">
     <details class="tool-call-group__disclosure" .open=${options.expanded}
       @toggle=${(event: Event) => options.onToggle((event.currentTarget as HTMLDetailsElement).open)}>
-      <summary class="tool-call-group__head">
-        <span class="tool-call-group__marks" aria-hidden="true">${marks}${kinds.length > 4 ? html`<span class="tool-call-group__mark tool-call-group__mark--more">+${kinds.length - 4}</span>` : nothing}</span>
+      <summary class="tool-call-group__head" @click=${(event: Event) => foldClosed((event.currentTarget as Element).closest("details"), event)}>
+        ${renderToolMarks(items, options)}
         <span class=${running ? "tool-call-group__label tool-call-group__label--live" : "tool-call-group__label"}>${running ? "Using" : "Used"} ${tools} ${tools === 1 ? "tool" : "tools"}</span>
         ${running ? html`<span class="tool-call-group__spin" aria-hidden="true"></span>` : nothing}
         <span class="tool-call-group__chevron" aria-hidden="true">${icons.chevronDown}</span>
       </summary>
-      ${options.expanded ? html`<div class="tool-call-group__rows">
-        ${items.map((item) => {
-          const status = statusOf(item);
-          const label = toolCallLabel(item);
-          const meta = toolCallMeta(item);
-          const expansionId = options.expansionId(item);
-          const open = options.expandedIds.has(expansionId);
-          const title = status === "running" ? label.running : label.done;
-          const icon = toolIcon(item);
-          const emoji = toolEmoji(item, custom);
-          const iconName = toolIconName(item, iconsByName);
-          return html`<div class="tool-call-row" data-status=${status}>
-            <button type="button" class=${open ? "tool-call-row__toggle is-open" : "tool-call-row__toggle"} aria-expanded=${String(open)}
-              @click=${() => options.onRowToggle(expansionId, !open)}>
-              <span class="tool-call-row__icon${iconName ? " tool-call-row__icon--image" : emoji ? " tool-call-row__icon--emoji" : icon.color ? " tool-call-row__icon--brand" : ""}"
-                style=${icon.color ? `--tool-mark:${icon.color}` : nothing} aria-hidden="true">${iconName
-                  ? html`<img class="tool-call-row__icon-img" data-testid="tool-icon" src=${`${TOOL_ICON_BASE}${encodeURIComponent(iconName)}`} alt="" />`
-                  : emoji ?? icon.glyph}</span>
-              <span class=${status === "running" ? "tool-call-row__title tool-call-row__title--live" : "tool-call-row__title"}>${title}</span>
-              ${meta ? html`<span class="tool-call-row__meta">${meta}</span>` : nothing}
-              ${statusGlyph(status)}
-              <span class="tool-call-row__chevron" aria-hidden="true">${icons.chevronDown}</span>
-            </button>
-            ${open ? renderToolBody(item, options.onCopy) : nothing}
-          </div>`;
-        })}
-      </div>` : nothing}
+      ${options.expanded ? html`<div class="tool-call-group__rows">${items.map((item) => renderToolCallRow(item, options))}</div>` : nothing}
     </details>
   </div>`;
 }
+
+/** A section header's copy button: HUI's copy presentation with its own label and copied state, never a native title. */
+function blockCopyButton(label: string, text: string, key: string, copiedId: string | undefined, onCopy: (text: string, key: string) => void): TemplateResult {
+  const copied = copiedId === key;
+  const name = copied ? "Copied" : label;
+  return html`<button type="button" class="chat-copy-btn chat-tool-card__block-copy" data-copy-state=${copied ? "copied" : "idle"}
+    aria-label=${name} data-hui-tooltip=${name} @click=${() => onCopy(text, key)}>${copied ? icons.check : icons.copy}</button>`;
+}
+
+/** A tool without its own card: its name, then Input and Output as coloured, capped blocks with a copy button each. */
+function renderGenericToolBody(item: ToolItem, onCopy: (text: string, key: string) => void, copiedId?: string): TemplateResult {
+  const path = toolFilePath(item);
+  const input = item.args !== undefined ? toolDisplayValue(item.args) : undefined;
+  const output = item.output !== undefined ? (item.output ? toolDisplayValue(item.output) : { text: "No output", json: false }) : undefined;
+  const inputKey = `tool-${item.id}:input`;
+  const outputKey = `tool-${item.id}:output`;
+  return html`<div class="chat-tool-msg-body" data-testid="tool-call-body"><div class="chat-tool-card chat-tool-card--generic">
+    <div class="chat-tool-card__header"><span class="chat-tool-card__detail">${item.name}${path ? html` · ${renderToolFileReference(path)}` : nothing}</span></div>
+    ${input ? html`<section class="chat-tool-card__block">
+      <div class="chat-tool-card__block-header"><span class="chat-tool-card__block-label">Input</span>${blockCopyButton("Copy input", input.text, inputKey, copiedId, onCopy)}</div>
+      <hui-tool-code .text=${input.text} .json=${input.json}></hui-tool-code>
+    </section>` : nothing}
+    ${output ? html`<section class="chat-tool-card__block">
+      <div class="chat-tool-card__block-header"><span class="chat-tool-card__block-label">Output</span>${blockCopyButton("Copy output", item.output ? output.text : "", outputKey, copiedId, onCopy)}</div>
+      <hui-tool-code .text=${output.text} .json=${output.json}></hui-tool-code>
+    </section>` : nothing}
+  </div></div>`;
+}
+
+/** The tool's own body when it has one; otherwise the arguments and output as the generic card shows them. */
+export function renderToolBody(item: ToolItem, onCopy: (text: string, key: string) => void, copiedId?: string): TemplateResult {
+  if (readToolPresentation(item)) return renderReadToolBody(item, { onCopy: (text) => Promise.resolve(onCopy(text, `tool-${item.id}`) as unknown as boolean) });
+  if (commandToolPresentation(item)) return renderCommandToolBody(item, { onCopy: (text) => Promise.resolve(onCopy(text, `tool-${item.id}`) as unknown as boolean) });
+  if (codemodeToolPresentation(item)) return renderCodemodeToolBody(item, { onCopy: (text) => Promise.resolve(onCopy(text, `tool-${item.id}`) as unknown as boolean) });
+  return renderGenericToolBody(item, onCopy, copiedId);
+}
+

@@ -1,13 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { pickerRows } from "../picker-options.ts";
-import { formatCallTime, languageOptions, microphoneContext, microphoneErrorMessage } from "./voice.ts";
+import { formatCallTime, formatPause, languageOptions, medianPause, microphoneContext, microphoneErrorMessage } from "./voice.ts";
 
 test("call times read like a phone's", () => {
   assert.equal(formatCallTime(0), "0:00");
   assert.equal(formatCallTime(-5), "0:00");
   assert.equal(formatCallTime(65_400), "1:05");
   assert.equal(formatCallTime(3_725_000), "1:02:05");
+});
+
+test("a pause reads in milliseconds, and the call's median is the middle of what it measured", () => {
+  assert.equal(formatPause(410), "410 ms");
+  assert.equal(formatPause(409.6), "410 ms");
+  assert.equal(formatPause(-5), "0 ms");
+  assert.equal(medianPause([]), undefined, "nothing measured, nothing to show");
+  assert.equal(medianPause([900]), 900);
+  assert.equal(medianPause([900, 300, 600]), 600);
+  assert.equal(medianPause([500, 400]), 450, "an even count takes the middle of the two");
 });
 
 test("the language picker offers Auto, then Whisper's 100 languages by English name with their codes", () => {

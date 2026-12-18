@@ -11,8 +11,9 @@
  * records compaction summaries, tool-side model calls and imported history
  * outside the entries. That remainder is reported beside the dated totals,
  * without inventing dates. A ledger and its entry boundary are read together
- * so a concurrent reply cannot inflate the remainder. Nothing is persisted,
- * and provider billing stays outside this report.
+ * so a concurrent reply cannot inflate the remainder. What was counted is kept
+ * in `usage-cache.ts`, never a transcript body, and provider billing stays
+ * outside this report.
  *
  * Each time zone keeps a range-independent scan. Range, zone and filter changes
  * slice it; recorded activity and safely appended sessions read only newer
@@ -67,7 +68,7 @@ type Usage = { input: number; output: number; cacheRead: number; cacheWrite: num
 type Spend = { totalTokens: number; cost: number };
 
 /** A whole-session cost an extension measured, which replaces the sum of the session's recorded prices. */
-type CostReport = NonNullable<ReturnType<typeof sessionCostOf>>;
+export type CostReport = NonNullable<ReturnType<typeof sessionCostOf>>;
 
 type UsageLabel = { provider: string; model: string };
 
@@ -108,6 +109,12 @@ export type UsageScan = {
   readSessions: number;
 };
 
+/** Where a finished scan is kept, so the next gateway start continues from it instead of reading every history. */
+export type UsageScanCache = {
+  read(timeZone: string): Promise<{ scan: UsageScan; sessions: readonly SessionRecord[] } | undefined>;
+  write(timeZone: string, value: { scan: UsageScan; sessions: readonly SessionRecord[] }): Promise<void>;
+};
+
 function count(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
@@ -123,6 +130,10 @@ function stampOf(value: unknown): number | undefined {
 
 function yieldToEventLoop(): Promise<void> {
   return new Promise<void>((resolve) => setImmediate(resolve));
+}
+
+export function modelKeyOf(provider: string, model: string): string {
+  return `${provider}\u0000${model}`;
 }
 
 /** Records one created pull request against its history once, in the order it was first reported. */
@@ -350,7 +361,7 @@ export async function scanUsage(sessions: readonly SessionRecord[], timeZone: st
     bucket.lastActivityAt = Math.max(bucket.lastActivityAt, event.time);
     const eventLabel = event.label;
     if (event.usage && eventLabel) {
-      const key = `${eventLabel.provider}\u0000${eventLabel.model}`;
+      const key = modelKeyOf(eventLabel.provider, eventLabel.model);
       let model = bucket.models.get(key);
       if (!model) bucket.models.set(key, model = { provider: eventLabel.provider, model: eventLabel.model, metrics: emptyMetrics() });
       addEvent(model.metrics, event);
@@ -639,12 +650,15 @@ function canReuse(scan: UsageScan, before: readonly SessionRecord[], after: read
 export class UsageReports {
   #scans = new Map<string, { scan: UsageScan; stamp: string; sessions: readonly SessionRecord[] }>();
   #pending = new Map<string, { scan: Promise<UsageScan>; stamp: string; full: boolean }>();
+  #loaded = new Map<string, Promise<void>>();
   #registry: () => Promise<readonly SessionRecord[]>;
   #read: (sessions: readonly SessionRecord[], timeZone: string, previous?: UsageScan) => Promise<UsageScan>;
+  #cache: UsageScanCache | undefined;
 
-  constructor(registry: () => Promise<readonly SessionRecord[]>, read = scanUsage) {
+  constructor(registry: () => Promise<readonly SessionRecord[]>, read = scanUsage, cache?: UsageScanCache) {
     this.#registry = registry;
     this.#read = read;
+    this.#cache = cache;
   }
 
   async get(query: UsageQuery, refresh = false): Promise<UsageReport> {
@@ -653,6 +667,7 @@ export class UsageReports {
   }
 
   async #rescan(timeZone: string, sessions: readonly SessionRecord[], stamp: string, refresh: boolean): Promise<UsageScan> {
+    await this.#load(timeZone);
     for (;;) {
       const pending = this.#pending.get(timeZone);
       if (pending) {
@@ -663,12 +678,29 @@ export class UsageReports {
       const cached = this.#scans.get(timeZone);
       if (cached?.stamp === stamp && !refresh) return cached.scan;
       const previous = !refresh && cached && canReuse(cached.scan, cached.sessions, sessions) ? cached.scan : undefined;
-      const scan = this.#read(sessions, timeZone, previous).then((found) => {
+      const scan = this.#read(sessions, timeZone, previous).then(async (found) => {
         this.#scans.set(timeZone, { scan: found, stamp, sessions });
+        const written = this.#cache?.write(timeZone, { scan: found, sessions });
+        written?.catch(() => undefined);
+        // A full read is written before its report answers; a grown scan is saved in the background.
+        if (previous === undefined) await written;
         return found;
       }).finally(() => this.#pending.delete(timeZone));
       this.#pending.set(timeZone, { scan, stamp, full: !previous });
       return scan;
     }
+  }
+
+  #load(timeZone: string): Promise<void> {
+    if (!this.#cache) return Promise.resolve();
+    let loading = this.#loaded.get(timeZone);
+    if (!loading) {
+      loading = this.#cache.read(timeZone).then((held) => {
+        if (!held || this.#scans.has(timeZone)) return;
+        this.#scans.set(timeZone, { scan: held.scan, stamp: coverageStamp(held.sessions), sessions: held.sessions });
+      }).catch(() => undefined);
+      this.#loaded.set(timeZone, loading);
+    }
+    return loading;
   }
 }
