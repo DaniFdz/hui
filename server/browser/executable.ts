@@ -96,7 +96,9 @@ export function defaultExecutableProbe(): ExecutableProbe {
 
 /** Playwright's own Chromium (`npx playwright install chromium`), newest
  * revision first: the browser a container or a remote machine gets without a
- * system package (Ubuntu's `chromium` is a snap stub). */
+ * system package (Ubuntu's `chromium` is a snap stub). Playwright's older
+ * revisions keep the binary in `chrome-linux/chrome` and the current ones in
+ * `chrome-linux64/chrome`, so both layouts are read. */
 async function playwrightChromium(probe: ExecutableProbe): Promise<BrowserExecutable | undefined> {
   if (probe.platform !== "linux") return undefined;
   const root = probe.env["PLAYWRIGHT_BROWSERS_PATH"] || join(probe.home, ".cache", "ms-playwright");
@@ -107,8 +109,10 @@ async function playwrightChromium(probe: ExecutableProbe): Promise<BrowserExecut
     })
     .sort((a, b) => b.revision - a.revision);
   for (const { entry } of revisions) {
-    const path = join(root, entry, "chrome-linux", "chrome");
-    if (await probe.isExecutable(path)) return { path, name: "Chromium", source: "detected" };
+    for (const layout of ["chrome-linux", "chrome-linux64"]) {
+      const path = join(root, entry, layout, "chrome");
+      if (await probe.isExecutable(path)) return { path, name: "Chromium", source: "detected" };
+    }
   }
   return undefined;
 }

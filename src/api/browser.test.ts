@@ -84,6 +84,16 @@ test("view messages are validated before the pane uses them", () => {
   assert.deepEqual(parseBrowserViewMessage({ type: "action", tabId: "t2", text: "Clicked e2", point: { x: 5, y: "7" }, at: "now" }), {
     type: "action", tabId: "t2", text: "Clicked e2", at: "now",
   });
+  assert.deepEqual(parseBrowserViewMessage({ type: "action", tabId: "t2", kind: "click", text: "Clicked e2", at: "now" }), {
+    type: "action", tabId: "t2", kind: "click", text: "Clicked e2", at: "now",
+  }, "a step kind travels to the pane");
+  // An absent or non-string kind is left off rather than guessed.
+  assert.deepEqual(parseBrowserViewMessage({ type: "action", tabId: "t2", kind: "", text: "Clicked e2", at: "now" }), {
+    type: "action", tabId: "t2", text: "Clicked e2", at: "now",
+  });
+  const untypedKind = parseBrowserViewMessage({ type: "action", tabId: "t2", kind: 7, text: "Clicked e2", at: "now" });
+  assert.deepEqual(untypedKind, { type: "action", tabId: "t2", text: "Clicked e2", at: "now" });
+  assert.equal(Object.hasOwn(untypedKind!, "kind"), false, "a non-string kind leaves the field off");
   assert.deepEqual(parseBrowserViewMessage({ type: "action", tabId: "t2", text: "Clicked e2", point: { x: 5, y: 7 }, at: "now" })?.type, "action");
   for (const bad of [null, [], { type: "frame" }, { type: "action", tabId: "t1" }, { type: "action", tabId: "tab", text: "x" }]) {
     assert.equal(parseBrowserViewMessage(bad), undefined);

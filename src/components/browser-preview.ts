@@ -1,24 +1,30 @@
 /**
- * The agent's browser as a card in the transcript. It decides between streaming and a single snapshot from the turn
- * and the card's visibility; the browser itself and its frames stay with the gateway and the shared view controller.
+ * The agent's browser as a card in the transcript: the shared computer-use card (`components/computer-use.ts`)
+ * filled with the chat's wording. It decides between streaming and a single snapshot from the turn and the card's
+ * visibility; the browser itself and its frames stay with the gateway and the shared view controller. Selecting
+ * the page opens the conversation's browser view in the Work pane, and a tab waiting for the operator says so in
+ * the card and offers the way into that view.
+ *
+ * No decorators: the chat view (and so this module) also loads in Node tests.
  */
 import { html, nothing, type PropertyValues } from "lit";
-import { keyed } from "lit/directives/keyed.js";
 import { HuiElement } from "../lit/hui-element.ts";
 import { icons } from "../lib/icons.ts";
 import { connectBrowserView } from "../api/browser.ts";
 import { BrowserViewController } from "../controllers/browser-view-controller.ts";
-import { browserPreviewDisplay, handoffNotice, relativeTime } from "../lib/browser-view.ts";
-
-const CHIP_TEXT = { live: "Live", connecting: "Connecting…", closed: "Closed" } as const;
+import {
+  browserPreviewBadge, browserPreviewDisplay, browserStepIcon, frameRatio, handoffNotice,
+} from "../lib/browser-view.ts";
+import {
+  renderBrowserCursor, renderComputerUseCard, renderComputerUseFoot, type ComputerUseModel,
+} from "./computer-use.ts";
 
 /**
  * What the agent's browser shows, in the chat under its latest browser
  * activity. It streams while the agent's turn runs and the card is on screen,
  * then keeps the last frame; an idle card takes one fresh frame when it first
- * appears. Selecting it opens the conversation's browser view in the Work pane.
- * When a tab waits for the operator — the agent handed it over, or they took it — the card says so and opens that
- * view, where they can answer it.
+ * appears. Selecting the page opens the conversation's browser view in the
+ * Work pane (where the operator answers a tab waiting for them).
  *
  * No decorators: the chat view (and so this module) also loads in Node tests.
  */
@@ -28,6 +34,7 @@ export class BrowserPreview extends HuiElement {
     live: { type: Boolean },
     pending: { type: Boolean },
     visible: { type: Boolean },
+    model: { attribute: false },
     onExpand: { attribute: false },
     onScreen: { state: true },
     now: { state: true },
@@ -39,6 +46,8 @@ export class BrowserPreview extends HuiElement {
   declare pending: boolean;
   /** False while the chat pane itself is hidden. */
   declare visible: boolean;
+  /** The conversation's model, named in the card's head when it is known. */
+  declare model: ComputerUseModel | undefined;
   declare onExpand: (() => void) | undefined;
   /** Internal: the card intersects the viewport (with a margin). */
   declare onScreen: boolean;
@@ -58,6 +67,7 @@ export class BrowserPreview extends HuiElement {
     this.live = false;
     this.pending = false;
     this.visible = true;
+    this.model = undefined;
     this.onExpand = undefined;
     this.onScreen = false;
     this.now = Date.now();
@@ -110,41 +120,47 @@ export class BrowserPreview extends HuiElement {
     const display = browserPreviewDisplay({ view, frame, connection, live: this.live, pending: this.pending });
     if (display.body === "none") return nothing;
     const expand = this.onExpand;
-    const handoff = this.browser.view?.handoff;
+    const handoff = view?.handoff;
     const notice = handoff ? handoffNotice(handoff) : undefined;
-    const screen = frame
+    const badge = browserPreviewBadge(display, handoff);
+    const page = frame
       ? html`<img src=${frame.src} width=${frame.width} height=${frame.height} draggable="false"
-          alt=${`What the agent's browser shows: ${display.title}`} />
-        ${pointer ? keyed(pointer.key, html`<span class="hui-browser-pointer" aria-hidden="true" style=${`left:${pointer.left}%;top:${pointer.top}%`}></span>`) : nothing}`
-      : html`<span class="hui-browser-preview__loading" role="status"><span class="session-run-spinner" aria-hidden="true"></span>${this.pending ? "Opening the page…" : "Waiting for the page…"}</span>`;
-    return html`<div class="chat-assistant-attachment-card hui-browser-preview ${display.chip === "closed" ? "hui-browser-preview--closed" : ""}">
-      <div class="chat-assistant-attachment-card__header chat-assistant-attachment-card__header--preview hui-browser-preview__header">
-        <div class="chat-assistant-attachment-card__identity hui-browser-preview__identity">
-          <span class="hui-browser-preview__icon" aria-hidden="true">${icons.globe}</span>
-          <span class="chat-assistant-attachment-card__details">
-            <span class="chat-assistant-attachment-card__title" title=${display.title}>${display.title}</span>
-            ${display.url ? html`<span class="chat-assistant-attachment-card__meta hui-browser-preview__url" title=${display.url}>${display.url}</span>` : nothing}
-          </span>
-        </div>
-        <span class="chat-assistant-attachment-card__actions">
-          ${display.chip ? html`<span class="hui-browser-preview__chip hui-browser-preview__chip--${display.chip}">${display.chip === "live" ? html`<span class="hui-browser-preview__dot" aria-hidden="true"></span>` : nothing}${CHIP_TEXT[display.chip]}</span>` : nothing}
-          ${expand ? html`<button type="button" class="chat-assistant-attachment-card__action hui-browser-preview__expand" aria-label="Open browser view" data-hui-tooltip="Open browser view" @click=${expand}>${icons.panelRightOpen}</button>` : nothing}
-        </span>
-      </div>
-      ${expand && frame
-        ? html`<button type="button" class="hui-browser-preview__screen" aria-label=${`Open ${display.title} in the browser view`} @click=${expand}>${screen}</button>`
-        : html`<div class="hui-browser-preview__screen">${screen}</div>`}
-      ${handoff && notice
-        ? html`<div class="hui-browser-preview__handoff">
-            <span class="hui-browser-preview__handoff-text"><strong>${notice.lead}</strong> ${notice.detail}</span>
-            ${expand ? html`<button type="button" class="btn btn--sm" @click=${expand}>${handoff.by === "operator" ? "Open the view" : "Take over"}</button>` : nothing}
-          </div>`
-        : nothing}
-      ${action ? html`<div class="hui-browser-preview__footer">
-          <span class="hui-browser-preview__action" title=${action.text}>${action.text}</span>
-          <time datetime=${action.at}>${relativeTime(action.at, Math.max(this.now, Date.parse(action.at) || 0))}</time>
-        </div>` : nothing}
-    </div>`;
+            alt=${`What the agent's browser shows: ${display.title}`} />
+          ${pointer ? renderBrowserCursor(pointer) : nothing}`
+      : html`<span class="hui-cu__empty" role="status"
+          >${display.body === "loading" ? html`<span class="hui-cu__spin" aria-hidden="true"></span>` : nothing}${this.pending
+            ? "Opening the page…"
+            : "Waiting for the page…"}</span
+        >`;
+    // A tab waiting for the operator says so above the footer, with the way into the view where it can be answered.
+    const extra = handoff && notice
+      ? html`<div class="hui-cu__notice hui-cu__notice--handoff">
+          <p class="hui-cu__notice-text"><strong>${notice.lead}</strong> ${notice.detail}</p>
+          ${expand ? html`<button type="button" class="hui-cu__btn" @click=${expand}>${handoff.by === "operator" ? "Open the view" : "Take over"}</button>` : nothing}
+        </div>`
+      : undefined;
+    const open = expand
+      ? html`<button type="button" class="hui-cu__btn" @click=${expand}>${icons.panelRightOpen}<span>Open browser view</span></button>`
+      : undefined;
+    const foot = action || open
+      ? renderComputerUseFoot({
+          ...(action ? { step: { icon: browserStepIcon(action.kind), label: action.text, busy: display.chip === "live" && this.pending, time: { at: action.at, now: this.now } } } : {}),
+          ...(open ? { controls: open } : {}),
+        })
+      : undefined;
+    return renderComputerUseCard({
+      ...(this.model ? { model: this.model } : {}),
+      badge,
+      address: display.url || "about:blank",
+      ...(display.title ? { addressTooltip: display.title } : {}),
+      ratio: frameRatio(frame),
+      page,
+      // Only a frame opens the Work pane: the placeholder is a plain page, not a button.
+      ...(expand && frame ? { onPageClick: expand, pageLabel: `Open ${display.title} in the browser view` } : {}),
+      ...(extra ? { extra } : {}),
+      ...(foot ? { foot } : {}),
+      className: `hui-browser-preview ${display.chip === "closed" ? "hui-browser-preview--closed" : ""}`,
+    });
   }
 }
 

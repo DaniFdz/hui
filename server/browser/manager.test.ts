@@ -712,17 +712,19 @@ test("the live view follows the agent's tab, streams frames only while watched a
   assert.deepEqual([first.image[0], first.image[1]], [0xff, 0xd8], "frames are JPEG");
   assert.deepEqual([first.width, first.height], [1280, 800]);
   assert.equal(browser.activeScreencasts, 1);
+  assert.equal(actions.at(-1)?.kind, "open", "a narrated action names the browser action it narrates");
   assert.equal(actions.at(-1)?.text, `Opened ${origin}/form`);
 
   const greet = /button "Greet" \[ref=(e\d+)\]/u.exec(opened.text)![1]!;
   const before = frames.length;
   await call("alpha", { action: "act", kind: "click", ref: greet });
   const click = actions.find((action) => action.text.startsWith("Clicked"))!;
+  assert.equal(click.kind, "click", "an act reports the act kind");
   assert.match(click.text, /^Clicked e\d+ \(button "Greet"\)$/u);
   assert.ok(click.point && click.point.x > 0 && click.point.x < 1280 && click.point.y > 0 && click.point.y < 800, JSON.stringify(click.point));
   await until("a repaint after the click", () => frames.length > before);
   await call("alpha", { action: "snapshot" });
-  assert.equal(actions.at(-1)?.text, "Read the page");
+  assert.deepEqual([actions.at(-1)?.kind, actions.at(-1)?.text], ["snapshot", "Read the page"]);
 
   // Another conversation's tab gets its own window: alpha keeps painting and
   // never sees beta's tabs.
@@ -734,7 +736,7 @@ test("the live view follows the agent's tab, streams frames only while watched a
   await call("alpha", { action: "act", kind: "type", ref: name, text: "Live" });
   assert.ok(Date.now() - started < 3_000, "input is not delayed by a hidden tab");
   await until("a repaint in the first conversation", () => frames.length > typed);
-  assert.equal(actions.at(-1)?.text, "Typed 4 characters into e" + name.slice(1) + " (textbox \"Name\")");
+  assert.deepEqual([actions.at(-1)?.kind, actions.at(-1)?.text], ["type", "Typed 4 characters into e" + name.slice(1) + " (textbox \"Name\")"]);
 
   // A popup joins the conversation; following switches with the agent, and a
   // picked tab stays pinned until the operator follows again.
@@ -768,9 +770,9 @@ test("the live view follows the agent's tab, streams frames only while watched a
   });
   // A viewer that joins later learns the latest action at once, without a stale
   // click point, and before the page (a snapshot viewer leaves on its first frame).
-  assert.deepEqual(replayed, [{ tabId: popup, text: actions.at(-1)!.text, at: actions.at(-1)!.at }]);
+  assert.deepEqual(replayed, [{ tabId: popup, kind: "focus", text: actions.at(-1)!.text, at: actions.at(-1)!.at }]);
   assert.deepEqual(order, ["state", "action", "frame"]);
-  assert.equal(actions.at(-1)!.text, `Switched to ${popup}`);
+  assert.deepEqual([actions.at(-1)!.kind, actions.at(-1)!.text], ["focus", `Switched to ${popup}`]);
   browser.closeOwner("alpha");
   await until("the closed tabs to leave the view", () => other.at(-1)?.tabs.length === 0);
   assert.deepEqual(other.at(-1), { running: true, mode: "headless", tabs: [], current: null, watching: null, following: true, handoff: null });
