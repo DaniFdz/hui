@@ -3,6 +3,7 @@ import { beforeEach, test, vi } from "vitest";
 import * as sessionsApi from "./api/sessions.ts";
 import type { RuntimeCompaction, RuntimeQuestion, SessionGroup, SessionView, SubagentTaskView } from "./api/sessions.ts";
 import type { PowerStatus } from "./api/schema/power.ts";
+import type { ConnectorView } from "./api/connectors.ts";
 import type { ComposerController } from "./controllers/composer-controller.ts";
 import type { ConversationController } from "./controllers/conversation-controller.ts";
 import type { LaunchController } from "./controllers/launch-controller.ts";
@@ -961,6 +962,31 @@ test("the new group's chief checkbox is named by its label, not by the sentence 
   assert.match(label, /Create a Chief of Staff/u);
   assert.doesNotMatch(label, /A chief plans/u, "the description stays out of the control's accessible name");
   assert.match(dialog, /<span class="exec-approval-sub" id="group-action-chief-description">A chief plans and starts/u);
+});
+
+test("a group's default connectors are switch rows that follow each global default", () => {
+  const app = shell();
+  const internal = app as unknown as {
+    connectors: { connectors: ConnectorView[] };
+    groupDefaultConnectors: Record<string, boolean>;
+  };
+  internal.connectors.connectors = [
+    { id: "github", name: "GitHub", transport: "http", url: "https://api.githubcopilot.com/mcp/", defaultEnabled: false, state: "needs-auth" } as ConnectorView,
+    { id: "datadog", name: "Datadog", transport: "http", url: "https://mcp.datadoghq.com/api/unstable/mcp-server/mcp", defaultEnabled: true, state: "connected" } as ConnectorView,
+  ];
+  app.groupAction = { action: "defaults", group: { name: "Frontend", label: "Frontend", sessions: [] } };
+
+  const plain = text(app.renderGroupActionDialog());
+  assert.match(plain, /hui-switch class="settings-toggle" label=Default connector GitHub for group/u);
+  assert.match(plain, /hui-switch class="settings-toggle" label=Default connector Datadog for group/u);
+  assert.match(plain, /Sign-in required · Global default: off/u);
+  assert.match(plain, /Connected · Global default: on/u);
+  assert.doesNotMatch(plain, /Reset default connectors/u, "no override, so there is nothing to reset");
+
+  internal.groupDefaultConnectors = { github: true };
+  const overridden = text(app.renderGroupActionDialog());
+  assert.match(overridden, /Sign-in required · Group override · global default: off/u);
+  assert.match(overridden, /aria-label="Reset default connectors"/u);
 });
 
 test("Configure default prefix opens Settings → Worktrees at the branch prefix", () => {

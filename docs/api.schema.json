@@ -7626,6 +7626,25 @@
         }
       }
     },
+    "FactoryContextPart": {
+      "type": "object",
+      "required": [
+        "id",
+        "label",
+        "tokens"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "number"
+        }
+      }
+    },
     "FactoryCounts": {
       "type": "object",
       "required": [
@@ -7995,6 +8014,76 @@
         "priority": {
           "type": "number"
         },
+        "risk": {
+          "$ref": "#/$defs/FactoryDecisionRisk"
+        },
+        "confidence": {
+          "type": "number"
+        },
+        "type": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "reasoning": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryReviewField"
+          }
+        },
+        "bodyLabel": {
+          "type": "string"
+        },
+        "body": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FactoryReviewSegment"
+              }
+            }
+          ]
+        },
+        "format": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "text"
+            },
+            {
+              "type": "string",
+              "const": "code"
+            }
+          ]
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryReviewFile"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryReviewStep"
+          }
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "header": {
           "$ref": "#/$defs/FactoryDecisionHeader"
         },
@@ -8236,6 +8325,22 @@
         }
       }
     },
+    "FactoryDecisionRisk": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "high"
+        },
+        {
+          "type": "string",
+          "const": "medium"
+        },
+        {
+          "type": "string",
+          "const": "low"
+        }
+      ]
+    },
     "FactoryDraft": {
       "type": "object",
       "required": [
@@ -8392,6 +8497,9 @@
         "problem": {
           "type": "string"
         },
+        "fix": {
+          "type": "string"
+        },
         "severity": {
           "type": "string"
         },
@@ -8489,6 +8597,9 @@
           "type": "string"
         },
         "problem": {
+          "type": "string"
+        },
+        "fix": {
           "type": "string"
         },
         "severity": {
@@ -8675,6 +8786,18 @@
         },
         "worktree": {
           "$ref": "#/$defs/FactoryWorktreeRef"
+        },
+        "costUsd": {
+          "type": "number"
+        },
+        "leaderCostUsd": {
+          "type": "number"
+        },
+        "subagentCostUsd": {
+          "type": "number"
+        },
+        "totalTokens": {
+          "type": "number"
         },
         "createdAt": {
           "type": "string"
@@ -8875,6 +8998,12 @@
             "$ref": "#/$defs/FactoryTransition"
           }
         },
+        "timeline": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryLaneTimelineBlock"
+          }
+        },
         "currentStageStartedAt": {
           "type": "string"
         },
@@ -8886,6 +9015,18 @@
         },
         "worktree": {
           "$ref": "#/$defs/FactoryWorktreeRef"
+        },
+        "costUsd": {
+          "type": "number"
+        },
+        "leaderCostUsd": {
+          "type": "number"
+        },
+        "subagentCostUsd": {
+          "type": "number"
+        },
+        "totalTokens": {
+          "type": "number"
         },
         "waitingDecisionId": {
           "type": "string"
@@ -8923,6 +9064,75 @@
         },
         "target": {
           "$ref": "#/$defs/FactorySessionTarget"
+        }
+      }
+    },
+    "FactoryLaneTimelineBlock": {
+      "type": "object",
+      "required": [
+        "id",
+        "stageId",
+        "role",
+        "attempt",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "stageId": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "route": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "attempt": {
+          "type": "number"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "pending"
+            },
+            {
+              "type": "string",
+              "const": "running"
+            },
+            {
+              "type": "string",
+              "const": "waiting_decision"
+            },
+            {
+              "type": "string",
+              "const": "passed"
+            },
+            {
+              "type": "string",
+              "const": "failed"
+            }
+          ]
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "endedAt": {
+          "type": "string"
+        },
+        "durationMs": {
+          "type": "number"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "decisionId": {
+          "type": "string"
         }
       }
     },
@@ -9125,6 +9335,9 @@
         "problem": {
           "type": "string"
         },
+        "fix": {
+          "type": "string"
+        },
         "severity": {
           "type": "string"
         },
@@ -9243,6 +9456,129 @@
         },
         "updatedAt": {
           "type": "string"
+        }
+      }
+    },
+    "FactoryReviewField": {
+      "type": "object",
+      "required": [
+        "label",
+        "value"
+      ],
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FactoryReviewSegment"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "FactoryReviewFile": {
+      "type": "object",
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "added": {
+          "type": "number"
+        },
+        "removed": {
+          "type": "number"
+        },
+        "diff": {
+          "type": "string"
+        },
+        "start": {
+          "type": "number"
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryReviewFileFlag"
+          }
+        }
+      }
+    },
+    "FactoryReviewFileFlag": {
+      "type": "object",
+      "required": [
+        "line",
+        "note"
+      ],
+      "properties": {
+        "line": {
+          "type": "number"
+        },
+        "text": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryReviewFlag": {
+      "type": "object",
+      "required": [
+        "text",
+        "note"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryReviewSegment": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/FactoryReviewFlag"
+        }
+      ]
+    },
+    "FactoryReviewStep": {
+      "type": "object",
+      "required": [
+        "title"
+      ],
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "flag": {
+          "$ref": "#/$defs/FactoryReviewFlag"
         }
       }
     },
@@ -9396,6 +9732,33 @@
               "const": "failed"
             }
           ]
+        },
+        "role": {
+          "type": "string"
+        },
+        "route": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "number"
+        },
+        "costUsd": {
+          "type": "number"
+        },
+        "contextUsed": {
+          "type": "number"
+        },
+        "contextWindow": {
+          "type": "number"
+        },
+        "contextParts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryContextPart"
+          }
         },
         "worker": {
           "type": "string"
@@ -20902,6 +21265,7 @@
       "FactoryChiefResponse",
       "FactoryCloseLaneRequest",
       "FactoryCloseLaneResponse",
+      "FactoryContextPart",
       "FactoryCounts",
       "FactoryCreateLaneRequest",
       "FactoryCrewContextWindow",
@@ -20918,6 +21282,7 @@
       "FactoryDecisionImpact",
       "FactoryDecisionListResponse",
       "FactoryDecisionOption",
+      "FactoryDecisionRisk",
       "FactoryDraft",
       "FactoryDraftResponse",
       "FactoryDraftSpecRequest",
@@ -20936,6 +21301,7 @@
       "FactoryLaneSteerResponse",
       "FactoryLaneSummary",
       "FactoryLaneTakeoverResponse",
+      "FactoryLaneTimelineBlock",
       "FactoryLoopEvent",
       "FactoryNodeManifest",
       "FactoryNodeManifestCheck",
@@ -20946,6 +21312,12 @@
       "FactoryPipelineInfo",
       "FactoryPipelineListResponse",
       "FactoryProjectMemoryResponse",
+      "FactoryReviewField",
+      "FactoryReviewFile",
+      "FactoryReviewFileFlag",
+      "FactoryReviewFlag",
+      "FactoryReviewSegment",
+      "FactoryReviewStep",
       "FactorySelectWorkerRequest",
       "FactorySessionTarget",
       "FactoryStage",

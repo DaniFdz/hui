@@ -1370,6 +1370,20 @@ hui-math.markdown-math--inline .markdown-rich-embed__error {
 }
 .task-suggestion__jira-icon { display: inline-flex; color: #2684ff; }
 .task-suggestion__jira-icon svg { width: 13px; height: 13px; }
+.task-suggestion__actions .task-suggestion__factory:not(.task-suggestion__start--primary),
+:root[data-theme-mode="light"] .task-suggestion__actions .task-suggestion__factory:not(.task-suggestion__start--primary) {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--text-strong);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+.task-suggestion__actions .task-suggestion__factory:not(.task-suggestion__start--primary):hover:not(:disabled),
+.task-suggestion__actions .task-suggestion__factory:not(.task-suggestion__start--primary):focus-visible {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--text-strong);
+}
+.task-suggestion__factory-icon { display: inline-flex; color: var(--accent); }
+.task-suggestion__start--primary .task-suggestion__factory-icon { color: currentColor; }
+.task-suggestion__factory-icon svg { width: 14px; height: 14px; }
 .task-suggestion__start .hui-orbit { transform: scale(.7); }
 .task-suggestion__section {
   margin: 10px 0 4px; color: var(--muted); font-size: 11px; font-weight: 700;

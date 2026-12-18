@@ -135,6 +135,7 @@ export type FactoryNodeManifestEscalation = Static<typeof FactoryNodeManifestEsc
 export const FactoryNodeManifestFollowup = Type.Object({
   title: Type.String(),
   problem: Type.String(),
+  fix: Type.Optional(Type.String()),
   severity: Type.String(),
   files: Type.Array(Type.String()),
 }, { $id: "FactoryNodeManifestFollowup" });
@@ -156,6 +157,14 @@ export const FactoryNodeManifest = Type.Object({
 }, { $id: "FactoryNodeManifest" });
 export type FactoryNodeManifest = Static<typeof FactoryNodeManifest>;
 
+/** One part of a stage attempt's context window breakdown (System prompt, Tools, Files, Conversation). */
+export const FactoryContextPart = Type.Object({
+  id: Type.String(),
+  label: Type.String(),
+  tokens: Type.Number(),
+}, { $id: "FactoryContextPart" });
+export type FactoryContextPart = Static<typeof FactoryContextPart>;
+
 /** One attempt at one stage of a lane. */
 export const FactoryStageRun = Type.Object({
   id: Type.String(),
@@ -167,6 +176,22 @@ export const FactoryStageRun = Type.Object({
     Type.Literal("pending"), Type.Literal("running"), Type.Literal("waiting_decision"), Type.Literal("passed"),
     Type.Literal("failed"),
   ]),
+  /** The resolved agent role label that ran this attempt (e.g. Worker, Reviewer, Verifier). */
+  role: Type.Optional(Type.String()),
+  /** The resolved subagent route name that ran this attempt. */
+  route: Type.Optional(Type.String()),
+  /** The model name configured for that route, when known. */
+  model: Type.Optional(Type.String()),
+  /** Total tokens recorded for this attempt, when known. */
+  tokens: Type.Optional(Type.Number()),
+  /** Total USD cost spent on this attempt (including its subagents), when known. */
+  costUsd: Type.Optional(Type.Number()),
+  /** Current or peak context tokens used in this attempt's window, when known. */
+  contextUsed: Type.Optional(Type.Number()),
+  /** Context window size for the attempt's model, when known. */
+  contextWindow: Type.Optional(Type.Number()),
+  /** Optional category breakdown of what fills this attempt's context window. */
+  contextParts: Type.Optional(Type.Array(FactoryContextPart)),
   worker: Type.Optional(Type.String()),
   startedAt: Type.Optional(Type.String()),
   endedAt: Type.Optional(Type.String()),
@@ -255,6 +280,11 @@ export const FactoryLane = Type.Object({
   worker: Type.Optional(Type.String()),
   workerPool: Type.Optional(Type.String()),
   worktree: Type.Optional(FactoryWorktreeRef),
+  /** Total USD spent across this lane (leader + all workers and subagents), when known. */
+  costUsd: Type.Optional(Type.Number()),
+  leaderCostUsd: Type.Optional(Type.Number()),
+  subagentCostUsd: Type.Optional(Type.Number()),
+  totalTokens: Type.Optional(Type.Number()),
   createdAt: Type.String(),
   updatedAt: Type.String(),
   closedAt: Type.Optional(Type.String()),
@@ -262,8 +292,27 @@ export const FactoryLane = Type.Object({
 }, { $id: "FactoryLane" });
 export type FactoryLane = Static<typeof FactoryLane>;
 
-/** A lane as the state snapshot draws it: what a list shows, without the prompt, the stage runs or the pipeline's
- * stages. */
+/** One bounded timeline block on the Control Room's Agent Lanes track: who worked on this task, and when. */
+export const FactoryLaneTimelineBlock = Type.Object({
+  id: Type.String(),
+  stageId: Type.String(),
+  role: Type.String(),
+  route: Type.Optional(Type.String()),
+  model: Type.Optional(Type.String()),
+  attempt: Type.Number(),
+  status: Type.Union([
+    Type.Literal("pending"), Type.Literal("running"), Type.Literal("waiting_decision"), Type.Literal("passed"),
+    Type.Literal("failed"),
+  ]),
+  startedAt: Type.Optional(Type.String()),
+  endedAt: Type.Optional(Type.String()),
+  durationMs: Type.Optional(Type.Number()),
+  summary: Type.Optional(Type.String()),
+  decisionId: Type.Optional(Type.String()),
+}, { $id: "FactoryLaneTimelineBlock" });
+export type FactoryLaneTimelineBlock = Static<typeof FactoryLaneTimelineBlock>;
+
+/** A lane as the state snapshot draws it: what a list shows, without the prompt, full manifests or pipeline stages. */
 export const FactoryLaneSummary = Type.Object({
   id: Type.String(),
   title: Type.String(),
@@ -279,10 +328,17 @@ export const FactoryLaneSummary = Type.Object({
   stageVisits: Type.Record(Type.String(), Type.Number()),
   stageTimeMs: Type.Record(Type.String(), Type.Number()),
   transitions: Type.Array(FactoryTransition),
+  /** Compact recent stage-run blocks so the main page's Agent Lanes timeline shows role hand-offs without N+1 reads. */
+  timeline: Type.Optional(Type.Array(FactoryLaneTimelineBlock)),
   currentStageStartedAt: Type.Optional(Type.String()),
   worker: Type.Optional(Type.String()),
   workerPool: Type.Optional(Type.String()),
   worktree: Type.Optional(FactoryWorktreeRef),
+  /** Total USD spent across this lane (leader + all workers and subagents), when known. */
+  costUsd: Type.Optional(Type.Number()),
+  leaderCostUsd: Type.Optional(Type.Number()),
+  subagentCostUsd: Type.Optional(Type.Number()),
+  totalTokens: Type.Optional(Type.Number()),
   waitingDecisionId: Type.Optional(Type.String()),
   leaderSessionId: Type.Optional(Type.String()),
   pausedAt: Type.Optional(Type.String()),
@@ -366,6 +422,60 @@ export const FactoryDecisionAnswer = Type.Object({
 }, { $id: "FactoryDecisionAnswer" });
 export type FactoryDecisionAnswer = Static<typeof FactoryDecisionAnswer>;
 
+/** Risk level carried by a Review Center item. */
+export const FactoryDecisionRisk = Type.Union([
+  Type.Literal("high"), Type.Literal("medium"), Type.Literal("low"),
+], { $id: "FactoryDecisionRisk" });
+export type FactoryDecisionRisk = Static<typeof FactoryDecisionRisk>;
+
+/** One flagged span inside a proposal's field or body text, carrying the agent's own uncertainty note. */
+export const FactoryReviewFlag = Type.Object({
+  text: Type.String(),
+  note: Type.String(),
+  source: Type.Optional(Type.String()),
+}, { $id: "FactoryReviewFlag" });
+export type FactoryReviewFlag = Static<typeof FactoryReviewFlag>;
+
+/** One segment of proposal text: plain string or a flagged span with an agent note. */
+export const FactoryReviewSegment = Type.Union([Type.String(), FactoryReviewFlag], { $id: "FactoryReviewSegment" });
+export type FactoryReviewSegment = Static<typeof FactoryReviewSegment>;
+
+/** One key/value field on a Review Center item. */
+export const FactoryReviewField = Type.Object({
+  label: Type.String(),
+  value: Type.Union([Type.String(), Type.Array(FactoryReviewSegment)]),
+}, { $id: "FactoryReviewField" });
+export type FactoryReviewField = Static<typeof FactoryReviewField>;
+
+/** One flagged line inside a code-change diff. */
+export const FactoryReviewFileFlag = Type.Object({
+  line: Type.Number(),
+  text: Type.Optional(Type.String()),
+  note: Type.String(),
+  source: Type.Optional(Type.String()),
+}, { $id: "FactoryReviewFileFlag" });
+export type FactoryReviewFileFlag = Static<typeof FactoryReviewFileFlag>;
+
+/** One changed file with unified diff lines on a Review Center item. */
+export const FactoryReviewFile = Type.Object({
+  path: Type.String(),
+  added: Type.Optional(Type.Number()),
+  removed: Type.Optional(Type.Number()),
+  diff: Type.Optional(Type.String()),
+  start: Type.Optional(Type.Number()),
+  flags: Type.Optional(Type.Array(FactoryReviewFileFlag)),
+}, { $id: "FactoryReviewFile" });
+export type FactoryReviewFile = Static<typeof FactoryReviewFile>;
+
+/** One numbered step of a proposed plan on a Review Center item. */
+export const FactoryReviewStep = Type.Object({
+  title: Type.String(),
+  tool: Type.Optional(Type.String()),
+  detail: Type.Optional(Type.String()),
+  flag: Type.Optional(FactoryReviewFlag),
+}, { $id: "FactoryReviewStep" });
+export type FactoryReviewStep = Static<typeof FactoryReviewStep>;
+
 /** A card waiting for the operator: an approval, a review, an escalation or a question. */
 export const FactoryDecision = Type.Object({
   id: Type.String(),
@@ -374,6 +484,20 @@ export const FactoryDecision = Type.Object({
   loop: Type.Number(),
   kind: Type.Union([Type.Literal("approval"), Type.Literal("review"), Type.Literal("escalation"), Type.Literal("question")]),
   priority: Type.Number(),
+  /** Optional Review Center metadata; views derive defaults from priority/kind/impact when omitted. */
+  risk: Type.Optional(FactoryDecisionRisk),
+  confidence: Type.Optional(Type.Number()),
+  type: Type.Optional(Type.String()),
+  agent: Type.Optional(Type.String()),
+  model: Type.Optional(Type.String()),
+  reasoning: Type.Optional(Type.String()),
+  fields: Type.Optional(Type.Array(FactoryReviewField)),
+  bodyLabel: Type.Optional(Type.String()),
+  body: Type.Optional(Type.Union([Type.String(), Type.Array(FactoryReviewSegment)])),
+  format: Type.Optional(Type.Union([Type.Literal("text"), Type.Literal("code")])),
+  files: Type.Optional(Type.Array(FactoryReviewFile)),
+  steps: Type.Optional(Type.Array(FactoryReviewStep)),
+  sources: Type.Optional(Type.Array(Type.String())),
   header: FactoryDecisionHeader,
   impact: FactoryDecisionImpact,
   evidence: Type.Array(FactoryDecisionEvidence),
@@ -408,6 +532,7 @@ export const FactoryFollowup = Type.Object({
   group: Type.String(),
   title: Type.String(),
   problem: Type.String(),
+  fix: Type.Optional(Type.String()),
   severity: Type.String(),
   files: Type.Array(Type.String()),
   promoted: Type.Boolean(),
@@ -433,6 +558,7 @@ export const FactoryFollowupEntry = Type.Object({
   stage: Type.Optional(Type.String()),
   title: Type.String(),
   problem: Type.String(),
+  fix: Type.Optional(Type.String()),
   severity: Type.String(),
   files: Type.Array(Type.String()),
   status: Type.Union([Type.Literal("open"), Type.Literal("promoted"), Type.Literal("dismissed")]),

@@ -61,6 +61,7 @@ import {
   resumeLane,
   setLeaderSession,
   updateLaneWorktree,
+  updateStageRunAttribution,
 } from "./state-machine.ts";
 import type {
   AnswerDecisionInput,
@@ -94,6 +95,7 @@ import type {
   ResumeLaneInput,
   SetLeaderSessionInput,
   UpdateLaneWorktreeInput,
+  UpdateStageRunAttributionInput,
 } from "./state-machine.ts";
 import { FACTORY_LANE_LOOP_EVENT_LIMIT, FACTORY_LANE_STAGE_RUN_LIMIT, FACTORY_LANE_TRANSITION_LIMIT, FACTORY_LANE_VERDICT_LIMIT } from "./state-machine.ts";
 
@@ -169,12 +171,14 @@ function followupValue(value: unknown): FactoryFollowup | undefined {
   const promoted = value["promoted"] === true || status === "promoted";
   // An assignment is only meaningful with the lane it names: a stored time with no target is dropped with it.
   const assignedTo = typeof value["assignedTo"] === "string" && value["assignedTo"] !== "" ? value["assignedTo"] : undefined;
+  const fix = typeof value["fix"] === "string" && value["fix"].trim() !== "" ? value["fix"].trim() : undefined;
   return {
     id: value["id"],
     laneId: value["laneId"],
     group: typeof value["group"] === "string" ? value["group"] : "default",
     title: value["title"],
     problem: typeof value["problem"] === "string" ? value["problem"] : "",
+    ...(fix !== undefined ? { fix } : {}),
     severity: typeof value["severity"] === "string" ? value["severity"] : "nit",
     files: Array.isArray(value["files"]) ? value["files"].filter((file): file is string => typeof file === "string") : [],
     promoted,
@@ -508,6 +512,10 @@ export class FactoryStore {
 
   async updateLaneWorktree(input: UpdateLaneWorktreeInput): Promise<FactoryLane> {
     return this.update((state, ctx) => updateLaneWorktree(state, input, ctx));
+  }
+
+  async updateStageRunAttribution(input: UpdateStageRunAttributionInput): Promise<FactoryLane> {
+    return this.update((state, ctx) => updateStageRunAttribution(state, input, ctx));
   }
 
   /** What a group lends its new lanes: the pipeline and worker pool a lane uses unless it says otherwise. A binding

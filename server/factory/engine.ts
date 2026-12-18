@@ -72,6 +72,7 @@ import {
   checkAdvanceGate,
   groupBindingOf,
   isTerminalLaneStatus,
+  roleLabelForStage,
 } from "./state-machine.ts";
 import type {
   FactoryArtifact,
@@ -705,6 +706,18 @@ export class FactoryEngine {
   async #composeBriefFor(lane: FactoryLane, state: FactoryState, stage: FactoryStage, attempt: number, loopBack?: FactoryLoopBackContext) {
     const settings = await this.#deps.settings();
     const route = resolveNodeRoute(stage, settings.factory.nodeRoutes);
+    const routeEntry = route
+      ? (settings as { subagentRoutes?: readonly { name: string; model?: string }[] }).subagentRoutes?.find((entry) => entry.name === route)
+      : undefined;
+    const role = roleLabelForStage(stage.id, stage.skill, route);
+    await this.#store.updateStageRunAttribution({
+      laneId: lane.id,
+      stageId: stage.id,
+      attempt,
+      role,
+      ...(route !== undefined ? { route } : {}),
+      ...(routeEntry?.model ? { model: routeEntry.model } : {}),
+    }).catch(() => undefined);
     const skill = await this.#readNodeSkill(stage.skill, lane.repoDir)
       ?? { text: `(the node skill "${stage.skill}" was not found under FACTORY_DIR/pipelines/skills, .hui/factory/skills or the bundled skills)`, path: "(missing)" };
     const currentIndex = lane.pipeline.stages.findIndex((each) => each.id === stage.id);
@@ -1311,13 +1324,46 @@ export class FactoryEngine {
   async #raiseEscalationCard(
     lane: FactoryLane,
     stageId: string,
-    input: { title: string; question: string; recommendation: string; options: FactoryDecisionOption[]; evidence: FactoryDecisionEvidence[] },
+    input: {
+      title: string;
+      question: string;
+      recommendation: string;
+      options: FactoryDecisionOption[];
+      evidence: FactoryDecisionEvidence[];
+      risk?: "high" | "medium" | "low";
+      confidence?: number;
+      type?: string;
+      agent?: string;
+      model?: string;
+      reasoning?: string;
+      fields?: import("./state-machine.ts").FactoryReviewField[];
+      bodyLabel?: string;
+      body?: string | import("./state-machine.ts").FactoryReviewSegment[];
+      format?: "text" | "code";
+      files?: import("./state-machine.ts").FactoryReviewFile[];
+      steps?: import("./state-machine.ts").FactoryReviewStep[];
+      sources?: string[];
+    },
   ): Promise<FactoryDecision> {
+    const activeRun = [...lane.stageRuns].reverse().find((run) => run.stageId === stageId);
     const decision = await this.#store.raiseDecision({
       laneId: lane.id,
       stageId,
       kind: "escalation",
-      priority: 10,
+      priority: input.risk === "high" ? 10 : input.risk === "low" ? 3 : 10,
+      ...(input.risk !== undefined ? { risk: input.risk } : {}),
+      ...(input.confidence !== undefined ? { confidence: input.confidence } : {}),
+      ...(input.type !== undefined ? { type: input.type } : {}),
+      ...(input.agent !== undefined ? { agent: input.agent } : activeRun?.role ? { agent: activeRun.role } : {}),
+      ...(input.model !== undefined ? { model: input.model } : activeRun?.model ? { model: activeRun.model } : {}),
+      ...(input.reasoning !== undefined ? { reasoning: input.reasoning } : {}),
+      ...(input.fields !== undefined ? { fields: input.fields } : {}),
+      ...(input.bodyLabel !== undefined ? { bodyLabel: input.bodyLabel } : {}),
+      ...(input.body !== undefined ? { body: input.body } : {}),
+      ...(input.format !== undefined ? { format: input.format } : {}),
+      ...(input.files !== undefined ? { files: input.files } : {}),
+      ...(input.steps !== undefined ? { steps: input.steps } : {}),
+      ...(input.sources !== undefined ? { sources: input.sources } : {}),
       header: { project: basename(lane.repoDir), lane: lane.title, stage: stageId },
       impact: { headline: input.title, detail: input.question },
       recommendation: input.recommendation,
@@ -1354,8 +1400,26 @@ export class FactoryEngine {
       }
       const options = escalationOptions(params["options"]);
       const evidence = escalationEvidence(params["evidence"]);
+      const risk: "high" | "medium" | "low" | undefined = params["risk"] === "high" || params["risk"] === "medium" || params["risk"] === "low" ? params["risk"] : undefined;
+      const format: "text" | "code" | undefined = params["format"] === "text" || params["format"] === "code" ? params["format"] : undefined;
+      const confidence = typeof params["confidence"] === "number" && Number.isFinite(params["confidence"]) ? params["confidence"] : undefined;
+      const reviewExtras = {
+        ...(risk !== undefined ? { risk } : {}),
+        ...(confidence !== undefined ? { confidence } : {}),
+        ...(trimmed(params["type"]) ? { type: trimmed(params["type"]) } : {}),
+        ...(trimmed(params["agent"]) ? { agent: trimmed(params["agent"]) } : {}),
+        ...(trimmed(params["model"]) ? { model: trimmed(params["model"]) } : {}),
+        ...(trimmed(params["reasoning"]) ? { reasoning: trimmed(params["reasoning"]) } : {}),
+        ...(trimmed(params["bodyLabel"]) ? { bodyLabel: trimmed(params["bodyLabel"]) } : {}),
+        ...(typeof params["body"] === "string" || Array.isArray(params["body"]) ? { body: params["body"] as string | import("./state-machine.ts").FactoryReviewSegment[] } : {}),
+        ...(format !== undefined ? { format } : {}),
+        ...(Array.isArray(params["fields"]) ? { fields: params["fields"] as import("./state-machine.ts").FactoryReviewField[] } : {}),
+        ...(Array.isArray(params["files"]) ? { files: params["files"] as import("./state-machine.ts").FactoryReviewFile[] } : {}),
+        ...(Array.isArray(params["steps"]) ? { steps: params["steps"] as import("./state-machine.ts").FactoryReviewStep[] } : {}),
+        ...(Array.isArray(params["sources"]) ? { sources: params["sources"].filter((s): s is string => typeof s === "string") } : {}),
+      };
       const raiseTier3 = async () => {
-        const decision = await this.#raiseEscalationCard(lane, stageId, { title, question, recommendation, options, evidence });
+        const decision = await this.#raiseEscalationCard(lane, stageId, { title, question, recommendation, options, evidence, ...reviewExtras });
         return { ok: true as const, tier: 3 as const, decisionId: decision.id, laneStatus: "waiting_decision" };
       };
       if (tier === 3) return raiseTier3();
