@@ -16,7 +16,9 @@
  * timer and abort the reads in flight, whose rejections are then ignored rather than reported as errors.
  *
  * Actions. One action at a time per lane (`busyLaneIds`) and per card (`busyDecisionIds`, `answeringIds`), each
- * action's failure kept in `actionError` and its outcome in `actionNotice`. Every write the gateway answers with lane
+ * action's failure kept in `actionError` and its outcome in `actionNotice`. The Quick Task form's launch keeps its own
+ * refusal (`quickTaskError`) and its in-flight flag (`quickTaskPending`), so a lane that could not start says why once,
+ * in the form, and the page's action banner never repeats it. Every write the gateway answers with lane
  * or card records is merged into the lists the poll fills, so the page never shows a stale lane while waiting for the
  * next read.
  */
@@ -107,6 +109,10 @@ export class FactoryController implements ReactiveController {
   sidebarView: FactorySidebarView = "chief";
   /** The Quick Task form's own worktree choice: a lane gets one unless the operator turned it off. */
   quickTaskWorktree = true;
+  /** The Quick Task form's own launch refusal, said once in the form instead of in the page's action banner. */
+  quickTaskError = "";
+  /** A Quick Task launch is in flight: the form's controls rest and a second submit is ignored. */
+  quickTaskPending = false;
   chief: FactoryChiefResponse | undefined;
   chiefLoading = false;
   chiefError = "";
@@ -341,10 +347,16 @@ export class FactoryController implements ReactiveController {
       return response;
     });
 
-  /** Creates a lane from a confirmed spec or a Quick Task, refreshes the snapshot, and answers the gateway's reply. */
+  /** Creates a lane from a confirmed spec or a Quick Task, refreshes the snapshot, and answers the gateway's reply.
+   * A refusal is the Quick Task form's own (`quickTaskError`) rather than the page's action banner, so one failed
+   * launch says why once, in the form the operator is looking at. A launch already in flight takes no second submit;
+   * an attempt drops the previous attempt's refusal and the notice another action left. */
   createLane = async (request: FactoryCreateLaneRequest): Promise<FactoryLaneCreateResponse | undefined> => {
-    if (!this.active) return undefined;
+    if (!this.active || this.quickTaskPending) return undefined;
     this.actionError = "";
+    this.quickTaskError = "";
+    this.actionNotice = "";
+    this.quickTaskPending = true;
     this.#host.requestUpdate();
     try {
       const response = await this.#deps.createLane(request);
@@ -354,11 +366,19 @@ export class FactoryController implements ReactiveController {
       void this.#readState();
       return response;
     } catch (error) {
-      this.actionError = MESSAGE(error);
+      this.quickTaskError = MESSAGE(error);
       return undefined;
     } finally {
+      this.quickTaskPending = false;
       this.#host.requestUpdate();
     }
+  };
+
+  /** Drops the Quick Task form's refusal the moment the operator tries the launch again. */
+  clearQuickTaskError = (): void => {
+    if (!this.quickTaskError) return;
+    this.quickTaskError = "";
+    this.#host.requestUpdate();
   };
 
   // ---- Follow-ups -------------------------------------------------------------------------------------------------
@@ -558,9 +578,19 @@ export class FactoryController implements ReactiveController {
     this.#host.requestUpdate();
   };
 
+  /** Switches the sidebar's view; the Quick Task form's refusal belongs to the view it was said in. */
   chooseSidebarView = (view: FactorySidebarView): void => {
     if (view === this.sidebarView) return;
     this.sidebarView = view;
+    this.quickTaskError = "";
+    this.#host.requestUpdate();
+  };
+
+  /** The collapsed rail's jump control: shows that view and expands the sidebar in one update. */
+  showSidebar = (view: FactorySidebarView): void => {
+    if (view === this.sidebarView && !this.sidebarCollapsed) return;
+    this.sidebarView = view;
+    this.sidebarCollapsed = false;
     this.#host.requestUpdate();
   };
 

@@ -1,16 +1,19 @@
 /**
- * The Control Room's collapsible right sidebar: one view for General Chief and the Agent Crew with project memory, and
- * one for the 1-Prompt Quick Task. It borrows the Work pane's chrome (`hui-side-panel`) so its header, title and
- * collapse read like the panel beside it, collapses to a rail a click reopens, and on a phone becomes the drawer the
- * stylesheet presents.
+ * The Control Room's docked right sidebar: one tab for General Chief and the Agent Crew with project memory, and one
+ * for the 1-Prompt Quick Task. It wears HUI's shared side-panel chrome (`hui-side-panel`: the header, the icon controls
+ * and the rail the Work pane and the bot panel draw) around a `<hui-tabs>` strip, collapses to a 44px rail whose
+ * controls reopen it on a view, and below 1100px the stylesheet stacks it under the workspace.
  *
  * Every list it draws is bounded by the payload it was given: the crew rows come capped from the gateway, the quick-task
  * pickers list the pipelines and pools the factory resolves, and the memory viewer draws the one file the operator
  * opened. Nothing here fetches.
  */
-import { html, nothing, type TemplateResult } from "lit";
+import { html, nothing, svg, type TemplateResult } from "lit";
 import type { FactoryCreateLaneRequest, FactoryWorkerPool, FactoryPipelineInfo } from "../api/schema/factory.ts";
 import type { FactoryChiefResponse, FactoryCrewLane, FactoryCrewResponse, FactoryCrewSubagent, FactoryProjectMemoryResponse } from "../api/schema/factory.ts";
+import type { HuiTab } from "../components/ui-sdk/tabs.ts";
+import "../components/ui-sdk/tabs.ts";
+import { icons } from "../lib/icons.ts";
 import {
   chiefDigestLines,
   clipCrewText,
@@ -33,12 +36,17 @@ export type FactorySidebarView = "chief" | "quick";
 export type FactorySidebarHandlers = {
   onChooseView: (view: FactorySidebarView) => void;
   onToggleSidebar: () => void;
+  /** The rail's jump control: shows that view and expands the sidebar again. */
+  onShowView: (view: FactorySidebarView) => void;
   onOpenChief: () => void;
   onReloadCrew: () => void;
   onOpenSession: (sessionId: string) => void;
   onLoadMemory: (repo: string) => void;
   onClearMemory: () => void;
-  onCreateLane: (request: FactoryCreateLaneRequest) => void;
+  /** Starts a lane from the Quick Task form; true once the gateway started it, so only then does the form reset. */
+  onCreateLane: (request: FactoryCreateLaneRequest) => Promise<boolean>;
+  /** Drops the refusal a previous launch left in the form, the moment the operator tries again. */
+  onClearQuickTaskError: () => void;
 };
 
 /** One subagent row: what it works on, its route and model, its context bar and what it was given and returned. */
@@ -172,6 +180,8 @@ function renderQuickTask(props: FactorySidebarProps): TemplateResult {
   return html`<form class="factory-quick" data-testid="factory-quick-task" @submit=${(event: SubmitEvent) => {
     event.preventDefault();
     if (props.busy) return;
+    // A new attempt drops the refusal the last one left, so the form never carries two alerts at once.
+    props.handlers.onClearQuickTaskError();
     const form = event.currentTarget as HTMLFormElement;
     const data = new FormData(form);
     const check = quickTaskPayload({
@@ -189,8 +199,18 @@ function renderQuickTask(props: FactorySidebarProps): TemplateResult {
       }
       return;
     }
-    props.handlers.onCreateLane(check.request);
-    form.reset();
+    // A form check that passed clears its own sentence, so a stale one never sits beside the launch's outcome.
+    const local = form.querySelector<HTMLElement>("[data-quick-error]");
+    if (local) {
+      local.textContent = "";
+      local.hidden = true;
+    }
+    // The form resets only once the gateway started the lane: a refused launch keeps the prompt and every pick.
+    // `onCreateLane` reports a refusal as false and keeps the sentence in `props.error`; a throw is a refusal too.
+    void (async () => {
+      const started = await props.handlers.onCreateLane(check.request).catch(() => false);
+      if (started) form.reset();
+    })();
   }}>
     <label class="factory-quick__label" for="factory-quick-prompt">Quick task prompt</label>
     <textarea class="input factory-quick__prompt" id="factory-quick-prompt" name="prompt" rows="4" placeholder="One prompt: the lane writes the spec, then runs the pipeline." ?disabled=${props.busy}></textarea>
@@ -219,7 +239,7 @@ function renderQuickTask(props: FactorySidebarProps): TemplateResult {
     })}</div>
     <div class="factory-quick__switch"><span class="factory-quick__switch-label">Create a worktree</span>${renderSettingsToggle("Create a worktree", props.quickTaskWorktree, (checked) => props.onQuickTaskWorktree(checked), props.busy)}</div>
     <p class="factory-error" data-quick-error hidden role="alert"></p>
-    ${props.error ? html`<p class="factory-error" role="alert">${props.error}</p>` : nothing}
+    ${props.error ? html`<p class="factory-error" role="alert" data-testid="factory-quick-error">${props.error}</p>` : nothing}
     ${props.notice ? html`<p class="factory-notice" role="status">${props.notice}</p>` : nothing}
     ${props.pipelinesError ? html`<p class="factory-error">${props.pipelinesError}</p>` : nothing}
     ${props.poolsError ? html`<p class="factory-error">${props.poolsError}</p>` : nothing}
@@ -227,33 +247,59 @@ function renderQuickTask(props: FactorySidebarProps): TemplateResult {
   </form>`;
 }
 
-const VIEWS: readonly { id: FactorySidebarView; label: string }[] = [
-  { id: "chief", label: "Chief & Crew" },
-  { id: "quick", label: "Quick task" },
+/** Local 16px icons in the OpenClaw stroke shell (Lucide geometry); `icons.ts` holds only verbatim upstream icons. */
+const stroke16 = (body: ReturnType<typeof svg>) => html`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+const panelOpenIcon = stroke16(svg`<rect x="3" y="3" width="18" height="18" rx="2" /><path d="M15 3v18M10 10l-3 2 3 2" />`);
+const panelCloseIcon = stroke16(svg`<rect x="3" y="3" width="18" height="18" rx="2" /><path d="M15 3v18M8 10l3 2-3 2" />`);
+
+/** The sidebar's two views, in tab order, with the glyph the collapsed rail offers each one. */
+const VIEWS: readonly { id: FactorySidebarView; label: string; icon: unknown }[] = [
+  { id: "chief", label: "Chief & Crew", icon: icons.messageSquare },
+  { id: "quick", label: "Quick task", icon: icons.zap },
 ];
+
+/** The strip's tabs: each box carries its own view, and the one in front wears the active class. */
+function viewTabs(view: FactorySidebarView): readonly HuiTab[] {
+  return VIEWS.map((entry): HuiTab => {
+    const selected = entry.id === view;
+    return {
+      value: entry.id,
+      label: entry.label,
+      boxClass: `factory-sidebar__tab${selected ? " factory-sidebar__tab--active" : ""}`,
+      boxAttributes: { "data-view": entry.id },
+      buttonClass: "factory-sidebar__tab-select",
+      labelClass: "factory-sidebar__tab-label",
+    };
+  });
+}
 
 /** The whole sidebar, header and body. */
 export function renderFactorySidebar(props: FactorySidebarProps): TemplateResult {
-  const title = props.view === "chief" ? "General Chief & Agent Crew" : "1-Prompt Quick Task";
-  return html`<aside class="hui-side-panel factory-sidebar" data-testid="factory-sidebar" aria-label=${title}>
+  return html`<aside class="hui-side-panel factory-sidebar" id="factory-sidebar" data-testid="factory-sidebar" aria-label="Factory sidebar">
     <header class="hui-side-panel__header factory-sidebar__head">
-      <h2 class="hui-side-panel__title">${title}</h2>
+      <hui-tabs class="factory-sidebar__tabs" aria-label="Factory sidebar views" .value=${props.view} .tabs=${viewTabs(props.view)}
+        @hui-tab-select=${(event: CustomEvent<{ value: string }>) => {
+          const chosen = VIEWS.find((entry) => entry.id === event.detail.value);
+          if (chosen) props.handlers.onChooseView(chosen.id);
+        }}></hui-tabs>
       <button type="button" class="btn btn--ghost btn--icon hui-side-panel__icon-btn" data-testid="factory-sidebar-collapse"
-        aria-label="Hide Factory sidebar" aria-expanded="true" @click=${() => props.handlers.onToggleSidebar()}>×</button>
+        aria-label="Hide Factory sidebar" aria-expanded="true" data-hui-tooltip="Hide Factory sidebar"
+        @click=${() => props.handlers.onToggleSidebar()}>${panelCloseIcon}</button>
     </header>
-    <div class="factory-sidebar__tabs" role="group" aria-label="Factory sidebar views">
-      ${VIEWS.map((view) => html`<button type="button" class="factory-sidebar__tab" data-view=${view.id}
-        aria-pressed=${String(view.id === props.view)} @click=${() => props.handlers.onChooseView(view.id)}>${view.label}</button>`)}
-    </div>
-    ${props.view === "chief" ? renderChiefView(props) : renderQuickTask(props)}
+    ${props.view === "chief" ? renderChiefView(props) : html`<div class="factory-sidebar__body">${renderQuickTask(props)}</div>`}
   </aside>`;
 }
 
-/** The collapsed rail the sidebar leaves behind, with the control that opens it again. */
-export function renderFactorySidebarRail(handlers: FactorySidebarHandlers): TemplateResult {
-  return html`<aside class="factory-sidebar-rail" data-testid="factory-sidebar-collapsed">
-    <button type="button" class="btn btn--ghost btn--icon" data-testid="factory-sidebar-expand"
-      aria-label="Show Factory sidebar" aria-expanded="false" @click=${() => handlers.onToggleSidebar()}>☰</button>
-    <span class="factory-sidebar-rail__label">Factory</span>
+/** The collapsed rail the sidebar leaves behind: the control that opens it again and one jump per view, the view it
+ * would reopen marked current as the Work pane marks the view the rail would restore. */
+export function renderFactorySidebarRail(view: FactorySidebarView, handlers: FactorySidebarHandlers): TemplateResult {
+  return html`<aside class="hui-side-panel factory-sidebar-rail" data-testid="factory-sidebar-collapsed">
+    <button type="button" class="btn btn--ghost btn--icon hui-side-panel__icon-btn factory-sidebar-rail__expand" data-testid="factory-sidebar-expand"
+      aria-label="Show Factory sidebar" aria-expanded="false" data-hui-tooltip="Show Factory sidebar"
+      @click=${() => handlers.onToggleSidebar()}>${panelOpenIcon}</button>
+    ${VIEWS.map((entry) => html`<button type="button" class="btn btn--ghost btn--icon hui-side-panel__icon-btn"
+      aria-label=${`Show ${entry.label}`} data-hui-tooltip=${`Show ${entry.label}`}
+      aria-current=${entry.id === view ? "true" : nothing}
+      @click=${() => handlers.onShowView(entry.id)}>${entry.icon}</button>`)}
   </aside>`;
 }

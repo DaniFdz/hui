@@ -1,13 +1,14 @@
 /**
  * The Software Factory page: the Control Room (project pills, the Decision Inbox, the Agent Lanes and the Follow-ups)
- * beside the collapsible General Chief / Quick Task sidebar, and the Lane Detail a lane address opens. The page draws
- * only what its props carry and sends every action out through a callback; the controller in
- * `src/controllers/factory-controller.ts` owns the reads, the poll and the writes.
+ * in a scrolling main column beside the docked General Chief / Quick Task sidebar, and the Lane Detail a lane address
+ * opens in that same column. The page draws only what its props carry and sends every action out through a callback;
+ * the controller in `src/controllers/factory-controller.ts` owns the reads, the poll and the writes.
  *
  * With Settings → Labs holding `labs.factory` off the page is dormant: it offers the Labs switch that turns the preview
  * on and draws no factory control at all, so a closed preview makes no request and shows no refusal.
  */
 import { html, nothing, type TemplateResult } from "lit";
+import { icons } from "../lib/icons.ts";
 import type {
   FactoryArtifact,
   FactoryCreateLaneRequest,
@@ -56,6 +57,10 @@ export type FactoryProps = {
   /** The Quick Task form's worktree choice, held by the controller so a poll cannot undo it. */
   quickTaskWorktree: boolean;
   onQuickTaskWorktree: (checked: boolean) => void;
+  /** The Quick Task form's own launch refusal, said in the form and never in the page's action banner. */
+  quickTaskError: string;
+  /** A Quick Task launch is in flight. */
+  quickTaskPending: boolean;
   chief: FactoryChiefResponse | undefined;
   chiefLoading: boolean;
   chiefError: string;
@@ -92,19 +97,23 @@ export type FactoryProps = {
   onAssignFollowup: (id: string) => void;
   onToggleSidebar: () => void;
   onChooseSidebarView: (view: FactorySidebarView) => void;
+  /** The collapsed rail's jump control: shows that view and expands the sidebar again. */
+  onShowSidebarView: (view: FactorySidebarView) => void;
   onOpenChief: () => void;
   onOpenSession: (sessionId: string) => void;
   onLoadCrew: () => void;
   onLoadMemory: (repo: string) => void;
   onClearMemory: () => void;
-  onCreateLane: (request: FactoryCreateLaneRequest) => void;
+  onCreateLane: (request: FactoryCreateLaneRequest) => Promise<boolean>;
+  /** Drops the Quick Task form's refusal the moment the operator tries the launch again. */
+  onClearQuickTaskError: () => void;
   onLoadPipelines: () => void;
   onLoadPools: () => void;
   onCheckSelection: () => void;
   onDismissActionError: () => void;
 };
 
-/** The page's own header: what it is, its Preview badge, and the sidebar toggle. */
+/** The page's own header: what it is, its Preview badge, Refresh and the sidebar's opener on a narrow layout. */
 function renderHeader(props: FactoryProps): TemplateResult {
   return html`<header class="factory-page__head" data-testid="factory-page-head">
     <div class="factory-page__heading">
@@ -113,9 +122,12 @@ function renderHeader(props: FactoryProps): TemplateResult {
     </div>
     <div class="factory-page__head-actions">
       <button type="button" class="btn btn--sm" data-testid="factory-refresh" @click=${() => props.onRefresh()}>Refresh</button>
-      <button type="button" class="btn btn--sm" data-testid="factory-sidebar-toggle"
-        aria-expanded=${String(!props.sidebarCollapsed)} aria-controls="factory-sidebar"
-        @click=${() => props.onToggleSidebar()}>${props.sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}</button>
+      ${props.sidebarCollapsed
+        // A wide layout leaves the rail as the opener; below 1100px the rail is hidden and the header opens it.
+        ? html`<button type="button" class="btn btn--ghost btn--icon chat-icon-btn factory-sidebar-toggle" data-testid="factory-sidebar-toggle"
+            aria-label="Show the Factory sidebar" aria-expanded="false" data-hui-tooltip="Show the Factory sidebar"
+            @click=${() => props.onToggleSidebar()}>${icons.panelRightOpen}</button>`
+        : nothing}
     </div>
   </header>`;
 }
@@ -154,18 +166,20 @@ function renderActionStatus(props: FactoryProps): TemplateResult | typeof nothin
 const sidebarHandlers = (props: FactoryProps): FactorySidebarHandlers => ({
   onChooseView: props.onChooseSidebarView,
   onToggleSidebar: props.onToggleSidebar,
+  onShowView: props.onShowSidebarView,
   onOpenChief: props.onOpenChief,
   onReloadCrew: props.onLoadCrew,
   onOpenSession: props.onOpenSession,
   onLoadMemory: props.onLoadMemory,
   onClearMemory: props.onClearMemory,
   onCreateLane: props.onCreateLane,
+  onClearQuickTaskError: props.onClearQuickTaskError,
 });
 
 /** The Right sidebar, or its collapsed rail. */
 function renderSidebarRegion(props: FactoryProps): TemplateResult {
   return props.sidebarCollapsed
-    ? renderFactorySidebarRail(sidebarHandlers(props))
+    ? renderFactorySidebarRail(props.sidebarView, sidebarHandlers(props))
     : renderFactorySidebar({
         view: props.sidebarView,
         chief: props.chief,
@@ -184,9 +198,9 @@ function renderSidebarRegion(props: FactoryProps): TemplateResult {
         groups: props.groups,
         quickTaskWorktree: props.quickTaskWorktree,
         onQuickTaskWorktree: props.onQuickTaskWorktree,
-        busy: props.busyLaneIds.size > 0,
+        busy: props.busyLaneIds.size > 0 || props.quickTaskPending,
         notice: props.actionNotice,
-        error: props.actionError,
+        error: props.quickTaskError,
         handlers: sidebarHandlers(props),
       });
 }
@@ -198,42 +212,39 @@ function renderControlRoom(props: FactoryProps): TemplateResult {
   const followups = filterFactoryFollowups(props.followups, props.groupFilter);
   const open = decisions.filter((decision) => decision.status === "open");
   const settled = decisions.filter((decision) => decision.status !== "open");
-  return html`<div class="factory-page__grid">
-    <main class="factory-main" data-testid="factory-control-room" data-group-filter=${props.groupFilter}>
-      ${renderGroupPills(props)}
-      ${renderActionStatus(props)}
-      ${!props.stateLoaded && !props.stateError ? html`<p class="factory-empty" role="status" data-testid="factory-loading">Reading the factory…</p>` : nothing}
-      ${props.stateError ? html`<p class="factory-error" role="alert" data-testid="factory-error">${props.stateError}</p>` : nothing}
-      ${renderFactoryInbox({
-        decisions: open,
-        settled,
-        busyDecisionIds: props.busyDecisionIds,
-        onAnswer: props.onAnswerDecision,
-      })}
-      ${renderFactoryLanes({
-        lanes,
-        busyLaneIds: props.busyLaneIds,
-        handlers: {
-          onOpenLane: (id) => props.onOpenLane(id),
-          onPauseLane: props.onPauseLane,
-          onResumeLane: props.onResumeLane,
-          onCloseLane: props.onCloseLane,
-        },
-      })}
-      ${renderFactoryFollowups({
-        followups,
-        lanes: props.lanes,
-        busyFollowupIds: props.busyFollowupIds,
-        handlers: {
-          onPromoteFollowup: props.onPromoteFollowup,
-          onDismissFollowup: props.onDismissFollowup,
-          onAssignFollowup: props.onAssignFollowup,
-          onOpenLane: (id) => props.onOpenLane(id),
-        },
-      })}
-    </main>
-    ${renderSidebarRegion(props)}
-  </div>`;
+  return html`<main class="factory-main" data-testid="factory-control-room" data-group-filter=${props.groupFilter}>
+    ${renderGroupPills(props)}
+    ${renderActionStatus(props)}
+    ${!props.stateLoaded && !props.stateError ? html`<p class="factory-empty" role="status" data-testid="factory-loading">Reading the factory…</p>` : nothing}
+    ${props.stateError ? html`<p class="factory-error" role="alert" data-testid="factory-error">${props.stateError}</p>` : nothing}
+    ${renderFactoryInbox({
+      decisions: open,
+      settled,
+      busyDecisionIds: props.busyDecisionIds,
+      onAnswer: props.onAnswerDecision,
+    })}
+    ${renderFactoryLanes({
+      lanes,
+      busyLaneIds: props.busyLaneIds,
+      handlers: {
+        onOpenLane: (id) => props.onOpenLane(id),
+        onPauseLane: props.onPauseLane,
+        onResumeLane: props.onResumeLane,
+        onCloseLane: props.onCloseLane,
+      },
+    })}
+    ${renderFactoryFollowups({
+      followups,
+      lanes: props.lanes,
+      busyFollowupIds: props.busyFollowupIds,
+      handlers: {
+        onPromoteFollowup: props.onPromoteFollowup,
+        onDismissFollowup: props.onDismissFollowup,
+        onAssignFollowup: props.onAssignFollowup,
+        onOpenLane: (id) => props.onOpenLane(id),
+      },
+    })}
+  </main>`;
 }
 
 /** The page: dormant, one lane's detail, or the Control Room. */
@@ -241,34 +252,36 @@ export function renderFactoryPage(props: FactoryProps): TemplateResult {
   if (!props.enabled) return renderDormant();
   const detail = props.selectedLaneId !== null;
   return html`<div class="factory-page" data-testid="factory-page" data-state=${detail ? "lane" : "control-room"}>
-    ${renderHeader(props)}
-    ${detail
-      ? html`<div class="factory-page__grid">
-          <main class="factory-main" data-testid="factory-lane-page-main">
-            ${renderActionStatus(props)}
-            ${renderFactoryLaneDetail({
-              lane: props.lane,
-              laneId: props.selectedLaneId ?? "",
-              decisions: props.laneDecisions,
-              artifacts: props.laneArtifacts,
-              busyDecisionIds: props.busyDecisionIds,
-              busyLaneIds: props.busyLaneIds,
-              loading: props.laneLoading,
-              error: props.laneError,
-              handlers: {
-                onBack: () => props.onOpenLane(null),
-                onPauseLane: props.onPauseLane,
-                onResumeLane: props.onResumeLane,
-                onSteerLane: props.onSteerLane,
-                onCloseLane: props.onCloseLane,
-                onTakeoverLane: props.onTakeoverLane,
-                onAnswerDecision: props.onAnswerDecision,
-              },
-            })}
-          </main>
-          ${renderSidebarRegion(props)}
-        </div>`
-      : renderControlRoom(props)}
+    <div class="factory-workspace">
+      <div class="factory-workspace__main">
+        ${renderHeader(props)}
+        ${detail
+          ? html`<main class="factory-main" data-testid="factory-lane-page-main">
+              ${renderActionStatus(props)}
+              ${renderFactoryLaneDetail({
+                lane: props.lane,
+                laneId: props.selectedLaneId ?? "",
+                decisions: props.laneDecisions,
+                artifacts: props.laneArtifacts,
+                busyDecisionIds: props.busyDecisionIds,
+                busyLaneIds: props.busyLaneIds,
+                loading: props.laneLoading,
+                error: props.laneError,
+                handlers: {
+                  onBack: () => props.onOpenLane(null),
+                  onPauseLane: props.onPauseLane,
+                  onResumeLane: props.onResumeLane,
+                  onSteerLane: props.onSteerLane,
+                  onCloseLane: props.onCloseLane,
+                  onTakeoverLane: props.onTakeoverLane,
+                  onAnswerDecision: props.onAnswerDecision,
+                },
+              })}
+            </main>`
+          : renderControlRoom(props)}
+      </div>
+      ${renderSidebarRegion(props)}
+    </div>
   </div>`;
 }
 

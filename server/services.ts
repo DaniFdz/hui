@@ -53,7 +53,7 @@ import { ProviderService } from "./pi/providers.ts";
 import { invalidateModelCatalog } from "./pi/config.ts";
 import { PiMutationService } from "./pi/mutations.ts";
 import { WorktreeService } from "./git/worktree-inventory.ts";
-import { liveSessions } from "./sessions/live-sessions.ts";
+import { SessionBusyError, liveSessions } from "./sessions/live-sessions.ts";
 import type { TranscriptEntry } from "./runtimes/types.ts";
 import { AutomationService, automationStoreFailure, executeAutomationTask } from "./automation.ts";
 import { createAutomationClockBinding } from "./automation-clock.ts";
@@ -781,8 +781,18 @@ const factorySessions: FactorySessionPort = {
     await durableHost().applyTools().catch(() => undefined);
     return { id: record.id };
   },
-  prompt: async (sessionId, text) => {
-    await liveSessions.prompt(sessionId, text);
+  // A lane leader normally calls a verdict tool from inside its own streaming turn, so a brief that arrives while that
+  // run is in flight must be queued behind it instead of refused: an idle conversation runs the text now (`sent`), a
+  // busy one takes it as a follow-up on the same runtime (`queued`). The tracked request id is fresh for every delivery
+  // on purpose: Durable remembers a request id for the life of the conversation, and a resumed or answered lane has to
+  // deliver the same brief again, so the id can never be derived from the lane, the stage and the attempt.
+  deliver: async (sessionId, text) => {
+    const record = (await readRegistry()).find((each) => each.id === sessionId);
+    // A leader conversation that is gone (deleted, or its registry record lost) can never take the brief: it is the
+    // same conflict a busy or disconnected conversation is, so the factory route answers 409 instead of a 500.
+    if (!record) throw new SessionBusyError(`The lane's leader conversation ${sessionId} is not in the session registry.`);
+    liveSessions.ensure(record);
+    return await liveSessions.deliver(sessionId, text, { requestId: `factory-brief:${randomUUID()}` });
   },
   // A conversation with a run still in flight is live; a lane whose leader sits idle is recovered from the ledger.
   live: async (sessionId) => {

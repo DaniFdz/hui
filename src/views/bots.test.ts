@@ -1083,7 +1083,8 @@ test("an expanded bot draws its crew region with an agent tree bound to its crew
   assert.equal(page.match(/data-testid="bot-crew"/gu)?.length, 1);
   assert.match(page, /<div class="bot-board__crew" id=bot-crew-ada role="region" aria-label=Ada's active sessions and subagents data-testid="bot-crew">/u);
   assert.equal(page.match(/<hui-agent-tree/gu)?.length, 1);
-  assert.match(page, /<hui-agent-tree[^>]*\.roots=[^>]*\.now=\d+/u);
+  assert.match(page, /<hui-agent-tree tabindex="0"[^>]*\.roots=[^>]*\.now=\d+/u,
+    "the crew tree is one keyboard tab stop, so its sideways scroll works without a pointer");
   const roots = treeRoots(opened);
   assert.deepEqual(roots?.map((node) => node.session.id).sort(), ["s-one", "s-two"]);
   assert.deepEqual(roots?.find((node) => node.session.id === "s-one")?.children.map((node) => node.session.id), ["s-child"]);
@@ -1167,9 +1168,20 @@ test("the board's styles make an overview grid, expand a card to full width, sco
   assert.match(tray, /border-radius:/u);
   assert.match(tray, /background:\s*color-mix\(/u);
   assert.match(section, /\.bot-board__crew::before \{[^}]*height:\s*13px;/u, "a stem connects the card header to the crew tray");
-  assert.match(section, /\.bot-board__crew \.at-roots \{[^}]*flex-direction:\s*row;[^}]*flex-wrap:\s*wrap;/u,
-    "wide delegated roots sit side by side and wrap");
-  assert.match(section, /\.bot-board__crew \.at-roots::before \{[^}]*height:\s*1\.5px;/u, "a connector bus sits above the root cards");
+  // A crew wider than the tray scrolls sideways instead of squeezing or wrapping its cards into narrower columns.
+  const scroller = between(section, ".bot-board__crew hui-agent-tree {", "}");
+  assert.match(scroller, /overflow-x:\s*auto;/u, "the crew tray's tree scrolls sideways");
+  assert.match(scroller, /overscroll-behavior-x:\s*contain;/u, "scrolling the crew never runs into the browser's back gesture");
+  const roots = between(section, ".bot-board__crew .at-roots {", "}");
+  assert.match(roots, /flex-direction:\s*row;[\s\S]*?flex-wrap:\s*nowrap;/u,
+    "every delegated root stays on one row, so the tray scrolls rather than wrapping a card onto a second row");
+  assert.match(roots, /width:\s*max-content;/u, "the root list is as wide as the crew, so the connector bus spans it");
+  assert.match(roots, /min-width:\s*100%;/u, "a crew that fits keeps the tray's width and centers in it");
+  assert.match(between(section, ".bot-board__crew .at-roots > .at-node {", "}"), /width:\s*clamp\(320px, 34vw, 400px\);/u,
+    "a root card keeps a readable width in the scrolled row");
+  assert.match(between(section, ".bot-board__crew .at-card__title {", "}"), /-webkit-line-clamp:\s*2;/u,
+    "a crew card wraps its session title onto a second line instead of cutting it short");
+  assert.match(section, /\.bot-board__crew .at-roots::before \{[^}]*height:\s*1\.5px;/u, "a connector bus sits above the root cards");
   assert.match(section, /\.bot-board__crew \.at-roots > \.at-node::before \{[^}]*width:\s*1\.5px;/u, "each root card hangs from a stem");
   assert.match(section, /\.bot-board__crew \.at-branch__list \{[^}]*flex-direction:\s*column;/u, "nested subagents keep their indented column");
   // Every agent tree override is scoped under the crew tray; nothing touches the shared .at-* rules.
@@ -1187,10 +1199,15 @@ test("the board's styles make an overview grid, expand a card to full width, sco
   assert.match(small.body, /\.bot-board__crew::before \{\s*display:\s*none;/u, "the tray stem hides on a narrow screen");
   const phoneRoots = between(small.body, ".bot-board__crew .at-roots {", "}");
   assert.ok(phoneRoots.startsWith(".bot-board__crew .at-roots {"), "the 640px block restates the crew's root list");
+  assert.match(small.body, /\.bot-board__crew hui-agent-tree \{\s*overflow-x:\s*visible;/u,
+    "the tray stops scrolling sideways on a phone, where the roots stack at its width");
   assert.match(phoneRoots, /flex-direction:\s*column;/u, "delegated roots stack on a phone");
   assert.match(phoneRoots, /align-items:\s*stretch;/u, "each root takes the tray's width");
+  assert.match(phoneRoots, /width:\s*auto;/u, "the stacked list gives up the crew's max-content width");
   assert.match(phoneRoots, /flex-wrap:\s*nowrap;/u,
     "the stacked column keeps nowrap, so no long session title sizes the line to max-content and overflows the tray");
+  assert.match(between(small.body, ".bot-board__crew .at-roots > .at-node {", "}"), /width:\s*auto;/u,
+    "a stacked root takes the tray's width instead of the scrolled row's card width");
   assert.match(small.body, /\.bot-board__crew \.at-roots::before,\s*\.bot-board__crew \.at-roots > \.at-node::before,\s*\.bot-board__crew \.at-roots > \.at-node::after \{\s*display:\s*none;\s*\}/u,
     "the connector bus, stems and dots hide on a narrow screen");
 });

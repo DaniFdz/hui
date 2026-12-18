@@ -533,18 +533,62 @@ test("creating a lane merges it, reads the snapshot again and answers the gatewa
   const h = harness();
   const pending = h.controller.createLane({ prompt: "Do it", group: "proj" });
   assert.deepEqual(arg<FactoryCreateLaneRequest>(h.create.calls[0]!, 0), { prompt: "Do it", group: "proj" });
+  assert.equal(h.controller.quickTaskPending, true, "the form rests while its launch is in flight");
+  assert.equal(await h.controller.createLane({ prompt: "Do it again", group: "proj" }), undefined);
+  assert.equal(h.create.calls.length, 1, "a second submit while one is in flight posts nothing");
   const created: FactoryLaneCreateResponse = { lane: lane("l9", { title: "Do it" }), decisions: [card("d1", "l9")], artifacts: [] };
   h.create.calls[0]!.resolve(created);
   assert.equal(await pending, created);
+  assert.equal(h.controller.quickTaskPending, false, "the form is free again once the launch settled");
+  assert.equal(h.controller.quickTaskError, "", "a launch that started says nothing in the form");
   assert.equal(h.controller.lanes.some((each) => each.id === "l9"), true);
   assert.equal(h.controller.decisions.some((each) => each.id === "d1"), true);
   assert.equal(h.state.calls.length, 1);
   assert.equal(h.controller.actionNotice, "Lane started: Do it");
 
   const refused = h.controller.createLane({ prompt: "Do it" });
+  assert.equal(h.controller.quickTaskPending, true, "a launch in flight is pending until the gateway answers");
+  assert.equal(h.controller.actionNotice, "", "a new attempt drops the notice the last action left");
   h.create.calls[1]!.reject(new Error("This group has no project directory."));
   assert.equal(await refused, undefined);
-  assert.equal(h.controller.actionError, "This group has no project directory.");
+  assert.equal(h.controller.quickTaskError, "This group has no project directory.", "the form says why once");
+  assert.equal(h.controller.actionError, "", "and the page's action banner does not repeat it");
+  assert.equal(h.controller.actionNotice, "", "and no stale notice stands above the refusal");
+  assert.equal(h.controller.quickTaskPending, false);
+
+  // The next launch clears the refusal the form still held.
+  const again = h.controller.createLane({ prompt: "Do it" });
+  assert.equal(h.controller.quickTaskError, "");
+  h.create.calls[2]!.resolve({ lane: lane("l10", { title: "Do it" }), decisions: [], artifacts: [] });
+  await again;
+  assert.equal(h.controller.quickTaskError, "");
+});
+
+test("the Quick Task refusal clears when the operator tries again or leaves the view that said it", async () => {
+  const h = harness();
+  h.controller.chooseSidebarView("quick");
+  const refused = h.controller.createLane({ prompt: "Do it" });
+  h.create.calls[0]!.reject(new Error("This group has no project directory."));
+  await refused;
+  assert.equal(h.controller.quickTaskError, "This group has no project directory.");
+
+  // The form's own handler drops it as soon as the operator submits again, and an empty one redraws nothing.
+  h.controller.clearQuickTaskError();
+  assert.equal(h.controller.quickTaskError, "", "the next submit starts with no refusal of its own");
+  const updates = h.host.updates;
+  h.controller.clearQuickTaskError();
+  assert.equal(h.host.updates, updates, "clearing a refusal the form no longer holds redraws nothing");
+
+  // A refusal belongs to the view it was said in: re-choosing that view keeps it, switching away drops it.
+  const other = h.controller.createLane({ prompt: "Do it" });
+  h.create.calls[1]!.reject(new Error("This group has no project directory."));
+  await other;
+  assert.equal(h.controller.quickTaskError, "This group has no project directory.");
+  h.controller.chooseSidebarView("quick");
+  assert.equal(h.controller.quickTaskError, "This group has no project directory.", "choosing the view in front drops nothing");
+  h.controller.chooseSidebarView("chief");
+  assert.equal(h.controller.sidebarView, "chief");
+  assert.equal(h.controller.quickTaskError, "", "switching views drops the refusal the old view held");
 });
 
 test("send to factory drafts, launches and leaves a notice whose undo returns to the form", async () => {
@@ -715,7 +759,7 @@ test("pipelines, worker pools, saving them and the worker selection each talk to
   assert.equal(h.controller.selectionCheck, undefined);
 });
 
-test("the sidebar collapses and switches its view, and a repeated choice redraws nothing", () => {
+test("the sidebar collapses and switches its view, a rail jump expands it on that view, and a repeated choice redraws nothing", () => {
   const h = harness();
   h.controller.toggleSidebar();
   assert.equal(h.controller.sidebarCollapsed, true);
@@ -723,10 +767,20 @@ test("the sidebar collapses and switches its view, and a repeated choice redraws
   assert.equal(h.controller.sidebarCollapsed, false);
   h.controller.chooseSidebarView("quick");
   assert.equal(h.controller.sidebarView, "quick");
+  // The collapsed rail's jump: the view it names, and the panel expanded again, in one update.
+  h.controller.toggleSidebar();
+  assert.equal(h.controller.sidebarCollapsed, true);
+  const jumped = h.host.updates;
+  h.controller.showSidebar("chief");
+  assert.equal(h.controller.sidebarView, "chief");
+  assert.equal(h.controller.sidebarCollapsed, false);
+  assert.equal(h.host.updates, jumped + 1, "one update carries both the view and the panel");
+  h.controller.showSidebar("chief");
+  assert.equal(h.host.updates, jumped + 1, "a jump to the view already in front redraws nothing");
   h.controller.setGroupFilter("proj");
   assert.equal(h.controller.groupFilter, "proj");
   const updates = h.host.updates;
-  h.controller.chooseSidebarView("quick");
+  h.controller.chooseSidebarView("chief");
   h.controller.setGroupFilter("proj");
   assert.equal(h.host.updates, updates);
   const artifact: FactoryArtifact = { id: "a1", laneId: "l1", kind: "pr", label: "PR", href: "https://github.com/o/r/pull/1", createdAt: NOW };

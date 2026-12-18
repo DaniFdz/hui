@@ -12,11 +12,12 @@
  * `.hui/factory/skills/`, then the bundled `skills/` folder (copied to `build/skills/` by `scripts/build.mjs`).
  *
  * `composeNodeBrief` is a pure string builder: a node attempt reads the skill body, the lane spec's path, the
- * artifact paths its YAML `reads` list names, the checkout it works in, the attempt directory it writes
- * `report.md` and `state.yaml` into, the route it runs on (or a line saying to omit it and inherit the leader's own
- * model when no route is named) and, on a loop-back, one line naming where it came back from and how much of the
- * retry budget is spent. `FactoryToolRefusal` is the typed refusal the gateway answers a validated tool call with:
- * the eight published codes plus `invalid_artifact` for an artifact kind outside the six the pipeline YAML names, and
+ * artifact paths its YAML `reads` list names, the artifact kinds its YAML `artifacts` list declares (expected
+ * outputs, never an advance gate), the checkout it works in, the attempt directory it writes `report.md` and
+ * `state.yaml` into, the route it runs on (or a line saying to omit it and inherit the leader's own model when no
+ * route is named) and, on a loop-back, one line naming where it came back from and how much of the retry budget
+ * is spent. `FactoryToolRefusal` is the typed refusal the gateway answers a validated tool call with: the eight
+ * published codes plus `invalid_artifact` for an artifact kind outside the six the pipeline YAML names, and
  * `invalid_request` for a malformed argument the caller can fix.
  *
  * `factoryLaneRoleOf` reads one session's Factory role from the registry: the leader of a lane (its `factoryLane`
@@ -73,7 +74,7 @@ export type FactoryLoopBackContext = {
 /** Everything `composeNodeBrief` reads; every value is supplied by the engine from the ledger and the pipeline. */
 export type ComposeNodeBriefInput = {
   lane: { id: string; title: string; repoDir: string; cwd: string; specPath: string };
-  stage: { id: string; skill: string; route?: string; routes?: string[]; reads?: string[] };
+  stage: { id: string; skill: string; route?: string; routes?: string[]; reads?: string[]; artifacts?: string[] };
   attempt: { number: number; outputDir: string };
   /** The node skill's body and the file it came from. */
   skill: { text: string; path: string };
@@ -93,9 +94,10 @@ export function loopBackLine(loopBack: FactoryLoopBackContext): string {
 
 /**
  * The brief one node attempt receives: its skill body, the path of the lane's spec, the artifact paths its `reads`
- * list names, the checkout it works in, the attempt directory it writes `report.md` and `state.yaml` into, the route
- * it runs on and, on a loop-back, the one line naming where it came back from. Pure: every value is named by the
- * caller.
+ * list names, a section naming the artifact kinds its `artifacts` list declares (expected outputs, never an advance
+ * gate; absent when the stage declares none), the checkout it works in, the attempt directory it writes `report.md`
+ * and `state.yaml` into, the route it runs on and, on a loop-back, the one line naming where it came back from.
+ * Pure: every value is named by the caller.
  */
 export function composeNodeBrief(input: ComposeNodeBriefInput): string {
   const { lane, stage, attempt, skill, reads, route, loopBack } = input;
@@ -119,6 +121,14 @@ export function composeNodeBrief(input: ComposeNodeBriefInput): string {
       lines.push(`- ${read.name}: ${read.path ?? "(not recorded yet)"}`);
     }
   }
+  const declared = stage.artifacts ?? [];
+  if (declared.length > 0) {
+    lines.push(
+      "",
+      "## Declared artifacts",
+      `This stage declares these artifact kinds — expected outputs, never an advance gate: ${declared.join(", ")}. Name each output you produce by its path in \`state.yaml\`'s \`artifacts\`.`,
+    );
+  }
   lines.push(
     "",
     "## What the gateway expects",
@@ -126,6 +136,7 @@ export function composeNodeBrief(input: ComposeNodeBriefInput): string {
     "- Record every check you ran with its command and exit status; a skipped check is recorded as skipped, never as green.",
     "- You do not decide the verdict: the Lane Leader judges your evidence and records advance, loop_back or escalate.",
     "- Work that belongs to a later lane goes in `followups`, not in this lane.",
+    "- `state.yaml`'s lists are lists: write `[]` when a list has nothing in it, and `artifacts` and `memory_notes` are lists of strings. `blocked_by` is one line of text naming what blocked you, written only with `status: blocked` and omitted otherwise.",
   );
   return lines.join("\n");
 }
@@ -199,11 +210,12 @@ export function resolveNodeRoute(
 export const LANE_LEADER_PROMPT = [
   "## Lane Leader",
   "You lead one Software Factory lane: you plan, delegate and judge, and you never write product code. A leader that finds itself typing a patch has broken the contract: spawn a `worker` with a brief instead.",
-  "- Compose each node attempt's brief with the node's `SKILL.md` body, the lane spec's path, the artifact paths its YAML `reads` list names, the lane's checkout, the attempt's output directory and the route the node runs on.",
+  "- Compose each node attempt's brief with the node's `SKILL.md` body, the lane spec's path, the artifact paths its YAML `reads` list names, the artifact kinds its YAML `artifacts` list declares, the lane's checkout, the attempt's output directory and the route the node runs on.",
   "- Spawn a fresh subagent with `sessions_spawn` on the node's route for every attempt. A retry spawns a new subagent rather than resuming the one that failed, so a failed attempt's context never leaks into its replacement. `verify` is the one exception: the lane's worker runs it on your word and keeps fixing while checks are red.",
   "- `implement` is always one worker, never a slice fan-out. Work discovered along the way is a follow-up (`state.yaml`'s `followups` or `suggest_task`), not a second worker inside the same attempt.",
   "- Judge the evidence, never the prose: read the attempt's `report.md` and `state.yaml`, the command logs and screenshots in the lane's artifacts, and the pull request through `gh`. \"The tests passed\" in a report is not evidence; a recorded check with its command and exit status is. A skipped check is skipped, never green.",
   "- Record every state change only through the four validated gateway tools: `factory_advance { lane, stage, reason }`, `factory_loop_back { lane, stage, reason }`, `factory_record_artifact { lane, stage, kind, label, path|href|text }` and `factory_escalate { lane, stage, tier, title, question, options, recommendation, evidence? }`. A verdict names the evidence in one line. The gateway validates graph legality, the manifest schema and the loop budget; it never re-judges your evidence.",
+  "- Once a verdict tool commits the stage, the next node's brief arrives as your next user message once this turn ends: end your turn instead of waiting for it or retrying the call.",
   "- Tiers: a tier-1 decision is a reversible detail — decide it and record a lane note (`factory_record_artifact` with kind `note`). A tier-2 fork is an Arena: call `factory_escalate` with `tier: 2`. A tier-3 decision — anything irreversible, any security or auth boundary, a spec contradiction, a spent loop budget, a stall, any merge — raises a Decision Inbox card with `factory_escalate` `tier: 3`.",
   "- The gateway commits each node's work as the node settles, so a loop-back resumes from a known `HEAD` and fixes forward from it.",
   "- You never merge and never mark a pull request ready for review: the operator decides both. Escalate anything irreversible rather than doing it.",
