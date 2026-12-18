@@ -66,12 +66,14 @@ export class FactoryAgentLoopElement extends HuiElement {
   @state() private selectedLoopId = "";
   @state() private selectedArtifactId = "";
   @state() private hoveredContextStepId = "";
+  @state() private contextAnchor: { left: number; top: number; above: boolean } | undefined = undefined;
   @state() private hoveredCostHeader = false;
   @state() private clock = Date.now();
   @state() private vertical = false;
 
   #mediaQuery: MediaQueryList | undefined;
   #tickTimer: ReturnType<typeof setInterval> | undefined;
+  #contextHideTimer: ReturnType<typeof setTimeout> | undefined;
 
   #onMediaChange = (): void => {
     this.vertical = this.#mediaQuery?.matches ?? false;
@@ -98,6 +100,46 @@ export class FactoryAgentLoopElement extends HuiElement {
     if (this.#tickTimer !== undefined) {
       clearInterval(this.#tickTimer);
       this.#tickTimer = undefined;
+    }
+    if (this.#contextHideTimer !== undefined) {
+      clearTimeout(this.#contextHideTimer);
+      this.#contextHideTimer = undefined;
+    }
+  }
+
+  #openContextPopover(stepId: string, anchorEl: HTMLElement): void {
+    if (this.#contextHideTimer !== undefined) {
+      clearTimeout(this.#contextHideTimer);
+      this.#contextHideTimer = undefined;
+    }
+    const rect = anchorEl.getBoundingClientRect();
+    const popWidth = 340;
+    const popHeight = 250;
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+    const vh = typeof window !== "undefined" ? window.innerHeight : 800;
+    const left = Math.max(12, Math.min(vw - popWidth - 12, rect.left + rect.width / 2 - popWidth / 2));
+    const spaceBelow = vh - rect.bottom;
+    const above = spaceBelow < popHeight && rect.top > popHeight;
+    const top = above ? Math.max(12, rect.top - 8) : Math.min(vh - 12, rect.bottom + 8);
+    this.hoveredContextStepId = stepId;
+    this.contextAnchor = { left, top, above };
+  }
+
+  #scheduleHideContextPopover(stepId: string): void {
+    if (this.#contextHideTimer !== undefined) clearTimeout(this.#contextHideTimer);
+    this.#contextHideTimer = setTimeout(() => {
+      if (this.hoveredContextStepId === stepId) {
+        this.hoveredContextStepId = "";
+        this.contextAnchor = undefined;
+      }
+      this.#contextHideTimer = undefined;
+    }, 120);
+  }
+
+  #keepContextPopoverOpen(): void {
+    if (this.#contextHideTimer !== undefined) {
+      clearTimeout(this.#contextHideTimer);
+      this.#contextHideTimer = undefined;
     }
   }
 
@@ -138,7 +180,7 @@ export class FactoryAgentLoopElement extends HuiElement {
     }
   }
 
-  /** AffectUI Context Window cell-field + cost breakdown popover shown on hover/focus of a node's metrics. */
+  /** Floating AffectUI Context Window cell-field + cost breakdown popover anchored to the hovered `% ctx` pill. */
   #renderContextPopover(step: AgentLoopStep): TemplateResult {
     const used = step.contextUsed ?? 0;
     const limit = step.contextWindow;
@@ -148,10 +190,15 @@ export class FactoryAgentLoopElement extends HuiElement {
     const nodeCost = formatUsd(step.costUsd);
     const tokensLabel = formatShortTokens(step.tokens);
     const timeLabel = formatLoopDuration(step.timeMs);
+    const anchor = this.contextAnchor;
+    const posStyle = anchor
+      ? `left:${Math.round(anchor.left)}px;top:${Math.round(anchor.top)}px;${anchor.above ? "transform:translateY(-100%);" : ""}`
+      : "";
 
-    return html`<div class="factory-cw" role="tooltip" data-testid="factory-al-context-popover"
-      @mouseenter=${() => { this.hoveredContextStepId = step.id; }}
-      @mouseleave=${() => { if (this.hoveredContextStepId === step.id) this.hoveredContextStepId = ""; }}>
+    return html`<div class="factory-cw factory-cw--floating" role="tooltip" data-testid="factory-al-context-popover"
+      style=${posStyle}
+      @mouseenter=${() => this.#keepContextPopoverOpen()}
+      @mouseleave=${() => this.#scheduleHideContextPopover(step.id)}>
       <header class="factory-cw__head">
         <div class="factory-cw__title-row">
           <span class="factory-cw__title">Context window</span>
@@ -209,12 +256,13 @@ export class FactoryAgentLoopElement extends HuiElement {
               ? html`<span class="factory-al__card-summary">${step.summary}</span>`
               : html`<span class="factory-al__card-summary">Pending</span>`}
         </div>
-        <div class="factory-al__card-line3"
-          @mouseenter=${() => { if (hasMetrics) this.hoveredContextStepId = step.id; }}
-          @mouseleave=${() => { if (this.hoveredContextStepId === step.id) this.hoveredContextStepId = ""; }}>
+        <div class="factory-al__card-line3">
           ${costLabel ? html`<span class="factory-al__metric-cost">${costLabel}</span>` : nothing}
           ${tokensLabel ? html`<span class="factory-al__metric-tok">${tokensLabel}</span>` : nothing}
-          ${ctxPct !== undefined ? html`<span class="factory-al__metric-ctx factory-al__metric-ctx--${ctxPct >= 95 ? "danger" : ctxPct >= 80 ? "warn" : "ok"}">${ctxPct}% ctx</span>` : nothing}
+          ${ctxPct !== undefined ? html`<span class="factory-al__metric-ctx factory-al__metric-ctx--${ctxPct >= 95 ? "danger" : ctxPct >= 80 ? "warn" : "ok"}"
+            data-testid="factory-al-ctx-badge"
+            @mouseenter=${(event: MouseEvent) => this.#openContextPopover(step.id, event.currentTarget as HTMLElement)}
+            @mouseleave=${() => this.#scheduleHideContextPopover(step.id)}>${ctxPct}% ctx</span>` : nothing}
           ${!hasMetrics ? html`<span class="factory-al__metric-empty">${step.status === "queued" ? "Queued" : "—"}</span>` : nothing}
         </div>
         ${step.status === "running" ? html`<span class="factory-al__bar" aria-hidden="true"><span class="factory-al__bar-fill"></span></span>` : nothing}

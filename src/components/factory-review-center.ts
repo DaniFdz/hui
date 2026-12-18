@@ -77,6 +77,8 @@ export class FactoryReviewCenterElement extends HuiElement {
   @property({ type: Number }) lowConfidence = REVIEW_LOW_CONFIDENCE;
   @property({ type: Number }) undoWindowMs = REVIEW_UNDO_MS;
   @property({ type: String }) override title = "Review center";
+  /** Single-decision mode (used on Task View when a task has one decision): omits the left queue, filters, and Skip. */
+  @property({ type: Boolean }) single = false;
   @property({ attribute: false }) busyIds: ReadonlySet<string> = new Set();
   @property({ attribute: false }) now: number | undefined = undefined;
   @property({ attribute: false }) onCommitAnswer?: (decisionId: string, answer: ReviewCommitAnswer) => void;
@@ -610,10 +612,10 @@ export class FactoryReviewCenterElement extends HuiElement {
             aria-keyshortcuts="r" ?disabled=${busy} @click=${() => this.#startReject()}>
             ${xIcon}<span>Reject</span><kbd>R</kbd>
           </button>
-          <button type="button" class="factory-rc__action factory-rc__action--skip" data-testid="factory-rc-skip"
+          ${!this.single ? html`<button type="button" class="factory-rc__action factory-rc__action--skip" data-testid="factory-rc-skip"
             aria-keyshortcuts="s" ?disabled=${busy} @click=${() => this.#skipCurrent()}>
             ${skipIcon}<span>Skip</span><kbd>S</kbd>
-          </button>
+          </button>` : nothing}
         </div>`}
       </footer>
     </article>`;
@@ -633,16 +635,22 @@ export class FactoryReviewCenterElement extends HuiElement {
     const oldestTone = reviewSlaTone(oldestMs, this.sla);
     const latestUndo = this.#latestUndo();
 
-    return html`<section class="factory-rc" data-testid="factory-review-center" tabindex="0" @keydown=${this.#onKeydown}>
+    const singleMode = this.single && allWaiting.length <= 1;
+
+    return html`<section class="factory-rc ${singleMode ? "factory-rc--single" : ""}" data-testid="factory-review-center" data-single=${String(singleMode)} tabindex="0" @keydown=${this.#onKeydown}>
       <header class="factory-rc__bar">
         <div class="factory-rc__bar-left">
           <span class="factory-rc__bar-icon">${shieldCheckIcon}</span>
           <h2 class="factory-rc__bar-title">${this.title}</h2>
-          <span class="factory-rc__progress" aria-hidden="true"><span class="factory-rc__progress-fill" style=${`width:${progressPct}%`}></span></span>
-          <span class="factory-rc__progress-text" data-testid="factory-rc-counts">
-            <strong>${reviewedNow}</strong> of ${total} reviewed
-            ${allWaiting.length > 0 ? html` · <span class="factory-rc__oldest factory-rc__oldest--${oldestTone}">oldest ${formatWaitAge(oldestMs)}</span>` : nothing}
-          </span>
+          ${singleMode
+            ? (allWaiting.length > 0 ? html`<span class="factory-rc__progress-text"><span class="factory-rc__oldest factory-rc__oldest--${oldestTone}">waiting ${formatWaitAge(oldestMs)}</span></span>` : nothing)
+            : html`
+              <span class="factory-rc__progress" aria-hidden="true"><span class="factory-rc__progress-fill" style=${`width:${progressPct}%`}></span></span>
+              <span class="factory-rc__progress-text" data-testid="factory-rc-counts">
+                <strong>${reviewedNow}</strong> of ${total} reviewed
+                ${allWaiting.length > 0 ? html` · <span class="factory-rc__oldest factory-rc__oldest--${oldestTone}">oldest ${formatWaitAge(oldestMs)}</span>` : nothing}
+              </span>
+            `}
         </div>
         ${latestUndo ? html`<div class="factory-rc__undo" data-testid="factory-rc-undo">
           <span class="factory-rc__undo-state factory-rc__undo-state--${latestUndo.kind}">
@@ -658,7 +666,11 @@ export class FactoryReviewCenterElement extends HuiElement {
         ? html`<div class="factory-rc__empty" data-testid="factory-inbox-empty">
             <p>All clear — nothing waits on your decision right now.</p>
           </div>`
-        : html`<div class="factory-rc__workspace">
+        : singleMode
+          ? html`<div class="factory-rc__workspace factory-rc__workspace--single">
+              ${current ? this.#renderDetail(current) : nothing}
+            </div>`
+          : html`<div class="factory-rc__workspace">
             <aside class="factory-rc__queue" aria-label="Pending decisions">
               <div class="factory-rc__filters" role="tablist" aria-label="Filter decisions">
                 <button type="button" role="tab" class="factory-rc__filter" aria-selected=${String(this.filter === "all")}

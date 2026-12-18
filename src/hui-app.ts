@@ -4422,6 +4422,7 @@ export class HuiApp extends HuiElement {
    * they report back to the controller. */
   private factoryProps(): FactoryProps {
     const factory = this.factory;
+    if (this.control.settings.labs.factory === true) this.suggestions.ensureJiraKnown();
     return {
       enabled: this.control.settings.labs.factory === true,
       revision: factory.revision,
@@ -4441,6 +4442,7 @@ export class HuiApp extends HuiElement {
       laneLoading: factory.laneLoading,
       laneError: factory.laneError,
       chiefOpen: !factory.sidebarCollapsed,
+      chiefFullscreen: factory.chiefFullscreen,
       chief: factory.chief,
       chiefLoading: factory.chiefLoading,
       chiefError: factory.chiefError,
@@ -4466,6 +4468,22 @@ export class HuiApp extends HuiElement {
       onSteerLane: (id, text) => void factory.steerLane(id, text),
       onFollowupIndex: factory.setFollowupIndex,
       onStartFactoryFromFollowup: this.openFactoryNewLaneFromFollowup,
+      onCreateJiraFromFollowup: (item) => {
+        const lane = item.laneId ? factory.lanes.find((each) => each.id === item.laneId) : undefined;
+        const targetSession = (lane?.leaderSessionId ? this.listedSession(lane.leaderSessionId) : undefined)
+          ?? (factory.chief ? this.listedSession(factory.chief.sessionId) : undefined)
+          ?? this.conversation.selected
+          ?? this.sessions.groups.flatMap((group) => group.sessions)[0];
+        if (!targetSession) return;
+        this.jiraDialogs.openCreate(targetSession, {
+          id: item.id,
+          title: item.title,
+          problem: item.problem,
+          fix: item.fix ?? "",
+          cwd: item.cwd || targetSession.cwd,
+          createdAt: new Date().toISOString(),
+        });
+      },
       onCopyFollowup: (item) => {
         const text = [item.title, "", item.problem, ...(item.fix ? ["", `Proposed fix: ${item.fix}`] : [])].join("\n");
         void navigator.clipboard?.writeText(text).catch(() => {});
@@ -4476,6 +4494,7 @@ export class HuiApp extends HuiElement {
         factory.toggleSidebar();
         if (!factory.sidebarCollapsed) void this.ensureFactoryChiefChat();
       },
+      onToggleChiefFullscreen: factory.toggleChiefFullscreen,
       onOpenChief: () => void this.ensureFactoryChiefChat(),
       onOpenSession: (id) => this.navigate({ kind: "session", id }),
       onOpenNewLane: () => {

@@ -9,12 +9,14 @@ import type { FactoryChiefResponse } from "../api/schema/factory.ts";
 
 export type FactoryChiefPopoverHandlers = {
   onToggleOpen: () => void;
+  onToggleFullscreen: () => void;
   onOpenChief: () => void;
   onOpenSession: (sessionId: string) => void;
 };
 
 export type FactoryChiefPopoverProps = {
   open: boolean;
+  fullscreen: boolean;
   chief: FactoryChiefResponse | undefined;
   chiefLoading: boolean;
   chiefError: string;
@@ -26,18 +28,21 @@ export type FactoryChiefPopoverProps = {
 const chatIcon = html`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
 const closeIcon = html`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`;
 const expandIcon = html`<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>`;
+const maximizeIcon = html`<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>`;
+const minimizeIcon = html`<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>`;
 
-/** Floating bottom-right Chief of Staff bubble and chat popover. */
+/** Floating bottom-right Chief of Staff bubble and chat popover (with fullscreen toggle). */
 export function renderFactoryChiefWidget(props: FactoryChiefPopoverProps): TemplateResult {
   const chief = props.chief;
-  return html`<div class="factory-chief-widget" data-testid="factory-chief-widget" data-open=${String(props.open)}
+  return html`<div class="factory-chief-widget" data-testid="factory-chief-widget" data-open=${String(props.open)} data-fullscreen=${String(props.fullscreen)}
     @keydown=${(event: KeyboardEvent) => {
       if (event.key === "Escape" && props.open) {
         event.preventDefault();
-        props.handlers.onToggleOpen();
+        if (props.fullscreen) props.handlers.onToggleFullscreen();
+        else props.handlers.onToggleOpen();
       }
     }}>
-    ${props.open ? html`<section id="factory-chief-popover" class="factory-chief-popover"
+    ${props.open ? html`<section id="factory-chief-popover" class="factory-chief-popover ${props.fullscreen ? "factory-chief-popover--fullscreen" : ""}"
       role="dialog" aria-label="Chief of Staff" data-testid="factory-chief-popover">
       <header class="factory-chief-popover__head">
         <div class="factory-chief-popover__identity">
@@ -45,6 +50,11 @@ export function renderFactoryChiefWidget(props: FactoryChiefPopoverProps): Templ
           <h2 class="factory-chief-popover__title">Chief of Staff</h2>
         </div>
         <div class="factory-chief-popover__actions">
+          <button type="button" class="btn btn--ghost btn--icon" data-testid="factory-chief-fullscreen"
+            aria-label=${props.fullscreen ? "Exit fullscreen" : "Fullscreen Chief of Staff"}
+            data-hui-tooltip=${props.fullscreen ? "Exit fullscreen" : "Fullscreen"}
+            aria-pressed=${String(props.fullscreen)}
+            @click=${() => props.handlers.onToggleFullscreen()}>${props.fullscreen ? minimizeIcon : maximizeIcon}</button>
           ${chief ? html`<button type="button" class="btn btn--ghost btn--icon" data-testid="factory-open-chief-session"
             aria-label="Open full conversation" data-hui-tooltip="Open full conversation"
             @click=${() => props.handlers.onOpenSession(chief.sessionId)}>${expandIcon}</button>` : nothing}

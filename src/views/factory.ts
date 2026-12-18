@@ -52,6 +52,7 @@ export type FactoryProps = {
   laneLoading: boolean;
   laneError: string;
   chiefOpen: boolean;
+  chiefFullscreen: boolean;
   chief: FactoryChiefResponse | undefined;
   chiefLoading: boolean;
   chiefError: string;
@@ -82,6 +83,7 @@ export type FactoryProps = {
   onCopyFollowup: (item: ExpandedFollowupItem) => void;
   onDismissFollowup: (id: string) => void;
   onToggleChief: () => void;
+  onToggleChiefFullscreen: () => void;
   onOpenChief: () => void;
   onOpenSession: (sessionId: string) => void;
   onOpenNewLane: () => void;
@@ -207,12 +209,14 @@ export function renderFactoryPage(props: FactoryProps): TemplateResult {
       : renderControlRoom(props)}
     ${renderFactoryChiefWidget({
       open: props.chiefOpen,
+      fullscreen: props.chiefFullscreen,
       chief: props.chief,
       chiefLoading: props.chiefLoading,
       chiefError: props.chiefError,
       chiefChat: props.chiefChat,
       handlers: {
         onToggleOpen: props.onToggleChief,
+        onToggleFullscreen: props.onToggleChiefFullscreen,
         onOpenChief: props.onOpenChief,
         onOpenSession: props.onOpenSession,
       },

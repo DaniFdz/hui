@@ -177,6 +177,7 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     laneLoading: false,
     laneError: "",
     chiefOpen: false,
+    chiefFullscreen: false,
     chief: {
       sessionId: "chief-session",
       created: false,
@@ -206,9 +207,11 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     onSteerLane: () => undefined,
     onFollowupIndex: () => undefined,
     onStartFactoryFromFollowup: () => undefined,
+    onCreateJiraFromFollowup: () => undefined,
     onCopyFollowup: () => undefined,
     onDismissFollowup: () => undefined,
     onToggleChief: () => undefined,
+    onToggleChiefFullscreen: () => undefined,
     onOpenChief: () => undefined,
     onOpenSession: () => undefined,
     onOpenNewLane: () => undefined,
@@ -265,6 +268,7 @@ test("the Follow-ups section renders always expanded (non-collapsible) with arro
   assert.match(section, /Delete <code>src\/legacy-reader\.ts<\/code>/u);
   assert.match(section, /data-testid=factory-followup-start-factory/u);
   assert.match(section, /Start Factory task/u);
+  assert.match(section, /Create Jira task/u);
 });
 
 test("the shared session followup component adds Start Factory task when labs.factory is enabled", () => {
@@ -321,6 +325,7 @@ test("the Chief of Staff floating bubble opens an elevated popover with the embe
 
   const open = draw({ chiefOpen: true });
   assert.match(open, /data-testid=factory-chief-popover/u);
+  assert.match(open, /data-testid=factory-chief-fullscreen/u);
   assert.match(open, /Chief of Staff/u);
   assert.match(open, /data-testid=chief-embedded-chat/u);
   assert.doesNotMatch(open, /factory-crew/u, "Agent Crew is removed from Chief widget");

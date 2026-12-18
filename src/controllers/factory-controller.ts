@@ -127,6 +127,7 @@ export class FactoryController implements ReactiveController {
   laneError = "";
   /** Floating Chief of Staff popover state (starts collapsed to the bottom-right bubble). */
   sidebarCollapsed = true;
+  chiefFullscreen = false;
   sidebarWidth = readSidebarWidth();
   sidebarView: FactorySidebarView = "chief";
   /** New Agent Lane modal state, usable both from the Factory main page and from any session's Followup card. */
@@ -637,6 +638,12 @@ export class FactoryController implements ReactiveController {
 
   toggleSidebar = (): void => {
     this.sidebarCollapsed = !this.sidebarCollapsed;
+    if (this.sidebarCollapsed) this.chiefFullscreen = false;
+    this.#host.requestUpdate();
+  };
+
+  toggleChiefFullscreen = (): void => {
+    this.chiefFullscreen = !this.chiefFullscreen;
     this.#host.requestUpdate();
   };
 
