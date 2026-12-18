@@ -2188,7 +2188,9 @@ whose choice was delivered as one `[hui: factory decision <id>] <choice>` messag
 answer that starts nothing (a closing lane, a paused one, a card answered again) carries no `delivery`.
 An `abort` closes the lane through the same worktree guard as the close route: a dirty or unpushed checkout answers 409
 `{ error, code: "worktree-risk", risks, worktree }` with the lane left open and its tier-3 card raised, and a safe
-close removes the checkout, keeping the branch of a lane that opened no pull request. A resend of the same `requestId`
+close removes the checkout, keeping the branch of a lane that opened no pull request. The answer carries `{ decision,
+lane }` only, not the close route's `cleanup`, so a cleanup that fails after the close committed is recorded as a
+`Lane worktree left behind` lane note naming the checkout and the reason. A resend of the same `requestId`
 or the same choice returns the recorded answer unchanged; a different answer to an already answered card is 409 and an
 unknown decision is 404. A body with neither field, or one naming an option the card does not offer, is 400, and
 answering a dismissed card is 409.

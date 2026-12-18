@@ -1529,6 +1529,37 @@ test("answering an escalation card with abort closes the lane under the same wor
   assert.match(leftNote.content ?? "", /Could not delete branch/u);
 });
 
+test("a padded abort option is the store's unknown-option refusal, never the close guard", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const worktree = lane.worktree!;
+  const card = await h.store.escalate({ laneId: lane.id, reason: "The retry budget is spent." });
+  // The guard reads the option id as the store does, untrimmed, so a padded id names no option the card offers.
+  h.worktrees.setInspect({
+    path: worktree.path,
+    branch: worktree.branch,
+    repository: worktree.repository,
+    dirty: true,
+    changedFiles: ["src/login.ts"],
+    unpushedCommits: 0,
+    risks: ["dirty"],
+  });
+  const before = await h.store.read();
+  await assert.rejects(() => h.engine.answerDecision(card.id, { optionId: " abort " }), (error: unknown) => {
+    assert.equal((error as Error).name, "FactoryValidationError");
+    assert.match((error as Error).message, /Unknown option/u);
+    return true;
+  });
+  const state = await h.store.read();
+  assert.equal(state.decisions.length, before.decisions.length, "the guard raised no card");
+  assert.equal(state.artifacts.length, before.artifacts.length, "the answer wrote no note");
+  assert.equal(h.removed.length, 0, "nothing was removed");
+  assert.equal(state.decisions.find((decision) => decision.id === card.id)!.status, "open", "the card is still open");
+  const unchanged = state.lanes.find((each) => each.id === lane.id)!;
+  assert.equal(unchanged.status, before.lanes.find((each) => each.id === lane.id)!.status);
+  assert.equal(unchanged.closedAt, undefined, "the lane is not closed");
+});
+
 test("a plain retry answer on an escalation card still resumes the lane, with the close guard not involved", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: undefined });

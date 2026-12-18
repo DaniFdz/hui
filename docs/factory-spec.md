@@ -754,7 +754,9 @@ bundle: a card never needs the chat behind it, the terminal beside it or another
   same turn: no separate "continue" press.
 - **An `abort` closes the lane under the same guard as the close route.** An escalation answered with `abort`
   inspects its worktree first: a dirty or unpushed checkout refuses the answer with 409 and leaves the lane open on its
-  tier-3 card, and a safe close removes the checkout, keeping the branch of a lane that opened no pull request.
+  tier-3 card, and a safe close removes the checkout, keeping the branch of a lane that opened no pull request. A
+  cleanup that fails after the close committed is recorded as a `Lane worktree left behind` lane note naming the
+  checkout and the reason, because the answer carries `{ decision, lane }` and no `cleanup`.
 
 ### Distinct from the Dashboard's coordination board
 

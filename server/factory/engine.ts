@@ -1636,10 +1636,11 @@ export class FactoryEngine {
   /**
    * Close a lane from its escalation card's `abort` answer, under the same guarded close the explicit route runs: a
    * checkout with work to lose throws `FactoryWorktreeRiskError` (the route's 409) with the lane left open on the
-   * tier-3 card the guard raised, nothing written and nothing removed. Otherwise the answer is recorded — the state
-   * machine folds it in, closes the lane, dismisses the cards it left open and emits `lane.closed` — the dismissal is
-   * noted and the cleanup runs keeping the branch of a lane that opened no pull request. A cleanup that fails is
-   * recorded as a lane note so it is never silent. A closing lane is told nothing: no prompt, no delivery.
+   * tier-3 card the guard raised; the guard writes only that card, nothing is removed and no answer is recorded.
+   * Otherwise the answer is recorded — the state machine folds it in, closes the lane, dismisses the cards it left
+   * open and emits `lane.closed` — the dismissal is noted and the cleanup runs keeping the branch of a lane that
+   * opened no pull request. A cleanup that fails is recorded as a lane note so it is never silent. A closing lane is
+   * told nothing: no prompt, no delivery.
    */
   async #abortLaneFromCard(
     state: FactoryState,
@@ -1719,7 +1720,7 @@ export class FactoryEngine {
     const before = state.decisions.find((decision) => decision.id === decisionId);
     const laneBefore = before ? state.lanes.find((lane) => lane.id === before.laneId) : undefined;
     const wasWaiting = laneBefore?.waitingDecisionId === decisionId;
-    if (before?.status === "open" && before.kind === "escalation" && laneBefore !== undefined && trimmed(input.optionId) === "abort" && before.options.some((option) => option.id === "abort")) {
+    if (before?.status === "open" && before.kind === "escalation" && laneBefore !== undefined && input.optionId === "abort" && before.options.some((option) => option.id === "abort")) {
       return await this.#abortLaneFromCard(state, laneBefore, decisionId, input);
     }
     const answered = await this.#store.answerDecision({ decisionId, ...input });
