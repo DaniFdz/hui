@@ -138,7 +138,7 @@ test("a whole lane projects to the summary the Control Room list holds", () => {
   assert.deepEqual(laneSummaryOf(lane), {
     id: "l1", title: "Lane", group: "proj", repoDir: "/repo", cwd: "/repo", pipelineName: "default-sdlc",
     status: "waiting_decision", currentStageId: "plan", stageCount: 1, loopCount: 2, stageVisits: { plan: 1 },
-    stageTimeMs: { plan: 100 }, transitions: [], waitingDecisionId: "d1",
+    stageTimeMs: { plan: 100 }, transitions: [], timeline: [], waitingDecisionId: "d1",
     worktree: { path: "/tmp/wt", branch: "factory/l1", repository: "/repo" },
     createdAt: "2026-11-04T10:00:00Z", updatedAt: "2026-11-04T10:05:00Z",
   });

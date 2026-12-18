@@ -46,6 +46,7 @@ export type FollowupCandidate = {
   stage: string;
   title: string;
   problem: string;
+  fix?: string;
   severity: string;
   files: string[];
 };
@@ -158,6 +159,7 @@ export function suggestTaskFollowups(input: {
         stage: SUGGEST_TASK_STAGE,
         title,
         problem: fix === "" ? problem : `${problem}\n\nFix: ${fix}`,
+        ...(fix !== "" ? { fix } : {}),
         severity: "suggestion",
         files: [],
       });
@@ -218,6 +220,7 @@ export async function collectFollowups(deps: CollectFollowupsDeps): Promise<Coll
       laneId: lane.id,
       title: candidate.title,
       problem: candidate.problem,
+      ...(candidate.fix !== undefined ? { fix: candidate.fix } : {}),
       severity: candidate.severity,
       files: candidate.files,
     };
@@ -243,6 +246,7 @@ export type FactoryFollowupEntry = {
   stage?: string;
   title: string;
   problem: string;
+  fix?: string;
   severity: string;
   files: string[];
   status: FactoryFollowupStatus;
@@ -300,6 +304,7 @@ export function aggregateFollowups(state: FactoryState, options: { group?: strin
       ...(stage !== undefined ? { stage } : {}),
       title: followup.title,
       problem: followup.problem,
+      ...(followup.fix !== undefined ? { fix: followup.fix } : {}),
       severity: followup.severity,
       files: [...followup.files],
       status: followup.status,
