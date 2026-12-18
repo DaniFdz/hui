@@ -725,7 +725,8 @@
    * rather than the 42px a `height: 100%` box leaves. The page header's controls reach it too. */
   .factory-sidebar__tab { height: auto; min-height: 44px; }
   .factory-sidebar__tab-select { min-height: 44px; }
-  .factory-page__head-actions .btn { min-height: 44px; }
+  .factory-page__head-actions .btn,
+  .factory-sidebar .btn { min-height: 44px; }
   /* The panel's own icon controls: the header's come from `side-panel.css`, the rail's and the page header's are here. */
   .factory-sidebar-toggle,
   .factory-sidebar-rail .hui-side-panel__icon-btn { min-width: 44px; min-height: 44px; }
