@@ -42,7 +42,9 @@ hui-app [hidden] { display: none !important; }
     dialog.hui-modal-dialog[open]::backdrop { opacity: 0; }
   }
 }
-.subagent-route-dialog .exec-approval-card { max-height: none; }
+/* A modal dialog scrolls its whole card. The card would otherwise inherit the dialog's maximum height, stop at that
+ * box and let its later fields and actions draw outside its own background (the group defaults dialog did). */
+.hui-modal-dialog .exec-approval-card { max-height: none; }
 .hui-update-status { overflow-wrap: anywhere; }
 .hui-update-dialog .exec-approval-title { margin: 0; }
 .pi-resource-reader-modal {

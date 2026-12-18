@@ -810,6 +810,16 @@ const cases: UseCase[] = [
     web: "required",
     phone: { excluded: "A row and a column divider crossing needs the wide split layout; \"Below 1100px only the active pane is visible\", and a phone has no hover to leave.", decision: "SPEC.md#behaviour" },
   },
+  {
+    id: "SESS-085",
+    title: "Set a group's default connectors",
+    behaviour: "Group options, New session defaults lists every configured connector as a row with its logo tile, name, state and one switch named \"Default connector <name> for group\". A switch follows the connector's global default until changed; a changed row reads \"Group override · global default: on/off\" and offers **Reset default connectors**, switching back to the global default stores no override, and Reset clears every override. The saved overrides survive a reload, a chat opened in the group starts with them, and the dialog scrolls its whole card so every row and the Save and Cancel buttons stay inside the card's background.",
+    spec: ["SPEC.md#connectors-mcp-2026-12-14", "SPEC.md#behaviour", "docs/api.md#patch-__huisession-groupsname"],
+    surfaces: ["route:PATCH /__hui/session-groups/:name"],
+    journeys: ["session-groups"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;

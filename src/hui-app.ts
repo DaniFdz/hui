@@ -106,8 +106,9 @@ import { DashboardController, GATEWAY_MACHINE } from "./controllers/dashboard-co
 import { FactoryController } from "./controllers/factory-controller.ts";
 import { ConnectorsController } from "./controllers/connectors-controller.ts";
 import type { ConnectorInput, ConnectorLogin, ConnectorToolExposure, ConnectorView } from "./api/connectors.ts";
-import { nextSessionConnectorOverrides } from "./lib/connectors.ts";
-import { connectorDraftFromView, emptyConnectorDraft, type ConnectorFilter, type ConnectorFormDraft, type ConnectorsPageProps } from "./views/connectors.ts";
+import { connectorStateLabel, connectorStateTone, inheritedConnectorEnabled, nextGroupConnectorOverrides, nextSessionConnectorOverrides } from "./lib/connectors.ts";
+import { connectorDraftFromView, emptyConnectorDraft, renderConnectorTile, type ConnectorFilter, type ConnectorFormDraft, type ConnectorsPageProps } from "./views/connectors.ts";
+import { renderSettingsToggle } from "./views/settings-toggle.ts";
 import { AutomationController } from "./controllers/automation-controller.ts";
 import { SettingsController } from "./controllers/settings-controller.ts";
 import { UpdateController } from "./controllers/update-controller.ts";
@@ -3680,6 +3681,52 @@ export class HuiApp extends HuiElement {
   };
 
   /**
+   * The Default connectors field of New session defaults: the Connectors page's logo, name and state dot with one
+   * switch per connector. A switch that matches the global default stores no override, so the group follows Settings
+   * again; Reset clears every override at once.
+   */
+  private renderGroupConnectorFields() {
+    const connectors = this.connectors.connectors;
+    if (!connectors.length) return null;
+    const overrides = this.groupDefaultConnectors;
+    const overrideCount = Object.keys(overrides).length;
+    return html`<div class="input-dialog__field group-connectors">
+      <div class="group-connectors__head">
+        <span class="group-connectors__title">Default connectors</span>
+        ${overrideCount ? html`<button type="button" class="group-connectors__reset" aria-label="Reset default connectors"
+          ?disabled=${this.groupMutationPending} @click=${this.resetGroupConnectors}>Reset</button>` : null}
+      </div>
+      <p class="group-connectors__hint">New sessions in this group use these connector defaults. Each follows its global default until you change it here.</p>
+      <div class="group-connectors-list">
+        ${connectors.map((connector) => {
+          const enabled = inheritedConnectorEnabled(connector, overrides);
+          const overridden = Object.hasOwn(overrides, connector.id);
+          const tone = connectorStateTone(connector.state);
+          const showsState = tone !== "muted";
+          const state = showsState ? `${connectorStateLabel(connector.state)} · ` : "";
+          return html`<div class="group-connectors-row" data-connector-id=${connector.id}>
+            ${renderConnectorTile(connector)}
+            <div class="group-connectors-row__copy">
+              <div class="group-connectors-row__name"><span class="group-connectors-row__label">${connector.name}</span>${showsState
+                ? html`<span class="connector-dot connector-dot--${tone}" aria-hidden="true"></span>` : null}</div>
+              <div class="group-connectors-row__meta">${state}${overridden
+                ? `Group override · global default: ${connector.defaultEnabled ? "on" : "off"}`
+                : `Global default: ${connector.defaultEnabled ? "on" : "off"}`}</div>
+            </div>
+            ${renderSettingsToggle(`Default connector ${connector.name} for group`, enabled, (checked) => {
+              this.groupDefaultConnectors = nextGroupConnectorOverrides(connector, checked, this.groupDefaultConnectors);
+            }, this.groupMutationPending)}
+          </div>`;
+        })}
+      </div>
+    </div>`;
+  }
+
+  private resetGroupConnectors = () => {
+    this.groupDefaultConnectors = {};
+  };
+
+  /**
    * The Chief of Staff field of New session defaults: the chief a group already has, with the button that opens its
    * chat, or the same checkbox New group offers, whose submit creates it beside the saved defaults.
    */
@@ -3720,37 +3767,7 @@ export class HuiApp extends HuiElement {
           <div class="exec-approval-sub">Choose where sessions created from this group start.</div>
           ${this.renderGroupTargetFields()}
           ${this.renderGroupChiefFields(state.group.label)}
-          ${this.connectors.connectors.length ? html`
-            <div class="field input-dialog__field">
-              <span>Default connectors</span>
-              <div class="group-connectors-list">
-                ${this.connectors.connectors.map((connector) => {
-                  const override = Object.hasOwn(this.groupDefaultConnectors, connector.id)
-                    ? (this.groupDefaultConnectors[connector.id] ? "on" : "off")
-                    : "inherit";
-                  return html`<div class="group-connectors-row">
-                    <span>${connector.name}</span>
-                    ${renderPicker({
-                      label: `Default connector ${connector.name} for group`,
-                      value: override,
-                      disabled: this.groupMutationPending,
-                      options: [
-                        { value: "inherit", label: `Global (${connector.defaultEnabled ? "On" : "Off"})` },
-                        { value: "on", label: "On" },
-                        { value: "off", label: "Off" },
-                      ],
-                      onChange: (choice) => {
-                        const next = { ...this.groupDefaultConnectors };
-                        if (choice === "inherit") delete next[connector.id];
-                        else next[connector.id] = choice === "on";
-                        this.groupDefaultConnectors = next;
-                      },
-                    })}
-                  </div>`;
-                })}
-              </div>
-            </div>
-          ` : null}
+          ${this.renderGroupConnectorFields()}
         ` : state.action === "new" ? html`
           <label class="field input-dialog__field"><span>Group name</span><input class="settings-input" name="name" type="text" required maxlength="200" /></label>
           ${this.renderGroupTargetFields()}
