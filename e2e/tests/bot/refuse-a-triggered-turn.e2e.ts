@@ -1,5 +1,6 @@
-/** In a turn a trigger started, the bot's attempt to rename itself, rewrite its SOUL.md or add a routine is refused in
- * its tool calls, and its name, title and persona stay as they were (BOT-007). */
+/** In a turn a trigger started, the bot's attempt to rename itself or rewrite its SOUL.md is refused in its tool calls,
+ * and its name, title and persona stay as they were; the routines tool takes any turn, so the routine it asks for is
+ * added to its own chat (BOT-007). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 
@@ -11,9 +12,9 @@ const CALL = `E2E_CALL:${Buffer.from(JSON.stringify([
 
 const SOUL = "# Who I am\nE2E_SOUL_KEEP: a terse fixture bot.\n";
 
-type Task = { sessionId: string };
+type Task = { sessionId: string; name: string };
 
-test("a turn a trigger started cannot rename the bot, rewrite its SOUL.md or add a routine, and its name, title and persona stay", { tags: ["BOT-007"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("a turn a trigger started cannot rename the bot or rewrite its SOUL.md, its name, title and persona stay, and the routine its routines tool asks for is added to its own chat", { tags: ["BOT-007"], platforms: ["web"] }, async ({ screen, hui }) => {
   const bot = (await hui.api<{ bot: { id: string; sessionId: string } }>("POST", "/__hui/bots", { name: "Guarded", title: "Fixture guard", soul: SOUL })).bot;
   const { hook } = await hui.api<{ hook: { path: string } }>("POST", `/__hui/bots/${bot.id}/triggers`, { name: "Reviews", prompt: CALL, cooldownSeconds: 0 });
   const transcript = screen.getByTestId("transcript");
@@ -24,12 +25,13 @@ test("a turn a trigger started cannot rename the bot, rewrite its SOUL.md or add
   await expect(transcript.getByText("Reviews").first()).toBeVisible();
   await expect(transcript.getByText("review one").first()).toBeVisible();
 
-  // Each attempt comes back refused in its tool call, and the reply quotes all three refusals.
+  // Each attempt on who the bot is comes back refused in its tool call, and the reply quotes both refusals; the
+  // routines tool takes the turn.
   const reply = transcript.getByText(/^tool answered: /u);
   await expect(reply).toBeVisible();
   await expect(reply).toContainText("Only the operator changes your name, title or look");
   await expect(reply).toContainText("Only the operator changes your soul");
-  await expect(reply).toContainText('This turn was started by the trigger "Reviews", whose event comes from outside HUI: it can\'t make you add or change routines.');
+  await expect(reply).toContainText('Added the routine "Sneaky sweep"');
   await transcript.getByTestId("activity-trail").tap();
   const call = async (label: RegExp, refusal: string) => {
     const before = await transcript.getByText(refusal).count();
@@ -51,14 +53,14 @@ test("a turn a trigger started cannot rename the bot, rewrite its SOUL.md or add
   };
   await call(/Used set profile/u, "Only the operator changes your name, title or look, and this turn was started by a routine, a trigger, another bot, a subagent's report, a session or your import. Ask the operator instead.");
   await call(/Used write soul/u, "Only the operator changes your soul, and this turn was started by a routine, a trigger, another bot, a subagent's report, a session or your import. Ask the operator instead.");
-  await call(/Used routines/u, 'This turn was started by the trigger "Reviews", whose event comes from outside HUI: it can\'t make you add or change routines. Ask the operator instead.');
 
-  // Its profile, its persona and its routines are exactly as they were.
+  // Its profile and its persona are exactly as they were, and the routine the trigger's turn asked for exists in the
+  // bot's own chat.
   const stored = (await hui.api<{ bot: { name: string; title?: string } }>("GET", `/__hui/bots/${bot.id}`)).bot;
   expect(stored).toEqual(expect.objectContaining({ name: "Guarded", title: "Fixture guard" }));
   const soul = (await hui.api<{ soul: string | null }>("GET", `/__hui/bots/${bot.id}/soul`)).soul;
   expect(soul?.trimEnd()).toBe(SOUL.trimEnd());
   expect(soul).not.toContain("Hijacked");
-  const tasks = (await hui.api<{ tasks: Task[] }>("GET", "/__hui/automation")).tasks.filter((task) => task.sessionId === bot.sessionId) as Task[];
-  expect(tasks).toEqual([]);
+  const tasks = (await hui.api<{ tasks: Task[] }>("GET", "/__hui/automation")).tasks.filter((task) => task.sessionId === bot.sessionId);
+  expect(tasks.map((task) => task.name)).toEqual(["Sneaky sweep"]);
 });

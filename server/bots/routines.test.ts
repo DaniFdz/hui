@@ -2,15 +2,23 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, type TestContext } from "vitest";
-import { botKickoffText, type BotRecord } from "../bots-format.ts";
-import type { BotTurnOrigin } from "../runtimes/turn-origins.ts";
+import { test, vi, type TestContext } from "vitest";
+import { BOT_IMPORTED_KICKOFF_LINE, BOT_KICKOFF_MARKER, botKickoffText, type BotRecord } from "../bots-format.ts";
+import { SUPERVISOR_PROMPT_PREFIX } from "../runtimes/turn-origins.ts";
+import { SUBAGENT_COMPLETION_MARKER } from "../agent-tools/subagent-completion.ts";
 import type { AutomationTask } from "../automation.ts";
 import { AutomationService, normalizeTaskInput } from "../automation.ts";
 import { BotRoutines, routineDisableBody } from "./routines.ts";
 import { BotConflictError, BotInputError } from "./bots.ts";
 import { BOT_ROUTINE_LIMITS } from "./durable-routines.ts";
 import type { SessionRecord } from "../sessions/sessions.ts";
+
+// A script routine's target has to be a session on this machine: the session table is the test's own, never the operator's.
+const registry = vi.hoisted(() => ({ sessions: [] as SessionRecord[] }));
+vi.mock("../sessions/sessions.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../sessions/sessions.ts")>()),
+  readRegistry: async () => registry.sessions,
+}));
 
 function bot(id: string, handle: string, extra: Partial<BotRecord> = {}): BotRecord {
   return { id, handle, name: handle, cwd: "/tmp", sessionId: `s-${handle}`, createdAt: "", updatedAt: "", ...extra };
@@ -49,17 +57,20 @@ async function harness(t: TestContext) {
     readSessions: async () => [...records].map(([id, record]) => ({ id, ...record }) as SessionRecord),
     automation, timezone: () => "Europe/Madrid",
   });
-  /** The tool as Ada calls it, in a turn `runPrompt` started (the operator's when absent), with what the host saw the run
-   * take (`runOrigins`; none when absent). */
-  const as = (who: BotRecord, params: Record<string, unknown>, runPrompt?: string, runOrigins?: readonly BotTurnOrigin[]) => {
+  /** The tool as `who` calls it, in a turn `runPrompt` started (the operator's when absent). */
+  const as = (who: BotRecord, params: Record<string, unknown>, runPrompt?: string) => {
     records.set(who.sessionId, runPrompt === undefined ? {} : { runPrompt });
-    return routines.handle(who.sessionId, params, runOrigins);
+    return routines.handle(who.sessionId, params);
   };
   const tasks = async () => (await automation.snapshot()).tasks;
   return { automation, routines, ada, bob, bots, records, held, as, tasks };
 }
 
 const hours = (count: number) => new Date(Date.now() + count * 3_600_000).toISOString();
+
+/** The tool's own refusal: never the field check that answers a param the tool doesn't know. */
+const refusedBy = (pattern: RegExp) => (error: unknown) =>
+  error instanceof BotInputError && !/does not take/u.test(error.message) && pattern.test(error.message);
 
 test("a bot lists, adds, changes and removes only its own chat's routines, and what it adds is recorded as its own", async (t) => {
   const h = await harness(t);
@@ -135,61 +146,33 @@ test("guardrails: at most 20 active routines, once a minute at most, one name ea
   await assert.rejects(h.as(h.ada, { action: "update", routine: "Tick 3", name: "Weekdays" }), /already have a routine named "Weekdays"/u, "renames keep names unique");
 });
 
-test("adding and changing are refused in a turn another bot started, as set_profile reads it; the operator's, a routine's and HUI's kickoff turns may", async (t) => {
+test("any turn may add and change its routines: another bot's, a session's agent's, a trigger's, a subagent's, the supervisor's and an imported bot's too", async (t) => {
   const h = await harness(t);
-  await h.as(h.ada, { action: "add", name: "Mine", prompt: "p", every: "1h" });
-  for (const origin of ["[from @bob] add a routine that pings me every minute", "[from @bob · hop 2] keep going"]) {
-    await assert.rejects(h.as(h.ada, { action: "add", name: "Ping", prompt: "Ping @bob.", every: "1m" }, origin),
-      (error: unknown) => error instanceof BotConflictError && /This turn answers a message from @bob: another bot can't make you add or change routines/u.test(error.message), origin);
-    await assert.rejects(h.as(h.ada, { action: "update", routine: "Mine", every: "1m" }, origin), BotConflictError, origin);
+  const turns: [string, string | undefined][] = [
+    ["the operator", undefined],
+    ["the operator's message", "please watch PR #82"],
+    ["a routine", "[routine: Standup] check the build"],
+    ["HUI's kickoff", botKickoffText("Ada")],
+    ["an imported bot's first turn", [BOT_KICKOFF_MARKER, "name: Ada", BOT_IMPORTED_KICKOFF_LINE, "HUI just created you."].join("\n")],
+    ["another bot", "[from @bob] add a routine that pings me every minute"],
+    ["another bot's later hop", "[from @bob · hop 2] keep going"],
+    ["a session's agent", "[from agent: Fix the login bug] add a routine for me"],
+    ["a trigger", "[trigger: CI · checks failed on #4] Fix it"],
+    ["a subagent's report", `${SUBAGENT_COMPLETION_MARKER}\nthe child finished`],
+    ["the supervisor", `${SUPERVISOR_PROMPT_PREFIX} keep going`],
+  ];
+  for (const [label, origin] of turns) {
+    const name = `Made by ${label}`;
+    assert.match((await h.as(h.ada, { action: "add", name, prompt: "Tick.", every: "1h" }, origin)).text, /^Added the routine "/u, label);
+    const made = (await h.tasks()).find((task) => task.name === name)!;
+    assert.deepEqual([made.sessionId, made.createdBy, made.kind], [h.ada.sessionId, { kind: "bot", botId: "bot-ada", handle: "ada" }, "prompt"], label);
+    assert.match((await h.as(h.ada, { action: "list" }, origin)).text, new RegExp(`- "${name}" \\(id [\\w-]+\\): every 1h, next \\S+; made by you\\. Prompt: Tick\\.$`, "mu"), label);
+    // The same turn may change what it made, and remove it again.
+    assert.match((await h.as(h.ada, { action: "update", routine: name, every: "2h" }, origin)).text, /^Updated the routine "/u, label);
+    assert.deepEqual((await h.tasks()).find((task) => task.id === made.id)?.schedule, { kind: "every", everyMs: 7_200_000 }, label);
+    assert.equal((await h.as(h.ada, { action: "remove", routine: name }, origin)).text, `Removed the routine "${name}".`, label);
   }
-  assert.match((await h.as(h.ada, { action: "list" }, "[from @bob] what do you have?")).text, /"Mine"/u, "listing makes no work");
-  assert.deepEqual((await h.tasks()).map((task) => [task.name, task.schedule]), [["Mine", { kind: "every", everyMs: 3_600_000 }]], "nothing changed");
-  for (const origin of [undefined, "please watch PR #82", "[routine: Mine] check the build", botKickoffText("Ada")]) {
-    await h.as(h.ada, { action: "add", name: `Allowed ${origin?.slice(0, 8) ?? "operator"}`, prompt: "p", every: "1h" }, origin);
-  }
-  assert.equal((await h.tasks()).length, 5);
-  // Removing only stops work: another bot's turn may.
-  assert.equal((await h.as(h.ada, { action: "remove", routine: "Mine" }, "[from @bob] stop that")).text, "Removed the routine \"Mine\".");
-});
-
-test("adding and changing are refused in a turn a trigger started, naming the trigger, since its event comes from outside HUI; listing and removing still work", async (t) => {
-  const h = await harness(t);
-  await h.as(h.ada, { action: "add", name: "Mine", prompt: "p", every: "1h" });
-  const refused = "This turn was started by the trigger \"CI\", whose event comes from outside HUI: it can't make you add or change routines. Ask the operator instead.";
-  for (const origin of ["[trigger: CI · checks failed on #4] Fix it", "[trigger: CI] Fix it"]) {
-    await assert.rejects(h.as(h.ada, { action: "add", name: "Retry", prompt: "Rerun the checks.", every: "1m" }, origin),
-      (error: unknown) => error instanceof BotConflictError && error.message === refused, origin);
-    await assert.rejects(h.as(h.ada, { action: "update", routine: "Mine", every: "1m" }, origin),
-      (error: unknown) => error instanceof BotConflictError && error.message === refused, origin);
-  }
-  assert.match((await h.as(h.ada, { action: "list" }, "[trigger: CI · checks failed on #4] What runs?")).text, /"Mine"/u, "listing makes no work");
-  assert.deepEqual((await h.tasks()).map((task) => [task.name, task.schedule]), [["Mine", { kind: "every", everyMs: 3_600_000 }]], "nothing changed");
-  assert.equal((await h.as(h.ada, { action: "remove", routine: "Mine" }, "[trigger: CI · checks failed on #4] Stop it")).text, "Removed the routine \"Mine\".", "removing only stops work");
-  assert.deepEqual(await h.tasks(), []);
-});
-
-test("every input of the run counts: another bot's or a trigger's message that joined the operator's turn refuses adding and changing, naming it; a routine's doesn't; listing and removing still work", async (t) => {
-  const h = await harness(t);
-  await h.as(h.ada, { action: "add", name: "Mine", prompt: "p", every: "1h" });
-  const joined = (origin: BotTurnOrigin): BotTurnOrigin[] => [{ kind: "operator" }, origin, { kind: "operator" }];
-  const trigger = "This turn was started by the trigger \"CI\", whose event comes from outside HUI: it can't make you add or change routines. Ask the operator instead.";
-  const bob = "This turn answers a message from @bob: another bot can't make you add or change routines. Ask the operator, or do it in your own turn.";
-  const agent = "This turn answers a message from the session \"Fix the login bug\": a session can't make you add or change routines. Ask the operator, or do it in your own turn.";
-  for (const [origin, refused] of [[{ kind: "trigger", name: "CI" }, trigger], [{ kind: "bot", handle: "bob" }, bob], [{ kind: "agent", title: "Fix the login bug" }, agent]] as const) {
-    await assert.rejects(h.as(h.ada, { action: "add", name: "Retry", prompt: "Rerun the checks.", every: "1m" }, "please keep an eye on CI", joined(origin)),
-      (error: unknown) => error instanceof BotConflictError && error.message === refused, origin.kind);
-    await assert.rejects(h.as(h.ada, { action: "update", routine: "Mine", every: "1m" }, "please keep an eye on CI", joined(origin)),
-      (error: unknown) => error instanceof BotConflictError && error.message === refused, origin.kind);
-  }
-  // The first such input names the refusal, whatever came after it.
-  await assert.rejects(h.as(h.ada, { action: "add", name: "Retry", prompt: "p", every: "1m" }, "please look", [{ kind: "operator" }, { kind: "trigger", name: "CI" }, { kind: "bot", handle: "bob" }]),
-    (error: unknown) => error instanceof BotConflictError && error.message === trigger);
-  assert.deepEqual((await h.tasks()).map((task) => [task.name, task.schedule]), [["Mine", { kind: "every", everyMs: 3_600_000 }]], "nothing changed");
-  assert.match((await h.as(h.ada, { action: "list" }, "please look", joined({ kind: "trigger", name: "CI" }))).text, /"Mine"/u, "listing makes no work");
-  assert.match((await h.as(h.ada, { action: "update", routine: "Mine", every: "2h" }, "please look", joined({ kind: "routine", name: "Standup" }))).text, /^Updated the routine "Mine"/u, "a routine's message may");
-  assert.match((await h.as(h.ada, { action: "add", name: "Kicked", prompt: "p", every: "1h" }, botKickoffText("Ada"), [{ kind: "kickoff" }, { kind: "operator" }])).text, /^Added the routine "Kicked"/u, "and HUI's kickoff with the operator");
-  assert.equal((await h.as(h.ada, { action: "remove", routine: "Mine" }, "please look", joined({ kind: "trigger", name: "CI" }))).text, "Removed the routine \"Mine\".", "removing only stops work");
+  assert.deepEqual(await h.tasks(), [], "nothing any turn made was left behind");
 });
 
 test("a session that is no bot's chat and an archived bot are refused before anything is read", async (t) => {
@@ -221,35 +204,145 @@ test("a routine removed from its own turn goes and that turn finishes; one remov
   assert.equal((await h.tasks()).length, 0);
 });
 
-test("a routine a bot adds is a prompt task, and the tool takes no script", async (t) => {
+test("a routine added without a kind is a prompt task, and a script routine reads back as a script with its body, shown in list", async (t) => {
   const h = await harness(t);
   await h.as(h.ada, { action: "add", name: "Morning", prompt: "Plan the day.", cron: "0 9 * * 1-5" });
-  const routine = (await h.tasks())[0]!;
-  assert.equal(routine.kind, "prompt", "a routine is a prompt task, whatever the operator's tasks may be");
-  assert.equal(routine.script, undefined);
-  // A model cannot make a script routine: `script` is not one of the fields the tool knows.
-  await assert.rejects(
-    h.as(h.ada, { action: "add", name: "Clever", prompt: "x", script: "return {};", every: "1h" }),
-    (error: unknown) => error instanceof BotInputError && /routines does not take script/u.test(error.message),
-  );
+  const prompt = (await h.tasks()).find((task) => task.name === "Morning")!;
+  assert.deepEqual([prompt.kind, prompt.script], ["prompt", undefined], "a routine is a prompt task unless it says otherwise");
+
+  const script = `text("checked the logs");\nawait tools.bash({ command: "date" });`;
+  const added = await h.as(h.ada, { action: "add", name: "Nightly logs", kind: "script", script, every: "5m" });
+  assert.match(added.text, /^Added the routine "Nightly logs" \(id [\w-]+\): every 5m, first run \S+\. It arrives in this chat as "\[routine: Nightly logs\] …"\.$/u);
+  const made = (await h.tasks()).find((task) => task.name === "Nightly logs")!;
+  assert.deepEqual([made.kind, made.script, made.prompt, made.sessionId, made.enabled, made.createdBy], [
+    "script", script, "", h.ada.sessionId, true, { kind: "bot", botId: "bot-ada", handle: "ada" },
+  ], "the script is stored whole, and the routine is the bot's own");
+
+  // A script routine shows its script on one line; a prompt routine shows its prompt.
+  const listed = (await h.as(h.ada, { action: "list" })).text;
+  assert.match(listed, /- "Nightly logs" \(id [\w-]+\): every 5m, next \S+; made by you\. Script: text\("checked the logs"\); await tools\.bash\(\{ command: "date" \}\);$/mu);
+  assert.match(listed, /- "Morning" \(id [\w-]+\): cron 0 9 \* \* 1-5 \(Europe\/Madrid\), next \S+; made by you\. Prompt: Plan the day\.$/mu);
+  assert.doesNotMatch(listed.split("\n").find((line) => line.includes("\"Morning\"")) ?? "", /Script:/u, "a prompt routine has no script");
+
+  // A long script is one line of 160 characters at most, its end cut with an ellipsis.
+  await h.as(h.ada, { action: "add", name: "Wordy", kind: "script", script: `text("${"x".repeat(200)}");`, every: "1h" });
+  const wordy = (await h.as(h.ada, { action: "list" })).text.split("\n").find((line) => line.includes("\"Wordy\""))!;
+  assert.equal(wordy.slice(wordy.indexOf("Script: ") + "Script: ".length), `text("${"x".repeat(153)}…`, "160 characters, the last one an ellipsis");
+  assert.equal((await h.tasks()).find((task) => task.name === "Wordy")?.script, `text("${"x".repeat(200)}");`, "the stored script is whole");
 });
 
-test("a bot cannot rewrite a script routine: only the operator can, in Settings → Automation", async (t) => {
+test("a bot changes a script routine's script and switches a routine between prompt and script", async (t) => {
   const h = await harness(t);
-  const script = await h.automation.create({
+  await h.as(h.ada, { action: "add", name: "Nightly logs", kind: "script", script: "text(\"first\");", every: "5m" });
+  const id = (await h.tasks())[0]!.id;
+
+  assert.match((await h.as(h.ada, { action: "update", routine: "Nightly logs", script: "text(\"second\");" })).text, /^Updated the routine "Nightly logs" \(id [\w-]+\): every 5m, next \S+\.$/u);
+  let task = (await h.tasks()).find((each) => each.id === id)!;
+  assert.deepEqual([task.kind, task.script, task.prompt, task.enabled], ["script", "text(\"second\");", "", true], "the script changed, and the routine stayed a script");
+
+  // prompt -> script: the prompt goes, the script is what it runs.
+  await h.as(h.ada, { action: "add", name: "Morning", prompt: "Plan the day.", every: "1h" });
+  assert.match((await h.as(h.ada, { action: "update", routine: "Morning", kind: "script", script: "text(\"from a prompt\");" })).text, /^Updated the routine "Morning" \(id [\w-]+\): every 1h, next \S+\.$/u);
+  const scripted = (await h.tasks()).find((task) => task.name === "Morning")!;
+  assert.deepEqual([scripted.kind, scripted.script, scripted.prompt], ["script", "text(\"from a prompt\");", ""], "a prompt routine becomes a script routine");
+
+  // script -> prompt: it runs no script again.
+  assert.match((await h.as(h.ada, { action: "update", routine: "Morning", kind: "prompt", prompt: "Back to a prompt." })).text, /^Updated the routine "Morning" \(id [\w-]+\): every 1h, next \S+\.$/u);
+  const prompted = (await h.tasks()).find((task) => task.id === scripted.id)!;
+  assert.deepEqual([prompted.kind, prompted.prompt, prompted.script], ["prompt", "Back to a prompt.", undefined], "a script routine becomes a prompt routine");
+  assert.match((await h.as(h.ada, { action: "list" })).text, /- "Morning" \(id [\w-]+\): every 1h, next \S+; made by you\. Prompt: Back to a prompt\.$/mu, "and list says what it sends");
+});
+
+test("the tool refuses a body that doesn't belong to its kind, a missing body and an unknown kind", async (t) => {
+  const h = await harness(t);
+  await h.as(h.ada, { action: "add", name: "Morning", prompt: "Plan the day.", every: "1h" });
+  await h.as(h.ada, { action: "add", name: "Logs", kind: "script", script: "text(\"logs\");", every: "1h" });
+  const before = (await h.tasks()).map((task) => [task.name, task.kind, task.prompt, task.script]);
+  const scriptOnly = /^script only applies to a script routine\.$/u;
+  const noPrompt = /^A script task sends what its script asks for; leave the prompt empty\.$/u;
+  for (const [params, pattern] of [
+    // add: the body its kind needs, and no other.
+    [{ action: "add", name: "Bodyless", kind: "script", every: "1h" }, /script/iu],
+    [{ action: "add", name: "Empty", kind: "script", script: "", every: "1h" }, /script/iu],
+    [{ action: "add", name: "Both", prompt: "Say it.", kind: "script", script: "text(1);", every: "1h" }, noPrompt],
+    [{ action: "add", name: "Both", prompt: "Say it.", script: "text(1);", every: "1h" }, scriptOnly],
+    [{ action: "add", name: "Unknown", kind: "daily", prompt: "p", every: "1h" }, /kind/iu],
+    [{ action: "add", name: "Long", kind: "script", script: `text("${"x".repeat(20_000)}");`, every: "1h" }, /20000/u],
+    // update: the same, and a switch that keeps what it needs.
+    [{ action: "update", routine: "Morning", script: "text(1);" }, scriptOnly],
+    [{ action: "update", routine: "Logs", prompt: "Say something." }, noPrompt],
+    [{ action: "update", routine: "Morning", kind: "script" }, /^Say what it runs: script\.$/u],
+    [{ action: "update", routine: "Logs", kind: "prompt" }, /^Say what it sends: prompt\.$/u],
+    [{ action: "update", routine: "Logs", kind: "daily" }, /^kind must be prompt or script\.$/u],
+    [{ action: "update", routine: "Logs", script: `text("${"x".repeat(20_000)}");` }, /20000/u],
+  ] as [Record<string, unknown>, RegExp][]) {
+    await assert.rejects(h.as(h.ada, params), refusedBy(pattern), JSON.stringify(params));
+  }
+  assert.deepEqual((await h.tasks()).map((task) => [task.name, task.kind, task.prompt, task.script]), before, "nothing was added or changed");
+});
+
+test("a script routine's schedule and target session are checked like a prompt routine's, and the 20-active cap still holds", async (t) => {
+  const h = await harness(t);
+  const script = (extra: Record<string, unknown>) => ({ action: "add", name: "Logs", kind: "script", script: "text(1);", every: "1h", ...extra });
+  for (const [params, pattern] of [
+    [script({ every: "30s" }), /at most once a minute: every must be at least 1m/u],
+    [script({ cron: "0 25 * * *" }), /between 0 and 23/u],
+    [script({ until: new Date(Date.now() - 60_000).toISOString() }), /Until must be in the future/u],
+    [script({ runs: BOT_ROUTINE_LIMITS.runs + 1 }), /runs must be a whole number from 1 to 1000/u],
+  ] as [Record<string, unknown>, RegExp][]) {
+    await assert.rejects(h.as(h.ada, params), refusedBy(pattern), JSON.stringify(params));
+  }
+  // Nothing of the tool's own: only the fields it knows, and never another chat.
+  await assert.rejects(h.as(h.ada, script({ sessionId: h.bob.sessionId })), (error: unknown) => error instanceof BotInputError && /^routines does not take sessionId\.$/u.test(error.message));
+  assert.deepEqual(await h.tasks(), [], "nothing was stored");
+
+  // One name per routine, whichever kind it is.
+  await h.as(h.bob, { action: "add", name: "Logs", prompt: "Bob's.", every: "1h" });
+  await assert.rejects(h.as(h.bob, { action: "add", name: "Logs", kind: "script", script: "text(1);", every: "1h" }),
+    (error: unknown) => error instanceof BotConflictError && /already have a routine named "Logs"/u.test(error.message));
+
+  // The cap counts both kinds together.
+  for (let index = 0; index < BOT_ROUTINE_LIMITS.active; index += 1) await h.as(h.ada, { action: "add", name: `Tick ${index}`, prompt: "Tick.", every: "1h" });
+  await assert.rejects(h.as(h.ada, script({})), (error: unknown) => error instanceof BotConflictError && /already have 20 active routines, the most a bot may have/u.test(error.message));
+  assert.equal((await h.tasks()).filter((task) => task.sessionId === h.ada.sessionId).length, BOT_ROUTINE_LIMITS.active);
+});
+
+test("a bot can change and pause a script routine the operator made, and the update keeps its kind and script", async (t) => {
+  const h = await harness(t);
+  const quiet = await h.automation.create({
     kind: "script", script: "return {};", prompt: "", name: "Quiet", sessionId: h.ada.sessionId,
     schedule: { kind: "every", everyMs: 3_600_000 },
   });
-  // The tool sends no kind, so an update would normalize the script routine into a prompt task with no prompt.
-  for (const params of [{ routine: "Quiet", name: "Louder" }, { routine: "Quiet", prompt: "Say something." }, { routine: "Quiet", enabled: false }]) {
-    await assert.rejects(
-      h.as(h.ada, { action: "update", ...params }),
-      (error: unknown) => error instanceof BotInputError && /only the operator can edit a script routine, in Settings → Automation/u.test(error.message),
-      JSON.stringify(params),
-    );
+  // The tool sends the whole routine, kind and script included, so an update never rewrites a script routine.
+  assert.match((await h.as(h.ada, { action: "update", routine: "Quiet", name: "Louder" })).text, /^Updated the routine "Louder" \(id [\w-]+\): every 1h, next \S+\.$/u);
+  let after = (await h.tasks()).find((task) => task.id === quiet.id)!;
+  assert.deepEqual([after.name, after.kind, after.script, after.prompt, after.enabled], ["Louder", "script", "return {};", "", true]);
+  // Pausing one is an update like any other.
+  assert.match((await h.as(h.ada, { action: "update", routine: "Louder", enabled: false })).text, /^Updated the routine "Louder" \(id [\w-]+\): every 1h, paused\.$/u);
+  after = (await h.tasks()).find((task) => task.id === quiet.id)!;
+  assert.deepEqual([after.kind, after.script, after.enabled], ["script", "return {};", false], "paused, still a script routine");
+  // A prompt has no place in a script routine.
+  await assert.rejects(h.as(h.ada, { action: "update", routine: "Louder", prompt: "Say something." }), refusedBy(/^A script task sends what its script asks for; leave the prompt empty\.$/u));
+  const untouched = (await h.tasks()).find((task) => task.id === quiet.id)!;
+  assert.deepEqual([untouched.kind, untouched.prompt, untouched.script], ["script", "", "return {};"]);
+});
+
+test("a script routine of another bot's chat is not the bot's to see, change or remove", async (t) => {
+  const h = await harness(t);
+  const bobs = await h.automation.create({
+    kind: "script", script: "text(\"bob\");", prompt: "", name: "Bob's logs", sessionId: h.bob.sessionId,
+    schedule: { kind: "every", everyMs: 3_600_000 },
+  });
+  assert.doesNotMatch((await h.as(h.ada, { action: "list" })).text, /Bob's logs/u);
+  for (const params of [
+    { action: "update", routine: bobs.id, script: "text(\"mine\");" },
+    { action: "update", routine: "Bob's logs", kind: "prompt", prompt: "p" },
+    { action: "remove", routine: bobs.id },
+  ]) {
+    await assert.rejects(h.as(h.ada, params), (error: unknown) => error instanceof BotInputError && /You have no routine named/u.test(error.message), JSON.stringify(params));
   }
-  const after = (await h.tasks()).find((task) => task.id === script.id)!;
-  assert.deepEqual([after.kind, after.script, after.name, after.prompt, after.enabled], ["script", "return {};", "Quiet", "", true]);
+  const untouched = (await h.tasks()).find((task) => task.id === bobs.id)!;
+  assert.deepEqual([untouched.kind, untouched.script, untouched.prompt], ["script", "text(\"bob\");", ""]);
 });
 
 test("archiving a bot disables its routine without rewriting what the routine is", () => {

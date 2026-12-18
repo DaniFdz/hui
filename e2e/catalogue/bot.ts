@@ -55,8 +55,8 @@ const cases: UseCase[] = [
   {
     id: "BOT-007",
     title: "Keep routines, triggers and other bots from rewriting a bot",
-    behaviour: "In a turn that took a message from a routine, a trigger, another bot or an agent, the bot's attempt to rename itself or rewrite its SOUL.md is refused, and the chat shows the refusal in its tool call; only the operator's turns, its routines' own turns and HUI's kickoff may add or change a routine, so a routine's turn still adds one. Its name, title and persona stay as they were.",
-    spec: ["SPEC.md#bots", "SPEC.md#agents-and-bots-tag-bots-by-handle-2026-10-16", "SPEC.md#schedules-are-a-cli-and-bots-schedule-their-own-routines-2026-10-07"],
+    behaviour: "In a turn that took a message from a routine, a trigger, another bot or an agent, the bot's attempt to rename itself or rewrite its SOUL.md is refused, and the chat shows the refusal in its tool call; its routines tool takes any turn, so a trigger's turn adds a routine of the bot's own chat. Its name, title and persona stay as they were.",
+    spec: ["SPEC.md#bots", "SPEC.md#agents-and-bots-tag-bots-by-handle-2026-10-16", "SPEC.md#schedules-are-a-cli-and-bots-schedule-their-own-routines-2026-10-07", "SPEC.md#bots-manage-their-own-routines-and-triggers-in-any-turn-2026-12-18"],
     surfaces: ["tool:set_profile", "tool:write_soul"],
     journeys: ["bot-triggers"],
     web: "required",
@@ -414,7 +414,7 @@ const cases: UseCase[] = [
   {
     id: "BOT-043",
     title: "Let a bot schedule its own routines",
-    behaviour: "Asked to check something on a schedule, the bot adds a routine itself: the Routines page and Automations show it with \"made by @<handle>\" and a temporary one's limits (\"until 18:00\", \"3 runs left\"), and the routine's own turn can remove it, after which it leaves the page by itself. Tools & skills lists this as \"Manage its own routines\", an ordinary switch that is on and not Powerful; switched off, the bot can no longer add one.",
+    behaviour: "Asked to check something on a schedule, the bot adds a routine itself: the Routines page and Automations show it with \"made by @<handle>\" and a temporary one's limits (\"until 18:00\", \"3 runs left\"), and the routine's own turn can remove it, after which it leaves the page by itself. Asked for a script routine it adds that too: the tool's answer says the routine was added, GET /__hui/automation keeps it as a script task with its script, and the tool's own list prints a `Script:` preview of it. Tools & skills lists this as \"Manage its own routines\", an ordinary switch that is on and not Powerful; switched off, the bot can no longer add one.",
     spec: ["SPEC.md#bots", "SPEC.md#schedules-are-a-cli-and-bots-schedule-their-own-routines-2026-10-07", "docs/api.md#routines"],
     surfaces: ["route:GET /__hui/automation", "tool:routines"],
     journeys: ["bot-schedules"],
@@ -781,6 +781,16 @@ const cases: UseCase[] = [
     journeys: ["bots"],
     web: "required",
     phone: { excluded: "bot_admin is the gateway's own tool; what it changes is read on the bot screens (BOT-008, BOT-032), so the phone has no separate surface for it.", decision: "SPEC.md#hui-ships-one-bot-steve-the-bot-maker" },
+  },
+  {
+    id: "BOT-083",
+    title: "Let a bot add its own trigger from its chat",
+    behaviour: "Asked in its own chat to watch for reviews, the bot adds the trigger with its `triggers` tool: the tool's answer names the `trigger-hooks.json` file it wrote in the bot's folder (mode 0600) and never the hook's URL or its token, and its `list` prints the trigger with its whole id. GET /__hui/bots/:id/triggers shows it with createdBy \"bot\", the panel's Triggers page draws it as \"Never fired · cooldown … · added by <bot name>\", and the tool never names another bot's triggers.",
+    spec: ["SPEC.md#bots-manage-their-own-routines-and-triggers-in-any-turn-2026-12-18", "docs/api.md#the-bots-triggers-tool", "docs/api.md#triggers"],
+    surfaces: ["tool:triggers", "route:GET /__hui/bots/:id/triggers"],
+    journeys: ["bot-triggers"],
+    web: "required",
+    phone: "required",
   },
 ];
 

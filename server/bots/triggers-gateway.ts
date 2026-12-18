@@ -1,7 +1,10 @@
 /**
- * Triggers in the gateway: the service and the route its listeners report to, wired to the gateway's bots
- * and the GitHub CLI that reads the pull requests a delivery links to. `services.ts` makes one of these,
- * `backend.ts` starts and stops it, and `hui.ts` routes `/__hui/bots/:id/triggers…` and `POST /__hui/hooks/<token>` to it.
+ * Triggers in the gateway: the service and the route its listeners report to, wired to the gateway's bots,
+ * the GitHub CLI that reads the pull requests a delivery links to, and the two things a local bot's hook URL needs —
+ * its `trigger-hooks.json` (`trigger-hooks.ts`) and the gateway's own base URL (`hookBase`, from `cli/state.ts`'s
+ * state, answered on loopback; a backend inside a development server has none recorded and takes that server's
+ * origin). `services.ts` makes one of these, `backend.ts` starts and stops it, and `hui.ts`
+ * routes `/__hui/bots/:id/triggers…` and `POST /__hui/hooks/<token>` to it.
  */
 import type { IncomingMessage } from "node:http";
 
@@ -11,6 +14,7 @@ import { BotTriggerService } from "./triggers.ts";
 import { HOOK_ROUTE, isTailnetOrLoopback, parseHookBody, readHookBody } from "./triggers-listener.ts";
 import { ghRaw, pullRequestReader, type GhRaw } from "./triggers-prs.ts";
 import { triggerStore } from "./triggers-store.ts";
+import type { TriggerHookFiles } from "./trigger-hooks.ts";
 
 export type GatewayTriggerDeps = {
   /** The bot message path (`BotService.send`). */
@@ -22,6 +26,10 @@ export type GatewayTriggerDeps = {
   /** Where a bot on a worker takes its listeners' reports: that machine's own loopback endpoint, or why it has none
    * (`BotTriggerServiceDeps.hookWorker`). */
   hookWorker?(bot: BotRecord): { id: string; name: string; base?: string; error?: string } | undefined;
+  /** The bots' `trigger-hooks.json` files here, and the gateway's base URL as a bot on this machine reaches it
+   * (`BotTriggerServiceDeps.hookFiles`, `hookBase`). */
+  hookFiles?: TriggerHookFiles;
+  hookBase?: () => Promise<string | undefined>;
   /** Overrides for tests: the store file and gh. */
   triggersFile?: string;
   ghRaw?: GhRaw;
@@ -39,6 +47,8 @@ export function createGatewayTriggers(deps: GatewayTriggerDeps) {
     pullRequests: (urls, diffBudget) => readPullRequests(urls, diffBudget),
     report,
     ...(deps.hookWorker ? { hookWorker: deps.hookWorker } : {}),
+    ...(deps.hookFiles ? { hookFiles: deps.hookFiles } : {}),
+    ...(deps.hookBase ? { hookBase: deps.hookBase } : {}),
   });
   return {
     service,
