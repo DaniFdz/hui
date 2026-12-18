@@ -1,7 +1,7 @@
 /** The model chip's reasoning controls offer Off or Autonomous, keep the choice with the session, wait for a run to
  * settle, start New Session on Settings' own default, draw that mode as a switch on New Session's form itself where the
- * model chip leaves it out, say in one sentence under both surfaces what the pressed mode does, reach a worker, and a
- * session a Chief of Staff starts runs Autonomous under it (CHAT-088). */
+ * model chip leaves it out, say in one sentence what the pressed mode does in the composer's own group, reach a worker,
+ * and a session a Chief of Staff starts runs Autonomous under it (CHAT-088). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 
@@ -23,8 +23,8 @@ const PLAN_QUESTION = "Before, the picker ends at Effort. After, Autonomy sits u
 
 const say = (text: string) => `E2E_SAY:${Buffer.from(text, "utf8").toString("base64url")}`;
 
-/** What each Autonomous mode does: the sentence the form's switch and the composer's Autonomy group draw under their
- * choices, and each option's own tooltip. */
+/** What each Autonomous mode does: the sentence the composer's Autonomy group draws under its choices, and each
+ * option's own tooltip, the form's switch included. */
 const OFF_MEANS = "You drive: the session waits for you, and no supervisor continues it.";
 const AUTONOMOUS_MEANS = "Autonomous: drives the task to a verified outcome on its own, and reports when it is done.";
 
@@ -133,16 +133,15 @@ test("New Session draws the mode it starts on as a two-way switch and leaves it 
   await expect(autonomySwitch).toBeVisible();
   await expect(autonomySwitch).toHaveAccessibleName("Choose autonomy mode");
   await expect(option("Off")).toHaveAttribute("aria-pressed", "true");
-  // The line under the switch says what the pressed mode does and follows the choice, and every option carries its own
-  // sentence as a tooltip.
+  // Every option carries its own sentence as a tooltip, and the switch prints none: it is one pill in the chip row,
+  // the height of the picks beside it.
   for (const [name, means] of [["Off", OFF_MEANS], ["Autonomous", AUTONOMOUS_MEANS]] as const) {
     await expect(option(name)).toHaveAttribute("data-hui-tooltip", means);
   }
-  await expect(screen.getByText(OFF_MEANS)).toBeVisible();
+  await expect(screen.getByText(OFF_MEANS)).toHaveCount(0);
   await option("Autonomous").tap();
   await expect(option("Autonomous")).toHaveAttribute("aria-pressed", "true");
-  await expect(screen.getByText(AUTONOMOUS_MEANS)).toBeVisible();
-  await expect(screen.getByText(OFF_MEANS)).toBeHidden();
+  await expect(screen.getByText(AUTONOMOUS_MEANS)).toHaveCount(0);
   await expect(option("Off")).toHaveAttribute("aria-pressed", "false");
 
   // The switch is the one place to read the mode: the model chip draws no autonomy group of its own.

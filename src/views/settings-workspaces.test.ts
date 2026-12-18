@@ -111,7 +111,8 @@ test("new-session styling keeps HUI submission markup inside the OpenClaw compos
 });
 
 test("New Session exposes explicit worktree creation and Settings owns its branch prefix", () => {
-  assert.match(homeSource, /New worktree from/);
+  assert.match(homeSource, /const label = props\.workspaceWorktree \? "Worktree" : baseRef;/, "the worktree trigger reads one word, so a branch name cannot stretch the chip row");
+  assert.match(homeSource, /`Checkout: \$\{props\.workspaceWorktree \? `Worktree from \$\{baseRef\}` : baseRef\}`/, "the accessible name keeps the ref it branches from");
   assert.match(homeSource, /Current checkout/);
   assert.match(homeSource, /Isolated copy of the repo/);
   assert.match(homeSource, /Starts by switching this checkout to the selected branch or commit/);

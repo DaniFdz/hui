@@ -99,15 +99,15 @@ test("a group's Git defaults are saved, survive a reload and a cancel, start ses
 
   await startFromGroup("Work on the release");
   const checkout = screen.getByLabel(/^Checkout: /u);
-  await expect(screen.getByLabel("Checkout: New worktree from release/1.0")).toBeVisible();
+  await expect(screen.getByLabel("Checkout: Worktree from release/1.0")).toBeVisible();
   await launchFrom(`${repository.path}/sub`);
   await expect(screen.getByLabel("Checkout: main")).toBeVisible();
   await launchFrom(repository.path);
-  await expect(screen.getByLabel("Checkout: New worktree from release/1.0")).toBeVisible();
+  await expect(screen.getByLabel("Checkout: Worktree from release/1.0")).toBeVisible();
   await checkout.tap();
   await screen.getByPlaceholder("Generated from the prompt").fill("e2e-release");
   // The popover covers the hint below it on a phone; its own trigger is outside it and closes it either way.
-  await screen.getByLabel("Checkout: New worktree from release/1.0").tap();
+  await screen.getByLabel("Checkout: Worktree from release/1.0").tap();
   await expect(screen.getByPlaceholder("Generated from the prompt")).toBeHidden();
   await screen.getByRole("button", "Start session").tap();
   await expect(screen.getByTestId("transcript").getByText("Fixture response.")).toBeVisible();
