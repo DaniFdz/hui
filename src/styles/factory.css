@@ -338,7 +338,7 @@
 
 .factory-draft__main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .factory-draft__title { margin: 0; flex: 1 1 180px; color: var(--text-strong); font-size: var(--control-ui-text-sm, 13px); font-weight: 650; overflow-wrap: anywhere; }
-.factory-draft__meta { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); min-width: 0; }
+.factory-draft__meta { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); min-width: 0; overflow-wrap: anywhere; }
 .factory-draft__spec {
   display: -webkit-box;
   margin: 0;

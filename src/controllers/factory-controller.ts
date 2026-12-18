@@ -205,6 +205,8 @@ export class FactoryController implements ReactiveController {
   #sendFailedStep: "compile" | "launch" | undefined;
   #sendLaunching = false;
   #sendFromDraft = false;
+  /** Ownership token for the send form: every start or end bumps it so an earlier in-flight call cannot clobber it. */
+  #sendToken = 0;
 
   constructor(
     host: Pick<ReactiveControllerHost, "requestUpdate" | "addController">,
@@ -516,11 +518,14 @@ export class FactoryController implements ReactiveController {
   /** Fetches one pending draft and opens the Send to Factory confirmation dialog prefilled from it. */
   reviewDraft = async (id: string): Promise<void> => {
     if (!this.active || this.busyDraftIds.has(id)) return;
+    const token = ++this.#sendToken;
+    if (this.sendPhase === "drafting") this.sendPhase = "idle";
     this.busyDraftIds = new Set(this.busyDraftIds).add(id);
     this.actionError = "";
     this.#host.requestUpdate();
     try {
       const { draft } = await this.#deps.fetchDraft(id);
+      if (token !== this.#sendToken) return;
       if (draft.status !== "pending") {
         this.actionError = draft.status === "claimed" ? "That draft was already claimed." : "That draft was dismissed.";
         void this.#readState();
@@ -534,6 +539,7 @@ export class FactoryController implements ReactiveController {
       this.#sendFailedStep = undefined;
       this.#sendFromDraft = true;
     } catch (error) {
+      if (token !== this.#sendToken) return;
       this.actionError = MESSAGE(error);
     } finally {
       const busy = new Set(this.busyDraftIds);
@@ -568,6 +574,7 @@ export class FactoryController implements ReactiveController {
   /** Compiles the session's transcript into a draft spec and fills the confirmation form with it. */
   sendToFactory = async (sessionId: string): Promise<void> => {
     if (!this.#enabled()) return;
+    const token = ++this.#sendToken;
     this.#sendSessionId = sessionId;
     this.#sendFailedStep = undefined;
     this.#sendFromDraft = false;
@@ -577,9 +584,11 @@ export class FactoryController implements ReactiveController {
     this.#host.requestUpdate();
     try {
       const spec = await this.#deps.compileDraftSpec({ sessionId });
+      if (token !== this.#sendToken) return;
       this.sendDraft = formFromDraftSpec(spec);
       this.sendPhase = "ready";
     } catch (error) {
+      if (token !== this.#sendToken) return;
       const failure = MESSAGE(error);
       this.#sendFailedStep = "compile";
       this.sendError = failure;
@@ -604,6 +613,7 @@ export class FactoryController implements ReactiveController {
       this.#host.requestUpdate();
       return undefined;
     }
+    const token = this.#sendToken;
     this.#sendLaunching = true;
     this.sendPending = true;
     this.sendError = "";
@@ -614,10 +624,14 @@ export class FactoryController implements ReactiveController {
       const launched = sendLaunchedNotice(response.lane.title);
       this.#mergeLane(response.lane);
       for (const decision of response.decisions) this.#mergeDecision(decision);
+      if (response.draft?.status === "claimed") {
+        this.drafts = this.drafts.filter((draft) => draft.id !== response.draft!.id);
+      }
+      if (token !== this.#sendToken) {
+        void this.#readState();
+        return response;
+      }
       if (this.#sendFromDraft) {
-        if (response.draft?.status === "claimed") {
-          this.drafts = this.drafts.filter((draft) => draft.id !== response.draft!.id);
-        }
         this.actionNotice = launched.message;
         this.sendPhase = "idle";
         this.sendDraft = EMPTY_SEND_FORM;
@@ -634,6 +648,7 @@ export class FactoryController implements ReactiveController {
       void this.#readState();
       return response;
     } catch (error) {
+      if (token !== this.#sendToken) return undefined;
       const failure = MESSAGE(error);
       this.#sendFailedStep = "launch";
       this.sendError = failure;
@@ -665,6 +680,7 @@ export class FactoryController implements ReactiveController {
   /** Puts the form back in `ready` as the operator had it; a draft a launch claimed is no longer claimed by the resend. */
   undoSendNotice = (): void => {
     if (!this.sendNotice) return;
+    this.#sendToken += 1;
     const notice = this.sendNotice;
     this.sendDraft = undoSendForm(this.sendDraft, notice);
     this.sendNotice = undefined;
@@ -675,6 +691,7 @@ export class FactoryController implements ReactiveController {
   };
 
   dismissSendNotice = (): void => {
+    this.#sendToken += 1;
     if (this.sendPhase === "idle" && !this.sendNotice && !this.sendError) return;
     this.sendNotice = undefined;
     this.sendError = "";

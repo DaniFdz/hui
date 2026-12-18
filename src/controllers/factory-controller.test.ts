@@ -800,6 +800,111 @@ test("reviewing a non-pending draft reports why and rereads state; dismissing a 
   assert.equal(h.controller.busyDraftIds.size, 0);
 });
 
+test("a session compile resolving after a draft review opened leaves the draft form intact and launch posts its draftId", async () => {
+  const h = harness();
+  const compiling = h.controller.sendToFactory("s1");
+  assert.equal(h.controller.sendPhase, "drafting");
+
+  const reviewing = h.controller.reviewDraft("dr1");
+  h.fetchDraft.calls[0]!.resolve({
+    draft: draftRecord("dr1", { title: "Refactor auth", spec: "# Spec\n\nAuth changes." }),
+  });
+  await reviewing;
+  assert.equal(h.controller.sendPhase, "ready");
+  assert.equal(h.controller.sendDraft.draftId, "dr1");
+
+  h.compile.calls[0]!.resolve({ title: "Stale session spec", spec: "Should be ignored.", group: "other" });
+  await compiling;
+  assert.equal(h.controller.sendPhase, "ready");
+  assert.equal(h.controller.sendDraft.draftId, "dr1");
+  assert.equal(h.controller.sendDraft.title, "Refactor auth");
+  assert.equal(h.controller.sendDraft.spec, "# Spec\n\nAuth changes.");
+  assert.equal(h.controller.sendError, "");
+  assert.equal(h.controller.sendNotice, undefined);
+
+  const launching = h.controller.launchSendDraft();
+  assert.deepEqual(arg<FactoryCreateLaneRequest>(h.create.calls[0]!, 0), {
+    title: "Refactor auth",
+    prompt: "# Spec\n\nAuth changes.",
+    group: "proj",
+    pipeline: "default-sdlc",
+    workerPool: "quiet",
+    draftId: "dr1",
+  });
+  h.create.calls[0]!.resolve({
+    lane: lane("l9", { title: "Refactor auth" }),
+    decisions: [],
+    artifacts: [],
+    draft: draftRecord("dr1", { title: "Refactor auth", status: "claimed", claimedAt: NOW }),
+  });
+  await launching;
+  assert.equal(h.controller.sendPhase, "idle");
+  assert.equal(h.controller.actionNotice, "Lane started: Refactor auth");
+});
+
+test("a session compile resolving or failing after the flow was dismissed leaves the form idle and empty", async () => {
+  const h = harness();
+  const compiling = h.controller.sendToFactory("s1");
+  assert.equal(h.controller.sendPhase, "drafting");
+
+  h.controller.dismissSendNotice();
+  assert.equal(h.controller.sendPhase, "idle");
+  assert.deepEqual(h.controller.sendDraft, EMPTY_SEND_FORM);
+
+  h.compile.calls[0]!.resolve({ title: "Late spec", spec: "Too late." });
+  await compiling;
+  assert.equal(h.controller.sendPhase, "idle");
+  assert.deepEqual(h.controller.sendDraft, EMPTY_SEND_FORM);
+  assert.equal(h.controller.sendError, "");
+  assert.equal(h.controller.sendNotice, undefined);
+
+  const failingCompile = h.controller.sendToFactory("s2");
+  h.controller.dismissSendNotice();
+  h.compile.calls[1]!.reject(new Error("Stale compile failure."));
+  await failingCompile;
+  assert.equal(h.controller.sendPhase, "idle");
+  assert.deepEqual(h.controller.sendDraft, EMPTY_SEND_FORM);
+  assert.equal(h.controller.sendError, "");
+  assert.equal(h.controller.sendNotice, undefined);
+});
+
+test("two reviewDraft calls where the first settles last leave the second draft's form untouched", async () => {
+  const h = harness();
+  const first = h.controller.reviewDraft("dr1");
+  const second = h.controller.reviewDraft("dr2");
+
+  h.fetchDraft.calls[1]!.resolve({
+    draft: draftRecord("dr2", { title: "Second draft", spec: "Second spec." }),
+  });
+  await second;
+  assert.equal(h.controller.sendPhase, "ready");
+  assert.equal(h.controller.sendDraft.draftId, "dr2");
+  assert.equal(h.controller.sendDraft.title, "Second draft");
+
+  h.fetchDraft.calls[0]!.resolve({
+    draft: draftRecord("dr1", { title: "First draft", spec: "First spec." }),
+  });
+  await first;
+  assert.equal(h.controller.sendPhase, "ready");
+  assert.equal(h.controller.sendDraft.draftId, "dr2");
+  assert.equal(h.controller.sendDraft.title, "Second draft");
+  assert.equal(h.controller.sendDraft.spec, "Second spec.");
+  assert.equal(h.controller.actionError, "");
+  assert.equal(h.controller.busyDraftIds.size, 0);
+
+  const third = h.controller.reviewDraft("dr3");
+  const fourth = h.controller.reviewDraft("dr4");
+  h.fetchDraft.calls[3]!.resolve({
+    draft: draftRecord("dr4", { title: "Fourth draft", spec: "Fourth spec." }),
+  });
+  await fourth;
+  h.fetchDraft.calls[2]!.reject(new Error("Stale draft read failure."));
+  await third;
+  assert.equal(h.controller.sendDraft.draftId, "dr4");
+  assert.equal(h.controller.actionError, "", "a superseded draft read failure sets no actionError");
+  assert.equal(h.controller.busyDraftIds.size, 0);
+});
+
 test("chief, crew and project memory load, and a repository with no memory file says so", async () => {
   const h = harness();
   const chief = h.controller.openChief();
