@@ -1,19 +1,40 @@
 /* The Software Factory (Preview) page: the Control Room's inbox, lanes and follow-ups, the Lane Detail's state machine,
- * the collapsible right sidebar and the Send to Factory dialog. It is drawn against the tokens in `tokens.css` only —
- * no second palette or scale — and blurs nothing behind a card: a blurred card composites a layer per row, and in a
- * long view whole rows went blank while scrolling. */
+ * the docked right sidebar (HUI's shared side-panel chrome) and the Send to Factory dialog. It is drawn against the
+ * tokens in `tokens.css` only — no second palette or scale — and blurs nothing behind a card: a blurred card composites
+ * a layer per row, and in a long view whole rows went blank while scrolling. */
+
+/* The routed content box pads and scrolls by default; the page fills it and scrolls its own main column. */
+.app-shell > .content:not(.content--chat):has(> .factory-page) { padding: 0; overflow: hidden; }
 
 .factory-page {
   display: flex;
-  flex-direction: column;
-  gap: 16px;
   min-width: 0;
   width: 100%;
   height: 100%;
-  padding: 16px 20px 24px;
+  min-height: 0;
+  padding: 0;
   box-sizing: border-box;
-  overflow: auto;
+  overflow: hidden;
   color: var(--text);
+}
+
+/* The workspace row: the one scrolling main column beside the docked sidebar, or its collapsed rail. */
+.factory-workspace {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.factory-workspace__main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 16px 20px 24px;
+  overflow-y: auto;
 }
 
 .factory-page__head {
@@ -57,17 +78,14 @@
 .factory-page__head-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   min-width: 0;
 }
 
-.factory-page__grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
-  gap: 16px;
-  min-width: 0;
-  align-items: start;
-}
+/* The sidebar's opener in the page header exists for the narrow layout only: on a wide screen the collapsed rail is
+ * the control that opens it, as in the Work pane. */
+.factory-sidebar-toggle { display: none; }
 
 .factory-main {
   display: flex;
@@ -81,6 +99,8 @@
 .factory-page--dormant {
   align-items: center;
   justify-content: center;
+  padding: 16px 20px 24px;
+  overflow-y: auto;
 }
 
 .factory-dormant {
@@ -607,15 +627,29 @@
 
 /* ── the right sidebar ─────────────────────────────────────────────────── */
 
-.factory-sidebar { width: 100%; min-width: 0; max-height: 100%; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); }
-.factory-sidebar__head { min-height: 44px; }
-.factory-sidebar__tabs { display: flex; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
-.factory-sidebar__tab { flex: 1 1 0; min-height: 30px; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-full); background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
-.factory-sidebar__tab[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--text-strong); }
-.factory-sidebar__body { display: flex; flex-direction: column; gap: 14px; min-height: 0; padding: 12px; overflow: auto; }
+/* A docked panel: `.hui-side-panel` supplies the inline border and the panel background, so this only fixes the width
+ * it keeps beside the main column. */
+.factory-sidebar { flex: 0 0 auto; width: 344px; min-width: 320px; max-width: max(320px, calc(100% - 420px)); min-height: 0; overflow: hidden; }
+.factory-sidebar__tabs { display: flex; flex: 1; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+/* The whole tab box is the control: the wrapper carries no padding of its own, so the button's hit area is the box the
+ * operator sees, borders included. Its focus ring is drawn inside the button, since the strip is a scroll container and
+ * would clip a ring that reached past the first tab's edge. */
+.factory-sidebar__tab { display: flex; flex: 0 1 auto; align-items: center; min-width: 64px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: var(--radius-sm); color: var(--muted); font-size: 12px; }
+.factory-sidebar__tab:hover { color: var(--text); background: color-mix(in srgb, var(--text) 5%, transparent); }
+.factory-sidebar__tab--active { color: var(--text); background: var(--panel); border-color: var(--border); }
+.factory-sidebar__tab-select { display: flex; flex: 1; align-items: center; justify-content: center; gap: 6px; min-width: 0; height: 100%; padding: 0 8px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.factory-sidebar__tab-select:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
+.factory-sidebar__tab-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.factory-sidebar__body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 14px; min-height: 0; padding: 12px; overflow-y: auto; overscroll-behavior: contain; }
 
-.factory-sidebar-rail { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 4px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); }
-.factory-sidebar-rail__label { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
+/* Collapsed: a 44px rail of icon controls, the Work pane's twin: the expand control stands apart from the jumps, and the
+ * view it would reopen marks itself the way the Work pane's rail does. */
+.factory-sidebar-rail { flex: 0 0 auto; width: 44px; align-items: center; gap: 4px; padding: 10px 0; }
+.factory-sidebar-rail .factory-sidebar-rail__expand { margin-bottom: 6px; }
+.factory-sidebar-rail .hui-side-panel__icon-btn[aria-current="true"] { color: var(--text); background: var(--bg-hover); }
+/* The panel's own glyphs stay 16px inside HUI's icon buttons, as in the Work pane. */
+.factory-sidebar .hui-side-panel__icon-btn svg,
+.factory-sidebar-rail .hui-side-panel__icon-btn svg { flex: none; width: 16px; height: 16px; }
 
 .factory-chief { display: flex; flex-direction: column; gap: 8px; }
 .factory-chief__digest { display: flex; flex-direction: column; gap: 2px; margin: 0; padding-inline-start: 16px; color: var(--muted); font-size: var(--control-ui-text-sm, 13px); }
@@ -657,21 +691,21 @@
 /* ── responsive ────────────────────────────────────────────────────────── */
 
 @media (max-width: 1100px) {
-  .factory-page__grid { grid-template-columns: minmax(0, 1fr); }
-  .factory-sidebar { max-height: none; }
-}
-
-@media (max-width: 900px) {
-  .factory-page { padding: 12px 12px 20px; }
-  .factory-page__grid { grid-template-columns: minmax(0, 1fr); }
-  .factory-sidebar { width: 100%; }
+  /* Narrow: the sidebar stacks under the main column inside the workspace's one scroll, and the page header's toggle
+   * opens it again instead of a rail. */
+  .factory-workspace { flex-direction: column; overflow-y: auto; }
+  .factory-workspace__main { flex: 0 0 auto; overflow: visible; padding: 12px 12px 20px; }
+  .factory-sidebar { width: 100%; min-width: 0; max-width: none; flex: 0 0 auto; border-inline-start: 0; border-top: 1px solid var(--border); }
+  .factory-sidebar__body { overflow: visible; }
+  .factory-sidebar-rail { display: none; }
+  .factory-sidebar-toggle { display: inline-flex; }
   .factory-arena { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 520px) {
-  .factory-page { padding: 10px 10px 16px; gap: 12px; }
+  .factory-workspace__main { padding: 10px 10px 16px; gap: 12px; }
   .factory-page__head-actions { width: 100%; }
-  .factory-page__head-actions .btn { flex: 1 1 auto; }
+  .factory-page__head-actions .btn:not(.factory-sidebar-toggle) { flex: 1 1 auto; }
   .factory-decision__option { flex-basis: 100%; }
   .factory-decision__steer-label { flex-basis: 100%; }
   .factory-detail__steer-label { flex-basis: 100%; }
@@ -683,11 +717,19 @@
 /* A touch target at least 44px tall for every control the page draws on a phone. */
 @media (pointer: coarse) {
   .factory-pill,
-  .factory-sidebar__tab,
   .factory-state-machine__edge-count,
   .factory-state-machine__detail-close,
   .factory-state-machine__decision-approve,
   .factory-state-machine__decision-reject { min-height: 44px; }
+  /* The sidebar's tabs: the wrapper grows with its button, and the button itself reaches 44px inside the 1px borders
+   * rather than the 42px a `height: 100%` box leaves. The page header's controls reach it too. */
+  .factory-sidebar__tab { height: auto; min-height: 44px; }
+  .factory-sidebar__tab-select { min-height: 44px; }
+  .factory-page__head-actions .btn,
+  .factory-sidebar .btn { min-height: 44px; }
+  /* The panel's own icon controls: the header's come from `side-panel.css`, the rail's and the page header's are here. */
+  .factory-sidebar-toggle,
+  .factory-sidebar-rail .hui-side-panel__icon-btn { min-width: 44px; min-height: 44px; }
   .factory-decision__option { min-height: 44px; }
 }
 

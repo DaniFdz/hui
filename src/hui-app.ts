@@ -4346,8 +4346,15 @@ export class HuiApp extends HuiElement {
       onPromoteFollowup: (id) => void factory.promoteFollowup(id),
       onDismissFollowup: (id) => void factory.dismissFollowup(id),
       onAssignFollowup: (id) => void factory.assignFollowup(id),
-      onToggleSidebar: factory.toggleSidebar,
+      onToggleSidebar: () => {
+        factory.toggleSidebar();
+        this.focusFactorySidebar();
+      },
       onChooseSidebarView: factory.chooseSidebarView,
+      onShowSidebarView: (view) => {
+        factory.showSidebar(view);
+        this.focusFactorySidebar();
+      },
       onOpenChief: () => void factory.openChief(),
       onOpenSession: (id) => this.navigate({ kind: "session", id }),
       onLoadCrew: () => void factory.loadCrew(),
@@ -4360,6 +4367,24 @@ export class HuiApp extends HuiElement {
       onCheckSelection: () => void factory.checkSelection(),
       onDismissActionError: factory.dismissActionError,
     };
+  }
+
+  /**
+   * Puts keyboard focus back on the Factory sidebar's own control: every collapse and expand control unmounts itself
+   * when it is pressed, which would drop focus to the page's body. Once the panel is shown the collapse control takes
+   * it — a narrow page stacks the panel under the main column, so the focus also brings it into view — and once it is
+   * collapsed, whichever opener the stylesheet actually draws: the wide layout's rail or the narrow one's page-header
+   * toggle, the other of the two being `display: none` there.
+   */
+  private focusFactorySidebar(): void {
+    void this.updateComplete.then(() => {
+      const root = this.renderRoot;
+      const target = this.factory.sidebarCollapsed
+        ? [...root.querySelectorAll<HTMLElement>('[data-testid="factory-sidebar-expand"], [data-testid="factory-sidebar-toggle"]')]
+            .find((control) => control.getClientRects().length > 0)
+        : root.querySelector<HTMLElement>('[data-testid="factory-sidebar-collapse"]');
+      target?.focus();
+    });
   }
 
   /** Opens one lane's detail at its own address, or the Control Room with none. */

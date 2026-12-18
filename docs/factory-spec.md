@@ -764,10 +764,10 @@ it imports neither `server/bots/` nor `server/routes/`.
 ## General Chief, Agent Crew and project memory
 
 Factory's collapsible right sidebar has two views. The first holds **General Chief** and **Agent Crew
-telemetry**; the second holds **1-Prompt Quick Task**. The sidebar reuses the right-panel chrome
+telemetry**; the second holds **1-Prompt Quick Task**. The sidebar wears the right-panel chrome
 `src/styles/side-panel.css` already gives the Work pane and the bot panel (`hui-side-panel`,
-`hui-side-panel__header`, the resizer), which SPEC.md's Part 1 layout table describes as one chrome with the
-same header height, icon buttons, resizer, surface, collapse rail and narrow presentation.
+`hui-side-panel__header`): a docked 344px panel under the shared 48px header, with a `<hui-tabs>` strip in place
+of a title and one collapse icon control. It has no resizer of its own.
 
 - **General Chief is one conversation per gateway.** It is one HUI-owned Pi Durable conversation, created on
   first open through the ordinary session path, so it is a session record the operator can also open as a
@@ -1003,10 +1003,12 @@ pools:
 
 ### The collapsible right sidebar
 
-Two views, switched by one control: **General Chief + Agent Crew** and **1-Prompt Quick Task**. It collapses
-the way the Work pane and the bot panel do and reuses their chrome: `src/styles/side-panel.css` owns
-`hui-side-panel` and `hui-side-panel__header`, so the header height, title style, resizer, surface and narrow
-presentation match the two panels beside it.
+Two views, switched by one control: **General Chief + Agent Crew** and **1-Prompt Quick Task**. It wears the
+chrome `src/styles/side-panel.css` owns (`hui-side-panel` and `hui-side-panel__header`): a docked 344px panel
+whose shared 48px header holds a `<hui-tabs>` strip instead of a title and one collapse icon control, with no
+resizer. Collapsed it leaves a 44px rail carrying an expand control and one jump per view; below 1100px the
+panel stacks full width under the main column instead, and the page header's opener reopens it on the view it
+was showing.
 
 ### Controls, tokens and layouts
 
@@ -1019,7 +1021,8 @@ presentation match the two panels beside it.
   exclusion: a Factory stylesheet is written against the tokens in `src/styles/tokens.css`, never a second
   palette or geometry scale.
 - **Desktop and phone.** The Control Room, the Lane Detail and the sidebar hold from the wide three-column
-  layout down to the phone drawer, on the three targets `e2e/AGENTS.md` names (`web`, `android`,
+  layout down to a 390px phone, where the sidebar stacks full width under the main column rather than opening
+  as a drawer, on the three targets `e2e/AGENTS.md` names (`web`, `android`,
   `webkit-phone`): a lane track scrolls horizontally inside its own box rather than widening the page, the
   Agent State Machine scales to its container width with no horizontal scrolling of its own, a card's actions
   wrap under its evidence, and every control keeps a touch target on the phone.
