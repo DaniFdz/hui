@@ -1,5 +1,5 @@
-/** The Factory sidebar: collapsing it, General Chief and the Agent Crew with project memory, and the 1-Prompt Quick Task
- * (FACTORY-005). */
+/** The Factory sidebar: its docked panel and two tabs, collapsing it to the rail (wide) or to the page header's opener
+ * (narrow), General Chief and the Agent Crew with project memory, and the 1-Prompt Quick Task (FACTORY-005). */
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -30,17 +30,53 @@ test("the sidebar collapses to a rail and back, names General Chief and the crew
   await enableFactory(hui);
   await openRoom(hui);
 
-  const sidebar = screen.getByTestId("factory-sidebar");
-  await expect(sidebar).toContainText("General Chief & Agent Crew");
-  await expect(sidebar.getByLabel("Factory sidebar views")).toBeVisible();
+  const sidebar = screen.getByLabel("Factory sidebar");
+  await expect(sidebar).toBeVisible();
+  await expect(sidebar).toContainText("Chief & Crew");
+  await expect(sidebar).toContainText("Quick task");
+  await expect(sidebar.getByRole("tab", "Chief & Crew")).toHaveAttribute("aria-selected", "true");
+  // The strip is one tablist once the UI SDK's tabs have drawn it: the host wears the name until then, the library's
+  // own list wears it afterwards, so the role names the node that holds the tabs on either path.
+  await expect(screen.getByRole("tablist", "Factory sidebar views")).toBeVisible();
+  await expect(sidebar.getByTestId("factory-chief")).toContainText("General Chief");
+  await expect(sidebar.getByTestId("factory-crew")).toContainText("Agent Crew");
   await expect(screen.getByLabel("Hide Factory sidebar")).toBeVisible();
 
-  // Collapse leaves a rail whose control opens it again.
+  // Collapse takes the panel away: a wide screen leaves the rail with a jump per view, and a phone leaves the page
+  // header's opener. Each layout draws only its own opener, either one brings the panel back, and the control that
+  // replaced the one just pressed takes the focus, so neither collapse nor reopen drops it.
   await screen.getByLabel("Hide Factory sidebar").tap();
-  await expect(screen.getByTestId("factory-sidebar-collapsed")).toBeVisible();
-  await expect(screen.getByLabel("Show Factory sidebar")).toBeVisible();
-  await screen.getByLabel("Show Factory sidebar").tap();
-  await expect(screen.getByTestId("factory-sidebar")).toBeVisible();
+  await expect(screen.getByLabel("Factory sidebar")).toBeHidden();
+  const rail = screen.getByTestId("factory-sidebar-collapsed");
+  if (await rail.isVisible()) {
+    // Wide: the rail's expand control is the opener, and the narrow layout's header toggle stays hidden.
+    await expect(screen.getByLabel("Show the Factory sidebar")).toBeHidden();
+    await expect(rail.getByLabel("Show Factory sidebar")).toBeVisible();
+    await expect(rail.getByLabel("Show Factory sidebar")).toBeFocused();
+    await expect(rail.getByLabel("Show Chief & Crew")).toHaveAttribute("aria-current", "true");
+    await rail.getByLabel("Show Factory sidebar").tap();
+    const reopened = screen.getByLabel("Factory sidebar");
+    await expect(reopened).toBeVisible();
+    await expect(reopened.getByRole("tab", "Chief & Crew")).toHaveAttribute("aria-selected", "true");
+    await expect(screen.getByLabel("Hide Factory sidebar")).toBeFocused();
+    await screen.getByLabel("Hide Factory sidebar").tap();
+    await rail.getByLabel("Show Quick task").tap();
+    await expect(screen.getByLabel("Factory sidebar")).toBeVisible();
+    await expect(screen.getByRole("tab", "Quick task")).toHaveAttribute("aria-selected", "true");
+    await expect(screen.getByLabel("Hide Factory sidebar")).toBeFocused();
+    await screen.getByLabel("Hide Factory sidebar").tap();
+    await rail.getByLabel("Show Chief & Crew").tap();
+    await expect(screen.getByRole("tab", "Chief & Crew")).toHaveAttribute("aria-selected", "true");
+  } else {
+    // Narrow: the rail is not drawn, and the page header's toggle reopens the panel on the view it was showing.
+    await expect(rail).toBeHidden();
+    await expect(screen.getByLabel("Show the Factory sidebar")).toBeFocused();
+    await screen.getByLabel("Show the Factory sidebar").tap();
+    const reopened = screen.getByLabel("Factory sidebar");
+    await expect(reopened).toBeVisible();
+    await expect(reopened.getByRole("tab", "Chief & Crew")).toHaveAttribute("aria-selected", "true");
+    await expect(screen.getByLabel("Hide Factory sidebar")).toBeFocused();
+  }
 
   // The crew row: its status, route, model, context bar and memory badge.
   const lane = screen.getByTestId("factory-crew-lane");
@@ -80,7 +116,7 @@ test("the Quick Task form draws HUI's pickers, refuses an empty prompt and posts
   await enableFactory(hui);
   await openRoom(hui);
 
-  await screen.getByLabel("Factory sidebar views").getByRole("button", "Quick task").tap();
+  await screen.getByRole("tab", "Quick task").tap();
   const form = screen.getByTestId("factory-quick-task");
   await expect(form).toBeVisible();
   await expect(form.getByLabel("Quick task prompt")).toBeVisible();
@@ -128,7 +164,7 @@ test("the Quick Task form starts a real lane from one prompt, and the gateway de
   const { repo, group } = await projectGroup(hui, "Quick task");
   try {
     await hui.open("/factory");
-    await screen.getByLabel("Factory sidebar views").getByRole("button", "Quick task").tap();
+    await screen.getByRole("tab", "Quick task").tap();
     const form = screen.getByTestId("factory-quick-task");
 
     // One prompt, and nothing else: no title field exists, and the POST below reaches the real gateway.
@@ -179,7 +215,7 @@ test("a refused Quick Task keeps the prompt and every pick and says why once, in
   const refused = await hui.answerAll("POST", /\/__hui\/factory\/lanes$/u, JSON.stringify({ code: "invalid-request", error: refusal }), 400);
   try {
     await hui.open("/factory");
-    await screen.getByLabel("Factory sidebar views").getByRole("button", "Quick task").tap();
+    await screen.getByRole("tab", "Quick task").tap();
     const form = screen.getByTestId("factory-quick-task");
 
     // Type a prompt and leave every default: a group, a pipeline and the worktree switch.

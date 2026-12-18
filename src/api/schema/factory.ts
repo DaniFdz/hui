@@ -2,7 +2,7 @@
 
 export type FactoryAnswerDecisionRequest = { "optionId"?: string; "text"?: string; "requestId"?: string; };
 
-export type FactoryAnswerDecisionResponse = { "decision": FactoryDecision; "lane": FactoryLane; };
+export type FactoryAnswerDecisionResponse = { "decision": FactoryDecision; "lane": FactoryLane; "delivery"?: FactoryDecisionAnswerDelivery; };
 
 export type FactoryArtifact = { "id": string; "laneId": string; "stageId"?: string; "kind": ("plan") | ("diff") | ("screenshot") | ("test-report") | ("review") | ("pr") | ("preview") | ("note"); "label": string; "path"?: string; "href"?: string; "content"?: string; "createdAt": string; };
 
@@ -41,6 +41,8 @@ export type FactoryCrewSubagent = { "id": string; "laneId": string; "stage": str
 export type FactoryDecision = { "id": string; "laneId": string; "stageId": string; "loop": number; "kind": ("approval") | ("review") | ("escalation") | ("question"); "priority": number; "header": FactoryDecisionHeader; "impact": FactoryDecisionImpact; "evidence": Array<FactoryDecisionEvidence>; "recommendation"?: string; "options": Array<FactoryDecisionOption>; "freeText"?: boolean; "status": ("open") | ("answered") | ("dismissed"); "answer"?: FactoryDecisionAnswer; "createdAt": string; "answeredAt"?: string; };
 
 export type FactoryDecisionAnswer = { "optionId"?: string; "text"?: string; "answeredAt": string; "requestId"?: string; };
+
+export type FactoryDecisionAnswerDelivery = { "delivered": boolean; "sessionId"?: string; "error"?: string; };
 
 export type FactoryDecisionEvidence = { "kind": ("diff") | ("screenshot") | ("arena-option") | ("preview"); "label": string; "summary"?: string; "href"?: string; "path"?: string; "optionId"?: string; "recommended"?: boolean; };
 

@@ -10,7 +10,9 @@
  * document the state store would then carry forever. The bounds are not only per field: their sum is capped too, so a
  * manifest whose every field is legal cannot still be a document no lane should hold. A missing list reads as empty
  * (`artifacts`, `checks`, `findings`, `escalations`, `followups`, `memory_notes`), which is how a node that did nothing
- * yet reports it. Nothing here touches disk: `store.ts` and the runtime own where the file lives.
+ * yet reports it. `blocked_by` is the one optional single line of text, written only when the node is blocked; a bare
+ * YAML key (`blocked_by:`) reads as absent, while a list — even an empty `[]` — is refused with a message naming the
+ * shape it should have written. Nothing here touches disk: `store.ts` and the runtime own where the file lives.
  */
 import { parse, stringify } from "yaml";
 
@@ -126,6 +128,8 @@ const TOP_LEVEL_KEYS = [
   "node", "attempt", "status", "summary", "artifacts", "checks", "findings", "blocked_by", "escalations", "followups",
   "memory_notes",
 ] as const;
+/** The top-level keys one node manifest carries, published so a doc or a skill check can name every one of them. */
+export const NODE_MANIFEST_KEYS = TOP_LEVEL_KEYS;
 const CHECK_KEYS = ["cmd", "exit", "ref"] as const;
 const FINDING_KEYS = ["severity", "title", "files"] as const;
 const ESCALATION_KEYS = ["tier", "reason", "proposed_resolution"] as const;
@@ -144,10 +148,20 @@ function text(value: unknown, field: string, max: number): string {
   return trimmed;
 }
 
-/** One optional string: absent means nothing was said, a non-string is refused. */
+/** One optional string: absent means nothing was said, a non-string is refused. YAML reads a bare `key:` as null,
+ * which is the same as leaving the key out: an omitted `blocked_by` is how a node with nothing blocking it writes it. */
 function optionalText(value: unknown, field: string, max: number): string | undefined {
-  if (value === undefined) return undefined;
+  if (value === undefined || value === null) return undefined;
   return text(value, field, max);
+}
+
+/** Why one optional single-line field was refused, naming the shape a node should have written instead: a list (even an
+ * empty one, which YAML writes as `[]`) or anything else is one line of text, not a collection. */
+function singleLineRefusal(value: unknown, field: string): never {
+  if (Array.isArray(value)) {
+    fail(`${field} is one line of text, not a list — write it only when status is blocked, and omit the key otherwise`);
+  }
+  fail(`${field} must be a string`);
 }
 
 /** One bounded list of strings; an absent list is empty. */
@@ -246,7 +260,11 @@ export function validateNodeManifest(input: unknown): NodeManifest {
     }),
     memory_notes: textList(input["memory_notes"], "memory_notes", NODE_MANIFEST_LIMITS.memoryNotes, NODE_MANIFEST_LIMITS.memoryNote),
   };
-  const blockedBy = optionalText(input["blocked_by"], "blocked_by", NODE_MANIFEST_LIMITS.blockedBy);
+  const blockedByInput = input["blocked_by"];
+  if (blockedByInput !== undefined && blockedByInput !== null && typeof blockedByInput !== "string") {
+    singleLineRefusal(blockedByInput, "blocked_by");
+  }
+  const blockedBy = optionalText(blockedByInput, "blocked_by", NODE_MANIFEST_LIMITS.blockedBy);
   if (blockedBy !== undefined) manifest.blocked_by = blockedBy;
   // Every field above is legal on its own; the document as a whole is bounded too, because each run's manifest is kept
   // on its stage run and a lifetime of maximal-but-legal manifests is what a lane's own detail route would then draw.
