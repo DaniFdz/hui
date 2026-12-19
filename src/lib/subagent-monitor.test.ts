@@ -222,8 +222,8 @@ test("the strip weights each call by its duration and shares the whole between t
   const model = subagentMonitor(task({ steps }), T0 + 10_000);
   assert.deepEqual(model.steps.map((entry) => entry.weight), [1000, 3000, 1, 1], "a zero or unknown duration weighs 1");
   assert.deepEqual(model.steps.map((entry) => entry.sharePercent), [25, 75, 0, 0]);
-  assert.deepEqual(model.strip?.segments.map((segment) => [segment.id, segment.state, segment.weight]), [
-    ["a", "done", 1000], ["b", "failed", 3000], ["c", "done", 1], ["d", "done", 1],
+  assert.deepEqual(model.strip?.segments.map((segment) => [segment.id, segment.kind, segment.state, segment.weight]), [
+    ["a", "read", "done", 1000], ["b", "read", "failed", 3000], ["c", "read", "done", 1], ["d", "read", "done", 1],
   ]);
   assert.equal(model.strip?.label, "Steps: Reading foo.ts 1.0s, Reading foo.ts Failed, Reading foo.ts 0ms, Reading foo.ts —");
 });

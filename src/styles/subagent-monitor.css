@@ -334,29 +334,58 @@ hui-subagent-monitor {
 
 /* ── Time strip ───────────────────────────────────────────────────────────── */
 
-/* The strip is a row of finger-sized 24px targets whose ink is an 8px bar: each segment paints its bar into its own
-   content box, and the padding above and below it is only the hit area. */
+/* The strip is the chat activity trail's mini bar (chat-reasoning-summary.css): a 5px pill track with 2px gaps and
+   pill segments coloured by the kind of call, so a helper's bar and the reasoning bar beside it in the chat read the
+   same. Each segment is still a finger-sized target: its ink is painted into the content box and the padding above
+   and below it is only the hit area. */
 .hui-subagent-monitor__strip {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 1px;
-  height: 24px;
+  gap: 2px;
+  height: 25px;
   min-width: 0;
+}
+
+/* The track the mini bar paints behind its segments: one pill across the whole strip, showing through the gaps. */
+.hui-subagent-monitor__strip::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 10px;
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--border) 45%, transparent);
+  pointer-events: none;
 }
 
 .hui-subagent-monitor__seg {
   position: relative;
   flex: 1 1 0;
   box-sizing: border-box;
-  min-inline-size: 6px;
-  height: 24px;
-  padding: 8px 0;
-  border-radius: 999px;
-  background-color: color-mix(in srgb, var(--text) 20%, transparent);
+  min-inline-size: 4px;
+  height: 25px;
+  padding: 10px 0;
+  border-radius: var(--radius-full);
+  background-color: var(--step-kind, var(--muted));
   background-clip: content-box;
   background-origin: content-box;
   cursor: pointer;
   transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+/* One colour per kind of call, from the activity trail's palette in tokens.css. */
+.hui-subagent-monitor__seg[data-kind="read"] { --step-kind: var(--activity-kind-read); }
+.hui-subagent-monitor__seg[data-kind="search"] { --step-kind: var(--activity-kind-search); }
+.hui-subagent-monitor__seg[data-kind="edit"] { --step-kind: var(--activity-kind-edit); }
+.hui-subagent-monitor__seg[data-kind="run"] { --step-kind: var(--activity-kind-run); }
+.hui-subagent-monitor__seg[data-kind="think"] { --step-kind: var(--activity-kind-reasoning); }
+.hui-subagent-monitor__seg[data-kind="web"] { --step-kind: var(--activity-kind-fetch); }
+.hui-subagent-monitor__seg[data-kind="other"] { --step-kind: var(--activity-kind-other); }
+
+/* A call that failed is the palette's error tone, whatever kind of call it was. */
+.hui-subagent-monitor__seg[data-state="failed"] {
+  --step-kind: var(--activity-kind-error);
 }
 
 .hui-subagent-monitor__seg[data-state="running"] {
@@ -366,26 +395,11 @@ hui-subagent-monitor {
   animation: hui-subagent-monitor-sheen 1.4s linear infinite;
 }
 
-.hui-subagent-monitor__seg[data-state="failed"] {
-  background-color: transparent;
-  background-image: repeating-linear-gradient(
-    135deg,
-    var(--danger) 0 3px,
-    color-mix(in srgb, var(--danger) 65%, transparent) 3px 6px
-  );
-}
-
-.hui-subagent-monitor__strip[data-child="finished"] .hui-subagent-monitor__seg:not([data-state="failed"]) {
-  background-color: color-mix(in srgb, var(--ok) 70%, transparent);
-  background-image: none;
-  animation: none;
-}
-
-/* The ring a pointed-at segment shares with its row hugs the 8px bar, never the 24px hit box. */
+/* The ring a pointed-at segment shares with its row hugs the 5px bar, never the 25px hit box. */
 .hui-subagent-monitor__seg[data-hot="true"]::after {
   content: "";
   position: absolute;
-  inset: 5px -3px;
+  inset: 7px -3px;
   border: 2px solid var(--ring);
   border-radius: 999px;
   pointer-events: none;

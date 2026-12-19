@@ -180,10 +180,12 @@ test("the strip names every call and its time, and its segments carry their shar
     step({ id: "b", label: "Ran gh pr list", tool: "bash", kind: "run", mark: "gh", state: "failed", tookMs: 3_000 }),
   ];
   const { html } = drawn({ status: "completed", endedAt: new Date(T0 + 5_000).toISOString(), steps }, { hotId: "b" });
-  assert.match(html, /<div class="hui-subagent-monitor__strip" role="img" aria-label=Steps: Read foo\.ts 1\.0s, Ran gh pr list Failed data-child=finished>/u);
-  assert.match(html, /class="hui-subagent-monitor__seg" aria-hidden="true" data-step-id=a data-state=done data-hot=false style=flex-grow:1000/u);
-  assert.match(html, /data-step-id=b data-state=failed data-hot=true style=flex-grow:3000/u, "the pointed-at segment is highlighted");
-  assert.match(styles, /\.hui-subagent-monitor__strip\[data-child="finished"\] \.hui-subagent-monitor__seg:not\(\[data-state="failed"\]\)/u, "a finished child tints its calls green, its failures excepted");
+  assert.match(html, /<div class="hui-subagent-monitor__strip" role="img" aria-label=Steps: Read foo\.ts 1\.0s, Ran gh pr list Failed>/u);
+  assert.match(html, /class="hui-subagent-monitor__seg" aria-hidden="true" data-step-id=a data-kind=read data-state=done data-hot=false style=flex-grow:1000/u, "a segment carries the kind of call it was");
+  assert.match(html, /data-step-id=b data-kind=run data-state=failed data-hot=true style=flex-grow:3000/u, "the pointed-at segment is highlighted");
+  assert.match(styles, /\.hui-subagent-monitor__seg \{[^}]*background-color: var\(--step-kind, var\(--muted\)\);[^}]*background-clip: content-box;/su, "a segment paints the activity trail's kind colour");
+  assert.match(styles, /\.hui-subagent-monitor__seg\[data-kind="run"\] \{ --step-kind: var\(--activity-kind-run\); \}/u, "a kind takes its colour from the shared palette");
+  assert.match(styles, /\.hui-subagent-monitor__seg\[data-state="failed"\] \{[^}]*--step-kind: var\(--activity-kind-error\);/su, "a failed call takes the palette's error tone");
   assert.doesNotMatch(drawn({ steps: [] }).html, /hui-subagent-monitor__strip/u, "no calls, no strip");
 });
 
@@ -373,10 +375,11 @@ test("the card's stylesheet blurs nothing, stops its motion, and fits the popove
   assert.match(styles, /\.hui-subagent-monitor__bar \.hui-subagent-monitor__name \{[^}]*flex: 1 1 auto;[^}]*min-width: 64px;/su);
   assert.match(styles, /\.hui-subagent-monitor__marks \{[^}]*flex: 0 1 auto;[^}]*min-width: 0;[^}]*overflow: hidden;/su, "the marks yield before the name");
   assert.match(styles, /\.hui-subagent-monitor__mark \{[^}]*flex: 0 1 auto;[^}]*min-width: 0;[^}]*overflow: hidden;/su, "each mark shrinks inside its own box");
-  // Each strip segment is a 24px target whose ink is the 8px bar it painted before.
-  assert.match(styles, /\.hui-subagent-monitor__strip \{[^}]*align-items: center;[^}]*height: 24px;/su);
-  assert.match(styles, /\.hui-subagent-monitor__seg \{[^}]*height: 24px;[^}]*padding: 8px 0;[^}]*background-clip: content-box;[^}]*background-origin: content-box;/su, "the ink stays the 8px bar");
-  assert.match(styles, /\.hui-subagent-monitor__seg\[data-hot="true"\]::after \{[^}]*inset: 5px -3px;/su, "the hot ring hugs the bar, not the hit box");
+  // Each strip segment is a finger-sized target whose ink is the mini bar's 5px pill, in the same 2px-gapped track.
+  assert.match(styles, /\.hui-subagent-monitor__strip \{[^}]*gap: 2px;[^}]*height: 25px;/su);
+  assert.match(styles, /\.hui-subagent-monitor__strip::before \{[^}]*height: 5px;[^}]*border-radius: var\(--radius-full\);/su, "the strip paints the trail mini bar's 5px track");
+  assert.match(styles, /\.hui-subagent-monitor__seg \{[^}]*min-inline-size: 4px;[^}]*height: 25px;[^}]*padding: 10px 0;[^}]*background-clip: content-box;[^}]*background-origin: content-box;/su, "the ink stays the 5px bar");
+  assert.match(styles, /\.hui-subagent-monitor__seg\[data-hot="true"\]::after \{[^}]*inset: 7px -3px;/su, "the hot ring hugs the bar, not the hit box");
   // A CLI mark mixes its brand tint toward the theme's text so every mark in the palette clears 3:1 in both themes.
   assert.match(styles, /hui-subagent-monitor \{[^}]*--tool-mark-ink: 60%;/su);
   assert.match(styles, /:root:where\(\[data-theme-mode="light"\]\) hui-subagent-monitor \{[^}]*--tool-mark-ink: 45%;/su);
