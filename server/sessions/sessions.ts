@@ -23,6 +23,8 @@ export const REGISTRY_FILE = join(CONFIG_DIR, "sessions.json");
 
 /** Bumped when the shape changes in a way older code could not read. */
 const REGISTRY_VERSION = 2;
+/** The longest session name a session boundary accepts; anything longer is refused. */
+export const SESSION_TITLE_MAX = 200;
 
 /** What an investigation session explains: one expensive history or one pull request. */
 export type SessionInvestigation = {
