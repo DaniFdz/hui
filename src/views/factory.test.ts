@@ -1,6 +1,6 @@
 /**
  * The reworked Software Factory page in Node: the dormant screen, the Control Room's header with New Agent Lane button
- * and project filter pills, the three sections (Review Center Decisions, 30m Task Lanes, and always-expanded
+ * and project filter pills, Pending drafts when an agent wrote one, the three sections (Review Center Decisions, 30m Task Lanes, and always-expanded
  * arrow-navigated Follow-ups with "Start Factory task"), the reworked minimal Task View (with Task Decisions, Agent
  * Loop + Artifacts, and inline Leader Prompt), the collapsible/resizable Chief of Staff live session sidebar, and the
  * stylesheet guarantees (theme tokens, no `backdrop-filter`, reduced motion, and mobile widths).
@@ -12,12 +12,14 @@ import { test } from "vitest";
 import type {
   FactoryArtifact,
   FactoryDecision,
+  FactoryDraftSummary,
   FactoryFollowup,
   FactoryLane,
   FactoryLaneSummary,
   FactoryStageRun,
 } from "../api/schema/factory.ts";
 import { renderFactoryPage, type FactoryProps } from "./factory.ts";
+import { submitLeaderPrompt, type FactoryLaneDetailProps } from "./factory-detail.ts";
 import { renderTaskSuggestions } from "./chat/task-suggestion-card.ts";
 
 /** The markup a Lit template draws, without a DOM: its parts and the values bound to them, on one line. */
@@ -107,6 +109,20 @@ function followup(overrides: Partial<FactoryFollowup> = {}): FactoryFollowup {
   };
 }
 
+function draftSummary(overrides: Partial<FactoryDraftSummary> = {}): FactoryDraftSummary {
+  return {
+    id: "draft-1",
+    title: "Extract the parser",
+    preview: "Move the parser out of routes into its own module.",
+    group: "factory",
+    pipeline: "default-sdlc",
+    pool: "default",
+    sourceSessionId: "session-9",
+    createdAt: at(2),
+    ...overrides,
+  };
+}
+
 function run(index: number): FactoryStageRun {
   return {
     id: `run-${index}`,
@@ -167,6 +183,7 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     followupIndex: 0,
     followupCopiedId: "",
     jiraConfigured: true,
+    drafts: [],
     stateLoaded: true,
     stateError: "",
     groupFilter: "",
@@ -198,18 +215,21 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     busyLaneIds: new Set(),
     busyDecisionIds: new Set(),
     busyFollowupIds: new Set(),
+    busyDraftIds: new Set(),
     actionError: "",
     actionNotice: "",
     onSelectGroup: () => undefined,
     onRefresh: () => undefined,
     onOpenLane: () => undefined,
     onAnswerDecision: () => undefined,
-    onSteerLane: () => undefined,
+    onSteerLane: async () => false,
     onFollowupIndex: () => undefined,
     onStartFactoryFromFollowup: () => undefined,
     onCreateJiraFromFollowup: () => undefined,
     onCopyFollowup: () => undefined,
     onDismissFollowup: () => undefined,
+    onReviewDraft: () => undefined,
+    onDismissDraft: () => undefined,
     onToggleChief: () => undefined,
     onToggleChiefFullscreen: () => undefined,
     onOpenChief: () => undefined,
@@ -225,6 +245,36 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
 
 const draw = (overrides: Partial<FactoryProps> = {}): string =>
   markup(renderFactoryPage(props(overrides))).replace(/\s+/gu, " ").replaceAll("\"", "");
+
+test("Pending drafts draw before the Decision Inbox when present, stay silent when empty, filter by group and disable while busy", () => {
+  const empty = draw();
+  assert.doesNotMatch(empty, /data-testid=factory-drafts/u, "no drafts section is drawn when there are no pending drafts");
+  assert.doesNotMatch(empty, /Pending drafts/u);
+
+  const html = draw({ drafts: [draftSummary()] });
+  const draftsAt = html.indexOf("data-testid=factory-drafts");
+  const inboxAt = html.indexOf("data-testid=factory-inbox");
+  assert.ok(draftsAt >= 0 && inboxAt > draftsAt, "Pending drafts draw before the Decision Inbox");
+  const section = html.slice(draftsAt, inboxAt);
+  assert.match(section, /Pending drafts/u);
+  assert.match(section, /data-testid=factory-draft data-draft-id=draft-1 data-busy=false/u);
+  assert.match(section, /Extract the parser/u);
+  assert.match(section, /Move the parser out of routes into its own module\./u);
+  assert.match(section, /<span>factory<\/span>/u);
+  assert.match(section, /Source session session-9/u);
+  assert.match(section, />Review &amp; launch</u);
+  assert.match(section, />Dismiss</u);
+
+  const filteredOut = draw({ drafts: [draftSummary({ group: "ops" })], groupFilter: "factory" });
+  assert.doesNotMatch(filteredOut, /data-testid=factory-drafts/u, "a group filter hides drafts from other groups");
+
+  const busy = draw({ drafts: [draftSummary()], busyDraftIds: new Set(["draft-1"]) });
+  const busySection = busy.slice(busy.indexOf("data-testid=factory-drafts"), busy.indexOf("data-testid=factory-inbox"));
+  assert.match(busySection, /data-busy=true/u);
+  assert.match(busySection, /\?disabled=true @click=\(\) => handlers\.onReviewDraft\(draft\.id\)>Review &amp; launch</u);
+  assert.match(busySection, /\?disabled=true @click=\(\) => handlers\.onDismissDraft\(draft\.id\)>Dismiss</u);
+});
+
 
 test("a closed preview draws the dormant page and no factory control at all", () => {
   const html = draw({ enabled: false, lanes: [], decisions: [], followups: [] });
@@ -315,6 +365,60 @@ test("the reworked Task View has a minimal header (no Pause/Close/Take over), op
     laneArtifacts: [],
   });
   assert.doesNotMatch(withoutDecision, /data-testid=factory-task-decisions/u, "Task Decisions hides when there are no open decisions");
+});
+
+test("the leader prompt bar keeps the typed text when the gateway refused it and empties the box once it took it", async () => {
+  const laneOne = lane();
+  const field = { value: "  Check the failing login test first.  " };
+  // The composer as the submit handler reads it: the leader prompt is the only thing it queries.
+  const form = { querySelector: (selector: string) => (selector === "textarea[name=leaderPrompt]" ? field : null) };
+  const steers: Array<{ id: string; text: string }> = [];
+  let taken = false;
+  const detail: FactoryLaneDetailProps = {
+    lane: laneOne,
+    laneId: laneOne.id,
+    decisions: [],
+    artifacts: [],
+    busyDecisionIds: new Set(),
+    busyLaneIds: new Set(),
+    loading: false,
+    error: "",
+    handlers: {
+      onBack: () => undefined,
+      onSteerLane: async (id, text) => { steers.push({ id, text }); return taken; },
+      onAnswerDecision: () => undefined,
+    },
+  };
+  const submit = (): Promise<void> => submitLeaderPrompt(detail, laneOne, form as unknown as HTMLFormElement);
+
+  // A refused message (a 409 whose sentence the controller keeps in `actionError`) leaves the text in the box.
+  await submit();
+  assert.deepEqual(steers, [{ id: "lane-1", text: "Check the failing login test first." }]);
+  assert.equal(field.value, "  Check the failing login test first.  ", "the operator's text stays for another try");
+
+  // Taken — run at once by an idle leader or queued behind a busy one — the box is emptied for the next message.
+  taken = true;
+  await submit();
+  assert.equal(steers.length, 2, "the same text was sent again");
+  assert.equal(field.value, "", "the box empties once the gateway took the message");
+
+  // A taken answer that lands after the operator typed the next message never wipes it.
+  detail.handlers.onSteerLane = async (id, text) => { steers.push({ id, text }); field.value = "And then the profile test."; return true; };
+  field.value = "Look at the tests.";
+  await submit();
+  assert.equal(steers.length, 3);
+  assert.equal(steers[2]!.text, "Look at the tests.");
+  assert.equal(field.value, "And then the profile test.", "the newer text is kept");
+
+  // Blank text sends nothing, and neither does a press while the lane's action is still in flight.
+  detail.handlers.onSteerLane = async (id, text) => { steers.push({ id, text }); return false; };
+  field.value = "   ";
+  await submit();
+  field.value = "Look at the loops.";
+  detail.busyLaneIds = new Set([laneOne.id]);
+  await submit();
+  assert.equal(steers.length, 3, "no request for blank text or for a lane already at work");
+  assert.equal(field.value, "Look at the loops.");
 });
 
 test("the Chief of Staff floating bubble opens an elevated popover with the embedded live session chat", () => {

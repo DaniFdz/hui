@@ -22,6 +22,8 @@ function text(value: unknown, maximum = 4_096): string {
 
 const TAB_ID = /^t\d{1,6}$/u;
 const MAX_FRAME_HEADER = 4_096;
+/** A step kind is a short name (`open`, `click`); anything longer is not one. */
+const MAX_KIND = 64;
 
 function viewTab(value: unknown): BrowserViewTab | undefined {
   if (!isRecord(value) || typeof value["id"] !== "string" || !TAB_ID.test(value["id"])) return undefined;
@@ -73,7 +75,8 @@ export function parseBrowserViewMessage(raw: unknown): BrowserViewMessage | unde
     const point = isRecord(raw["point"]) && Number.isFinite(raw["point"]["x"]) && Number.isFinite(raw["point"]["y"])
       ? { x: Number(raw["point"]["x"]), y: Number(raw["point"]["y"]) }
       : undefined;
-    return { type: "action", tabId: raw["tabId"], text: text(raw["text"], 300), ...(point ? { point } : {}), at: text(raw["at"], 64) };
+    const kind = typeof raw["kind"] === "string" ? raw["kind"].slice(0, MAX_KIND) : undefined;
+    return { type: "action", tabId: raw["tabId"], ...(kind ? { kind } : {}), text: text(raw["text"], 300), ...(point ? { point } : {}), at: text(raw["at"], 64) };
   }
   return undefined;
 }

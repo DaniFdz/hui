@@ -49,7 +49,33 @@ test("the Task View renders minimal header, Task Decisions, Agent Loop, step-lin
   await promptField.fill("Focus on the retry test first.");
   await screen.getByTestId("factory-leader-prompt-send").tap();
   await steer.arrived();
-  await steer.answer(JSON.stringify({ lane: factoryLane(), sessionId: "session-e2e" }));
+  await steer.answer(JSON.stringify({ lane: factoryLane(), queued: false }));
+});
+
+test("a refused leader message keeps the typed text, and one to a busy leader says it is queued", { tags: ["FACTORY-004"], platforms: ["web"] }, async ({ screen, hui }) => {
+  await enableFactory(hui);
+  await openLane(hui);
+  const promptField = screen.getByLabel("Prompt the lane leader");
+  await expect(promptField).toBeVisible();
+  await promptField.fill("Focus on the retry test first.");
+
+  // The leader cannot take the message right now: the gateway answers a conflict, the box keeps the text and the one
+  // action message says why.
+  const refused = await hui.intercept("POST", /\/__hui\/factory\/lanes\/lane-e2e\/steer$/u);
+  await screen.getByTestId("factory-leader-prompt-send").tap();
+  await refused.arrived();
+  await refused.reject(409, "The lane's leader conversation is busy with another message.");
+  await expect(screen.getByTestId("factory-action-error")).toContainText("The lane's leader conversation is busy with another message.");
+  await expect(promptField).toHaveValue("Focus on the retry test first.");
+
+  // The leader is mid-turn: the gateway queues the message behind its run, the box empties and the notice says when
+  // the text reaches the leader.
+  const queued = await hui.intercept("POST", /\/__hui\/factory\/lanes\/lane-e2e\/steer$/u);
+  await screen.getByTestId("factory-leader-prompt-send").tap();
+  await queued.arrived();
+  await queued.answer(JSON.stringify({ lane: factoryLane(), queued: true }));
+  await expect(screen.getByTestId("factory-action-notice")).toContainText("Message queued. It reaches the leader when its turn ends.");
+  await expect(promptField).toHaveValue("");
 });
 
 test("the Task View stacks Agent Loop vertically on a phone without sideways page overflow", { tags: ["FACTORY-004"], platforms: ["web"] }, async ({ screen, hui }) => {

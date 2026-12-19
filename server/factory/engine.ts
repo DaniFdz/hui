@@ -24,7 +24,8 @@
  * busy, and a brief nothing could take is recorded as a lane note while the transition the tool committed still
  * settles (`nextBrief` says what happened). A lane that never opened a pull request keeps its local
  * branch when its checkout is removed (`keepBranch`), and the dirty/unpushed guard refuses the close with its 409
- * result and raises a tier-3 card, removing nothing.
+ * result and raises a tier-3 card, removing nothing. Answering an escalation card with `abort` closes the lane through
+ * that same guard and cleanup, so a card can never be the way around it.
  *
  * `Settings → Labs → labs.factory` gates every action the engine takes on its own, not only the HTTP routes
  * (`factoryPreviewEnabled`, `whenFactoryPreviewEnabled`): `start` recovers and arms the stall timer only while the
@@ -38,6 +39,7 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 import { FACTORY_WORKERS_FILE, FACTORY_DIR } from "../paths.ts";
+import { existingDirectory } from "../git/working-directories.ts";
 import { stagePresentedMedia } from "../agent-tools/presented-media.ts";
 import type { PresentedMedia } from "../agent-tools/presented-media.ts";
 import type { Settings } from "../hui-settings.ts";
@@ -336,6 +338,22 @@ export type FactoryAnsweredDecision = {
   delivery?: FactoryDecisionAnswerDelivery;
 };
 
+/**
+ * A close the worktree guard refused: the risks it found and the inspection it read. Answering an escalation card with
+ * `abort` refuses this way exactly as the explicit close route does, so the route maps it to the same 409.
+ */
+export class FactoryWorktreeRiskError extends FactoryConflictError {
+  override name = "FactoryWorktreeRiskError";
+  readonly risks: FactoryWorktreeRisk[];
+  readonly worktree: FactoryLaneWorktreeInspection;
+
+  constructor(risks: FactoryWorktreeRisk[], worktree: FactoryLaneWorktreeInspection) {
+    super("The lane's worktree has uncommitted or unpushed work.");
+    this.risks = risks;
+    this.worktree = worktree;
+  }
+}
+
 export type FactoryRecoveryOutcome = {
   laneId: string;
   action: "re-entered" | "leader_missing" | "reentry_failed";
@@ -429,6 +447,17 @@ const trimmed = (value: unknown): string | undefined => (typeof value === "strin
 /** A directory a request or a group names: blank and absent both mean nothing was said, and a real path is kept as
  * written, never trimmed. */
 const namedDir = (value: unknown): string | undefined => (typeof value === "string" && value.trim() !== "" ? value : undefined);
+/** The lane's repository directory on this machine: the folder a request or a group names, put through the same
+ * rule a new session's working directory goes through (`existingDirectory`), so the display path a Folder picker
+ * suggests (`~/Projects/HUI/`) resolves to the directory it stands for and a folder that is not there is refused
+ * before a worker, a worktree or a lane exists rather than by git's own realpath failure. */
+async function existingRepoDir(named: string): Promise<string> {
+  try {
+    return await existingDirectory(named);
+  } catch (error) {
+    throw new FactoryValidationError(error instanceof Error ? error.message : String(error));
+  }
+}
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -863,9 +892,12 @@ export class FactoryEngine {
    * Start one lane: resolve its pipeline, pool and worker, cut its worktree, create the lane record, launch its Lane
    * Leader conversation, record that leader and deliver the first stage's brief to it. The repository directory is
    * the request's own `cwd`, else the group's `factory.cwd`, else the group's `cwd`; a group that names none of them
-   * refuses with `GROUP_PROJECT_MISSING`. A leader that cannot be started leaves the lane at `waiting_decision` with
-   * an escalation card naming the failure; a first brief the leader's conversation refuses is recorded as a lane note
-   * and still answers the started lane, which the stall clock then drives.
+   * refuses with `GROUP_PROJECT_MISSING`. Whichever names it, the folder is resolved as a session's working directory
+   * is (`~` and a relative path against the home folder) and refused 400 `No such directory: <path>` when it is not an
+   * existing directory on this machine, before a worker is picked or a worktree is cut. A leader that cannot be started
+   * leaves the lane at `waiting_decision` with an escalation card naming the failure; a first brief the leader's
+   * conversation refuses is recorded as a lane note and still answers the started lane, which the stall clock then
+   * drives.
    */
   async startLane(input: FactoryStartLaneInput): Promise<FactoryStartLaneResult> {
     const settings = await this.#deps.settings();
@@ -877,8 +909,9 @@ export class FactoryEngine {
     const groupFactory = groupConfig?.factory;
     // The lane's repository directory: the request's own, then the group's Factory default, then the group's own
     // directory. A group that names none of them refuses with the same sentence `createSession` refuses with.
-    const repoDir = namedDir(input.cwd) ?? namedDir(groupFactory?.cwd) ?? namedDir(groupConfig?.cwd);
-    if (repoDir === undefined) throw new FactoryValidationError(GROUP_PROJECT_MISSING);
+    const namedRepo = namedDir(input.cwd) ?? namedDir(groupFactory?.cwd) ?? namedDir(groupConfig?.cwd);
+    if (namedRepo === undefined) throw new FactoryValidationError(GROUP_PROJECT_MISSING);
+    const repoDir = await existingRepoDir(namedRepo);
     const pipelineName = chooseLanePipeline({ ...(input.pipeline ? { request: input.pipeline } : {}), ...(groupFactory?.pipeline ? { groupFactory: groupFactory.pipeline } : {}), ...(binding?.pipeline ? { binding: binding.pipeline } : {}) });
     const pipeline: FactoryPipeline = await resolvePipeline({
       ...(pipelineName !== undefined ? { name: pipelineName } : {}),
@@ -1475,8 +1508,9 @@ export class FactoryEngine {
   }
 
   /** Steer the leader: one message into its Durable conversation, run now when it is idle and queued behind the turn in
-   * flight when it is busy. Steering is not lane state and writes nothing. */
-  async steerLane(id: string, text: string): Promise<{ laneId: string; sessionId: string }> {
+   * flight when it is busy. Steering is not lane state and writes nothing; `queued` says the text waited for the end of
+   * the leader's turn. */
+  async steerLane(id: string, text: string): Promise<{ laneId: string; sessionId: string; queued: boolean }> {
     const trimmedText = text.trim();
     if (!trimmedText) throw new FactoryValidationError("A steer needs text.");
     if (trimmedText.length > FACTORY_PROMPT_LIMIT) throw new FactoryValidationError(`A steer is at most ${FACTORY_PROMPT_LIMIT} characters.`);
@@ -1485,9 +1519,9 @@ export class FactoryEngine {
     if (!lane) throw new FactoryNotFoundError(`Unknown lane: ${id}`);
     if (isTerminalLaneStatus(lane.status)) throw new FactoryConflictError(`Lane is ${lane.status}; a finished lane cannot be steered.`);
     if (lane.leaderSessionId === undefined) throw new FactoryConflictError("Lane has no leader session to steer.");
-    await this.#deps.sessions.deliver(lane.leaderSessionId, trimmedText);
+    const delivery = await this.#deps.sessions.deliver(lane.leaderSessionId, trimmedText);
     this.#steered.set(id, this.#nowMs());
-    return { laneId: id, sessionId: lane.leaderSessionId };
+    return { laneId: id, sessionId: lane.leaderSessionId, queued: delivery === "queued" };
   }
 
   /** Take over the leader's conversation: pause the lane and return the navigation target an operator opens. */
@@ -1509,6 +1543,93 @@ export class FactoryEngine {
   }
 
   /**
+   * The worktree guard every lane close runs before anything is written: a dirty or unpushed checkout with no
+   * `force` answers `{ kind: "risk" }` (the route's 409) and raises one tier-3 card, removing nothing — except a lane
+   * already closed whose checkout is gone, which keeps its local branch on purpose so a retried close is idempotent.
+   * Otherwise it answers `{ kind: "ok" }` with the inspection it read and whether the cleanup keeps the lane's branch:
+   * a lane that never opened a pull request keeps it. A lane with no worktree answers `{ kind: "ok", keepBranch: false }`.
+   */
+  async #guardLaneClose(
+    state: FactoryState,
+    lane: FactoryLane,
+    force: boolean,
+  ): Promise<
+    | { kind: "risk"; risks: FactoryWorktreeRisk[]; worktree: FactoryLaneWorktreeInspection }
+    | { kind: "ok"; checked?: FactoryLaneWorktreeInspection; keepBranch: boolean }
+  > {
+    const worktree = lane.worktree;
+    if (!worktree) return { kind: "ok", keepBranch: false };
+    const checked = await this.#deps.worktrees.inspect({ repository: worktree.repository, path: worktree.path, branch: worktree.branch });
+    const keptBranchAfterClose = lane.status === "closed" && checked.missing === true;
+    if (checked.risks.length > 0 && !force && !keptBranchAfterClose) {
+      const headline = "Lane worktree has work to lose";
+      const already = state.decisions.some((decision) => decision.laneId === lane.id && decision.status === "open" && decision.impact.headline === headline);
+      if (!already && lane.status !== "closed" && lane.currentStageId !== undefined) {
+        await this.#store.raiseDecision({
+          laneId: lane.id,
+          stageId: lane.currentStageId,
+          kind: "escalation",
+          priority: 10,
+          impact: {
+            headline,
+            detail: `Closing lane "${lane.title}" was refused: its worktree has ${checked.risks.join(" and ")} work. Nothing was removed. Close with force: true to discard it.`,
+          },
+          options: [
+            { id: "keep", label: "Keep the lane open", recommended: true, description: "Inspect or commit the worktree's work first." },
+            { id: "force", label: "Close and discard the worktree", description: "Close the lane with force and remove the checkout." },
+          ],
+          recommendation: "Keep the lane open and inspect its worktree first.",
+        }).catch(() => undefined);
+      }
+      return { kind: "risk", risks: checked.risks, worktree: checked };
+    }
+    return { kind: "ok", checked, keepBranch: !this.#hadPullRequest(state, lane) };
+  }
+
+  /**
+   * Remove a lane's checkout after its close committed. A removal that fails answers `{ removed: false }` with the
+   * risks, the inspection (re-read when the guard had none in hand) and the error, so a failed cleanup is never lost.
+   * A lane with no worktree answers undefined.
+   */
+  async #removeLaneCheckout(
+    lane: FactoryLane,
+    checked: FactoryLaneWorktreeInspection | undefined,
+    options: { force: boolean; keepBranch: boolean },
+  ): Promise<FactoryLaneWorktreeRemoval | undefined> {
+    const worktree = lane.worktree;
+    if (!worktree) return undefined;
+    try {
+      return await this.#deps.worktrees.remove({
+        repository: worktree.repository,
+        path: worktree.path,
+        branch: worktree.branch,
+        force: options.force,
+        ...(options.keepBranch ? { keepBranch: true } : {}),
+      });
+    } catch (error) {
+      const inspection = checked
+        ?? await this.#deps.worktrees.inspect({ repository: worktree.repository, path: worktree.path, branch: worktree.branch });
+      return {
+        removed: false,
+        risks: inspection.risks,
+        inspection,
+        error: error instanceof Error ? error.message : "Worktree cleanup failed.",
+      };
+    }
+  }
+
+  /** Record the note that says how many open cards a closing lane dismissed as superseded, when it dismissed any. */
+  async #noteLaneClosed(laneId: string, dismissed: number): Promise<void> {
+    if (dismissed <= 0) return;
+    await this.#store.recordArtifact({
+      laneId,
+      kind: "note",
+      label: "Lane closed",
+      content: `Dismissed ${dismissed} open decision card${dismissed === 1 ? "" : "s"} as superseded when the lane closed.`,
+    }).catch(() => undefined);
+  }
+
+  /**
    * Close a lane with its worktree guard: the checkout is inspected first and a dirty or unpushed risk without
    * `force` answers `{ kind: "risk" }` (the route's 409) and raises a tier-3 card, removing nothing. Otherwise the
    * lane closes first (`closeLane`, which dismisses its open cards), then the cleanup runs keeping the branch of a
@@ -1520,71 +1641,50 @@ export class FactoryEngine {
     const state = await this.#store.read();
     const existing = state.lanes.find((lane) => lane.id === id);
     if (!existing) throw new FactoryNotFoundError(`Unknown factory lane: ${id}`);
-    const worktree = existing.worktree;
-    let checked: FactoryLaneWorktreeInspection | undefined;
-    if (worktree) {
-      checked = await this.#deps.worktrees.inspect({ repository: worktree.repository, path: worktree.path, branch: worktree.branch });
-      // A lane already closed whose checkout is gone keeps its local branch on purpose (it opened no pull request): a
-      // retried close is idempotent and leaves that branch where it is.
-      const keptBranchAfterClose = existing.status === "closed" && checked.missing === true;
-      if (checked.risks.length > 0 && !force && !keptBranchAfterClose) {
-        const headline = "Lane worktree has work to lose";
-        const already = state.decisions.some((decision) => decision.laneId === id && decision.status === "open" && decision.impact.headline === headline);
-        if (!already && existing.status !== "closed" && existing.currentStageId !== undefined) {
-          await this.#store.raiseDecision({
-            laneId: id,
-            stageId: existing.currentStageId,
-            kind: "escalation",
-            priority: 10,
-            impact: {
-              headline,
-              detail: `Closing lane "${existing.title}" was refused: its worktree has ${checked.risks.join(" and ")} work. Nothing was removed. Close with force: true to discard it.`,
-            },
-            options: [
-              { id: "keep", label: "Keep the lane open", recommended: true, description: "Inspect or commit the worktree's work first." },
-              { id: "force", label: "Close and discard the worktree", description: "Close the lane with force and remove the checkout." },
-            ],
-            recommendation: "Keep the lane open and inspect its worktree first.",
-          }).catch(() => undefined);
-        }
-        return { kind: "risk", risks: checked.risks, worktree: checked };
-      }
-    }
+    const guard = await this.#guardLaneClose(state, existing, force);
+    if (guard.kind === "risk") return { kind: "risk", risks: guard.risks, worktree: guard.worktree };
     const openCards = state.decisions.filter((decision) => decision.laneId === id && decision.status === "open").length;
     const lane = await this.#store.closeLane({ laneId: id });
-    if (openCards > 0) {
+    await this.#noteLaneClosed(id, openCards);
+    const cleanup = await this.#removeLaneCheckout(existing, guard.checked, { force, keepBranch: guard.keepBranch });
+    return cleanup === undefined ? { kind: "closed", lane } : { kind: "closed", lane, cleanup };
+  }
+
+  /**
+   * Close a lane from its escalation card's `abort` answer, under the same guarded close the explicit route runs: a
+   * checkout with work to lose throws `FactoryWorktreeRiskError` (the route's 409) with the lane left open on the
+   * tier-3 card the guard raised; the guard writes only that card, nothing is removed and no answer is recorded.
+   * Otherwise the answer is recorded — the state machine folds it in, closes the lane, dismisses the cards it left
+   * open and emits `lane.closed` — the dismissal is noted and the cleanup runs keeping the branch of a lane that
+   * opened no pull request. A cleanup that fails is recorded as a lane note so it is never silent. A closing lane is
+   * told nothing: no prompt, no delivery.
+   */
+  async #abortLaneFromCard(
+    state: FactoryState,
+    lane: FactoryLane,
+    decisionId: string,
+    input: { optionId?: string; text?: string; requestId?: string },
+  ): Promise<FactoryAnsweredDecision> {
+    const guard = await this.#guardLaneClose(state, lane, false);
+    if (guard.kind === "risk") throw new FactoryWorktreeRiskError(guard.risks, guard.worktree);
+    const otherOpenCards = state.decisions.filter(
+      (decision) => decision.status === "open" && decision.laneId === lane.id && decision.id !== decisionId,
+    ).length;
+    const answered = await this.#store.answerDecision({ decisionId, ...input });
+    await this.#noteLaneClosed(lane.id, otherOpenCards);
+    const cleanup = await this.#removeLaneCheckout(lane, guard.checked, { force: false, keepBranch: guard.keepBranch });
+    if (cleanup !== undefined && !cleanup.removed) {
+      const path = cleanup.inspection.path;
       await this.#store.recordArtifact({
-        laneId: id,
+        laneId: lane.id,
         kind: "note",
-        label: "Lane closed",
-        content: `Dismissed ${openCards} open decision card${openCards === 1 ? "" : "s"} as superseded when the lane closed.`,
+        label: "Lane worktree left behind",
+        content: cleanup.error !== undefined
+          ? `The lane closed but its worktree at ${path} was left behind: ${cleanup.error}`
+          : `The lane closed but its worktree at ${path} was left behind.`,
       }).catch(() => undefined);
     }
-    if (!worktree) return { kind: "closed", lane };
-    const keepBranch = !this.#hadPullRequest(state, existing);
-    try {
-      const cleanup = await this.#deps.worktrees.remove({
-        repository: worktree.repository,
-        path: worktree.path,
-        branch: worktree.branch,
-        force,
-        ...(keepBranch ? { keepBranch: true } : {}),
-      });
-      return { kind: "closed", lane, cleanup };
-    } catch (error) {
-      const inspection = checked
-        ?? await this.#deps.worktrees.inspect({ repository: worktree.repository, path: worktree.path, branch: worktree.branch });
-      return {
-        kind: "closed",
-        lane,
-        cleanup: {
-          removed: false,
-          risks: inspection.risks,
-          inspection,
-          error: error instanceof Error ? error.message : "Worktree cleanup failed.",
-        },
-      };
-    }
+    return answered;
   }
 
   /**
@@ -1623,11 +1723,11 @@ export class FactoryEngine {
    * on and the lane goes back to `running`, the leader is re-entered from the ledger with a fresh stage brief, and
    * the answer reports that brief's delivery (`delivery.delivered`, its `sessionId` and why the brief could not be
    * delivered, with the failure noted in the lane); a brief the leader takes queued behind its own turn still counts
-   * as delivered. An answer that closes the lane (escalation `abort`) or a paused lane starts nothing. Any other card
-   * the operator answers leaves the lane as it was, so the answer is delivered into the lane's leader conversation as
-   * one `[hui: factory decision <id>] <choice>` message and reported in `delivery`; a delivery that fails is recorded
-   * as a lane note and never loses the answer. An identical resend of an already-recorded answer delivers nothing
-   * twice.
+   * as delivered. An answer that closes the lane (escalation `abort`, which runs the same worktree guard and cleanup
+   * the explicit close does) or a paused lane starts nothing. Any other card the operator answers leaves the lane as
+   * it was, so the answer is delivered into the lane's leader conversation as one `[hui: factory decision <id>]
+   * <choice>` message and reported in `delivery`; a delivery that fails is recorded as a lane note and never loses
+   * the answer. An identical resend of an already-recorded answer delivers nothing twice.
    */
   async answerDecision(
     decisionId: string,
@@ -1637,6 +1737,9 @@ export class FactoryEngine {
     const before = state.decisions.find((decision) => decision.id === decisionId);
     const laneBefore = before ? state.lanes.find((lane) => lane.id === before.laneId) : undefined;
     const wasWaiting = laneBefore?.waitingDecisionId === decisionId;
+    if (before?.status === "open" && before.kind === "escalation" && laneBefore !== undefined && input.optionId === "abort" && before.options.some((option) => option.id === "abort")) {
+      return await this.#abortLaneFromCard(state, laneBefore, decisionId, input);
+    }
     const answered = await this.#store.answerDecision({ decisionId, ...input });
     if (wasWaiting) {
       if (answered.lane.status !== "running") return answered;

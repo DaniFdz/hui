@@ -59,7 +59,7 @@ const cases: UseCase[] = [
   {
     id: "FACTORY-004",
     title: "Inspect a task's single decision, compact animated Agent Loop, context popover, artifacts and leader prompt",
-    behaviour: "Task View (`/factory?lane=<id>`) shows a minimal header (Back, title, status, total USD spend, group/branch), a focused single \"Decision needed\" Review Center card when one decision is open (falling back to the split queue when multiple are open), a compact non-wrapping Agent Loop state machine (horizontal scroll on desktop/landscape with animated loop-back arcs underneath, vertical stack with right-side arcs on phone/portrait) showing each step's model, cost, tokens, and `% ctx` with a floating AffectUI Context Window cell-field hover popover, step-linked Artifact tiles that open HUI's shared rich artifact viewer, and an inline Leader Prompt composer. Nothing scrolls sideways on a phone.",
+    behaviour: "Task View (`/factory?lane=<id>`) shows a minimal header (Back, title, status, total USD spend, group/branch), a focused single \"Decision needed\" Review Center card when one decision is open (falling back to the split queue when multiple are open), a compact non-wrapping Agent Loop state machine (horizontal scroll on desktop/landscape with animated loop-back arcs underneath, vertical stack with right-side arcs on phone/portrait) showing each step's model, cost, tokens, and `% ctx` with a floating AffectUI Context Window cell-field hover popover, step-linked Artifact tiles that open HUI's shared rich artifact viewer, and an inline Leader Prompt composer that empties only once the gateway took the message: a message the leader cannot take yet keeps its typed text with one message saying why, and one sent to a busy leader is queued for the end of its turn. Nothing scrolls sideways on a phone.",
     spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
     surfaces: [
       "route:GET /__hui/factory/lanes/:id",
@@ -77,7 +77,7 @@ const cases: UseCase[] = [
   {
     id: "FACTORY-005",
     title: "Chat with General Chief in a floating popover and start an Agent Lane from the New Session-style modal",
-    behaviour: "A bottom-right Chief of Staff floating bubble opens an elevated popover hosting General Chief's live embedded HUI session with Fullscreen/Exit Fullscreen, Open full conversation, and Close controls. Clicking \"New Agent Lane\" inside Agent Lanes opens a New Session-style modal with aligned Folder, Group, and Worker pickers above a native HUI prompt composer supporting file/screenshot attachments, voice dictation, and fixed-height scrolling.",
+    behaviour: "A bottom-right Chief of Staff floating bubble opens an elevated popover hosting General Chief's live embedded HUI session with Fullscreen/Exit Fullscreen, Open full conversation, and Close controls. Clicking \"New Agent Lane\" inside Agent Lanes opens a New Session-style modal whose three aligned pickers run in the order the machine decides them — Group, then Worker, then Folder — above a native HUI prompt composer supporting file/screenshot attachments, voice dictation, and fixed-height scrolling. The Worker picker offers \"Auto (pool picks)\", which names no worker so the lane's worker pool chooses the least-loaded eligible one, then \"This machine (local)\", which pins the lane to this gateway's machine, then every remote worker the registry lists; the Folder field asks the picked worker for its folder completion, so a repository that only exists there is offered. A Folder written the way the picker suggests it (`~/Projects/HUI/`) starts the lane in the directory the `~` stands for, and a folder that is not there is refused in the modal as `No such directory: <resolved path>`.",
     spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
     surfaces: [
       "route:POST /__hui/factory/chief",
@@ -102,7 +102,7 @@ const cases: UseCase[] = [
   {
     id: "FACTORY-007",
     title: "Edit the Factory's worker pools, read its pipelines and set a group's defaults in Settings",
-    behaviour: "Settings → Factory draws its introduction and sections through Settings' own anatomy. It lists each worker pool with its workers, strategy, cap and fallback and one Check selection action, edits the pools and saves them through `PUT /__hui/factory/worker-pools` (the list shown afterwards is the gateway's normalized answer), names every resolved pipeline with its stages and source file, offers each pipeline node a route picker, and edits a group's Factory repository, pipeline, pool and worktree switch.",
+    behaviour: "Settings → Factory draws its introduction and sections through Settings' own anatomy. It lists each worker pool with its workers, strategy, cap and fallback and one Check selection action, edits the pools and saves them through `PUT /__hui/factory/worker-pools` (the list shown afterwards is the gateway's normalized answer), names every resolved pipeline with its stages and source file — the global layers and each group's own repository at `.hui/factory.yaml`, a repository document replacing the entry of its name wholesale — offers each pipeline node a route picker, and edits a group's Factory repository, pipeline, pool and worktree switch. A repository file the gateway refuses draws an error state naming the file next to the gateway's own sentence, never an empty pipeline list.",
     spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
     surfaces: [
       "settings-page:factory",
@@ -111,6 +111,31 @@ const cases: UseCase[] = [
       "route:POST /__hui/factory/worker-pools/select",
       "route:GET /__hui/factory/pipelines",
       "route:PATCH /__hui/session-groups/:name",
+    ],
+    web: "required",
+    phone: "required",
+  },
+  {
+    id: "FACTORY-008",
+    title: "Reject an escalation card's Close the lane option under the worktree guard",
+    behaviour: "The Review Center's Reject answers an escalation card's `abort` option (its ledger label is \"Close the lane\"), and that answer closes the lane through the same worktree guard as `POST /__hui/factory/lanes/:id/close`. A checkout with uncommitted or unpushed work refuses the answer: the gateway's own sentence is shown as the page's alert (`factory-action-error`), the lane stays open with the guard's own *Lane worktree has work to lose* card in the queue (*Keep the lane open* recommended, *Close and discard the worktree*), and nothing is removed; answering that guard card never force-closes the lane (it resumes the lane), the force close being the close route with `force: true`. A safe close folds the answered card, records the `Lane closed` note only when the close dismissed another open card on the lane (never for the card being answered), removes the checkout and keeps the branch when the lane opened no pull request; a lane whose checkout was left behind records a `Lane worktree left behind` note instead of failing silently.",
+    spec: ["SPEC.md#behaviour", "docs/api.md#software-factory", "docs/api.md#post-__huifactorydecisionsidanswer"],
+    surfaces: ["route:POST /__hui/factory/decisions/:id/answer", "route:POST /__hui/factory/lanes/:id/close"],
+    web: "backlog",
+    phone: "backlog",
+  },
+  {
+    id: "FACTORY-009",
+    title: "Review, launch and dismiss an agent-tool draft in the Control Room",
+    behaviour: "While a pending `factory_dispatch` draft waits, the Control Room draws a *Pending drafts* section listing each draft's title, whitespace-collapsed preview clipped at 240 characters, group, optional pipeline and pool, `Source session <id>`, and two actions: *Review & launch* and *Dismiss*. *Dismiss* drops the draft through `POST /__hui/factory/drafts/:id/dismiss`, removes its row and shows the *Draft dismissed.* notice. *Review & launch* reads the draft through `GET /__hui/factory/drafts/:id` and opens the *Send to Factory* dialog prefilled with the draft's title, full spec, group, pipeline and worker pool plus `Confirming draft <id>.`; *Cancel* closes the dialog and writes nothing, and *Launch lane* posts `POST /__hui/factory/lanes` with `draftId`, closes the dialog, shows `Lane started: <title>` and adds the lane row. With no pending draft waiting, no *Pending drafts* section is drawn. Nothing scrolls sideways on a phone.",
+    spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
+    surfaces: [
+      "route:GET /__hui/factory/state",
+      "route:GET /__hui/factory/drafts/:id",
+      "route:POST /__hui/factory/drafts/:id/dismiss",
+      "route:POST /__hui/factory/lanes",
+      "route:GET /__hui/factory/pipelines",
+      "route:GET /__hui/factory/worker-pools",
     ],
     web: "required",
     phone: "required",

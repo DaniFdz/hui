@@ -1,7 +1,8 @@
 /**
- * Resolution and completion for paths the operator types: a new session's working directory and file paths
- * inside a session's workspace. Relative input resolves against home or the session workspace, never the
- * gateway's own cwd, and suggestions are capped.
+ * Resolution and completion for paths the operator types: the one folder a new session, a session group, a bot or a
+ * Factory lane works in (`existingDirectory`, the rule they all share) and file paths inside a session's workspace.
+ * Relative input resolves against home or the session workspace, never the gateway's own cwd, and suggestions are
+ * capped.
  */
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -100,8 +101,10 @@ export async function completeLocalPaths(
     .slice(0, MAX_SUGGESTIONS);
 }
 
-/** A browser-entered working directory, resolved (`~/`) and confirmed to be
- * an existing directory. */
+/** One folder a client-entered working directory names on this machine, the rule every browser-supplied folder goes
+ * through: a new session's, a session group's, a bot's and a Factory lane's. `~` is the home folder, a relative path
+ * resolves there too, and the result must be an existing directory — `~/Projects/HUI/`, the display form the Folder
+ * pickers suggest, resolves to the directory it stands for. */
 export async function existingDirectory(value: unknown): Promise<string> {
   if (typeof value !== "string") throw new Error("Working directory must be text.");
   const cwd = resolveWorkingDirectory(value);

@@ -10,6 +10,7 @@ import type { SessionGroup } from "../api/schema/sessions.ts";
 import type { Settings } from "../lib/settings/settings.ts";
 import { DEFAULT_SETTINGS } from "../lib/settings/settings.ts";
 import { pipelineNodes, poolDrafts, poolsFromDrafts, renderFactorySettingsPage, type FactorySettingsProps } from "./settings-factory.ts";
+import type { PickerParams } from "./settings-picker.ts";
 
 /** The markup a Lit template draws, without a DOM. */
 function markup(value: unknown): string {
@@ -53,6 +54,7 @@ function props(overrides: Partial<FactorySettingsProps> = {}): FactorySettingsPr
     groupPending: false,
     groupError: "",
     groupNotice: "",
+    groupPipelines: {},
     onSavePools: () => undefined,
     onRefreshPools: () => undefined,
     onRefreshPipelines: () => undefined,
@@ -65,6 +67,22 @@ function props(overrides: Partial<FactorySettingsProps> = {}): FactorySettingsPr
 
 const draw = (overrides: Partial<FactorySettingsProps> = {}): string =>
   markup(renderFactorySettingsPage(props(overrides))).replace(/\s+/gu, " ").replaceAll('"', "");
+
+/** Every choice a render drew, so a test reads the options one offers. */
+function pickers(value: unknown, found: PickerParams[] = []): PickerParams[] {
+  if (Array.isArray(value)) {
+    for (const item of value) pickers(item, found);
+    return found;
+  }
+  if (!value || typeof value !== "object") return found;
+  const candidate = value as Partial<PickerParams>;
+  if (typeof candidate.label === "string" && Array.isArray(candidate.options) && "value" in candidate) {
+    found.push(candidate as PickerParams);
+  }
+  const template = value as { values?: readonly unknown[] };
+  if (template.values) for (const item of template.values) pickers(item, found);
+  return found;
+}
 
 test("a closed preview draws the Labs switch and no pool, pipeline or group control", () => {
   const html = draw({ enabled: false });
@@ -115,6 +133,15 @@ test("the pipelines name the file each came from and the stages in order", () =>
   assert.match(html, /builtin/u, "the source is named");
 });
 
+test("an invalid repository file is an error naming the file, never an empty list", () => {
+  const html = draw({ pipelinesError: '/repo/.hui/factory.yaml: unknown key "typo_key" in stages[1]' });
+  assert.match(html,
+    /data-settings-state=error[\s\S]{0,200}?\/repo\/\.hui\/factory\.yaml: unknown key typo_key in stages\[1\]/u,
+    "the gateway's sentence and the file it names reach the page");
+  assert.doesNotMatch(html, /data-factory-pipeline/u, "a refused read draws no pipeline list at all");
+  assert.doesNotMatch(html, /No pipeline resolves yet/u, "and never passes for an empty success");
+});
+
 test("each node gets a route picker that offers the pipeline route and the configured routes", () => {
   const settings: Settings = { ...DEFAULT_SETTINGS, models: { ...DEFAULT_SETTINGS.models, routes: [{ name: "fast", description: "", model: "p/m" }] }, factory: { nodeRoutes: { verify: "fast" } } };
   const html = draw({ settings });
@@ -135,6 +162,29 @@ test("a group's Factory defaults are its repository, pipeline, pool and worktree
   assert.match(html, /hui-switch class=settings-toggle/u, "a boolean is the shared switch");
   assert.match(html, /Save this group/u);
   assert.match(html, /\/repo/u);
+});
+
+test("a group's pipeline picker offers only the pipelines that group's layers resolve", () => {
+  const pipelines = [
+    { name: "default-sdlc", worktree: true, stages: [], source: "builtin" as const },
+    { name: "sandbox-audit", worktree: true, stages: [], source: "repo" as const },
+  ];
+  const page = renderFactorySettingsPage(props({
+    pipelines,
+    groups: [
+      group("alpha", { cwd: "/repo-a", factory: { pipeline: "sandbox-audit" } }),
+      group("beta", { cwd: "/repo-b", factory: { pipeline: "default-sdlc" } }),
+      group("gamma", { cwd: "/repo-c", factory: { pipeline: "sandbox-audit" } }),
+    ],
+    groupPipelines: { alpha: ["default-sdlc", "sandbox-audit"], beta: ["default-sdlc"], gamma: ["default-sdlc"] },
+  }));
+  const choices = pickers(page);
+  assert.deepEqual(choices.find((picker) => picker.label === "alpha pipeline")?.options.map((option) => option.value),
+    ["", "default-sdlc", "sandbox-audit"], "a group is offered its own repository's pipeline");
+  assert.deepEqual(choices.find((picker) => picker.label === "beta pipeline")?.options.map((option) => option.value),
+    ["", "default-sdlc"], "another repository's pipeline is never offered to a group that cannot resolve it");
+  assert.deepEqual(choices.find((picker) => picker.label === "gamma pipeline")?.options.map((option) => option.value),
+    ["", "default-sdlc", "sandbox-audit"], "a binding already saved stays drawn even while its repository does not resolve it");
 });
 
 test("a pool failure keeps the gateway's sentence and a save reports its own outcome", () => {

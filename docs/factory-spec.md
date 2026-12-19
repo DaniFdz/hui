@@ -451,6 +451,21 @@ mirror writes the same root on the worker, and the `hui doctor` check (`cli/doct
   `default-sdlc`*), so a repo adds a runbook of its own under `.hui/factory/runbooks/` and the operator
   overrides one under the Factory state root.
 - **A malformed file refuses at launch** with the file and the field, and never falls back to a default.
+- **The browser reads the layers its screen names.** `GET /__hui/factory/pipelines` resolves the layers one query names,
+  and the Factory screens that read pipelines send the repository their session group already holds
+  (`SessionGroup.factory.cwd`, then `SessionGroup.cwd`, through `src/lib/factory/pipeline-query.ts`). **Settings →
+  Factory** reads the global layers and then one read per distinct repository any group names, merging the answers the
+  way the gateway layers its own files (`src/controllers/factory-controller.ts` `loadPipelinesFor`: a repository's
+  document replaces the entry of its name wholesale, every other entry is kept once), and reads them again when a
+  group's Factory defaults are saved; a group's own *Pipeline* picker offers only the names that group resolves, so no
+  group is offered a pipeline another repository carries. The **Factory page** carries the same list for the pipeline
+  pickers reachable from it, and the New Agent Lane modal's lane inherits its pipeline from the chosen group, which the
+  gateway resolves with that group's repository layer at launch. A repository file the gateway refuses answers 400
+  `pipeline-invalid` naming the file and the field, and Settings → Factory draws that sentence as an error in place of
+  the list — never as an empty list. A read that a later read overtook is dropped, and a refused read leaves no other
+  repository's list behind. The Send to Factory confirmation dialog reads no layers of its own yet: its picker lists
+  what the controller last read for a Factory screen, whatever group the dialog names, and the gateway still refuses a
+  launch whose pipeline does not resolve for the lane's repository.
 
 ### Built-in `default-sdlc`
 
@@ -651,10 +666,12 @@ and dispatched by the gateway's agent-tool handler in `server/services.ts`.
   `{ draftId, title, group, pipeline, pool, status: "pending" }` and tells it to say that the draft is waiting
   for the operator's confirmation. A model that has written a richer spec than a digest could can still hand
   it to the operator before anything runs.
-- **The operator confirms it in one click.** The session UI reads that pending draft with
-  `GET /__hui/factory/drafts/:id` — the open session's controller reads it on the existing session stream or a
-  poll that assigns state only when it changed — and offers the same confirmation dialog the button opens.
-  **Launch** posts `POST /__hui/factory/lanes`; closing the dialog writes nothing.
+- **The operator settles it from the Control Room.** `GET /__hui/factory/state` lists pending drafts newest first
+  with a clipped one-line `preview` (never the full 16 KB `spec`), so the Control Room draws them under
+  **Pending drafts** when any are waiting. **Review & launch** reads the full draft with
+  `GET /__hui/factory/drafts/:id` and opens the Send to Factory confirmation dialog prefilled with the draft's
+  fields and `draftId`; **Launch** posts `POST /__hui/factory/lanes` with `draftId`, closing the dialog ignores it, and
+  **Dismiss** calls `POST /__hui/factory/drafts/:id/dismiss`.
 - **Listed and claimed.** `shippedTools()` publishes it to the Tools page and the use-case catalogue claims it
   as a `tool:` surface.
 
@@ -665,7 +682,9 @@ pickers, the worktree switch, then **Start lane**. It posts the prompt as `promp
 which stores it verbatim and starts `plan`; when the request names no title the gateway derives it from the
 prompt's first line, so the form needs only a prompt. A refused launch keeps what the operator typed and picked,
 and says why once, in the form. No utility-model call is required to launch, so it works when the utility model
-does not; the plan stage writes the spec file, and anything irreversible still reaches the Decision Inbox.
+does not; the plan stage writes the spec file, and anything irreversible still reaches the Decision Inbox. The
+pipeline picker lists what the Quick Task's chosen group resolves — its repository's `.hui/factory.yaml` over the
+global layers — and a repository file the gateway refuses is drawn in the form as an error naming the file.
 
 ## The lane leader and takeover
 
@@ -696,14 +715,15 @@ The operator's controls:
 |---|---|---|
 | **Pause** | `POST /__hui/factory/lanes/:id/pause` | Lets the running attempt settle and starts nothing else; a subagent's completion is recorded, and the lane stays paused |
 | **Resume** | `POST /__hui/factory/lanes/:id/resume` | Re-enters the leader from the ledger |
-| **Steer** | `POST /__hui/factory/lanes/:id/steer` (`{ text }`) | One prompt into the leader's Durable conversation, as a session's own steer or follow-up; steering is not lane state |
+| **Leader Prompt** (steer) | `POST /__hui/factory/lanes/:id/steer` (`{ text }`) | One message into the leader's Durable conversation, as a session's own steer or follow-up: an idle leader runs it now and one with a run in flight queues it behind that run, in order, for the end of the turn; steering is not lane state and the answer is `{ lane, queued }`. The Task View's Leader Prompt composer empties only once the gateway took the message, so a refusal (409) keeps the operator's text |
 | **Take over session** | navigation target `{ kind: "session", id }` | Opens the leader's Pi Durable conversation as an ordinary session; the conversation's Artifacts view carries the lane's mirrored artifacts, under `factory-<artifact id>` |
 | **Close** | `POST /__hui/factory/lanes/:id/close` | Stops the lane (`status: "closed"`); the leader's Durable conversation stays as an ordinary session and is never deleted; any open card for the lane is dismissed as superseded and the dismissal is recorded; artifacts stay readable and the ledger record stays; then the worktree cleanup path runs with its guard — where the guard refuses, the lane raises a tier-3 card and removes nothing |
 
 **Close** stops the lane, records the dismissal of its open cards as superseded, and then runs the guarded worktree
 cleanup: a checkout with uncommitted or unpushed work refuses the close with 409 and raises a tier-3 card, removing
 nothing, unless the caller forces it, and a lane that opened no pull request removes only its checkout and keeps its
-local branch.
+local branch. Answering an escalation card with its `abort` option takes the same guarded close, so closing a lane from
+the Decision Inbox never skips the guard.
 
 **Take over session** is a real handover, not a viewer. The lane's leader is a session record in the registry,
 so `{ kind: "session", id }` (`src/lib/navigation.ts`, path `/sessions/<id>`) opens the ordinary session
@@ -751,6 +771,11 @@ bundle: a card never needs the chat behind it, the terminal beside it or another
   answer. An answer the gateway could not deliver leaves the card answered with its reason, never lost.
 - **The card folds and the lane resumes at once.** The lane's blocked stage re-enters on the answer in the
   same turn: no separate "continue" press.
+- **An `abort` closes the lane under the same guard as the close route.** An escalation answered with `abort`
+  inspects its worktree first: a dirty or unpushed checkout refuses the answer with 409 and leaves the lane open on its
+  tier-3 card, and a safe close removes the checkout, keeping the branch of a lane that opened no pull request. A
+  cleanup that fails after the close committed is recorded as a `Lane worktree left behind` lane note naming the
+  checkout and the reason, because the answer carries `{ decision, lane }` and no `cleanup`.
 
 ### Distinct from the Dashboard's coordination board
 
@@ -952,7 +977,10 @@ pools:
 ### Control Room, the main canvas
 
 - **Project filter pills** across the top, one per session group with a lane, plus *All projects*.
-- **Decision Inbox**, first: the priority cards described above, each answerable in place.
+- **Pending drafts**, first (drawn only while at least one pending draft awaits confirmation): specs written by
+  `factory_dispatch` waiting for the operator, with a clipped preview, **Review & launch** (which reads the full draft
+  from `GET /__hui/factory/drafts/:id` into the confirmation dialog) and **Dismiss** (`POST /__hui/factory/drafts/:id/dismiss`).
+- **Decision Inbox**, next: the priority cards described above, each answerable in place.
 - **Agent Lanes**, below: one track per lane, `Plan -> Impl -> Verify -> Review -> PR -> Shepherd`, the current
   stage marked, a loop-back badge on any arc the lane has taken (`2/2` from the ledger's own count, never a
   guess), the lane's live status, and a click that opens the Lane Detail. A `silent` stage folds into its
@@ -1067,7 +1095,7 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | `e2e/catalogue/factory.ts` | The `"FACTORY"` entry in `AREAS` (`e2e/catalogue/types.ts`) and its use cases — the `labs.factory` opt-in and its `setting:` surface — with `e2e/catalogue/not-ui.ts` entries wherever a surface has no screen | 2–3 |
 | `skills/factory-{plan,implement,verify,review,pr,shepherd}/SKILL.md` | The six bundled node playbooks, `verify` among them; `skills/factory-plan/references/` carries the bundled runbooks, `LICENSE` and `UPSTREAM.md` | 2 |
 | `src/api/factory.ts` *(new; PR 3)* | The browser's calls into `/__hui/factory/…`, using the generated types | 3 |
-| `src/lib/factory/` *(new; PR 3)* | Pure browser logic: the Control Room's lane track, the inbox's ordering and the card's view model; PR 5 adds the Agent State Machine's geometry and state model there | 3, 5 |
+| `src/lib/factory/` *(new; PR 3)* | Pure browser logic: the Control Room's lane track, the inbox's ordering and the card's view model, and the query a pipeline read carries (`pipeline-query.ts`: the repository a group names and the group binding); PR 5 adds the Agent State Machine's geometry and state model there | 3, 5 |
 | `src/components/factory-state-machine.ts` *(new; PR 5)* | The Lit-native Agent State Machine custom element the Lane Detail renders, registered where R7 allows | 5 |
 | `src/components/factory-agent-lanes.ts` *(new; PR 5)* | The Lit-native Agent Lanes timeline the Lane Detail renders, a port of affectUI's Agent Lanes over the lane's own stage runs, registered where R7 allows | 5 |
 | `src/controllers/factory-controller.ts` *(new; PR 3)* | The Control Room's state, its poll or stream, and the actions it sends | 3 |
@@ -1083,9 +1111,9 @@ layers the operator's and the repository's runbook directories over them yet). T
 Agent State Machine, the Decision Inbox, the collapsible sidebar with General Chief, the Agent Crew and project memory,
 Send to Factory and 1-Prompt Quick Task are `src/views/factory*.ts`, `src/lib/factory/`, `src/controllers/factory-controller.ts`
 and `<hui-factory-state-machine>`; Settings → Factory is `src/views/settings-factory.ts`; the shared proofs are
-`e2e/tests/factory/`. `server/routes/factory.ts` still has no route that dismisses a draft: the store dismisses one
-(`dismissDraft`), and only launching a draft claims it, and the Send to Factory dialog is handed the id of a
-`factory_dispatch` draft it confirms rather than looking one up, because no route lists pending drafts.
+`e2e/tests/factory/`. Pending drafts are listed in `GET /__hui/factory/state` with clipped previews, reviewed through
+`GET /__hui/factory/drafts/:id` into the Send to Factory confirmation dialog, launched via `POST /__hui/factory/lanes`
+with `draftId`, and dismissed via `POST /__hui/factory/drafts/:id/dismiss`.
 
 ### API surface
 
@@ -1110,6 +1138,7 @@ The PR column below is the delivery table's: a route's owner is the PR that land
 | `GET /__hui/factory/pipelines` | The pipelines the layers resolve, with the file each came from | 2 |
 | `GET /__hui/factory/worker-pools`, `PUT /__hui/factory/worker-pools` | The worker pools, read and written through `workers.yaml` | 2 |
 | `GET /__hui/factory/drafts/:id` | One pending draft written by `factory_dispatch`, for the confirmation dialog | 3 |
+| `POST /__hui/factory/drafts/:id/dismiss` | Dismiss one pending draft the operator does not want | 3 |
 | `POST /__hui/factory/draft-spec` | A session's transcript compiled into a draft spec by the utility model (`server/factory/draft-spec.ts`) | 3 |
 | `GET /__hui/factory/followups` | The follow-ups collected across the visible lanes, the leader's promoted ones first | 3 |
 | `POST /__hui/factory/followups/:id/promote`, `…/dismiss` | Settle one follow-up: what it became, or dropped | 3 |
@@ -1179,7 +1208,7 @@ the guarded cleanup with `keepBranch`), so the PR column names the row that owns
 | PR | Owns | Still pending |
 |---|---|---|
 | **1** | This specification, and its links from `SPEC.md`, `docs/map.md` and `docs/AGENTS.md` | — |
-| **2** | The pipeline schema and `yaml` dependency, the manifest parser and `NodeStateManifest`, the lane ledger (`server/factory/store.ts`) and the state machine (`server/factory/state-machine.ts`), the engine (`server/factory/engine.ts`) and its checkout keeping, the leader (`server/factory/leader.ts`) and its four validated tools, `server/agent-tools/factory.ts` with the five tools' dispatch, `server/api/factory.ts`, `server/routes/factory.ts` with every route the API surface table lists behind the `labs.factory` 409 gate and its `order.test.ts` cases, `docs/api.md`, the `labs.factory` key and the `factory.nodeRoutes` settings, `FACTORY_DIR`/`HUI_FACTORY_DIR`, worker pools (`server/factory/worker-pools.ts`), the deterministic evaluator and the utility-model path, the draft-spec compiler (`server/factory/draft-spec.ts`), the draft routes and `factory_dispatch`, follow-up collection and its routes (`server/factory/followups.ts`), the Arena (`server/factory/arena.ts`), the shepherd watcher and the guarded cleanup with `keepBranch` (`server/factory/shepherd.ts`, `server/factory/worktrees.ts`, `server/git/worktrees.ts`), `e2e/catalogue/factory.ts` with its `"FACTORY"` area, the `labs.factory` claim and its shared test, `e2e/catalogue/not-ui.ts` wherever a surface has no screen, the bundled node playbooks, the `factory-plan` runbooks with their `LICENSE`/`UPSTREAM.md`, and the built-in `default-sdlc` definition in `server/factory/pipelines.ts` | The Control Room, the Lane Detail, the Decision Inbox UI, `page:factory`, the browser modules (`src/api/factory.ts`, `src/lib/factory/`, the controller and the Factory views), `e2e/tests/factory/` and the UI use cases that prove them; the runbook layering (`server/factory/runbooks.ts`), whose bundled runbook files ship under `skills/factory-plan/references/runbooks/`; and a route that dismisses a draft (`store.dismissDraft` exists and no route calls it) |
+| **2** | The pipeline schema and `yaml` dependency, the manifest parser and `NodeStateManifest`, the lane ledger (`server/factory/store.ts`) and the state machine (`server/factory/state-machine.ts`), the engine (`server/factory/engine.ts`) and its checkout keeping, the leader (`server/factory/leader.ts`) and its four validated tools, `server/agent-tools/factory.ts` with the five tools' dispatch, `server/api/factory.ts`, `server/routes/factory.ts` with every route the API surface table lists behind the `labs.factory` 409 gate and its `order.test.ts` cases, `docs/api.md`, the `labs.factory` key and the `factory.nodeRoutes` settings, `FACTORY_DIR`/`HUI_FACTORY_DIR`, worker pools (`server/factory/worker-pools.ts`), the deterministic evaluator and the utility-model path, the draft-spec compiler (`server/factory/draft-spec.ts`), the draft routes and `factory_dispatch`, follow-up collection and its routes (`server/factory/followups.ts`), the Arena (`server/factory/arena.ts`), the shepherd watcher and the guarded cleanup with `keepBranch` (`server/factory/shepherd.ts`, `server/factory/worktrees.ts`, `server/git/worktrees.ts`), `e2e/catalogue/factory.ts` with its `"FACTORY"` area, the `labs.factory` claim and its shared test, `e2e/catalogue/not-ui.ts` wherever a surface has no screen, the bundled node playbooks, the `factory-plan` runbooks with their `LICENSE`/`UPSTREAM.md`, and the built-in `default-sdlc` definition in `server/factory/pipelines.ts` | The Control Room, the Lane Detail, the Decision Inbox UI, `page:factory`, the browser modules (`src/api/factory.ts`, `src/lib/factory/`, the controller and the Factory views), `e2e/tests/factory/` and the UI use cases that prove them; and the runbook layering (`server/factory/runbooks.ts`), whose bundled runbook files ship under `skills/factory-plan/references/runbooks/` |
 | **3** | The Control Room, the Lane Detail, the Decision Inbox UI, the Follow-ups section, Send to Factory's button and notice card, the browser modules, `e2e/tests/factory/` and the UI use cases that prove them | The whole row: nothing of the Factory UI has landed, and its routes and `factory_dispatch` landed with PR 2's runtime |
 | **4** | The `settings-factory.ts` Settings page with the worker pools and each node's route, and its page id in `ROUTABLE_SETTINGS_PAGES` | The Settings → Factory page; the worktree cleanup, its guard, `keepBranch`, the `shepherd` glue and the Arena comparison landed with PR 2's runtime |
 | **5** | General Chief and `POST /__hui/factory/chief`, the OptChat-backed conversation, distilled project memory and `GET /__hui/factory/memory/:repo`, Agent Crew telemetry and `GET /__hui/factory/crew`, the Agent State Machine component and its `src/lib/factory/` model, 1-Prompt Quick Task, and the polish pass | The whole row |

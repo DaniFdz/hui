@@ -1,9 +1,9 @@
 /**
- * The reworked Software Factory page: full-width Control Room with three sections — Decisions (Review Center),
- * Agent Lanes (live 30m task timeline with "+ New Agent Lane" inside its header and total spend per lane), and
- * Follow-ups (always-expanded arrow-navigated card) — plus a bottom-right floating Chief of Staff chat bubble/popover,
- * a New Session-style "New Agent Lane" prompt modal (with dictation & file/screenshot attachments), and the reworked
- * Task View (`/factory?lane=<id>`).
+ * The reworked Software Factory page: full-width Control Room with Pending drafts above three sections — Decisions
+ * (Review Center), Agent Lanes (live 30m task timeline with "+ New Agent Lane" inside its header and total spend per
+ * lane), and Follow-ups (always-expanded arrow-navigated card) — plus a bottom-right floating Chief of Staff chat
+ * bubble/popover, a New Session-style "New Agent Lane" prompt modal (with dictation & file/screenshot attachments),
+ * and the reworked Task View (`/factory?lane=<id>`).
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type {
@@ -11,15 +11,17 @@ import type {
   FactoryChiefResponse,
   FactoryCreateLaneRequest,
   FactoryDecision,
+  FactoryDraftSummary,
   FactoryFollowup,
   FactoryLane,
   FactoryLaneSummary,
 } from "../api/schema/factory.ts";
 import type { PickerOption } from "../lib/picker-options.ts";
-import { filterFactoryDecisions, filterFactoryFollowups, filterFactoryLanes, factoryGroupPills } from "../lib/factory/control-room.ts";
+import { filterFactoryDecisions, filterFactoryDrafts, filterFactoryFollowups, filterFactoryLanes, factoryGroupPills } from "../lib/factory/control-room.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 import type { DictationProps } from "./home.ts";
 import type { ExpandedFollowupItem } from "./chat/task-suggestion-card.ts";
+import { renderPendingDrafts } from "./factory-drafts.ts";
 import { renderFactoryInbox } from "./factory-inbox.ts";
 import { renderFactoryFollowups, renderFactoryLanes } from "./factory-lanes.ts";
 import { renderFactoryLaneDetail } from "./factory-detail.ts";
@@ -42,6 +44,7 @@ export type FactoryProps = {
   followupIndex: number;
   followupCopiedId: string;
   jiraConfigured: boolean;
+  drafts: readonly FactoryDraftSummary[];
   stateLoaded: boolean;
   stateError: string;
   groupFilter: string;
@@ -70,13 +73,14 @@ export type FactoryProps = {
   busyLaneIds: ReadonlySet<string>;
   busyDecisionIds: ReadonlySet<string>;
   busyFollowupIds: ReadonlySet<string>;
+  busyDraftIds: ReadonlySet<string>;
   actionError: string;
   actionNotice: string;
   onSelectGroup: (group: string) => void;
   onRefresh: () => void;
   onOpenLane: (id: string | null) => void;
   onAnswerDecision: (id: string, answer: FactoryAnswer) => void;
-  onSteerLane: (id: string, text: string) => void;
+  onSteerLane: (id: string, text: string) => Promise<boolean>;
   onFollowupIndex: (index: number) => void;
   onStartFactoryFromFollowup: (item: ExpandedFollowupItem) => void;
   onCreateJiraFromFollowup?: (item: ExpandedFollowupItem) => void;
@@ -84,11 +88,14 @@ export type FactoryProps = {
   onDismissFollowup: (id: string) => void;
   onToggleChief: () => void;
   onToggleChiefFullscreen: () => void;
+  onReviewDraft: (id: string) => void;
+  onDismissDraft: (id: string) => void;
   onOpenChief: () => void;
   onOpenSession: (sessionId: string) => void;
   onOpenNewLane: () => void;
   onCloseNewLane: () => void;
-  onDirectoryInput: (value: string) => void;
+  /** Folder completion for the picked worker, or this machine while Auto leaves the machine to the pool. */
+  onDirectoryInput: (value: string, worker?: string) => void;
   onCreateLane: (request: FactoryCreateLaneRequest) => void;
   onDismissActionError: () => void;
 };
@@ -143,11 +150,20 @@ function renderControlRoom(props: FactoryProps): TemplateResult {
   const openDecisions = decisions.filter((decision) => decision.status === "open");
   const settledDecisions = decisions.filter((decision) => decision.status !== "open");
 
+  const drafts = filterFactoryDrafts(props.drafts, props.groupFilter);
   return html`<main class="factory-main" data-testid="factory-control-room" data-group-filter=${props.groupFilter}>
     ${renderGroupPills(props)}
     ${renderActionStatus(props)}
     ${!props.stateLoaded && !props.stateError ? html`<p class="factory-empty" role="status" data-testid="factory-loading">Reading the factory…</p>` : nothing}
     ${props.stateError ? html`<p class="factory-error" role="alert" data-testid="factory-error">${props.stateError}</p>` : nothing}
+    ${renderPendingDrafts({
+      drafts,
+      busyDraftIds: props.busyDraftIds,
+      handlers: {
+        onReviewDraft: props.onReviewDraft,
+        onDismissDraft: props.onDismissDraft,
+      },
+    })}
     ${renderFactoryInbox({
       decisions: openDecisions,
       settled: settledDecisions,

@@ -8,6 +8,7 @@ import { afterAll, test } from "vitest";
 import { FactoryStore } from "./store.ts";
 import {
   FACTORY_IDLE_BUDGET_MS,
+  FactoryWorktreeRiskError,
   chooseLanePipeline,
   chooseLanePool,
   chooseLaneWorktree,
@@ -34,7 +35,9 @@ import { stagePresentedMedia, type PresentedMedia } from "../agent-tools/present
 import { collectFollowups } from "./followups.ts";
 import type { TaskSuggestion } from "../api/task-suggestions.ts";
 import { GROUP_PROJECT_MISSING } from "../sessions/group-session-defaults.ts";
+import { SessionBusyError } from "../sessions/live-sessions.ts";
 import type { FactoryLane } from "./state-machine.ts";
+import { FactoryValidationError } from "./state-machine.ts";
 import type { FactoryLaneWorktreeInspection, FactoryWorktreeRisk } from "./worktrees.ts";
 import { normalizeSettings, type Settings } from "../hui-settings.ts";
 import type { SessionGroupConfig } from "../sessions/sessions.ts";
@@ -392,6 +395,59 @@ test("starting a lane cuts a worktree by default and rolls it back when the stor
   assert.equal(second.rolledBack.length, 1, "the checkout is rolled back when the lane record is refused");
   assert.equal(second.sessions.createLeaderCalls.length, 0);
   second.store.createLane = originalCreate;
+});
+
+/** Run `body` with the home folder pointed at `home`, as the logged-in operator's would be. */
+async function withHome(home: string, body: () => Promise<void>): Promise<void> {
+  const previous = process.env["HOME"];
+  process.env["HOME"] = home;
+  try {
+    await body();
+  } finally {
+    if (previous === undefined) delete process.env["HOME"];
+    else process.env["HOME"] = previous;
+  }
+}
+
+test("a lane started in a folder the picker displays as `~/…/` works in that directory", async () => {
+  const h = await setup();
+  const home = join(h.dir, "home");
+  const repo = join(home, "Projects", "HUI");
+  await mkdir(repo, { recursive: true });
+  await withHome(home, async () => {
+    // The Folder picker suggests display paths: a `~` for the home folder and a trailing slash on the directory.
+    const cut = await startLane(h, { cwd: "~/Projects/HUI/", worktree: undefined });
+    assert.equal(cut.repoDir, repo, "the lane records the directory the `~` stands for");
+    assert.equal(cut.worktree!.repository, repo, "the worktree is cut from that directory, not from the display path");
+
+    const shared = await startLane(h, { cwd: "~/Projects/HUI/" });
+    assert.equal(shared.repoDir, repo);
+    assert.equal(shared.cwd, repo, "a lane with no worktree works in the resolved directory");
+    assert.equal(h.sessions.createLeaderCalls.at(-1)?.cwd, repo, "the leader conversation opens there");
+  });
+});
+
+test("a group's Factory repository written as `~/…/` resolves the same way", async () => {
+  const h = await setup({ groups: [{ label: "ops", cwd: "/elsewhere", factory: { cwd: "~/Projects/HUI/", worktree: false } }] });
+  const home = join(h.dir, "home");
+  const repo = join(home, "Projects", "HUI");
+  await mkdir(repo, { recursive: true });
+  await withHome(home, async () => {
+    const started = await h.engine.startLane({ title: "Group folder", prompt: "Do the quick work.", group: "ops" });
+    assert.equal(started.lane.repoDir, repo, "the group's Factory default wins over the group's own directory and is resolved");
+    assert.equal(started.lane.cwd, repo);
+  });
+});
+
+test("a repository directory that is not there is refused before a worker or a worktree exists", async () => {
+  const h = await setup();
+  const missing = join(h.dir, "no-such-repo");
+  const error = await h.engine.startLane({ title: "Typo", prompt: "Fix it.", cwd: missing, group: "default" })
+    .then(() => undefined, (reason: unknown) => reason);
+  assert.ok(error instanceof FactoryValidationError, "the refusal is the request's own, not a bare realpath failure");
+  assert.equal(error.message, `No such directory: ${missing}`);
+  assert.equal((await h.store.read()).lanes.length, 0, "no lane is recorded");
+  assert.equal(h.sessions.createLeaderCalls.length, 0, "no leader conversation is opened");
 });
 
 test("a lane whose leader conversation cannot be started waits on an escalation card naming the failure", async () => {
@@ -1139,7 +1195,7 @@ test("operator controls: pause, resume, steer and takeover", async () => {
   // Steering is one prompt into the conversation and writes no ledger state.
   const beforeSteer = await h.store.read();
   const steered = await h.engine.steerLane(lane.id, "Check the failing login test first.");
-  assert.deepEqual(steered, { laneId: lane.id, sessionId: leader });
+  assert.deepEqual(steered, { laneId: lane.id, sessionId: leader, queued: false });
   assert.equal(h.prompts[h.prompts.length - 1]!.text, "Check the failing login test first.");
   const afterSteer = await h.store.read();
   assert.equal(afterSteer.revision, beforeSteer.revision, "steering writes no lane state");
@@ -1328,6 +1384,32 @@ test("steering resets the stall clock, so a steered lane is nudged again before 
   assert.equal((await h.store.read()).decisions.length, 0);
 });
 
+test("a steer to a busy leader is answered as queued, and a leader that refuses it keeps the failure", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+
+  // The leader is mid-turn: the delivery queues behind its run, and the answer says the text waited.
+  h.sessions.busyIds.add(leader);
+  const before = await h.store.read();
+  const steered = await h.engine.steerLane(lane.id, "Check the failing login test first.");
+  assert.deepEqual(steered, { laneId: lane.id, sessionId: leader, queued: true });
+  assert.deepEqual(h.prompts[h.prompts.length - 1], { sessionId: leader, text: "Check the failing login test first.", delivery: "queued" });
+  assert.equal((await h.store.read()).revision, before.revision, "steering writes no lane state, queued or not");
+
+  // A queued steer is progress on the stall clock too, so the lane is nudged again before any card.
+  h.sessions.busyIds.delete(leader);
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS);
+  assert.deepEqual(await h.engine.checkStalls(), [{ laneId: lane.id, action: "nudged", prompted: true }], "the queued steer counted as progress");
+  assert.equal((await h.store.read()).decisions.length, 0);
+
+  // A leader that cannot take the text at all still fails the steer: it is never reported as queued or dropped.
+  h.sessions.setPromptError(leader, new SessionBusyError("That session is already working on a prompt."));
+  const promptsBefore = h.prompts.length;
+  await assert.rejects(() => h.engine.steerLane(lane.id, "Look at the tests."), /already working/u);
+  assert.equal(h.prompts.length, promptsBefore, "a refused steer delivered nothing");
+});
+
 test("recovery re-enters a lane whose leader has no live run, skips a live one, and is idempotent", async () => {
   const h = await setup();
   const dead = await startLane(h, { worktree: false });
@@ -1446,6 +1528,144 @@ test("answering the card a lane waits on reports a brief the port refused instea
   assert.ok(note, "the undelivered brief is recorded as a lane note");
   assert.match(note!.content ?? "", /stage "plan", attempt 1/u);
   assert.match(note!.content ?? "", /the conversation is gone/u);
+});
+
+test("answering an escalation card with abort closes the lane under the same worktree guard the close route runs", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const worktree = lane.worktree!;
+  const card = await h.store.escalate({ laneId: lane.id, reason: "The retry budget is spent." });
+  const promptsBefore = h.prompts.length;
+
+  // A dirty checkout refuses the abort: nothing is removed, the lane stays open and the guard raises its tier-3 card.
+  h.worktrees.setInspect({
+    path: worktree.path,
+    branch: worktree.branch,
+    repository: worktree.repository,
+    dirty: true,
+    changedFiles: ["src/login.ts"],
+    unpushedCommits: 0,
+    risks: ["dirty"],
+  });
+  await assert.rejects(() => h.engine.answerDecision(card.id, { optionId: "abort" }), (error: unknown) => {
+    assert.ok(error instanceof FactoryWorktreeRiskError, "the guard refuses with its own error, the route's 409");
+    assert.match(error.message, /uncommitted or unpushed/u);
+    assert.deepEqual(error.risks, ["dirty"]);
+    assert.equal(error.worktree.dirty, true);
+    assert.deepEqual(error.worktree.changedFiles, ["src/login.ts"]);
+    return true;
+  });
+  assert.equal(h.removed.length, 0, "a refused abort removes nothing");
+  const refusedState = await h.store.read();
+  const refusedLane = refusedState.lanes.find((each) => each.id === lane.id)!;
+  assert.equal(refusedLane.closedAt, undefined, "the lane is not closed");
+  assert.notEqual(refusedLane.status, "closed");
+  assert.equal(refusedState.decisions.find((decision) => decision.id === card.id)!.status, "open", "the abort card is still open");
+  const riskCards = refusedState.decisions.filter((decision) => decision.impact.headline === "Lane worktree has work to lose");
+  assert.equal(riskCards.length, 1);
+  assert.equal(riskCards[0]!.kind, "escalation");
+  assert.equal(h.prompts.length, promptsBefore, "a refused abort starts nothing");
+
+  // With the work to lose gone, the same abort closes the lane, keeps the branch and notes the dismissed card.
+  h.worktrees.setInspect(undefined);
+  const answered = await h.engine.answerDecision(card.id, { optionId: "abort" });
+  assert.equal(answered.decision.status, "answered");
+  assert.equal(answered.lane.status, "closed");
+  assert.ok(answered.lane.closedAt);
+  assert.equal(answered.delivery, undefined, "a closing lane is told nothing");
+  assert.equal(h.removed.length, 1);
+  assert.equal(h.removed[0]!.path, worktree.path);
+  assert.equal(h.removed[0]!.keepBranch, true, "a lane that opened no pull request keeps its branch");
+  assert.equal(h.removed[0]!.force, false);
+  assert.equal(h.prompts.length, promptsBefore, "no leader prompt for a closing lane");
+  const closedState = await h.store.read();
+  const note = closedState.artifacts.find((artifact) => artifact.kind === "note" && artifact.label === "Lane closed");
+  assert.ok(note, "the dismissal is recorded in the ledger");
+  assert.match(note.content ?? "", /Dismissed 1 open decision card/u);
+  assert.equal(closedState.decisions.find((decision) => decision.impact.headline === "Lane worktree has work to lose")!.status, "dismissed");
+  assert.equal(closedState.decisions.find((decision) => decision.id === card.id)!.status, "answered");
+
+  // A lane that recorded a pull-request artifact deletes its branch on the abort too.
+  const second = await setup();
+  const prLane = await startLane(second, { worktree: undefined });
+  await second.store.recordArtifact({ laneId: prLane.id, stageId: "plan", kind: "pr", label: "Draft PR", href: "https://example.invalid/pr/1" });
+  const prCard = await second.store.escalate({ laneId: prLane.id, reason: "Stop this lane." });
+  const prClosed = await second.engine.answerDecision(prCard.id, { optionId: "abort" });
+  assert.equal(prClosed.lane.status, "closed");
+  assert.equal(second.removed.length, 1);
+  assert.equal(second.removed[0]!.keepBranch, undefined, "a lane with a pull request deletes its branch");
+
+  // A cleanup that throws still closes the lane, and the checkout left behind is never silent.
+  const third = await setup();
+  const throwing = await startLane(third, { worktree: undefined });
+  const leftPath = throwing.worktree!.path;
+  third.worktrees.setRemoveError(new Error("Could not delete branch"));
+  const throwingCard = await third.store.escalate({ laneId: throwing.id, reason: "Stop this lane." });
+  const closedWithFailure = await third.engine.answerDecision(throwingCard.id, { optionId: "abort" });
+  assert.equal(closedWithFailure.lane.status, "closed", "the close committed before the cleanup ran");
+  const leftState = await third.store.read();
+  const leftNote = leftState.artifacts.find((artifact) => artifact.kind === "note" && artifact.label === "Lane worktree left behind");
+  assert.ok(leftNote, "a failed cleanup is recorded as a lane note");
+  assert.ok((leftNote.content ?? "").includes(leftPath), "the note names the checkout it left behind");
+  assert.match(leftNote.content ?? "", /Could not delete branch/u);
+});
+
+test("a padded abort option is the store's unknown-option refusal, never the close guard", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const worktree = lane.worktree!;
+  const card = await h.store.escalate({ laneId: lane.id, reason: "The retry budget is spent." });
+  // The guard reads the option id as the store does, untrimmed, so a padded id names no option the card offers.
+  h.worktrees.setInspect({
+    path: worktree.path,
+    branch: worktree.branch,
+    repository: worktree.repository,
+    dirty: true,
+    changedFiles: ["src/login.ts"],
+    unpushedCommits: 0,
+    risks: ["dirty"],
+  });
+  const before = await h.store.read();
+  await assert.rejects(() => h.engine.answerDecision(card.id, { optionId: " abort " }), (error: unknown) => {
+    assert.equal((error as Error).name, "FactoryValidationError");
+    assert.match((error as Error).message, /Unknown option/u);
+    return true;
+  });
+  const state = await h.store.read();
+  assert.equal(state.decisions.length, before.decisions.length, "the guard raised no card");
+  assert.equal(state.artifacts.length, before.artifacts.length, "the answer wrote no note");
+  assert.equal(h.removed.length, 0, "nothing was removed");
+  assert.equal(state.decisions.find((decision) => decision.id === card.id)!.status, "open", "the card is still open");
+  const unchanged = state.lanes.find((each) => each.id === lane.id)!;
+  assert.equal(unchanged.status, before.lanes.find((each) => each.id === lane.id)!.status);
+  assert.equal(unchanged.closedAt, undefined, "the lane is not closed");
+});
+
+test("a plain retry answer on an escalation card still resumes the lane, with the close guard not involved", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const worktree = lane.worktree!;
+  const card = await h.store.escalate({ laneId: lane.id, reason: "Wait for the operator." });
+  // The checkout carries work to lose, which only refuses a close: answering `retry` closes nothing.
+  h.worktrees.setInspect({
+    path: worktree.path,
+    branch: worktree.branch,
+    repository: worktree.repository,
+    dirty: true,
+    changedFiles: ["src/login.ts"],
+    unpushedCommits: 0,
+    risks: ["dirty"],
+  });
+  const promptsBefore = h.prompts.length;
+  const answered = await h.engine.answerDecision(card.id, { optionId: "retry" });
+  assert.equal(answered.decision.status, "answered");
+  assert.equal(answered.lane.status, "running");
+  assert.equal(answered.lane.closedAt, undefined);
+  assert.equal(h.removed.length, 0);
+  assert.equal(h.prompts.length, promptsBefore + 1, "the answered lane re-enters its leader with the stage brief");
+  assert.match(h.prompts[h.prompts.length - 1]!.text, /stage "plan", attempt 1/u);
+  const state = await h.store.read();
+  assert.equal(state.decisions.filter((decision) => decision.impact.headline === "Lane worktree has work to lose").length, 0, "no close guard card was raised");
 });
 
 test("start() recovers then arms the stall timer with the idle budget, and stop() clears it", async () => {
@@ -1736,17 +1956,22 @@ test("a decision answer that cannot reach the leader keeps the card answered, re
 });
 
 test("a lane's repository directory comes from the request, then the group's factory.cwd, then the group's cwd, and none refuses", async () => {
-  const h = await setup({ groups: [{ label: "ops", cwd: "/group/cwd", factory: { cwd: "/group/factory" } }] });
+  // Every candidate is a real directory here: the engine refuses one that is not on this machine before it starts.
+  const factoryCwd = join(root, "group-factory");
+  const groupCwd = join(root, "group-cwd");
+  const plainCwd = join(root, "group-plain");
+  for (const dir of [factoryCwd, groupCwd, plainCwd]) await mkdir(dir, { recursive: true });
+  const h = await setup({ groups: [{ label: "ops", cwd: groupCwd, factory: { cwd: factoryCwd } }] });
   const byRequest = await h.engine.startLane({ title: "Request", prompt: "p", cwd: h.repoDir, group: "ops", worktree: false });
   assert.equal(byRequest.lane.repoDir, h.repoDir, "the request's own directory wins");
   const byFactory = await h.engine.startLane({ title: "Factory", prompt: "p", group: "ops", worktree: false });
-  assert.equal(byFactory.lane.repoDir, "/group/factory", "the group's factory.cwd is read when the request names none");
-  assert.equal(byFactory.lane.cwd, "/group/factory");
+  assert.equal(byFactory.lane.repoDir, factoryCwd, "the group's factory.cwd is read when the request names none");
+  assert.equal(byFactory.lane.cwd, factoryCwd);
 
-  const h2 = await setup({ groups: [{ label: "plain", cwd: "/group/plain" }] });
+  const h2 = await setup({ groups: [{ label: "plain", cwd: plainCwd }] });
   const byGroup = await h2.engine.startLane({ title: "Group", prompt: "p", group: "plain", worktree: false });
-  assert.equal(byGroup.lane.repoDir, "/group/plain", "the group's own cwd is the last fallback");
-  assert.equal(byGroup.lane.cwd, "/group/plain");
+  assert.equal(byGroup.lane.repoDir, plainCwd, "the group's own cwd is the last fallback");
+  assert.equal(byGroup.lane.cwd, plainCwd);
 
   const h3 = await setup({ groups: [{ label: "empty", factory: { worktree: false } }] });
   await assert.rejects(

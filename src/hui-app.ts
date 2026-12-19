@@ -150,6 +150,7 @@ import type { FactoryProps } from "./views/factory.ts";
 import type { FactorySettingsProps } from "./views/settings-factory.ts";
 import type { FactorySendProps } from "./views/home.ts";
 import { groupOptions, pipelineOptions, poolOptions } from "./lib/factory/sidebar.ts";
+import { pipelineQueriesForGroups, repositoryOfGroup, type FactoryPipelineQuery } from "./lib/factory/pipeline-query.ts";
 import "./components/factory-send-dialog.ts";
 import "./components/factory-new-lane-dialog.ts";
 import { activeSessionPane, closeSessionPane, isChatPane, parseSessionLayout, resizeSessionLayout, SESSION_LAYOUT_KEY, sessionPanes, showSessionLayout, visibleSessionPanes, singleSessionLayout, splitSessionPane, type DropZone, type SessionPane } from "./lib/session/multiplexer.ts";
@@ -221,6 +222,12 @@ function paneRunStatusInputs(props: RunStatusProps): readonly unknown[] {
 const botFaces = (bots: unknown) => JSON.stringify((bots as readonly BotView[] | undefined)?.map(({ id, handle, name, avatar }) => [id, handle, name, avatar]));
 const paneBotsProperty = { attribute: false, hasChanged: (value: unknown, old: unknown) => botFaces(value) !== botFaces(old) };
 const paneBotCostProperty = { attribute: false, hasChanged: (value: unknown, old: unknown) => JSON.stringify(value) !== JSON.stringify(old) };
+
+/** A conversation's model as a chat pane reports it: the provider brands the icon and the name is shown. */
+type PaneModel = { provider: string; name: string };
+
+/** A chat pane's report (`hui-pane-model`) of the model its conversation runs on. */
+type PaneModelDetail = { sessionId: string; model: PaneModel | undefined };
 
 /** Defined by `defineHuiApp`, not on import: main.ts loads this module while the
  * saved appearance is still being read, and the app must not paint before it. */
@@ -394,6 +401,8 @@ export class HuiApp extends HuiElement {
   private renderedCompaction: RuntimeCompaction | undefined;
   private renderedQueueEditingId: string | undefined;
   private renderedFilesConnection = "";
+  /** The last model an embedded pane reported upwards: its provider and name, so a fresh snapshot stays quiet. */
+  private announcedPaneModelKey = "";
   private groupActionReturnFocus: HTMLElement | undefined;
   /** One group chief creation at a time; the route is idempotent, but two clicks need one request. */
   private chiefPending = false;
@@ -742,6 +751,7 @@ export class HuiApp extends HuiElement {
       this.addEventListener(OPEN_FILE_EVENT, this.onOpenFileRequest);
       this.addEventListener(OPEN_ARTIFACT_EVENT, this.onOpenArtifactRequest);
       this.addEventListener("hui-files-connection", this.onFilesConnection);
+      this.addEventListener("hui-pane-model", this.onPaneModel);
       this.addEventListener(OPEN_EXTENSION_PANEL_EVENT, this.onOpenExtensionPanelRequest);
       this.addEventListener(EXTENSION_NAVIGATE_EVENT, this.onExtensionNavigate);
       this.addEventListener("hui-extensions-changed", this.onExtensionsChanged);
@@ -784,6 +794,7 @@ export class HuiApp extends HuiElement {
     this.removeEventListener(OPEN_FILE_EVENT, this.onOpenFileRequest);
     this.removeEventListener(OPEN_ARTIFACT_EVENT, this.onOpenArtifactRequest);
     this.removeEventListener("hui-files-connection", this.onFilesConnection);
+    this.removeEventListener("hui-pane-model", this.onPaneModel);
     this.removeEventListener(OPEN_EXTENSION_PANEL_EVENT, this.onOpenExtensionPanelRequest);
     this.removeEventListener(EXTENSION_NAVIGATE_EVENT, this.onExtensionNavigate);
     this.removeEventListener("hui-extensions-changed", this.onExtensionsChanged);
@@ -912,6 +923,9 @@ export class HuiApp extends HuiElement {
   }
 
   override willUpdate(changed: PropertyValues) {
+    // The pipeline layers a Factory screen names come from the groups the shell holds, and a fresh load of one reaches
+    // this element before the session registry does: when the repositories its queries name change, they are read again.
+    this.readFactoryPipelines();
     // A pane's note follows the pane the operator sees: hidden, the notice leaves the shell's slot and the words wait;
     // visible again, the kept note returns as a new note and replaces whatever the slot shows, except an archive with an
     // undo, which it waits behind.
@@ -996,7 +1010,21 @@ export class HuiApp extends HuiElement {
         this.renderedFilesConnection = connection;
         this.dispatchEvent(new Event("hui-files-connection", { bubbles: true, composed: true }));
       }
+      // The Work pane beside this chat names the conversation's model: report it when the provider or the name
+      // changed. Snapshots hand over a fresh object every time, so identity would report on every update.
+      if (changed.has("paneSessionId")) this.announcedPaneModelKey = "";
+      const model = this.conversation.currentModel;
+      const modelKey = model ? `${model.provider}\u0000${model.name}` : "";
+      if (this.paneSessionId && modelKey !== this.announcedPaneModelKey) {
+        this.announcedPaneModelKey = modelKey;
+        this.dispatchEvent(new CustomEvent<PaneModelDetail>("hui-pane-model", {
+          detail: { sessionId: this.paneSessionId, model: model ? { provider: model.provider, name: model.name } : undefined },
+          bubbles: true,
+          composed: true,
+        }));
+      }
     }
+    if (!this.embeddedPane) this.prunePaneModels();
     // Session and bot panes mount their own composers; this element keeps the one it renders itself and lets go of it
     // when a render or a route replaces it, or the view it belonged to is gone.
     const host = this.ownComposerHost();
@@ -1208,7 +1236,7 @@ export class HuiApp extends HuiElement {
       else this.automation.stopPolling();
       if (target.page === "factory") {
         this.factory.start();
-        void this.factory.loadPipelines();
+        this.readFactoryPipelines(true);
         void this.factory.loadPools();
       } else {
         this.factory.stop();
@@ -1292,7 +1320,7 @@ export class HuiApp extends HuiElement {
         this.factory.start();
         this.factoryLane = factoryLaneFromSearch(window.location.search);
         this.factory.selectLane(this.factoryLane ?? null);
-        void this.factory.loadPipelines();
+        this.readFactoryPipelines(true);
         void this.factory.loadPools();
         void this.ensureFactoryChiefChat();
         this.launcher.loadWorkers();
@@ -1714,6 +1742,19 @@ export class HuiApp extends HuiElement {
 
   private readonly onFilesConnection = () => this.requestUpdate();
 
+  /** A chat pane reported its conversation's model: keep the last one per session and redraw the Work pane only
+   * when the provider or the name really changed. */
+  private readonly onPaneModel = (event: Event) => {
+    const detail = (event as CustomEvent<PaneModelDetail>).detail;
+    if (!detail?.sessionId) return;
+    const current = this.paneModels.get(detail.sessionId);
+    const next = detail.model ? { provider: detail.model.provider, name: detail.model.name } : undefined;
+    if (current?.provider === next?.provider && current?.name === next?.name) return;
+    if (next) this.paneModels.set(detail.sessionId, next);
+    else this.paneModels.delete(detail.sessionId);
+    this.requestUpdate();
+  };
+
   private readonly onOpenFileRequest = (event: Event) => {
     const detail = (event as CustomEvent<OpenFileDetail>).detail;
     if (this.embeddedPane || !detail?.sessionId || !this.work.layout) return;
@@ -1998,6 +2039,45 @@ export class HuiApp extends HuiElement {
     this.updates.review(document.activeElement instanceof HTMLElement ? document.activeElement : null, false, () => this.openUpdateSession("update"));
   };
 
+  /**
+   * The pipeline reads the Factory screens make: the global layers, then the repository each session group names, so a
+   * repository's own `.hui/factory.yaml` is listed and a broken one refuses instead of drawing an empty list.
+   * Settings → Factory lists and binds them; the Factory page carries the same list for the New Agent Lane and Send to
+   * Factory pickers it serves, neither of which names a group's repository of its own.
+   */
+  private factoryPipelineQueries(): readonly FactoryPipelineQuery[] {
+    return pipelineQueriesForGroups(this.listedGroups);
+  }
+
+  /**
+   * Reads the pipelines the Factory screen in front names. The queries it last read are remembered, so a render of a
+   * steady page reads nothing twice while the session registry arriving after a fresh load — a screen entered before the
+   * groups it names were known — reads the repositories again. `force` is the operator's own reason to read: entering
+   * the page, Refresh and a saved group's Factory defaults.
+   */
+  private readFactoryPipelines(force = false): void {
+    // Only a live screen reads: `labs.factory` on, and the same screen test the controller's own `active` makes, so a
+    // key is never recorded for a read that was not issued.
+    if (this.control.settings.labs.factory !== true) return;
+    const settings = this.settingsOpen && this.settingsPage === "factory";
+    const page = !this.settingsOpen && this.view === "surface" && this.activePage?.id === "factory";
+    if (!settings && !page) return;
+    const queries = this.factoryPipelineQueries();
+    const key = JSON.stringify(queries);
+    if (!force && key === this.factoryPipelinesRead) return;
+    this.factoryPipelinesRead = key;
+    void this.factory.loadPipelinesFor(queries);
+  }
+
+  /** The pipeline names each group resolves: the global layers, or its own repository's read when one answered. */
+  private factoryGroupPipelines(): Readonly<Record<string, readonly string[]>> {
+    const layers = this.factory.pipelineLayers;
+    return Object.fromEntries(this.listedGroups.map((group) => [
+      group.label,
+      layers[repositoryOfGroup(group)] ?? layers[""] ?? [],
+    ]));
+  }
+
   /** Settings → Factory: the pools, pipelines, node routes and group defaults the page draws, and its writes. */
   private factorySettingsProps(): FactorySettingsProps {
     const factory = this.factory;
@@ -2016,9 +2096,10 @@ export class HuiApp extends HuiElement {
       groupPending: this.factoryGroupPending,
       groupError: this.factoryGroupError,
       groupNotice: this.factoryGroupNotice,
+      groupPipelines: this.factoryGroupPipelines(),
       onSavePools: (pools) => void factory.savePools(pools),
       onRefreshPools: () => void factory.loadPools(),
-      onRefreshPipelines: () => void factory.loadPipelines(),
+      onRefreshPipelines: () => this.readFactoryPipelines(true),
       onCheckSelection: (request) => void factory.checkSelection(request),
       onChangeNodeRoute: (node, route) => {
         const nodeRoutes = { ...this.control.settings.factory.nodeRoutes };
@@ -2035,6 +2116,8 @@ export class HuiApp extends HuiElement {
           .then(({ revision, groups }) => {
             this.sessions.receive(revision, groups);
             this.factoryGroupNotice = `Saved ${group}'s Factory defaults.`;
+            // A repository typed here may bring its own .hui/factory.yaml, so the pipelines are read again at once.
+            this.readFactoryPipelines(true);
           })
           .catch((error: unknown) => {
             this.factoryGroupError = error instanceof Error ? error.message : "Could not save that group.";
@@ -2168,7 +2251,7 @@ export class HuiApp extends HuiElement {
       .prefill=${this.factory.newLanePrefill}
       .dictation=${this.dictationProps()}
       .dictatedChunk=${this.factoryDictatedChunk}
-      .onDirectoryInput=${(value: string) => this.launcher.loadDirectorySuggestions(value)}
+      .onDirectoryInput=${(value: string, worker?: string) => this.launcher.loadDirectorySuggestions(value, worker)}
       .onSubmitLane=${(request: import("./api/schema/factory.ts").FactoryCreateLaneRequest) => {
         void this.factory.createLane(request).then((created) => {
           if (created) this.toast.show({ kind: "chat", level: "info", message: `Started Factory lane: ${created.lane.title}` });
@@ -2841,6 +2924,8 @@ export class HuiApp extends HuiElement {
    * unfiltered registry stays in `groups` so a bot pane can open its chat. */
   private listedGroupsSource: readonly SessionGroup[] | undefined;
   private listedGroupsCache: readonly SessionGroup[] = [];
+  /** The queries the Factory screen in front last read its pipelines with, so a steady page asks for nothing twice. */
+  private factoryPipelinesRead = "";
   private get listedGroups(): readonly SessionGroup[] {
     if (this.listedGroupsSource !== this.sessions.groups) {
       this.listedGroupsSource = this.sessions.groups;
@@ -4345,6 +4430,30 @@ export class HuiApp extends HuiElement {
 
   private paneLabel = (pane: SessionPane) => this.listedSession(pane.sessionId)?.title ?? "Session";
 
+  /** Each chat pane's conversation model, as its pane reported it (`hui-pane-model`): the shell's Work pane names
+   * the focused conversation's, and the object per session keeps its identity so passing it down does not redraw
+   * the Work pane on every app render. */
+  private readonly paneModels = new Map<string, PaneModel>();
+
+  /** The focused conversation's model, named by the Work pane's views. Chat panes run their own conversation
+   * controllers, so they report theirs; nothing is read off the DOM here. */
+  private workViewModel(): PaneModel | undefined {
+    const sessionId = this.workSessionId();
+    return sessionId ? this.paneModels.get(sessionId) : undefined;
+  }
+
+  /** Forgets the models of conversations that left the layout, so a closed pane's entry cannot linger. */
+  private prunePaneModels() {
+    const layout = this.work.layout;
+    const live = new Set<string>([
+      ...(layout ? sessionPanes(layout).map((pane) => pane.sessionId) : []),
+      ...this.work.retained,
+    ]);
+    const focused = this.workSessionId();
+    if (focused) live.add(focused);
+    for (const sessionId of [...this.paneModels.keys()]) if (!live.has(sessionId)) this.paneModels.delete(sessionId);
+  }
+
   private listedSession(id: string): SessionView | undefined {
     return this.sessions.listed(id);
   }
@@ -4420,6 +4529,7 @@ export class HuiApp extends HuiElement {
       .launchedKey=${this.work.launchedKey}
       .launching=${this.work.launching}
       .error=${this.work.error}
+      .model=${this.workViewModel()}
       .onLaunch=${(kind: string) => void this.work.launch(kind)}
       .onReopen=${(ref: WorkViewRef) => this.work.showView(workSessionId, ref)}
       .onActivate=${(key: string) => this.work.activate(workSessionId, key)}
@@ -4449,6 +4559,7 @@ export class HuiApp extends HuiElement {
       followupIndex: factory.followupIndex,
       followupCopiedId: factory.followupCopiedId,
       jiraConfigured: this.suggestions.jiraConfigured === true,
+      drafts: factory.drafts,
       stateLoaded: factory.stateLoaded,
       stateError: factory.stateError,
       groupFilter: factory.groupFilter,
@@ -4476,13 +4587,14 @@ export class HuiApp extends HuiElement {
       busyLaneIds: factory.busyLaneIds,
       busyDecisionIds: factory.busyDecisionIds,
       busyFollowupIds: factory.busyFollowupIds,
+      busyDraftIds: factory.busyDraftIds,
       actionError: factory.actionError,
       actionNotice: factory.actionNotice,
       onSelectGroup: factory.setGroupFilter,
       onRefresh: factory.refresh,
       onOpenLane: this.openFactoryLane,
       onAnswerDecision: (id, answer) => void factory.answerDecision(id, answer),
-      onSteerLane: (id, text) => void factory.steerLane(id, text),
+      onSteerLane: (id, text) => factory.steerLane(id, text),
       onFollowupIndex: factory.setFollowupIndex,
       onStartFactoryFromFollowup: this.openFactoryNewLaneFromFollowup,
       onCreateJiraFromFollowup: (item) => {
@@ -4507,6 +4619,8 @@ export class HuiApp extends HuiElement {
         factory.markFollowupCopied(item.id);
       },
       onDismissFollowup: (id) => void factory.dismissFollowup(id),
+      onReviewDraft: (id) => void factory.reviewDraft(id),
+      onDismissDraft: (id) => void factory.dismissDraft(id),
       onToggleChief: () => {
         factory.toggleSidebar();
         if (!factory.sidebarCollapsed) void this.ensureFactoryChiefChat();
@@ -4519,7 +4633,7 @@ export class HuiApp extends HuiElement {
         factory.openNewLane(factory.groupFilter ? { group: factory.groupFilter } : undefined);
       },
       onCloseNewLane: factory.closeNewLane,
-      onDirectoryInput: (value) => this.launcher.loadDirectorySuggestions(value),
+      onDirectoryInput: (value, worker) => this.launcher.loadDirectorySuggestions(value, worker),
       onCreateLane: (request) => void factory.createLane(request),
       onDismissActionError: factory.dismissActionError,
     };

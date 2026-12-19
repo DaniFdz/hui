@@ -1,9 +1,9 @@
 /**
- * The Software Factory's `/__hui/factory/…` routes: the lane state snapshot, the lane list and one lane in full,
- * creating, closing, pausing, resuming, steering and taking over a lane, the Decision Inbox queue and answering a
- * card, the pipelines the factory can resolve, the worker pools file with the selector that picks a worker for a
- * lane, drafting a spec from one session's transcript, reading a pending draft, and the follow-ups every lane raised
- * with promoting, dismissing and assigning one.
+ * The Software Factory's `/__hui/factory/…` routes: the lane state snapshot (including pending drafts), the lane list
+ * and one lane in full, creating, closing, pausing, resuming, steering and taking over a lane, the Decision Inbox queue
+ * and answering a card, the pipelines the factory can resolve, the worker pools file with the selector that picks a
+ * worker for a lane, drafting a spec from one session's transcript, reading and dismissing a pending draft, and the
+ * follow-ups every lane raised with promoting, dismissing and assigning one.
  *
  * Every `/__hui/factory/…` request is gated first: while `Settings.labs.factory` is not exactly `true` the route
  * answers 409 `factory-disabled` naming the setting, before method or path is read. With the key on, these routes
@@ -50,6 +50,7 @@ export { routeSchemas } from "../api/factory.ts";
 import type { Settings } from "../hui-settings.ts";
 import type { runPiUtilityPrompt } from "../runtimes/pi.ts";
 import { FACTORY_DIR, FACTORY_MEMORY_DIR, FACTORY_WORKERS_FILE } from "../paths.ts";
+import { resolveWorkingDirectory } from "../git/working-directories.ts";
 import { PipelineValidationError, listPipelines, resolvePipeline } from "../factory/pipelines.ts";
 import type { FactoryPipeline } from "../factory/pipelines.ts";
 import {
@@ -61,7 +62,7 @@ import {
   writeWorkerPools,
 } from "../factory/worker-pools.ts";
 import type { FactoryActiveLane, FactoryWorkerView } from "../factory/worker-pools.ts";
-import type { FactoryEngine } from "../factory/engine.ts";
+import { FactoryWorktreeRiskError, type FactoryEngine } from "../factory/engine.ts";
 import { DraftSpecError } from "../factory/draft-spec.ts";
 import {
   aggregateFollowups,
@@ -80,6 +81,7 @@ import {
   FactoryConflictError,
   FactoryNotFoundError,
   FactoryValidationError,
+  draftPreview,
   groupBindingOf,
   roleLabelForStage,
   sortDecisionQueue,
@@ -87,6 +89,7 @@ import {
 } from "../factory/state-machine.ts";
 import type { FactoryDraft, FactoryLane, FactoryLaneStatus, FactoryState } from "../factory/state-machine.ts";
 import { WorktreeInputError } from "../factory/worktrees.ts";
+import type { FactoryLaneWorktreeInspection, FactoryWorktreeRisk } from "../factory/worktrees.ts";
 import type { FactoryStore } from "../factory/store.ts";
 import { CREW_ACTIVE_LANE_STATUSES, CREW_MAX_LANES, buildCrew, collectCrewSessions } from "../factory/crew.ts";
 import type { CrewContextWindow, CrewMemoryBadge } from "../factory/crew.ts";
@@ -111,6 +114,7 @@ const DECISIONS_ROUTE = /^\/__hui\/factory\/decisions$/u;
 const ANSWER_DECISION_ROUTE = /^\/__hui\/factory\/decisions\/([^/]+)\/answer$/u;
 const DRAFT_SPEC_ROUTE = /^\/__hui\/factory\/draft-spec$/u;
 const DRAFT_ROUTE = /^\/__hui\/factory\/drafts\/([^/]+)$/u;
+const DISMISS_DRAFT_ROUTE = /^\/__hui\/factory\/drafts\/([^/]+)\/dismiss$/u;
 const FOLLOWUPS_ROUTE = /^\/__hui\/factory\/followups$/u;
 const PROMOTE_FOLLOWUP_ROUTE = /^\/__hui\/factory\/followups\/([^/]+)\/promote$/u;
 const DISMISS_FOLLOWUP_ROUTE = /^\/__hui\/factory\/followups\/([^/]+)\/dismiss$/u;
@@ -216,6 +220,7 @@ const notAllowed = (): JsonResult => reply(FactoryError, { error: "method not al
 function failure(error: unknown, fallback: string): JsonResult {
   const message = error instanceof Error ? error.message : fallback;
   if (error instanceof FactoryNotFoundError) return reply(FactoryError, { error: message, code: "not-found" }, 404);
+  if (error instanceof FactoryWorktreeRiskError) return worktreeRisk(error.risks, error.worktree);
   if (error instanceof FactoryConflictError) return reply(FactoryError, { error: message, code: "conflict" }, 409);
   // A steer or a resume racing a leader conversation that is busy is a conflict, never a 500.
   if (error instanceof SessionBusyError) return reply(FactoryError, { error: message, code: "conflict" }, 409);
@@ -228,6 +233,20 @@ function failure(error: unknown, fallback: string): JsonResult {
   // A group with no directory for a lane refuses the same sentence the session routes answer with a 400.
   if (message === GROUP_PROJECT_MISSING) return reply(FactoryError, { error: message, code: "invalid-request" }, 400);
   return reply(FactoryError, { error: message, code: "failed" }, 500);
+}
+
+/**
+ * The 409 a close the worktree guard refused answers, whether the operator asked for the close on the lane's route or
+ * through the escalation card's `abort` option: nothing was written or removed, and the answer carries the risks the
+ * guard found and the inspection it read.
+ */
+function worktreeRisk(risks: FactoryWorktreeRisk[], worktree: FactoryLaneWorktreeInspection): JsonResult {
+  return reply(FactoryError, {
+    error: "The lane's worktree has uncommitted or unpushed work.",
+    code: "worktree-risk",
+    risks,
+    worktree,
+  }, 409);
 }
 
 /** A required JSON body. An unreadable one is a 400 with the factory's own code, never a 500. */
@@ -320,6 +339,24 @@ function laneSummary(lane: FactoryLane) {
     updatedAt: lane.updatedAt,
     ...(lane.closedAt !== undefined ? { closedAt: lane.closedAt } : {}),
   };
+}
+
+/** Pending drafts for the Control Room's state snapshot: newest first, clipped to a one-line preview and never
+ * carrying the full spec. Claimed and dismissed drafts are never listed. */
+function pendingDrafts(state: FactoryState) {
+  return state.drafts
+    .filter((draft) => draft.status === "pending")
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id))
+    .map((draft) => ({
+      id: draft.id,
+      title: draft.title,
+      preview: draftPreview(draft.spec),
+      group: draft.group,
+      ...(draft.pipeline !== undefined ? { pipeline: draft.pipeline } : {}),
+      ...(draft.pool !== undefined ? { pool: draft.pool } : {}),
+      ...(draft.sourceSessionId !== undefined ? { sourceSessionId: draft.sourceSessionId } : {}),
+      createdAt: draft.createdAt,
+    }));
 }
 
 /** The lanes the store already holds that still occupy a worker, as worker selection reads them. */
@@ -536,12 +573,14 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const lanes = state.lanes.map((lane) => laneSummary(withLiveCost(lane, liveCosts.get(lane.id))));
     const decisions = sortDecisionQueue(state.decisions);
     const followups = sortFollowups(state.followups);
+    const drafts = pendingDrafts(state);
     const count = (status: FactoryLaneStatus): number => lanes.filter((lane) => lane.status === status).length;
     return {
       revision: state.revision,
       lanes,
       decisions,
       followups,
+      drafts,
       counts: {
         lanes: lanes.length,
         running: count("running"),
@@ -597,7 +636,8 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     return laneResponse(id);
   }
 
-  /** Prompt the lane's leader once. Steering is not lane state, so the answer is the ledger's own lane record. */
+  /** Prompt the lane's leader once. Steering is not lane state, so the answer is the ledger's own lane record plus
+   * `queued`, which is true when the leader was mid-turn and the text waits behind its run. */
   async function steerLane(request: RouteRequest, id: string): Promise<JsonResult> {
     const body = await readOptionalBody(request, LANE_BODY_BYTES);
     const text = trimmed(body["text"]);
@@ -605,11 +645,11 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     if (Buffer.byteLength(text, "utf8") > FACTORY_PROMPT_LIMIT) {
       throw new FactoryValidationError(`A steer is at most ${FACTORY_PROMPT_LIMIT} bytes.`);
     }
-    await deps.engine.steerLane(id, text);
+    const steered = await deps.engine.steerLane(id, text);
     const state = await deps.store.read();
     const lane = state.lanes.find((each) => each.id === id);
     if (!lane) throw new FactoryNotFoundError(`Unknown factory lane: ${id}`);
-    return reply(FactoryLaneSteerResponse, { lane });
+    return reply(FactoryLaneSteerResponse, { lane, queued: steered.queued });
   }
 
   /** Pause the lane and answer the leader conversation the operator opens. */
@@ -637,6 +677,13 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const state = await deps.store.read();
     const draft = state.drafts.find((each) => each.id === id);
     if (!draft) throw new FactoryNotFoundError(`Unknown factory draft: ${id}`);
+    return reply(FactoryDraftResponse, { draft });
+  }
+
+  /** Drop one pending draft the operator does not want; already dismissed is idempotent and claimed is 409. */
+  async function dismissDraftRoute(request: RouteRequest, id: string): Promise<JsonResult> {
+    await readOptionalBody(request, SMALL_BODY_BYTES);
+    const draft = await deps.store.dismissDraft({ draftId: id });
     return reply(FactoryDraftResponse, { draft });
   }
 
@@ -736,14 +783,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
   async function closeLane(request: RouteRequest, id: string): Promise<JsonResult> {
     const body = await readOptionalBody(request, SMALL_BODY_BYTES);
     const result = await deps.engine.closeLane(id, { force: body["force"] === true });
-    if (result.kind === "risk") {
-      return reply(FactoryError, {
-        error: "The lane's worktree has uncommitted or unpushed work.",
-        code: "worktree-risk",
-        risks: result.risks,
-        worktree: result.worktree,
-      }, 409);
-    }
+    if (result.kind === "risk") return worktreeRisk(result.risks, result.worktree);
     return reply(FactoryCloseLaneResponse, {
       lane: result.lane,
       ...(result.cleanup !== undefined ? { cleanup: result.cleanup } : {}),
@@ -765,7 +805,10 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
   }
 
   async function pipelines(request: RouteRequest): Promise<JsonResult> {
-    const cwd = trimmed(request.query.get("cwd"));
+    const rawCwd = trimmed(request.query.get("cwd"));
+    // A folder the operator picked from the picker's suggestions is a display path (`~/repo/`): resolve it the way a
+    // session's working directory is resolved, so the repository's `.hui/factory.yaml` is actually read.
+    const cwd = rawCwd === undefined ? undefined : resolveWorkingDirectory(rawCwd);
     const group = trimmed(request.query.get("group"));
     const settings = await deps.settings();
     const binding = group !== undefined ? groupBindingOf(await deps.store.read(), group)?.pipeline : undefined;
@@ -797,7 +840,9 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const poolName = optionalText(body, "pool");
     const pipelineName = optionalText(body, "pipeline");
     const groupName = optionalText(body, "group");
-    const cwd = optionalText(body, "cwd");
+    const rawCwd = optionalText(body, "cwd");
+    // Resolved as a session's working directory is: the repository file and the selector's own directory are local.
+    const cwd = rawCwd === undefined ? undefined : resolveWorkingDirectory(rawCwd);
     const settings = await deps.settings();
     const state = await deps.store.read();
     const binding = groupName !== undefined ? groupBindingOf(state, groupName) : undefined;
@@ -945,6 +990,15 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
         return await assignFollowup(request, decode(assigning[1]));
       } catch (error) {
         return failure(error, "The follow-up could not be assigned.");
+      }
+    }
+    const dismissingDraft = DISMISS_DRAFT_ROUTE.exec(path);
+    if (dismissingDraft) {
+      if (method !== "POST") return notAllowed();
+      try {
+        return await dismissDraftRoute(request, decode(dismissingDraft[1]));
+      } catch (error) {
+        return failure(error, "The draft could not be dismissed.");
       }
     }
     const draft = DRAFT_ROUTE.exec(path);

@@ -66,6 +66,8 @@ export type FactoryDraftSpecRequest = { "sessionId": string; };
 
 export type FactoryDraftSpecResponse = { "title": string; "spec": string; "group"?: string; };
 
+export type FactoryDraftSummary = { "id": string; "title": string; "preview": string; "group": string; "pipeline"?: string; "pool"?: string; "sourceSessionId"?: string; "createdAt": string; };
+
 export type FactoryError = { "error": string; "code"?: string; "risks"?: Array<string>; "worktree"?: FactoryWorktreeInspection; };
 
 export type FactoryFollowup = { "id": string; "laneId": string; "group": string; "title": string; "problem": string; "fix"?: string; "severity": string; "files": Array<string>; "promoted": boolean; "status": ("open") | ("promoted") | ("dismissed"); "createdAt": string; "promotedAt"?: string; "promotedTo"?: string; "promoteRequestId"?: string; "assignedTo"?: string; "assignedAt"?: string; };
@@ -88,7 +90,7 @@ export type FactoryLaneResponse = { "lane": FactoryLane; "decisions": Array<Fact
 
 export type FactoryLaneStatus = ("queued") | ("running") | ("waiting_decision") | ("blocked") | ("paused") | ("completed") | ("failed") | ("closed");
 
-export type FactoryLaneSteerResponse = { "lane": FactoryLane; };
+export type FactoryLaneSteerResponse = { "lane": FactoryLane; "queued": boolean; };
 
 export type FactoryLaneSummary = { "id": string; "title": string; "group": string; "repoDir": string; "cwd": string; "pipelineName": string; "status": FactoryLaneStatus; "currentStageId"?: string; "stageCount": number; "loopCount": number; "stageVisits": Record<string, number>; "stageTimeMs": Record<string, number>; "transitions": Array<FactoryTransition>; "timeline"?: Array<FactoryLaneTimelineBlock>; "currentStageStartedAt"?: string; "worker"?: string; "workerPool"?: string; "worktree"?: FactoryWorktreeRef; "costUsd"?: number; "leaderCostUsd"?: number; "subagentCostUsd"?: number; "totalTokens"?: number; "waitingDecisionId"?: string; "leaderSessionId"?: string; "pausedAt"?: string; "createdAt": string; "updatedAt": string; "closedAt"?: string; };
 
@@ -136,7 +138,7 @@ export type FactoryStage = { "id": string; "skill": string; "route"?: string; "r
 
 export type FactoryStageRun = { "id": string; "laneId": string; "stageId": string; "skill": string; "attempt": number; "status": ("pending") | ("running") | ("waiting_decision") | ("passed") | ("failed"); "role"?: string; "route"?: string; "model"?: string; "tokens"?: number; "costUsd"?: number; "contextUsed"?: number; "contextWindow"?: number; "contextParts"?: Array<FactoryContextPart>; "worker"?: string; "startedAt"?: string; "endedAt"?: string; "durationMs"?: number; "decisionId"?: string; "summary"?: string; "failure"?: string; "manifest"?: FactoryNodeManifest; };
 
-export type FactoryStateResponse = { "revision": number; "lanes": Array<FactoryLaneSummary>; "decisions": Array<FactoryDecision>; "followups": Array<FactoryFollowup>; "counts": FactoryCounts; };
+export type FactoryStateResponse = { "revision": number; "lanes": Array<FactoryLaneSummary>; "decisions": Array<FactoryDecision>; "followups": Array<FactoryFollowup>; "drafts": Array<FactoryDraftSummary>; "counts": FactoryCounts; };
 
 export type FactorySteerLaneRequest = { "text": string; };
 

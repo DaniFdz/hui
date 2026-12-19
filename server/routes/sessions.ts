@@ -5,7 +5,6 @@
  * session), over `sessions.ts`, `sessions/lifecycle.ts` and `sessions/search.ts`.
  * `hui.ts` applies the `x-hui` guard before dispatching here and keeps the `/__hui/sessions/events` stream.
  */
-import { stat } from "node:fs/promises";
 import type { BotService } from "../bots/service.ts";
 import { reply, type JsonResult, type RouteRequest } from "../http/route.ts";
 import type { RouteSchema } from "../api/index.ts";
@@ -29,7 +28,7 @@ import {
 import type { WorkerService } from "../workers.ts";
 import { type createSessionLifecycle, SESSION_GROUP_MAX, SESSION_TITLE_MAX, sessionText } from "../sessions/lifecycle.ts";
 import { type createSessionViews, pendingSessions } from "../sessions/views.ts";
-import { resolveWorkingDirectory } from "../git/working-directories.ts";
+import { existingDirectory } from "../git/working-directories.ts";
 
 export const routeSchemas: RouteSchema[] = sessionRouteSchemas;
 
@@ -88,27 +87,18 @@ function sessionGroupOrder(body: Record<string, unknown>): string[] {
   });
 }
 
-/** A group's directory as a request states it: trimmed, resolved locally and required to be an existing directory;
- * on a remote worker only its shape is checked here, because the directory is on that machine. */
+/** A group's directory as a request states it: trimmed and, on this machine, resolved and required to be an existing
+ * directory; on a remote worker only its shape is checked here, because the directory is on that machine. */
 async function groupCwd(raw: unknown, worker: string | undefined): Promise<string> {
   if (typeof raw !== "string") throw new Error("Working directory must be text.");
   const entered = raw.trim();
+  if (!entered) return "";
   // A worker's directory is on that machine: HUI can only check its shape here.
-  const cwd = entered && !worker ? resolveWorkingDirectory(entered) : entered;
-  if (cwd) {
-    if (worker) {
-      if (!cwd.startsWith("/") && cwd !== "~" && !cwd.startsWith("~/")) throw new Error("A remote directory must be absolute or start with ~/.");
-    } else {
-      let info;
-      try {
-        info = await stat(cwd);
-      } catch {
-        throw new Error(`No such directory: ${cwd}`);
-      }
-      if (!info.isDirectory()) throw new Error(`Not a directory: ${cwd}`);
-    }
+  if (worker) {
+    if (!entered.startsWith("/") && entered !== "~" && !entered.startsWith("~/")) throw new Error("A remote directory must be absolute or start with ~/.");
+    return entered;
   }
-  return cwd;
+  return existingDirectory(entered);
 }
 
 /** A group's New session defaults from a request body, validated the one way

@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import { afterEach, test, vi } from "vitest";
 import {
   answerFactoryDecision, assignFactoryFollowup, closeFactoryLane, compileFactoryDraftSpec, createFactoryLane,
-  dismissFactoryFollowup, ensureFactoryChief, fetchFactoryCrew, fetchFactoryDecisions, fetchFactoryDraft,
-  fetchFactoryFollowups, fetchFactoryLane, fetchFactoryLanes, fetchFactoryMemory, fetchFactoryPipelines,
-  fetchFactoryState, fetchFactoryWorkerPools, pauseFactoryLane, promoteFactoryFollowup, resumeFactoryLane,
-  saveFactoryWorkerPools, selectFactoryWorker, steerFactoryLane, takeoverFactoryLane,
+  dismissFactoryDraft, dismissFactoryFollowup, ensureFactoryChief, fetchFactoryCrew, fetchFactoryDecisions,
+  fetchFactoryDraft, fetchFactoryFollowups, fetchFactoryLane, fetchFactoryLanes, fetchFactoryMemory,
+  fetchFactoryPipelines, fetchFactoryState, fetchFactoryWorkerPools, pauseFactoryLane, promoteFactoryFollowup,
+  resumeFactoryLane, saveFactoryWorkerPools, selectFactoryWorker, steerFactoryLane, takeoverFactoryLane,
 } from "./factory.ts";
 
 type Call = { url: string; init: RequestInit };
@@ -100,6 +100,7 @@ test("every action writes its own route, method and JSON body", async () => {
   await takeoverFactoryLane("l1");
   await answerFactoryDecision("d1", { optionId: "approve", requestId: "req-1" });
   await compileFactoryDraftSpec({ sessionId: "s1" });
+  await dismissFactoryDraft("draft 1");
   await promoteFactoryFollowup("f1");
   await dismissFactoryFollowup("f1");
   await assignFactoryFollowup("f1");
@@ -119,6 +120,7 @@ test("every action writes its own route, method and JSON body", async () => {
     ["POST", "/__hui/factory/lanes/l1/takeover"],
     ["POST", "/__hui/factory/decisions/d1/answer"],
     ["POST", "/__hui/factory/draft-spec"],
+    ["POST", "/__hui/factory/drafts/draft%201/dismiss"],
     ["POST", "/__hui/factory/followups/f1/promote"],
     ["POST", "/__hui/factory/followups/f1/dismiss"],
     ["POST", "/__hui/factory/followups/f1/assign"],
@@ -135,17 +137,18 @@ test("every action writes its own route, method and JSON body", async () => {
   assert.deepEqual(body(calls[0]!), { title: "Ship it", prompt: "Do the work", group: "proj", pipeline: "default-sdlc", workerPool: "default" });
   assert.deepEqual(body(calls[1]!), {}, "closing without a force flag sends the empty body the gateway reads");
   assert.deepEqual(body(calls[2]!), { force: true });
-  assert.deepEqual([calls[3]!.init.body, calls[4]!.init.body, calls[6]!.init.body, calls[16]!.init.body], [undefined, undefined, undefined, undefined], "pause, resume, takeover and chief send no body");
+  assert.deepEqual([calls[3]!.init.body, calls[4]!.init.body, calls[6]!.init.body, calls[17]!.init.body], [undefined, undefined, undefined, undefined], "pause, resume, takeover and chief send no body");
   assert.deepEqual(body(calls[5]!), { text: "look at the tests" });
   assert.deepEqual(body(calls[7]!), { optionId: "approve", requestId: "req-1" });
   assert.deepEqual(body(calls[8]!), { sessionId: "s1" });
   assert.deepEqual(body(calls[9]!), {});
   assert.deepEqual(body(calls[10]!), {});
-  assert.deepEqual(body(calls[11]!), {}, "assigning with no lane starts a new one from the follow-up");
-  assert.deepEqual(body(calls[12]!), { lane: "l2" });
-  assert.deepEqual(body(calls[13]!), { pools: [{ name: "default", workers: ["local"], strategy: "least-loaded" }] });
-  assert.deepEqual(body(calls[14]!), {});
-  assert.deepEqual(body(calls[15]!), { pool: "default", pipeline: "default-sdlc", group: "proj", cwd: "/repo" });
+  assert.deepEqual(body(calls[11]!), {});
+  assert.deepEqual(body(calls[12]!), {}, "assigning with no lane starts a new one from the follow-up");
+  assert.deepEqual(body(calls[13]!), { lane: "l2" });
+  assert.deepEqual(body(calls[14]!), { pools: [{ name: "default", workers: ["local"], strategy: "least-loaded" }] });
+  assert.deepEqual(body(calls[15]!), {});
+  assert.deepEqual(body(calls[16]!), { pool: "default", pipeline: "default-sdlc", group: "proj", cwd: "/repo" });
 });
 
 test("a refusal keeps the gateway's own sentence", async () => {

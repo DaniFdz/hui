@@ -377,7 +377,7 @@ const cases: UseCase[] = [
   {
     id: "WORK-039",
     title: "Watch the agent's browser in the browser view",
-    behaviour: "Selecting the chat's browser preview or its Open browser view, or Browser in the + menu or the phone's panel selector, opens the conversation's one Browser tab, streaming the agent's tab with \"Live · headless\", its URL and the latest action. It is view only (\"View only · the agent controls this browser\") and says \"No page is open in this conversation yet.\" before the agent opens one.",
+    behaviour: "Selecting the chat's browser preview or its Open browser view, or Browser in the + menu or the phone's panel selector, opens the conversation's one Browser tab. That tab draws one Computer Use card: before the agent browses its badge reads Stopped, the footer says View only · the agent controls this browser, the address bar reads No page and the page area says No page is open in this conversation yet. Once the agent browses, the badge reads Live whose tooltip and spoken name is Live · headless, the address bar shows the agent's page and the page itself draws beneath it, and the footer names the agent's latest step. The Browser tab's globe and the card's Open browser view open that same one tab.",
     spec: ["SPEC.md#managed-browser", "docs/api.md#managed-browser-api-and-tool"],
     surfaces: ["work-view:browser", "route:POST /__hui/sessions/:id/browser/connect", "route:WS /__hui/browser-stream"],
     journeys: ["work-pane", "browser-tool"],

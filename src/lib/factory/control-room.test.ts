@@ -20,6 +20,7 @@ import {
   decisionPriorityLabel,
   factoryGroupPills,
   filterFactoryDecisions,
+  filterFactoryDrafts,
   filterFactoryFollowups,
   filterFactoryLanes,
   followupAssignmentLabel,
@@ -83,6 +84,9 @@ test("the filters narrow lanes, decisions and follow-ups by project, and an empt
   const followups = [{ id: "f1", group: "proj" }, { id: "f2", group: "default" }];
   assert.deepEqual(filterFactoryFollowups(followups, "default").map((followup) => followup.id), ["f2"]);
   assert.equal(filterFactoryFollowups(followups, "").length, 2);
+  const drafts = [{ id: "dr1", group: "proj" }, { id: "dr2", group: "default" }];
+  assert.deepEqual(filterFactoryDrafts(drafts, "proj").map((draft) => draft.id), ["dr1"]);
+  assert.equal(filterFactoryDrafts(drafts, "").length, 2);
 });
 
 test("a lane's status has one word and one tone", () => {

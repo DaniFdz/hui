@@ -1,8 +1,9 @@
 /**
  * Owns the Software Factory page's state: the Control Room's snapshot (`GET /__hui/factory/state`) and the poll behind
  * it, the project filter, the selected lane and its detail, answering Decision Inbox cards, the operator's controls on
- * a lane, follow-ups, the Send to Factory flow of an ordinary session, General Chief, the Agent Crew and project memory
- * of the sidebar, and the pipelines, worker pools and worker selection of the settings it reads.
+ * a lane, pending drafts (reviewing one into the confirmation dialog and dismissing one), follow-ups, the Send to
+ * Factory flow of an ordinary session, General Chief, the Agent Crew and project memory of the sidebar, and the
+ * pipelines, worker pools and worker selection of the settings it reads.
  *
  * Dormancy. The whole controller is behind two gates: `enabled()` (Settings → Labs holds `labs.factory`) and `shown()`
  * (the Factory page is in front). While either is false, `start`, `refresh` and every action issue no request at all and
@@ -25,23 +26,25 @@
 import type { ReactiveController, ReactiveControllerHost } from "lit";
 import {
   answerFactoryDecision, assignFactoryFollowup, closeFactoryLane, compileFactoryDraftSpec, createFactoryLane,
-  dismissFactoryFollowup, ensureFactoryChief, fetchFactoryCrew, fetchFactoryLane, fetchFactoryMemory,
-  fetchFactoryPipelines, fetchFactoryState, fetchFactoryWorkerPools, pauseFactoryLane, promoteFactoryFollowup,
-  resumeFactoryLane, saveFactoryWorkerPools, selectFactoryWorker, steerFactoryLane, takeoverFactoryLane,
+  dismissFactoryDraft, dismissFactoryFollowup, ensureFactoryChief, fetchFactoryCrew, fetchFactoryDraft,
+  fetchFactoryLane, fetchFactoryMemory, fetchFactoryPipelines, fetchFactoryState, fetchFactoryWorkerPools,
+  pauseFactoryLane, promoteFactoryFollowup, resumeFactoryLane, saveFactoryWorkerPools, selectFactoryWorker,
+  steerFactoryLane, takeoverFactoryLane,
 } from "../api/factory.ts";
 import { GatewayHttpError } from "../api/gateway-error.ts";
 import type {
   FactoryAnswerDecisionResponse, FactoryArtifact, FactoryAssignFollowupRequest, FactoryChiefResponse,
   FactoryCloseLaneResponse, FactoryCounts, FactoryCreateLaneRequest, FactoryCrewResponse,
-  FactoryDecision, FactoryFollowup, FactoryFollowupAssignResponse, FactoryFollowupResponse, FactoryLane,
-  FactoryLaneCreateResponse, FactoryLaneResponse, FactoryLaneSteerResponse, FactoryLaneSummary,
-  FactoryLaneTakeoverResponse, FactoryPipelineInfo, FactoryProjectMemoryResponse, FactoryStateResponse,
-  FactoryWorkerPool, FactoryWorkerSelection,
+  FactoryDecision, FactoryDraftResponse, FactoryDraftSummary, FactoryFollowup, FactoryFollowupAssignResponse,
+  FactoryFollowupResponse, FactoryLane, FactoryLaneCreateResponse, FactoryLaneResponse, FactoryLaneSteerResponse,
+  FactoryLaneSummary, FactoryLaneTakeoverResponse, FactoryPipelineInfo, FactoryProjectMemoryResponse,
+  FactoryStateResponse, FactoryWorkerPool, FactoryWorkerSelection,
 } from "../api/schema/factory.ts";
 import { answerDecisionPayload, laneSummaryOf } from "../lib/factory/control-room.ts";
+import type { FactoryPipelineQuery } from "../lib/factory/pipeline-query.ts";
 import {
-  EMPTY_SEND_FORM, formFromDraftSpec, laneRequestFromSendForm, sendFailedNotice, sendLaunchedNotice, undoSendForm,
-  updateSendForm, validateSendForm,
+  EMPTY_SEND_FORM, formFromDraft, formFromDraftSpec, laneRequestFromSendForm, sendFailedNotice, sendLaunchedNotice,
+  undoSendForm, updateSendForm, validateSendForm,
   type SendForm, type SendNotice, type SendPhase,
 } from "../lib/factory/send-to-factory.ts";
 
@@ -65,6 +68,8 @@ export type FactoryControllerDeps = {
   takeoverLane: (id: string) => Promise<FactoryLaneTakeoverResponse>;
   answerDecision: (id: string, request: { optionId?: string; text?: string; requestId?: string }) => Promise<FactoryAnswerDecisionResponse>;
   compileDraftSpec: (request: { sessionId: string }) => Promise<{ title: string; spec: string; group?: string }>;
+  fetchDraft: (id: string, signal?: AbortSignal) => Promise<FactoryDraftResponse>;
+  dismissDraft: (id: string) => Promise<FactoryDraftResponse>;
   promoteFollowup: (id: string) => Promise<FactoryFollowupResponse>;
   dismissFollowup: (id: string) => Promise<FactoryFollowupResponse>;
   assignFollowup: (id: string, request?: FactoryAssignFollowupRequest) => Promise<FactoryFollowupAssignResponse>;
@@ -117,6 +122,7 @@ export class FactoryController implements ReactiveController {
   followups: readonly FactoryFollowup[] = [];
   followupIndex = 0;
   followupCopiedId = "";
+  drafts: readonly FactoryDraftSummary[] = [];
   counts: FactoryCounts | undefined;
   stateLoaded = false;
   stateError = "";
@@ -154,6 +160,9 @@ export class FactoryController implements ReactiveController {
   memoryError = "";
   pipelines: readonly FactoryPipelineInfo[] = [];
   pipelinesError = "";
+  /** The pipeline names each read answered, keyed by the repository it named (`""` for the global layers): what one
+   * group's own layer resolves, so a group is never offered a pipeline only another repository carries. */
+  pipelineLayers: Readonly<Record<string, readonly string[]>> = {};
   pools: readonly FactoryWorkerPool[] = [];
   poolsError = "";
   poolsSaving = false;
@@ -164,6 +173,7 @@ export class FactoryController implements ReactiveController {
   busyDecisionIds: ReadonlySet<string> = new Set();
   answeringIds: ReadonlySet<string> = new Set();
   busyFollowupIds: ReadonlySet<string> = new Set();
+  busyDraftIds: ReadonlySet<string> = new Set();
   actionError = "";
   actionNotice = "";
   /** Send to Factory, for one ordinary session: the phase, the confirmable form and the notice it left. */
@@ -188,10 +198,15 @@ export class FactoryController implements ReactiveController {
   #started = false;
   /** One request id per card and answer. */
   #answerRequests = new Map<string, AnswerRequest>();
+  /** Counts pipeline reads, so an answer overtaken by a later read is dropped instead of overwriting it. */
+  #pipelineRead = 0;
   /** The session Send to Factory drafts from, and the step that failed, so Retry re-runs that step. */
   #sendSessionId: string | undefined;
   #sendFailedStep: "compile" | "launch" | undefined;
   #sendLaunching = false;
+  #sendFromDraft = false;
+  /** Ownership token for the send form: every start or end bumps it so an earlier in-flight call cannot clobber it. */
+  #sendToken = 0;
 
   constructor(
     host: Pick<ReactiveControllerHost, "requestUpdate" | "addController">,
@@ -213,6 +228,8 @@ export class FactoryController implements ReactiveController {
       takeoverLane: takeoverFactoryLane,
       answerDecision: answerFactoryDecision,
       compileDraftSpec: compileFactoryDraftSpec,
+      fetchDraft: fetchFactoryDraft,
+      dismissDraft: dismissFactoryDraft,
       promoteFollowup: promoteFactoryFollowup,
       dismissFollowup: dismissFactoryFollowup,
       assignFollowup: assignFactoryFollowup,
@@ -354,19 +371,25 @@ export class FactoryController implements ReactiveController {
     });
   };
 
-  steerLane = async (id: string, text: string): Promise<void> => {
-    if (!this.active) return;
+  /** One steer into the lane's leader: answers whether the gateway took it, so the view keeps the operator's text when
+   * it did not. The failure itself is kept in `actionError`, the action's one message. */
+  steerLane = async (id: string, text: string): Promise<boolean> => {
+    if (!this.active) return false;
     const words = text.trim();
     if (!words) {
-      this.actionError = "Type a message to steer the lane.";
+      this.actionError = "Type a message for the lane leader.";
       this.#host.requestUpdate();
-      return;
+      return false;
     }
-    await this.#laneAction(id, async () => {
+    const steered = await this.#laneAction(id, async () => {
       const response = await this.#deps.steerLane(id, { text: words });
       this.#mergeLane(response.lane);
-      this.actionNotice = "Steer sent.";
+      this.actionNotice = response.queued === true
+        ? "Message queued. It reaches the leader when its turn ends."
+        : "Message sent.";
+      return true;
     });
+    return steered === true;
   };
 
   /** Opens the lane's leader as an ordinary session and pauses the lane; the navigation target, or nothing on failure. */
@@ -490,22 +513,82 @@ export class FactoryController implements ReactiveController {
       void this.#readState();
     });
 
+  // ---- Pending drafts ---------------------------------------------------------------------------------------------
+
+  /** Fetches one pending draft and opens the Send to Factory confirmation dialog prefilled from it. */
+  reviewDraft = async (id: string): Promise<void> => {
+    if (!this.active || this.busyDraftIds.has(id)) return;
+    const token = ++this.#sendToken;
+    if (this.sendPhase === "drafting") this.sendPhase = "idle";
+    this.busyDraftIds = new Set(this.busyDraftIds).add(id);
+    this.actionError = "";
+    this.#host.requestUpdate();
+    try {
+      const { draft } = await this.#deps.fetchDraft(id);
+      if (token !== this.#sendToken) return;
+      if (draft.status !== "pending") {
+        this.actionError = draft.status === "claimed" ? "That draft was already claimed." : "That draft was dismissed.";
+        void this.#readState();
+        return;
+      }
+      this.sendDraft = formFromDraft(draft);
+      this.sendError = "";
+      this.sendNotice = undefined;
+      this.sendPhase = "ready";
+      this.#sendSessionId = undefined;
+      this.#sendFailedStep = undefined;
+      this.#sendFromDraft = true;
+    } catch (error) {
+      if (token !== this.#sendToken) return;
+      this.actionError = MESSAGE(error);
+    } finally {
+      const busy = new Set(this.busyDraftIds);
+      busy.delete(id);
+      this.busyDraftIds = busy;
+      this.#host.requestUpdate();
+    }
+  };
+
+  /** Dismisses one pending draft the operator does not want and removes it from the list. */
+  dismissDraft = async (id: string): Promise<void> => {
+    if (!this.active || this.busyDraftIds.has(id)) return;
+    this.busyDraftIds = new Set(this.busyDraftIds).add(id);
+    this.actionError = "";
+    this.#host.requestUpdate();
+    try {
+      await this.#deps.dismissDraft(id);
+      this.drafts = this.drafts.filter((draft) => draft.id !== id);
+      this.actionNotice = "Draft dismissed.";
+    } catch (error) {
+      this.actionError = MESSAGE(error);
+    } finally {
+      const busy = new Set(this.busyDraftIds);
+      busy.delete(id);
+      this.busyDraftIds = busy;
+      this.#host.requestUpdate();
+    }
+  };
+
   // ---- Send to Factory --------------------------------------------------------------------------------------------
 
   /** Compiles the session's transcript into a draft spec and fills the confirmation form with it. */
   sendToFactory = async (sessionId: string): Promise<void> => {
     if (!this.#enabled()) return;
+    const token = ++this.#sendToken;
     this.#sendSessionId = sessionId;
     this.#sendFailedStep = undefined;
+    this.#sendFromDraft = false;
     this.sendPhase = "drafting";
     this.sendError = "";
     this.sendNotice = undefined;
     this.#host.requestUpdate();
     try {
       const spec = await this.#deps.compileDraftSpec({ sessionId });
+      if (token !== this.#sendToken) return;
       this.sendDraft = formFromDraftSpec(spec);
       this.sendPhase = "ready";
     } catch (error) {
+      if (token !== this.#sendToken) return;
       const failure = MESSAGE(error);
       this.#sendFailedStep = "compile";
       this.sendError = failure;
@@ -530,6 +613,7 @@ export class FactoryController implements ReactiveController {
       this.#host.requestUpdate();
       return undefined;
     }
+    const token = this.#sendToken;
     this.#sendLaunching = true;
     this.sendPending = true;
     this.sendError = "";
@@ -537,19 +621,44 @@ export class FactoryController implements ReactiveController {
     this.#host.requestUpdate();
     try {
       const response = await this.#deps.createLane(laneRequestFromSendForm(this.sendDraft));
-      this.#sendFailedStep = undefined;
-      this.sendPhase = "launched";
-      this.sendNotice = sendLaunchedNotice(response.lane.title);
+      const launched = sendLaunchedNotice(response.lane.title);
       this.#mergeLane(response.lane);
       for (const decision of response.decisions) this.#mergeDecision(decision);
+      if (response.draft?.status === "claimed") {
+        this.drafts = this.drafts.filter((draft) => draft.id !== response.draft!.id);
+      }
+      if (token !== this.#sendToken) {
+        void this.#readState();
+        return response;
+      }
+      if (this.#sendFromDraft) {
+        this.actionNotice = launched.message;
+        this.sendPhase = "idle";
+        this.sendDraft = EMPTY_SEND_FORM;
+        this.sendNotice = undefined;
+        this.sendError = "";
+        this.#sendFromDraft = false;
+        this.#sendSessionId = undefined;
+        this.#sendFailedStep = undefined;
+      } else {
+        this.#sendFailedStep = undefined;
+        this.sendPhase = "launched";
+        this.sendNotice = launched;
+      }
       void this.#readState();
       return response;
     } catch (error) {
+      if (token !== this.#sendToken) return undefined;
       const failure = MESSAGE(error);
       this.#sendFailedStep = "launch";
       this.sendError = failure;
-      this.sendPhase = "failed";
-      this.sendNotice = sendFailedNotice(failure);
+      if (this.#sendFromDraft) {
+        this.sendPhase = "ready";
+        this.sendNotice = undefined;
+      } else {
+        this.sendPhase = "failed";
+        this.sendNotice = sendFailedNotice(failure);
+      }
       return undefined;
     } finally {
       this.#sendLaunching = false;
@@ -571,15 +680,18 @@ export class FactoryController implements ReactiveController {
   /** Puts the form back in `ready` as the operator had it; a draft a launch claimed is no longer claimed by the resend. */
   undoSendNotice = (): void => {
     if (!this.sendNotice) return;
+    this.#sendToken += 1;
     const notice = this.sendNotice;
     this.sendDraft = undoSendForm(this.sendDraft, notice);
     this.sendNotice = undefined;
     this.sendError = "";
     this.sendPhase = "ready";
+    this.#sendFromDraft = false;
     this.#host.requestUpdate();
   };
 
   dismissSendNotice = (): void => {
+    this.#sendToken += 1;
     if (this.sendPhase === "idle" && !this.sendNotice && !this.sendError) return;
     this.sendNotice = undefined;
     this.sendError = "";
@@ -587,6 +699,7 @@ export class FactoryController implements ReactiveController {
     this.sendPhase = "idle";
     this.#sendSessionId = undefined;
     this.#sendFailedStep = undefined;
+    this.#sendFromDraft = false;
     this.#host.requestUpdate();
   };
 
@@ -695,15 +808,60 @@ export class FactoryController implements ReactiveController {
   loadPipelines = async (query: { cwd?: string; group?: string } = {}): Promise<void> => {
     if (!this.active) return;
     const signal = this.#abort.signal;
+    const sequence = ++this.#pipelineRead;
     try {
       const response = await this.#deps.fetchPipelines(query, signal);
-      if (signal.aborted) return;
+      if (signal.aborted || sequence !== this.#pipelineRead) return;
       this.pipelines = response.pipelines;
       this.pipelinesError = "";
+      this.pipelineLayers = { [query.cwd ?? ""]: response.pipelines.map((pipeline) => pipeline.name) };
     } catch (error) {
-      if (aborted(signal, error)) return;
+      if (aborted(signal, error) || sequence !== this.#pipelineRead) return;
+      // A list read for another group or repository is not this read's answer: the picker offers no pipeline it could
+      // not resolve, and the sentence naming the file stands in for the list.
+      this.pipelines = [];
+      this.pipelineLayers = {};
       this.pipelinesError = MESSAGE(error);
     }
+    this.#host.requestUpdate();
+  };
+
+  /**
+   * Reads every layer a screen names at once — Settings → Factory asks for the global layers and then each group's own
+   * repository — and merges the answers the way the gateway layers its own files: a repository's document replaces the
+   * entry of the same name wholesale, and every other entry is kept once. A failed read keeps its sentence in
+   * `pipelinesError`, which Settings → Factory draws in place of the list, so a bad repository file never passes for an
+   * empty success. The newer read always wins: an answer that lands after a later read is dropped.
+   */
+  loadPipelinesFor = async (queries: readonly FactoryPipelineQuery[]): Promise<void> => {
+    if (!this.active) return;
+    const signal = this.#abort.signal;
+    const sequence = ++this.#pipelineRead;
+    const reads = queries.map((query) => this.#deps.fetchPipelines(query, signal).then(
+      (response) => ({ ok: true as const, pipelines: response.pipelines }),
+      (error: unknown) => ({ ok: false as const, error }),
+    ));
+    const results = await Promise.all(reads);
+    if (signal.aborted || sequence !== this.#pipelineRead) return;
+    const merged: FactoryPipelineInfo[] = [];
+    const layers: Record<string, readonly string[]> = {};
+    let failure = "";
+    for (const [index, result] of results.entries()) {
+      if (!result.ok) {
+        if (aborted(signal, result.error)) return;
+        if (!failure) failure = MESSAGE(result.error);
+        continue;
+      }
+      layers[queries[index]?.cwd ?? ""] = [...new Set(result.pipelines.map((pipeline) => pipeline.name))];
+      for (const pipeline of result.pipelines) {
+        const at = merged.findIndex((each) => each.name === pipeline.name);
+        if (at < 0) merged.push(pipeline);
+        else if (pipeline.source === "repo") merged[at] = pipeline;
+      }
+    }
+    this.pipelines = merged;
+    this.pipelineLayers = layers;
+    this.pipelinesError = failure;
     this.#host.requestUpdate();
   };
 
@@ -790,6 +948,7 @@ export class FactoryController implements ReactiveController {
       this.lanes = state.lanes;
       this.decisions = state.decisions;
       this.followups = state.followups;
+      this.drafts = state.drafts;
       this.counts = state.counts;
       this.stateLoaded = true;
       this.#host.requestUpdate();
@@ -885,11 +1044,13 @@ export class FactoryController implements ReactiveController {
 
   // ---- Action plumbing --------------------------------------------------------------------------------------------
 
-  /** Runs one action for a lane: refuses a second click while it is in flight, and keeps its failure in `actionError`. */
+  /** Runs one action for a lane: refuses a second click while it is in flight, and keeps its failure in `actionError`.
+   * Starting it clears the previous action's notice too, so an old one cannot come back when its error is dismissed. */
   async #laneAction<T>(id: string, run: () => Promise<T>): Promise<T | undefined> {
     if (!this.active || this.busyLaneIds.has(id)) return undefined;
     this.busyLaneIds = new Set(this.busyLaneIds).add(id);
     this.actionError = "";
+    this.actionNotice = "";
     this.#host.requestUpdate();
     try {
       return await run();
@@ -904,11 +1065,13 @@ export class FactoryController implements ReactiveController {
     }
   }
 
-  /** Runs one action for a follow-up, one at a time per follow-up, keeping its failure in `actionError`. */
+  /** Runs one action for a follow-up, one at a time per follow-up, keeping its failure in `actionError` and clearing
+   * the previous action's notice as a lane action does. */
   async #followupAction(id: string, run: () => Promise<void>): Promise<void> {
     if (!this.active || this.busyFollowupIds.has(id)) return;
     this.busyFollowupIds = new Set(this.busyFollowupIds).add(id);
     this.actionError = "";
+    this.actionNotice = "";
     this.#host.requestUpdate();
     try {
       await run();

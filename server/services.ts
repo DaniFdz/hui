@@ -16,6 +16,8 @@ import { remoteBots } from "./bots/remote.ts";
 import { createBotRoutes } from "./routes/bots.ts";
 import { createStaffRoutes } from "./routes/staff.ts";
 import { createGatewayTriggers } from "./bots/triggers-gateway.ts";
+import { hookBaseFromState, localTriggerHookFiles, servedHookBase } from "./bots/trigger-hooks.ts";
+import { readState } from "../cli/state.ts";
 import { HOOK_REPORT_OP } from "./worker/protocol.ts";
 import { accountFullName, BotExportService } from "./bots/export.ts";
 import { nameFromUsername } from "./bots/templates/cleanup.ts";
@@ -103,6 +105,7 @@ import { DatadogOrgs } from "./integrations/datadog.ts";
 import { DatadogPreviews } from "./integrations/datadog-previews.ts";
 import { TaskSuggestionInputError, TaskSuggestionStore } from "./agent-tools/task-suggestions.ts";
 import { ArtifactInputError, ArtifactStore } from "./agent-tools/artifacts.ts";
+import { artifactsBriefSection } from "./agent-tools/artifacts-brief.ts";
 import { WatcherInputError, WatcherService } from "./agent-tools/watchers.ts";
 import { SecretFiles, SecretRequests } from "./agent-tools/secret-requests.ts";
 import { Questionnaires } from "./agent-tools/questionnaires.ts";
@@ -1332,6 +1335,10 @@ async function coordinationBriefFor(sessionId: string): Promise<string | undefin
 
 durableHost().setCoordinationBrief(coordinationBriefFor);
 
+// The `## Artifacts` section a conversation with artifacts carries on every request, composed again from the store's
+// summaries so a compacted history still knows what its panel shows and how stale each artifact is.
+durableHost().setArtifactsBrief(async (sessionId) => artifactsBriefSection(artifacts.summaries(sessionId), new Date()));
+
 async function notificationChat(sessionId: string): Promise<NotificationTarget | undefined> {
   const record = (await readRegistry()).find(({ id }) => id === sessionId);
   if (!record) return undefined;
@@ -1571,7 +1578,7 @@ registerAgentToolHandler(async (invocation) => {
   if (invocation.action === "message_bot") return bots.messageBot(invocation.callerSessionId, invocation.params);
   // A bot's gated tools judge its run by every input it took, as the host running the chat saw them (`runOrigins`).
   if (invocation.action === "set_profile") return bots.setProfile(invocation.callerSessionId, invocation.params, invocation.runOrigins);
-  if (invocation.action === ROUTINES_TOOL) return botRoutines.handle(invocation.callerSessionId, invocation.params, invocation.runOrigins);
+  if (invocation.action === ROUTINES_TOOL) return botRoutines.handle(invocation.callerSessionId, invocation.params);
   if (invocation.action === BOT_ADMIN_TOOL) return botAdmin.handle(invocation.callerSessionId, invocation.params, invocation.runOrigins);
   if (invocation.action === "triggers") return triggers.service.tool(invocation.callerSessionId, invocation.params);
   if (invocation.action === "suggest_task" || invocation.action === "dismiss_task") {
@@ -1798,14 +1805,23 @@ async function browserStatus(): Promise<BrowserStatus> {
 const GH_COMMAND = process.env["HUI_GITHUB_CLI"] || "gh";
 export const githubCli = new GitHubCli({ command: GH_COMMAND });
 durableHost().connectors.manager.setGitHubCli(githubCli);
+/** The gateway's own base URL as a bot on this machine reaches it (`BotTriggerServiceDeps.hookBase`): the address the
+ * state `cli/state.ts` records for this process names (`hookBaseFromState`), or, when the backend runs inside a
+ * development or preview server that records none, the origin that server listens on (`servedHookBase`). Undefined
+ * otherwise, which leaves each trigger's URL to be handed over once instead of saved. */
+async function triggerHookBase(): Promise<string | undefined> {
+  return hookBaseFromState(await readState().catch(() => undefined), process.pid) ?? servedHookBase();
+}
 /** Bots' triggers: what listeners the operator runs report, with the pull requests it links to read through the
  * same `gh`. A bot whose chat runs on a worker takes its listeners' reports on that machine's own endpoint, which relays
- * them here (`hooks.report`). */
+ * them here (`hooks.report`). A local bot's hook URLs are kept in `trigger-hooks.json` in its own folder. */
 export const triggers = createGatewayTriggers({
   send: (botId, message) => bots.send(botId, message),
   listBots: () => botRegistry.list(),
   ghCommand: GH_COMMAND,
   report: (event) => recordDiagnosticEvent({ area: "session", ...event }),
+  hookFiles: localTriggerHookFiles(),
+  hookBase: triggerHookBase,
   hookWorker: (bot) => {
     const id = bot.worker;
     if (!id) return undefined;

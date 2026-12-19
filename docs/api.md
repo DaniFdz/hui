@@ -2013,7 +2013,9 @@ most 20), so the operator compares two rendered options instead of two paragraph
 object's prototype instead of becoming an entry of its own (`__proto__`, `constructor`, `prototype`) is refused rather
 than dropped, so the numbers the card draws are never silently short. A lane waiting on a card is
 `waiting_decision`; answering the card the lane waits on puts both back to work. An escalation's `abort` option closes
-the lane instead of resuming it, dismissing the cards it left open. The queue order is every open card first by priority
+the lane instead of resuming it, through the same worktree guard the close route runs, dismissing the cards it left
+open: a dirty or unpushed checkout refuses it with 409 and leaves the lane open, while a safe abort removes the checkout
+and keeps the branch of a lane that opened no pull request. The queue order is every open card first by priority
 (highest first) then oldest first, followed by the settled ones newest first. An answer is `{ optionId?, text?,
 requestId? }`; a resend of the same `requestId` or the same choice is idempotent and a different answer to an already
 answered card is refused with 409. A caller that sends a `requestId` makes its retries safe through a lost response.
@@ -2032,12 +2034,12 @@ stays, because it now belongs to whatever it became.
 button's `POST /__hui/factory/draft-spec`. A draft carries its `id`, `title`, `spec`, `group` and optional `pipeline`
 and `pool`, the `sourceSessionId` it was written from, and a `status` of `pending`, `claimed` (a launch took it) or
 `dismissed`, with `createdAt`, `updatedAt` and the stamp that settled it. A draft is never a lane: it holds no stage
-run, no worker and no checkout, and nothing starts until the operator confirms one. Confirming it is
-`POST /__hui/factory/lanes` with `draftId`, which fills the lane from the draft and claims it once the lane exists.
-Reading a draft with `GET /__hui/factory/drafts/:id` claims and dismisses nothing. The document keeps the newest 100
-pending drafts and the newest 100 settled ones beside them. The store can dismiss a draft (`dismissDraft`, which drops
-one the operator does not want and refuses one already claimed), but no route exposes dismissal yet: a draft is settled
-through the ledger's own store until the confirmation dialog that dismisses one lands with the Factory UI.
+run, no worker and no checkout, and nothing starts until the operator confirms one. `GET /__hui/factory/state` lists
+pending drafts newest first with a whitespace-collapsed, 240-character clipped `preview` (never the full 16 KB `spec`)
+so the Control Room can draw them; `GET /__hui/factory/drafts/:id` reads one draft in full without claiming or
+dismissing it; confirming it is `POST /__hui/factory/lanes` with `draftId`, which fills the lane from the draft and
+claims it once the lane exists; and `POST /__hui/factory/drafts/:id/dismiss` drops a pending draft the operator does
+not want. The document keeps the newest 100 pending drafts and the newest 100 settled ones beside them.
 
 **A paused lane, and who leads it.** A lane's status is `queued`, `running`, `waiting_decision`, `blocked`, `paused`,
 `completed`, `failed` or `closed`. Pausing a `running` or `waiting_decision` lane sets `paused` and `pausedAt` and
@@ -2074,11 +2076,14 @@ only when a page asks for it.
 
 ### `GET /__hui/factory/state`
 
-The whole factory as a list draws it: `{ revision, lanes, decisions, followups, counts }`. `lanes` holds the summaries
-(never a lane's prompt or stage runs), `decisions` is the queue in its order, `followups` is every open follow-up first
-and newest first, then the settled ones, and `counts` holds `lanes`, `running`, `waitingDecision`, `paused`,
-`openDecisions`, `completed`, `failed` and `closed`. `revision` is the store's write counter, so a client that holds a
-snapshot knows when it is stale. Other methods return 405.
+The whole factory as a list draws it: `{ revision, lanes, decisions, followups, drafts, counts }`. `lanes` holds the
+summaries (never a lane's prompt or stage runs), `decisions` is the queue in its order, `followups` is every open
+follow-up first and newest first, then the settled ones, `drafts` is every pending draft newest first (`createdAt`
+descending, then `id` descending) carrying `{ id, title, preview, group, pipeline?, pool?, sourceSessionId?, createdAt }`
+with `preview` clipped to 240 characters of whitespace-collapsed text and never the full `spec` (claimed and dismissed
+drafts are never listed), and `counts` holds `lanes`, `running`, `waitingDecision`, `paused`, `openDecisions`,
+`completed`, `failed` and `closed`. `revision` is the store's write counter, so a client that holds a snapshot knows
+when it is stale. Other methods return 405.
 
 ### `GET /__hui/factory/lanes`
 
@@ -2102,7 +2107,11 @@ with content, its whitespace runs collapsed and clipped to 200 characters, so a 
 with neither a title nor a prompt (and a draft that lends neither) is 400 `invalid-request`. `cwd` is the repository
 the lane works in; when the request names none the engine takes the group's `factory.cwd`, then the group's `cwd`, and
 refuses with 400 `invalid-request` carrying `GROUP_PROJECT_MISSING`'s sentence when the group has neither — the same
-sentence the session routes answer — and a request that names its own `cwd` needs no group project. `group` defaults
+sentence the session routes answer — and a request that names its own `cwd` needs no group project. Whichever of the
+three names the directory, it is resolved the way a session's working directory is (`~` is the home folder, a relative
+path resolves there too), because the Folder picker suggests display paths such as `~/Projects/HUI/` and no git command
+or `realpath` opens one as written; a directory that is not on this machine is 400 `invalid-request`
+`No such directory: <path>` naming the resolved path, before a worker is picked or a worktree is cut. `group` defaults
 to `default`; the group's binding lends a pipeline and a worker pool when the request names neither, and the request's
 own choice wins over the binding.
 
@@ -2143,10 +2152,11 @@ Steer a lane's leader: `{ text }`, trimmed and non-empty, at most 16000 bytes, d
 leader's Pi Durable conversation. The message runs now when the leader conversation is idle and queues behind the run in
 flight when it is busy, so steering a leader that is working never fails and never interrupts its turn. Steering is not
 lane state, so nothing is written to the ledger and the answer's
-`lane` is the lane record as the ledger reads it: `{ lane }`. 400 for a blank or missing `text` or one over its bound,
+`lane` is the lane record as the ledger reads it: `{ lane, queued }`, where `queued` is true when the text waited for the
+end of the leader's turn instead of running at once. 400 for a blank or missing `text` or one over its bound,
 404 for an unknown lane, and 409 for a finished lane, one with no leader session yet, or a leader conversation that
 cannot take the message right now (no runtime for it, still starting, disconnected or reconnecting, or sending a
-forced steer).
+forced steer) — and a 409 keeps the operator's text in the lane's Leader Prompt composer.
 
 ### `POST /__hui/factory/lanes/:id/takeover`
 
@@ -2184,14 +2194,20 @@ conversation did: a card the lane waited on re-enters the leader with a fresh st
 conversation, `error` saying why a brief no conversation would take was noted in the lane instead), and any other card
 whose choice was delivered as one `[hui: factory decision <id>] <choice>` message reports that message's delivery. An
 answer that starts nothing (a closing lane, a paused one, a card answered again) carries no `delivery`.
-A resend of the same `requestId` or the same choice returns the recorded answer unchanged; a different answer to an
-already answered card is 409 and an unknown decision is 404. A body with neither field, or one naming an option the
-card does not offer, is 400, and answering a dismissed card is 409.
+An `abort` closes the lane through the same worktree guard as the close route: a dirty or unpushed checkout answers 409
+`{ error, code: "worktree-risk", risks, worktree }` with the lane left open and its tier-3 card raised, and a safe
+close removes the checkout, keeping the branch of a lane that opened no pull request. The answer carries `{ decision,
+lane }` only, not the close route's `cleanup`, so a cleanup that fails after the close committed is recorded as a
+`Lane worktree left behind` lane note naming the checkout and the reason. A resend of the same `requestId`
+or the same choice returns the recorded answer unchanged; a different answer to an already answered card is 409 and an
+unknown decision is 404. A body with neither field, or one naming an option the card does not offer, is 400, and
+answering a dismissed card is 409.
 
 ### `GET /__hui/factory/pipelines`
 
 Every pipeline the factory can resolve, lowest precedence first: `{ pipelines }`, each entry a pipeline plus its
-`source` (`builtin`, `user` or `repo`). `cwd` adds that repository's `.hui/factory.yaml`; `group` checks that the
+`source` (`builtin`, `user` or `repo`). `cwd` adds that repository's `.hui/factory.yaml`, resolved the way a session's
+working directory is, so a folder the picker suggests as `~/…/` reads the file it names; `group` checks that the
 group's binding still names a pipeline and refuses with 400 when it does not. A bad pipeline file is 400 naming the
 file. Other methods return 405.
 
@@ -2211,7 +2227,8 @@ cycle. 400 for a refused body.
 
 Pick the worker one lane would run on: `{ pool?, pipeline?, group?, cwd? }`. The pool is the request's own, else the
 group's binding, else the resolved pipeline's `workerPool`, else `default`. A named pipeline (or a `cwd`, for the
-repository's own file) is resolved first, so a pipeline that cannot be resolved is 400. Answers the selection directly:
+repository's own file) is resolved first, so a pipeline that cannot be resolved is 400; `cwd` is resolved the way a
+session's working directory is, as it is for `GET /__hui/factory/pipelines`. Answers the selection directly:
 `{ pool, worker: { id, name? }, strategy, reason, candidates, fallbackUsed }`. 503 with code
 `worker-pool-unavailable` when the pool is unknown or no worker in it or its fallback chain is eligible.
 
@@ -2229,8 +2246,15 @@ worker, no utility model configured, a timeout after 45 seconds, a provider erro
 ### `GET /__hui/factory/drafts/:id`
 
 One pending draft written by `factory_dispatch` or `POST /__hui/factory/draft-spec`: `{ draft }`. Reading it claims,
-dismisses and counts nothing; the draft keeps its `status` until a launch claims it. 404 for an unknown draft id.
-Other methods return 405.
+dismisses and counts nothing; the draft keeps its `status` until a launch claims it or a dismiss drops it. 404 for an
+unknown draft id. Other methods return 405.
+
+### `POST /__hui/factory/drafts/:id/dismiss`
+
+Dismiss one pending draft the operator does not want: an empty body, or `{}`. Answers 200 `{ draft }` with
+`status: "dismissed"` and `dismissedAt`, removing it from `GET /__hui/factory/state`'s `drafts`. Dismissing a draft
+that is already dismissed answers 200 with the recorded draft unchanged (keeping the original `dismissedAt`). 404 for
+an unknown draft id; 409 for a draft that was already `claimed`; other methods return 405.
 
 ### `GET /__hui/factory/followups`
 
@@ -2284,7 +2308,7 @@ result carrying the code and the message.
 | `factory_loop_back` | `{ lane, stage, reason }` | Records the `loop_back` verdict: verifies the stage's `loop_to` arc and its budget, counts the arc in the ledger and opens a fresh attempt at the target stage from the commit the last settle left, all in one store write with the verdict. At `max_retries` it is refused with `budget_spent` and the gateway raises a Decision Inbox card straight away, recording no verdict for the arc that was never taken, with no extra attempt and no Arena. Answers `{ laneId, from, to, attempt, verdict, loop: { count, max }, nextBrief }` with the target brief's `{ delivered, delivery?, error? }` as `factory_advance` reports it |
 | `factory_record_artifact` | `{ lane, stage, kind, label, path?, href?, text? }` — `kind` is one of `spec`, `diff`, `log`, `screenshot`, `note` or `pr` | Records an artifact the leader itself produced or measured against the lane's current attempt, such as an Arena comparison: copies or measures it, records it against that attempt, and refuses a `path` that does not sit inside the lane's checkout (its worktree, or the group's directory when `worktree: false`) with `artifact_outside_checkout`. A tier-1 decision is recorded as a `note`. A `screenshot` artifact recorded from a local `path` with no `href` is staged once into HUI's presented-media store and its `/__hui/media/…` URL recorded as the `href` (a staging failure keeps the path alone), and the leader-conversation mirror reuses that staged item by its URL instead of staging a second copy — a ledger screenshot with no staged `href` still mirrors by staging its path. Answers `{ laneId, artifactId, kind, path?, shepherd? }`, and a `pr` artifact whose `href` is a GitHub pull request URL also makes sure the lane has its detached shepherd watcher. A recorded artifact is mirrored best-effort into the lane leader conversation's ArtifactStore under id `factory-<artifact id>` while `labs.factory` is on, once the lane has a `leaderSessionId`, and only while that conversation is under its 30-artifact cap — a later record is skipped rather than a failed call; the factory ledger stays the source of truth, and the mirror adds no field to any payload |
 | `factory_escalate` | `{ lane, stage, tier, title, question, options, recommendation, evidence? }` — `tier` is `2` or `3`; `options` is a non-empty array of `{ id, label, detail?, recommended?, proof? }` with exactly one option carrying `recommended: true`; `evidence` is a list of `{ kind, label, summary?, href?, path?, optionId?, recommended? }` over `diff`, `screenshot`, `arena-option` and `preview` | Callable by the lane's leader **and** by a node subagent of the lane's current attempt: a subagent's call bubbles to the leader, which resolves it or forwards it. A tier-2 call runs an Arena (`server/factory/arena.ts`): a clear winner is applied to the lane's checkout and recorded as a note, a split raises a tier-3 card whose options carry the candidates' own proof, and an Arena that cannot run falls back to the same card. A tier-3 call raises a Decision Inbox card and moves the lane to `waiting_decision`. Answers `{ tier, winner?, artifactId?, decisionId?, laneStatus }`, with the tier-2 winner's re-entry brief reported as `nextBrief: { delivered, delivery?, error? }` |
-| `factory_dispatch` | `{ title, spec, group?, pipeline?, pool? }` — `title` at most 200 characters, `spec` at most 16000 | Writes one pending draft through the store and answers `{ ok, draftId, title, group, pipeline?, pool?, status: "pending", message }` telling the model nothing has started. It never starts a lane, a worktree or a worker; the operator confirms the draft with `POST /__hui/factory/lanes`. Refused with `factory_disabled` while Settings → Labs holds `labs.factory` off, and refused with `invalid_request` for an empty field or one over its bound |
+| `factory_dispatch` | `{ title, spec, group?, pipeline?, pool? }` — `title` at most 200 characters, `spec` at most 16000 | Writes one pending draft through the store and answers `{ ok, draftId, title, group, pipeline?, pool?, status: "pending", message }` telling the model nothing has started. It never starts a lane, a worktree or a worker; the draft appears in the Control Room's Pending drafts list (`GET /__hui/factory/state`), where the operator can review and confirm it with `POST /__hui/factory/lanes` or drop it with `POST /__hui/factory/drafts/:id/dismiss`. Refused with `factory_disabled` while Settings → Labs holds `labs.factory` off, and refused with `invalid_request` for an empty field or one over its bound |
 
 The refusal codes, each of which is a settled result the model reads as `code: message`: `unknown_lane` (no lane has
 that id), `wrong_caller` (the calling conversation is not the lane's leader, or, for `factory_escalate`, neither its
@@ -3464,7 +3488,7 @@ turn (below), the one that started it or any since: only the operator names a
 bot or changes its look.
 
 **Every input of the run.** A bot's gated tools (`set_profile`, `write_soul`
-and the `routines` tool's `add` and `update`) judge the run they are called in
+and `bot_admin`) judge the run they are called in
 by every input it took: the message that started it and each one that joined it
 since, a steer placed after a tool round or a follow-up, which Durable answers in
 a run it chains to the last before the conversation goes idle (a message to a
@@ -3608,6 +3632,16 @@ everything on by default: a bot restricted by hand gains newly installed tools.
   body by itself, so the routing rule reaches the model without a `read`. A new
   chief's chat also starts without `write`, `edit`, `bash` and `terminal`
   (`CHIEF_DISABLED_TOOLS`), so the operator's Tools & skills page lists them off.
+- **`hui_artifacts`**, the `## Artifacts` section a gateway-hosted Durable
+  conversation with artifacts carries on each request, composed from the
+  artifact store's summaries — each artifact's id, kind, version, title (at most
+  80 characters), summary (at most 160 characters) and a coarse freshness word
+  (updated just now, minutes ago, over 30 minutes ago, over an hour ago, over 6
+  hours ago, over a day ago) — one line per artifact, newest updated first, whole
+  lines dropped past 2,048 characters with a tail counting the rest. It sits
+  between `hui_goal` and `hui_coordination`; a conversation with no artifacts
+  carries none, and a conversation on a remote worker or the legacy PI runtime
+  carries none either.
 - **`hui_coordination`**, the `## Coordination` section a chief's chat and every
   Autonomous session carry on each request, composed from the live board
   ([The coordination tools](#the-coordination-tools)) and capped at 2 KiB: the group and its
@@ -3658,9 +3692,9 @@ of them: it only asks the operator, who answers each request in the chat's
 Secret card or refuses it. `message_bot` lets a bot ask
 a better-equipped bot to act for it; turning `message_bot` off prevents that.
 `routines` (*Manage its own routines*, in the Bots group) is not powerful: it
-only schedules prompts to the bot's own chat, behind the guards
-[below](#routines); turning it off leaves a bot with the routines the operator
-gives it.
+only schedules work for the bot's own chat, a prompt or a script, behind the
+guards [below](#routines); turning it off leaves a bot with the routines the
+operator gives it.
 Tools are the boundary, not a sandbox: a bot with `bash` or `read` reaches
 whatever the user's account can, the files of turned-off skills and HUI's own
 API included. Real isolation means running the bot on a worker in a container.
@@ -3727,7 +3761,8 @@ explanations; classification alone never authorizes a retry. Bot Routines,
 Activity and Automations show the next retry or actionable *Needs attention*.
 
 **A bot's own routines.** Every bot's chat has a `routines` tool (SPEC.md,
-"Schedules are a CLI, and bots schedule their own routines"), in the
+"Schedules are a CLI, and bots schedule their own routines" and "Bots manage
+their own routines and triggers, in any turn"), in the
 `hui-bots-tools` extension beside `write_soul`, `set_profile` and
 `request_access` (`server/bots/durable-routines.ts`). Unlike those, the
 operator can turn it off: the catalog lists it as *Manage its own routines*, a
@@ -3740,7 +3775,9 @@ routines({
   action: "list" | "add" | "update" | "remove",
   routine?: string,            // update, remove: an id, or a name only one of its routines has
   name?: string,               // add (required), update; 1–200, unique among its routines
-  prompt?: string,             // add (required), update; 1–20,000
+  kind?: "prompt" | "script",  // add: prompt unless it says script; update: absent keeps the routine's own kind
+  prompt?: string,             // prompt kind: add (required), update; 1–20,000. A script routine has none
+  script?: string,             // script kind: add (required), update; 1–20,000 characters of JavaScript
   every?: string,              // "30m", "2h", "1d": a number and s, m, h or d, at least 1m
   cron?: string, timezone?: string, // five fields; timezone defaults to the gateway's (and on update to the cron's own)
   at?: string,                 // once, an ISO date and time
@@ -3753,19 +3790,28 @@ routines({
 - **Its own chat only.** It lists, changes and removes only the Automation tasks
   whose `sessionId` is its chat, whoever made them; another bot's or session's
   task answers as unknown, never touched and never named.
-- **Who started the turn.** `add` and `update` are refused in a turn another bot
-  started (`[from @…]`, any hop) or a trigger did (`[trigger: …]`, whose event
-  comes from outside HUI; the refusal names the trigger), judged by every input
-  of the run as `set_profile` judges it (the one that started it, `runPrompt`, and
-  any that joined it since, `runOrigins`: see **Every input of the run**), so a
-  turn that took such a message is refused too, the first one naming the
-  refusal; turns that only the operator, a routine or HUI's kickoff brought
-  input to may. An imported bot's first turn is refused too, until the operator
-  replies. `list` and `remove` work in any turn: they never make work.
+- **Any turn.** `add` and `update` judge nothing about where the turn came from:
+  the operator's, a routine's, HUI's kickoff, another bot's (`[from @…]`), a
+  session's agent's, a trigger's (`[trigger: …]`), a subagent's and an imported
+  bot's first turn all may add and change this bot's routines, and `list` and
+  `remove` work in any turn too. The cap, the unique name and the fields a
+  routine needs are what keep it from looping.
+- **A prompt or a script.** A routine is a prompt HUI sends the bot's chat, or a
+  script (`kind: "script"`, an [Automation](#get-__huiautomation) script
+  task) that runs its
+  JavaScript in one codemode sandbox with `tools.bash` in the chat's directory and
+  `hui.prompt(text)`, which sends at most one prompt. On `add`, `prompt` needs a
+  prompt and no `script`; `kind: "script"` needs a `script` and an empty prompt
+  (400 otherwise, as Automation refuses it). On `update`, absent `kind` keeps the
+  routine's own, switching kinds needs the new body with it, and every update
+  sends the whole routine — `kind` and its script or prompt included — so an
+  update never rewrites a script routine into a prompt task. `list` ends a
+  routine's line with `Prompt: …` or `Script: …`, one line of 160 characters.
 - **Limits.** Adding a routine, or resuming one, is refused while its chat has
   20 enabled routines (the operator's count too; the operator's own routes have
   no cap); `every` is at least a minute (cron fires at most once a minute
-  anyway); names are unique among its routines.
+  anyway); names are unique among its routines; a script is at most 20,000
+  characters, like a prompt.
 - **Recorded as its own.** What it adds carries `createdBy: { kind: "bot", botId,
   handle }`; the panel's Routines page, Automations and `hui schedule` show *made by
   @handle*.
@@ -3929,8 +3975,9 @@ or that worker's own endpoint relays the listener's report here). A name is
 1–60 characters on one line without `[`, `]` or `·`,
 unique per bot in any case; a summary carries no brackets of its own.
 `botTurnOrigin` reads a turn started this way as `{ kind: "trigger", name }`:
-`set_profile`, `write_soul` and the `routines` tool's `add` and `update` refuse
-it as they refuse other bots' turns, and an access request asked in it says
+`set_profile`, `write_soul` and `bot_admin` refuse
+it as they refuse other bots' turns (the `routines` and `triggers` tools take
+any turn), and an access request asked in it says
 "Asked while handling the trigger …".
 
 A trigger steers unless the operator selects `delivery: "followUp"`. A created
@@ -3999,15 +4046,56 @@ an unknown bot or trigger, 409 for a state that refuses it, 500 for storage.
 
 #### The bot's `triggers` tool
 
-`triggers({ action, trigger? })` lives in `hui-bots-tools` and reaches HUI's
-agent-tool handler as the calling chat's session (from a worker's host through
-the gateway's bridge): `list` and `remove` (`trigger`: its name or id) of that
-bot's own triggers, never another bot's, in any turn. Only the operator adds or
-changes triggers: a trigger's URL holds a secret that would pass through the
-model, and what its listener reports can be the operator's own messages. The
-tool has no `add` or `update`, and its handler refuses any other action (400). A
-trigger a bot added while bots still could (`createdBy: "bot"`) is listed as
-such. The tool is an ordinary switch of the Tools & skills page under Bots, on by default
+`triggers({ action, trigger?, name?, prompt?, delivery?, enabled?, cooldownSeconds?,
+filter? })` lives in `hui-bots-tools` and reaches HUI's agent-tool handler as the
+calling chat's session (from a worker's host through the gateway's bridge):
+`list`, `add`, `update`, `remove` and `rotate` of that bot's own triggers, never
+another bot's, in any turn — the operator's, another bot's, a routine's, a
+trigger's. `action` takes those five and nothing else; `trigger` (its name or
+id) names one for `update`, `remove` and `rotate` and is refused for `list` and
+`add`; the trigger's own fields are `name`, `prompt`, `delivery`, `enabled`,
+`cooldownSeconds` and `filter`, and any other parameter is 400
+(`triggers does not take …`). `add` needs a `name`; `update` with no field is
+400 (`Nothing to change.`); a filter key given `null` or `false` is cleared. The
+operator's limits hold for the tool too: 20 triggers a bot, one name each
+whatever its case, an archived bot refused (409) for every mutation and still
+able to `list` (SPEC.md, "Bots manage their own routines and triggers, in any
+turn"). `add` records `createdBy: "bot"`, which `list` and `update` show as
+*added by you*; `list` prints each trigger with its whole id
+(`- <name> (id <id>) · …`), so the bot can name it in a later call.
+
+**No `test` for the bot.** A sample event goes out at once, outside the cooldown
+and the hourly cap (`POST /__hui/bots/:id/triggers/:trigger/test`, the
+operator's). A trigger's own turn may use the tool, so a bot able to send one
+could wake itself in a loop that neither the cooldown nor the cap slows: `test`
+is the operator's route alone and the tool refuses it as an unknown action.
+
+**Where the URL goes.** A trigger's URL holds its only secret: HUI stores its
+SHA-256 and never the token. For a bot whose chat runs on this machine, `add` and
+`rotate` write `{ triggers: [{ id, name, url }] }` to `trigger-hooks.json` in the
+bot's own folder (`BOTS_DIR/<id>`, mode 0600, the folder 0700; `trigger-hooks.ts`)
+and the tool's text names that file and its mode, never the URL or its token. The
+operator's own `POST /__hui/bots/:id/triggers` and
+`POST /__hui/bots/:id/triggers/:trigger/token` write the same file, beside the
+token they return once; a trigger that existed before the file did has no entry
+in it until it is rotated. `update` that renames a trigger renames its entry and
+keeps its URL; `remove` drops it. Mode 0600 is per user: it keeps the token out
+of the model's text, not out of a bot that can run commands as the operator
+(tools are the boundary, not a sandbox), and the file is written one read and
+write at a time per bot, so two creates at once keep both entries. A bot on a
+worker keeps its home on that machine, which HUI has no
+channel to write files over: no file is written and the tool's text carries that
+machine's URL once (or the worker's `error`, with no URL). The base URL a saved
+entry is built from is the address the gateway's state records for this process
+(a wildcard host answered on loopback) or, when the backend runs inside
+`npm run dev` or its preview server and records none, that server's own loopback
+origin. A gateway that cannot
+name its own base URL knows only the hook's path, and says so, handing over that
+path once; a file it could not write hands the URL over once the same way,
+saying it was not saved. The trigger itself
+stands either way. A report to the URL then wakes the bot as any listener's does,
+and a script routine the bot added reads the file with `tools.bash` and reports
+to it. The tool is an ordinary switch of the Tools & skills page under Bots, on by default
 and not powerful; turned off, the bridge refuses it as any tool that is off.
 
 ### Tagging bots
@@ -4148,12 +4236,13 @@ first conversation and `write_soul` work there, and `GET`/`PUT
 /__hui/bots/:id/soul` and calls read and write it through the host
 (`bot.soul.read`, `bot.soul.write`); 503 naming the worker while it is offline. A
 bot created without a soul has its first turn started through its remote
-session, like any message. `set_profile` and the `routines` and `triggers` tools
-reach this gateway through the agent-tool bridge as the bot's session, with who brought each
-input of its run as the worker's host saw them (`runOrigins`), so the origin
-checks here count a trigger's or another bot's follow-up that joined a running
+session, like any message. `set_profile`, `bot_admin`, the `routines` tool and the
+`triggers` tool reach this gateway through the agent-tool bridge as the bot's session,
+with who brought each input of its run as the worker's host saw them (`runOrigins`), so
+the gated tools' checks here count a trigger's or another bot's follow-up that joined a running
 turn in the worker's runtime, which the session's `runPrompt` here doesn't
-name. `write_soul` runs on the worker, whose host checks every input of the run
+name (the `routines` and `triggers` tools take any turn and judge nothing about where it
+came from, so they read the fields beside it and never `runOrigins`). `write_soul` runs on the worker, whose host checks every input of the run
 from the chat there. A remote bot's `soul` in a list is what the
 worker last said, read in the background when its chat's state changes (known
 at once after a create or a `PUT`), never a request per list.
@@ -4865,8 +4954,9 @@ Idempotent: opening an already-open session must not spawn a second pi. For a
 session with a `piSessionFile`, the runtime resumes it so the old conversation
 appears.
 
-The browser waits up to 20 seconds for response headers, not for the whole
-transcript to download. Its JSON reader fails after 40 seconds without any body
+The browser waits for an open's response headers five seconds on its first attempt, then ten and twenty seconds
+on the two retries that follow an unanswered or transiently failed one (502, 503 or 504), ten and thirty seconds
+apart. It never waits for the whole transcript to download: its JSON reader fails after 40 seconds without any body
 bytes and shows a recoverable load error with **Try again**. Progressing downloads
 may take longer. Replacing or discarding a view cancels its unfinished read,
 without stopping the runtime. The gateway skips JSON encoding for a client that
@@ -6449,7 +6539,10 @@ terminal streams. The gateway requires exactly one supported integer `proto` que
   pre-release margin. Each tab's `quarantined` says whether input may still
   execute; `inputOutcome`, when present, is `{ cancelled, dropped, uncertain, releaseUnconfirmed }`.
   The pane reports this outcome in its existing notice, independently per tab.
-- `{ type: "action", tabId, text, point?, at }` for each agent browser action.
+- `{ type: "action", tabId, kind?, text, point?, at }` for each agent browser action.
+  `kind` names the step kind — the browser action (`open`, `navigate`, `snapshot`,
+  `screenshot`, …) or the `act` kind (`click`, `type`, `select`, `scroll`, `wait`, …) —
+  so the UI can draw the step's icon; an older gateway leaves it out.
   `text` summarizes it (for example `Clicked e2 (button "Greet")`) and never
   contains typed text; `point` is the viewport CSS pixel of a click or hover.
   On connect, the conversation's latest action is sent once right after the
@@ -7180,6 +7273,14 @@ tool. Each artifact carries a caller-chosen stable slug `id` (1–64 characters,
 artifact in place, increments its `version`, and notifies open session views
 immediately. Records persist in `~/.config/hui/artifacts.json` and are removed
 when their conversation is deleted.
+
+The `artifact` tool's guidance tells the agent the panel is the operator's live
+view of the session, and asks it for a `status` markdown artifact — the goal,
+the plan and what is running now — upserted at each milestone; the PR-lead,
+Autonomous and chief-mode protocols repeat that instruction. The per-request
+`hui_artifacts` prompt section described above lists the conversation's
+artifacts with their freshness so the agent keeps them current, including after
+a compaction.
 
 | Tool | Contract |
 |---|---|

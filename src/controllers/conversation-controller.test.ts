@@ -14,7 +14,7 @@ const fake = vi.hoisted(() => ({
   metricReads: [] as { session: string; resolve: (value: ModelMetricSession) => void }[],
   thinking: [] as { id: string; level: string; resolve: (level: string) => void }[],
   fast: [] as { id: string; fast: boolean; resolve: (fast: boolean) => void }[],
-  opens: [] as { id: string; signal?: AbortSignal; resolve: (status: SessionStatus, snapshot?: Partial<SessionSnapshot>) => void; reject: (error: unknown) => void }[],
+  opens: [] as { id: string; signal?: AbortSignal; headerTimeoutMs?: number; resolve: (status: SessionStatus, snapshot?: Partial<SessionSnapshot>) => void; reject: (error: unknown) => void }[],
   prompts: [] as { id: string; text: string; mode: string }[],
   streams: [] as { id: string; handlers: SessionStreamHandlers; heldRevision?: number; stopped: boolean }[],
   saved: new Map<string, SavedConversation>(),
@@ -31,9 +31,10 @@ vi.mock("../api/sessions.ts", () => ({
   setSessionModel: (id: string, provider: string, modelId: string) => new Promise((resolve) => fake.modelChanges.push({ id, provider, modelId, resolve })),
   sendPrompt: async (id: string, text: string) => { fake.prompts.push({ id, text, mode: "prompt" }); return { duplicate: false }; },
   followUpSession: async (id: string, text: string) => { fake.prompts.push({ id, text, mode: "follow-up" }); return { duplicate: false }; },
-  openSession: (id: string, signal?: AbortSignal) => new Promise((resolve, reject) => fake.opens.push({
+  openSession: (id: string, signal?: AbortSignal, headerTimeoutMs?: number) => new Promise((resolve, reject) => fake.opens.push({
     id,
     signal,
+    headerTimeoutMs,
     reject,
     resolve: (status, snapshot = {}) => resolve({
       session: { id, status },
@@ -196,6 +197,7 @@ test("a stalled open is retried instead of asking for a reload", async () => {
     const opening = controller.open("s1");
     await vi.advanceTimersByTimeAsync(0);
     assert.equal(fake.opens.length, 1);
+    assert.equal(fake.opens[0]?.headerTimeoutMs, 5_000, "the first attempt gets five seconds");
     fake.opens[0]?.reject(new GatewayHttpError(503, "The gateway is starting."));
     await vi.advanceTimersByTimeAsync(0);
     assert.match(controller.connectionNote, /Trying again in 10 seconds/u);
@@ -203,6 +205,7 @@ test("a stalled open is retried instead of asking for a reload", async () => {
     assert.equal(fake.opens.length, 1, "the retry waits the full ten seconds");
     await vi.advanceTimersByTimeAsync(1);
     assert.equal(fake.opens.length, 2, "a busy gateway gets the same request again");
+    assert.equal(fake.opens[1]?.headerTimeoutMs, 10_000, "the retry is given twice as long to answer");
     assert.equal(controller.connectionNote, "", "the next attempt is in flight");
 
     fake.opens[1]?.reject(new GatewayHttpError(503, "The gateway is still starting."));
@@ -212,6 +215,7 @@ test("a stalled open is retried instead of asking for a reload", async () => {
     assert.equal(fake.opens.length, 2, "the second retry waits the full thirty seconds");
     await vi.advanceTimersByTimeAsync(1);
     assert.equal(fake.opens.length, 3);
+    assert.equal(fake.opens[2]?.headerTimeoutMs, 20_000, "the last attempt gets twenty seconds");
 
     fake.opens[2]?.resolve("idle");
     await opening;
@@ -220,6 +224,31 @@ test("a stalled open is retried instead of asking for a reload", async () => {
     assert.equal(errors.length, 0);
     assert.deepEqual(fake.streams.map(({ id }) => id), ["s1"]);
     assert.equal(controller.connectionNote, "");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("an open that never answers stops after its third, twenty-second window", async () => {
+  vi.useFakeTimers();
+  try {
+    const { controller } = conversation({ selected: { id: "s1" } as SessionView });
+    const opening = controller.open("s1");
+    const windows = [5_000, 10_000, 20_000];
+    const waits = [10_000, 30_000];
+    for (const [attempt, window] of windows.entries()) {
+      await vi.advanceTimersByTimeAsync(0);
+      assert.equal(fake.opens.length, attempt + 1);
+      assert.equal(fake.opens[attempt]?.headerTimeoutMs, window);
+      fake.opens[attempt]?.reject(new DOMException(`HUI did not answer within ${window / 1_000} s. Check the connection and try again.`, "TimeoutError"));
+      if (waits[attempt] !== undefined) await vi.advanceTimersByTimeAsync(waits[attempt]);
+    }
+    await opening;
+    assert.equal(fake.opens.length, 3, "a fourth attempt is not made");
+    assert.equal(controller.opening, false);
+    assert.equal(controller.connection, "stopped");
+    assert.match(controller.openError, /HUI did not answer within 20 s/u);
+    assert.deepEqual(fake.streams.map(({ id }) => id), []);
   } finally {
     vi.useRealTimers();
   }

@@ -26,6 +26,17 @@ test("artifact tool definition is exposed by huiToolDefinitions with upsert, lis
   assert.match(tool.description, /artifact/iu);
 });
 
+test("the artifact tool's guidelines tell the agent to keep a status artifact current, upserted in the Artifacts panel", () => {
+  const tool = huiToolDefinitions().find(({ name }) => name === "artifact");
+  assert.ok(tool);
+  const guidelines = (tool.promptGuidelines ?? []).join("\n");
+  assert.match(guidelines, /the operator follows its status from the Artifacts panel without reading the transcript/u);
+  assert.match(guidelines, /publish a `status` markdown artifact/u);
+  assert.match(guidelines, /`upsert` the same `id` at each milestone/u);
+  assert.match(guidelines, /so no artifact is left describing finished work as still running/u);
+  assert.match(guidelines, /stable slug `id` \(such as "pr", "status", "architecture", "poc", "preview"\)/u);
+});
+
 test("ArtifactStore creates, partially updates, persists, reloads, lists and removes artifacts", async () => {
   const dir = await makeTempDir("hui-artifacts-");
   const file = join(dir, "artifacts.json");

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { beforeEach, test, vi } from "vitest";
 import * as sessionsApi from "./api/sessions.ts";
-import type { RuntimeCompaction, RuntimeQuestion, SessionGroup, SessionView, SubagentTaskView } from "./api/sessions.ts";
+import type { RuntimeCompaction, RuntimeModel, RuntimeQuestion, SessionGroup, SessionView, SubagentTaskView } from "./api/sessions.ts";
 import type { PowerStatus } from "./api/schema/power.ts";
 import type { ConnectorView } from "./api/connectors.ts";
 import type { ComposerController } from "./controllers/composer-controller.ts";
 import type { ConversationController } from "./controllers/conversation-controller.ts";
+import type { FactoryController } from "./controllers/factory-controller.ts";
 import type { LaunchController } from "./controllers/launch-controller.ts";
 import type { SessionsController } from "./controllers/sessions-controller.ts";
 import type { SettingsController } from "./controllers/settings-controller.ts";
@@ -40,6 +41,8 @@ const launchApi = vi.hoisted(() => ({
   /** What the gateway answers a launch with, when a test needs it to refuse. */
   failure: undefined as unknown,
 }));
+/** Every pipeline read the shell makes, with the query it carried. */
+const factoryApi = vi.hoisted(() => ({ pipelineQueries: [] as Record<string, unknown>[] }));
 
 vi.mock("./api/sessions.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./api/sessions.ts")>(),
@@ -84,6 +87,14 @@ vi.mock("./api/control-surfaces.ts", async (importOriginal) => ({
   },
 }));
 
+vi.mock("./api/factory.ts", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./api/factory.ts")>(),
+  fetchFactoryPipelines: async (query: Record<string, unknown> = {}) => {
+    factoryApi.pipelineQueries.push(query);
+    return { pipelines: [] };
+  },
+}));
+
 type Shell = {
   embeddedPane: boolean;
   paneVisible: boolean;
@@ -106,6 +117,7 @@ type Shell = {
   composer: ComposerController;
   conversation: ConversationController;
   control: SettingsController;
+  factory: FactoryController;
   sessions: SessionsController;
   work: WorkLayoutController;
   launcher: LaunchController;
@@ -115,6 +127,7 @@ type Shell = {
   connectedCallback: () => void;
   disconnectedCallback: () => void;
   scheduleUpdate: () => void;
+  requestUpdate: () => void;
   updated: (changed: Map<string, unknown>) => void;
   willUpdate: (changed: Map<string, unknown>) => void;
   render: () => unknown;
@@ -139,6 +152,8 @@ type Shell = {
   transcriptWindowStart: number | undefined;
   continueRun: () => void;
   rename: (title: string) => void;
+  onPaneModel: (event: Event) => void;
+  workViewModel: () => { provider: string; name: string } | undefined;
   paneId: string;
   paneBot: Omit<HomeBot, "onTogglePanel"> | undefined;
   onPaneRunStatus: ((state: RunStatusProps | undefined) => void) | undefined;
@@ -152,6 +167,9 @@ const shell = () => new HuiApp() as unknown as Shell;
 /** Lets every promise chain already queued run, without waiting on a wall-clock delay. */
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const session = (id: string, extra: Partial<SessionView> = {}) => ({ id, title: "Build", status: "idle", ...extra }) as SessionView;
+/** A session group: its directory, and the Factory repository it names when it names one of its own. */
+const group = (label: string, cwd: string, factoryCwd?: string): SessionGroup =>
+  ({ label, cwd, sessions: [], ...(factoryCwd ? { factory: { cwd: factoryCwd } } : {}) });
 const pane = { id: "pane-1", sessionId: "s1" };
 const presented = { active: true, visible: true, narrow: false, split: true };
 /** The run a bot's pane reports, as the shell reads it: only the fields its dot and its panel use. */
@@ -192,6 +210,7 @@ beforeEach(() => {
   launchApi.created = [];
   launchApi.checkouts = [];
   launchApi.failure = undefined;
+  factoryApi.pipelineQueries = [];
   vi.stubGlobal("document", { querySelector: () => null, querySelectorAll: () => [] });
   vi.stubGlobal("HTMLDialogElement", class {});
 });
@@ -800,6 +819,97 @@ test("a session's address focuses the pane that already shows it instead of givi
   app.navigate({ kind: "session", id: "third" });
   assert.deepEqual(sessionPanes(app.work.layout!).map(({ sessionId }) => sessionId), ["first", "third"]);
   assert.equal(app.work.layout!.activePaneId, "p2");
+});
+
+test("Settings → Factory and the Factory page read the pipelines for the repository each group names", async () => {
+  vi.stubGlobal("window", {
+    location: { pathname: "/settings/factory", search: "", hash: "" },
+    history: { state: {}, pushState: () => {}, replaceState: () => {} },
+    addEventListener: () => {}, removeEventListener: () => {},
+  });
+  const app = shell();
+  app.renderRoot = { querySelector: () => null };
+  const internals = app as unknown as Record<string, unknown>;
+  internals["loadSettingsData"] = () => {};
+  app.control.settings = { ...app.control.settings, labs: { ...app.control.settings.labs, factory: true } };
+  app.sessions.groups = [group("Factory", "/work/factory", "/repo"), group("Sandbox", "/sandbox-repo")];
+
+  app.applyNavigation({ kind: "settings", page: "factory" });
+  await settle();
+  await settle();
+  assert.deepEqual(factoryApi.pipelineQueries, [{}, { cwd: "/repo" }, { cwd: "/sandbox-repo" }],
+    "Settings names every repository its groups use, after the global layers");
+
+  // The Factory page reads the same layers, for the pipeline pickers reachable from it: the New Agent Lane modal and the
+  // Send to Factory dialog list what these reads resolved, so a repository's own pipeline is offered there too.
+  factoryApi.pipelineQueries = [];
+  app.applyNavigation({ kind: "page", page: HUI_PAGES.find((page) => page.id === "factory")! });
+  await settle();
+  await settle();
+  assert.deepEqual(factoryApi.pipelineQueries, [{}, { cwd: "/repo" }, { cwd: "/sandbox-repo" }],
+    "the Factory page reads the global layers and every group repository");
+  app.factory.stop();
+});
+
+test("a Factory screen entered before the session registry arrives reads its repositories once the groups land", async () => {
+  // A fresh load of /settings/factory runs `syncFromLocation` before the session list, so the page's first read names the
+  // global layers alone; the groups arriving read every repository they name, and a steady page reads none of it again.
+  vi.stubGlobal("window", {
+    location: { pathname: "/settings/factory", search: "", hash: "" },
+    history: { state: {}, pushState: () => {}, replaceState: () => {} },
+    addEventListener: () => {}, removeEventListener: () => {},
+  });
+  const app = shell();
+  app.renderRoot = { querySelector: () => null };
+  const internals = app as unknown as Record<string, unknown>;
+  internals["loadSettingsData"] = () => {};
+  app.control.settings = { ...app.control.settings, labs: { ...app.control.settings.labs, factory: true } };
+
+  app.applyNavigation({ kind: "settings", page: "factory" });
+  await settle();
+  await settle();
+  assert.deepEqual(factoryApi.pipelineQueries, [{}], "the page opens before any group is known");
+
+  factoryApi.pipelineQueries = [];
+  app.sessions.groups = [group("Factory", "/work/factory", "/repo")];
+  app.willUpdate(new Map());
+  await settle();
+  await settle();
+  assert.deepEqual(factoryApi.pipelineQueries, [{}, { cwd: "/repo" }], "the repository the group names is read as soon as it lands");
+
+  factoryApi.pipelineQueries = [];
+  app.willUpdate(new Map());
+  await settle();
+  assert.deepEqual(factoryApi.pipelineQueries, [], "a steady page reads nothing again");
+  app.factory.stop();
+});
+
+test("a Factory page in front while the Labs key is still off reads nothing, and reads once the key arrives", async () => {
+  vi.stubGlobal("window", {
+    location: { pathname: "/settings/factory", search: "", hash: "" },
+    history: { state: {}, pushState: () => {}, replaceState: () => {} },
+    addEventListener: () => {}, removeEventListener: () => {},
+  });
+  const app = shell();
+  app.renderRoot = { querySelector: () => null };
+  const internals = app as unknown as Record<string, unknown>;
+  internals["loadSettingsData"] = () => {};
+  app.control.settings = { ...app.control.settings, labs: { ...app.control.settings.labs, factory: false } };
+  app.sessions.groups = [group("Factory", "/work/factory", "/repo")];
+
+  app.applyNavigation({ kind: "settings", page: "factory" });
+  await settle();
+  app.willUpdate(new Map());
+  await settle();
+  assert.deepEqual(factoryApi.pipelineQueries, [], "a closed preview makes no Factory request");
+
+  // Boot reads Settings after the page is already in front: the read the closed key skipped is not remembered as done.
+  app.control.settings = { ...app.control.settings, labs: { ...app.control.settings.labs, factory: true } };
+  app.willUpdate(new Map());
+  await settle();
+  await settle();
+  assert.deepEqual(factoryApi.pipelineQueries, [{}, { cwd: "/repo" }], "the repositories are read as soon as the key is on");
+  app.factory.stop();
 });
 
 test("Escape on the shell's frame closes the mobile drawer", () => {
@@ -1581,4 +1691,48 @@ test("a conversation's composer offers the live call, and what the operator type
   app.composerProps().onSendPrompt("a normal prompt", [], "prompt");
   await settle();
   assert.deepEqual(said, ["look at the third one"], "not this conversation's call");
+});
+
+test("an embedded chat pane reports its model to the shell, which hands the Work pane one object per session", () => {
+  const host = shell();
+  host.conversation.select(session("s1"));
+  host.work.layout = singleSessionLayout("s1");
+
+  // The chat pane runs its own conversation controller: it tells the shell when the provider or the name changed.
+  const opus = { provider: "anthropic", name: "Opus 4.5", thinkingLevels: ["low", "high"] } as RuntimeModel;
+  const chat = shell();
+  chat.embeddedPane = true;
+  chat.paneSessionId = "s1";
+  chat.renderRoot = { querySelector: () => null };
+  const sent: CustomEvent[] = [];
+  (chat as unknown as EventTarget).dispatchEvent = (event: Event) => {
+    if (event.type === "hui-pane-model") sent.push(event as CustomEvent);
+    return true;
+  };
+  chat.conversation.currentModel = opus;
+  chat.updated(new Map());
+  assert.equal(sent.length, 1, "the pane reports its model once it has one");
+  assert.deepEqual(sent[0]!.detail, { sessionId: "s1", model: { provider: "anthropic", name: "Opus 4.5" } });
+  // Every snapshot hands over a fresh object: the same provider and name is not a change.
+  chat.conversation.currentModel = { ...opus };
+  chat.updated(new Map());
+  assert.equal(sent.length, 1, "a new snapshot of the same model stays quiet");
+
+  let redraws = 0;
+  host.requestUpdate = () => { redraws += 1; };
+  host.onPaneModel(sent[0]!);
+  const first = host.workViewModel();
+  assert.deepEqual(first, { provider: "anthropic", name: "Opus 4.5" }, "the shell holds the provider and the name alone");
+  assert.equal(redraws, 1);
+  host.onPaneModel(Object.assign(new Event("hui-pane-model"), { detail: sent[0]!.detail }));
+  assert.equal(redraws, 1, "a repeated model does not redraw the Work pane");
+  assert.equal(host.workViewModel(), first, "and the Work pane is handed the very same object");
+
+  chat.conversation.currentModel = { provider: "openai", name: "GPT-5", thinkingLevels: ["low"] } as RuntimeModel;
+  chat.updated(new Map());
+  assert.equal(sent.length, 2, "a different model is reported");
+  host.onPaneModel(sent[1]!);
+  assert.equal(redraws, 2);
+  assert.deepEqual(host.workViewModel(), { provider: "openai", name: "GPT-5" });
+  assert.notEqual(host.workViewModel(), first, "the Work pane redraws with the new model");
 });

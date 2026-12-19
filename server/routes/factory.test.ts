@@ -1023,6 +1023,66 @@ test("answering a decision card puts its lane back to work, idempotently and wit
   assert.equal((await handle(request("GET", `/__hui/factory/decisions/${dismissed.id}/answer`)))?.status, 405);
 });
 
+test("answering an escalation card with abort refuses a risky worktree with the close route's 409 and writes nothing", async () => {
+  const { handle, store } = harness();
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Abort with work to lose", prompt: "Escalate, then abort.", cwd: repo })));
+  const worktree = lane.worktree!;
+  await writeFile(join(worktree.path, "notes.txt"), "committed in the lane\n", "utf8");
+  for (const args of [["add", "."], ["commit", "-q", "-m", "lane work"]]) {
+    assert.equal((await runGit(worktree.path, args)).code, 0, args.join(" "));
+  }
+  const card = await store.escalate({ laneId: lane.id, reason: "The retry budget is spent." });
+  const before = await store.read();
+
+  const risky = refused(await handle(request("POST", `/__hui/factory/decisions/${card.id}/answer`, { optionId: "abort" })), 409, "worktree-risk");
+  assert.match(risky.error, /uncommitted or unpushed/u);
+  assert.deepEqual(risky.risks, ["unpushed"]);
+  assert.equal(risky.worktree?.unpushedCommits, 1);
+  assert.equal(risky.worktree?.dirty, false);
+  assert.equal(await exists(worktree.path), true, "nothing is removed while the lane stays open");
+
+  const after = await store.read();
+  assert.equal(after.revision, before.revision + 1, "the guard wrote only its own tier-3 card");
+  const stillOpen = after.lanes.find((each) => each.id === lane.id)!;
+  assert.equal(stillOpen.status, "waiting_decision");
+  assert.equal(stillOpen.closedAt, undefined, "the lane is not closed");
+  assert.equal(after.decisions.find((each) => each.id === card.id)!.status, "open", "the abort card is unanswered");
+  assert.equal(after.decisions.find((each) => each.id === card.id)!.answer, undefined);
+  const guardCards = after.decisions.filter((each) => each.impact.headline === "Lane worktree has work to lose");
+  assert.equal(guardCards.length, 1, "the guard raised its tier-3 card");
+  assert.equal(guardCards[0]!.kind, "escalation");
+});
+
+test("a safe abort closes the lane, removes its checkout keeping the branch, and carries no cleanup", async () => {
+  const { handle, store } = harness();
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Abort with nothing to lose", prompt: "Escalate, then abort.", cwd: repo })));
+  const worktree = lane.worktree!;
+  await store.recordArtifact({ laneId: lane.id, stageId: "plan", kind: "pr", label: "Draft PR", href: "https://example.invalid/pr/2" });
+  const card = await store.escalate({ laneId: lane.id, reason: "The retry budget is spent." });
+  const other = await store.raiseDecision({
+    laneId: lane.id,
+    kind: "question",
+    impact: { headline: "Another card", detail: "Left open by the close." },
+    options: [{ id: "later", label: "Later" }],
+  });
+
+  const closed = await handle(request("POST", `/__hui/factory/decisions/${card.id}/answer`, { optionId: "abort" }));
+  assert.equal(closed?.status, 200);
+  expectSchema(FactoryAnswerDecisionResponse, closed?.body);
+  assert.deepEqual(Object.keys(closed!.body as Record<string, unknown>).sort(), ["decision", "lane"], "the answer carries no cleanup");
+  const answered = closed!.body as FactoryAnswerDecisionResponse;
+  assert.equal(answered.decision.status, "answered");
+  assert.deepEqual(answered.decision.answer?.optionId, "abort");
+  assert.equal(answered.lane.status, "closed");
+  assert.ok(answered.lane.closedAt);
+  assert.equal(await exists(worktree.path), false, "the guarded cleanup removed the checkout");
+  assert.notEqual((await runGit(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${worktree.branch}`])).code, 0, "a lane that opened a pull request deletes its branch");
+  const after = await store.read();
+  assert.equal(after.decisions.find((each) => each.id === other.id)!.status, "dismissed", "the cards the close left open are dismissed");
+  const note = after.artifacts.find((artifact) => artifact.kind === "note" && artifact.label === "Lane closed");
+  assert.match(note?.content ?? "", /Dismissed 1 open decision card/u);
+});
+
 test("the pipelines route lists the built-in, the user files and the repository file", async () => {
   const { handle, dir, store } = harness();
   await mkdir(join(dir, "pipelines"), { recursive: true });
@@ -1250,6 +1310,74 @@ test("the selector takes the pool from the request, the group's binding or the p
   refused(await handle(request("POST", "/__hui/factory/worker-pools/select", 7)), 400, "invalid-request");
 });
 
+/** Run `body` with the home folder pointed at `home`, as the logged-in operator's is. */
+async function withHome(home: string, body: () => Promise<void>): Promise<void> {
+  const previous = process.env["HOME"];
+  process.env["HOME"] = home;
+  try {
+    await body();
+  } finally {
+    if (previous === undefined) delete process.env["HOME"];
+    else process.env["HOME"] = previous;
+  }
+}
+
+test("a folder the picker displays as `~/…/` is resolved by the lane, pipeline and selector routes", async () => {
+  const { handle } = harness();
+  const home = join(root, "picker-home");
+  const homeRepo = join(home, "Projects", "HUI");
+  // The Folder picker suggests `~/Projects/HUI/`: a `~` for the home folder and the directory's trailing slash.
+  const picked = "~/Projects/HUI/";
+  await mkdir(join(homeRepo, ".hui"), { recursive: true });
+  await writeFile(join(homeRepo, ".hui", "factory.yaml"), [
+    "name: repo-flow",
+    "worker_pool: builders",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "",
+  ].join("\n"), "utf8");
+  await handle(request("PUT", "/__hui/factory/worker-pools", {
+    pools: [
+      { name: "default", workers: ["local"], strategy: "pinned" },
+      { name: "builders", workers: ["box"], strategy: "pinned" },
+    ],
+  }));
+  try {
+    await withHome(home, async () => {
+      // The repository's own pipeline file is read from the directory the `~` names.
+      const listed = (await handle(request("GET", "/__hui/factory/pipelines", undefined, { query: { cwd: picked } })))!.body as FactoryPipelineListResponse;
+      assert.deepEqual(listed.pipelines.filter((pipeline) => pipeline.source === "repo").map((pipeline) => pipeline.name), ["repo-flow"]);
+
+      const selection = (await handle(request("POST", "/__hui/factory/worker-pools/select", { pipeline: "repo-flow", cwd: picked })))!.body as WorkerSelection;
+      assert.equal(selection.pool, "builders", "the named pipeline is read from the repository file at the resolved directory");
+      assert.equal(selection.worker.id, "box");
+
+      const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", {
+        title: "Picked folder",
+        prompt: "Work in the folder the picker offered.",
+        cwd: picked,
+        pipeline: "repo-flow",
+        worktree: false,
+      })));
+      assert.equal(lane.repoDir, homeRepo, "the lane records the directory the `~` stands for, never the display path");
+      assert.equal(lane.cwd, homeRepo);
+      assert.equal(lane.workerPool, "builders", "the lane's pipeline is the repository file read at the resolved directory");
+
+      // A folder that is not there is the request's own 400, naming the directory it resolved to.
+      const missing = refused(await handle(request("POST", "/__hui/factory/lanes", {
+        title: "Wrong folder",
+        prompt: "Nothing to work in.",
+        cwd: "~/Projects/Missing/",
+        worktree: false,
+      })), 400, "invalid-request");
+      assert.equal(missing.error, `No such directory: ${join(home, "Projects", "Missing")}`);
+    });
+  } finally {
+    await rm(join(root, "picker-home"), { recursive: true, force: true });
+  }
+});
+
 test("the factory routes answer only their own paths and refuse a wrong method", async () => {
   const { handle } = harness();
   for (const [method, path] of [
@@ -1265,6 +1393,7 @@ test("the factory routes answer only their own paths and refuse a wrong method",
     ["GET", "/__hui/factory/decisions/missing/answer"],
     ["GET", "/__hui/factory/draft-spec"],
     ["POST", "/__hui/factory/drafts/missing"],
+    ["GET", "/__hui/factory/drafts/missing/dismiss"],
     ["POST", "/__hui/factory/followups"],
     ["GET", "/__hui/factory/followups/missing/promote"],
     ["GET", "/__hui/factory/followups/missing/dismiss"],
@@ -1307,6 +1436,7 @@ test("every factory route answers 409 naming labs.factory while the Labs key is 
     ["POST", "/__hui/factory/decisions/missing/answer"],
     ["POST", "/__hui/factory/draft-spec"],
     ["GET", "/__hui/factory/drafts/missing"],
+    ["POST", "/__hui/factory/drafts/missing/dismiss"],
     ["GET", "/__hui/factory/followups"],
     ["POST", "/__hui/factory/followups/missing/promote"],
     ["POST", "/__hui/factory/followups/missing/dismiss"],
@@ -1441,6 +1571,7 @@ test("pausing, resuming, steering and taking over a lane answer its ledger and i
   expectSchema(FactoryLaneSteerResponse, steered?.body);
   assert.equal(leaderPrompts.at(-1), "Focus on the tests.");
   assert.deepEqual((steered!.body as FactoryLaneSteerResponse).lane, before.lane, "steering leaves the ledger lane as it was");
+  assert.equal((steered!.body as FactoryLaneSteerResponse).queued, false, "an idle leader took the steer itself");
 
   // Takeover pauses the lane and names the conversation an operator opens.
   const taken = await handle(request("POST", `/__hui/factory/lanes/${lane.id}/takeover`, {}));
@@ -1474,6 +1605,17 @@ test("pausing, resuming, steering and taking over a lane answer its ledger and i
   assert.equal((await handle(request("POST", `/__hui/factory/lanes/${finished.id}/close`, {})))?.status, 200);
   refused(await handle(request("POST", `/__hui/factory/lanes/${finished.id}/steer`, { text: "still there?" })), 409, "conflict");
   refused(await handle(request("POST", `/__hui/factory/lanes/${finished.id}/pause`, {})), 409, "conflict");
+});
+
+test("steering a lane whose leader conversation is mid-turn answers that the text was queued", async () => {
+  const STEER = "Check the failing login test first.";
+  // The leader's run is in flight: the delivery queues behind it, and the answer says the text waited for it.
+  const { handle } = harness({ deliver: async () => "queued" });
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Busy leader", prompt: "Do the work.", cwd: repo, worktree: false })));
+  const steered = await handle(request("POST", `/__hui/factory/lanes/${lane.id}/steer`, { text: STEER }));
+  assert.equal(steered?.status, 200);
+  expectSchema(FactoryLaneSteerResponse, steered?.body);
+  assert.equal((steered!.body as FactoryLaneSteerResponse).queued, true, "the operator is told the steer waits for the end of the turn");
 });
 
 test("steering a lane whose leader conversation cannot take the message is a conflict, never a 500", async () => {
@@ -1518,6 +1660,92 @@ test("draft-spec compiles a session through the injected compiler and drafts rea
   assert.equal(after.status, "pending", "reading a draft neither claims nor dismisses it");
   assert.equal(after.claimedAt, undefined);
   refused(await handle(request("GET", "/__hui/factory/drafts/missing")), 404, "not-found");
+});
+
+test("the state snapshot lists pending drafts newest first without their full spec, and dismissing one settles it", async () => {
+  let clock = Date.parse("2026-03-01T12:00:00.000Z");
+  const { handle, store } = harness({ now: () => new Date((clock += 1_000)) });
+
+  const older = await store.createDraft({
+    title: "Older draft",
+    spec: "  First line\n\n\tSecond   line  ",
+    group: "default",
+    sourceSessionId: "sess-old",
+  });
+  const claimed = await store.createDraft({
+    title: "Claimed draft",
+    spec: "# Claimed\n\nAlready launched.",
+    group: "default",
+  });
+  const launched = await handle(request("POST", "/__hui/factory/lanes", {
+    draftId: claimed.id,
+    cwd: repo,
+    worktree: false,
+  }));
+  assert.equal(launched?.status, 200);
+
+  const dismissedSeed = await store.createDraft({
+    title: "Already dismissed",
+    spec: "Dropped before snapshot.",
+    group: "ops",
+  });
+  await store.dismissDraft({ draftId: dismissedSeed.id });
+
+  const newer = await store.createDraft({
+    title: "Newer draft",
+    spec: `${"word ".repeat(80)}tail`,
+    group: "ops",
+    pipeline: "default-sdlc",
+    pool: "default",
+    sourceSessionId: "sess-new",
+  });
+
+  const snapshot = await handle(request("GET", "/__hui/factory/state"));
+  assert.equal(snapshot?.status, 200);
+  expectSchema(FactoryStateResponse, snapshot?.body);
+  const state = snapshot!.body as FactoryStateResponse;
+  assert.deepEqual(state.drafts.map((each) => each.id), [newer.id, older.id], "pending drafts arrive newest first, without claimed or dismissed ones");
+
+  const [first, second] = state.drafts;
+  assert.equal(first!.title, "Newer draft");
+  assert.equal(first!.group, "ops");
+  assert.equal(first!.pipeline, "default-sdlc");
+  assert.equal(first!.pool, "default");
+  assert.equal(first!.sourceSessionId, "sess-new");
+  assert.equal(first!.createdAt, newer.createdAt);
+  assert.ok(first!.preview.endsWith("…"), "a long spec is clipped with an ellipsis");
+  assert.ok(first!.preview.length <= 241);
+  assert.equal("spec" in first!, false, "the state snapshot never carries a draft's full spec");
+
+  assert.equal(second!.title, "Older draft");
+  assert.equal(second!.preview, "First line Second line");
+  assert.equal(second!.group, "default");
+  assert.equal(second!.sourceSessionId, "sess-old");
+  assert.equal("pipeline" in second!, false);
+  assert.equal("pool" in second!, false);
+  assert.equal("spec" in second!, false);
+
+  // Dismissing a pending draft settles it, removes it from the snapshot, and is idempotent on repeat.
+  const firstDismiss = await handle(request("POST", `/__hui/factory/drafts/${older.id}/dismiss`, {}));
+  assert.equal(firstDismiss?.status, 200);
+  expectSchema(FactoryDraftResponse, firstDismiss?.body);
+  const settled = (firstDismiss!.body as FactoryDraftResponse).draft;
+  assert.equal(settled.id, older.id);
+  assert.equal(settled.status, "dismissed");
+  assert.ok(settled.dismissedAt);
+
+  const afterDismiss = (await handle(request("GET", "/__hui/factory/state")))!.body as FactoryStateResponse;
+  assert.deepEqual(afterDismiss.drafts.map((each) => each.id), [newer.id], "a dismissed draft disappears from the state snapshot");
+
+  const secondDismiss = await handle(request("POST", `/__hui/factory/drafts/${older.id}/dismiss`, {}));
+  assert.equal(secondDismiss?.status, 200);
+  expectSchema(FactoryDraftResponse, secondDismiss?.body);
+  assert.equal((secondDismiss!.body as FactoryDraftResponse).draft.dismissedAt, settled.dismissedAt, "dismissing twice keeps the original dismissedAt");
+
+  // Unknown -> 404, claimed -> 409, wrong method -> 405.
+  refused(await handle(request("POST", "/__hui/factory/drafts/missing/dismiss", {})), 404, "not-found");
+  refused(await handle(request("POST", `/__hui/factory/drafts/${claimed.id}/dismiss`, {})), 409, "conflict");
+  refused(await handle(request("GET", `/__hui/factory/drafts/${newer.id}/dismiss`)), 405, "method-not-allowed");
 });
 
 test("draft-spec maps an unknown session to 404 and a compiler failure to a 400 draft-failed", async () => {
