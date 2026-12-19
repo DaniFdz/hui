@@ -1,8 +1,9 @@
 /**
  * `<hui-factory-new-lane-dialog>`: "New Session"-style modal for starting a Software Factory Agent Lane from a prompt.
- * Mirrors HUI's New Session layout with compact pill triggers (Folder, Group, Worker) sitting directly above a native
- * HUI chat composer supporting file & screenshot attachments (file picker, drag-and-drop, clipboard paste), live voice
- * dictation (`renderDictateButton`), and one-click send. Pipeline and worktree inherit silently from the chosen group.
+ * Mirrors HUI's New Session layout with compact pill triggers (Group, Worker, Folder — the machine before the folder,
+ * since a folder is a path on that machine) sitting directly above a native HUI chat composer supporting file &
+ * screenshot attachments (file picker, drag-and-drop, clipboard paste), live voice dictation (`renderDictateButton`), and
+ * one-click send. Pipeline and worktree inherit silently from the chosen group.
  */
 import { html, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
@@ -40,6 +41,19 @@ type LaneAttachment = {
 const attachIcon = html`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>`;
 const arrowUpIcon = html`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>`;
 const fileIcon = html`<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>`;
+
+/**
+ * The Worker picker's rows. Auto leaves the request without a worker, so the lane's worker pool picks the least-loaded
+ * eligible one; it is not the group's default, which nothing here reads. This machine (`local`) can be pinned outright,
+ * and then each remote worker the registry lists.
+ */
+export function laneWorkerOptions(workers: readonly PickerOption[]): PickerOption[] {
+  return [
+    { value: "", label: "Auto (pool picks)", description: "The lane's worker pool chooses the least-loaded eligible worker." },
+    { value: "local", label: "This machine (local)", description: "Run the lane here, on this gateway's machine." },
+    ...workers.filter((worker) => worker.value !== "local"),
+  ];
+}
 
 /** Extract a concise lane title from a prompt (first heading or first non-empty line). */
 export function deriveLaneTitleFromSpec(prompt: string, fallback = ""): string {
@@ -80,7 +94,9 @@ export class FactoryNewLaneDialogElement extends HuiElement {
   @property({ attribute: false }) prefill: NewLanePrefill | undefined = undefined;
   @property({ attribute: false }) dictation: DictationProps | undefined = undefined;
   @property({ attribute: false }) dictatedChunk: { seq: number; text: string } | undefined = undefined;
-  @property({ attribute: false }) onDirectoryInput?: (value: string) => void;
+  /** Folder completion for the machine the lane will run on: `worker` is the picked worker's id, or undefined for
+   * this gateway's own machine while Auto leaves the machine to the pool. */
+  @property({ attribute: false }) onDirectoryInput?: (value: string, worker?: string) => void;
   @property({ attribute: false }) onSubmitLane?: (request: FactoryCreateLaneRequest) => void;
   @property({ attribute: false }) onClose?: () => void;
 
@@ -143,10 +159,16 @@ export class FactoryNewLaneDialogElement extends HuiElement {
     }
   }
 
+  #onWorkerChange(nextWorker: string): void {
+    this.worker = nextWorker;
+    // Folders belong to a machine, so the list a worker just replaced is not the one the operator is about to type into.
+    this.onDirectoryInput?.(this.cwd, nextWorker || undefined);
+  }
+
   #onDirectoryChange(value: string): void {
     this.cwd = value;
     this.cwdEdited = true;
-    this.onDirectoryInput?.(value);
+    this.onDirectoryInput?.(value, this.worker || undefined);
   }
 
   async #addFiles(fileList: FileList | readonly File[]): Promise<void> {
@@ -199,10 +221,7 @@ export class FactoryNewLaneDialogElement extends HuiElement {
           label: entry.name === "" || entry.name === "default" ? "Default" : entry.name,
         }))
       : [{ value: "default", label: "Default" }];
-    const workerOptions: PickerOption[] = [
-      { value: "", label: "Auto (group default)" },
-      ...this.workers,
-    ];
+    const workerOptions = laneWorkerOptions(this.workers);
     const messageError = this.localError || this.error;
     const hasInput = this.prompt.trim() !== "" || this.attachments.length > 0;
 
@@ -227,27 +246,13 @@ export class FactoryNewLaneDialogElement extends HuiElement {
         <header class="factory-new-lane__head">
           <div class="factory-new-lane__identity">
             <h2 class="exec-approval-title" id="factory-new-lane-title">New Agent Lane</h2>
-            <p class="exec-approval-sub">Pick where the lane works, then describe the task. Pipeline and worktree inherit from the group.</p>
+            <p class="exec-approval-sub">Pick the group, the worker and the folder, then describe the task. Pipeline and worktree inherit from the group.</p>
           </div>
           <button type="button" class="btn btn--ghost btn--icon" aria-label="Close modal" ?disabled=${this.launching}
             @click=${() => this.onClose?.()}>×</button>
         </header>
 
         <div class="factory-new-lane__triggers">
-          <div class="factory-new-lane__trigger factory-new-lane__trigger--folder">
-            <span class="factory-new-lane__trigger-label">Folder</span>
-            ${renderDirectoryPicker({
-              id: "factory-new-lane-cwd",
-              label: "Folder",
-              value: this.cwd,
-              suggestions: this.directorySuggestions,
-              onInput: (value) => this.#onDirectoryChange(value),
-              inputClass: "new-session-page__trigger factory-new-lane__dir-input",
-              placeholder: "Group default folder",
-              openOnFocus: false,
-              disabled: this.launching,
-            })}
-          </div>
           <div class="factory-new-lane__trigger">
             <span class="factory-new-lane__trigger-label">Group</span>
             ${renderPicker({
@@ -265,7 +270,21 @@ export class FactoryNewLaneDialogElement extends HuiElement {
               value: this.worker,
               options: workerOptions,
               ...(this.launching ? { disabled: true } : {}),
-              onChange: (value) => { this.worker = value; },
+              onChange: (value) => this.#onWorkerChange(value),
+            })}
+          </div>
+          <div class="factory-new-lane__trigger factory-new-lane__trigger--folder">
+            <span class="factory-new-lane__trigger-label">Folder</span>
+            ${renderDirectoryPicker({
+              id: "factory-new-lane-cwd",
+              label: "Folder",
+              value: this.cwd,
+              suggestions: this.directorySuggestions,
+              onInput: (value) => this.#onDirectoryChange(value),
+              inputClass: "new-session-page__trigger factory-new-lane__dir-input",
+              placeholder: "Group default folder",
+              openOnFocus: false,
+              disabled: this.launching,
             })}
           </div>
         </div>

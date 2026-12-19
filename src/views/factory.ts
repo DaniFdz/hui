@@ -88,7 +88,8 @@ export type FactoryProps = {
   onOpenSession: (sessionId: string) => void;
   onOpenNewLane: () => void;
   onCloseNewLane: () => void;
-  onDirectoryInput: (value: string) => void;
+  /** Folder completion for the picked worker, or this machine while Auto leaves the machine to the pool. */
+  onDirectoryInput: (value: string, worker?: string) => void;
   onCreateLane: (request: FactoryCreateLaneRequest) => void;
   onDismissActionError: () => void;
 };

@@ -1,0 +1,115 @@
+/**
+ * `<hui-factory-new-lane-dialog>` in Node, which has no DOM, so its markup is read through the templates it draws: the
+ * Worker picker's rows — Auto for the pool's own pick, this machine pinned as `local`, then the registry's remote
+ * workers — and the lane request the chosen worker travels in.
+ */
+import assert from "node:assert/strict";
+import { test } from "vitest";
+import { FactoryNewLaneDialogElement, laneWorkerOptions } from "./factory-new-lane-dialog.ts";
+import type { PickerParams } from "../views/settings-picker.ts";
+import type { PickerOption } from "../lib/picker-options.ts";
+
+/** The markup a Lit template draws, without a DOM. */
+function markup(value: unknown): string {
+  if (Array.isArray(value)) return value.map(markup).join("");
+  if (typeof value === "symbol" || value === null || value === undefined || value === false) return "";
+  if (typeof value !== "object") return String(value);
+  const template = value as { strings?: readonly string[]; values?: readonly unknown[] };
+  if (template.strings && template.values) return template.strings.map((part, index) => part + markup(template.values?.[index])).join("");
+  return template.values ? markup(template.values) : "";
+}
+
+/** Every value bound to a static part ending with `part`, such as `.params=` or `@submit=`, in drawing order. */
+function bound(value: unknown, part: string, found: unknown[] = []): unknown[] {
+  if (Array.isArray(value)) {
+    for (const child of value) bound(child, part, found);
+    return found;
+  }
+  if (typeof value !== "object" || value === null) return found;
+  const template = value as { strings?: readonly string[]; values?: readonly unknown[] };
+  if (template.strings && template.values) {
+    template.strings.forEach((text, index) => {
+      if (text.endsWith(part)) found.push(template.values?.[index]);
+    });
+    for (const child of template.values) bound(child, part, found);
+  }
+  return found;
+}
+
+const REMOTE: PickerOption[] = [
+  { value: "pc-dani", label: "pc-dani (disconnected)" },
+  { value: "pc-dani-debian", label: "pc-dani-debian (disconnected)" },
+];
+
+/** The dialog drawn open, as the Control Room opens it. */
+function drawn(overrides: Partial<FactoryNewLaneDialogElement> = {}): FactoryNewLaneDialogElement {
+  const element = new FactoryNewLaneDialogElement();
+  element.open = true;
+  element.groups = [{ name: "HUI", cwd: "/home/dani/Projects/HUI" }];
+  element.workers = REMOTE;
+  Object.assign(element, overrides);
+  return element;
+}
+
+/** The pickers the dialog draws, by their accessible label. */
+function pickers(element: FactoryNewLaneDialogElement): Map<string, PickerParams> {
+  const drawn = bound(element.render(), ".params=").filter((entry): entry is PickerParams => typeof entry === "object" && entry !== null);
+  return new Map(drawn.map((params) => [params.label, params]));
+}
+
+test("the Worker rows are Auto for the pool's pick, this machine, then the registry's workers", () => {
+  assert.deepEqual(laneWorkerOptions(REMOTE).map((option) => option.value), ["", "local", "pc-dani", "pc-dani-debian"]);
+  assert.equal(laneWorkerOptions(REMOTE)[0]?.label, "Auto (pool picks)", "Auto is the pool's pick, not a group default");
+  assert.equal(laneWorkerOptions(REMOTE)[1]?.label, "This machine (local)");
+  assert.doesNotMatch(markup(laneWorkerOptions(REMOTE)), /group default/u, "nothing here reads a group's default worker");
+  assert.deepEqual(
+    laneWorkerOptions([{ value: "local", label: "local (connected)" }, ...REMOTE]).map((option) => option.value),
+    ["", "local", "pc-dani", "pc-dani-debian"],
+    "a registry entry named local never draws this machine twice",
+  );
+});
+
+test("the dialog offers Auto and this machine in its Worker picker, and submits the pinned worker", () => {
+  const element = drawn();
+  const worker = pickers(element).get("Worker");
+  assert.deepEqual(worker?.options.map((option) => option.value), ["", "local", "pc-dani", "pc-dani-debian"]);
+  assert.equal(worker?.value, "", "a lane the operator did not pin starts on the pool's pick");
+
+  const requests: unknown[] = [];
+  element.onSubmitLane = (request) => void requests.push(request);
+  // The prompt the composer holds: a `@state` field a DOM `input` event would have set.
+  (element as unknown as { prompt: string }).prompt = "Split the picker rows.";
+  worker?.onChange?.("local");
+
+  const submit = bound(element.render(), "@submit=").find((entry): entry is (event: unknown) => void => typeof entry === "function");
+  submit?.({ preventDefault: () => undefined });
+
+  assert.equal(requests.length, 1);
+  assert.equal((requests[0] as { worker?: string }).worker, "local", "the pin the operator picked is the worker the lane starts on");
+
+  worker?.onChange?.("");
+  submit?.({ preventDefault: () => undefined });
+  assert.equal(requests.length, 2);
+  assert.equal((requests[1] as { worker?: string }).worker, undefined, "Auto names no worker, so the pool picks one");
+});
+
+test("the triggers run Group, Worker, Folder, and the folder asks that machine for its folders", () => {
+  const element = drawn();
+  const html = markup(element.render());
+  const at = (label: string) => html.indexOf(`>${label}</span>`);
+  assert.ok(at("Group") > -1 && at("Worker") > -1 && at("Folder") > -1, "all three triggers are drawn");
+  assert.ok(at("Group") < at("Worker"), "the group comes first: it lends the pipeline and pool the lane starts on");
+  assert.ok(at("Worker") < at("Folder"), "the machine comes before the folder, whose path is a path on that machine");
+
+  const asked: [string, string | undefined][] = [];
+  element.onDirectoryInput = (value, worker) => void asked.push([value, worker]);
+  // Opening the dialog: the group the modal starts on lends its own folder.
+  (element as unknown as { willUpdate(changed: Map<string, unknown>): void }).willUpdate(new Map([["open", false]]));
+  assert.equal(pickers(element).get("Group")?.value, "HUI");
+  const worker = pickers(element).get("Worker");
+  worker?.onChange?.("pc-dani");
+  assert.deepEqual(asked, [["/home/dani/Projects/HUI", "pc-dani"]], "picking a worker asks it for the folder's completion, not this machine");
+
+  worker?.onChange?.("");
+  assert.deepEqual(asked.at(-1), ["/home/dani/Projects/HUI", undefined], "while Auto leaves the folder completion to this machine");
+});
