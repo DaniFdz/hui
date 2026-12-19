@@ -37,6 +37,7 @@ import type { TaskSuggestion } from "../api/task-suggestions.ts";
 import { GROUP_PROJECT_MISSING } from "../sessions/group-session-defaults.ts";
 import { SessionBusyError } from "../sessions/live-sessions.ts";
 import type { FactoryLane } from "./state-machine.ts";
+import { FactoryValidationError } from "./state-machine.ts";
 import type { FactoryLaneWorktreeInspection, FactoryWorktreeRisk } from "./worktrees.ts";
 import { normalizeSettings, type Settings } from "../hui-settings.ts";
 import type { SessionGroupConfig } from "../sessions/sessions.ts";
@@ -394,6 +395,59 @@ test("starting a lane cuts a worktree by default and rolls it back when the stor
   assert.equal(second.rolledBack.length, 1, "the checkout is rolled back when the lane record is refused");
   assert.equal(second.sessions.createLeaderCalls.length, 0);
   second.store.createLane = originalCreate;
+});
+
+/** Run `body` with the home folder pointed at `home`, as the logged-in operator's would be. */
+async function withHome(home: string, body: () => Promise<void>): Promise<void> {
+  const previous = process.env["HOME"];
+  process.env["HOME"] = home;
+  try {
+    await body();
+  } finally {
+    if (previous === undefined) delete process.env["HOME"];
+    else process.env["HOME"] = previous;
+  }
+}
+
+test("a lane started in a folder the picker displays as `~/…/` works in that directory", async () => {
+  const h = await setup();
+  const home = join(h.dir, "home");
+  const repo = join(home, "Projects", "HUI");
+  await mkdir(repo, { recursive: true });
+  await withHome(home, async () => {
+    // The Folder picker suggests display paths: a `~` for the home folder and a trailing slash on the directory.
+    const cut = await startLane(h, { cwd: "~/Projects/HUI/", worktree: undefined });
+    assert.equal(cut.repoDir, repo, "the lane records the directory the `~` stands for");
+    assert.equal(cut.worktree!.repository, repo, "the worktree is cut from that directory, not from the display path");
+
+    const shared = await startLane(h, { cwd: "~/Projects/HUI/" });
+    assert.equal(shared.repoDir, repo);
+    assert.equal(shared.cwd, repo, "a lane with no worktree works in the resolved directory");
+    assert.equal(h.sessions.createLeaderCalls.at(-1)?.cwd, repo, "the leader conversation opens there");
+  });
+});
+
+test("a group's Factory repository written as `~/…/` resolves the same way", async () => {
+  const h = await setup({ groups: [{ label: "ops", cwd: "/elsewhere", factory: { cwd: "~/Projects/HUI/", worktree: false } }] });
+  const home = join(h.dir, "home");
+  const repo = join(home, "Projects", "HUI");
+  await mkdir(repo, { recursive: true });
+  await withHome(home, async () => {
+    const started = await h.engine.startLane({ title: "Group folder", prompt: "Do the quick work.", group: "ops" });
+    assert.equal(started.lane.repoDir, repo, "the group's Factory default wins over the group's own directory and is resolved");
+    assert.equal(started.lane.cwd, repo);
+  });
+});
+
+test("a repository directory that is not there is refused before a worker or a worktree exists", async () => {
+  const h = await setup();
+  const missing = join(h.dir, "no-such-repo");
+  const error = await h.engine.startLane({ title: "Typo", prompt: "Fix it.", cwd: missing, group: "default" })
+    .then(() => undefined, (reason: unknown) => reason);
+  assert.ok(error instanceof FactoryValidationError, "the refusal is the request's own, not a bare realpath failure");
+  assert.equal(error.message, `No such directory: ${missing}`);
+  assert.equal((await h.store.read()).lanes.length, 0, "no lane is recorded");
+  assert.equal(h.sessions.createLeaderCalls.length, 0, "no leader conversation is opened");
 });
 
 test("a lane whose leader conversation cannot be started waits on an escalation card naming the failure", async () => {
@@ -1902,17 +1956,22 @@ test("a decision answer that cannot reach the leader keeps the card answered, re
 });
 
 test("a lane's repository directory comes from the request, then the group's factory.cwd, then the group's cwd, and none refuses", async () => {
-  const h = await setup({ groups: [{ label: "ops", cwd: "/group/cwd", factory: { cwd: "/group/factory" } }] });
+  // Every candidate is a real directory here: the engine refuses one that is not on this machine before it starts.
+  const factoryCwd = join(root, "group-factory");
+  const groupCwd = join(root, "group-cwd");
+  const plainCwd = join(root, "group-plain");
+  for (const dir of [factoryCwd, groupCwd, plainCwd]) await mkdir(dir, { recursive: true });
+  const h = await setup({ groups: [{ label: "ops", cwd: groupCwd, factory: { cwd: factoryCwd } }] });
   const byRequest = await h.engine.startLane({ title: "Request", prompt: "p", cwd: h.repoDir, group: "ops", worktree: false });
   assert.equal(byRequest.lane.repoDir, h.repoDir, "the request's own directory wins");
   const byFactory = await h.engine.startLane({ title: "Factory", prompt: "p", group: "ops", worktree: false });
-  assert.equal(byFactory.lane.repoDir, "/group/factory", "the group's factory.cwd is read when the request names none");
-  assert.equal(byFactory.lane.cwd, "/group/factory");
+  assert.equal(byFactory.lane.repoDir, factoryCwd, "the group's factory.cwd is read when the request names none");
+  assert.equal(byFactory.lane.cwd, factoryCwd);
 
-  const h2 = await setup({ groups: [{ label: "plain", cwd: "/group/plain" }] });
+  const h2 = await setup({ groups: [{ label: "plain", cwd: plainCwd }] });
   const byGroup = await h2.engine.startLane({ title: "Group", prompt: "p", group: "plain", worktree: false });
-  assert.equal(byGroup.lane.repoDir, "/group/plain", "the group's own cwd is the last fallback");
-  assert.equal(byGroup.lane.cwd, "/group/plain");
+  assert.equal(byGroup.lane.repoDir, plainCwd, "the group's own cwd is the last fallback");
+  assert.equal(byGroup.lane.cwd, plainCwd);
 
   const h3 = await setup({ groups: [{ label: "empty", factory: { worktree: false } }] });
   await assert.rejects(
