@@ -1,111 +1,162 @@
-hui-browser-pane {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  width: 100%;
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-  background: var(--background);
-  color: var(--foreground);
-}
-/* The view's own strip under the Work pane tab: which browser tab is watched, and Follow agent. */
-.hui-browser-toolbar { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 36px; padding: 2px 8px; border-bottom: 1px solid var(--border); }
-.hui-browser-title, .hui-browser-actions { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.hui-browser-title { flex: 1; }
-.hui-browser-title svg, .hui-browser-actions svg { width: 16px; height: 16px; }
-.hui-browser-title .hui-browser-picker { flex: 0 1 320px; min-width: 0 !important; width: auto !important; max-width: 320px; }
-.hui-browser-title .picker-select__trigger { display: flex; align-items: center; width: 100%; min-height: 28px; padding-inline: 6px; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; box-shadow: none; }
-.hui-browser-title .picker-select__trigger:hover { background: color-mix(in srgb, var(--bg-hover) 84%, transparent); }
-.hui-browser-title .picker-select__trigger:is(:focus-visible, [aria-expanded="true"]) { box-shadow: var(--focus-ring); }
-.hui-browser-title .picker-select__trigger .picker-select__copy { flex: 1; min-width: 0; }
-.hui-browser-title .picker-select__trigger .picker-select__label { font-weight: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hui-browser-actions { flex-shrink: 0; }
-.hui-browser-meta { display: flex; justify-content: space-between; gap: 12px; padding: 6px 12px; color: var(--muted-foreground, var(--muted)); font-size: 11px; border-bottom: 1px solid var(--border); }
-.hui-browser-url { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono, var(--font-mono)); }
-.hui-browser-status { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; }
-.hui-browser-status__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok, #1a7f37); }
-.hui-browser-surface {
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  padding: 12px;
-  background: color-mix(in srgb, var(--bg-hover, var(--border)) 45%, var(--background));
-}
-.hui-browser-frame { position: relative; overflow: hidden; border-radius: 6px; background: #fff; box-shadow: 0 0 0 1px var(--border), 0 4px 16px rgb(0 0 0 / 10%); }
-/* A touch drag selects page text instead of scrolling the pane. */
-.hui-browser-frame--driving { touch-action: none; }
-.hui-browser-frame img { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; }
-/* Where the agent clicked: a solid dot inside an expanding ring. */
-.hui-browser-pointer {
-  position: absolute;
-  width: 32px;
-  height: 32px;
-  margin: -16px 0 0 -16px;
-  pointer-events: none;
-  animation: hui-browser-pointer-fade 1.6s var(--ease-out) forwards;
-}
-.hui-browser-pointer::before,
-.hui-browser-pointer::after { content: ""; position: absolute; border-radius: 50%; }
-.hui-browser-pointer::before {
-  inset: 0;
-  border: 2px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  animation: hui-browser-pointer-ring 1.6s var(--ease-out) forwards;
-}
-.hui-browser-pointer::after {
-  inset: 11px;
-  background: var(--accent);
-  box-shadow: 0 0 0 2px #fff;
-}
-@keyframes hui-browser-pointer-ring {
-  0% { transform: scale(0.35); }
-  60% { transform: scale(1); }
-  100% { transform: scale(1.3); }
-}
-@keyframes hui-browser-pointer-fade {
-  0%, 70% { opacity: 1; }
-  100% { opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .hui-browser-pointer, .hui-browser-pointer::before { animation: none; }
-}
-.hui-browser-empty { max-width: 320px; margin: 0; text-align: center; color: var(--muted-foreground, var(--muted)); font-size: 13px; line-height: 1.5; }
-.hui-browser-activity { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; padding: 6px 12px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted-foreground, var(--muted)); }
-.hui-browser-activity__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); }
-.hui-browser-activity time { flex-shrink: 0; }
-.hui-browser-reconnect { margin: 0 12px 10px; align-self: flex-start; }
+/* The agent's browser on both surfaces: the Work pane's live view and the chat's preview share one card
+ * (`components/computer-use.ts`). Everything below is that card, the two hosts around it and the strips the hosts
+ * slot into it: the Work pane's notices above the window and the chat's handoff strip under the page. */
 
-/* ── Inline chat preview ────────────────────────────────────────────────────
- * Shares the chat's attachment card shell; only the browser specifics live here. */
-hui-browser-preview { display: block; width: 100%; max-width: 560px; margin-top: 8px; }
-.hui-browser-preview__header { padding: 8px 10px 8px 12px; }
-.hui-browser-preview__icon { display: inline-flex; flex: none; color: var(--muted); }
-.hui-browser-preview__icon svg { width: 16px; height: 16px; }
-.hui-browser-preview__url { font-family: var(--mono, var(--font-mono)); }
-.hui-browser-preview__chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
+/* ── The card ─────────────────────────────────────────────────────────────── */
+
+.hui-cu {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / 0.06);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 20px;
+  container-type: inline-size;
+}
+
+/* Head: the browser's globe, the agent's name, the model and the status badge. */
+.hui-cu__head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.hui-cu__mark { display: grid; flex: none; place-items: center; width: 16px; height: 16px; color: var(--info); }
+.hui-cu__mark svg { width: 16px; height: 16px; }
+.hui-cu__agent {
+  /* The agent's own name stays whole; the model beside it gives up its room first. */
+  flex: none;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-strong);
+  font-weight: 500;
+  text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--muted);
-  background: color-mix(in srgb, var(--muted) 12%, transparent);
 }
-.hui-browser-preview__chip--live { color: var(--ok, #1a7f37); background: color-mix(in srgb, var(--ok, #1a7f37) 12%, transparent); }
-.hui-browser-preview__dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: hui-browser-live 1.6s var(--ease-in-out) infinite; }
-@keyframes hui-browser-live {
+.hui-cu__model { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 4px; min-width: 0; color: var(--muted); font-size: 12px; }
+.hui-cu__brand { flex: none; width: 12px; height: 12px; font-size: 9px; }
+.hui-cu__model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.hui-cu__state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  margin-left: auto;
+  padding: 0 7px 0 6px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.hui-cu__state svg { flex: none; width: 11px; height: 11px; }
+.hui-cu__state--info { background: color-mix(in srgb, var(--info) 12%, transparent); color: var(--info); }
+.hui-cu__state--ok { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.hui-cu__state--danger { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
+.hui-cu__state--neutral { background: var(--bg-hover); color: var(--text); }
+.hui-cu__state-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hui-cu__spin {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: hui-cu-spin 0.9s linear infinite;
+}
+.hui-cu__pulse { flex: none; width: 6px; height: 6px; margin: 0 2.5px; border-radius: 50%; background: currentColor; animation: hui-cu-pulse 1.6s var(--ease-in-out) infinite; }
+@keyframes hui-cu-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes hui-cu-pulse {
   0%, 100% { opacity: 1; }
-  50% { opacity: 0.3; }
+  50% { opacity: 0.25; }
 }
-.hui-browser-preview__screen {
+
+/* The Work pane's tab chooser keeps a row of its own under the head. */
+.hui-cu__pick { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 28px; }
+.hui-cu__pick .hui-cu__picker { flex: 0 1 320px; min-width: 0 !important; width: auto !important; max-width: 320px; }
+.hui-cu__pick .picker-select__trigger {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 28px;
+  padding-inline: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  box-shadow: none;
+}
+.hui-cu__pick .picker-select__trigger:hover { background: color-mix(in srgb, var(--bg-hover) 84%, transparent); }
+.hui-cu__pick .picker-select__trigger:is(:focus-visible, [aria-expanded="true"]) { box-shadow: var(--focus-ring); }
+.hui-cu__pick .picker-select__trigger .picker-select__copy { flex: 1; min-width: 0; }
+.hui-cu__pick .picker-select__trigger .picker-select__label { overflow: hidden; font-weight: inherit; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Notices the host slots above the window: a cancelled gesture, a stream that stopped repainting, an incompatible
+ * gateway, and the tab waiting for its operator. They wrap rather than overflowing a phone-wide card, and the
+ * handoff strip is the one tinted with the accent whose action is the operator's own. */
+.hui-cu__notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text-strong) 6%, transparent);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.hui-cu__notice-text { flex: 1 1 140px; min-width: 0; margin: 0; }
+.hui-cu__notice .hui-cu__btn { flex: none; }
+.hui-cu__notice--alert { background: color-mix(in srgb, var(--danger) 10%, var(--card)); }
+.hui-cu__notice--handoff { background: color-mix(in srgb, var(--accent) 10%, var(--card)); }
+.hui-cu__notice--handoff strong { color: var(--accent-text, var(--accent)); }
+
+/* Window: the chrome bar and the live page. */
+.hui-cu__window {
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / 0.05);
+}
+.hui-cu__bar {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  height: 26px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+.hui-cu__dots { display: inline-flex; align-items: center; gap: 4px; }
+.hui-cu__dot { width: 6px; height: 6px; border-radius: 50%; background: color-mix(in srgb, var(--muted) 40%, transparent); }
+.hui-cu__url {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  height: 18px;
+  padding: 0 8px;
+  border-radius: 5px;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--border);
+  color: var(--muted);
+  font-family: var(--mono, var(--font-mono));
+  font-size: 11px;
+  line-height: 18px;
+}
+.hui-cu__glyph { display: inline-flex; flex: none; }
+.hui-cu__glyph svg { width: 10px; height: 10px; }
+.hui-cu__address { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hui-cu__bar-end { display: block; }
+
+.hui-cu__page {
   position: relative;
   display: block;
   width: 100%;
@@ -113,73 +164,196 @@ hui-browser-preview { display: block; width: 100%; max-width: 560px; margin-top:
   padding: 0;
   overflow: hidden;
   border: 0;
-  border-top: 1px solid var(--chat-attachment-border, var(--border));
-  background: #fff;
+  background: var(--bg);
   color: inherit;
   font: inherit;
-  line-height: 0;
-  text-align: inherit;
+  /* The name flag's max-width is measured against the page it sits on. */
+  container-type: inline-size;
 }
-button.hui-browser-preview__screen { cursor: zoom-in; }
-button.hui-browser-preview__screen:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-.hui-browser-preview__screen img { display: block; width: 100%; height: auto; user-select: none; -webkit-user-drag: none; }
-.hui-browser-preview__loading {
+button.hui-cu__page { cursor: zoom-in; }
+button.hui-cu__page:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+/* The tab waits for the operator: the page is the input surface, so a touch drag selects page text instead of
+ * scrolling the pane, and an accent ring says whose the page is. The ring sits inside the window's clip. */
+.hui-cu__page--driving { touch-action: none; cursor: default; outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+.hui-cu__page--driving:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.hui-cu__page img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; user-select: none; -webkit-user-drag: none; }
+.hui-cu__page--driving img { cursor: default; }
+.hui-cu__empty {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  aspect-ratio: 16 / 10;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  min-height: 96px;
+  padding: 16px;
   color: var(--muted);
-  font-size: 13px;
-  line-height: 1.4;
-  background: color-mix(in srgb, var(--bg-hover, var(--border)) 45%, var(--bg, var(--background)));
+  font-size: 12.5px;
+  line-height: 1.5;
+  text-align: center;
 }
-.hui-browser-preview__footer {
+
+/* The agent's pointer: its arrow and the flag that names it. */
+.hui-cu__cursor {
+  position: absolute;
+  /* The room between the tip and the page's right edge: 1cqw is the page's own width. */
+  --hui-cu-room: calc((100 - var(--hui-cu-x, 50)) * 1cqw);
+  z-index: 2;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  animation: hui-cu-cursor 1.6s var(--ease-in-out) forwards;
+}
+.hui-cu__arrow {
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  overflow: visible;
+  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.35));
+  transform-origin: 2px 2px;
+  animation: hui-cu-press 300ms var(--ease-out);
+}
+.hui-cu__flag {
+  position: absolute;
+  top: 16px;
+  /* Below-right of the tip, sliding left of it when the tip is close to the page's right edge: 116px keeps
+     the flag's own width in hand so it is never cut down to its ellipsis before it starts moving. */
+  left: min(12px, calc(var(--hui-cu-room, 120px) - 116px));
+  max-width: max(0px, min(200px, max(calc(var(--hui-cu-room, 120px) - 12px), 116px)));
+  overflow: hidden;
+  padding: 4px 9px;
+  border-radius: 9px;
+  background: var(--text-strong);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.28);
+  color: var(--bg);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@keyframes hui-cu-cursor {
+  0%, 70% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes hui-cu-press {
+  0% { transform: scale(0.8); }
+  100% { transform: scale(1); }
+}
+
+/* Footer: the agent's latest step and the host's quiet buttons. */
+.hui-cu__foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 7px 12px;
-  border-top: 1px solid var(--chat-attachment-border, var(--border));
-  color: var(--muted);
+  min-width: 0;
+  min-height: 36px;
+  padding: 4px 4px 4px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text-strong) 5%, transparent);
   font-size: 12px;
 }
-.hui-browser-preview__action { min-width: 0; overflow: hidden; color: var(--text, var(--foreground)); text-overflow: ellipsis; white-space: nowrap; }
-.hui-browser-preview__footer time { flex: none; }
-.hui-browser-preview--closed .hui-browser-preview__screen img { opacity: 0.55; filter: grayscale(0.5); }
-@media (prefers-reduced-motion: reduce) {
-  .hui-browser-preview__dot { animation: none; }
+.hui-cu__now { display: flex; flex: 1 1 auto; align-items: center; gap: 7px; min-width: 0; }
+.hui-cu__kind { display: inline-flex; flex: none; color: var(--muted); }
+.hui-cu__kind svg { width: 14px; height: 14px; }
+.hui-cu__step { min-width: 0; overflow: hidden; color: var(--text-strong); text-overflow: ellipsis; white-space: nowrap; }
+.hui-cu__step--note { color: var(--muted); }
+/* The step in flight: a sweep across the label instead of a second spinner. */
+.hui-cu__step--busy {
+  background: linear-gradient(100deg, var(--text) 20%, var(--text-strong) 40%, var(--text-strong) 60%, var(--text) 80%);
+  background-size: 200% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: hui-cu-shimmer 2.2s linear infinite;
+}
+@keyframes hui-cu-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+.hui-cu__tail { display: inline-flex; flex: none; align-items: center; gap: 8px; }
+.hui-cu__tail time { flex: none; color: var(--muted); white-space: nowrap; }
+.hui-cu__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.hui-cu__btn:hover { background: var(--bg-hover); }
+/* An outline survives forced colors; a box-shadow does not. */
+.hui-cu__btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.hui-cu__btn svg { flex: none; width: 13px; height: 13px; }
+
+/* Narrow cards: one traffic dot, single-line footer, and the page keeps its 16 / 10 ratio. */
+@container (max-width: 420px) {
+  .hui-cu__dots .hui-cu__dot:nth-child(n + 2) { display: none; }
+  .hui-cu__foot { gap: 8px; }
+  .hui-cu__now { gap: 5px; }
 }
 
-/* ── The tab waits for the operator ───────────────────────────────────────
- * The pane is the operator's browser for that tab until they continue: an agent that handed it over waits, and one
- * whose tab they took is stopped. The strip wraps rather than overflowing a phone-wide pane. */
-.hui-browser-handoff {
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--accent) 10%, var(--background));
+/* A card at its narrowest: its head and footer wrap rather than clipping the badge or the buttons, the model gives
+   up its room and the agent's own name keeps its ellipsis. */
+@container (max-width: 279px) {
+  .hui-cu__head { flex-wrap: wrap; }
+  .hui-cu__model { display: none; }
+  .hui-cu__agent { flex: 0 1 auto; }
+  .hui-cu__foot { flex-wrap: wrap; }
 }
-.hui-browser-handoff__text { flex: 1 1 140px; min-width: 0; margin: 0; color: var(--text, var(--foreground)); font-size: 12px; line-height: 1.45; }
-.hui-browser-handoff__text strong { color: var(--accent-text, var(--accent)); }
-.hui-browser-handoff__done { flex: none; }
-.hui-browser-frame--driving { cursor: default; outline: none; box-shadow: 0 0 0 2px var(--accent), 0 4px 16px rgb(0 0 0 / 10%); }
-.hui-browser-frame--driving:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.hui-browser-frame--driving img { cursor: default; }
-.hui-browser-preview__handoff {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  border-top: 1px solid var(--chat-attachment-border, var(--border));
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  font-size: 12px;
-  line-height: 1.45;
-  line-height: 1.45;
+
+/* The step in flight under forced colors: no gradient to clip the text to, so the label stays plain. */
+@media (forced-colors: active) {
+  .hui-cu__step--busy { background: none; color: CanvasText; }
 }
-.hui-browser-preview__handoff-text { flex: 1; min-width: 0; }
-.hui-browser-preview__handoff .btn { flex: none; }
+
+/* ── The Work pane host ───────────────────────────────────────────────────── */
+
+hui-browser-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--background);
+  color: var(--foreground);
+}
+.hui-browser-stage {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 14px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--bg-hover, var(--border)) 45%, var(--background));
+}
+.hui-browser-pane__card { width: 100%; max-width: 720px; }
+/* A card that cannot fit a short stage at its narrowest, or that carries its host's notices, stays fully
+ * reachable: the stage scrolls instead of clipping the card top and bottom. */
+.hui-browser-stage--scroll { align-items: start; overflow-y: auto; }
+
+/* ── The chat preview host ────────────────────────────────────────────────── */
+
+hui-browser-preview { display: block; width: 100%; max-width: 620px; margin-top: 8px; }
+/* A frame whose tab is gone stays in the chat, dimmed. */
+.hui-browser-preview--closed .hui-cu__page img { opacity: 0.55; filter: grayscale(0.5); }
+
+@media (prefers-reduced-motion: reduce) {
+  .hui-cu__spin,
+  .hui-cu__pulse,
+  .hui-cu__step--busy,
+  .hui-cu__cursor,
+  .hui-cu__arrow { animation: none; }
+  .hui-cu__step--busy { background: none; color: var(--text-strong); }
+}

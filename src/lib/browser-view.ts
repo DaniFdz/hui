@@ -1,19 +1,13 @@
 /**
- * Pure presentation rules for the browser live view and the chat's browser preview: fitting a frame, placing
- * the agent's pointer, tab options, the status and placeholder text, and the words a handoff, a takeover or a
- * pasted insert uses. No sockets or DOM; the controller and views supply the state.
+ * Pure presentation rules for the browser live view and the chat's browser preview: fitting the Computer Use card
+ * to its surface, placing the agent's pointer, tab options, the status badge and the step's icon kind, the status
+ * and placeholder text, and the words a handoff, a takeover or a pasted insert uses. No sockets or DOM; the
+ * controller and views supply the state.
  */
 import type { BrowserHandoff, BrowserViewState } from "../api/schema/browser.ts";
 import type { PickerOption } from "./picker-options.ts";
 
 export type Size = { width: number; height: number };
-
-/** Largest size of `frame` that fits `box` without distortion or upscaling. */
-export function fitFrame(box: Size, frame: Size): Size | undefined {
-  if (!(box.width > 0 && box.height > 0 && frame.width > 0 && frame.height > 0)) return undefined;
-  const scale = Math.min(box.width / frame.width, box.height / frame.height, 1);
-  return { width: Math.max(1, Math.floor(frame.width * scale)), height: Math.max(1, Math.floor(frame.height * scale)) };
-}
 
 /** A viewport point as a percentage of the frame, clamped to its edges. */
 export function pointPosition(point: { x: number; y: number }, frame: Size): { left: number; top: number } {
@@ -31,6 +25,11 @@ export function browserTabOptions(state: BrowserViewState): PickerOption[] {
 
 /** `idle`: not connected on purpose (hidden, off screen or a finished snapshot). */
 export type BrowserViewConnection = "idle" | "connecting" | "live" | "reconnecting" | "disconnected" | "incompatible";
+
+/** Whether the address bar may claim a secure page: a padlock belongs to `https:` and to nothing else. */
+export function isSecureAddress(address: string): boolean {
+  return /^https:\/\//iu.test(address.trim());
+}
 
 export function browserViewStatus(state: BrowserViewState | undefined, connection: BrowserViewConnection): string {
   if (connection === "idle") return "Paused";
@@ -93,6 +92,121 @@ export function browserPreviewDisplay(input: {
   }
   const opening = live && (pending || Boolean(view?.running && view.tabs.length > 0));
   return opening ? { body: "loading", chip: streaming, title, url } : { body: "none", title, url };
+}
+
+/** The page's ratio when no frame has said otherwise. */
+export const DEFAULT_PAGE_RATIO = 16 / 10;
+
+/** Width over height of a frame, or `DEFAULT_PAGE_RATIO` when there is none to measure. */
+export function frameRatio(frame: Size | undefined): number {
+  return frame && frame.width > 0 && frame.height > 0 ? frame.width / frame.height : DEFAULT_PAGE_RATIO;
+}
+
+/**
+ * What a browser card spends besides its page: the card's padding, the head, its gaps, the window's chrome bar
+ * and the footer. Subtracting it from the surface a card sits in is what keeps the page from cropping.
+ */
+export const COMPUTER_USE_CHROME_HEIGHT = 126;
+/** The Work pane's tab-picker row and the gap above it. */
+export const COMPUTER_USE_PICKER_HEIGHT = 38;
+/** The card's own horizontal padding (14px each side). */
+export const COMPUTER_USE_CARD_PADDING = 28;
+/** The widest a card grows inside the Work pane; the chat card is bounded by its column instead. */
+export const COMPUTER_USE_MAX_WIDTH = 720;
+/** The narrowest card still readable: its head and footer need the room whatever the page's own ratio is. */
+export const COMPUTER_USE_MIN_WIDTH = 220;
+
+export type ComputerUseFit = {
+  width: number;
+  ratio: number;
+  /** The card is taller than the box: the host lets its stage scroll rather than clip the page. */
+  overflows: boolean;
+};
+
+/**
+ * The card's width and its page ratio inside `box` (the surface it is centred in), so the whole card fits
+ * without cropping the page, without an inner scrollbar and without upscaling a frame past its own pixels. A
+ * frame too tall for `box` at the card's narrowest instead overflows it, which the host scrolls.
+ */
+export function fitComputerUseCard(
+  box: Size,
+  frame: Size | undefined,
+  options: { chrome?: number; padding?: number; maxWidth?: number; minWidth?: number } = {},
+): ComputerUseFit | undefined {
+  const chrome = options.chrome ?? COMPUTER_USE_CHROME_HEIGHT;
+  const padding = options.padding ?? COMPUTER_USE_CARD_PADDING;
+  const maxWidth = options.maxWidth ?? COMPUTER_USE_MAX_WIDTH;
+  const pageMinWidth = Math.max(0, (options.minWidth ?? COMPUTER_USE_MIN_WIDTH) - padding);
+  const ratio = frameRatio(frame);
+  const roomHeight = box.height - chrome;
+  const roomWidth = Math.min(box.width, maxWidth) - padding;
+  if (!(roomHeight > 0 && roomWidth > 0)) return undefined;
+  // A frame smaller than the room keeps its own pixels rather than being stretched.
+  const fitted = Math.min(roomWidth, roomHeight * ratio, frame && frame.width > 0 ? frame.width : Number.POSITIVE_INFINITY);
+  // A tall page in a short box stops at the card's narrowest instead of shrinking its chrome off the page.
+  const pageWidth = Math.max(Math.min(pageMinWidth, roomWidth), fitted);
+  if (!(pageWidth >= 1 && pageWidth / ratio >= 1)) return undefined;
+  return { width: Math.floor(pageWidth) + padding, ratio, overflows: pageWidth / ratio + chrome > box.height };
+}
+
+/** The badge's colour family. */
+export type BrowserBadgeTone = "info" | "ok" | "danger" | "neutral";
+
+/** The glyph beside the badge's word: `hand` while the operator holds the tab, whoever opened the wait. */
+export type BrowserBadgeIcon = "spinner" | "dot" | "pause" | "check" | "x" | "hand";
+
+export type BrowserBadge = { word: string; tone: BrowserBadgeTone; icon: BrowserBadgeIcon };
+
+/** The Work pane's badge: the live view's own standing, with `browserViewStatus` kept for its detailed text. */
+export function browserViewBadge(state: BrowserViewState | undefined, connection: BrowserViewConnection): BrowserBadge {
+  if (connection === "idle") return { word: "Paused", tone: "neutral", icon: "pause" };
+  if (connection === "connecting") return { word: "Connecting…", tone: "info", icon: "spinner" };
+  if (connection === "reconnecting") return { word: "Reconnecting…", tone: "info", icon: "spinner" };
+  if (connection === "disconnected") return { word: "Disconnected", tone: "danger", icon: "x" };
+  if (connection === "incompatible") return { word: "Incompatible", tone: "danger", icon: "x" };
+  if (!state?.running) return { word: "Stopped", tone: "danger", icon: "x" };
+  // The tab is the operator's: the badge says whose turn it is instead of claiming the agent is live.
+  if (operatorDriving(state)) {
+    return state.handoff?.by === "operator"
+      ? { word: "You have control", tone: "neutral", icon: "hand" }
+      : { word: "Your turn", tone: "info", icon: "hand" };
+  }
+  if (state.watching) return { word: "Live", tone: "info", icon: "dot" };
+  return { word: "Idle", tone: "neutral", icon: "pause" };
+}
+
+/** The chat card's badge, worded for the turn the preview belongs to, or for the wait it carries. */
+export function browserPreviewBadge(display: BrowserPreviewDisplay, handoff?: BrowserHandoff | null): BrowserBadge {
+  if (handoff) {
+    return handoff.by === "operator"
+      ? { word: "You have control", tone: "neutral", icon: "hand" }
+      : { word: "Your turn", tone: "info", icon: "hand" };
+  }
+  if (display.chip === "live") return { word: "Working", tone: "info", icon: "spinner" };
+  if (display.chip === "connecting") return { word: "Connecting…", tone: "info", icon: "spinner" };
+  if (display.chip === "closed") return { word: "Closed", tone: "neutral", icon: "x" };
+  return { word: "Done", tone: "ok", icon: "check" };
+}
+
+/** The glyph the footer's step draws; `hand` is the operator holding the tab rather than an agent step. */
+export type BrowserStepIcon = "open" | "click" | "type" | "select" | "scroll" | "wait" | "check" | "pointer" | "hand";
+
+const STEP_ICONS: Readonly<Record<string, BrowserStepIcon>> = {
+  open: "open", navigate: "open", back: "open", forward: "open", reload: "open", focus: "open", close: "open",
+  click: "click", hover: "click",
+  type: "type", press: "type",
+  select: "select",
+  scroll: "scroll",
+  wait: "wait",
+  snapshot: "check", text: "check", screenshot: "check", console: "check",
+  // The operator holding the tab: taking it, waiting for the operator, or handing it back.
+  takeover: "hand", handoff: "hand", continue: "hand",
+};
+
+/** Which icon a browser action's `kind` draws; absent, resizing or an unknown kind fall back to the pointer. */
+export function browserStepIcon(kind: string | undefined): BrowserStepIcon {
+  // Own keys only: `STEP_ICONS[kind]` would hand back `toString` or `constructor` for an inherited name.
+  return kind && Object.hasOwn(STEP_ICONS, kind) ? STEP_ICONS[kind]! : "pointer";
 }
 
 export function relativeTime(iso: string, now = Date.now()): string {

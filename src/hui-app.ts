@@ -222,6 +222,12 @@ const botFaces = (bots: unknown) => JSON.stringify((bots as readonly BotView[] |
 const paneBotsProperty = { attribute: false, hasChanged: (value: unknown, old: unknown) => botFaces(value) !== botFaces(old) };
 const paneBotCostProperty = { attribute: false, hasChanged: (value: unknown, old: unknown) => JSON.stringify(value) !== JSON.stringify(old) };
 
+/** A conversation's model as a chat pane reports it: the provider brands the icon and the name is shown. */
+type PaneModel = { provider: string; name: string };
+
+/** A chat pane's report (`hui-pane-model`) of the model its conversation runs on. */
+type PaneModelDetail = { sessionId: string; model: PaneModel | undefined };
+
 /** Defined by `defineHuiApp`, not on import: main.ts loads this module while the
  * saved appearance is still being read, and the app must not paint before it. */
 export class HuiApp extends HuiElement {
@@ -394,6 +400,8 @@ export class HuiApp extends HuiElement {
   private renderedCompaction: RuntimeCompaction | undefined;
   private renderedQueueEditingId: string | undefined;
   private renderedFilesConnection = "";
+  /** The last model an embedded pane reported upwards: its provider and name, so a fresh snapshot stays quiet. */
+  private announcedPaneModelKey = "";
   private groupActionReturnFocus: HTMLElement | undefined;
   /** One group chief creation at a time; the route is idempotent, but two clicks need one request. */
   private chiefPending = false;
@@ -742,6 +750,7 @@ export class HuiApp extends HuiElement {
       this.addEventListener(OPEN_FILE_EVENT, this.onOpenFileRequest);
       this.addEventListener(OPEN_ARTIFACT_EVENT, this.onOpenArtifactRequest);
       this.addEventListener("hui-files-connection", this.onFilesConnection);
+      this.addEventListener("hui-pane-model", this.onPaneModel);
       this.addEventListener(OPEN_EXTENSION_PANEL_EVENT, this.onOpenExtensionPanelRequest);
       this.addEventListener(EXTENSION_NAVIGATE_EVENT, this.onExtensionNavigate);
       this.addEventListener("hui-extensions-changed", this.onExtensionsChanged);
@@ -784,6 +793,7 @@ export class HuiApp extends HuiElement {
     this.removeEventListener(OPEN_FILE_EVENT, this.onOpenFileRequest);
     this.removeEventListener(OPEN_ARTIFACT_EVENT, this.onOpenArtifactRequest);
     this.removeEventListener("hui-files-connection", this.onFilesConnection);
+    this.removeEventListener("hui-pane-model", this.onPaneModel);
     this.removeEventListener(OPEN_EXTENSION_PANEL_EVENT, this.onOpenExtensionPanelRequest);
     this.removeEventListener(EXTENSION_NAVIGATE_EVENT, this.onExtensionNavigate);
     this.removeEventListener("hui-extensions-changed", this.onExtensionsChanged);
@@ -996,7 +1006,21 @@ export class HuiApp extends HuiElement {
         this.renderedFilesConnection = connection;
         this.dispatchEvent(new Event("hui-files-connection", { bubbles: true, composed: true }));
       }
+      // The Work pane beside this chat names the conversation's model: report it when the provider or the name
+      // changed. Snapshots hand over a fresh object every time, so identity would report on every update.
+      if (changed.has("paneSessionId")) this.announcedPaneModelKey = "";
+      const model = this.conversation.currentModel;
+      const modelKey = model ? `${model.provider}\u0000${model.name}` : "";
+      if (this.paneSessionId && modelKey !== this.announcedPaneModelKey) {
+        this.announcedPaneModelKey = modelKey;
+        this.dispatchEvent(new CustomEvent<PaneModelDetail>("hui-pane-model", {
+          detail: { sessionId: this.paneSessionId, model: model ? { provider: model.provider, name: model.name } : undefined },
+          bubbles: true,
+          composed: true,
+        }));
+      }
     }
+    if (!this.embeddedPane) this.prunePaneModels();
     // Session and bot panes mount their own composers; this element keeps the one it renders itself and lets go of it
     // when a render or a route replaces it, or the view it belonged to is gone.
     const host = this.ownComposerHost();
@@ -1714,6 +1738,19 @@ export class HuiApp extends HuiElement {
 
   private readonly onFilesConnection = () => this.requestUpdate();
 
+  /** A chat pane reported its conversation's model: keep the last one per session and redraw the Work pane only
+   * when the provider or the name really changed. */
+  private readonly onPaneModel = (event: Event) => {
+    const detail = (event as CustomEvent<PaneModelDetail>).detail;
+    if (!detail?.sessionId) return;
+    const current = this.paneModels.get(detail.sessionId);
+    const next = detail.model ? { provider: detail.model.provider, name: detail.model.name } : undefined;
+    if (current?.provider === next?.provider && current?.name === next?.name) return;
+    if (next) this.paneModels.set(detail.sessionId, next);
+    else this.paneModels.delete(detail.sessionId);
+    this.requestUpdate();
+  };
+
   private readonly onOpenFileRequest = (event: Event) => {
     const detail = (event as CustomEvent<OpenFileDetail>).detail;
     if (this.embeddedPane || !detail?.sessionId || !this.work.layout) return;
@@ -2168,7 +2205,7 @@ export class HuiApp extends HuiElement {
       .prefill=${this.factory.newLanePrefill}
       .dictation=${this.dictationProps()}
       .dictatedChunk=${this.factoryDictatedChunk}
-      .onDirectoryInput=${(value: string) => this.launcher.loadDirectorySuggestions(value)}
+      .onDirectoryInput=${(value: string, worker?: string) => this.launcher.loadDirectorySuggestions(value, worker)}
       .onSubmitLane=${(request: import("./api/schema/factory.ts").FactoryCreateLaneRequest) => {
         void this.factory.createLane(request).then((created) => {
           if (created) this.toast.show({ kind: "chat", level: "info", message: `Started Factory lane: ${created.lane.title}` });
@@ -4345,6 +4382,30 @@ export class HuiApp extends HuiElement {
 
   private paneLabel = (pane: SessionPane) => this.listedSession(pane.sessionId)?.title ?? "Session";
 
+  /** Each chat pane's conversation model, as its pane reported it (`hui-pane-model`): the shell's Work pane names
+   * the focused conversation's, and the object per session keeps its identity so passing it down does not redraw
+   * the Work pane on every app render. */
+  private readonly paneModels = new Map<string, PaneModel>();
+
+  /** The focused conversation's model, named by the Work pane's views. Chat panes run their own conversation
+   * controllers, so they report theirs; nothing is read off the DOM here. */
+  private workViewModel(): PaneModel | undefined {
+    const sessionId = this.workSessionId();
+    return sessionId ? this.paneModels.get(sessionId) : undefined;
+  }
+
+  /** Forgets the models of conversations that left the layout, so a closed pane's entry cannot linger. */
+  private prunePaneModels() {
+    const layout = this.work.layout;
+    const live = new Set<string>([
+      ...(layout ? sessionPanes(layout).map((pane) => pane.sessionId) : []),
+      ...this.work.retained,
+    ]);
+    const focused = this.workSessionId();
+    if (focused) live.add(focused);
+    for (const sessionId of [...this.paneModels.keys()]) if (!live.has(sessionId)) this.paneModels.delete(sessionId);
+  }
+
   private listedSession(id: string): SessionView | undefined {
     return this.sessions.listed(id);
   }
@@ -4420,6 +4481,7 @@ export class HuiApp extends HuiElement {
       .launchedKey=${this.work.launchedKey}
       .launching=${this.work.launching}
       .error=${this.work.error}
+      .model=${this.workViewModel()}
       .onLaunch=${(kind: string) => void this.work.launch(kind)}
       .onReopen=${(ref: WorkViewRef) => this.work.showView(workSessionId, ref)}
       .onActivate=${(key: string) => this.work.activate(workSessionId, key)}
@@ -4519,7 +4581,7 @@ export class HuiApp extends HuiElement {
         factory.openNewLane(factory.groupFilter ? { group: factory.groupFilter } : undefined);
       },
       onCloseNewLane: factory.closeNewLane,
-      onDirectoryInput: (value) => this.launcher.loadDirectorySuggestions(value),
+      onDirectoryInput: (value, worker) => this.launcher.loadDirectorySuggestions(value, worker),
       onCreateLane: (request) => void factory.createLane(request),
       onDismissActionError: factory.dismissActionError,
     };

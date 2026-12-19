@@ -69,6 +69,9 @@ export class WorkPane extends HuiElement {
   /** A launcher whose view is being created. */
   @property() launching = "";
   @property() error = "";
+  /** The focused conversation's model, handed to the focused session's views only (`WorkViewContext.model`).
+   * A retained, hidden session keeps whatever it already drew rather than a neighbour's model. */
+  @property({ attribute: false }) model: { provider: string; name: string } | undefined = undefined;
   @property({ attribute: false }) onLaunch!: (kind: string) => void;
   @property({ attribute: false }) onReopen!: (ref: WorkViewRef) => void;
   @property({ attribute: false }) onActivate!: (key: string) => void;
@@ -507,6 +510,7 @@ export class WorkPane extends HuiElement {
               sessionId,
               visible: active && shown,
               narrow: this.narrow,
+              ...(focused && this.model ? { model: this.model } : {}),
               autofocus: focused && view.key === this.launchedKey,
               close: () => this.close(sessionId, view.key),
               invalidate: () => this.requestUpdate(),

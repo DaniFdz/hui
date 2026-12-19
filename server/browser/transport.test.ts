@@ -286,10 +286,10 @@ test("one-use, same-origin tickets bind a view-only stream to one conversation",
   const fixture = JSON.parse(await readFile(new URL("./transport.fixture.json", import.meta.url), "utf8"));
   assert.equal(messages[1]!.binary!.toString("hex"), fixture.frame);
   expectSchema(BrowserViewMessage, messages[0]!.text);
-  listener!.action({ tabId: "t1", text: "Clicked e2 (button \"Greet\")", point: { x: 10, y: 20 }, at: "2026-09-28T07:00:00.000Z" });
+  listener!.action({ tabId: "t1", kind: "click", text: "Clicked e2 (button \"Greet\")", point: { x: 10, y: 20 }, at: "2026-09-28T07:00:00.000Z" });
   await until(() => messages.length >= 3);
   expectSchema(BrowserViewMessage, messages[2]!.text);
-  assert.deepEqual(messages[2]!.text, { type: "action", tabId: "t1", text: "Clicked e2 (button \"Greet\")", point: { x: 10, y: 20 }, at: "2026-09-28T07:00:00.000Z" });
+  assert.deepEqual(messages[2]!.text, { type: "action", tabId: "t1", kind: "click", text: "Clicked e2 (button \"Greet\")", point: { x: 10, y: 20 }, at: "2026-09-28T07:00:00.000Z" });
 
   // Selecting a tab stays with the view; operator input goes to the source, and only well-formed frames do.
   ws.send(JSON.stringify({ action: "select", tabId: "t3" }));

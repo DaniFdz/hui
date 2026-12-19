@@ -28,7 +28,7 @@ test("the browser view says no page is open before the agent browses, then shows
   await backToChat(screen);
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible({ timeout: 120_000 });
   await reopenWork(screen, "Browser");
-  await expect(pane.getByText(/^(Live|Idle) · headless$/u)).toBeVisible();
+  await expect(pane.getByRole("status", { name: /^(Live|Idle) · headless$/u })).toBeVisible();
   await expect(pane.getByText(/^http:\/\/127\.0\.0\.1:\d+\/browser-fixture$/u)).toBeVisible();
   await expect(pane.getByText("Took a screenshot")).toBeVisible();
   await expect(pane.getByText("View only · the agent controls this browser")).toHaveCount(0);

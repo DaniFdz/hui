@@ -1351,6 +1351,31 @@ function renderSubagentEvent(props: HomeProps, row: Extract<ChatProjectionRow, {
   </div>`;
 }
 
+/** One named model per provider and name, kept so passing it does not redraw a card on every render. */
+const NAMED_MODELS_BOUND = 8;
+const namedModels = new Map<string, { provider: string; name: string }>();
+
+/**
+ * The model a card names, with a stable identity across renders. Keyed by provider and name rather than held in
+ * one slot, so two conversations on different models keep their own objects instead of churning on every render;
+ * the map is bounded and drops its least recently named model past that.
+ */
+export function namedModelOf(model: RuntimeModel | undefined): { provider: string; name: string } | undefined {
+  if (!model) return undefined;
+  const key = `${model.provider}\u0000${model.name}`;
+  const known = namedModels.get(key);
+  if (known) {
+    // Re-inserted so the model in use stays the newest entry and an older one is evicted first.
+    namedModels.delete(key);
+    namedModels.set(key, known);
+    return known;
+  }
+  const named = { provider: model.provider, name: model.name };
+  namedModels.set(key, named);
+  if (namedModels.size > NAMED_MODELS_BOUND) namedModels.delete(namedModels.keys().next().value!);
+  return named;
+}
+
 function renderBrowserPreview(props: HomeProps, preview: { pending: boolean; currentTurn: boolean }) {
   const options = props.browserPreview;
   if (!options || !props.session) return nothing;
@@ -1359,6 +1384,7 @@ function renderBrowserPreview(props: HomeProps, preview: { pending: boolean; cur
     .live=${props.streaming && preview.currentTurn}
     .pending=${preview.pending}
     .visible=${options.visible}
+    .model=${namedModelOf(props.currentModel)}
     .onExpand=${options.onExpand}
   ></hui-browser-preview>`;
 }
