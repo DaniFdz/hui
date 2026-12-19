@@ -89,7 +89,6 @@ function conversation(state: { selected?: SessionView; streaming?: boolean } = {
     adoptSnapshot: (snapshot) => { adopts.push(snapshot); },
     adoptEvent: () => {},
     statusChanged: () => {},
-    flushLaunchPrompt: () => {},
   });
   controller.selected = state.selected;
   controller.streaming = state.streaming ?? false;
@@ -162,7 +161,6 @@ test("only the session still selected opens and streams; its status frames reach
     adoptSnapshot: () => {},
     adoptEvent: () => {},
     statusChanged: (id, status) => statuses.push(`${id}:${status}`),
-    flushLaunchPrompt: () => {},
   });
   controller.select({ id: "s1" } as SessionView);
   void controller.open("s1");

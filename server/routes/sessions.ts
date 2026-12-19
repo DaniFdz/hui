@@ -201,7 +201,7 @@ export function sessionMutationErrorStatus(error: unknown): 400 | 500 {
 
 export function createSessionRoutes(deps: {
   sessionList: { refresh(): Promise<SessionList>; snapshot(): Promise<SessionList> };
-  lifecycle: Pick<ReturnType<typeof createSessionLifecycle>, "createSession" | "startWorktreeSession" | "deleteSession" | "updateSession">;
+  lifecycle: Pick<ReturnType<typeof createSessionLifecycle>, "createSession" | "sendInitialPrompt" | "startWorktreeSession" | "deleteSession" | "updateSession">;
   views: Pick<ReturnType<typeof createSessionViews>, "toView">;
   bots: Pick<BotService, "botForSession">;
   workers: Pick<WorkerService, "list">;
@@ -209,7 +209,7 @@ export function createSessionRoutes(deps: {
   async function handle(request: RouteRequest): Promise<JsonResult | undefined> {
     const { method, path } = request;
     const { sessionList, bots } = deps;
-    const { createSession, startWorktreeSession, deleteSession, updateSession } = deps.lifecycle;
+    const { createSession, sendInitialPrompt, startWorktreeSession, deleteSession, updateSession } = deps.lifecycle;
     const { toView } = deps.views;
     const hasWorker = async (id: string) => (await deps.workers.list()).some((worker) => worker.id === id);
 
@@ -277,7 +277,7 @@ export function createSessionRoutes(deps: {
       if (method === "POST") {
         let body: Record<string, unknown>;
         try {
-          // A worktree launch may carry its first prompt's attachments.
+          // A launch may carry its first prompt's attachments, worktree or not.
           body = (await request.json(MAX_PROMPT_BYTES)) as Record<string, unknown>;
         } catch (error) {
           return reply(SessionError, {
@@ -295,6 +295,9 @@ export function createSessionRoutes(deps: {
         }
         try {
           const record = await createSession(body);
+          // The gateway sends the first prompt itself once the runtime is idle: closing or
+          // reloading the page loses nothing, whichever mode started the session.
+          sendInitialPrompt(record, body);
           return reply(SessionResponse, { session: toView(record, liveSessions.status(record.id)) });
         } catch (error) {
           return reply(SessionError, {
