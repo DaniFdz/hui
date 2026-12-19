@@ -4482,7 +4482,7 @@ export class HuiApp extends HuiElement {
       onRefresh: factory.refresh,
       onOpenLane: this.openFactoryLane,
       onAnswerDecision: (id, answer) => void factory.answerDecision(id, answer),
-      onSteerLane: (id, text) => void factory.steerLane(id, text),
+      onSteerLane: (id, text) => factory.steerLane(id, text),
       onFollowupIndex: factory.setFollowupIndex,
       onStartFactoryFromFollowup: this.openFactoryNewLaneFromFollowup,
       onCreateJiraFromFollowup: (item) => {

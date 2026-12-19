@@ -235,6 +235,9 @@ export type DurableHostOptions = {
   /** The `## Coordination` section a chief's chat or an Autonomous session carries on every request; the gateway
    * answers from its coordination store, and a host without one leaves it out. */
   coordinationFor?: (sessionId: string) => Promise<string | undefined>;
+  /** The `## Artifacts` section a conversation with artifacts carries on every request; the gateway answers from its
+   * artifact store, and a host without one leaves it out. */
+  artifactsFor?: (sessionId: string) => Promise<string | undefined>;
   /** Resume interrupted runs when the store opens (default). `hui doctor` opens it without running any work. */
   resume?: boolean;
   /** OptChat constants a test changes (docs/optchat.md). */
@@ -485,6 +488,13 @@ export class DurableHost implements ExtensionHost {
         return sessionId ? coordinationFor(sessionId).catch(() => undefined) : undefined;
       };
     }
+    const artifactsFor = options.artifactsFor;
+    if (artifactsFor) {
+      this.prompt.artifactsFor = async (conversationId) => {
+        const sessionId = this.#callers.get(conversationId) ?? await this.#lookupCaller(conversationId).catch(() => undefined);
+        return sessionId ? artifactsFor(sessionId).catch(() => undefined) : undefined;
+      };
+    }
     const leadFor = options.leadFor;
     if (leadFor) {
       this.prompt.leadFor = async (conversationId) => {
@@ -705,6 +715,15 @@ export class DurableHost implements ExtensionHost {
    * the section too. */
   setCoordinationBrief(read: (sessionId: string) => Promise<string | undefined>): void {
     this.prompt.coordinationFor = async (conversationId) => {
+      const sessionId = this.#callers.get(conversationId) ?? await this.#lookupCaller(conversationId).catch(() => undefined);
+      return sessionId ? read(sessionId).catch(() => undefined) : undefined;
+    };
+  }
+
+  /** The gateway's `## Artifacts` section, composed again on each request from the artifact store's summaries, so a
+   * conversation whose history was compacted still knows what its panel shows and how stale each artifact is. */
+  setArtifactsBrief(read: (sessionId: string) => Promise<string | undefined>): void {
+    this.prompt.artifactsFor = async (conversationId) => {
       const sessionId = this.#callers.get(conversationId) ?? await this.#lookupCaller(conversationId).catch(() => undefined);
       return sessionId ? read(sessionId).catch(() => undefined) : undefined;
     };
