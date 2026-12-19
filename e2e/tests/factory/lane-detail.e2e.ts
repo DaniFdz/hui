@@ -15,6 +15,9 @@ async function openLane(hui: Hui): Promise<void> {
   await hui.open("/factory?lane=lane-e2e");
 }
 
+/** The Artifacts section of the Task View, by its test id: the tiles and their verdict badges sit inside it. */
+const ARTIFACTS = "[data-testid='factory-lane-artifacts']";
+
 test("the Task View renders minimal header, Task Decisions, Agent Loop, step-linked Artifacts, and inline Leader Prompt", { tags: ["FACTORY-004"], platforms: ["web"] }, async ({ screen, hui }) => {
   await enableFactory(hui);
   await openLane(hui);
@@ -39,6 +42,14 @@ test("the Task View renders minimal header, Task Decisions, Agent Loop, step-lin
 
   const artifacts = screen.getByTestId("factory-lane-artifacts");
   await expect(artifacts).toBeVisible();
+
+  // An artifact's badge reads its verdict, not a keyword in its prose: the verify report names `@ts-expect-error` in a
+  // green log and still badges Pass, and no tile in the section is badged Fail.
+  await expect.poll(() => hui.contentOf(`${ARTIFACTS} [data-artifact-id='art-report'] .factory-al__tile-badge`)).toBe("Pass");
+  const badges = await hui.measure(`${ARTIFACTS} .factory-al__tile-badge`);
+  expect(badges.length).toBeGreaterThan(0);
+  expect(badges.map((badge) => badge.text)).not.toContain("Fail");
+
   await artifacts.getByTestId("factory-al-artifact-tile").first().tap();
   await expect(screen.getByTestId("factory-al-artifact-viewer")).toBeVisible();
 
