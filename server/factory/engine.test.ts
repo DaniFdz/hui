@@ -626,6 +626,64 @@ test("advanceStage allows a missing state.yaml but refuses a malformed manifest 
   assert.equal((await h.store.read()).lanes[0]!.currentStageId, "implement");
 });
 
+test("advanceStage refuses a manifest whose plain scalar YAML cannot read, naming the file and the quoting rule", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const leader = leaderOf(lane);
+  // A failing check's ref holding `: ` was written unquoted: the parser cannot read it, and the refusal says to quote it.
+  const file = await writeManifest(h, lane, "plan", 1, [
+    "node: plan",
+    "attempt: 1",
+    "status: failed",
+    "summary: the check could not run",
+    "artifacts: []",
+    "checks:",
+    "  - cmd: vitest",
+    "    exit: 127",
+    "    ref: vitest: command not found",
+    "findings: []",
+    "escalations: []",
+    "followups: []",
+    "memory_notes: []",
+    "",
+  ].join("\n"));
+  const before = await h.store.read();
+  const refused = await h.engine.advanceStage(leader, { lane: lane.id, stage: "plan", reason: "Looks fine." });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, "invalid_manifest");
+  const error = refused.ok ? "" : refused.error;
+  assert.ok(error.startsWith(file), `the refusal names the manifest file: ${error}`);
+  assert.match(error, /invalid YAML/u);
+  assert.match(error, /may need quoting/u);
+  assert.match(error, /should be double-quoted/u);
+  assert.equal(h.commits.length, 0, "a refused manifest commits nothing");
+  const after = await h.store.read();
+  assert.equal(after.revision, before.revision, "a refusal changes no state");
+  assert.equal(after.lanes[0]!.verdicts.length, 0);
+  assert.equal(after.lanes[0]!.currentStageId, "plan");
+
+  // Quoting the same value is a manifest the gateway accepts, so the quoting rule is the whole difference.
+  await writeManifest(h, lane, "plan", 1, [
+    "node: plan",
+    "attempt: 1",
+    "status: failed",
+    "summary: the check could not run",
+    "artifacts: []",
+    "checks:",
+    "  - cmd: vitest",
+    "    exit: 127",
+    '    ref: "vitest: command not found"',
+    "findings: []",
+    "escalations: []",
+    "followups: []",
+    "memory_notes: []",
+    "",
+  ].join("\n"));
+  const accepted = await h.engine.advanceStage(leader, { lane: lane.id, stage: "plan", reason: "Quoted now." });
+  assert.equal(accepted.ok, true, "the quoted scalar is a manifest the gateway reads");
+  assert.equal((await h.store.read()).lanes[0]!.currentStageId, "implement");
+});
+
 test("advanceStage, loopBack and recordArtifact refuse unknown lanes, wrong callers and stale stages", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: false });

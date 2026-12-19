@@ -58,6 +58,8 @@ test("every node skill names each manifest key with its shape, and all of them s
     assert.match(paragraph, /`blocked_by`,? which is one line of text naming what blocked you/u, `${skill} states blocked_by is text`);
     assert.match(paragraph, /written ONLY when `status: blocked` and omitted otherwise/u, `${skill} says when blocked_by is written`);
     assert.match(paragraph, /never `\[\]`, `""` or an empty key/u, `${skill} refuses the shapes a blocked node tried`);
+    assert.match(paragraph, /should be double-quoted/u, `${skill} says a plain scalar YAML would misread should be quoted`);
+    assert.match(paragraph, /ref: "vitest: command not found"/u, `${skill} shows a quoted scalar the parser accepts`);
     assert.equal(/`blocked_by` \(a list/u.test(paragraph), false, `${skill} never describes blocked_by as a list`);
   }
   assert.equal(new Set(paragraphs).size, 1, "every node skill describes the manifest with the same sentence");

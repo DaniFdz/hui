@@ -2318,7 +2318,8 @@ result carrying the code and the message.
 The refusal codes, each of which is a settled result the model reads as `code: message`: `unknown_lane` (no lane has
 that id), `wrong_caller` (the calling conversation is not the lane's leader, or, for `factory_escalate`, neither its
 leader nor a node subagent of its current attempt), `stale_stage` (the named stage is not the lane's current one),
-`invalid_manifest` (the attempt's `state.yaml` matches no valid manifest), `verdict_not_allowed` (the graph does not
+`invalid_manifest` (the attempt's `state.yaml` matches no valid manifest; the refusal names that file, and one whose
+YAML does not parse adds that a plain scalar may need quoting), `verdict_not_allowed` (the graph does not
 allow that transition from the stage), `budget_spent` (the loop arc's retries are used up), `artifact_outside_checkout`
 (a `path` outside the lane's checkout), `tier_not_allowed` (an escalation tier other than 2 or 3) and `factory_disabled`
 (`factory_dispatch` while `labs.factory` is off, naming `labs.factory`). A malformed call answers `invalid_request`
