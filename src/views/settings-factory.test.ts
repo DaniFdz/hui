@@ -9,7 +9,7 @@ import { test } from "vitest";
 import type { SessionGroup } from "../api/schema/sessions.ts";
 import type { Settings } from "../lib/settings/settings.ts";
 import { DEFAULT_SETTINGS } from "../lib/settings/settings.ts";
-import { pipelineNodes, poolDrafts, poolsFromDrafts, renderFactorySettingsPage, type FactorySettingsProps } from "./settings-factory.ts";
+import { pipelineNodes, pipelineReadErrorLabel, poolDrafts, poolsFromDrafts, renderFactorySettingsPage, type FactorySettingsProps } from "./settings-factory.ts";
 import type { PickerParams } from "./settings-picker.ts";
 
 /** The markup a Lit template draws, without a DOM. */
@@ -47,6 +47,7 @@ function props(overrides: Partial<FactorySettingsProps> = {}): FactorySettingsPr
       ] },
     ],
     pipelinesError: "",
+    pipelineErrors: {},
     selection: undefined,
     selectionError: "",
     settings: DEFAULT_SETTINGS as Settings,
@@ -65,8 +66,29 @@ function props(overrides: Partial<FactorySettingsProps> = {}): FactorySettingsPr
   };
 }
 
-const draw = (overrides: Partial<FactorySettingsProps> = {}): string =>
-  markup(renderFactorySettingsPage(props(overrides))).replace(/\s+/gu, " ").replaceAll('"', "");
+const plain = (value: unknown): string => markup(value).replace(/\s+/gu, " ").replaceAll('"', "");
+const draw = (overrides: Partial<FactorySettingsProps> = {}): string => plain(renderFactorySettingsPage(props(overrides)));
+
+/** Every value the page spread onto an element under one attribute name, in render order. */
+function spreadValues(value: unknown, name: string, found: string[] = []): string[] {
+  if (Array.isArray(value)) {
+    for (const item of value) spreadValues(item, name, found);
+    return found;
+  }
+  if (!value || typeof value !== "object") return found;
+  if ("_$litDirective$" in value && "values" in value) {
+    const args = (value as { values: readonly unknown[] }).values;
+    const attributes = args[0];
+    if (attributes && typeof attributes === "object" && name in attributes) {
+      found.push(String((attributes as Record<string, unknown>)[name]));
+    }
+    for (const arg of args) spreadValues(arg, name, found);
+    return found;
+  }
+  const template = value as { values?: readonly unknown[] };
+  if (template.values) for (const item of template.values) spreadValues(item, name, found);
+  return found;
+}
 
 /** Every choice a render drew, so a test reads the options one offers. */
 function pickers(value: unknown, found: PickerParams[] = []): PickerParams[] {
@@ -133,12 +155,58 @@ test("the pipelines name the file each came from and the stages in order", () =>
   assert.match(html, /builtin/u, "the source is named");
 });
 
-test("an invalid repository file is an error naming the file, never an empty list", () => {
+test("a refused repository read draws its error naming the repository and its groups beside every pipeline that resolved", () => {
+  const sentence = '/tmp/x/bad-repo/.hui/factory.yaml: unknown key "typo_key" in stages[0]';
+  const page = renderFactorySettingsPage(props({
+    pipelines: [
+      { name: "default-sdlc", description: "The shipped pipeline", workerPool: "default", worktree: true, source: "builtin", stages: [] },
+      { name: "other-flow", worktree: true, source: "repo", stages: [] },
+    ],
+    groups: [
+      group("BadRepo", { cwd: "/tmp/x/bad-repo" }),
+      group("Other", { cwd: "/tmp/x/other-repo" }),
+    ],
+    pipelineErrors: { "/tmp/x/bad-repo": sentence },
+  }));
+  const html = plain(page);
+  const said = pipelineReadErrorLabel(["BadRepo"], sentence).replaceAll('"', "");
+  assert.deepEqual(spreadValues(page, "data-factory-pipeline-error"), ["/tmp/x/bad-repo"],
+    "one error state per refused repository, keyed by the repository it read");
+  assert.ok(html.includes(said),
+    "the refusal names the groups that name that repository and the gateway's sentence verbatim");
+  assert.deepEqual(spreadValues(page, "data-factory-pipeline"), ["default-sdlc", "other-flow"],
+    "the built-in pipeline and another repository's pipeline are both still listed beside the refusal");
+  assert.doesNotMatch(html, /No pipeline resolves yet/u, "a refusal never passes for an empty success");
+  assert.deepEqual(spreadValues(page, "data-factory-group-pipeline-error"), ["BadRepo"],
+    "the group whose repository refused says so under its own Pipeline row, and no other group does");
+  assert.ok(html.includes(`Pipeline read refused: ${sentence.replaceAll('"', "")}`), "with the gateway's own sentence");
+  assert.equal(pipelineReadErrorLabel(["Alpha", "Beta"], sentence), `Alpha, Beta · ${sentence}`,
+    "several groups naming one repository are named together");
+  assert.equal(pipelineReadErrorLabel([], sentence), sentence, "a repository no group names is its sentence alone");
+});
+
+test("an empty pipeline list a refused repository explains is never drawn as an empty success", () => {
+  const sentence = '/tmp/x/bad-repo/.hui/factory.yaml: unknown key "typo_key" in stages[0]';
+  const page = renderFactorySettingsPage(props({
+    pipelines: [],
+    groups: [group("BadRepo", { cwd: "/tmp/x/bad-repo" })],
+    pipelineErrors: { "/tmp/x/bad-repo": sentence },
+  }));
+  const html = plain(page);
+  assert.deepEqual(spreadValues(page, "data-factory-pipeline-error"), ["/tmp/x/bad-repo"],
+    "the single refusal draws its error state even with no pipeline behind it");
+  assert.ok(html.includes(pipelineReadErrorLabel(["BadRepo"], sentence).replaceAll('"', "")),
+    "naming the repository's group and the gateway's sentence verbatim");
+  assert.doesNotMatch(html, /No pipeline resolves yet/u,
+    "a list the refusal explains is never drawn as an empty success");
+});
+
+test("a refused global read replaces the pipeline list, never an empty success", () => {
   const html = draw({ pipelinesError: '/repo/.hui/factory.yaml: unknown key "typo_key" in stages[1]' });
   assert.match(html,
     /data-settings-state=error[\s\S]{0,200}?\/repo\/\.hui\/factory\.yaml: unknown key typo_key in stages\[1\]/u,
     "the gateway's sentence and the file it names reach the page");
-  assert.doesNotMatch(html, /data-factory-pipeline/u, "a refused read draws no pipeline list at all");
+  assert.doesNotMatch(html, /data-factory-pipeline/u, "a refused global read draws no pipeline list at all");
   assert.doesNotMatch(html, /No pipeline resolves yet/u, "and never passes for an empty success");
 });
 
