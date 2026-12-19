@@ -153,7 +153,10 @@ lane's leader model owns only what needs a model.
   none.
 - **Loop budgets.** Every taken arc is counted per lane and recorded in the ledger. At `max_retries` the arc
   is refused (`budget_spent`); that refusal raises a Decision Inbox card straight away, with no extra attempt
-  and no Arena.
+  and no Arena, and settles the pass it was refused for as a failed attempt, so that pass's time counts toward
+  the stage's cumulative `timeMs`. Answering the card's `retry` enters the stage again as its next attempt, in
+  a fresh `artifacts/<lane>/<stage>/<attempt>/` directory, leaving the previous pass's `report.md` and
+  `state.yaml` where they were written.
 - **A commit at every settle.** The gateway owns the lane's checkout, so when the leader records an `advance`
   it commits that node's work as the node settles and `HEAD` becomes a known commit. `implement` leaves its
   edits uncommitted for that commit; a loop-back resumes from the commit the last settle left and fixes
@@ -770,7 +773,8 @@ bundle: a card never needs the chat behind it, the terminal beside it or another
   there, and anything else receives one prompt `[hui: factory decision <id>] …` naming the card and the
   answer. An answer the gateway could not deliver leaves the card answered with its reason, never lost.
 - **The card folds and the lane resumes at once.** The lane's blocked stage re-enters on the answer in the
-  same turn: no separate "continue" press.
+  same turn: no separate "continue" press. A card answered after its pass settled re-enters the leader with the
+  next attempt's brief, on the answer or, for a paused lane, on its resume.
 - **An `abort` closes the lane under the same guard as the close route.** An escalation answered with `abort`
   inspects its worktree first: a dirty or unpushed checkout refuses the answer with 409 and leaves the lane open on its
   tier-3 card, and a safe close removes the checkout, keeping the branch of a lane that opened no pull request. A

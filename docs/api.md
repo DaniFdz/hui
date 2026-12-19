@@ -2012,7 +2012,8 @@ the one in hand) and the manifest's shape, never whether an artifact happens to 
 most 20), so the operator compares two rendered options instead of two paragraphs. A metric name that would reach an
 object's prototype instead of becoming an entry of its own (`__proto__`, `constructor`, `prototype`) is refused rather
 than dropped, so the numbers the card draws are never silently short. A lane waiting on a card is
-`waiting_decision`; answering the card the lane waits on puts both back to work. An escalation's `abort` option closes
+`waiting_decision`; a card answered mid-attempt re-arms its waiting stage run, while a card raised after its pass
+settled (a spent loop budget) starts the stage's next attempt. An escalation's `abort` option closes
 the lane instead of resuming it, through the same worktree guard the close route runs, dismissing the cards it left
 open: a dirty or unpushed checkout refuses it with 409 and leaves the lane open, while a safe abort removes the checkout
 and keeps the branch of a lane that opened no pull request. The queue order is every open card first by priority
@@ -2047,8 +2048,10 @@ keeps its stage run and the card it waits on; resuming clears `pausedAt` and put
 while that card is still open and to `running` otherwise, re-entering its leader from the ledger with a fresh stage
 brief: the brief runs now when the leader conversation is idle and queues behind the run in flight when it is busy, and
 a brief no conversation would take is recorded as a `Stage brief not delivered` lane note while the resumed lane stays
-running. Every lane records `leaderSessionId`, the Pi Durable conversation that leads it: it is the caller the validated
-tools compare against, the conversation a steer and a stage brief are delivered into and the session a takeover opens.
+running; resuming a lane back to `running` whose pass already settled starts the stage's next attempt, a new `stageRuns`
+row with `stageVisits` one higher and `currentStageStartedAt` moved to it. Every lane records `leaderSessionId`, the Pi
+Durable conversation that leads it: it is the caller the validated tools compare against, the conversation a steer and
+a stage brief are delivered into and the session a takeover opens.
 Steering writes no lane state at all.
 
 **Progress a detail view draws.** A lane keeps aggregates instead of requiring a replay of its history: `stageVisits`
@@ -2057,7 +2060,8 @@ stage's settled attempts), `transitions` (each edge the lane took, aggregated by
 detail) and `currentStageStartedAt`. A transition's label is `advance`, `complete`, `loop-back`, `retry`, `escalate`,
 `resume`, `abort`, `fail` or `close`; the same edge counts up rather than adding rows, and the list is capped at 100. A
 stage run also carries `durationMs`, measured from its start to the end that settled it, so an attempt that waited on a
-card and resumed is counted once.
+card and resumed is counted once. A pass whose loop budget is refused is settled and timed at the refusal, so the card's
+wait is not counted in its `durationMs`, and its retry enters the stage's next attempt.
 
 **Worktrees.** A lane whose pipeline has `worktree: true` gets its own git checkout on a `factory/` branch off the
 requested repository, created with the same rollback contract a new session's worktree has: the rollback removes the
@@ -2143,8 +2147,9 @@ Resume a paused lane: an empty body, or `{}`. It goes back to `waiting_decision`
 on and to `running` otherwise, `pausedAt` is cleared, and a lane back at `running` re-enters its leader from the ledger:
 the fresh stage brief runs now when the leader conversation is idle and queues behind the run in flight when it is busy,
 and a brief no conversation would take is recorded as a `Stage brief not delivered` lane note rather than failing the
-resume. Answers `{ lane, decisions, artifacts }`. 404 for an unknown lane; 409 when the lane is not paused, so a resume
-never restarts a lane that is already at work or finished.
+resume. A lane resumed back to `running` whose pass already settled starts the stage's next attempt, so the brief names
+that attempt and its own output directory. Answers `{ lane, decisions, artifacts }`. 404 for an unknown lane; 409 when
+the lane is not paused, so a resume never restarts a lane that is already at work or finished.
 
 ### `POST /__hui/factory/lanes/:id/steer`
 
