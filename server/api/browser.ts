@@ -45,7 +45,10 @@ export const BrowserViewState = Type.Object({
 export type BrowserViewState = Static<typeof BrowserViewState>;
 
 export const BrowserViewAction = Type.Object({
-  tabId: Type.String(), text: Type.String(), point: Type.Optional(Type.Object({ x: Type.Number(), y: Type.Number() })), at: Type.String(),
+  tabId: Type.String(),
+  /** Step kind: the browser action (`open`, `snapshot`, `screenshot`…) or the act kind (`click`, `type`…). */
+  kind: Type.Optional(Type.String()),
+  text: Type.String(), point: Type.Optional(Type.Object({ x: Type.Number(), y: Type.Number() })), at: Type.String(),
 }, { $id: "BrowserViewAction" });
 export type BrowserViewAction = Static<typeof BrowserViewAction>;
 

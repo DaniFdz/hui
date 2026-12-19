@@ -1169,7 +1169,7 @@ export class ManagedBrowser {
     if ((down && reserved) || (control.action === "pointer" && reserved && reserved.viewer !== viewer) || (up && reserved && !releases) || used + cost > 128 || viewerUsed + cost > 128) {
       if (!handoff.inputRejected) {
         handoff.inputRejected = true;
-        this.#emitAction(tab, "Browser input is busy; some input was not sent. Try again.");
+        this.#emitAction(tab, "input", "Browser input is busy; some input was not sent. Try again.");
       }
       admission?.("congested");
       return;
@@ -1194,13 +1194,13 @@ export class ManagedBrowser {
         // comes back out, so neither the action line nor a log carries it.
         if (!control.text) return;
           if (!await this.#focusEditable(instance, tab, handoff)) {
-            this.#emitAction(tab, "Click the page's field first");
+            this.#emitAction(tab, "click", "Click the page's field first");
             return;
           }
           if (handoff.retired || viewer?.closed || handoff.settling) return;
           await instance.connection.send("Input.insertText", { text: control.text }, tab.session, 5_000);
           this.#casts.get(tab.id)?.acks.refresh();
-          this.#emitAction(tab, "Inserted text into the page");
+          this.#emitAction(tab, "type", "Inserted text into the page");
         return;
       }
       if (control.action === "wheel") {
@@ -1297,7 +1297,7 @@ export class ManagedBrowser {
     handoff.inputClosed = true;
     this.#cancelPendingInput(handoff, undefined, "dropped");
     handoff.uncertain = true;
-    this.#emitAction(tab, "Browser input failed; its outcome is uncertain. Check the page before trying again.");
+    this.#emitAction(tab, "input", "Browser input failed; its outcome is uncertain. Check the page before trying again.");
   }
 
   #unconfirmedRelease(handoff: Handoff, error: unknown): void {
@@ -1381,7 +1381,7 @@ export class ManagedBrowser {
     this.#handoffs.set(owner, handoff);
     this.#casts.get(tab.id)?.acks.refresh();
     for (const viewer of this.#viewers) if (viewer.owner === owner) viewer.pinned = tab.id;
-    this.#emitAction(tab, `You took control of tab ${tab.id}`);
+    this.#emitAction(tab, "takeover", `You took control of tab ${tab.id}`);
     this.#changed(owner);
     // The lease makes every later takeover a no-op, so this is the one stop for it.
     void this.#stopAgent(owner, tab);
@@ -1393,7 +1393,7 @@ export class ManagedBrowser {
     try {
       await this.#stopRun?.(owner);
     } catch {
-      this.#emitAction(tab, "The agent could not be stopped, and it cannot use this tab.");
+      this.#emitAction(tab, "takeover", "The agent could not be stopped, and it cannot use this tab.");
     }
   }
 
@@ -1797,7 +1797,7 @@ export class ManagedBrowser {
       this.#inputOutcomes.delete(tab.id);
       this.#handoffs.set(owner, handoff);
       this.#casts.get(tab.id)?.acks.refresh();
-      this.#emitAction(tab, `Waiting for you in tab ${tab.id}: ${message}`);
+      this.#emitAction(tab, "handoff", `Waiting for you in tab ${tab.id}: ${message}`);
       this.#changed(owner);
     });
     const waited = timeoutMs >= 60_000 ? `${Math.round(timeoutMs / 60_000)} minute${Math.round(timeoutMs / 60_000) === 1 ? "" : "s"}` : `${Math.round(timeoutMs / 1_000)} seconds`;
@@ -1866,7 +1866,7 @@ export class ManagedBrowser {
     if (state === "read-only") throw new BrowserToolError(`${label} is disabled or read-only.`, 409);
     await instance.connection.send("Input.insertText", { text: secret.value }, tab.session);
     if (params["submit"] === true) await this.#key(instance, tab, parseKey("Enter"));
-    this.#emitAction(tab, `Typed the site secret "${name}" into ${label}`);
+    this.#emitAction(tab, "type", `Typed the site secret "${name}" into ${label}`);
     return {
       text: `Typed the site secret "${name}" into ${label} on ${secret.origin}${params["submit"] === true ? " and pressed Enter" : ""}. Its value was never shown to you and is not in this result.`,
       details: { action: "secret", tab: this.#tabDetails(tab), name, origin: secret.origin, typed: true, submitted: params["submit"] === true },
@@ -1949,7 +1949,7 @@ export class ManagedBrowser {
     this.#casts.get(handoff.tabId)?.acks.refresh();
     handoff.resolve(outcome);
     this.#armIdle(owner);
-    if (tab && tab.owner === owner && !handoff.inputFailed) this.#emitAction(tab, this.#quarantine.has(tab.id)
+    if (tab && tab.owner === owner && !handoff.inputFailed) this.#emitAction(tab, "input", this.#quarantine.has(tab.id)
       ? `Input drain expired; ${handoff.dropped} queued input(s) dropped. The tab is quarantined.`
       : `Input drain expired; ${handoff.dropped} queued input(s) dropped.`);
     this.#changed(owner);
@@ -1991,11 +1991,11 @@ export class ManagedBrowser {
       // viewer replays how the wait ended rather than the wait itself.
       const tab = this.#tabs.get(handoff.tabId);
       if (tab && tab.owner === owner && handoff.inputFailed && this.#quarantine.has(tab.id)) {
-        this.#emitAction(tab, "This tab is quarantined until input settles or the tab closes.");
+        this.#emitAction(tab, "input", "This tab is quarantined until input settles or the tab closes.");
       } else if (tab && tab.owner === owner && !handoff.inputFailed && (outcome === "continued" || outcome === "timeout")) {
         // A lease belongs to an agent that was stopped, so finishing it resumes nothing.
         const finished = this.#quarantine.has(tab.id) ? "You finished; this tab is quarantined until input settles or the tab closes." : handoff.by === "operator" ? "You finished; the agent is stopped. Write in chat to continue." : "You finished; the agent is back in control";
-        this.#emitAction(tab, outcome === "continued" ? finished : this.#quarantine.has(tab.id) ? "No answer; this tab is quarantined until input settles or the tab closes." : "No answer; the agent has the tab back");
+        this.#emitAction(tab, "continue", outcome === "continued" ? finished : this.#quarantine.has(tab.id) ? "No answer; this tab is quarantined until input settles or the tab closes." : "No answer; the agent has the tab back");
       }
       this.#changed(owner);
     });
@@ -2066,7 +2066,7 @@ export class ManagedBrowser {
         : "Restored the default viewport",
     };
     const text = caption[action];
-    if (text) this.#emitAction(tab, text);
+    if (text) this.#emitAction(tab, action, text);
   }
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
@@ -2550,14 +2550,15 @@ export class ManagedBrowser {
     cast.acks.add(() => { void instance.connection.send("Page.screencastFrameAck", { sessionId: ack }, tab.session).catch(() => undefined); });
   }
 
-  #emitAction(tab: Tab, text: string, point?: { x: number; y: number }): void {
+  #emitAction(tab: Tab, kind: string, text: string, point?: { x: number; y: number }): void {
     const action: BrowserViewAction = {
       tabId: tab.id,
+      kind: clip(kind, 64),
       text: clip(text, 300),
       ...(point ? { point: { x: Math.round(point.x), y: Math.round(point.y) } } : {}),
       at: new Date().toISOString(),
     };
-    this.#lastActions.set(tab.owner, { tabId: action.tabId, text: action.text, at: action.at });
+    this.#lastActions.set(tab.owner, { tabId: action.tabId, kind: action.kind, text: action.text, at: action.at });
     for (const viewer of this.#viewers) if (viewer.owner === tab.owner) this.#notify(viewer, (listener) => listener.action(action));
   }
 
@@ -2584,7 +2585,7 @@ export class ManagedBrowser {
     void instance.connection.send("Page.stopLoading", {}, tab.session).catch(() => undefined);
     void instance.connection.send("Page.navigate", { url: "about:blank" }, tab.session).catch(() => undefined);
     this.#setInfo(tab, "Blocked by allowed origins", "about:blank");
-    this.#emitAction(tab, `Blocked ${clip(url, 200)}: not in this browser's allowed origins`);
+    this.#emitAction(tab, "blocked", `Blocked ${clip(url, 200)}: not in this browser's allowed origins`);
   }
 
   /** Refuse an agent-requested navigation outright, before a tab goes anywhere. */
@@ -3757,7 +3758,7 @@ export class ManagedBrowser {
     try {
       const performed = await this.#perform(instance, tab, kind as BrowserActKind, params, cwd);
       summary = performed.text;
-      this.#emitAction(tab, summary.replace(/\.$/u, ""), performed.point);
+      this.#emitAction(tab, kind, summary.replace(/\.$/u, ""), performed.point);
       if (kind !== "wait" && (await watch.started(NAVIGATION_START_MS))) {
         const loaded = await watch.settled(timeoutMs);
         outcome = { navigated: true, loaded, sameDocument: watch.state.sameDocument && !watch.state.loader };

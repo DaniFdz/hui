@@ -26,10 +26,11 @@ test("an agent browses in HUI's headless browser with real input and reports wha
   await expect(transcript.getByRole("button", /^Acted on the page(?: .+)? Done$/u)).toHaveCount(2);
   await expect(transcript.getByRole("button", /^Used the browser(?: .+)? Done$/u)).toHaveCount(2);
 
-  // No window on the host: the view reports the mode the call ran in, in the pane beside a wide chat and in the
-  // destination a phone shows one view at a time from.
+  // No window on the host: the view reports the mode the call ran in as its badge's longer status, which is the
+  // badge's tooltip and its spoken name, in the pane beside a wide chat and in the destination a phone shows one view
+  // at a time from.
   await openWork(screen, "Browser");
-  await expect(screen.getByText(/^(Live|Idle) · headless$/u)).toBeVisible();
+  await expect(screen.getByRole("status", { name: /^(Live|Idle) · headless$/u })).toBeVisible();
 });
 
 test("the chat's Browser preview follows the browse live, keeps its last frame and moves to the newest turn", { tags: ["AGENT-055"], platforms: ["web"] }, async ({ screen, hui }) => {
@@ -39,11 +40,14 @@ test("the chat's Browser preview follows the browse live, keeps its last frame a
   await hui.open(`/sessions/${session.id}`);
   // The card is in the chat, and the browse never opened a view in the pane the chat sits beside.
   await expect(pane.getByRole("tablist", "Work views")).toHaveCount(0);
+  // Stop the managed browser first, so the page's open is a cold launch and the card's placeholder stays up long
+  // enough to read: a warm browser can draw the first frame before the card settles.
+  await hui.api("POST", "/__hui/browser", { action: "stop" });
   await hui.prompt(session, "E2E_BROWSER_SLOW");
 
-  // Before the first frame the card says the page is opening, and it is live while the turn runs.
+  // Before the first frame the card says the page is opening, and its badge says it is working while the turn runs.
   await expect(transcript.getByText("Opening the page…")).toBeVisible({ timeout: 60_000 });
-  await expect(transcript.getByText("Live", { exact: true })).toBeVisible();
+  await expect(transcript.getByText("Working", { exact: true })).toBeVisible();
   const frame = transcript.getByRole("img", { name: "What the agent's browser shows: HUI browser fixture" });
   await expect(frame).toBeVisible();
   await expect(transcript.getByText(/^http:\/\/127\.0\.0\.1:\d+\/browser-fixture$/u)).toBeVisible();
@@ -52,9 +56,10 @@ test("the chat's Browser preview follows the browse live, keeps its last frame a
   await expect(transcript.getByText(/^Typed 9 characters into e\d+ \(textbox "Name"\)$/u)).toBeVisible();
   await expect(transcript.getByText(/^Clicked e\d+ \(button "Greet"\)$/u)).toBeVisible();
 
-  // The turn ends: Live is gone, the last frame and its last action stay.
+  // The turn ends: the working badge is gone and the card settles on Done, with the last frame and its last action.
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible({ timeout: 120_000 });
-  await expect(transcript.getByText("Live", { exact: true })).toBeHidden();
+  await expect(transcript.getByText("Working", { exact: true })).toBeHidden();
+  await expect(transcript.getByText("Done", { exact: true })).toBeVisible();
   await expect(frame).toBeVisible();
   await expect(transcript.getByText("Took a screenshot")).toBeVisible();
   await expect(pane.getByRole("tablist", "Work views")).toHaveCount(0);
@@ -75,10 +80,13 @@ test("after a reload the preview draws one fresh frame without streaming, and no
   const frame = transcript.getByRole("img", { name: "What the agent's browser shows: HUI browser fixture" });
   await expect(frame).toBeVisible({ timeout: 120_000 });
 
-  // The tab outlives the turn, so the reloaded page draws it once and does not keep streaming it.
+  // The tab outlives the turn, so the reloaded page draws it once and does not keep streaming it: once the turn the
+  // reload interrupted settles, the one fresh frame reads Done, never Working and never Connecting….
   await hui.reload();
   await expect(frame).toBeVisible({ timeout: 60_000 });
-  await expect(transcript.getByText("Live", { exact: true })).toBeHidden();
+  await expect(screen.getByLabel("Session status: Idle")).toBeVisible({ timeout: 120_000 });
+  await expect(transcript.getByText("Done", { exact: true })).toBeVisible();
+  await expect(transcript.getByText("Working", { exact: true })).toBeHidden();
   await expect(transcript.getByText("Connecting…")).toBeHidden();
 
   // Closing the last tab leaves nothing to draw, so the card goes.

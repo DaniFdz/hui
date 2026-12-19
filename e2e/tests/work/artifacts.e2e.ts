@@ -33,6 +33,13 @@ test("agents publish, show inline and reference artifacts with live updates, and
     summary: "Draft — wiring server store",
     inline: true,
   }));
+
+  // The gateway wires the artifact store into the prompt: the session's next request carries the section, so the
+  // agent still knows what its panel shows after a compaction.
+  await expect.poll(async () => (await hui.api<{ artifacts: Array<{ id: string }> }>("GET", `/__hui/sessions/${session.id}/artifacts`)).artifacts.map(({ id }) => id), { timeout: 30_000 }).toContain("pr");
+  const tools = await hui.api<{ prompt: string }>("GET", `/__hui/sessions/${session.id}/tools`);
+  expect(tools.prompt).toContain("## Artifacts");
+  expect(tools.prompt).toContain("- `pr` (pr, v1, updated just now): PR #438 — Artifacts panel — Draft — wiring server store");
   await hui.prompt(session, artifactCall({
     action: "upsert",
     id: "architecture",

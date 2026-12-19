@@ -3591,3 +3591,25 @@ test("the Send to Factory notice says which phase it is in and offers only the a
   assert.match(failed, /Could not draft: no transcript yet/u);
   assert.match(failed, /data-testid=send-to-factory-retry[\s\S]{0,60}?>Retry</u);
 });
+
+test("two cards on different models each keep their own model object across renders", async () => {
+  const { namedModelOf } = await import("./home.ts");
+  const opus = { provider: "anthropic", id: "claude-opus-4-5", name: "Opus 4.5", thinkingLevels: ["low", "high"] };
+  const sonnet = { provider: "anthropic", id: "claude-sonnet-4-5", name: "Sonnet 4.5", thinkingLevels: ["low", "high"] };
+  const firstOpus = namedModelOf(opus);
+  const firstSonnet = namedModelOf(sonnet);
+  assert.deepEqual(firstOpus, { provider: "anthropic", name: "Opus 4.5" }, "only the provider and the name are handed on");
+  assert.deepEqual(firstSonnet, { provider: "anthropic", name: "Sonnet 4.5" });
+  // Interleaved renders, and a fresh snapshot object for the same model: the same identity comes back.
+  for (let render = 0; render < 3; render += 1) {
+    assert.equal(namedModelOf({ ...opus }), firstOpus, "the same model keeps its object even from a new snapshot");
+    assert.equal(namedModelOf({ ...sonnet }), firstSonnet);
+  }
+  assert.notEqual(firstOpus, firstSonnet, "two different models never share an object");
+  assert.equal(namedModelOf(undefined), undefined);
+  // The cache is bounded: naming more models than it holds never grows without end.
+  for (let index = 0; index < 40; index += 1) namedModelOf({ provider: "fixture", id: `model-${index}`, name: `Model ${index}` });
+  const newest = namedModelOf({ provider: "fixture", id: "model-39", name: "Model 39" });
+  assert.equal(namedModelOf({ provider: "fixture", id: "model-39", name: "Model 39" }), newest, "the newest model keeps its identity");
+  assert.notStrictEqual(namedModelOf(opus), firstOpus, "a model dropped from the bounded cache is rebuilt, not kept for ever");
+});

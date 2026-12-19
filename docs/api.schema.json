@@ -4191,6 +4191,9 @@
         "tabId": {
           "type": "string"
         },
+        "kind": {
+          "type": "string"
+        },
         "text": {
           "type": "string"
         },
@@ -4677,6 +4680,9 @@
               "const": "action"
             },
             "tabId": {
+              "type": "string"
+            },
+            "kind": {
               "type": "string"
             },
             "text": {
@@ -8919,11 +8925,15 @@
     "FactoryLaneSteerResponse": {
       "type": "object",
       "required": [
-        "lane"
+        "lane",
+        "queued"
       ],
       "properties": {
         "lane": {
           "$ref": "#/$defs/FactoryLane"
+        },
+        "queued": {
+          "type": "boolean"
         }
       }
     },

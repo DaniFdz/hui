@@ -2013,7 +2013,9 @@ most 20), so the operator compares two rendered options instead of two paragraph
 object's prototype instead of becoming an entry of its own (`__proto__`, `constructor`, `prototype`) is refused rather
 than dropped, so the numbers the card draws are never silently short. A lane waiting on a card is
 `waiting_decision`; answering the card the lane waits on puts both back to work. An escalation's `abort` option closes
-the lane instead of resuming it, dismissing the cards it left open. The queue order is every open card first by priority
+the lane instead of resuming it, through the same worktree guard the close route runs, dismissing the cards it left
+open: a dirty or unpushed checkout refuses it with 409 and leaves the lane open, while a safe abort removes the checkout
+and keeps the branch of a lane that opened no pull request. The queue order is every open card first by priority
 (highest first) then oldest first, followed by the settled ones newest first. An answer is `{ optionId?, text?,
 requestId? }`; a resend of the same `requestId` or the same choice is idempotent and a different answer to an already
 answered card is refused with 409. A caller that sends a `requestId` makes its retries safe through a lost response.
@@ -2147,10 +2149,11 @@ Steer a lane's leader: `{ text }`, trimmed and non-empty, at most 16000 bytes, d
 leader's Pi Durable conversation. The message runs now when the leader conversation is idle and queues behind the run in
 flight when it is busy, so steering a leader that is working never fails and never interrupts its turn. Steering is not
 lane state, so nothing is written to the ledger and the answer's
-`lane` is the lane record as the ledger reads it: `{ lane }`. 400 for a blank or missing `text` or one over its bound,
+`lane` is the lane record as the ledger reads it: `{ lane, queued }`, where `queued` is true when the text waited for the
+end of the leader's turn instead of running at once. 400 for a blank or missing `text` or one over its bound,
 404 for an unknown lane, and 409 for a finished lane, one with no leader session yet, or a leader conversation that
 cannot take the message right now (no runtime for it, still starting, disconnected or reconnecting, or sending a
-forced steer).
+forced steer) — and a 409 keeps the operator's text in the lane's Leader Prompt composer.
 
 ### `POST /__hui/factory/lanes/:id/takeover`
 
@@ -2188,9 +2191,14 @@ conversation did: a card the lane waited on re-enters the leader with a fresh st
 conversation, `error` saying why a brief no conversation would take was noted in the lane instead), and any other card
 whose choice was delivered as one `[hui: factory decision <id>] <choice>` message reports that message's delivery. An
 answer that starts nothing (a closing lane, a paused one, a card answered again) carries no `delivery`.
-A resend of the same `requestId` or the same choice returns the recorded answer unchanged; a different answer to an
-already answered card is 409 and an unknown decision is 404. A body with neither field, or one naming an option the
-card does not offer, is 400, and answering a dismissed card is 409.
+An `abort` closes the lane through the same worktree guard as the close route: a dirty or unpushed checkout answers 409
+`{ error, code: "worktree-risk", risks, worktree }` with the lane left open and its tier-3 card raised, and a safe
+close removes the checkout, keeping the branch of a lane that opened no pull request. The answer carries `{ decision,
+lane }` only, not the close route's `cleanup`, so a cleanup that fails after the close committed is recorded as a
+`Lane worktree left behind` lane note naming the checkout and the reason. A resend of the same `requestId`
+or the same choice returns the recorded answer unchanged; a different answer to an already answered card is 409 and an
+unknown decision is 404. A body with neither field, or one naming an option the card does not offer, is 400, and
+answering a dismissed card is 409.
 
 ### `GET /__hui/factory/pipelines`
 
@@ -3614,6 +3622,16 @@ everything on by default: a bot restricted by hand gains newly installed tools.
   body by itself, so the routing rule reaches the model without a `read`. A new
   chief's chat also starts without `write`, `edit`, `bash` and `terminal`
   (`CHIEF_DISABLED_TOOLS`), so the operator's Tools & skills page lists them off.
+- **`hui_artifacts`**, the `## Artifacts` section a gateway-hosted Durable
+  conversation with artifacts carries on each request, composed from the
+  artifact store's summaries — each artifact's id, kind, version, title (at most
+  80 characters), summary (at most 160 characters) and a coarse freshness word
+  (updated just now, minutes ago, over 30 minutes ago, over an hour ago, over 6
+  hours ago, over a day ago) — one line per artifact, newest updated first, whole
+  lines dropped past 2,048 characters with a tail counting the rest. It sits
+  between `hui_goal` and `hui_coordination`; a conversation with no artifacts
+  carries none, and a conversation on a remote worker or the legacy PI runtime
+  carries none either.
 - **`hui_coordination`**, the `## Coordination` section a chief's chat and every
   Autonomous session carry on each request, composed from the live board
   ([The coordination tools](#the-coordination-tools)) and capped at 2 KiB: the group and its
@@ -6511,7 +6529,10 @@ terminal streams. The gateway requires exactly one supported integer `proto` que
   pre-release margin. Each tab's `quarantined` says whether input may still
   execute; `inputOutcome`, when present, is `{ cancelled, dropped, uncertain, releaseUnconfirmed }`.
   The pane reports this outcome in its existing notice, independently per tab.
-- `{ type: "action", tabId, text, point?, at }` for each agent browser action.
+- `{ type: "action", tabId, kind?, text, point?, at }` for each agent browser action.
+  `kind` names the step kind — the browser action (`open`, `navigate`, `snapshot`,
+  `screenshot`, …) or the `act` kind (`click`, `type`, `select`, `scroll`, `wait`, …) —
+  so the UI can draw the step's icon; an older gateway leaves it out.
   `text` summarizes it (for example `Clicked e2 (button "Greet")`) and never
   contains typed text; `point` is the viewport CSS pixel of a click or hover.
   On connect, the conversation's latest action is sent once right after the
@@ -7242,6 +7263,14 @@ tool. Each artifact carries a caller-chosen stable slug `id` (1–64 characters,
 artifact in place, increments its `version`, and notifies open session views
 immediately. Records persist in `~/.config/hui/artifacts.json` and are removed
 when their conversation is deleted.
+
+The `artifact` tool's guidance tells the agent the panel is the operator's live
+view of the session, and asks it for a `status` markdown artifact — the goal,
+the plan and what is running now — upserted at each milestone; the PR-lead,
+Autonomous and chief-mode protocols repeat that instruction. The per-request
+`hui_artifacts` prompt section described above lists the conversation's
+artifacts with their freshness so the agent keeps them current, including after
+a compaction.
 
 | Tool | Contract |
 |---|---|

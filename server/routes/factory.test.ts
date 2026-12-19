@@ -1023,6 +1023,66 @@ test("answering a decision card puts its lane back to work, idempotently and wit
   assert.equal((await handle(request("GET", `/__hui/factory/decisions/${dismissed.id}/answer`)))?.status, 405);
 });
 
+test("answering an escalation card with abort refuses a risky worktree with the close route's 409 and writes nothing", async () => {
+  const { handle, store } = harness();
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Abort with work to lose", prompt: "Escalate, then abort.", cwd: repo })));
+  const worktree = lane.worktree!;
+  await writeFile(join(worktree.path, "notes.txt"), "committed in the lane\n", "utf8");
+  for (const args of [["add", "."], ["commit", "-q", "-m", "lane work"]]) {
+    assert.equal((await runGit(worktree.path, args)).code, 0, args.join(" "));
+  }
+  const card = await store.escalate({ laneId: lane.id, reason: "The retry budget is spent." });
+  const before = await store.read();
+
+  const risky = refused(await handle(request("POST", `/__hui/factory/decisions/${card.id}/answer`, { optionId: "abort" })), 409, "worktree-risk");
+  assert.match(risky.error, /uncommitted or unpushed/u);
+  assert.deepEqual(risky.risks, ["unpushed"]);
+  assert.equal(risky.worktree?.unpushedCommits, 1);
+  assert.equal(risky.worktree?.dirty, false);
+  assert.equal(await exists(worktree.path), true, "nothing is removed while the lane stays open");
+
+  const after = await store.read();
+  assert.equal(after.revision, before.revision + 1, "the guard wrote only its own tier-3 card");
+  const stillOpen = after.lanes.find((each) => each.id === lane.id)!;
+  assert.equal(stillOpen.status, "waiting_decision");
+  assert.equal(stillOpen.closedAt, undefined, "the lane is not closed");
+  assert.equal(after.decisions.find((each) => each.id === card.id)!.status, "open", "the abort card is unanswered");
+  assert.equal(after.decisions.find((each) => each.id === card.id)!.answer, undefined);
+  const guardCards = after.decisions.filter((each) => each.impact.headline === "Lane worktree has work to lose");
+  assert.equal(guardCards.length, 1, "the guard raised its tier-3 card");
+  assert.equal(guardCards[0]!.kind, "escalation");
+});
+
+test("a safe abort closes the lane, removes its checkout keeping the branch, and carries no cleanup", async () => {
+  const { handle, store } = harness();
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Abort with nothing to lose", prompt: "Escalate, then abort.", cwd: repo })));
+  const worktree = lane.worktree!;
+  await store.recordArtifact({ laneId: lane.id, stageId: "plan", kind: "pr", label: "Draft PR", href: "https://example.invalid/pr/2" });
+  const card = await store.escalate({ laneId: lane.id, reason: "The retry budget is spent." });
+  const other = await store.raiseDecision({
+    laneId: lane.id,
+    kind: "question",
+    impact: { headline: "Another card", detail: "Left open by the close." },
+    options: [{ id: "later", label: "Later" }],
+  });
+
+  const closed = await handle(request("POST", `/__hui/factory/decisions/${card.id}/answer`, { optionId: "abort" }));
+  assert.equal(closed?.status, 200);
+  expectSchema(FactoryAnswerDecisionResponse, closed?.body);
+  assert.deepEqual(Object.keys(closed!.body as Record<string, unknown>).sort(), ["decision", "lane"], "the answer carries no cleanup");
+  const answered = closed!.body as FactoryAnswerDecisionResponse;
+  assert.equal(answered.decision.status, "answered");
+  assert.deepEqual(answered.decision.answer?.optionId, "abort");
+  assert.equal(answered.lane.status, "closed");
+  assert.ok(answered.lane.closedAt);
+  assert.equal(await exists(worktree.path), false, "the guarded cleanup removed the checkout");
+  assert.notEqual((await runGit(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${worktree.branch}`])).code, 0, "a lane that opened a pull request deletes its branch");
+  const after = await store.read();
+  assert.equal(after.decisions.find((each) => each.id === other.id)!.status, "dismissed", "the cards the close left open are dismissed");
+  const note = after.artifacts.find((artifact) => artifact.kind === "note" && artifact.label === "Lane closed");
+  assert.match(note?.content ?? "", /Dismissed 1 open decision card/u);
+});
+
 test("the pipelines route lists the built-in, the user files and the repository file", async () => {
   const { handle, dir, store } = harness();
   await mkdir(join(dir, "pipelines"), { recursive: true });
@@ -1509,6 +1569,7 @@ test("pausing, resuming, steering and taking over a lane answer its ledger and i
   expectSchema(FactoryLaneSteerResponse, steered?.body);
   assert.equal(leaderPrompts.at(-1), "Focus on the tests.");
   assert.deepEqual((steered!.body as FactoryLaneSteerResponse).lane, before.lane, "steering leaves the ledger lane as it was");
+  assert.equal((steered!.body as FactoryLaneSteerResponse).queued, false, "an idle leader took the steer itself");
 
   // Takeover pauses the lane and names the conversation an operator opens.
   const taken = await handle(request("POST", `/__hui/factory/lanes/${lane.id}/takeover`, {}));
@@ -1542,6 +1603,17 @@ test("pausing, resuming, steering and taking over a lane answer its ledger and i
   assert.equal((await handle(request("POST", `/__hui/factory/lanes/${finished.id}/close`, {})))?.status, 200);
   refused(await handle(request("POST", `/__hui/factory/lanes/${finished.id}/steer`, { text: "still there?" })), 409, "conflict");
   refused(await handle(request("POST", `/__hui/factory/lanes/${finished.id}/pause`, {})), 409, "conflict");
+});
+
+test("steering a lane whose leader conversation is mid-turn answers that the text was queued", async () => {
+  const STEER = "Check the failing login test first.";
+  // The leader's run is in flight: the delivery queues behind it, and the answer says the text waited for it.
+  const { handle } = harness({ deliver: async () => "queued" });
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Busy leader", prompt: "Do the work.", cwd: repo, worktree: false })));
+  const steered = await handle(request("POST", `/__hui/factory/lanes/${lane.id}/steer`, { text: STEER }));
+  assert.equal(steered?.status, 200);
+  expectSchema(FactoryLaneSteerResponse, steered?.body);
+  assert.equal((steered!.body as FactoryLaneSteerResponse).queued, true, "the operator is told the steer waits for the end of the turn");
 });
 
 test("steering a lane whose leader conversation cannot take the message is a conflict, never a 500", async () => {

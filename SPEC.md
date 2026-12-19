@@ -1450,18 +1450,26 @@ what a page is allowed to reach: the browser is still HUI's own, with its own
 profile, and the origin allowlist still bounds where a tab may go.
 
 While the agent uses the browser, the chat shows a **live preview** under that
-browser activity: the agent's current tab as it repaints, its title and URL, a
-marker where it clicks and its latest action. Only the conversation's latest
+browser activity: a card whose head names the agent, the conversation's model
+and the browser's status, whose browser window carries an address bar, the live
+page and the agent's cursor with a flag naming it, and whose footer names the
+agent's latest step beside **Open browser view**. Only the conversation's latest
 browser activity carries a preview. It streams while the agent's turn runs and
 the preview is on screen, then keeps its last frame; a preview that appears idle
 (a reopened conversation, a reload) takes one fresh frame of the tab if it is
-still open, and nothing is shown when no page is left to show. Selecting the
-preview, or its expand button (**Open browser view**), opens the conversation's
-**browser view** in its Work pane (at most one per conversation; also launched
-from the pane's **+** menu, Ctrl+Alt+Shift+B / ⌥⇧⌘B): a larger live view beside the chat
-that follows the agent's tab or watches another of the conversation's tabs until
-Follow agent. Both only watch, except while the agent has handed a tab over (see
-below). Frames come from a CDP screencast that runs only while someone
+still open, and nothing is shown when no page is left to show. A tab waiting for
+the operator adds a strip under the page — whose turn it is, the agent's
+sentence and **Take over**, or **Open the view** for a tab the operator took —
+and the head's badge says whose turn it is. Selecting the page, or **Open
+browser view**, opens the conversation's **browser view** in its Work pane (at
+most one per conversation; also launched from the pane's **+** menu,
+Ctrl+Alt+Shift+B / ⌥⇧⌘B): the same card, larger and centred in the pane, that
+follows the agent's tab or watches another of the conversation's tabs (its
+**Browser tab** picker) until **Follow agent**, and that offers **Take control**
+while no wait holds the tab. Both only watch, except while a tab waits for its
+operator: the card's footer says whether the agent waits or was stopped and
+offers **I'm done — continue**, and the page itself becomes the operator's to
+drive (see below). Frames come from a CDP screencast that runs only while someone
 watches and only when the page repaints (at most about ten frames a second).
 Headless tabs each get their own window, so conversations never hide each
 other's pages. A browser on a worker is not streamed here: its tabs stay on that
@@ -1852,6 +1860,23 @@ large HTML/Markdown bodies). Records persist in `~/.config/hui/artifacts.json`
 and are removed when their conversation is deleted; HTML artifacts use HUI's
 opaque-origin widget sandbox and syntax validation, and media artifacts stage a
 fresh copy into HUI's presented-media store on every upsert.
+
+Agents are told to treat the panel as the operator's live view of the session:
+for work that takes more than a couple of steps the tool's guidance asks for a
+`status` markdown artifact with the goal, the plan and where the work stands,
+upserted at each milestone, and the PR-lead, Autonomous and chief-mode protocols
+repeat it. A gateway-hosted Durable conversation that has artifacts carries an
+`## Artifacts` prompt section on each request, composed from the store's
+summaries — each artifact's id, kind, version, title and summary with a coarse
+freshness word (updated just now, minutes ago, over 30 minutes ago, over an hour
+ago, over 6 hours ago, over a day ago), whole lines dropped past 2,048
+characters — so the agent still knows what it published after its transcript was
+compacted. A conversation on a remote worker or the legacy PI runtime carries
+the guidance but no section, as it carries no goal, lead or coordination section
+either. The freshness words are coarse, so an unchanged panel renders the same
+text until an artifact is upserted or its freshness word reaches the next
+boundary (at most five boundary changes per artifact per day), and the Durable
+harness appends a system entry only when the text actually changes.
 
 While the Work pane is collapsed and artifacts exist for the conversation, the
 rail shows **Show Artifacts** with a live count badge so the operator can open

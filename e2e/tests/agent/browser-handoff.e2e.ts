@@ -76,8 +76,8 @@ test("an agent hands its tab to the operator, and the wait ends on Continue, on 
   await hui.keyboard.up("Enter");
   await screen.getByRole("button", "I'm done — continue").tap();
 
-  // The tab stays open and the agent has it back.
-  await expect(screen.getByText(/^(Live|Idle) · headless$/u)).toBeVisible();
+  // The tab stays open and the agent has it back: the badge is Live again, with the mode as its spoken name.
+  await expect(screen.getByRole("status", { name: /^(Live|Idle) · headless$/u })).toBeVisible();
   // A phone shows the chat or the browser view, never both, so the chat comes back before its transcript is read.
   await backToChat(screen);
 
