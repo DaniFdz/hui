@@ -44,11 +44,16 @@ test("Settings → Factory reads the pools, saves one and names the pipelines it
   await expect(hui.picker(screen, { prefix: "Plan route" })).toBeVisible();
 });
 
-test("Settings → Factory lists a group's own repository pipeline and refuses a broken file with the gateway's sentence", { tags: ["FACTORY-007"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("Settings → Factory keeps every layer that resolved beside a repository file it refuses", { tags: ["FACTORY-007"], platforms: ["web"] }, async ({ screen, hui }) => {
   await enableFactory(hui);
-  // The workspace is the one the launcher seeds for every test, so this file is removed again whatever happens below.
+  // Two session groups, each naming its own repository: `Repo Layers` at the workspace under test and `Other Repo`
+  // in a directory of its own below it, with two `.hui/factory.yaml` files under those directories. Both groups and
+  // both directories are removed again whatever happens below.
   const file = join(hui.workspace, ".hui", "factory.yaml");
+  const otherRepo = join(hui.workspace, "other-repo");
+  const otherFile = join(otherRepo, ".hui", "factory.yaml");
   await mkdir(dirname(file), { recursive: true });
+  await mkdir(dirname(otherFile), { recursive: true });
   try {
     await writeFile(file, [
       "name: sandbox-audit",
@@ -60,19 +65,30 @@ test("Settings → Factory lists a group's own repository pipeline and refuses a
       "    skill: factory-implement",
       "",
     ].join("\n"), "utf8");
+    await writeFile(otherFile, [
+      "name: other-flow",
+      "description: The other repository's own lane",
+      "stages:",
+      "  - id: plan",
+      "    skill: factory-plan",
+      "",
+    ].join("\n"), "utf8");
     await hui.api("POST", "/__hui/session-groups", { name: "Repo Layers", cwd: hui.workspace });
+    await hui.api("POST", "/__hui/session-groups", { name: "Other Repo", cwd: otherRepo });
 
     await hui.open("/settings/factory");
     await hui.settingsPages();
     const page = screen.getByTestId("settings-page");
-    // The repository's document is listed with its own source, which only a read carrying the group's repository gets.
+    // Both repositories' documents are listed with their own source, which only a read carrying each group's
+    // repository gets, beside the built-in layers every screen resolves.
     await expect.poll(async () => hui.textOf(page)).toContain("sandbox-audit");
-    await expect.poll(async () => hui.textOf(page)).toContain("The repository's own lane");
+    await expect.poll(async () => hui.textOf(page)).toContain("other-flow");
     const listed = await hui.measure("[data-testid='settings-page'] [data-factory-pipeline='sandbox-audit']");
     expect(listed.length).toBe(1);
     expect(listed[0]!.text).toContain("repo");
 
-    // A broken repository file is refused naming the file and the field, never drawn as an empty list.
+    // One broken repository file is refused naming the file, the field and the group that names that repository —
+    // and every pipeline the other layers resolved is still drawn, never an empty list.
     await writeFile(file, [
       "name: sandbox-audit",
       "stages:",
@@ -84,14 +100,35 @@ test("Settings → Factory lists a group's own repository pipeline and refuses a
       "",
     ].join("\n"), "utf8");
     await screen.getByTestId("settings-pipelines-refresh").tap();
-    await expect.poll(async () => (await hui.measure("[data-testid='settings-page'] [data-settings-state='error']"))[0]?.text ?? "")
+    const refused = () => hui.measure("[data-testid='settings-page'] [data-factory-pipeline-error]");
+    await expect.poll(async () => (await refused())[0]?.text ?? "")
       .toContain('unknown key "typo_key" in stages[1]');
-    const refused = await hui.measure("[data-testid='settings-page'] [data-settings-state='error']");
-    expect(refused[0]!.text).toContain(join(hui.workspace, ".hui", "factory.yaml"));
-    expect(await hui.measure("[data-testid='settings-page'] [data-factory-pipeline]")).toEqual([]);
+    const refusals = await refused();
+    expect(refusals.length).toBe(1);
+    expect(refusals[0]!.text).toContain(file);
+    expect(refusals[0]!.text).toContain("Repo Layers");
+    expect((await hui.measure("[data-testid='settings-page'] [data-factory-pipeline='default-sdlc']")).length).toBe(1);
+    expect((await hui.measure("[data-testid='settings-page'] [data-factory-pipeline='other-flow']")).length).toBe(1);
+    expect(await hui.measure("[data-testid='settings-page'] [data-factory-pipeline='sandbox-audit']")).toEqual([]);
+    // The group whose repository refused says so under its own Pipeline row, so the fallback its picker shows is
+    // explained where the operator reads it.
+    const explained = await hui.measure("[data-testid='settings-page'] [data-factory-group-pipeline-error='Repo Layers']");
+    expect(explained.length).toBe(1);
+    expect(explained[0]!.text).toContain('unknown key "typo_key" in stages[1]');
   } finally {
-    await rm(file, { force: true });
-    await rm(join(hui.workspace, ".hui"), { recursive: true, force: true });
+    await rm(otherRepo, { recursive: true, force: true });
+    await rm(dirname(file), { recursive: true, force: true });
+    // Cleanup must never mask the test's own result, so a group already gone is not a failure.
+    try {
+      await hui.api("DELETE", `/__hui/session-groups/${encodeURIComponent("Repo Layers")}`);
+    } catch {
+      // The group was never created, or is gone already.
+    }
+    try {
+      await hui.api("DELETE", `/__hui/session-groups/${encodeURIComponent("Other Repo")}`);
+    } catch {
+      // The group was never created, or is gone already.
+    }
   }
 });
 
