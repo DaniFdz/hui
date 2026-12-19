@@ -46,8 +46,16 @@ function collapseDraftPreview(spec: string): string {
  * file on disk or a network image: the shared Artifacts renderer draws any `data:image/…` href as zoomable media. */
 const SCREENSHOT_SVG = "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22520%22%20height%3D%22180%22%3E%3Crect%20width%3D%22520%22%20height%3D%22180%22%20fill%3D%22%23f6f8fa%22%2F%3E%3Crect%20x%3D%2216%22%20y%3D%2216%22%20width%3D%22488%22%20height%3D%2236%22%20rx%3D%226%22%20fill%3D%22%23ffffff%22%20stroke%3D%22%23d0d7de%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%2228%22%20width%3D%22120%22%20height%3D%2212%22%20rx%3D%223%22%20fill%3D%22%231f2328%22%2F%3E%3Crect%20x%3D%2216%22%20y%3D%2264%22%20width%3D%22488%22%20height%3D%2244%22%20rx%3D%226%22%20fill%3D%22%23ffffff%22%20stroke%3D%22%23d0d7de%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%2276%22%20width%3D%22220%22%20height%3D%2210%22%20rx%3D%223%22%20fill%3D%22%2357606a%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%2292%22%20width%3D%22300%22%20height%3D%228%22%20rx%3D%223%22%20fill%3D%22%238c959f%22%2F%3E%3Crect%20x%3D%2216%22%20y%3D%22120%22%20width%3D%22488%22%20height%3D%2244%22%20rx%3D%226%22%20fill%3D%22%23ffffff%22%20stroke%3D%22%23d0d7de%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%22132%22%20width%3D%22260%22%20height%3D%2210%22%20rx%3D%223%22%20fill%3D%22%2357606a%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%22148%22%20width%3D%22180%22%20height%3D%228%22%20rx%3D%223%22%20fill%3D%22%238c959f%22%2F%3E%3C%2Fsvg%3E";
 
-/** The Markdown a lane's `test-report` artifact carries, drawn by the shared Artifacts renderer. */
-const VERIFY_REPORT = "## Verify report\n\n- `npm test` passed\n- 2 checks green";
+/** The Markdown a lane's `test-report` artifact carries, drawn by the shared Artifacts renderer: a passing verify log
+ * whose prose names a TypeScript directive and a word an error heuristic would mistake for a verdict, like the real
+ * lane ca8fdd8b's report. */
+const VERIFY_REPORT = [
+  "## Verify report",
+  "",
+  "- `npm test`: Tests 26 passed (26), exit 0",
+  "- 2 checks green",
+  "- Type probe: tsc --noEmit --strict on a consumer.ts consumed all three @ts-expect-error directives, exit 0",
+].join("\n");
 
 /** The unified diff a lane's `diff` artifact carries: the renderer fences it as a `diff` code block. Exported so the
  * shared test can name the exact diff the block copies. */
