@@ -12,6 +12,8 @@ const record = (input: Record<string, unknown>) =>
 const ATTEMPTS = "[data-testid=\"goal-attempts\"]";
 /** The panel section that holds the goal: its own `aria-labelledby` names the goal's title, which no other section has. */
 const GOAL_SECTION = ".chat-run-status__section[aria-labelledby$=\"-goal-title\"]";
+/** The card the open morph travels: while its box is still growing or folding, the panel runs its own animation. */
+const PANEL = ".chat-run-status__panel";
 
 /**
  * The table fits inside the Goal section's content box, read as the section's border box less its own padding-inline.
@@ -20,8 +22,11 @@ const GOAL_SECTION = ".chat-run-status__section[aria-labelledby$=\"-goal-title\"
  * against the box the table already overflows.
  */
 async function expectTableInsideGoalSection(hui: Hui, paddingInline: number) {
-  const section = await hui.rect(GOAL_SECTION);
-  const table = await hui.rect(ATTEMPTS);
+  // The panel's open morph carries a box measured before a live resize and ends by re-anchoring the panel for the new
+  // viewport, so wait for that animation to end, then read both boxes in one page read: a rect per call can take the
+  // section from before the re-anchor and the table from after it.
+  await expect.poll(async () => (await hui.selectorAnimation(PANEL))?.count ?? 0).toBe(0);
+  const [section, table] = await hui.rects([GOAL_SECTION, ATTEMPTS]);
   expect(section, "the Goal section is drawn").not.toBeNull();
   expect(table, "the attempt table is drawn").not.toBeNull();
   expect(table!.x, "the table starts at or right of the section's content left edge")
