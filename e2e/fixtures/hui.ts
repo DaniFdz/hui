@@ -901,8 +901,8 @@ function huiTest(offline: boolean) {
             area.select();
             const copied = document.execCommand("copy");
             area.remove();
-            // The temporary field took focus; the driving frame is what the chord must reach.
-            document.querySelector<HTMLElement>(".hui-browser-frame")?.focus();
+            // The temporary field took focus; the driving page is what the chord must reach.
+            document.querySelector<HTMLElement>(".hui-cu__page--driving")?.focus();
             return copied;
           }
         }, text);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test, vi } from "vitest";
 import * as sessionsApi from "./api/sessions.ts";
-import type { RuntimeCompaction, RuntimeQuestion, SessionGroup, SessionView, SubagentTaskView } from "./api/sessions.ts";
+import type { RuntimeCompaction, RuntimeModel, RuntimeQuestion, SessionGroup, SessionView, SubagentTaskView } from "./api/sessions.ts";
 import type { PowerStatus } from "./api/schema/power.ts";
 import type { ConnectorView } from "./api/connectors.ts";
 import type { ComposerController } from "./controllers/composer-controller.ts";
@@ -115,6 +115,7 @@ type Shell = {
   connectedCallback: () => void;
   disconnectedCallback: () => void;
   scheduleUpdate: () => void;
+  requestUpdate: () => void;
   updated: (changed: Map<string, unknown>) => void;
   willUpdate: (changed: Map<string, unknown>) => void;
   render: () => unknown;
@@ -139,6 +140,8 @@ type Shell = {
   transcriptWindowStart: number | undefined;
   continueRun: () => void;
   rename: (title: string) => void;
+  onPaneModel: (event: Event) => void;
+  workViewModel: () => { provider: string; name: string } | undefined;
   paneId: string;
   paneBot: Omit<HomeBot, "onTogglePanel"> | undefined;
   onPaneRunStatus: ((state: RunStatusProps | undefined) => void) | undefined;
@@ -1581,4 +1584,48 @@ test("a conversation's composer offers the live call, and what the operator type
   app.composerProps().onSendPrompt("a normal prompt", [], "prompt");
   await settle();
   assert.deepEqual(said, ["look at the third one"], "not this conversation's call");
+});
+
+test("an embedded chat pane reports its model to the shell, which hands the Work pane one object per session", () => {
+  const host = shell();
+  host.conversation.select(session("s1"));
+  host.work.layout = singleSessionLayout("s1");
+
+  // The chat pane runs its own conversation controller: it tells the shell when the provider or the name changed.
+  const opus = { provider: "anthropic", name: "Opus 4.5", thinkingLevels: ["low", "high"] } as RuntimeModel;
+  const chat = shell();
+  chat.embeddedPane = true;
+  chat.paneSessionId = "s1";
+  chat.renderRoot = { querySelector: () => null };
+  const sent: CustomEvent[] = [];
+  (chat as unknown as EventTarget).dispatchEvent = (event: Event) => {
+    if (event.type === "hui-pane-model") sent.push(event as CustomEvent);
+    return true;
+  };
+  chat.conversation.currentModel = opus;
+  chat.updated(new Map());
+  assert.equal(sent.length, 1, "the pane reports its model once it has one");
+  assert.deepEqual(sent[0]!.detail, { sessionId: "s1", model: { provider: "anthropic", name: "Opus 4.5" } });
+  // Every snapshot hands over a fresh object: the same provider and name is not a change.
+  chat.conversation.currentModel = { ...opus };
+  chat.updated(new Map());
+  assert.equal(sent.length, 1, "a new snapshot of the same model stays quiet");
+
+  let redraws = 0;
+  host.requestUpdate = () => { redraws += 1; };
+  host.onPaneModel(sent[0]!);
+  const first = host.workViewModel();
+  assert.deepEqual(first, { provider: "anthropic", name: "Opus 4.5" }, "the shell holds the provider and the name alone");
+  assert.equal(redraws, 1);
+  host.onPaneModel(Object.assign(new Event("hui-pane-model"), { detail: sent[0]!.detail }));
+  assert.equal(redraws, 1, "a repeated model does not redraw the Work pane");
+  assert.equal(host.workViewModel(), first, "and the Work pane is handed the very same object");
+
+  chat.conversation.currentModel = { provider: "openai", name: "GPT-5", thinkingLevels: ["low"] } as RuntimeModel;
+  chat.updated(new Map());
+  assert.equal(sent.length, 2, "a different model is reported");
+  host.onPaneModel(sent[1]!);
+  assert.equal(redraws, 2);
+  assert.deepEqual(host.workViewModel(), { provider: "openai", name: "GPT-5" });
+  assert.notEqual(host.workViewModel(), first, "the Work pane redraws with the new model");
 });

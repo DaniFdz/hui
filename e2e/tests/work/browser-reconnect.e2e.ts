@@ -46,7 +46,7 @@ test("the live view says Disconnected and why when it loses its connection, and 
   // Reconnect resumes streaming the tab the view was watching.
   await refused.stop();
   await reconnect.tap();
-  await expect(pane.getByText(/^Live · headless$/u)).toBeVisible();
+  await expect(pane.getByRole("status", { name: /^Live · headless$/u })).toBeVisible();
   await expect(picker).toHaveAttribute("aria-label", new RegExp(`^Browser tab: t\\d+ · ${title}$`, "u"));
   await expect(frame).toBeVisible();
   await expect(pane.getByText("Disconnected", { exact: true })).toHaveCount(0);

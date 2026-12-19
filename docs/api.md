@@ -6523,7 +6523,10 @@ terminal streams. The gateway requires exactly one supported integer `proto` que
   pre-release margin. Each tab's `quarantined` says whether input may still
   execute; `inputOutcome`, when present, is `{ cancelled, dropped, uncertain, releaseUnconfirmed }`.
   The pane reports this outcome in its existing notice, independently per tab.
-- `{ type: "action", tabId, text, point?, at }` for each agent browser action.
+- `{ type: "action", tabId, kind?, text, point?, at }` for each agent browser action.
+  `kind` names the step kind — the browser action (`open`, `navigate`, `snapshot`,
+  `screenshot`, …) or the `act` kind (`click`, `type`, `select`, `scroll`, `wait`, …) —
+  so the UI can draw the step's icon; an older gateway leaves it out.
   `text` summarizes it (for example `Clicked e2 (button "Greet")`) and never
   contains typed text; `point` is the viewport CSS pixel of a click or hover.
   On connect, the conversation's latest action is sent once right after the

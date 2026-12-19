@@ -213,8 +213,8 @@ async function dismissNote(d: Director, text: string) {
   await d.pause(300);
 }
 
-/** What the browser pane shows around a handoff, in the app's own pixels: its strip, its Continue button, the element
- * on top of that button and the activity line. A release that did not happen is read from here, not guessed. */
+/** What the browser pane shows around a handoff, in the app's own pixels: its handoff notice, its Continue button, the
+ * element on top of that button and the footer's step. A release that did not happen is read from here, not guessed. */
 async function handoffState(d: Director) {
   return d.stage<{ panes: number; strip: { x: number; y: number; width: number; height: number } | null; done: { x: number; y: number; width: number; height: number } | null; top: string | null; activity: string; camera: string }>(`(() => {
     const doc = document.getElementById("app").contentDocument;
@@ -228,19 +228,22 @@ async function handoffState(d: Director) {
       }
     };
     walk(doc);
-    const pane = panes.find((element) => element.querySelector(".hui-browser-activity"));
+    // The computer-use card's footer step is what the pane always draws beside its handoff notice.
+    const pane = panes.find((element) => element.querySelector(".hui-cu__step"));
     const box = (element) => {
       if (!element) return null;
       const rect = element.getBoundingClientRect();
       return { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) };
     };
-    const strip = box(pane?.querySelector(".hui-browser-handoff"));
-    const done = box(pane?.querySelector(".hui-browser-handoff__done"));
+    const stripElement = pane?.querySelector(".hui-cu__notice--handoff");
+    const strip = box(stripElement);
+    // While the operator drives the tab, the strip's one button is the Continue that ends the wait.
+    const done = box(stripElement?.querySelector("button.hui-cu__btn"));
     const hit = done ? pane.ownerDocument.elementFromPoint(done.x + done.width / 2, done.y + done.height / 2) : null;
     return {
       panes: panes.length, strip, done,
       top: hit ? [hit.tagName.toLowerCase(), ...[...hit.classList].map((name) => "." + name)].join("") : null,
-      activity: pane?.querySelector(".hui-browser-activity__text")?.textContent?.trim() ?? "",
+      activity: pane?.querySelector(".hui-cu__step")?.textContent?.trim() ?? "",
       camera: getComputedStyle(document.getElementById("camera")).transform,
     };
   })()`);
@@ -419,7 +422,7 @@ const CHECKOUT = { width: 390, height: 844, x: 195, y: 598 };
  * image, so the source itself is the fingerprint. A hash of it collided for two frames of the same length, and the
  * clip read a painted page as one that never repainted. */
 async function framePixels(d: Director): Promise<string> {
-  return d.stage<string>(`document.getElementById("app").contentDocument?.querySelector(".hui-browser-frame img")?.getAttribute("src") ?? ""`);
+  return d.stage<string>(`document.getElementById("app").contentDocument?.querySelector(".hui-cu__page--driving img")?.getAttribute("src") ?? ""`);
 }
 
 /** Waits until the page repaints after the operator's input: the frame is the only view of it this page has. */
@@ -1554,18 +1557,20 @@ export const scenes: Scene[] = [
       // edge, where the tap lands on nothing and the lease never ends: the button's stage point is proven on the stage
       // before it is tapped. `stage.toStage` maps into the stage page's own pixels, which this 1920×1080 layout draws at
       // 2×.
-      const done = await d.waitFor({ css: "button.hui-browser-handoff__done" });
+      // The Continue is the handoff notice's own quiet button: the pane draws it only while the operator drives the tab,
+      // and the chat card's handoff strip carries "Take over" instead, so the pane's is named here by its text.
+      const done = await d.waitFor({ css: "hui-browser-pane button.hui-cu__btn", text: "I'm done — continue" });
       const target = { x: done.x + done.width / 2, y: done.y + done.height / 2 };
       const point = await d.stage<{ x: number; y: number }>(`stage.toStage(${target.x}, ${target.y})`);
       if (point.x < 0 || point.y < 0 || point.x > 3840 || point.y > 2160) {
         throw new Error(`The Continue button is off the stage at (${Math.round(point.x)}, ${Math.round(point.y)}); the pane shows ${JSON.stringify(await handoffState(d))}.`);
       }
       await d.click(target);
-      // The lease's own sentence in the pane's activity line is what proves it ended. The strip leaving proves nothing
+      // The lease's own sentence in the pane's footer step is what proves it ended. The strip leaving proves nothing
       // on its own (a hidden pane hides it too), and an agent action while the lease stands is refused, which would
       // leave the follow-up below answering from no page at all.
       try {
-        await d.waitFor({ css: ".hui-browser-activity__text", contains: "You finished; the agent is stopped." }, 15_000);
+        await d.waitFor({ css: "hui-browser-pane .hui-cu__step", contains: "You finished; the agent is stopped." }, 15_000);
       } catch (error) {
         throw new Error(`The lease did not end; the pane shows ${JSON.stringify(await handoffState(d))}.`, { cause: error });
       }

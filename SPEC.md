@@ -1450,18 +1450,26 @@ what a page is allowed to reach: the browser is still HUI's own, with its own
 profile, and the origin allowlist still bounds where a tab may go.
 
 While the agent uses the browser, the chat shows a **live preview** under that
-browser activity: the agent's current tab as it repaints, its title and URL, a
-marker where it clicks and its latest action. Only the conversation's latest
+browser activity: a card whose head names the agent, the conversation's model
+and the browser's status, whose browser window carries an address bar, the live
+page and the agent's cursor with a flag naming it, and whose footer names the
+agent's latest step beside **Open browser view**. Only the conversation's latest
 browser activity carries a preview. It streams while the agent's turn runs and
 the preview is on screen, then keeps its last frame; a preview that appears idle
 (a reopened conversation, a reload) takes one fresh frame of the tab if it is
-still open, and nothing is shown when no page is left to show. Selecting the
-preview, or its expand button (**Open browser view**), opens the conversation's
-**browser view** in its Work pane (at most one per conversation; also launched
-from the pane's **+** menu, Ctrl+Alt+Shift+B / ⌥⇧⌘B): a larger live view beside the chat
-that follows the agent's tab or watches another of the conversation's tabs until
-Follow agent. Both only watch, except while the agent has handed a tab over (see
-below). Frames come from a CDP screencast that runs only while someone
+still open, and nothing is shown when no page is left to show. A tab waiting for
+the operator adds a strip under the page — whose turn it is, the agent's
+sentence and **Take over**, or **Open the view** for a tab the operator took —
+and the head's badge says whose turn it is. Selecting the page, or **Open
+browser view**, opens the conversation's **browser view** in its Work pane (at
+most one per conversation; also launched from the pane's **+** menu,
+Ctrl+Alt+Shift+B / ⌥⇧⌘B): the same card, larger and centred in the pane, that
+follows the agent's tab or watches another of the conversation's tabs (its
+**Browser tab** picker) until **Follow agent**, and that offers **Take control**
+while no wait holds the tab. Both only watch, except while a tab waits for its
+operator: the card's footer says whether the agent waits or was stopped and
+offers **I'm done — continue**, and the page itself becomes the operator's to
+drive (see below). Frames come from a CDP screencast that runs only while someone
 watches and only when the page repaints (at most about ten frames a second).
 Headless tabs each get their own window, so conversations never hide each
 other's pages. A browser on a worker is not streamed here: its tabs stay on that

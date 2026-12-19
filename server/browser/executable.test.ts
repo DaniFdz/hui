@@ -54,6 +54,14 @@ test("a Chromium that Playwright installed is found after the system ones, newes
   assert.equal((await resolveBrowserExecutable("", probe("linux", [newest, "/usr/bin/chromium"], { PATH: "/usr/bin" }, { [cache]: ["chromium-1148"] }))).executable?.path, "/usr/bin/chromium");
   const container = "/ms-playwright/chromium-1148/chrome-linux/chrome";
   assert.equal((await resolveBrowserExecutable("", probe("linux", [container], { PLAYWRIGHT_BROWSERS_PATH: "/ms-playwright" }, { "/ms-playwright": ["chromium-1148"] }))).executable?.path, container);
+  // Current revisions put it in `chrome-linux64/chrome`; the newest revision that has a binary wins either way.
+  const current = `${cache}/chromium-1248/chrome-linux64/chrome`;
+  assert.deepEqual(await resolveBrowserExecutable("", probe("linux", [current], {}, { [cache]: ["chromium-1248", "ffmpeg-1013"] })), {
+    executable: { path: current, name: "Chromium", source: "detected" },
+  });
+  assert.equal((await resolveBrowserExecutable("", probe("linux", [old, current], {}, { [cache]: ["chromium-1100", "chromium-1248"] }))).executable?.path, current);
+  // A newer revision directory without a binary does not hide the older one that has it.
+  assert.equal((await resolveBrowserExecutable("", probe("linux", [old], {}, { [cache]: ["chromium-1100", "chromium-1248"] }))).executable?.path, old);
 });
 
 test("platform candidate lists cover the standard install locations", () => {
