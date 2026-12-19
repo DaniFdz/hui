@@ -2,7 +2,7 @@
  * short token/duration formatting, and step-linked artifact tiles. */
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import type { FactoryArtifact, FactoryLane } from "../../api/schema/factory.ts";
+import type { FactoryArtifact, FactoryDecision, FactoryLane } from "../../api/schema/factory.ts";
 import { buildAgentLoop, formatLoopDuration, formatShortTokens } from "./agent-loop.ts";
 
 const NOW = Date.UTC(2026, 11, 17, 10, 30, 0);
@@ -76,4 +76,68 @@ test("formatShortTokens and formatLoopDuration produce compact AffectUI labels",
   assert.equal(formatShortTokens(1_250_000), "1.3M");
   assert.equal(formatLoopDuration(12_000), "12s");
   assert.equal(formatLoopDuration(125_000), "2m 05s");
+});
+
+test("a spent loop budget keeps the settled pass's time and draws the retry as the next attempt, with no loop arc", () => {
+  const card: FactoryDecision = {
+    id: "d-budget",
+    laneId: "lane-1",
+    stageId: "verify",
+    loop: 1,
+    kind: "escalation",
+    priority: 10,
+    header: { project: "shop", lane: "Add coupon checkout", stage: "verify", loop: 1 },
+    impact: { headline: 'Stage "verify" needs a decision', detail: 'Stage "verify" used all 0 loop(s) back to "implement".' },
+    evidence: [],
+    options: [{ id: "retry", label: "Retry the stage", recommended: true }, { id: "abort", label: "Close the lane" }],
+    status: "open",
+    createdAt: ago(4),
+  };
+  const waitingLane: FactoryLane = {
+    ...makeLane(),
+    status: "waiting_decision",
+    currentStageId: "verify",
+    waitingDecisionId: "d-budget",
+    stageRuns: [
+      { id: "r1", laneId: "lane-1", stageId: "plan", skill: "factory-plan", role: "Planner", attempt: 1, status: "passed", startedAt: ago(20), endedAt: ago(19), durationMs: 60_000 },
+      { id: "r2", laneId: "lane-1", stageId: "implement", skill: "factory-implement", role: "Worker", attempt: 1, status: "passed", startedAt: ago(19), endedAt: ago(9), durationMs: 605_000 },
+      { id: "r3", laneId: "lane-1", stageId: "verify", skill: "factory-verify", role: "Verifier", attempt: 1, status: "failed", startedAt: ago(9), endedAt: ago(4.28), durationMs: 283_000, failure: "verify failed at contract.test.ts" },
+    ],
+    loopEvents: [],
+    loopCounts: {},
+    stageVisits: { plan: 1, implement: 1, verify: 1 },
+    stageTimeMs: { plan: 60_000, implement: 605_000, verify: 283_000 },
+    transitions: [
+      { id: "t1", from: "plan", to: "implement", label: "advance", count: 1 },
+      { id: "t2", from: "implement", to: "verify", label: "advance", count: 1 },
+      { id: "t3", from: "waiting", to: "verify", label: "resume", count: 1, lastDetail: "retry" },
+    ],
+  };
+
+  const waiting = buildAgentLoop(waitingLane, [card], [], NOW);
+  const waitingStep = waiting.steps.find((step) => step.id === "verify")!;
+  assert.equal(waitingStep.status, "waiting", "the lane waits on the card at verify");
+  assert.equal(waitingStep.visits, 1);
+  assert.equal(waitingStep.timeMs, 283_000, "the settled pass's time counts and is never 0ms");
+  assert.equal(waitingStep.attempts.length, 1);
+  assert.equal(waitingStep.summary, card.impact.headline);
+  assert.deepEqual(waiting.loops, [], "a refused loop draws no loop-back arc");
+
+  const retried: FactoryLane = {
+    ...waitingLane,
+    status: "running",
+    waitingDecisionId: undefined,
+    stageRuns: [
+      ...waitingLane.stageRuns,
+      { id: "r4", laneId: "lane-1", stageId: "verify", skill: "factory-verify", role: "Verifier", attempt: 2, status: "running", startedAt: ago(2) },
+    ],
+    stageVisits: { plan: 1, implement: 1, verify: 2 },
+  };
+  const running = buildAgentLoop(retried, [card], [], NOW);
+  const retryStep = running.steps.find((step) => step.id === "verify")!;
+  assert.equal(retryStep.status, "running");
+  assert.equal(retryStep.visits, 2, "the retry is the stage's second attempt");
+  assert.equal(retryStep.timeMs, 283_000 + 120_000, "the settled pass's time is kept and the new attempt adds its own");
+  assert.deepEqual(retryStep.attempts.map((run) => [run.attempt, run.status]), [[1, "failed"], [2, "running"]]);
+  assert.deepEqual(running.loops, [], "answering the card starts the stage again, not a loop arc");
 });

@@ -1,7 +1,7 @@
 /** The Software Factory engine against a temp ledger, fake sessions, git, worktrees, arena and clock: lane start,
  * the four validated tools and their refusals, operator controls, stall detection and crash recovery. */
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, test } from "vitest";
@@ -795,6 +795,150 @@ test("loopBack refuses a stage with no arc as verdict_not_allowed and a spent bu
   assert.equal(card!.kind, "escalation");
   assert.match(card!.impact.detail, /used all 1 loop\(s\) back to "implement"/u);
   assert.equal(h2.prompts.length, promptsBefore, "the leader is not prompted with a new attempt");
+});
+
+test("a spent loop budget settles verify's pass and its card's retry opens the next attempt in its own directory", async () => {
+  const h = await setup();
+  await h.writePipeline("tight", [
+    "name: tight",
+    "worktree: false",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "  - id: verify",
+    "    skill: factory-verify",
+    "    loop_to: implement",
+    "    max_retries: 0",
+    "",
+  ].join("\n"));
+  const lane = await startLane(h, { pipeline: "tight", group: "default" });
+  const leader = leaderOf(lane);
+  await h.store.completeStage({ laneId: lane.id, stageId: "implement", outcome: "passed" });
+
+  // The first pass wrote its report and manifest into its own attempt directory.
+  const report1 = join(attemptOutputDir(h.factoryDir, lane.id, "verify", 1), "report.md");
+  await mkdir(attemptOutputDir(h.factoryDir, lane.id, "verify", 1), { recursive: true });
+  const reportText = "# Verify pass 1\n\nThe login test fails.\n";
+  await writeFile(report1, reportText, "utf8");
+  const manifestText = [
+    "node: verify",
+    "attempt: 1",
+    "status: failed",
+    "summary: the login test fails",
+    "checks:",
+    "  - cmd: npm test",
+    "    exit: 1",
+    "",
+  ].join("\n");
+  const manifest1 = await writeManifest(h, lane, "verify", 1, manifestText);
+
+  h.advanceClock(30_000);
+  const spent = await h.engine.loopBack(leader, { lane: lane.id, stage: "verify", reason: "Still failing." });
+  assert.equal(spent.ok, false);
+  assert.equal(spent.code, "budget_spent");
+  const decisionId = typeof spent.decisionId === "string" ? spent.decisionId : "";
+  assert.ok(decisionId, "a spent budget raises a card instead of looping");
+  const waitingState = await h.store.read();
+  const waiting = waitingState.lanes[0]!;
+  assert.equal(waiting.status, "waiting_decision");
+  const pass1 = waiting.stageRuns.filter((run) => run.stageId === "verify").at(-1)!;
+  assert.equal(pass1.attempt, 1);
+  assert.equal(pass1.status, "failed", "the pass that spent the budget is settled, not left open");
+  assert.ok(pass1.endedAt);
+  assert.ok((pass1.durationMs ?? 0) > 0, "the settled pass is timed");
+  assert.equal(waiting.stageTimeMs.verify, pass1.durationMs, "its time counts toward the stage's total");
+
+  // Answering the card's retry re-enters the stage as its next attempt, in its own attempt directory.
+  const promptsBefore = h.prompts.length;
+  await h.engine.answerDecision(decisionId, { optionId: "retry" });
+  assert.equal(h.prompts.length, promptsBefore + 1, "the leader is prompted with the next attempt's brief");
+  const prompt = h.prompts[h.prompts.length - 1]!;
+  assert.match(prompt.text, /stage "verify", attempt 2/u, "the re-entry is the stage's second attempt");
+  const attempt2Dir = attemptOutputDir(h.factoryDir, lane.id, "verify", 2);
+  assert.ok(prompt.text.includes(attempt2Dir), `the brief names the second attempt's output directory: ${attempt2Dir}`);
+  assert.ok(!prompt.text.includes(attemptOutputDir(h.factoryDir, lane.id, "verify", 1)));
+
+  // The first pass's own files are left exactly where they were written.
+  assert.equal(await readFile(report1, "utf8"), reportText);
+  assert.equal(await readFile(manifest1, "utf8"), manifestText);
+
+  const retried = await h.store.read();
+  const updated = retried.lanes[0]!;
+  const verifyRuns = updated.stageRuns.filter((run) => run.stageId === "verify");
+  assert.deepEqual(verifyRuns.map((run) => [run.attempt, run.status]), [[1, "failed"], [2, "running"]]);
+  assert.equal(updated.stageVisits.verify, 2);
+  assert.equal(updated.stageTimeMs.verify, pass1.durationMs, "answering the card accrues no time by itself");
+  assert.equal(updated.status, "running");
+
+  // The advance reads the running attempt's own manifest: the previous pass's is left malformed where it was written,
+  // and the second attempt has written none yet, which is allowed.
+  await writeFile(manifest1, "node: verify\nattempt: 1\nstatus: ok\nunknown_key: boom\n", "utf8");
+  await assert.rejects(readFile(join(attempt2Dir, "state.yaml"), "utf8"), { code: "ENOENT" });
+  const advanced = await h.engine.advanceStage(leader, { lane: lane.id, stage: "verify", reason: "The retry is green." });
+  assert.equal(advanced.ok, true, `the advance never reads the previous attempt's manifest: ${advanced.ok ? "" : advanced.error}`);
+  const completed = (await h.store.read()).lanes[0]!;
+  const settledRun = completed.stageRuns.filter((run) => run.stageId === "verify").at(-1)!;
+  assert.equal(settledRun.attempt, 2);
+  assert.equal(settledRun.status, "passed");
+  assert.equal(settledRun.manifest, undefined, "no manifest was read from the first attempt's directory");
+  assert.equal(completed.status, "completed", "the last stage passing completes the lane");
+});
+
+test("a paused lane's spent-budget card starts the next attempt when the lane is resumed", async () => {
+  const h = await setup();
+  await h.writePipeline("tight", [
+    "name: tight",
+    "worktree: false",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "  - id: verify",
+    "    skill: factory-verify",
+    "    loop_to: implement",
+    "    max_retries: 0",
+    "",
+  ].join("\n"));
+  const lane = await startLane(h, { pipeline: "tight", group: "default" });
+  const leader = leaderOf(lane);
+  await h.store.completeStage({ laneId: lane.id, stageId: "implement", outcome: "passed" });
+  h.advanceClock(45_000);
+  const spent = await h.engine.loopBack(leader, { lane: lane.id, stage: "verify", reason: "Still failing." });
+  assert.equal(spent.ok, false);
+  assert.equal(spent.code, "budget_spent");
+  const decisionId = typeof spent.decisionId === "string" ? spent.decisionId : "";
+  assert.ok(decisionId, "a spent budget raises a card instead of looping");
+  const pass1 = (await h.store.read()).lanes[0]!.stageRuns.filter((run) => run.stageId === "verify").at(-1)!;
+  assert.equal(pass1.status, "failed", "the pass that spent the budget is settled");
+  assert.ok((pass1.durationMs ?? 0) > 0, "the settled pass is timed");
+
+  // Pausing keeps the card and the settled pass, and answering the card while paused starts nothing.
+  const paused = await h.engine.pauseLane(lane.id);
+  assert.equal(paused.status, "paused");
+  const promptsBefore = h.prompts.length;
+  await h.engine.answerDecision(decisionId, { optionId: "retry" });
+  assert.equal(h.prompts.length, promptsBefore, "an answer never starts work in a paused lane");
+  const answered = (await h.store.read()).lanes[0]!;
+  assert.equal(answered.status, "paused");
+  assert.equal(answered.waitingDecisionId, undefined);
+  assert.equal(answered.stageRuns.filter((run) => run.stageId === "verify").length, 1, "no attempt started while paused");
+  assert.equal(answered.stageVisits.verify, 1);
+
+  // Resuming puts the lane back to work as the stage's next attempt, in its own attempt directory.
+  const resumed = await h.engine.resumeLane(lane.id);
+  assert.equal(resumed.status, "running");
+  assert.equal(h.prompts.length, promptsBefore + 1, "the resume prompts the leader with the next attempt's brief");
+  const brief = h.prompts[h.prompts.length - 1]!;
+  assert.equal(brief.sessionId, leader);
+  assert.match(brief.text, /stage "verify", attempt 2/u, "the resume starts the stage's second attempt");
+  const attempt2Dir = attemptOutputDir(h.factoryDir, lane.id, "verify", 2);
+  assert.ok(brief.text.includes(attempt2Dir), `the brief names the second attempt's output directory: ${attempt2Dir}`);
+  assert.ok(!brief.text.includes(attemptOutputDir(h.factoryDir, lane.id, "verify", 1)));
+  const running = (await h.store.read()).lanes[0]!;
+  const verifyRuns = running.stageRuns.filter((run) => run.stageId === "verify");
+  assert.deepEqual(verifyRuns.map((run) => [run.attempt, run.status]), [[1, "failed"], [2, "running"]]);
+  assert.equal(running.stageVisits.verify, 2);
+  assert.equal(running.stageTimeMs.verify, pass1.durationMs, "the resumed lane counts no time of its own");
+  assert.equal(running.currentStageStartedAt, verifyRuns.at(-1)!.startedAt, "the stage's clock moved to the new attempt");
 });
 
 test("recordArtifact maps the six YAML kinds, keeps paths inside the checkout and refuses paths outside", async () => {

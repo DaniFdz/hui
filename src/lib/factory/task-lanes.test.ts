@@ -80,3 +80,59 @@ test("buildTaskLanes produces Worker -> Reviewer -> Worker blocks with hand-offs
   assert.ok(runRow.blocks[1]?.handoffFromEndPct !== undefined, "Reviewer block links back to preceding Worker block");
   assert.equal(runRow.blocks[2]?.live, true);
 });
+
+test("a spent loop budget keeps its settled pass on the needs-you row and draws the retry as the next block", () => {
+  const card: FactoryDecision = {
+    id: "d-budget",
+    laneId: "lane-budget",
+    stageId: "verify",
+    loop: 1,
+    kind: "escalation",
+    priority: 10,
+    header: { project: "shop", lane: "Budget probe 2", stage: "verify", loop: 1 },
+    impact: { headline: 'Stage "verify" needs a decision', detail: 'Stage "verify" used all 0 loop(s) back to "implement".' },
+    evidence: [],
+    options: [{ id: "retry", label: "Retry the stage", recommended: true }, { id: "abort", label: "Close the lane" }],
+    status: "open",
+    createdAt: ago(4),
+  };
+  const waiting = laneSummary({
+    id: "lane-budget",
+    title: "Budget probe 2",
+    status: "waiting_decision",
+    currentStageId: "verify",
+    waitingDecisionId: "d-budget",
+    stageVisits: { plan: 1, implement: 1, verify: 1 },
+    stageTimeMs: { plan: 60_000, implement: 605_000, verify: 283_000 },
+    timeline: [
+      { id: "b-plan", stageId: "plan", role: "Planner", attempt: 1, status: "passed", startedAt: ago(15), endedAt: ago(14), durationMs: 60_000 },
+      { id: "b-impl", stageId: "implement", role: "Worker", attempt: 1, status: "passed", startedAt: ago(14), endedAt: ago(4), durationMs: 605_000 },
+      { id: "b-verify-1", stageId: "verify", role: "Verifier", attempt: 1, status: "failed", startedAt: ago(4), endedAt: ago(0.28), durationMs: 283_000, summary: "verify failed at contract.test.ts" },
+    ],
+  });
+  const waitingModel = buildTaskLanes([waiting], [card], NOW, TASK_LANES_SPAN_MS);
+  const waitingRow = waitingModel.rows[0]!;
+  assert.equal(waitingRow.badge, "needs_you", "the open spent-budget card still needs the operator");
+  assert.equal(waitingRow.waitingDecisionId, "d-budget");
+  assert.equal(waitingModel.waitingCount, 1);
+  assert.equal(waitingRow.blocks.at(-1)!.status, "failed", "the settled pass is drawn with its own end");
+  assert.equal(waitingRow.blocks.at(-1)!.durationMs, 283_000, "the settled pass carries the time it took, never 0ms");
+
+  const retriedModel = buildTaskLanes([{
+    ...waiting,
+    status: "running",
+    waitingDecisionId: undefined,
+    stageVisits: { plan: 1, implement: 1, verify: 2 },
+    timeline: [
+      ...waiting.timeline!,
+      { id: "b-verify-2", stageId: "verify", role: "Verifier", attempt: 2, status: "running", startedAt: ago(1) },
+    ],
+  }], [{ ...card, status: "answered" }], NOW, TASK_LANES_SPAN_MS);
+  const retryRow = retriedModel.rows[0]!;
+  assert.equal(retryRow.badge, "running");
+  assert.deepEqual(
+    retryRow.blocks.slice(-2).map((block) => [block.stageId, block.attempt, block.status, block.live]),
+    [["verify", 1, "failed", false], ["verify", 2, "running", true]],
+    "the retry draws as the next attempt after the settled pass",
+  );
+});
