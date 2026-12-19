@@ -16,8 +16,13 @@
  * outputs, never an advance gate), the checkout it works in, the attempt directory it writes `report.md` and
  * `state.yaml` into, the route it runs on (or a line saying to omit it and inherit the leader's own model when no
  * route is named) and, on a loop-back, one line naming where it came back from and how much of the retry budget
- * is spent. `FactoryToolRefusal` is the typed refusal the gateway answers a validated tool call with: the eight
- * published codes plus `invalid_artifact` for an artifact kind outside the six the pipeline YAML names, and
+ * is spent. `composeLeaderBrief` is the pure builder of the message that carries that brief to the Lane Leader: a
+ * short leader-directed directive (this conversation leads the lane and is not the node; it spawns a fresh subagent
+ * with `sessions_spawn` on the node's route — or hands the brief to the lane's worker for `verify` — and ends its
+ * turn so the completion event wakes it, then reads `report.md` and `state.yaml` and records the verdict in that
+ * turn) with the node brief carried verbatim under its own heading, so the leader hands it to its subagent instead
+ * of acting as the node. `FactoryToolRefusal` is the typed refusal the gateway answers a validated tool call with:
+ * the eight published codes plus `invalid_artifact` for an artifact kind outside the six the pipeline YAML names, and
  * `invalid_request` for a malformed argument the caller can fix.
  *
  * `factoryLaneRoleOf` reads one session's Factory role from the registry: the leader of a lane (its `factoryLane`
@@ -139,6 +144,55 @@ export function composeNodeBrief(input: ComposeNodeBriefInput): string {
     "- `state.yaml`'s lists are lists: write `[]` when a list has nothing in it, and `artifacts` and `memory_notes` are lists of strings. `blocked_by` is one line of text naming what blocked you, written only with `status: blocked` and omitted otherwise.",
   );
   return lines.join("\n");
+}
+
+/** Everything `composeLeaderBrief` reads: the lane, the stage, the attempt, the node brief and its route. */
+export type ComposeLeaderBriefInput = {
+  lane: { id: string; title: string };
+  stage: { id: string; skill: string };
+  attempt: number;
+  /** The node brief, carried verbatim under the wrapper's own heading, never altered. */
+  brief: string;
+  /** The route the node runs on, when one was resolved; undefined tells the leader to omit `sessions_spawn`'s
+   * `route` argument so the subagent inherits the leader's own model. */
+  route?: string;
+};
+
+/**
+ * The message a Lane Leader receives for one node attempt: a short leader-directed directive that says this
+ * conversation leads the lane and is not the node, that it delegates the attempt — spawning a fresh subagent with
+ * `sessions_spawn` on the node's route when one is named, else with `route` omitted, or handing the brief to the
+ * lane's worker for `verify` — and ends its turn so the completion event wakes it, then reads the attempt's
+ * `report.md` and `state.yaml` and records its verdict with the gateway tools in that turn — with the node brief
+ * itself carried verbatim under its own heading so the leader can hand it to the subagent as its prompt.
+ * Pure: every value is named by the caller, and the brief is never trimmed, rewrapped or altered.
+ */
+export function composeLeaderBrief(input: ComposeLeaderBriefInput): string {
+  const { lane, stage, attempt, brief, route } = input;
+  const namedRoute = route?.trim();
+  const routeInstruction = namedRoute !== undefined && namedRoute !== ""
+    ? `Run it on \`route: "${namedRoute}"\`.`
+    : "Omit the `route` argument so the subagent inherits your own model.";
+  // `verify` is the one stage the lane's worker runs itself: the leader hands the brief to that conversation rather
+  // than spawning a fresh subagent for it, so the node's spawn route does not apply there.
+  const verifyStage = stage.skill === "factory-verify";
+  const delegate = verifyStage ? "worker" : "subagent";
+  const delegation = verifyStage
+    ? `For this attempt, \`verify\` is the one exception in your Lane Leader rules: the lane's worker runs it on your word, so hand the node brief below verbatim to that worker conversation instead of spawning a fresh subagent; it keeps fixing while checks are red. End your turn once you have handed it over: its reply arrives in this conversation as your next message and wakes you. Do not poll for it, and do not start the node's work while you wait.`
+    : `For this attempt, spawn a fresh subagent with \`sessions_spawn\` and pass it the node brief below verbatim as its prompt. ${routeInstruction} End your turn after spawning: the subagent's completion arrives in this conversation as your next message and wakes you. Do not poll for it, and do not start the node's work while you wait.`;
+  const briefAddress = verifyStage
+    ? "The node brief below is the worker's prompt and is written to the node; its `Route:` line is not an instruction to the worker."
+    : "The node brief below is the subagent's prompt and is written to the node; its `Route:` line is your instruction, not the subagent's.";
+  return [
+    `# Lane Leader: delegate stage ${stage.id} (${stage.skill}), attempt ${attempt}`,
+    `You are the Lane Leader of lane ${lane.id} ("${lane.title}"). This conversation is not the node: do not do this stage's work here — do not write the node's files, run its checks, or write its \`report.md\` and \`state.yaml\` yourself (lane notes and evidence stay yours).`,
+    delegation,
+    `When the completion event arrives, read this attempt's \`report.md\` and \`state.yaml\` — the attempt directory is named in the brief below — and judge its evidence, never its prose. Then record the verdict with the gateway: \`factory_advance { lane, stage, reason }\`, or \`factory_loop_back\` / \`factory_escalate\` when the evidence demands one. End your turn once it commits: the next brief arrives as your next user message.`,
+    `Never act on the child's findings yourself — no extra fixes, checks or files in this conversation — and never record \`advance\` on an attempt with no evidence: a failed or empty attempt is \`factory_loop_back\` or \`factory_escalate\`.`,
+    briefAddress,
+    `## Node brief (hand this to the ${delegate} verbatim)`,
+    brief,
+  ].join("\n\n");
 }
 
 /** The lane's own spec file under the Factory state root's artifacts folder. */
