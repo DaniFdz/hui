@@ -32,7 +32,6 @@ type ConversationDeps = {
   adoptSnapshot: (snapshot: SessionStreamSnapshot) => void;
   adoptEvent: (event: RuntimeEvent) => void;
   statusChanged: (id: string, status: SessionStatus, interrupted: SessionView["interrupted"]) => void;
-  flushLaunchPrompt: () => void;
 };
 
 type ConversationHost = ReactiveControllerHost & Pick<LitElement, "renderRoot">;
@@ -287,7 +286,6 @@ export class ConversationController implements ReactiveController {
       if (isCurrentSessionRequest(id, this.selected?.id, requestToken, this.#openRequestToken)) {
         this.opening = false;
         this.#host.requestUpdate();
-        this.#deps.flushLaunchPrompt();
       }
     }
   }

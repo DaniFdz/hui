@@ -124,9 +124,9 @@ export function streamingForStatus(status: SessionStatus): boolean {
 }
 
 /**
- * An input composed on New Session belongs to the new session, but PI may
- * still be booting when the create request resolves. Release it exactly once
- * after both the runtime and its event stream are ready.
+ * A held input that the browser still has to start — a `/goal` objective composed on New Session — belongs to the
+ * new session, but PI may still be booting when the create request resolves. Release it exactly once after both the
+ * runtime and its event stream are ready. A first prompt is the gateway's to send, so it is never flushed here.
  */
 export function shouldFlushLaunchPrompt(
   prompt: string,
