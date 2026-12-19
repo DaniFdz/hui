@@ -1,11 +1,11 @@
 /**
  * `<hui-factory-new-lane-dialog>` in Node, which has no DOM, so its markup is read through the templates it draws: the
  * Worker picker's rows — Auto for the pool's own pick, this machine pinned as `local`, then the registry's remote
- * workers — the lane request the chosen worker travels in, the Folder that follows the chosen group and the gateway
- * refusal a group change or a fresh open clears.
+ * workers — the Folder trigger's completion, the lane request the chosen worker travels in, the Folder that follows
+ * the chosen group and the gateway refusal a group change or a fresh open clears.
  */
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { FactoryNewLaneDialogElement, laneWorkerOptions } from "./factory-new-lane-dialog.ts";
 import type { PickerParams } from "../views/settings-picker.ts";
 import type { PickerOption } from "../lib/picker-options.ts";
@@ -33,6 +33,21 @@ function bound(value: unknown, part: string, found: unknown[] = []): unknown[] {
       if (text.endsWith(part)) found.push(template.values?.[index]);
     });
     for (const child of template.values) bound(child, part, found);
+  }
+  return found;
+}
+
+/** The nested templates whose own markup holds `text`, in drawing order. */
+function templates(value: unknown, text: string, found: { strings: readonly string[]; values: readonly unknown[] }[] = []) {
+  if (Array.isArray(value)) {
+    for (const child of value) templates(child, text, found);
+    return found;
+  }
+  if (typeof value !== "object" || value === null) return found;
+  const template = value as { strings?: readonly string[]; values?: readonly unknown[] };
+  if (template.strings && template.values) {
+    if (template.strings.join("").includes(text)) found.push({ strings: template.strings, values: template.values });
+    for (const child of template.values) templates(child, text, found);
   }
   return found;
 }
@@ -203,4 +218,43 @@ test("changing the group clears the gateway's refusal, and a later refusal still
   assert.doesNotMatch(markup(remounted.render()), /factory-new-lane-error/u, "and opening the modal drops it");
   remounted.error = "This group has no project directory. Set it in the group's New session defaults.";
   assert.match(markup(remounted.render()), /factory-new-lane-error/u, "a refusal set after the open still draws");
+});
+
+test("clicking the Folder trigger opens its list, asks that machine for folders, and does not pin the folder", () => {
+  const asked: [string, string | undefined][] = [];
+  const element = drawn({
+    groups: [
+      { name: "HUI", cwd: "/home/dani/Projects/HUI" },
+      { name: "Other", cwd: "/home/dani/Projects/Other" },
+    ],
+    onDirectoryInput: (value, worker) => void asked.push([value, worker]),
+  });
+  (element as unknown as { willUpdate(changed: Map<string, unknown>): void }).willUpdate(new Map([["open", false]]));
+  const picker = templates(element.render(), "new-session-page__directory-picker")
+    .find((template) => template.strings.some((part) => part.endsWith("@focus=")));
+  assert.ok(picker, "the Folder trigger draws the shared directory picker");
+  const focus = picker.values[picker.strings.findIndex((part) => part.endsWith("@focus="))] as (event: unknown) => void;
+
+  class FakeNode {}
+  class FakeInput extends FakeNode {
+    value = "/home/dani/Projects/HUI";
+    attrs = new Map<string, string>();
+    setAttribute(name: string, value: string) { this.attrs.set(name, value); }
+    getAttribute(name: string) { return this.attrs.get(name) ?? null; }
+    closest() { return { querySelector: () => null }; }
+  }
+  const input = new FakeInput();
+  vi.stubGlobal("Node", FakeNode);
+  vi.stubGlobal("HTMLInputElement", FakeInput);
+  try {
+    focus({ currentTarget: input });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+
+  assert.equal(input.getAttribute("aria-expanded"), "true", "focusing the Folder trigger opens its completion list, as New Session's field does");
+  assert.deepEqual(asked, [["/home/dani/Projects/HUI", undefined]], "and asks this machine for the folder's completion");
+  // Focusing the field is not choosing a folder: another group still lends its own folder.
+  pickers(element).get("Group")?.onChange?.("Other");
+  assert.equal((element as unknown as { cwd: string }).cwd, "/home/dani/Projects/Other");
 });
