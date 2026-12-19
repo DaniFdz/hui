@@ -3,7 +3,6 @@
  * for its runtime, changing its record and deleting it with its subtree. `createSessionLifecycle(deps)` takes the
  * gateway services a deletion and a worktree launch reach.
  */
-import { stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename } from "node:path";
@@ -21,7 +20,7 @@ import type { ArtifactStore } from "../agent-tools/artifacts.ts";
 import { terminals } from "../terminals/terminals.ts";
 import type { WatcherService } from "../agent-tools/watchers.ts";
 import { workers } from "../workers.ts";
-import { resolveWorkingDirectory } from "../git/working-directories.ts";
+import { existingDirectory } from "../git/working-directories.ts";
 import { checkoutSessionRef, createSessionWorktree } from "../git/worktrees.ts";
 import { fallbackBranchName } from "../git/branch-names.ts";
 import { isAutonomousMode, type AutonomousMode } from "../api/sessions.ts";
@@ -110,16 +109,7 @@ async function createSession(
     cwd = body["cwd"].trim();
     if (!cwd.startsWith("/") && cwd !== "~" && !cwd.startsWith("~/")) throw new Error("A remote directory must be absolute or start with ~/.");
   } else {
-    cwd = resolveWorkingDirectory(body["cwd"]);
-    let info;
-    try {
-      info = await stat(cwd);
-    } catch {
-      throw new Error(`No such directory: ${cwd}`);
-    }
-    if (!info.isDirectory()) {
-      throw new Error(`Not a directory: ${cwd}`);
-    }
+    cwd = await existingDirectory(body["cwd"]);
   }
 
   const title = sessionText(body, "title", SESSION_TITLE_MAX, {

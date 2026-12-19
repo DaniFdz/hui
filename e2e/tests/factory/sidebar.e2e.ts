@@ -70,3 +70,28 @@ test("New Agent Lane inside Agent Lanes opens a New Session-style modal with Gro
   }));
   await expect(screen.getByTestId("factory-action-notice")).toContainText("Lane started");
 });
+
+test("a Folder the picker would offer as `~/…/` reaches the lane routes resolved, not as a literal `~`", { tags: ["FACTORY-005"], platforms: ["web"] }, async ({ screen, hui }) => {
+  await enableFactory(hui);
+  await hui.open("/factory");
+
+  await screen.getByTestId("factory-new-lane").tap();
+  const dialog = screen.getByTestId("factory-new-lane-dialog");
+  await expect(dialog).toBeVisible();
+
+  // The Folder picker suggests display paths: a `~` for the home folder and the directory's trailing slash. The lane
+  // route resolves one the way a session's folder is resolved, so a folder that is not there is this request's own
+  // refusal naming the directory the `~` stands for — not git's realpath failure on the display path as written.
+  const missing = `~/hui-e2e-missing-${Date.now().toString(36)}/`;
+  await dialog.getByLabel("Folder").fill(missing);
+  await dialog.getByLabel("Prompt").fill("Report the folder that is not there.");
+  await dialog.getByLabel("Start Agent Lane").tap();
+
+  const error = dialog.getByTestId("factory-new-lane-error");
+  await expect(error).toBeVisible();
+  const message = await hui.textOf(error);
+  expect(message).toContain("No such directory: /");
+  expect(message).toContain(missing.slice(2, -1));
+  expect(message).not.toContain("~/");
+  await expect(dialog).toBeVisible();
+});
