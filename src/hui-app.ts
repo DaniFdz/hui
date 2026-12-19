@@ -150,6 +150,7 @@ import type { FactoryProps } from "./views/factory.ts";
 import type { FactorySettingsProps } from "./views/settings-factory.ts";
 import type { FactorySendProps } from "./views/home.ts";
 import { groupOptions, pipelineOptions, poolOptions } from "./lib/factory/sidebar.ts";
+import { pipelineQueriesForGroups, repositoryOfGroup, type FactoryPipelineQuery } from "./lib/factory/pipeline-query.ts";
 import "./components/factory-send-dialog.ts";
 import "./components/factory-new-lane-dialog.ts";
 import { activeSessionPane, closeSessionPane, isChatPane, parseSessionLayout, resizeSessionLayout, SESSION_LAYOUT_KEY, sessionPanes, showSessionLayout, visibleSessionPanes, singleSessionLayout, splitSessionPane, type DropZone, type SessionPane } from "./lib/session/multiplexer.ts";
@@ -922,6 +923,9 @@ export class HuiApp extends HuiElement {
   }
 
   override willUpdate(changed: PropertyValues) {
+    // The pipeline layers a Factory screen names come from the groups the shell holds, and a fresh load of one reaches
+    // this element before the session registry does: when the repositories its queries name change, they are read again.
+    this.readFactoryPipelines();
     // A pane's note follows the pane the operator sees: hidden, the notice leaves the shell's slot and the words wait;
     // visible again, the kept note returns as a new note and replaces whatever the slot shows, except an archive with an
     // undo, which it waits behind.
@@ -1232,7 +1236,7 @@ export class HuiApp extends HuiElement {
       else this.automation.stopPolling();
       if (target.page === "factory") {
         this.factory.start();
-        void this.factory.loadPipelines();
+        this.readFactoryPipelines(true);
         void this.factory.loadPools();
       } else {
         this.factory.stop();
@@ -1316,7 +1320,7 @@ export class HuiApp extends HuiElement {
         this.factory.start();
         this.factoryLane = factoryLaneFromSearch(window.location.search);
         this.factory.selectLane(this.factoryLane ?? null);
-        void this.factory.loadPipelines();
+        this.readFactoryPipelines(true);
         void this.factory.loadPools();
         void this.ensureFactoryChiefChat();
         this.launcher.loadWorkers();
@@ -2035,6 +2039,45 @@ export class HuiApp extends HuiElement {
     this.updates.review(document.activeElement instanceof HTMLElement ? document.activeElement : null, false, () => this.openUpdateSession("update"));
   };
 
+  /**
+   * The pipeline reads the Factory screens make: the global layers, then the repository each session group names, so a
+   * repository's own `.hui/factory.yaml` is listed and a broken one refuses instead of drawing an empty list.
+   * Settings → Factory lists and binds them; the Factory page carries the same list for the New Agent Lane and Send to
+   * Factory pickers it serves, neither of which names a group's repository of its own.
+   */
+  private factoryPipelineQueries(): readonly FactoryPipelineQuery[] {
+    return pipelineQueriesForGroups(this.listedGroups);
+  }
+
+  /**
+   * Reads the pipelines the Factory screen in front names. The queries it last read are remembered, so a render of a
+   * steady page reads nothing twice while the session registry arriving after a fresh load — a screen entered before the
+   * groups it names were known — reads the repositories again. `force` is the operator's own reason to read: entering
+   * the page, Refresh and a saved group's Factory defaults.
+   */
+  private readFactoryPipelines(force = false): void {
+    // Only a live screen reads: `labs.factory` on, and the same screen test the controller's own `active` makes, so a
+    // key is never recorded for a read that was not issued.
+    if (this.control.settings.labs.factory !== true) return;
+    const settings = this.settingsOpen && this.settingsPage === "factory";
+    const page = !this.settingsOpen && this.view === "surface" && this.activePage?.id === "factory";
+    if (!settings && !page) return;
+    const queries = this.factoryPipelineQueries();
+    const key = JSON.stringify(queries);
+    if (!force && key === this.factoryPipelinesRead) return;
+    this.factoryPipelinesRead = key;
+    void this.factory.loadPipelinesFor(queries);
+  }
+
+  /** The pipeline names each group resolves: the global layers, or its own repository's read when one answered. */
+  private factoryGroupPipelines(): Readonly<Record<string, readonly string[]>> {
+    const layers = this.factory.pipelineLayers;
+    return Object.fromEntries(this.listedGroups.map((group) => [
+      group.label,
+      layers[repositoryOfGroup(group)] ?? layers[""] ?? [],
+    ]));
+  }
+
   /** Settings → Factory: the pools, pipelines, node routes and group defaults the page draws, and its writes. */
   private factorySettingsProps(): FactorySettingsProps {
     const factory = this.factory;
@@ -2053,9 +2096,10 @@ export class HuiApp extends HuiElement {
       groupPending: this.factoryGroupPending,
       groupError: this.factoryGroupError,
       groupNotice: this.factoryGroupNotice,
+      groupPipelines: this.factoryGroupPipelines(),
       onSavePools: (pools) => void factory.savePools(pools),
       onRefreshPools: () => void factory.loadPools(),
-      onRefreshPipelines: () => void factory.loadPipelines(),
+      onRefreshPipelines: () => this.readFactoryPipelines(true),
       onCheckSelection: (request) => void factory.checkSelection(request),
       onChangeNodeRoute: (node, route) => {
         const nodeRoutes = { ...this.control.settings.factory.nodeRoutes };
@@ -2072,6 +2116,8 @@ export class HuiApp extends HuiElement {
           .then(({ revision, groups }) => {
             this.sessions.receive(revision, groups);
             this.factoryGroupNotice = `Saved ${group}'s Factory defaults.`;
+            // A repository typed here may bring its own .hui/factory.yaml, so the pipelines are read again at once.
+            this.readFactoryPipelines(true);
           })
           .catch((error: unknown) => {
             this.factoryGroupError = error instanceof Error ? error.message : "Could not save that group.";
@@ -2878,6 +2924,8 @@ export class HuiApp extends HuiElement {
    * unfiltered registry stays in `groups` so a bot pane can open its chat. */
   private listedGroupsSource: readonly SessionGroup[] | undefined;
   private listedGroupsCache: readonly SessionGroup[] = [];
+  /** The queries the Factory screen in front last read its pipelines with, so a steady page asks for nothing twice. */
+  private factoryPipelinesRead = "";
   private get listedGroups(): readonly SessionGroup[] {
     if (this.listedGroupsSource !== this.sessions.groups) {
       this.listedGroupsSource = this.sessions.groups;

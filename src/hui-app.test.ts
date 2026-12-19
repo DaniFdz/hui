@@ -6,6 +6,7 @@ import type { PowerStatus } from "./api/schema/power.ts";
 import type { ConnectorView } from "./api/connectors.ts";
 import type { ComposerController } from "./controllers/composer-controller.ts";
 import type { ConversationController } from "./controllers/conversation-controller.ts";
+import type { FactoryController } from "./controllers/factory-controller.ts";
 import type { LaunchController } from "./controllers/launch-controller.ts";
 import type { SessionsController } from "./controllers/sessions-controller.ts";
 import type { SettingsController } from "./controllers/settings-controller.ts";
@@ -40,6 +41,8 @@ const launchApi = vi.hoisted(() => ({
   /** What the gateway answers a launch with, when a test needs it to refuse. */
   failure: undefined as unknown,
 }));
+/** Every pipeline read the shell makes, with the query it carried. */
+const factoryApi = vi.hoisted(() => ({ pipelineQueries: [] as Record<string, unknown>[] }));
 
 vi.mock("./api/sessions.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./api/sessions.ts")>(),
@@ -84,6 +87,14 @@ vi.mock("./api/control-surfaces.ts", async (importOriginal) => ({
   },
 }));
 
+vi.mock("./api/factory.ts", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./api/factory.ts")>(),
+  fetchFactoryPipelines: async (query: Record<string, unknown> = {}) => {
+    factoryApi.pipelineQueries.push(query);
+    return { pipelines: [] };
+  },
+}));
+
 type Shell = {
   embeddedPane: boolean;
   paneVisible: boolean;
@@ -106,6 +117,7 @@ type Shell = {
   composer: ComposerController;
   conversation: ConversationController;
   control: SettingsController;
+  factory: FactoryController;
   sessions: SessionsController;
   work: WorkLayoutController;
   launcher: LaunchController;
@@ -155,6 +167,9 @@ const shell = () => new HuiApp() as unknown as Shell;
 /** Lets every promise chain already queued run, without waiting on a wall-clock delay. */
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const session = (id: string, extra: Partial<SessionView> = {}) => ({ id, title: "Build", status: "idle", ...extra }) as SessionView;
+/** A session group: its directory, and the Factory repository it names when it names one of its own. */
+const group = (label: string, cwd: string, factoryCwd?: string): SessionGroup =>
+  ({ label, cwd, sessions: [], ...(factoryCwd ? { factory: { cwd: factoryCwd } } : {}) });
 const pane = { id: "pane-1", sessionId: "s1" };
 const presented = { active: true, visible: true, narrow: false, split: true };
 /** The run a bot's pane reports, as the shell reads it: only the fields its dot and its panel use. */
@@ -195,6 +210,7 @@ beforeEach(() => {
   launchApi.created = [];
   launchApi.checkouts = [];
   launchApi.failure = undefined;
+  factoryApi.pipelineQueries = [];
   vi.stubGlobal("document", { querySelector: () => null, querySelectorAll: () => [] });
   vi.stubGlobal("HTMLDialogElement", class {});
 });
@@ -803,6 +819,97 @@ test("a session's address focuses the pane that already shows it instead of givi
   app.navigate({ kind: "session", id: "third" });
   assert.deepEqual(sessionPanes(app.work.layout!).map(({ sessionId }) => sessionId), ["first", "third"]);
   assert.equal(app.work.layout!.activePaneId, "p2");
+});
+
+test("Settings → Factory and the Factory page read the pipelines for the repository each group names", async () => {
+  vi.stubGlobal("window", {
+    location: { pathname: "/settings/factory", search: "", hash: "" },
+    history: { state: {}, pushState: () => {}, replaceState: () => {} },
+    addEventListener: () => {}, removeEventListener: () => {},
+  });
+  const app = shell();
+  app.renderRoot = { querySelector: () => null };
+  const internals = app as unknown as Record<string, unknown>;
+  internals["loadSettingsData"] = () => {};
+  app.control.settings = { ...app.control.settings, labs: { ...app.control.settings.labs, factory: true } };
+  app.sessions.groups = [group("Factory", "/work/factory", "/repo"), group("Sandbox", "/sandbox-repo")];
+
+  app.applyNavigation({ kind: "settings", page: "factory" });
+  await settle();
+  await settle();
+  assert.deepEqual(factoryApi.pipelineQueries, [{}, { cwd: "/repo" }, { cwd: "/sandbox-repo" }],
+    "Settings names every repository its groups use, after the global layers");
+
+  // The Factory page reads the same layers, for the pipeline pickers reachable from it: the New Agent Lane modal and the
+  // Send to Factory dialog list what these reads resolved, so a repository's own pipeline is offered there too.
+  factoryApi.pipelineQueries = [];
+  app.applyNavigation({ kind: "page", page: HUI_PAGES.find((page) => page.id === "factory")! });
+  await settle();
+  await settle();
+  assert.deepEqual(factoryApi.pipelineQueries, [{}, { cwd: "/repo" }, { cwd: "/sandbox-repo" }],
+    "the Factory page reads the global layers and every group repository");
+  app.factory.stop();
+});
+
+test("a Factory screen entered before the session registry arrives reads its repositories once the groups land", async () => {
+  // A fresh load of /settings/factory runs `syncFromLocation` before the session list, so the page's first read names the
+  // global layers alone; the groups arriving read every repository they name, and a steady page reads none of it again.
+  vi.stubGlobal("window", {
+    location: { pathname: "/settings/factory", search: "", hash: "" },
+    history: { state: {}, pushState: () => {}, replaceState: () => {} },
+    addEventListener: () => {}, removeEventListener: () => {},
+  });
+  const app = shell();
+  app.renderRoot = { querySelector: () => null };
+  const internals = app as unknown as Record<string, unknown>;
+  internals["loadSettingsData"] = () => {};
+  app.control.settings = { ...app.control.settings, labs: { ...app.control.settings.labs, factory: true } };
+
+  app.applyNavigation({ kind: "settings", page: "factory" });
+  await settle();
+  await settle();
+  assert.deepEqual(factoryApi.pipelineQueries, [{}], "the page opens before any group is known");
+
+  factoryApi.pipelineQueries = [];
+  app.sessions.groups = [group("Factory", "/work/factory", "/repo")];
+  app.willUpdate(new Map());
+  await settle();
+  await settle();
+  assert.deepEqual(factoryApi.pipelineQueries, [{}, { cwd: "/repo" }], "the repository the group names is read as soon as it lands");
+
+  factoryApi.pipelineQueries = [];
+  app.willUpdate(new Map());
+  await settle();
+  assert.deepEqual(factoryApi.pipelineQueries, [], "a steady page reads nothing again");
+  app.factory.stop();
+});
+
+test("a Factory page in front while the Labs key is still off reads nothing, and reads once the key arrives", async () => {
+  vi.stubGlobal("window", {
+    location: { pathname: "/settings/factory", search: "", hash: "" },
+    history: { state: {}, pushState: () => {}, replaceState: () => {} },
+    addEventListener: () => {}, removeEventListener: () => {},
+  });
+  const app = shell();
+  app.renderRoot = { querySelector: () => null };
+  const internals = app as unknown as Record<string, unknown>;
+  internals["loadSettingsData"] = () => {};
+  app.control.settings = { ...app.control.settings, labs: { ...app.control.settings.labs, factory: false } };
+  app.sessions.groups = [group("Factory", "/work/factory", "/repo")];
+
+  app.applyNavigation({ kind: "settings", page: "factory" });
+  await settle();
+  app.willUpdate(new Map());
+  await settle();
+  assert.deepEqual(factoryApi.pipelineQueries, [], "a closed preview makes no Factory request");
+
+  // Boot reads Settings after the page is already in front: the read the closed key skipped is not remembered as done.
+  app.control.settings = { ...app.control.settings, labs: { ...app.control.settings.labs, factory: true } };
+  app.willUpdate(new Map());
+  await settle();
+  await settle();
+  assert.deepEqual(factoryApi.pipelineQueries, [{}, { cwd: "/repo" }], "the repositories are read as soon as the key is on");
+  app.factory.stop();
 });
 
 test("Escape on the shell's frame closes the mobile drawer", () => {

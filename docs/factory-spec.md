@@ -451,6 +451,21 @@ mirror writes the same root on the worker, and the `hui doctor` check (`cli/doct
   `default-sdlc`*), so a repo adds a runbook of its own under `.hui/factory/runbooks/` and the operator
   overrides one under the Factory state root.
 - **A malformed file refuses at launch** with the file and the field, and never falls back to a default.
+- **The browser reads the layers its screen names.** `GET /__hui/factory/pipelines` resolves the layers one query names,
+  and the Factory screens that read pipelines send the repository their session group already holds
+  (`SessionGroup.factory.cwd`, then `SessionGroup.cwd`, through `src/lib/factory/pipeline-query.ts`). **Settings →
+  Factory** reads the global layers and then one read per distinct repository any group names, merging the answers the
+  way the gateway layers its own files (`src/controllers/factory-controller.ts` `loadPipelinesFor`: a repository's
+  document replaces the entry of its name wholesale, every other entry is kept once), and reads them again when a
+  group's Factory defaults are saved; a group's own *Pipeline* picker offers only the names that group resolves, so no
+  group is offered a pipeline another repository carries. The **Factory page** carries the same list for the pipeline
+  pickers reachable from it, and the New Agent Lane modal's lane inherits its pipeline from the chosen group, which the
+  gateway resolves with that group's repository layer at launch. A repository file the gateway refuses answers 400
+  `pipeline-invalid` naming the file and the field, and Settings → Factory draws that sentence as an error in place of
+  the list — never as an empty list. A read that a later read overtook is dropped, and a refused read leaves no other
+  repository's list behind. The Send to Factory confirmation dialog reads no layers of its own yet: its picker lists
+  what the controller last read for a Factory screen, whatever group the dialog names, and the gateway still refuses a
+  launch whose pipeline does not resolve for the lane's repository.
 
 ### Built-in `default-sdlc`
 
@@ -665,7 +680,9 @@ pickers, the worktree switch, then **Start lane**. It posts the prompt as `promp
 which stores it verbatim and starts `plan`; when the request names no title the gateway derives it from the
 prompt's first line, so the form needs only a prompt. A refused launch keeps what the operator typed and picked,
 and says why once, in the form. No utility-model call is required to launch, so it works when the utility model
-does not; the plan stage writes the spec file, and anything irreversible still reaches the Decision Inbox.
+does not; the plan stage writes the spec file, and anything irreversible still reaches the Decision Inbox. The
+pipeline picker lists what the Quick Task's chosen group resolves — its repository's `.hui/factory.yaml` over the
+global layers — and a repository file the gateway refuses is drawn in the form as an error naming the file.
 
 ## The lane leader and takeover
 
@@ -1073,7 +1090,7 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | `e2e/catalogue/factory.ts` | The `"FACTORY"` entry in `AREAS` (`e2e/catalogue/types.ts`) and its use cases — the `labs.factory` opt-in and its `setting:` surface — with `e2e/catalogue/not-ui.ts` entries wherever a surface has no screen | 2–3 |
 | `skills/factory-{plan,implement,verify,review,pr,shepherd}/SKILL.md` | The six bundled node playbooks, `verify` among them; `skills/factory-plan/references/` carries the bundled runbooks, `LICENSE` and `UPSTREAM.md` | 2 |
 | `src/api/factory.ts` *(new; PR 3)* | The browser's calls into `/__hui/factory/…`, using the generated types | 3 |
-| `src/lib/factory/` *(new; PR 3)* | Pure browser logic: the Control Room's lane track, the inbox's ordering and the card's view model; PR 5 adds the Agent State Machine's geometry and state model there | 3, 5 |
+| `src/lib/factory/` *(new; PR 3)* | Pure browser logic: the Control Room's lane track, the inbox's ordering and the card's view model, and the query a pipeline read carries (`pipeline-query.ts`: the repository a group names and the group binding); PR 5 adds the Agent State Machine's geometry and state model there | 3, 5 |
 | `src/components/factory-state-machine.ts` *(new; PR 5)* | The Lit-native Agent State Machine custom element the Lane Detail renders, registered where R7 allows | 5 |
 | `src/components/factory-agent-lanes.ts` *(new; PR 5)* | The Lit-native Agent Lanes timeline the Lane Detail renders, a port of affectUI's Agent Lanes over the lane's own stage runs, registered where R7 allows | 5 |
 | `src/controllers/factory-controller.ts` *(new; PR 3)* | The Control Room's state, its poll or stream, and the actions it sends | 3 |

@@ -169,6 +169,7 @@ test("a controller that is off or off-screen asks the gateway nothing and leaves
     await h.controller.loadCrew();
     await h.controller.loadMemory("hui");
     await h.controller.loadPipelines();
+    await h.controller.loadPipelinesFor([{}, { cwd: "/repo" }]);
     await h.controller.loadPools();
     await h.controller.savePools([pool]);
     await h.controller.checkSelection();
@@ -805,6 +806,58 @@ test("the sidebar collapses and switches its view, a rail jump expands it on tha
   return flush().then(() => {
     assert.deepEqual(h.controller.laneArtifacts, [artifact]);
   });
+});
+
+test("Settings reads every layer a screen names, and a repository's own pipeline replaces the global one of that name", async () => {
+  const h = harness();
+  const reading = h.controller.loadPipelinesFor([{}, { cwd: "/repo" }]);
+  assert.deepEqual(h.pipelines.calls.map((call) => arg(call, 0)), [{}, { cwd: "/repo" }], "one read per layer, in the order given");
+  const global = { name: "default-sdlc", worktree: true, stages: [], source: "builtin" as const };
+  const replaced = { name: "default-sdlc", worktree: true, stages: [{ id: "plan", skill: "factory-plan", maxRetries: 0 }], source: "repo" as const };
+  h.pipelines.calls[0]!.resolve({ pipelines: [global, { name: "quick-fix", worktree: true, stages: [], source: "user" }] });
+  h.pipelines.calls[1]!.resolve({ pipelines: [{ ...global }, replaced, { name: "repo-flow", worktree: true, stages: [], source: "repo" }] });
+  await reading;
+  assert.deepEqual(h.controller.pipelines.map((each) => [each.name, each.source]), [
+    ["default-sdlc", "repo"],
+    ["quick-fix", "user"],
+    ["repo-flow", "repo"],
+  ], "a repository's document replaces the entry of its name wholesale while the rest is kept once");
+  assert.deepEqual(h.controller.pipelines[0], replaced, "the repository's stages are what is shown");
+  assert.equal(h.controller.pipelinesError, "");
+  assert.deepEqual(h.controller.pipelineLayers, {
+    "": ["default-sdlc", "quick-fix"],
+    "/repo": ["default-sdlc", "repo-flow"],
+  }, "each layer's own names are kept, so a group is offered only what its repository resolves");
+});
+
+test("a bad repository file keeps the gateway's sentence and the reads that answered their own layers", async () => {
+  const h = harness();
+  const reading = h.controller.loadPipelinesFor([{}, { cwd: "/repo" }]);
+  const message = "/repo/.hui/factory.yaml: unknown key \"typo_key\" in stages[1]";
+  h.pipelines.calls[0]!.resolve({ pipelines: [{ name: "default-sdlc", worktree: true, stages: [], source: "builtin" }] });
+  h.pipelines.calls[1]!.reject(new GatewayHttpError(400, message));
+  await reading;
+  assert.equal(h.controller.pipelinesError, message, "the file and the field reach the operator verbatim, never as an empty list");
+  assert.deepEqual(h.controller.pipelines.map((each) => each.name), ["default-sdlc"], "the layers that answered are still shown");
+  assert.deepEqual(Object.keys(h.controller.pipelineLayers), [""], "a repository whose file refused names no layer of its own");
+});
+
+test("a pipeline read overtaken by a later one is dropped, and a refused read leaves no list behind", async () => {
+  const h = harness();
+  const first = h.controller.loadPipelines({ cwd: "/first" });
+  const second = h.controller.loadPipelines({ cwd: "/second" });
+  h.pipelines.calls[1]!.resolve({ pipelines: [{ name: "second-flow", worktree: true, stages: [], source: "repo" }] });
+  await second;
+  h.pipelines.calls[0]!.resolve({ pipelines: [{ name: "first-flow", worktree: true, stages: [], source: "repo" }] });
+  await first;
+  assert.deepEqual(h.controller.pipelines.map((each) => each.name), ["second-flow"], "the newer read is what the picker shows");
+
+  const refused = h.controller.loadPipelines({ cwd: "/third" });
+  h.pipelines.calls[2]!.reject(new GatewayHttpError(400, "/third/.hui/factory.yaml: stages[0] must be a mapping"));
+  await refused;
+  assert.equal(h.controller.pipelinesError, "/third/.hui/factory.yaml: stages[0] must be a mapping");
+  assert.deepEqual(h.controller.pipelines, [], "a refused read leaves no other repository's list in the picker");
+  assert.deepEqual(h.controller.pipelineLayers, {});
 });
 
 test("the Quick Task's worktree choice is controller state, so a re-render keeps the switch where the operator left it", () => {
