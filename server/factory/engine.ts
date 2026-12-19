@@ -92,6 +92,7 @@ import type { FactoryStore } from "./store.ts";
 import type { FactoryLaneWorktreeCreation, FactoryLaneWorktreeInspection, FactoryLaneWorktreeRemoval, FactoryWorktreeRisk } from "./worktrees.ts";
 import {
   attemptOutputDir,
+  composeLeaderBrief,
   composeNodeBrief,
   laneSpecPath,
   resolveNodeRoute,
@@ -580,10 +581,27 @@ function escalationEvidence(raw: unknown): FactoryDecisionEvidence[] {
   });
 }
 
-/** The brief prompt a leader receives: a one-line header naming the lane, stage and attempt, then the brief. */
-function briefPrompt(lane: FactoryLane, stageId: string, attempt: number, brief: string, preface?: string): string {
-  const header = `[factory] Lane ${lane.id} ("${lane.title}") — stage "${stageId}", attempt ${attempt}.`;
-  return [header, ...(preface ? [preface] : []), brief].join("\n\n");
+/**
+ * The message a leader receives for one attempt: a one-line header naming the lane, stage and attempt, then the node
+ * brief wrapped in the leader-directed directive (`composeLeaderBrief`), so the leader delegates the attempt — a fresh
+ * subagent through `sessions_spawn`, or the lane's worker for `verify` — and ends its turn until the completion event
+ * wakes it, instead of acting as the node itself. The node brief travels verbatim inside it.
+ */
+function briefPrompt(
+  lane: FactoryLane,
+  stage: { id: string; skill: string },
+  attempt: number,
+  composed: { brief: string; route?: string },
+): string {
+  const header = `[factory] Lane ${lane.id} ("${lane.title}") — stage "${stage.id}", attempt ${attempt}.`;
+  const directive = composeLeaderBrief({
+    lane: { id: lane.id, title: lane.title },
+    stage: { id: stage.id, skill: stage.skill },
+    attempt,
+    brief: composed.brief,
+    ...(composed.route !== undefined ? { route: composed.route } : {}),
+  });
+  return [header, directive].join("\n\n");
 }
 
 /** What one lane entry says about its brief, in the shape the verdict tools report as `nextBrief`. */
@@ -731,8 +749,8 @@ export class FactoryEngine {
     }
   }
 
-  /** Resolve the current stage's brief for one running lane. */
-  async #composeBriefFor(lane: FactoryLane, state: FactoryState, stage: FactoryStage, attempt: number, loopBack?: FactoryLoopBackContext) {
+  /** Resolve the current stage's brief for one running lane, with the route it resolved the node runs on. */
+  async #composeBriefFor(lane: FactoryLane, state: FactoryState, stage: FactoryStage, attempt: number, loopBack?: FactoryLoopBackContext): Promise<{ brief: string; route?: string }> {
     const settings = await this.#deps.settings();
     const route = resolveNodeRoute(stage, settings.factory.nodeRoutes);
     const routeEntry = route
@@ -763,7 +781,7 @@ export class FactoryEngine {
       return { name, ...(path !== undefined ? { path } : {}) };
     });
     const outputDir = attemptOutputDir(this.#factoryDir, lane.id, stage.id, attempt);
-    return composeNodeBrief({
+    const brief = composeNodeBrief({
       lane: { id: lane.id, title: lane.title, repoDir: lane.repoDir, cwd: lane.cwd, specPath: laneSpecPath(this.#factoryDir, lane.id) },
       stage,
       attempt: { number: attempt, outputDir },
@@ -772,6 +790,7 @@ export class FactoryEngine {
       ...(route !== undefined ? { route } : {}),
       ...(loopBack ? { loopBack } : {}),
     });
+    return { brief, ...(route !== undefined ? { route } : {}) };
   }
 
   /** Record that a stage brief never reached the leader: the transition that produced it has already committed, so the
@@ -873,8 +892,9 @@ export class FactoryEngine {
     let brief: string;
     let text: string;
     try {
-      brief = await this.#composeBriefFor(lane, state, stage, attempt, loopBack);
-      text = briefPrompt(lane, stageId, attempt, brief);
+      const composed = await this.#composeBriefFor(lane, state, stage, attempt, loopBack);
+      brief = composed.brief;
+      text = briefPrompt(lane, stage, attempt, composed);
     } catch (error) {
       // The transition that asked for this brief has already committed, so a brief that cannot be composed is noted in
       // the lane rather than thrown over it: the verdict the leader recorded still stands.
@@ -998,7 +1018,7 @@ export class FactoryEngine {
     let leaderPrompt: string;
     try {
       const firstBrief = await this.#composeBriefFor(lane, firstState, firstStage, 1);
-      leaderPrompt = briefPrompt(lane, firstStage.id, 1, firstBrief);
+      leaderPrompt = briefPrompt(lane, firstStage, 1, firstBrief);
     } catch (error) {
       // The lane is already on record, so a brief that cannot be composed is noted in it and the lane goes to the
       // operator with the card a leader that could not be started gets, rather than failing the start half-way.
