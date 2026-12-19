@@ -30,7 +30,7 @@ import {
   type FactorySessionRecord,
   type FactoryFollowupPort,
 } from "./engine.ts";
-import { attemptOutputDir, laneSpecPath } from "./leader.ts";
+import { attemptOutputDir, composeNodeBrief, laneSpecPath } from "./leader.ts";
 import { stagePresentedMedia, type PresentedMedia } from "../agent-tools/presented-media.ts";
 import { collectFollowups } from "./followups.ts";
 import type { TaskSuggestion } from "../api/task-suggestions.ts";
@@ -374,8 +374,53 @@ test("starting a lane resolves its pipeline, pool and worker, records its leader
   assert.match(first.text, /SKILL BODY factory-implement/u);
   assert.match(first.text, new RegExp(laneSpecPath(harness.factoryDir, lane.id).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"));
   assert.match(first.text, /Route: worker/u);
+  // The brief arrives inside the leader-directed wrapper: this conversation leads the lane and delegates the node.
+  assert.match(first.text, /# Lane Leader: delegate stage implement \(factory-implement\), attempt 1/u);
+  assert.match(first.text, /not the node/u);
+  assert.match(first.text, /do not write the node's files/u);
+  assert.match(first.text, /spawn a fresh subagent with `sessions_spawn`/u);
+  assert.match(first.text, /Run it on `route: "worker"`\./u, "the wrapper names the route the node runs on");
+  assert.match(first.text, /End your turn after spawning/u, "the leader ends its turn and is woken by the completion event");
+  assert.equal(first.text.includes("Never end the turn"), false, "no wording holds the leader in the turn");
+  assert.match(first.text, /`factory_advance \{ lane, stage, reason \}`/u);
+  // The full node brief travels verbatim inside the wrapper, so the header cannot pass on its own.
+  const firstBrief = composeNodeBrief({
+    lane: { id: lane.id, title: "Group-bound lane", repoDir: harness.repoDir, cwd: lane.cwd, specPath: laneSpecPath(harness.factoryDir, lane.id) },
+    stage: { id: "implement", skill: "factory-implement", route: "worker" },
+    attempt: { number: 1, outputDir: attemptOutputDir(harness.factoryDir, lane.id, "implement", 1) },
+    skill: { text: "SKILL BODY factory-implement", path: "/skills/factory-implement/SKILL.md" },
+    reads: [],
+    route: "worker",
+  });
+  assert.ok(first.text.includes(firstBrief), "the delivered message carries the whole node brief verbatim");
+  assert.ok(first.text.includes(`# Node brief: implement (factory-implement) — lane ${lane.id} "Group-bound lane"`));
+  assert.match(first.text, /## Node skill\nSKILL BODY factory-implement/u);
   // The lane's spec file was written beside its artifacts.
   assert.equal((await harness.store.read()).lanes.length, 1);
+});
+
+test("an operator's per-node route override flows into the leader wrapper and the node brief", async () => {
+  const h = await setup({
+    settings: normalizeSettings({
+      models: { routes: [{ name: "worker", model: "p/m" }, { name: "reviewer", model: "p/m" }] },
+      labs: { factory: true },
+      factory: { nodeRoutes: { implement: "reviewer" } },
+    }),
+  });
+  await h.writePipeline("overridden", [
+    "name: overridden",
+    "worktree: false",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "    route: worker",
+    "",
+  ].join("\n"));
+  await startLane(h, { pipeline: "overridden", group: "default" });
+  const delivered = h.prompts[h.prompts.length - 1]!;
+  assert.match(delivered.text, /Run it on `route: "reviewer"`\./u, "the wrapper names the override, not the stage's own route");
+  assert.equal(delivered.text.includes('`route: "worker"`'), false, "the pipeline's route does not leak past the override");
+  assert.match(delivered.text, /Route: reviewer/u, "the node brief carries the overridden route");
 });
 
 test("starting a lane cuts a worktree by default and rolls it back when the store refuses the lane", async () => {
@@ -518,6 +563,23 @@ test("advanceStage commits, records the verdict, completes the stage and deliver
   assert.equal(lastPrompt.sessionId, leader);
   assert.match(lastPrompt.text, /stage "implement", attempt 1/u);
   assert.match(lastPrompt.text, /SKILL BODY factory-implement/u);
+  // The advance's next brief is delivered wrapped: the leader delegates instead of acting as the node.
+  assert.match(lastPrompt.text, /# Lane Leader: delegate stage implement \(factory-implement\), attempt 1/u);
+  assert.match(lastPrompt.text, /not the node/u);
+  assert.match(lastPrompt.text, /spawn a fresh subagent with `sessions_spawn`/u);
+  assert.match(lastPrompt.text, /Run it on `route: "worker"`\./u);
+  assert.match(lastPrompt.text, /`factory_advance \{ lane, stage, reason \}`/u);
+  assert.ok(
+    lastPrompt.text.includes(composeNodeBrief({
+      lane: { id: lane.id, title: "Fix the form", repoDir: h.repoDir, cwd: lane.cwd, specPath: laneSpecPath(h.factoryDir, lane.id) },
+      stage: { id: "implement", skill: "factory-implement", route: "worker" },
+      attempt: { number: 1, outputDir: attemptOutputDir(h.factoryDir, lane.id, "implement", 1) },
+      skill: { text: "SKILL BODY factory-implement", path: "/skills/factory-implement/SKILL.md" },
+      reads: [],
+      route: "worker",
+    })),
+    "the delivered advance brief is the whole node brief, verbatim",
+  );
 });
 
 test("advancing from a busy leader turn queues the next brief and settles the committed advance", async () => {
@@ -714,6 +776,25 @@ test("loopBack counts the arc, records the verdict and prompts the target brief 
   assert.match(prompt.text, /login\.test\.ts failed/u);
   assert.match(prompt.text, /loop budget 1\/2/u);
   assert.match(prompt.text, /SKILL BODY factory-implement/u);
+  // The loop-back attempt's message is the leader directive too, carrying the node brief verbatim including its line.
+  assert.match(prompt.text, /# Lane Leader: delegate stage implement \(factory-implement\), attempt 2/u);
+  assert.match(prompt.text, /not the node/u);
+  assert.match(prompt.text, /spawn a fresh subagent with `sessions_spawn`/u);
+  assert.match(prompt.text, /`factory_advance \{ lane, stage, reason \}`/u);
+  assert.ok(
+    prompt.text.includes(composeNodeBrief({
+      lane: { id: lane.id, title: "Fix the form", repoDir: h.repoDir, cwd: lane.cwd, specPath: laneSpecPath(h.factoryDir, lane.id) },
+      stage: { id: "implement", skill: "factory-implement" },
+      attempt: { number: 2, outputDir: attemptOutputDir(h.factoryDir, lane.id, "implement", 2) },
+      skill: { text: "SKILL BODY factory-implement", path: "/skills/factory-implement/SKILL.md" },
+      reads: [],
+      loopBack: { fromStageId: "verify", fromAttempt: 1, reason: "login.test.ts failed: expected 200", count: 1, max: 2 },
+    })),
+    "the delivered loop-back brief is the whole node brief, verbatim, with its loop-back line",
+  );
+  // The loop pipeline names no route, so the wrapper tells the leader to omit `route` rather than invent one.
+  assert.match(prompt.text, /Omit the `route` argument so the subagent inherits your own model\./u);
+  assert.equal(prompt.text.includes('`route: "'), false, "the wrapper names no route for a stage the pipeline left unrouted");
 });
 
 test("a loop-back from a busy leader turn queues the target brief and settles the arc", async () => {
@@ -1335,6 +1416,16 @@ test("operator controls: pause, resume, steer and takeover", async () => {
   assert.equal(resumed.pausedAt, undefined);
   assert.equal(h.prompts.length, promptsWhilePaused + 1, "resuming re-enters the leader from the ledger");
   assert.match(h.prompts[h.prompts.length - 1]!.text, /stage "plan", attempt 1/u);
+
+  // The engine still returns the raw node brief on the entry; only what the leader receives carries the wrapper.
+  const reentered = await h.engine.enterLane(lane.id, { reason: "resume" });
+  const rawBrief = reentered.brief;
+  assert.ok(rawBrief !== undefined, "entering a running lane reports the brief it composed");
+  assert.ok(rawBrief.startsWith("# Node brief:"), "the entry carries the raw node brief");
+  assert.equal(rawBrief.includes("# Lane Leader"), false, "the entry's brief is not the leader wrapper");
+  const delivered = h.prompts[h.prompts.length - 1]!.text;
+  assert.match(delivered, /# Lane Leader: delegate stage plan \(factory-plan\), attempt 1/u);
+  assert.ok(delivered.includes(rawBrief), "the delivered message wraps that same node brief verbatim");
 
   // Steering is one prompt into the conversation and writes no ledger state.
   const beforeSteer = await h.store.read();
