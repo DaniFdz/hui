@@ -79,8 +79,9 @@ export type MonitorMark = {
   tip: string;
 };
 
-/** One segment of the proportional time strip, in the order the calls ran. */
-export type MonitorSegment = { id: string; state: MonitorStepState; weight: number };
+/** One segment of the proportional time strip, in the order the calls ran: its kind paints it the colour the chat's
+ * activity trail gives that kind of call. */
+export type MonitorSegment = { id: string; kind: SubagentStep["kind"]; state: MonitorStepState; weight: number };
 
 export type MonitorStrip = {
   /** The strip's own name, listing each step and its duration. */
@@ -450,7 +451,7 @@ export function subagentMonitor(task: SubagentTaskView, now: number): SubagentMo
   const strip: MonitorStrip | undefined = steps.length > 0
     ? {
       label: `Steps: ${steps.map((step) => `${step.label} ${step.timeText}`).join(", ")}`,
-      segments: steps.map((step) => ({ id: step.id, state: step.state, weight: step.weight })),
+      segments: steps.map((step) => ({ id: step.id, kind: step.kind, state: step.state, weight: step.weight })),
     }
     : undefined;
   return {

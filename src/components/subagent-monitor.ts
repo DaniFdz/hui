@@ -108,15 +108,17 @@ function renderWell(model: SubagentMonitorModel, view: SubagentMonitorState, han
   </div>`;
 }
 
-/** The time strip: one segment per call, proportional to how long it took. Its own name reads the steps out. */
+/** The time strip: one segment per call, proportional to how long it took and coloured by the kind of call it was,
+ * like the chat activity trail's mini step bar. Its own name reads the steps out. */
 function renderStrip(model: SubagentMonitorModel, view: SubagentMonitorState, handlers: SubagentMonitorHandlers): TemplateResult | typeof nothing {
   const strip = model.strip;
   if (!strip) return nothing;
-  return html`<div class="hui-subagent-monitor__strip" role="img" aria-label=${strip.label} data-child=${model.state}>
+  return html`<div class="hui-subagent-monitor__strip" role="img" aria-label=${strip.label}>
     ${strip.segments.map((segment) => html`<span
       class="hui-subagent-monitor__seg"
       aria-hidden="true"
       data-step-id=${segment.id}
+      data-kind=${segment.kind}
       data-state=${segment.state}
       data-hot=${String(view.hotId === segment.id)}
       style=${`flex-grow:${segment.weight}`}
