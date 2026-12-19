@@ -40,6 +40,8 @@ const launchApi = vi.hoisted(() => ({
   checkouts: [] as ((checkout: unknown) => void)[],
   /** What the gateway answers a launch with, when a test needs it to refuse. */
   failure: undefined as unknown,
+  /** Whether the created session is still being made (a worktree), which keeps it unlisted until the checkout exists. */
+  creating: true,
 }));
 /** Every pipeline read the shell makes, with the query it carried. */
 const factoryApi = vi.hoisted(() => ({ pipelineQueries: [] as Record<string, unknown>[] }));
@@ -57,8 +59,10 @@ vi.mock("./api/sessions.ts", async (importOriginal) => ({
   createSession: async (input: Record<string, unknown>) => {
     launchApi.created.push(input);
     if (launchApi.failure) throw launchApi.failure;
-    // A worktree session is unlisted until the gateway makes its checkout, which keeps the follow-up in memory.
-    return { id: "s-new", status: "idle", creating: { label: "Creating the checkout" } } as unknown as SessionView;
+    return {
+      id: "s-new", status: "idle",
+      ...(launchApi.creating ? { creating: { label: "Creating the checkout" } } : {}),
+    } as unknown as SessionView;
   },
   loadGitCheckout: () => new Promise((resolve) => launchApi.checkouts.push(resolve)),
 }));
@@ -167,6 +171,10 @@ const shell = () => new HuiApp() as unknown as Shell;
 /** Lets every promise chain already queued run, without waiting on a wall-clock delay. */
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const session = (id: string, extra: Partial<SessionView> = {}) => ({ id, title: "Build", status: "idle", ...extra }) as SessionView;
+/** `count` MiB of base64, so the attachment limits see exactly that many bytes. */
+const megabytes = (count: number, name: string) => ({
+  kind: "file", name, mimeType: "application/octet-stream", dataBase64: "A".repeat((count * 1024 * 1024 * 4) / 3),
+}) as never;
 /** A session group: its directory, and the Factory repository it names when it names one of its own. */
 const group = (label: string, cwd: string, factoryCwd?: string): SessionGroup =>
   ({ label, cwd, sessions: [], ...(factoryCwd ? { factory: { cwd: factoryCwd } } : {}) });
@@ -210,6 +218,7 @@ beforeEach(() => {
   launchApi.created = [];
   launchApi.checkouts = [];
   launchApi.failure = undefined;
+  launchApi.creating = true;
   factoryApi.pipelineQueries = [];
   vi.stubGlobal("document", { querySelector: () => null, querySelectorAll: () => [] });
   vi.stubGlobal("HTMLDialogElement", class {});
@@ -798,6 +807,73 @@ test("a launch submitted while the folder is inspected starts once the inspectio
   await settle();
   app.updated(new Map());
   assert.equal(launchApi.created.length, 1, "a submit for a folder that is no longer inspected is dropped");
+});
+
+test("a launch hands the first prompt to the gateway and sends no copy of its own, while a goal still starts here", async () => {
+  const app = shell();
+  const internals = app as unknown as Record<string, unknown>;
+  app.renderRoot = { querySelector: () => null };
+  internals["refreshSessions"] = async () => {};
+  internals["navigate"] = () => {};
+  // The launched session's own pane runs the launch's follow-up, as the non-embedded app does.
+  internals["withSessionPane"] = async (_session: unknown, action: (target: never) => void) => { action(app as never); };
+  const sent: unknown[] = [];
+  app.composer.send = ((text: string, attachments: unknown[]) => { sent.push([text, attachments]); }) as never;
+  const goals: unknown[] = [];
+  app.composer.changeGoal = ((...args: unknown[]) => { goals.push(args); }) as never;
+  const shot = { name: "shot.png", kind: "image", mimeType: "image/png", size: 1, dataBase64: "aGk=", dataUrl: "data:," } as never;
+
+  // A plain session's first prompt is the gateway's to send, so the launch carries it and its files.
+  launchApi.creating = false;
+  app.composer.attachments = [shot];
+  app.launch({ cwd: "/repo", prompt: " go " });
+  await settle();
+  assert.deepEqual(launchApi.created, [{ cwd: "/repo", initialPrompt: "go", initialAttachments: [shot] }]);
+  assert.deepEqual(sent, [], "the browser sends no second copy of the first prompt");
+  assert.deepEqual(goals, []);
+  assert.deepEqual(app.composer.launchRestore, { prompt: "go", attachments: [shot] }, "the launch keeps its prompt only to give it back");
+
+  // A session that cannot start gives that prompt and its files back to the draft.
+  app.composer.followStatus("error");
+  await settle();
+  assert.equal(app.composer.draft, "go", "the prompt is back in the composer");
+  assert.deepEqual(app.composer.attachments, [shot], "with its files");
+  assert.deepEqual(app.composer.launchRestore, undefined, "and nothing is left to give back");
+
+  // A session whose runtime reaches idle is the gateway's to prompt: the browser's copy leaves and nothing is sent.
+  launchApi.created = [];
+  app.composer.setDraft("");
+  app.composer.attachments = [];
+  app.launch({ cwd: "/repo", prompt: " go again " });
+  await settle();
+  assert.deepEqual(app.composer.launchRestore, { prompt: "go again", attachments: [] }, "the second launch keeps its own prompt to give back");
+  app.composer.followStatus("idle");
+  assert.deepEqual(app.composer.launchRestore, undefined, "an idle runtime leaves nothing to give back");
+  assert.equal(app.composer.draft, "", "and puts nothing back in the composer");
+  assert.deepEqual(sent, [], "and sends no prompt either");
+
+  // A goal is not a first prompt: the gateway is given none and the browser starts it once idle.
+  launchApi.created = [];
+  app.composer.attachments = [];
+  app.launch({ cwd: "/repo", prompt: "/goal ship the release" });
+  await settle();
+  assert.deepEqual(launchApi.created, [{ cwd: "/repo" }], "the goal is not sent as a first prompt");
+  assert.deepEqual(goals, [["start", "ship the release"]], "the browser starts the goal");
+  assert.deepEqual(sent, [], "and sends no prompt either");
+  assert.deepEqual(app.composer.launchRestore, undefined, "a goal keeps no prompt to restore");
+
+  // The gateway checks the attachment list only when it sends the prompt, after the session exists, so a set the
+  // prompt route would refuse is refused here: nothing is created and the form says why, with its files kept.
+  launchApi.created = [];
+  const notices = quiet(app);
+  const oversize = [megabytes(9, "a.bin"), megabytes(9, "b.bin")];
+  app.composer.attachments = oversize;
+  app.launch({ cwd: "/repo", prompt: "go with too much" });
+  await settle();
+  assert.deepEqual(launchApi.created, [], "a launch the prompt route would refuse creates no session");
+  assert.equal(notices.launchNote, "Attachments must be 16 MB or less in total. Larger files can go in the Files pane, which takes up to 2 GB each.", "the form says why");
+  assert.equal(notices.launchNoteLevel, "error");
+  assert.deepEqual(app.composer.attachments, oversize, "and the files stay in the form");
 });
 
 test("a session's address focuses the pane that already shows it instead of giving the focused pane a second view", () => {

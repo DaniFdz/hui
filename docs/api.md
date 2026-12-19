@@ -4857,11 +4857,8 @@ completed?, total? }`. The gateway keeps that session in memory, lists it in
 phase-local values reported by Git, and the other phases stay indeterminate.
 Creation allows up to 30 minutes for large repositories and checkout filters.
 When the worktree exists, the record is persisted under the same id, a status
-frame without `creating` follows and the runtime starts; the gateway then sends
-`initialPrompt` itself once the runtime is idle, so closing or reloading the
-browser loses nothing. An optional `initialAttachments` list (same shape and
-limits as the prompt route's `attachments`, request body up to 24 MB) goes with
-that prompt. If creation fails, the session reports status `error`
+frame without `creating` follows and the runtime starts. If creation fails, the
+session reports status `error`
 and carries its `initialPrompt`; `open`, `prompt` and other session actions
 answer 409 with the Git error, `PATCH` answers 409, and `DELETE` dismisses it
 (the browser then returns the prompt, but not its attachments, to the New
@@ -4870,6 +4867,15 @@ the same routes, `DELETE` included, answer 409. Attachment, Jira, suggestion
 and change routes answer 404 until the record exists. A gateway restart forgets
 unfinished sessions. Parallel creations that pick the same branch name take the
 next free suffix.
+
+For every new session, worktree or not, the gateway sends `initialPrompt`
+itself once the runtime is idle. An optional `initialAttachments` list travels
+with it in both modes (the create body allows up to 24 MB): the prompt route's
+rules for `attachments` validate that list when the gateway sends the prompt,
+not when the session is created. If the prompt cannot be sent, including when
+that validation refuses its attachments, the failure is only logged as a
+diagnostic event: the session exists and the create request has already
+answered.
 
 ### `GET /__hui/sessions/search`
 

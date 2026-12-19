@@ -236,12 +236,13 @@ export async function reorderSessionGroups(order: readonly string[]): Promise<Se
 }
 
 /** Registers a session and starts its runtime. A worktree session returns at
- * once with `creating` set; the gateway finishes it and sends its prompt. */
+ * once with `creating` set; the gateway finishes it. Either way the gateway
+ * sends `initialPrompt` itself once the runtime is idle. */
 export async function createSession(input: {
   cwd: string;
   title?: string;
   initialPrompt?: string;
-  /** Sent by the gateway with a worktree session's first prompt. */
+  /** Sent by the gateway with the session's first prompt. */
   initialAttachments?: readonly Attachment[];
   group?: string;
   model?: string;
