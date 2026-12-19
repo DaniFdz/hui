@@ -13,7 +13,7 @@ import { liveSessions, type DeleteToken } from "./live-sessions.ts";
 import { fallbackTitle, generateSessionNames } from "../pi/model-routing.ts";
 import { recordDiagnosticEvent } from "../observability.ts";
 import type { PromptAttachment } from "../runtimes/types.ts";
-import { SessionNotFoundError, updateRegistry, upsert, type SessionInvestigation, type SessionRecord } from "./sessions.ts";
+import { SESSION_TITLE_MAX, SessionNotFoundError, updateRegistry, upsert, type SessionInvestigation, type SessionRecord } from "./sessions.ts";
 import type { SubagentService } from "../agent-tools/subagents.ts";
 import type { TaskSuggestionStore } from "../agent-tools/task-suggestions.ts";
 import type { ArtifactStore } from "../agent-tools/artifacts.ts";
@@ -35,7 +35,9 @@ const NEW_SESSION_TOOLS = new Set(["durable", "pi"]);
 export function defaultSessionTool(): string {
   return process.env["HUI_SESSION_RUNTIME"] === "pi" ? "pi" : "durable";
 }
-export const SESSION_TITLE_MAX = 200;
+/** The session name bound is the registry's own; re-exported here so a session boundary's callers keep reading it
+ * beside the checks that enforce it. */
+export { SESSION_TITLE_MAX };
 export const SESSION_GROUP_MAX = 200;
 /** A started suggestion's runtime must boot before its prompt is accepted. */
 const SUGGESTION_READY_TIMEOUT_MS = 30_000;

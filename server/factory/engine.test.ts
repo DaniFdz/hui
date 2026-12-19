@@ -14,6 +14,7 @@ import {
   chooseLaneWorktree,
   composeRecoveryPrompt,
   createFactoryEngine,
+  leaderSessionTitle,
   storeArtifactKind,
   whenFactoryPreviewEnabled,
   type FactoryArenaPort,
@@ -37,10 +38,11 @@ import type { TaskSuggestion } from "../api/task-suggestions.ts";
 import { GROUP_PROJECT_MISSING } from "../sessions/group-session-defaults.ts";
 import { SessionBusyError } from "../sessions/live-sessions.ts";
 import type { FactoryLane } from "./state-machine.ts";
-import { FactoryValidationError } from "./state-machine.ts";
+import { FactoryValidationError, FACTORY_TITLE_LIMIT } from "./state-machine.ts";
 import type { FactoryLaneWorktreeInspection, FactoryWorktreeRisk } from "./worktrees.ts";
 import { normalizeSettings, type Settings } from "../hui-settings.ts";
 import type { SessionGroupConfig } from "../sessions/sessions.ts";
+import { SESSION_TITLE_MAX } from "../sessions/sessions.ts";
 import type { FactoryWorkerView } from "./worker-pools.ts";
 import type { runPiUtilityPrompt } from "../runtimes/pi.ts";
 
@@ -87,6 +89,7 @@ async function setup(options: SetupOptions = {}) {
   const createLeaderCalls: Array<{ laneId: string; title: string; cwd: string; group: string; prompt: string }> = [];
   let leaderSeq = 0;
   let createLeaderError: Error | undefined;
+  let createLeaderGate: (() => Promise<void>) | undefined;
   let promptError: { sessionId?: string; error: Error } | undefined;
   const sessions: FactorySessionPort & {
     prompts: typeof prompts;
@@ -97,6 +100,7 @@ async function setup(options: SetupOptions = {}) {
     missingIds: Set<string>;
     records: Map<string, FactorySessionRecord>;
     setCreateLeaderError(error: Error | undefined): void;
+    setCreateLeaderGate(gate: (() => Promise<void>) | undefined): void;
     setPromptError(sessionId: string | undefined, error: Error | undefined): void;
   } = {
     prompts,
@@ -106,10 +110,14 @@ async function setup(options: SetupOptions = {}) {
     missingIds: new Set<string>(),
     records: new Map<string, FactorySessionRecord>(),
     setCreateLeaderError(error) { createLeaderError = error; },
+    setCreateLeaderGate(gate) { createLeaderGate = gate; },
     setPromptError(sessionId, error) { promptError = error === undefined ? undefined : { ...(sessionId !== undefined ? { sessionId } : {}), error }; },
     createLeader: async (input) => {
       createLeaderCalls.push(input);
+      if (createLeaderGate) await createLeaderGate();
       if (createLeaderError) throw createLeaderError;
+      // The real session boundary refuses a name over the registry's bound, so a title that overruns it fails here.
+      if (input.title.length > SESSION_TITLE_MAX) throw new Error(`Session name is at most ${SESSION_TITLE_MAX} characters.`);
       leaderSeq += 1;
       return { id: `leader-${leaderSeq}` };
     },
@@ -210,7 +218,9 @@ async function setup(options: SetupOptions = {}) {
   });
 
   const skillCalls: Array<{ skill: string; repoDir: string }> = [];
-  let skillOverride: ((skill: string, repoDir: string) => { text: string; path: string } | undefined) | undefined;
+  let skillOverride:
+    | ((skill: string, repoDir: string) => { text: string; path: string } | undefined | Promise<{ text: string; path: string } | undefined>)
+    | undefined;
 
   const followupCollections: string[] = [];
   let followupError: Error | undefined;
@@ -232,7 +242,7 @@ async function setup(options: SetupOptions = {}) {
     run: (async () => "{}") as unknown as typeof runPiUtilityPrompt,
     readNodeSkill: async (skill, repoDir) => {
       skillCalls.push({ skill, repoDir });
-      if (skillOverride) return skillOverride(skill, repoDir);
+      if (skillOverride) return await skillOverride(skill, repoDir);
       return { text: `SKILL BODY ${skill}`, path: `/skills/${skill}/SKILL.md` };
     },
     readSessionGroups: async () => options.groups ?? [],
@@ -262,7 +272,11 @@ async function setup(options: SetupOptions = {}) {
     clock += ms;
   }
 
-  function setSkills(fn: ((skill: string, repoDir: string) => { text: string; path: string } | undefined) | undefined): void {
+  function setSkills(
+    fn:
+      | ((skill: string, repoDir: string) => { text: string; path: string } | undefined | Promise<{ text: string; path: string } | undefined>)
+      | undefined,
+  ): void {
     skillOverride = fn;
   }
 
@@ -462,6 +476,358 @@ test("a lane whose leader conversation cannot be started waits on an escalation 
   assert.ok(card);
   assert.equal(card!.kind, "escalation");
   assert.match(card!.impact.detail, /leader conversation could not be started: the Durable store refused the conversation/u);
+});
+
+test("a lane titled at the Factory's own bound still opens a leader conversation the session registry accepts", async () => {
+  const h = await setup();
+  const title = "t".repeat(FACTORY_TITLE_LIMIT);
+  const started = await startLane(h, { title, worktree: false });
+  assert.equal(started.status, "running", "the long title does not cost the lane its leader");
+  assert.equal(started.title, title, "the lane keeps its own title");
+  assert.equal(started.leaderSessionId, "leader-1");
+  const leaderTitle = h.sessions.createLeaderCalls[0]!.title;
+  assert.ok(leaderTitle.length <= SESSION_TITLE_MAX, `${leaderTitle.length} characters exceeds the session bound`);
+  assert.ok(leaderTitle.startsWith("Factory lane: "), leaderTitle);
+  assert.ok(leaderTitle.endsWith("…"), "the whole name is clipped, prefix included");
+  assert.equal(leaderTitle.length, SESSION_TITLE_MAX, "the clip spends the bound rather than falling short");
+  assert.equal(leaderSessionTitle(title), leaderTitle);
+});
+
+test("answering the leader-failure card with retry opens the leader from the stage brief", async () => {
+  const h = await setup();
+  h.sessions.setCreateLeaderError(new Error("the Durable store refused the conversation"));
+  const started = await h.engine.startLane({ title: "Retry the leader", prompt: "Fix it.", cwd: h.repoDir, group: "default", worktree: false });
+  assert.equal(started.lane.status, "waiting_decision");
+  const card = (await h.store.read()).decisions.find((decision) => decision.laneId === started.lane.id)!;
+  assert.ok(card);
+
+  // A retry the session boundary still refuses escalates again rather than leaving the lane running and silent.
+  const refused = await h.engine.answerDecision(card.id, { optionId: "retry" });
+  assert.equal(refused.decision.status, "answered", "the answer itself is never lost");
+  assert.equal(refused.lane.status, "waiting_decision", "the lane is back on a card, not running with no leader");
+  assert.equal(refused.delivery?.delivered, false);
+  assert.match(refused.delivery?.error ?? "", /the Durable store refused the conversation/u);
+  assert.equal(h.sessions.createLeaderCalls.length, 2, "the retry tried to open the conversation again");
+  const retried = (await h.store.read()).decisions.find(
+    (decision) => decision.laneId === started.lane.id && decision.status === "open",
+  );
+  assert.ok(retried, "a fresh escalation card names the failure");
+  assert.equal(retried!.kind, "escalation");
+  assert.match(retried!.impact.detail, /leader conversation could not be started: the Durable store refused the conversation/u);
+  assert.equal(h.prompts.length, 0, "nothing was told to a conversation that does not exist");
+
+  // Once the conversation can be opened, the next retry opens it and delivers that stage's brief into it.
+  h.sessions.setCreateLeaderError(undefined);
+  const answered = await h.engine.answerDecision(retried!.id, { optionId: "retry" });
+  assert.equal(answered.lane.status, "running");
+  assert.equal(answered.lane.leaderSessionId, "leader-1", "the lane now has the leader it never had");
+  assert.deepEqual(answered.delivery, { delivered: true, sessionId: "leader-1" });
+  assert.equal(h.prompts.length, 1);
+  assert.equal(h.prompts[0]!.sessionId, "leader-1");
+  assert.match(h.prompts[0]!.text, /stage "plan", attempt 1/u);
+  assert.equal(h.sessions.createLeaderCalls.length, 3);
+  assert.equal(h.sessions.createLeaderCalls[2]!.prompt, h.prompts[0]!.text, "the leader opens on the brief it was delivered");
+});
+
+test("concurrent entries on a leaderless lane create one leader session and deduplicate identical failure cards", async () => {
+  // Part 1: two concurrent entries share a single createLeader call and one leaderSessionId.
+  const h = await setup();
+  h.sessions.setCreateLeaderError(new Error("initial store failure"));
+  const started = await h.engine.startLane({ title: "Concurrent leader", prompt: "Fix it.", cwd: h.repoDir, group: "default", worktree: false });
+  const card = (await h.store.read()).decisions.find((decision) => decision.laneId === started.lane.id)!;
+  assert.equal(h.sessions.createLeaderCalls.length, 1);
+
+  h.sessions.setCreateLeaderError(undefined);
+  let onEnteredCreateLeader!: () => void;
+  const enteredCreateLeader = new Promise<void>((resolve) => { onEnteredCreateLeader = resolve; });
+  let releaseCreateLeader!: () => void;
+  const createLeaderGate = new Promise<void>((resolve) => { releaseCreateLeader = resolve; });
+  h.sessions.setCreateLeaderGate(async () => {
+    onEnteredCreateLeader();
+    await createLeaderGate;
+  });
+
+  let onSecondBrief!: () => void;
+  const secondBrief = new Promise<void>((resolve) => { onSecondBrief = resolve; });
+  let skillReads = 0;
+  h.setSkills((skill) => {
+    skillReads += 1;
+    if (skillReads === 2) onSecondBrief();
+    return { text: `SKILL BODY ${skill}`, path: `/skills/${skill}/SKILL.md` };
+  });
+
+  const retryPromise = h.engine.answerDecision(card.id, { optionId: "retry" });
+  await enteredCreateLeader;
+  const concurrentEntry = h.engine.enterLane(started.lane.id, { reason: "decision" });
+  await secondBrief;
+  releaseCreateLeader();
+
+  const [answered, entered] = await Promise.all([retryPromise, concurrentEntry]);
+  assert.equal(h.sessions.createLeaderCalls.length, 2, "concurrent entries share one createLeader call");
+  assert.equal(answered.lane.status, "running");
+  assert.equal(answered.lane.leaderSessionId, "leader-1");
+  assert.equal(entered.sessionId, "leader-1");
+  assert.equal((await h.store.read()).lanes.find((each) => each.id === started.lane.id)?.leaderSessionId, "leader-1");
+
+  // Part 2: concurrent failures raise one open escalation card, while a retry after answering still raises a fresh one.
+  const h2 = await setup();
+  h2.sessions.setCreateLeaderError(new Error("store offline"));
+  const started2 = await h2.engine.startLane({ title: "Concurrent failure", prompt: "Fix it.", cwd: h2.repoDir, group: "default", worktree: false });
+  const card2 = (await h2.store.read()).decisions.find((decision) => decision.laneId === started2.lane.id)!;
+
+  let onEnteredFail!: () => void;
+  const enteredFail = new Promise<void>((resolve) => { onEnteredFail = resolve; });
+  let releaseFail!: () => void;
+  const failGate = new Promise<void>((resolve) => { releaseFail = resolve; });
+  h2.sessions.setCreateLeaderGate(async () => {
+    onEnteredFail();
+    await failGate;
+  });
+
+  let onSecondFailBrief!: () => void;
+  const secondFailBrief = new Promise<void>((resolve) => { onSecondFailBrief = resolve; });
+  let failSkillReads = 0;
+  h2.setSkills((skill) => {
+    failSkillReads += 1;
+    if (failSkillReads === 2) onSecondFailBrief();
+    return { text: `SKILL BODY ${skill}`, path: `/skills/${skill}/SKILL.md` };
+  });
+
+  const retryFail = h2.engine.answerDecision(card2.id, { optionId: "retry" });
+  await enteredFail;
+  const concurrentFail = h2.engine.enterLane(started2.lane.id, { reason: "decision" });
+  await secondFailBrief;
+  releaseFail();
+
+  await Promise.all([retryFail, concurrentFail]);
+  assert.equal(h2.sessions.createLeaderCalls.length, 2, "concurrent failing entries share one createLeader attempt");
+  const openAfterConcurrent = (await h2.store.read()).decisions.filter(
+    (decision) => decision.laneId === started2.lane.id && decision.status === "open",
+  );
+  assert.equal(openAfterConcurrent.length, 1, "identical concurrent failures deduplicate to one open escalation card");
+
+  // Answering that open card and failing again with the same message still raises a fresh escalation card.
+  h2.sessions.setCreateLeaderGate(undefined);
+  h2.setSkills(undefined);
+  await h2.engine.answerDecision(openAfterConcurrent[0]!.id, { optionId: "retry" });
+  const openAfterNextRetry = (await h2.store.read()).decisions.filter(
+    (decision) => decision.laneId === started2.lane.id && decision.status === "open",
+  );
+  assert.equal(openAfterNextRetry.length, 1, "answering the earlier card does not suppress a fresh escalation card");
+  assert.notEqual(openAfterNextRetry[0]!.id, openAfterConcurrent[0]!.id);
+});
+
+test("brief-composition failure on a leaderless lane in enterLane raises an escalation card", async () => {
+  const h = await setup();
+  h.sessions.setCreateLeaderError(new Error("store offline"));
+  const started = await h.engine.startLane({ title: "Brief failure", prompt: "Fix it.", cwd: h.repoDir, group: "default", worktree: false });
+  const card = (await h.store.read()).decisions.find((decision) => decision.laneId === started.lane.id)!;
+
+  h.sessions.setCreateLeaderError(undefined);
+  h.setSkills(() => { throw new Error("skill index corrupted"); });
+  const answered = await h.engine.answerDecision(card.id, { optionId: "retry" });
+  assert.equal(answered.lane.status, "waiting_decision", "a leaderless lane never stays running without a card");
+  assert.equal(answered.lane.leaderSessionId, undefined);
+  assert.equal(answered.delivery?.delivered, false);
+  assert.match(answered.delivery?.error ?? "", /skill index corrupted/u);
+  assert.equal(h.sessions.createLeaderCalls.length, 1, "createLeader was not called after brief composition failed");
+  const state = await h.store.read();
+  const freshCard = state.decisions.find((decision) => decision.laneId === started.lane.id && decision.status === "open");
+  assert.ok(freshCard);
+  assert.equal(freshCard!.kind, "escalation");
+  assert.match(freshCard!.impact.detail, /leader conversation could not be started: skill index corrupted/u);
+  assert.ok(state.artifacts.some((artifact) => artifact.kind === "note" && artifact.label === "Stage brief not delivered"));
+});
+
+test("closing a lane mid-leader-creation settles with an error instead of escaping setLeaderSession", async () => {
+  const h = await setup();
+  h.sessions.setCreateLeaderError(new Error("store offline"));
+  const started = await h.engine.startLane({ title: "Closed mid-start", prompt: "Fix it.", cwd: h.repoDir, group: "default", worktree: false });
+  const card = (await h.store.read()).decisions.find((decision) => decision.laneId === started.lane.id)!;
+
+  h.sessions.setCreateLeaderError(undefined);
+  let onEnteredCreateLeader!: () => void;
+  const enteredCreateLeader = new Promise<void>((resolve) => { onEnteredCreateLeader = resolve; });
+  let releaseCreateLeader!: () => void;
+  const createLeaderGate = new Promise<void>((resolve) => { releaseCreateLeader = resolve; });
+  h.sessions.setCreateLeaderGate(async () => {
+    onEnteredCreateLeader();
+    await createLeaderGate;
+  });
+
+  const retryPromise = h.engine.answerDecision(card.id, { optionId: "retry" });
+  await enteredCreateLeader;
+  await h.engine.closeLane(started.lane.id);
+  releaseCreateLeader();
+
+  const answered = await retryPromise;
+  assert.equal(answered.lane.status, "closed");
+  assert.equal(answered.lane.leaderSessionId, undefined);
+  assert.equal(answered.delivery?.delivered, false);
+  assert.match(answered.delivery?.error ?? "", /closed/iu);
+});
+
+test("resuming a paused leaderless lane opens its leader once its waiting card is answered", async () => {
+  const h = await setup();
+  h.sessions.setCreateLeaderError(new Error("store offline"));
+  const started = await h.engine.startLane({ title: "Resume leaderless", prompt: "Fix it.", cwd: h.repoDir, group: "default", worktree: false });
+  const card = (await h.store.read()).decisions.find((decision) => decision.laneId === started.lane.id)!;
+
+  // Pausing and resuming while the card is still open returns the lane to waiting_decision without starting a leader.
+  const paused = await h.engine.pauseLane(started.lane.id);
+  assert.equal(paused.status, "paused");
+  const stillWaiting = await h.engine.resumeLane(started.lane.id);
+  assert.equal(stillWaiting.status, "waiting_decision");
+  assert.equal(stillWaiting.leaderSessionId, undefined);
+  assert.equal(h.sessions.createLeaderCalls.length, 1);
+
+  // Answering the card while paused clears waitingDecisionId while keeping the lane paused; resuming then opens the leader.
+  await h.engine.pauseLane(started.lane.id);
+  const answeredWhilePaused = await h.engine.answerDecision(card.id, { optionId: "retry" });
+  assert.equal(answeredWhilePaused.lane.status, "paused");
+  assert.equal(answeredWhilePaused.lane.waitingDecisionId, undefined);
+  assert.equal(answeredWhilePaused.lane.leaderSessionId, undefined);
+  assert.equal(h.sessions.createLeaderCalls.length, 1);
+
+  h.sessions.setCreateLeaderError(undefined);
+  const resumed = await h.engine.resumeLane(started.lane.id);
+  assert.equal(resumed.status, "running");
+  assert.equal(resumed.leaderSessionId, "leader-1");
+  assert.equal(h.sessions.createLeaderCalls.length, 2);
+  assert.equal(h.prompts.length, 1);
+  assert.equal(h.prompts[0]!.sessionId, "leader-1");
+  assert.match(h.prompts[0]!.text, /stage "plan", attempt 1/u);
+});
+
+test("pausing or closing a leaderless lane while composing its brief skips createLeader and raises no escalation card", async () => {
+  // Part 1: pausing mid-brief stops cleanly without spawning a leader or raising an escalation card.
+  const h = await setup();
+  h.sessions.setCreateLeaderError(new Error("store offline"));
+  const started = await h.engine.startLane({ title: "Pause mid-brief", prompt: "Fix it.", cwd: h.repoDir, group: "default", worktree: false });
+  const card = (await h.store.read()).decisions.find((decision) => decision.laneId === started.lane.id)!;
+
+  h.sessions.setCreateLeaderError(undefined);
+  let onEnteredBrief!: () => void;
+  const enteredBrief = new Promise<void>((resolve) => { onEnteredBrief = resolve; });
+  let releaseBrief!: () => void;
+  const briefGate = new Promise<void>((resolve) => { releaseBrief = resolve; });
+  h.setSkills(async (skill) => {
+    onEnteredBrief();
+    await briefGate;
+    return { text: `SKILL BODY ${skill}`, path: `/skills/${skill}/SKILL.md` };
+  });
+
+  // Put the lane back to running with no leader by answering its card while gated on brief composition.
+  const retryPromise = h.engine.answerDecision(card.id, { optionId: "retry" });
+  await enteredBrief;
+  await h.engine.pauseLane(started.lane.id);
+  releaseBrief();
+
+  await retryPromise;
+  assert.equal(h.sessions.createLeaderCalls.length, 1, "createLeader is not called after the lane was paused");
+  assert.equal(h.prompts.length, 0, "no brief is delivered to a paused lane");
+  const pausedState = await h.store.read();
+  const pausedLane = pausedState.lanes.find((each) => each.id === started.lane.id)!;
+  assert.equal(pausedLane.status, "paused");
+  assert.equal(pausedLane.leaderSessionId, undefined);
+  assert.equal(
+    pausedState.decisions.filter((decision) => decision.laneId === started.lane.id && decision.status === "open").length,
+    0,
+    "pausing mid-brief raises no escalation card",
+  );
+
+  // Part 2: closing mid-brief returns an error from enterLane without calling createLeader or raising a card.
+  const h2 = await setup();
+  h2.sessions.setCreateLeaderError(new Error("store offline"));
+  const started2 = await h2.engine.startLane({ title: "Close mid-brief", prompt: "Fix it.", cwd: h2.repoDir, group: "default", worktree: false });
+  const card2 = (await h2.store.read()).decisions.find((decision) => decision.laneId === started2.lane.id)!;
+
+  h2.sessions.setCreateLeaderError(undefined);
+  let onEnteredBrief2!: () => void;
+  const enteredBrief2 = new Promise<void>((resolve) => { onEnteredBrief2 = resolve; });
+  let releaseBrief2!: () => void;
+  const briefGate2 = new Promise<void>((resolve) => { releaseBrief2 = resolve; });
+  h2.setSkills(async (skill) => {
+    onEnteredBrief2();
+    await briefGate2;
+    return { text: `SKILL BODY ${skill}`, path: `/skills/${skill}/SKILL.md` };
+  });
+
+  const retryPromise2 = h2.engine.answerDecision(card2.id, { optionId: "retry" });
+  await enteredBrief2;
+  await h2.engine.closeLane(started2.lane.id);
+  releaseBrief2();
+
+  const closedAnswer = await retryPromise2;
+  assert.equal(h2.sessions.createLeaderCalls.length, 1, "createLeader is not called after the lane was closed");
+  assert.equal(closedAnswer.lane.status, "closed");
+  assert.equal(closedAnswer.lane.leaderSessionId, undefined);
+  assert.equal(closedAnswer.delivery?.delivered, false);
+  assert.match(closedAnswer.delivery?.error ?? "", /closed/iu);
+  const closedState = await h2.store.read();
+  assert.equal(
+    closedState.decisions.filter((decision) => decision.laneId === started2.lane.id && decision.status === "open").length,
+    0,
+    "closing mid-brief raises no escalation card",
+  );
+});
+
+test("a late concurrent brief-composition failure does not knock a leader-backed running lane off running", async () => {
+  const h = await setup();
+  h.sessions.setCreateLeaderError(new Error("store offline"));
+  const started = await h.engine.startLane({ title: "Concurrent brief race", prompt: "Fix it.", cwd: h.repoDir, group: "default", worktree: false });
+  const card = (await h.store.read()).decisions.find((decision) => decision.laneId === started.lane.id)!;
+
+  h.sessions.setCreateLeaderError(undefined);
+  let onFirstBrief!: () => void;
+  const firstBrief = new Promise<void>((resolve) => { onFirstBrief = resolve; });
+  let releaseFirstBrief!: () => void;
+  const firstBriefGate = new Promise<void>((resolve) => { releaseFirstBrief = resolve; });
+  let onSecondBrief!: () => void;
+  const secondBrief = new Promise<void>((resolve) => { onSecondBrief = resolve; });
+  let releaseSecondBrief!: () => void;
+  const secondBriefGate = new Promise<void>((resolve) => { releaseSecondBrief = resolve; });
+
+  let skillCall = 0;
+  h.setSkills(async (skill) => {
+    skillCall += 1;
+    if (skillCall === 1) {
+      onFirstBrief();
+      await firstBriefGate;
+      return { text: `SKILL BODY ${skill}`, path: `/skills/${skill}/SKILL.md` };
+    }
+    onSecondBrief();
+    await secondBriefGate;
+    throw new Error("late brief failure");
+  });
+
+  // Both entries read the lane while it is running and leaderless.
+  const firstEntry = h.engine.answerDecision(card.id, { optionId: "retry" });
+  await firstBrief;
+  const secondEntry = h.engine.enterLane(started.lane.id, { reason: "decision" });
+  await secondBrief;
+
+  // Let the first entry finish and create the leader before the second entry's brief composition throws.
+  releaseFirstBrief();
+  const answered = await firstEntry;
+  assert.equal(answered.lane.status, "running");
+  assert.equal(answered.lane.leaderSessionId, "leader-1");
+
+  releaseSecondBrief();
+  const failedEntry = await secondEntry;
+  assert.equal(failedEntry.prompted, false);
+  assert.equal(failedEntry.error, "late brief failure");
+
+  // The stale failure must not move the healthy leader-backed lane to waiting_decision or raise an escalation card.
+  const state = await h.store.read();
+  const lane = state.lanes.find((each) => each.id === started.lane.id)!;
+  assert.equal(lane.status, "running");
+  assert.equal(lane.leaderSessionId, "leader-1");
+  assert.equal(
+    state.decisions.filter((decision) => decision.laneId === started.lane.id && decision.status === "open").length,
+    0,
+    "no escalation card is raised after the lane already has a leader",
+  );
 });
 
 test("a lane whose first brief the port refuses still starts and records the note", async () => {
