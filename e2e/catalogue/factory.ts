@@ -77,7 +77,7 @@ const cases: UseCase[] = [
   {
     id: "FACTORY-005",
     title: "Chat with General Chief in a floating popover and start an Agent Lane from the New Session-style modal",
-    behaviour: "A bottom-right Chief of Staff floating bubble opens an elevated popover hosting General Chief's live embedded HUI session with Fullscreen/Exit Fullscreen, Open full conversation, and Close controls. Clicking \"New Agent Lane\" inside Agent Lanes opens a New Session-style modal whose three aligned pickers run in the order the machine decides them — Group, then Worker, then Folder — above a native HUI prompt composer supporting file/screenshot attachments, voice dictation, and fixed-height scrolling. The Worker picker offers \"Auto (pool picks)\", which names no worker so the lane's worker pool chooses the least-loaded eligible one, then \"This machine (local)\", which pins the lane to this gateway's machine, then every remote worker the registry lists; the Folder field asks the picked worker for its folder completion, so a repository that only exists there is offered. A Folder written the way the picker suggests it (`~/Projects/HUI/`) starts the lane in the directory the `~` stands for, and a folder that is not there is refused in the modal as `No such directory: <resolved path>`.",
+    behaviour: "A bottom-right Chief of Staff floating bubble opens an elevated popover hosting General Chief's live embedded HUI session with Fullscreen/Exit Fullscreen, Open full conversation, and Close controls. Clicking \"New Agent Lane\" inside Agent Lanes opens a New Session-style modal whose three aligned pickers run in the order the machine decides them — Group, then Worker, then Folder — above a native HUI prompt composer supporting file/screenshot attachments, voice dictation, and fixed-height scrolling. The Worker picker offers \"Auto (pool picks)\", which names no worker so the lane's worker pool chooses the least-loaded eligible one, then \"This machine (local)\", which pins the lane to this gateway's machine, then every remote worker the registry lists; the Folder field behaves like New Session's directory field: clicking it opens its completion list, it asks the picked worker for that machine's folders, so a repository that only exists there is offered, and picking a suggestion fills the field and closes the list. A Folder written the way the picker suggests it (`~/Projects/HUI/`) starts the lane in the directory the `~` stands for, and a folder that is not there is refused in the modal as `No such directory: <resolved path>`.",
     spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
     surfaces: [
       "route:POST /__hui/factory/chief",
@@ -86,6 +86,7 @@ const cases: UseCase[] = [
       "route:GET /__hui/factory/pipelines",
       "route:GET /__hui/factory/worker-pools",
       "route:POST /__hui/factory/lanes",
+      "route:GET /__hui/directories",
     ],
     web: "required",
     phone: "required",

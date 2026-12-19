@@ -46,12 +46,20 @@ test("New Agent Lane inside Agent Lanes opens a New Session-style modal with Gro
   await expect(rows.getByRole("option").filter({ hasText: "Auto (pool picks)" })).toBeVisible();
   await rows.getByRole("option").filter({ hasText: "This machine (local)" }).tap();
   await expect(worker).toHaveAttribute("aria-label", "Worker: This machine (local)");
-  // The machine is picked before the folder, because the folder's completion is that machine's.
+  // The machine is picked before the folder, because the folder's completion is that machine's. Clicking the Folder
+  // field opens its completion list the way New Session's directory field does, without typing a character first.
+  const folderField = dialog.getByRole("combobox", { name: "Folder" });
   const folders = await hui.intercept("GET", /\/__hui\/directories\?/u);
-  await dialog.getByLabel("Folder").fill("~/pro");
+  await folderField.tap();
   await folders.arrived();
   expect(folders.request().url).toContain("worker=local");
-  await folders.answer(JSON.stringify({ directories: [] }));
+  await folders.answer(JSON.stringify({ directories: ["~/Projects/HUI/"] }));
+  const suggestions = dialog.getByRole("listbox", { name: "Folder" });
+  const suggestion = suggestions.getByRole("option", { name: "~/Projects/HUI/" });
+  await expect(suggestion).toBeVisible();
+  await suggestion.tap();
+  await expect(folderField).toHaveValue("~/Projects/HUI/");
+  await expect(folderField).toHaveAttribute("aria-expanded", "false");
   await expect(dialog.getByLabel("Prompt")).toBeVisible();
   await expect(dialog.getByLabel("Attach files or screenshots")).toBeVisible();
 
@@ -62,7 +70,7 @@ test("New Agent Lane inside Agent Lanes opens a New Session-style modal with Gro
   const body = JSON.parse(create.request().body) as { title?: string; prompt?: string; group?: string; worker?: string; cwd?: string };
   expect(body.prompt).toContain("Add a changelog entry");
   expect(body.worker).toBe("local");
-  expect(body.cwd).toBe("~/pro");
+  expect(body.cwd).toBe("~/Projects/HUI/");
   await create.answer(JSON.stringify({
     lane: factoryLane({ id: "lane-new", title: "Add a changelog entry", status: "queued", currentStageId: "plan", waitingDecisionId: undefined, worktree: undefined }),
     decisions: [factoryDecision()],
