@@ -1,6 +1,6 @@
 /**
  * The reworked Software Factory page in Node: the dormant screen, the Control Room's header with New Agent Lane button
- * and project filter pills, the three sections (Review Center Decisions, 30m Task Lanes, and always-expanded
+ * and project filter pills, Pending drafts when an agent wrote one, the three sections (Review Center Decisions, 30m Task Lanes, and always-expanded
  * arrow-navigated Follow-ups with "Start Factory task"), the reworked minimal Task View (with Task Decisions, Agent
  * Loop + Artifacts, and inline Leader Prompt), the collapsible/resizable Chief of Staff live session sidebar, and the
  * stylesheet guarantees (theme tokens, no `backdrop-filter`, reduced motion, and mobile widths).
@@ -12,6 +12,7 @@ import { test } from "vitest";
 import type {
   FactoryArtifact,
   FactoryDecision,
+  FactoryDraftSummary,
   FactoryFollowup,
   FactoryLane,
   FactoryLaneSummary,
@@ -108,6 +109,20 @@ function followup(overrides: Partial<FactoryFollowup> = {}): FactoryFollowup {
   };
 }
 
+function draftSummary(overrides: Partial<FactoryDraftSummary> = {}): FactoryDraftSummary {
+  return {
+    id: "draft-1",
+    title: "Extract the parser",
+    preview: "Move the parser out of routes into its own module.",
+    group: "factory",
+    pipeline: "default-sdlc",
+    pool: "default",
+    sourceSessionId: "session-9",
+    createdAt: at(2),
+    ...overrides,
+  };
+}
+
 function run(index: number): FactoryStageRun {
   return {
     id: `run-${index}`,
@@ -168,6 +183,7 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     followupIndex: 0,
     followupCopiedId: "",
     jiraConfigured: true,
+    drafts: [],
     stateLoaded: true,
     stateError: "",
     groupFilter: "",
@@ -199,6 +215,7 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     busyLaneIds: new Set(),
     busyDecisionIds: new Set(),
     busyFollowupIds: new Set(),
+    busyDraftIds: new Set(),
     actionError: "",
     actionNotice: "",
     onSelectGroup: () => undefined,
@@ -211,6 +228,8 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     onCreateJiraFromFollowup: () => undefined,
     onCopyFollowup: () => undefined,
     onDismissFollowup: () => undefined,
+    onReviewDraft: () => undefined,
+    onDismissDraft: () => undefined,
     onToggleChief: () => undefined,
     onToggleChiefFullscreen: () => undefined,
     onOpenChief: () => undefined,
@@ -226,6 +245,36 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
 
 const draw = (overrides: Partial<FactoryProps> = {}): string =>
   markup(renderFactoryPage(props(overrides))).replace(/\s+/gu, " ").replaceAll("\"", "");
+
+test("Pending drafts draw before the Decision Inbox when present, stay silent when empty, filter by group and disable while busy", () => {
+  const empty = draw();
+  assert.doesNotMatch(empty, /data-testid=factory-drafts/u, "no drafts section is drawn when there are no pending drafts");
+  assert.doesNotMatch(empty, /Pending drafts/u);
+
+  const html = draw({ drafts: [draftSummary()] });
+  const draftsAt = html.indexOf("data-testid=factory-drafts");
+  const inboxAt = html.indexOf("data-testid=factory-inbox");
+  assert.ok(draftsAt >= 0 && inboxAt > draftsAt, "Pending drafts draw before the Decision Inbox");
+  const section = html.slice(draftsAt, inboxAt);
+  assert.match(section, /Pending drafts/u);
+  assert.match(section, /data-testid=factory-draft data-draft-id=draft-1 data-busy=false/u);
+  assert.match(section, /Extract the parser/u);
+  assert.match(section, /Move the parser out of routes into its own module\./u);
+  assert.match(section, /<span>factory<\/span>/u);
+  assert.match(section, /Source session session-9/u);
+  assert.match(section, />Review &amp; launch</u);
+  assert.match(section, />Dismiss</u);
+
+  const filteredOut = draw({ drafts: [draftSummary({ group: "ops" })], groupFilter: "factory" });
+  assert.doesNotMatch(filteredOut, /data-testid=factory-drafts/u, "a group filter hides drafts from other groups");
+
+  const busy = draw({ drafts: [draftSummary()], busyDraftIds: new Set(["draft-1"]) });
+  const busySection = busy.slice(busy.indexOf("data-testid=factory-drafts"), busy.indexOf("data-testid=factory-inbox"));
+  assert.match(busySection, /data-busy=true/u);
+  assert.match(busySection, /\?disabled=true @click=\(\) => handlers\.onReviewDraft\(draft\.id\)>Review &amp; launch</u);
+  assert.match(busySection, /\?disabled=true @click=\(\) => handlers\.onDismissDraft\(draft\.id\)>Dismiss</u);
+});
+
 
 test("a closed preview draws the dormant page and no factory control at all", () => {
   const html = draw({ enabled: false, lanes: [], decisions: [], followups: [] });

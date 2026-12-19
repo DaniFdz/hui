@@ -124,6 +124,22 @@ const cases: UseCase[] = [
     web: "backlog",
     phone: "backlog",
   },
+  {
+    id: "FACTORY-009",
+    title: "Review, launch and dismiss an agent-tool draft in the Control Room",
+    behaviour: "While a pending `factory_dispatch` draft waits, the Control Room draws a *Pending drafts* section listing each draft's title, whitespace-collapsed preview clipped at 240 characters, group, optional pipeline and pool, `Source session <id>`, and two actions: *Review & launch* and *Dismiss*. *Dismiss* drops the draft through `POST /__hui/factory/drafts/:id/dismiss`, removes its row and shows the *Draft dismissed.* notice. *Review & launch* reads the draft through `GET /__hui/factory/drafts/:id` and opens the *Send to Factory* dialog prefilled with the draft's title, full spec, group, pipeline and worker pool plus `Confirming draft <id>.`; *Cancel* closes the dialog and writes nothing, and *Launch lane* posts `POST /__hui/factory/lanes` with `draftId`, closes the dialog, shows `Lane started: <title>` and adds the lane row. With no pending draft waiting, no *Pending drafts* section is drawn. Nothing scrolls sideways on a phone.",
+    spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
+    surfaces: [
+      "route:GET /__hui/factory/state",
+      "route:GET /__hui/factory/drafts/:id",
+      "route:POST /__hui/factory/drafts/:id/dismiss",
+      "route:POST /__hui/factory/lanes",
+      "route:GET /__hui/factory/pipelines",
+      "route:GET /__hui/factory/worker-pools",
+    ],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;

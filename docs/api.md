@@ -2034,12 +2034,12 @@ stays, because it now belongs to whatever it became.
 button's `POST /__hui/factory/draft-spec`. A draft carries its `id`, `title`, `spec`, `group` and optional `pipeline`
 and `pool`, the `sourceSessionId` it was written from, and a `status` of `pending`, `claimed` (a launch took it) or
 `dismissed`, with `createdAt`, `updatedAt` and the stamp that settled it. A draft is never a lane: it holds no stage
-run, no worker and no checkout, and nothing starts until the operator confirms one. Confirming it is
-`POST /__hui/factory/lanes` with `draftId`, which fills the lane from the draft and claims it once the lane exists.
-Reading a draft with `GET /__hui/factory/drafts/:id` claims and dismisses nothing. The document keeps the newest 100
-pending drafts and the newest 100 settled ones beside them. The store can dismiss a draft (`dismissDraft`, which drops
-one the operator does not want and refuses one already claimed), but no route exposes dismissal yet: a draft is settled
-through the ledger's own store until the confirmation dialog that dismisses one lands with the Factory UI.
+run, no worker and no checkout, and nothing starts until the operator confirms one. `GET /__hui/factory/state` lists
+pending drafts newest first with a whitespace-collapsed, 240-character clipped `preview` (never the full 16 KB `spec`)
+so the Control Room can draw them; `GET /__hui/factory/drafts/:id` reads one draft in full without claiming or
+dismissing it; confirming it is `POST /__hui/factory/lanes` with `draftId`, which fills the lane from the draft and
+claims it once the lane exists; and `POST /__hui/factory/drafts/:id/dismiss` drops a pending draft the operator does
+not want. The document keeps the newest 100 pending drafts and the newest 100 settled ones beside them.
 
 **A paused lane, and who leads it.** A lane's status is `queued`, `running`, `waiting_decision`, `blocked`, `paused`,
 `completed`, `failed` or `closed`. Pausing a `running` or `waiting_decision` lane sets `paused` and `pausedAt` and
@@ -2076,11 +2076,14 @@ only when a page asks for it.
 
 ### `GET /__hui/factory/state`
 
-The whole factory as a list draws it: `{ revision, lanes, decisions, followups, counts }`. `lanes` holds the summaries
-(never a lane's prompt or stage runs), `decisions` is the queue in its order, `followups` is every open follow-up first
-and newest first, then the settled ones, and `counts` holds `lanes`, `running`, `waitingDecision`, `paused`,
-`openDecisions`, `completed`, `failed` and `closed`. `revision` is the store's write counter, so a client that holds a
-snapshot knows when it is stale. Other methods return 405.
+The whole factory as a list draws it: `{ revision, lanes, decisions, followups, drafts, counts }`. `lanes` holds the
+summaries (never a lane's prompt or stage runs), `decisions` is the queue in its order, `followups` is every open
+follow-up first and newest first, then the settled ones, `drafts` is every pending draft newest first (`createdAt`
+descending, then `id` descending) carrying `{ id, title, preview, group, pipeline?, pool?, sourceSessionId?, createdAt }`
+with `preview` clipped to 240 characters of whitespace-collapsed text and never the full `spec` (claimed and dismissed
+drafts are never listed), and `counts` holds `lanes`, `running`, `waitingDecision`, `paused`, `openDecisions`,
+`completed`, `failed` and `closed`. `revision` is the store's write counter, so a client that holds a snapshot knows
+when it is stale. Other methods return 405.
 
 ### `GET /__hui/factory/lanes`
 
@@ -2243,8 +2246,15 @@ worker, no utility model configured, a timeout after 45 seconds, a provider erro
 ### `GET /__hui/factory/drafts/:id`
 
 One pending draft written by `factory_dispatch` or `POST /__hui/factory/draft-spec`: `{ draft }`. Reading it claims,
-dismisses and counts nothing; the draft keeps its `status` until a launch claims it. 404 for an unknown draft id.
-Other methods return 405.
+dismisses and counts nothing; the draft keeps its `status` until a launch claims it or a dismiss drops it. 404 for an
+unknown draft id. Other methods return 405.
+
+### `POST /__hui/factory/drafts/:id/dismiss`
+
+Dismiss one pending draft the operator does not want: an empty body, or `{}`. Answers 200 `{ draft }` with
+`status: "dismissed"` and `dismissedAt`, removing it from `GET /__hui/factory/state`'s `drafts`. Dismissing a draft
+that is already dismissed answers 200 with the recorded draft unchanged (keeping the original `dismissedAt`). 404 for
+an unknown draft id; 409 for a draft that was already `claimed`; other methods return 405.
 
 ### `GET /__hui/factory/followups`
 
@@ -2298,7 +2308,7 @@ result carrying the code and the message.
 | `factory_loop_back` | `{ lane, stage, reason }` | Records the `loop_back` verdict: verifies the stage's `loop_to` arc and its budget, counts the arc in the ledger and opens a fresh attempt at the target stage from the commit the last settle left, all in one store write with the verdict. At `max_retries` it is refused with `budget_spent` and the gateway raises a Decision Inbox card straight away, recording no verdict for the arc that was never taken, with no extra attempt and no Arena. Answers `{ laneId, from, to, attempt, verdict, loop: { count, max }, nextBrief }` with the target brief's `{ delivered, delivery?, error? }` as `factory_advance` reports it |
 | `factory_record_artifact` | `{ lane, stage, kind, label, path?, href?, text? }` — `kind` is one of `spec`, `diff`, `log`, `screenshot`, `note` or `pr` | Records an artifact the leader itself produced or measured against the lane's current attempt, such as an Arena comparison: copies or measures it, records it against that attempt, and refuses a `path` that does not sit inside the lane's checkout (its worktree, or the group's directory when `worktree: false`) with `artifact_outside_checkout`. A tier-1 decision is recorded as a `note`. A `screenshot` artifact recorded from a local `path` with no `href` is staged once into HUI's presented-media store and its `/__hui/media/…` URL recorded as the `href` (a staging failure keeps the path alone), and the leader-conversation mirror reuses that staged item by its URL instead of staging a second copy — a ledger screenshot with no staged `href` still mirrors by staging its path. Answers `{ laneId, artifactId, kind, path?, shepherd? }`, and a `pr` artifact whose `href` is a GitHub pull request URL also makes sure the lane has its detached shepherd watcher. A recorded artifact is mirrored best-effort into the lane leader conversation's ArtifactStore under id `factory-<artifact id>` while `labs.factory` is on, once the lane has a `leaderSessionId`, and only while that conversation is under its 30-artifact cap — a later record is skipped rather than a failed call; the factory ledger stays the source of truth, and the mirror adds no field to any payload |
 | `factory_escalate` | `{ lane, stage, tier, title, question, options, recommendation, evidence? }` — `tier` is `2` or `3`; `options` is a non-empty array of `{ id, label, detail?, recommended?, proof? }` with exactly one option carrying `recommended: true`; `evidence` is a list of `{ kind, label, summary?, href?, path?, optionId?, recommended? }` over `diff`, `screenshot`, `arena-option` and `preview` | Callable by the lane's leader **and** by a node subagent of the lane's current attempt: a subagent's call bubbles to the leader, which resolves it or forwards it. A tier-2 call runs an Arena (`server/factory/arena.ts`): a clear winner is applied to the lane's checkout and recorded as a note, a split raises a tier-3 card whose options carry the candidates' own proof, and an Arena that cannot run falls back to the same card. A tier-3 call raises a Decision Inbox card and moves the lane to `waiting_decision`. Answers `{ tier, winner?, artifactId?, decisionId?, laneStatus }`, with the tier-2 winner's re-entry brief reported as `nextBrief: { delivered, delivery?, error? }` |
-| `factory_dispatch` | `{ title, spec, group?, pipeline?, pool? }` — `title` at most 200 characters, `spec` at most 16000 | Writes one pending draft through the store and answers `{ ok, draftId, title, group, pipeline?, pool?, status: "pending", message }` telling the model nothing has started. It never starts a lane, a worktree or a worker; the operator confirms the draft with `POST /__hui/factory/lanes`. Refused with `factory_disabled` while Settings → Labs holds `labs.factory` off, and refused with `invalid_request` for an empty field or one over its bound |
+| `factory_dispatch` | `{ title, spec, group?, pipeline?, pool? }` — `title` at most 200 characters, `spec` at most 16000 | Writes one pending draft through the store and answers `{ ok, draftId, title, group, pipeline?, pool?, status: "pending", message }` telling the model nothing has started. It never starts a lane, a worktree or a worker; the draft appears in the Control Room's Pending drafts list (`GET /__hui/factory/state`), where the operator can review and confirm it with `POST /__hui/factory/lanes` or drop it with `POST /__hui/factory/drafts/:id/dismiss`. Refused with `factory_disabled` while Settings → Labs holds `labs.factory` off, and refused with `invalid_request` for an empty field or one over its bound |
 
 The refusal codes, each of which is a settled result the model reads as `code: message`: `unknown_lane` (no lane has
 that id), `wrong_caller` (the calling conversation is not the lane's leader, or, for `factory_escalate`, neither its

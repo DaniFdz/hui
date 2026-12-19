@@ -54,6 +54,8 @@ export const FACTORY_LEADER_SESSION_ID_LIMIT = 200;
  * from. */
 export const FACTORY_DRAFT_TITLE_LIMIT = FACTORY_TITLE_LIMIT;
 export const FACTORY_DRAFT_SPEC_LIMIT = FACTORY_PROMPT_LIMIT;
+/** The longest preview of a draft's spec carried by the Control Room's state snapshot. */
+export const FACTORY_DRAFT_PREVIEW_LIMIT = 240;
 export const FACTORY_DRAFT_FIELD_LIMIT = 100;
 export const FACTORY_DRAFT_SOURCE_SESSION_LIMIT = 200;
 /** How many pending drafts stay in the document, and how many settled (claimed or dismissed) ones stay beside them. */
@@ -2040,6 +2042,17 @@ export function assignFollowup(state: FactoryState, input: AssignFollowupInput, 
     value: followup,
     events: [{ type: "followup.assigned", at, laneId: followup.laneId, followupId: followup.id, assignedTo: lane.id }],
   };
+}
+
+/**
+ * One-line preview of a draft's spec for the Control Room's state snapshot: collapses every whitespace run to a single
+ * space, trims, and clips past `FACTORY_DRAFT_PREVIEW_LIMIT` with a trailing ellipsis so a polled snapshot never
+ * carries a full 16 KB spec.
+ */
+export function draftPreview(spec: string): string {
+  const collapsed = spec.replace(/\s+/gu, " ").trim();
+  if (collapsed.length <= FACTORY_DRAFT_PREVIEW_LIMIT) return collapsed;
+  return `${collapsed.slice(0, FACTORY_DRAFT_PREVIEW_LIMIT).trimEnd()}…`;
 }
 
 /**

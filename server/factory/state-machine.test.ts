@@ -16,6 +16,7 @@ import {
   FACTORY_DECISION_OPTION_OPEN_RISK_LIMIT,
   FACTORY_DECISION_OPTION_PREVIEW_LIMIT,
   FACTORY_DRAFT_LIMIT,
+  FACTORY_DRAFT_PREVIEW_LIMIT,
   FACTORY_DRAFT_SPEC_LIMIT,
   FACTORY_DRAFT_TITLE_LIMIT,
   FACTORY_FOLLOWUP_FILES_LIMIT,
@@ -43,6 +44,7 @@ import {
   createLane,
   dismissDraft,
   dismissFollowup,
+  draftPreview,
   emptyFactoryState,
   escalate,
   loopTo,
@@ -1431,4 +1433,19 @@ test("drafts and follow-ups survive the decision and lane caps", () => {
   assert.equal(state.drafts[0]!.status, "pending");
   assert.deepEqual(state.followups.map((each) => each.id), [followup.id], "a follow-up of a lane still in hand stays");
   assert.equal(state.lanes.some((each) => each.id === lane.id), true);
+});
+
+test("draftPreview collapses whitespace, leaves short specs intact, and clips long specs with an ellipsis", () => {
+  assert.equal(draftPreview(""), "");
+  assert.equal(draftPreview("   \n\t\r\n  "), "");
+  assert.equal(draftPreview("  # Heading\n\nFirst\tline\n   second   line  "), "# Heading First line second line");
+
+  const exact = "a".repeat(FACTORY_DRAFT_PREVIEW_LIMIT);
+  assert.equal(draftPreview(exact), exact, "a spec at the exact limit stays intact without an ellipsis");
+
+  const long = `${"a".repeat(FACTORY_DRAFT_PREVIEW_LIMIT - 1)}  extra words that overflow`;
+  const preview = draftPreview(long);
+  assert.equal(preview.endsWith("…"), true);
+  assert.equal(preview, `${"a".repeat(FACTORY_DRAFT_PREVIEW_LIMIT - 1)}…`, "trailing spaces before the ellipsis are trimmed");
+  assert.ok(preview.length <= FACTORY_DRAFT_PREVIEW_LIMIT + 1);
 });

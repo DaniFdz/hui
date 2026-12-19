@@ -1,8 +1,9 @@
 /**
  * Browser client for the Software Factory's `/__hui/factory/*` routes (owned by `server/routes/factory.ts`; the contract
- * is in `docs/api.md`, "Software Factory"): the Control Room's state snapshot, lanes and the operator's controls on one
- * lane, the Decision Inbox and answering a card, draft specs and drafts, follow-ups, pipelines, worker pools and worker
- * selection, General Chief's conversation, Agent Crew telemetry and a repository's distilled memory.
+ * is in `docs/api.md`, "Software Factory"): the Control Room's state snapshot (including pending drafts), lanes and the
+ * operator's controls on one lane, the Decision Inbox and answering a card, draft specs and reading or dismissing a
+ * draft, follow-ups, pipelines, worker pools and worker selection, General Chief's conversation, Agent Crew telemetry
+ * and a repository's distilled memory.
  *
  * Every payload type is the generated `schema/factory.ts`, so this module declares no shape of its own. A read takes the
  * caller's `AbortSignal` as its third argument to `fetchJson`, which cancels the read without replacing the header
@@ -57,7 +58,7 @@ function writeAction<T>(url: string, method: "POST" | "PUT" = "POST"): Promise<T
   return fetchJson<T>(url, { method, headers: JSON_HEADERS });
 }
 
-/** The whole factory as the Control Room draws it: `revision`, lane summaries, the decision queue, follow-ups, counts. */
+/** The whole factory as the Control Room draws it: `revision`, lane summaries, the decision queue, follow-ups, pending drafts, counts. */
 export function fetchFactoryState(signal?: AbortSignal): Promise<FactoryStateResponse> {
   return fetchJson<FactoryStateResponse>(`${FACTORY_URL}/state`, undefined, signal);
 }
@@ -121,6 +122,11 @@ export function compileFactoryDraftSpec(request: FactoryDraftSpecRequest): Promi
 /** One pending draft for the confirmation dialog; reading it claims and dismisses nothing. */
 export function fetchFactoryDraft(id: string, signal?: AbortSignal): Promise<FactoryDraftResponse> {
   return fetchJson<FactoryDraftResponse>(`${FACTORY_URL}/drafts/${encodeURIComponent(id)}`, undefined, signal);
+}
+
+/** Drops one pending draft the operator does not want; an already claimed draft answers 409. */
+export function dismissFactoryDraft(id: string): Promise<FactoryDraftResponse> {
+  return writeJson<FactoryDraftResponse>(`${FACTORY_URL}/drafts/${encodeURIComponent(id)}/dismiss`, "POST", {});
 }
 
 /** The follow-ups every visible lane raised, the leader's promoted ones first; `group` narrows the list. */
