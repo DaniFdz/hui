@@ -35,6 +35,7 @@ export function browserWorkViewKind(env: BrowserWorkViewEnvironment): WorkViewKi
       .ownerSessionId=${ctx.sessionId}
       .enabled=${env.enabled()}
       .visible=${ctx.visible}
+      .model=${ctx.model}
     ></hui-browser-pane>`,
   };
 }

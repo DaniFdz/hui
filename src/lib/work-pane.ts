@@ -29,6 +29,8 @@ export type WorkViewContext = {
   visible: boolean;
   /** < 1100px presentation. */
   narrow: boolean;
+  /** The focused conversation's model, named where a view shows who is working on it. */
+  model?: { provider: string; name: string };
   /** Close this view (tab). */
   close(): void;
   /** The operator just launched this view: it may take keyboard focus once it is ready. */

@@ -11,7 +11,7 @@ vi.mock("../api/browser.ts", async (importOriginal) => ({
 function harness() {
   const pane = new BrowserPane();
   const internal = pane as unknown as {
-    browser: { view: unknown; frame: unknown; connection: string; send: (value: unknown) => void; connect: (session: string, mode: "stream") => void; disconnect: () => void };
+    browser: { view: unknown; frame: unknown; connection: string; streamPaused: boolean; send: (value: unknown) => void; connect: (session: string, mode: "stream") => void; disconnect: () => void };
     down: (event: PointerEvent) => void; move: (event: PointerEvent) => void; up: (event: PointerEvent) => void; contextMenu: (event: MouseEvent) => void; key: (event: KeyboardEvent) => void;
     willUpdate: (changed: Map<string, unknown>) => void;
     resetInput: (release?: boolean) => void;
@@ -544,5 +544,80 @@ test("cancelled touch does not click, and a long press sends only a context clic
   vi.advanceTimersByTime(450);
   internal.up(event("pointerup", 2, 10, 10));
   assert.deepEqual(sent.map((s) => [s.kind, s.button]), [["down", "right"], ["up", "right"]]);
+  pane.disconnectedCallback();
+});
+
+/** A Lit template's markup, with bound values written out. */
+function markup(value: unknown): string {
+  if (Array.isArray(value)) return value.map(markup).join("");
+  if (value && typeof value === "object" && "strings" in value && "values" in value) {
+    const template = value as { strings: readonly string[]; values: unknown[] };
+    return template.strings.map((part, i) => part + markup(template.values[i])).join("");
+  }
+  return ["string", "number", "boolean"].includes(typeof value) ? String(value) : "";
+}
+
+const viewing = {
+  running: true, mode: "headless",
+  tabs: [{ id: "t1", title: "Fixture", url: "http://127.0.0.1:5173/" }, { id: "t4", title: "", url: "https://example.com/docs" }],
+  current: "t1", watching: "t1", following: true,
+  handoff: null,
+};
+
+test("the card carries the tab's wait: the badge, the strip and Continue, with the page as the operator's", () => {
+  const { pane, internal } = harness();
+  internal.browser.view = { ...viewing, handoff: { tabId: "t1", message: "Sign in, then continue.", since: "2026-09-28T09:05:00.000Z", by: "agent" } };
+  const card = markup(pane.render());
+  assert.match(card, /hui-cu__state-word">Your turn</u, "the head's badge says whose turn it is");
+  assert.match(card, /<strong>Your turn\.<\/strong> Sign in, then continue\./u, "the agent's own sentence leads the strip");
+  assert.match(card, /class="hui-cu__btn" @click=>I'm done — continue<\/button>/u, "the wait ends on the operator's own button");
+  assert.match(card, /hui-cu__page hui-cu__page--driving/u, "the page itself is the input surface");
+  assert.match(card, /aria-label=Your turn: the agent is waiting/u, "and says whose turn it is when it takes the focus");
+  assert.doesNotMatch(card, /Take control/u, "a wait already holds the tab");
+  assert.match(card, /data-hui-tooltip=You have control of this tab; the agent waits\.>You have control; the agent waits\.</u, "the footer names who drives and at length in its tooltip");
+  assert.match(card, /class="hui-cu__pick"/u, "the card keeps the tab picker's own row");
+  assert.match(card, /hui-cu__picker/u, "with the picker that chooses which tab to watch");
+  assert.doesNotMatch(card, /aria-live/u, "the badge's role=status is the card's one live region");
+  pane.disconnectedCallback();
+});
+
+test("a tab the operator took says so, and a plain live tab offers to take or to stop watching", () => {
+  const { pane, internal } = harness();
+  internal.browser.view = { ...viewing, handoff: { tabId: "t1", message: "You took control. The agent is stopped.", since: "2026-09-28T09:05:00.000Z", by: "operator" } };
+  const taken = markup(pane.render());
+  assert.match(taken, /hui-cu__state-word">You have control</u);
+  assert.match(taken, /<strong>You have control\.<\/strong> The agent is stopped\./u);
+  assert.match(taken, /aria-label=You have control of the page/u);
+  assert.match(taken, /You have control; the agent is stopped\.</u);
+
+  internal.browser.view = { ...viewing, following: false, watching: "t4" };
+  const watching = markup(pane.render());
+  assert.match(watching, /hui-cu__state-word">Live</u, "the head's badge says the stream is live");
+  assert.match(watching, /class="hui-cu__btn" @click=>Take control<\/button>/u);
+  assert.match(watching, /class="hui-cu__btn" @click=>Follow agent<\/button>/u);
+  assert.match(watching, /hui-cu__address">https:\/\/example\.com\/docs</u, "the address bar names the watched tab");
+  assert.doesNotMatch(watching, /hui-cu__page--driving/u, "a tab nobody handed over stays view only");
+  assert.match(watching, /View only · the agent controls this browser/u, "with no step yet, the card says it only watches");
+  pane.disconnectedCallback();
+});
+
+test("the pane keeps main's notice strips, reload notice and wording inside the card", () => {
+  const { pane, internal } = harness();
+  internal.browser.view = viewing;
+  internal.browser.connection = "incompatible";
+  const card = markup(pane.render());
+  assert.match(card, /role="alert"/u);
+  assert.match(card, /The browser view and gateway use incompatible protocols\. Reload HUI to try again; input is disabled\./u);
+  assert.match(card, /class="hui-cu__btn" @click=>Reload HUI<\/button>/u);
+  assert.match(card, /hui-cu__state-word">Incompatible</u);
+  // The last frame stays on screen; with no frame at all the page carries the shared incompatible message.
+  internal.browser.frame = undefined;
+  assert.match(markup(pane.render()), /The browser view is incompatible with the gateway\./u, "the page keeps the shared empty message");
+  internal.browser.frame = { tabId: "t1", width: 200, height: 200 };
+
+  internal.browser.connection = "live";
+  internal.browser.streamPaused = true;
+  const paused = markup(pane.render());
+  assert.match(paused, /<div class="hui-cu__notice" role="status">No new browser frame<\/div>/u);
   pane.disconnectedCallback();
 });

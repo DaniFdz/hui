@@ -1,21 +1,28 @@
 /**
- * The browser Work view: the larger live view of one session's agent browser, inside a Work pane tab. Streaming, tabs
- * and pointer marks come from the shared browser view controller; this element fits the frame to the view and stops
+ * The browser Work view: the larger live view of one session's agent browser, inside a Work pane tab. The shared
+ * computer-use card (`components/computer-use.ts`) fills the pane, sized so the whole card fits it. Streaming, tabs
+ * and pointer marks come from the shared browser view controller; this element measures its stage and stops
  * streaming while the view is hidden. It watches, and while a tab waits for its operator it is also where they drive
- * it: their pointer, wheel and keys go to it, a paste and Cmd/Ctrl+C/V use this device's clipboard, and
- * Continue ends the wait. With no wait holding the tab, the toolbar offers to take it,
+ * it: their pointer, wheel and keys go to the page itself, a paste and Cmd/Ctrl+C/V use this device's clipboard, and
+ * Continue ends the wait. With no wait holding the tab, the card offers to take it,
  * which stops the agent's run and leaves the tab open for the operator. The Work pane owns the tab, its caption and
  * closing (`views/work/browser.ts`).
  */
 import { html, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { keyed } from "lit/directives/keyed.js";
 import { HuiElement } from "../lit/hui-element.ts";
 import { connectBrowserView } from "../api/browser.ts";
 import type { BrowserHandoff, BrowserViewControl } from "../api/schema/browser.ts";
 import { BrowserViewController } from "../controllers/browser-view-controller.ts";
-import { browserTabOptions, browserViewEmptyMessage, browserViewStatus, drivingActivity, drivingLabel, fitFrame, handoffNotice, insertableText, operatorDriving, operatorKey, operatorPoint, relativeTime, takeoverAvailable, touchMoved, touchWheel, type Size } from "../lib/browser-view.ts";
+import {
+  browserStepIcon, browserTabOptions, browserViewBadge, browserViewEmptyMessage, browserViewStatus, COMPUTER_USE_CHROME_HEIGHT,
+  COMPUTER_USE_PICKER_HEIGHT, drivingActivity, drivingLabel, fitComputerUseCard, frameRatio, handoffNotice, insertableText,
+  operatorDriving, operatorKey, operatorPoint, takeoverAvailable, touchMoved, touchWheel, type Size,
+} from "../lib/browser-view.ts";
 import { renderPicker } from "../views/settings-picker.ts";
+import {
+  renderBrowserCursor, renderComputerUseCard, renderComputerUseFoot, type ComputerUseModel, type ComputerUsePageInteraction,
+} from "./computer-use.ts";
 
 const INPUT_HIGH_WATER = 256 * 1024;
 const INPUT_LOW_WATER = 64 * 1024;
@@ -32,6 +39,8 @@ export class BrowserPane extends HuiElement {
   @property() ownerSessionId = "";
   @property({ type: Boolean }) visible = true;
   @property({ type: Boolean }) enabled = true;
+  /** The conversation's model, named in the card's head when it is known. */
+  @property({ attribute: false }) model: ComputerUseModel | undefined;
   @state() private box: Size | undefined;
   @state() private now = Date.now();
   private moveFrame: number | undefined;
@@ -76,6 +85,10 @@ export class BrowserPane extends HuiElement {
   override connectedCallback() {
     super.connectedCallback();
     this.clock = setInterval(() => { if (this.visible) this.now = Date.now(); }, 5_000);
+    // A reparented element (another column, a re-ordered Work pane) does not re-run `willUpdate`, so reconnect the
+    // stream here; the controller ignores a duplicate connect. The fresh stage is re-measured after the render.
+    if (this.visible && this.ownerSessionId) this.browser.connect(this.ownerSessionId, "stream");
+    this.requestUpdate();
   }
 
   protected override willUpdate(changed: PropertyValues) {
@@ -94,16 +107,27 @@ export class BrowserPane extends HuiElement {
       this.browser.clipboard = undefined;
       void this.writeClipboard(clipboard.text);
     }
-    const surface = this.querySelector<HTMLElement>(".hui-browser-surface");
-    if (!surface || this.resizeObserver) return;
-    this.resizeObserver = new ResizeObserver(([entry]) => {
-      if (!entry) return;
-      const style = getComputedStyle(surface);
-      const padX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
-      const padY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-      this.box = { width: surface.clientWidth - padX, height: surface.clientHeight - padY };
-    });
-    this.resizeObserver.observe(surface);
+    const stage = this.querySelector<HTMLElement>(".hui-browser-stage");
+    if (!stage) return;
+    // Seed the first measurement synchronously: a ResizeObserver's first callback lands a frame later, and until
+    // then the card would be laid out at the stage's full width and clipped.
+    if (!this.box) this.measure(stage);
+    if (this.resizeObserver || typeof ResizeObserver !== "function") return;
+    this.resizeObserver = new ResizeObserver(() => this.measure(stage));
+    this.resizeObserver.observe(stage);
+  }
+
+  /** The surface the card is centred in: its interior is what the card has to fit. */
+  private measure(stage: HTMLElement) {
+    if (typeof getComputedStyle !== "function") return;
+    const style = getComputedStyle(stage);
+    const padX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+    const padY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+    const width = stage.clientWidth - padX;
+    const height = stage.clientHeight - padY;
+    if (!(width > 0 && height > 0)) return;
+    if (this.box?.width === width && this.box.height === height) return;
+    this.box = { width, height };
   }
 
   override disconnectedCallback() {
@@ -232,7 +256,7 @@ export class BrowserPane extends HuiElement {
       document.execCommand("copy");
     } finally {
       area.remove();
-      this.querySelector<HTMLElement>(".hui-browser-frame")?.focus();
+      this.querySelector<HTMLElement>(".hui-cu__page")?.focus();
     }
   }
 
@@ -568,9 +592,6 @@ export class BrowserPane extends HuiElement {
     // Only the watched tab's frame; another tab's would sit under the wrong title.
     const frame = this.browser.frame?.tabId === view?.watching ? this.browser.frame : undefined;
     const watching = view?.tabs.find((tab) => tab.id === view.watching);
-    const size = frame && this.box ? fitFrame(this.box, frame) : undefined;
-    const status = browserViewStatus(view, connection);
-    const live = connection === "live" && Boolean(view?.running && view.watching);
     const handoff = view?.handoff;
     const driving = connection === "live" && operatorDriving(view);
     const notice = handoff ? handoffNotice(handoff) : undefined;
@@ -578,67 +599,100 @@ export class BrowserPane extends HuiElement {
     // Only while the operator holds the tab: the words say whether the agent waits or was stopped.
     const activity = driving && handoff ? drivingActivity(handoff) : undefined;
     const frameLabel = driving && handoff ? drivingLabel(handoff) : undefined;
-    const activityText = activity?.line ?? action?.text;
-    // The tab caption already says "Browser"; the bar appears once there is a tab to choose or to stop watching.
+    // The tab caption already says "Browser"; the picker appears once there is a tab to choose or to stop watching.
     const picking = Boolean(view && view.tabs.length > 0 && view.watching);
-    return html`${picking || (view && !view.following) ? html`<div class="hui-browser-toolbar">
-      <div class="hui-browser-title">
-        ${view && picking
-          ? renderPicker({
-              label: "Browser tab",
-              value: view.watching,
-              options: browserTabOptions(view),
-              className: "hui-browser-picker",
-              showOptionTooltips: false,
-              onChange: (id) => this.select(id === view.current ? null : id),
-            })
-          : nothing}
-      </div>
-      <div class="hui-browser-actions">
-        ${takeoverAvailable(view, connection) ? html`<button type="button" class="btn btn--ghost btn--sm" @click=${this.takeControl}>Take control</button>` : nothing}
-        ${view && !view.following ? html`<button type="button" class="btn btn--ghost btn--sm" @click=${() => this.select(null)}>Follow agent</button>` : nothing}
-      </div>
-    </div>` : nothing}
-    ${this.cancelledLocalInput ? html`<div class="hui-browser-handoff" role="status">${this.cancelledLocalInput} queued input(s) were cancelled before sending.</div>` : nothing}
-    <div class="hui-browser-meta">
-      <span class="hui-browser-url" data-hui-tooltip=${watching?.url || nothing}>${watching?.url || "No page"}</span>
-      <span role="status" class="hui-browser-status">${live ? html`<span class="hui-browser-status__dot" aria-hidden="true"></span>` : nothing}${status}</span>
-    </div>
-    ${this.browser.streamPaused ? html`<div class="hui-browser-handoff" role="status">No new browser frame</div>` : nothing}
-    ${connection === "incompatible" ? html`<div class="hui-browser-handoff" role="alert"><p class="hui-browser-handoff__text">The browser view and gateway use incompatible protocols. Reload HUI to try again; input is disabled.</p><button type="button" class="btn btn--sm" @click=${() => location.reload()}>Reload HUI</button></div>` : nothing}
-    ${handoff && notice && connection === "live"
-      ? html`<div class="hui-browser-handoff">
-          <p class="hui-browser-handoff__text"><strong>${notice.lead}</strong> ${notice.detail} <span role="status">${this.inputRefused ? `Some input was refused${this.inputRefusalCode ? ` (${this.inputRefusalCode})` : ""} and may not have reached the page. ` : ""}${this.inputPaused ? "Input paused until the connection catches up. New input is not sent." : ""}</span></p>
-          ${driving
-            ? html`<button type="button" class="btn btn--sm hui-browser-handoff__done" @click=${() => this.continueHandoff(handoff.tabId)}>I'm done — continue</button>`
-            : html`<button type="button" class="btn btn--sm" @click=${() => this.select(handoff.tabId)}>Show tab ${handoff.tabId}</button>`}
+    const chooser = Boolean(picking || (view && !view.following));
+    const fit = this.box
+      ? fitComputerUseCard(this.box, frame, { chrome: COMPUTER_USE_CHROME_HEIGHT + (chooser ? COMPUTER_USE_PICKER_HEIGHT : 0) })
+      : undefined;
+    const toolbar = chooser
+      ? html`<div class="hui-cu__pick">
+          ${view && picking
+            ? renderPicker({
+                label: "Browser tab",
+                value: view.watching,
+                options: browserTabOptions(view),
+                className: "hui-cu__picker",
+                showOptionTooltips: false,
+                onChange: (id) => this.select(id === view.current ? null : id),
+              })
+            : nothing}
         </div>`
-      : watching && (watching.quarantined || outcome) ? html`<div class="hui-browser-handoff" role="status"><p class="hui-browser-handoff__text">
-          ${outcome?.cancelled ? `${outcome.cancelled} queued input(s) were cancelled. ` : ""}${outcome?.dropped ? `${outcome.dropped} queued input(s) were not dispatched. ` : ""}${outcome?.uncertain ? "Input may still execute. " : ""}${outcome?.releaseUnconfirmed ? "Input release was not confirmed. " : ""}${watching.quarantined ? "This tab is quarantined until input settles or the tab closes." : ""}
-        </p></div>` : nothing}
-    <div class="hui-browser-surface">
-      ${frame && size && watching
-        ? html`<div class="hui-browser-frame ${driving ? "hui-browser-frame--driving" : ""}" style=${`width:${size.width}px;height:${size.height}px`}
-            tabindex=${driving ? 0 : nothing}
-            aria-label=${frameLabel ?? nothing}
-            @pointerdown=${driving ? this.down : nothing}
-            @pointermove=${driving ? this.move : nothing}
-            @pointerup=${driving ? this.up : nothing}
-            @pointercancel=${driving ? this.up : nothing}
-            @wheel=${driving ? this.wheel : nothing}
-            @keydown=${driving ? this.key : nothing}
-            @paste=${driving ? this.paste : nothing}
-            @contextmenu=${driving ? this.contextMenu : nothing}>
-            <img src=${frame.src} alt=${`Live view of ${watching.title || watching.url}`} draggable="false" />
-            ${pointer ? keyed(pointer.key, html`<span class="hui-browser-pointer" aria-hidden="true" style=${`left:${pointer.left}%;top:${pointer.top}%`}></span>`) : nothing}
+      : undefined;
+    const handoffStrip = Boolean(handoff && notice && connection === "live");
+    const outcomeStrip = !handoffStrip && Boolean(watching && (watching.quarantined || outcome));
+    // The host's notices: a cancelled gesture, a stream that stopped repainting, an incompatible gateway and the
+    // tab waiting for its operator. They sit inside the card, above the window they are about.
+    const hasNotice = Boolean(this.cancelledLocalInput || this.browser.streamPaused || connection === "incompatible" || handoffStrip || outcomeStrip);
+    const notices = html`${this.cancelledLocalInput ? html`<div class="hui-cu__notice" role="status">${this.cancelledLocalInput} queued input(s) were cancelled before sending.</div>` : nothing}
+      ${this.browser.streamPaused ? html`<div class="hui-cu__notice" role="status">No new browser frame</div>` : nothing}
+      ${connection === "incompatible" ? html`<div class="hui-cu__notice hui-cu__notice--alert" role="alert"><p class="hui-cu__notice-text">The browser view and gateway use incompatible protocols. Reload HUI to try again; input is disabled.</p><button type="button" class="hui-cu__btn" @click=${() => location.reload()}>Reload HUI</button></div>` : nothing}
+      ${handoff && notice && connection === "live"
+        ? html`<div class="hui-cu__notice hui-cu__notice--handoff">
+            <p class="hui-cu__notice-text"><strong>${notice.lead}</strong> ${notice.detail} <span role="status">${this.inputRefused ? `Some input was refused${this.inputRefusalCode ? ` (${this.inputRefusalCode})` : ""} and may not have reached the page. ` : ""}${this.inputPaused ? "Input paused until the connection catches up. New input is not sent." : ""}</span></p>
+            ${driving
+              ? html`<button type="button" class="hui-cu__btn" @click=${() => this.continueHandoff(handoff.tabId)}>I'm done — continue</button>`
+              : html`<button type="button" class="hui-cu__btn" @click=${() => this.select(handoff.tabId)}>Show tab ${handoff.tabId}</button>`}
           </div>`
-        : html`<p class="hui-browser-empty">${browserViewEmptyMessage(view, connection, this.enabled)}</p>`}
-    </div>
-    <div class="hui-browser-activity" aria-live="polite">
-      ${activityText
-        ? html`<span class="hui-browser-activity__text" data-hui-tooltip=${activity?.tooltip ?? action?.text}>${activityText}</span>${action ? html`<time datetime=${action.at}>${relativeTime(action.at, Math.max(this.now, Date.parse(action.at) || 0))}</time>` : nothing}`
-        : html`<span>View only · the agent controls this browser</span>`}
-    </div>
-    ${connection === "disconnected" ? html`<button type="button" class="btn btn--sm hui-browser-reconnect" @click=${() => this.browser.connect(this.ownerSessionId, "stream")}>Reconnect</button>` : nothing}`;
+        : outcomeStrip ? html`<div class="hui-cu__notice" role="status"><p class="hui-cu__notice-text">
+            ${outcome?.cancelled ? `${outcome.cancelled} queued input(s) were cancelled. ` : ""}${outcome?.dropped ? `${outcome.dropped} queued input(s) were not dispatched. ` : ""}${outcome?.uncertain ? "Input may still execute. " : ""}${outcome?.releaseUnconfirmed ? "Input release was not confirmed. " : ""}${watching?.quarantined ? "This tab is quarantined until input settles or the tab closes." : ""}
+          </p></div>` : nothing}`;
+    // The page is the operator's input surface while they drive it: their pointer, wheel and keys land on the
+    // frame's own box, so the page takes the focus and announces whose turn it is.
+    const interaction: ComputerUsePageInteraction | undefined = frame && watching && driving && frameLabel
+      ? {
+          label: frameLabel,
+          down: this.down, move: this.move, up: this.up, cancel: this.up,
+          wheel: this.wheel, key: this.key, paste: this.paste, contextMenu: this.contextMenu,
+        }
+      : undefined;
+    const page = frame && watching
+      ? html`<img src=${frame.src} alt=${`Live view of ${watching.title || watching.url}`} draggable="false" />
+          ${pointer ? renderBrowserCursor(pointer) : nothing}`
+      : html`<span class="hui-cu__empty">${browserViewEmptyMessage(view, connection, this.enabled)}</span>`;
+    const controls = html`${takeoverAvailable(view, connection)
+        ? html`<button type="button" class="hui-cu__btn" @click=${this.takeControl}>Take control</button>`
+        : nothing}${view && !view.following
+        ? html`<button type="button" class="hui-cu__btn" @click=${() => this.select(null)}>Follow agent</button>`
+        : nothing}${connection === "disconnected"
+        ? html`<button type="button" class="hui-cu__btn" @click=${() => this.browser.connect(this.ownerSessionId, "stream")}>Reconnect</button>`
+        : nothing}`;
+    const stepTooltip = activity?.tooltip ?? action?.text;
+    const stepLabel = activity?.line ?? action?.text;
+    // This pane only watches: whether the agent is still working is not its to know, so the mark does not breathe
+    // and the step does not shimmer forever. The pulsing `Live` badge carries the liveness.
+    const foot = renderComputerUseFoot({
+      ...(stepLabel
+        ? {
+            step: {
+              icon: driving ? "hand" : browserStepIcon(action?.kind),
+              label: stepLabel,
+              ...(stepTooltip ? { tooltip: stepTooltip } : {}),
+              busy: false,
+              ...(action ? { time: { at: action.at, now: this.now } } : {}),
+            },
+          }
+        : { note: "View only · the agent controls this browser" }),
+      controls,
+    });
+    // A notice, or a card too tall for a short stage, stays fully reachable: the stage scrolls instead of clipping it.
+    const stageClass = ["hui-browser-stage", fit?.overflows || hasNotice ? "hui-browser-stage--scroll" : ""].filter(Boolean).join(" ");
+    return html`<div class=${stageClass}>
+      ${renderComputerUseCard({
+        ...(this.model ? { model: this.model } : {}),
+        badge: browserViewBadge(view, connection),
+        badgeTooltip: browserViewStatus(view, connection),
+        ...(fit ? { width: fit.width } : {}),
+        ...(toolbar ? { toolbar } : {}),
+        ...(hasNotice ? { notices } : {}),
+        address: watching?.url || "No page",
+        ...(watching ? { addressTooltip: [watching.title, watching.url].filter(Boolean).join(" · ") } : {}),
+        ratio: frameRatio(frame),
+        page,
+        ...(interaction ? { interaction } : {}),
+        foot,
+        className: "hui-browser-pane__card",
+      })}
+    </div>`;
   }
 }
