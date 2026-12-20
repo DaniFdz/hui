@@ -1,4 +1,5 @@
-/** The Factory floating Chief of Staff bubble/popover and New Agent Lane prompt modal (FACTORY-005). */
+/** The Factory floating Chief of Staff bubble/popover (FACTORY-005, its Escape FACTORY-010) and the New Agent Lane
+ * prompt modal (FACTORY-005). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 import { factoryDecision, factoryLane, factoryState } from "./fixtures.ts";
@@ -28,6 +29,56 @@ test("the Chief of Staff floating bubble opens its chat popover and closes clean
   await expect(popover.getByLabel("Open full conversation")).toBeVisible();
   await popover.getByLabel("Close Chief of Staff").tap();
   await expect(screen.getByTestId("factory-chief-popover")).toHaveCount(0);
+});
+
+test("Escape closes the Chief of Staff popover with a tooltip showing, from outside the widget, and out of fullscreen first", { tags: ["FACTORY-010"], platforms: ["web"] }, async ({ screen, hui }) => {
+  await enableFactory(hui);
+  await openRoom(hui);
+
+  const fab = () => screen.getByTestId("factory-chief-fab");
+  const popover = () => screen.getByTestId("factory-chief-popover");
+  const widget = () => screen.getByTestId("factory-chief-widget");
+  // A tap on the popover's heading moves the pointer off the bubble and drops the focus the bubble took on the tap, so
+  // the bubble's tooltip is gone without touching the popover.
+  const tapHeading = () => popover().getByRole("heading", "Chief of Staff").tap();
+  const escape = async () => {
+    await hui.keyboard.down("Escape");
+    await hui.keyboard.up("Escape");
+  };
+
+  // A tooltip the bubble draws is a hover card, and the card's own controller takes Escape in document capture. The
+  // press still closes both: the card showing over the bubble and the popover behind it.
+  await fab().tap();
+  await expect(popover()).toBeVisible();
+  await tapHeading();
+  await expect(screen.getByRole("tooltip")).toHaveCount(0);
+  await fab().hover();
+  await expect(screen.getByRole("tooltip")).toBeVisible();
+  await escape();
+  await expect(popover()).toHaveCount(0);
+  await expect(screen.getByRole("tooltip")).toHaveCount(0);
+
+  // No tooltip, and focus on a control outside the widget's own subtree: the press is still the popover's.
+  await fab().tap();
+  await expect(popover()).toBeVisible();
+  await tapHeading();
+  await screen.getByTestId("factory-new-lane").focus();
+  await expect(screen.getByRole("tooltip")).toHaveCount(0);
+  await escape();
+  await expect(popover()).toHaveCount(0);
+
+  // Fullscreen: the first press leaves fullscreen with the popover open, the next closes the popover.
+  await fab().tap();
+  await expect(popover()).toBeVisible();
+  await popover().getByTestId("factory-chief-fullscreen").tap();
+  await expect(widget()).toHaveAttribute("data-fullscreen", "true");
+  await tapHeading();
+  await expect(screen.getByRole("tooltip")).toHaveCount(0);
+  await escape();
+  await expect(popover()).toBeVisible();
+  await expect(widget()).toHaveAttribute("data-fullscreen", "false");
+  await escape();
+  await expect(popover()).toHaveCount(0);
 });
 
 test("New Agent Lane inside Agent Lanes opens a New Session-style modal with Group, Worker, Folder and Prompt", { tags: ["FACTORY-005"], platforms: ["web"] }, async ({ screen, hui }) => {

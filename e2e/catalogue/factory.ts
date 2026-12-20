@@ -140,6 +140,15 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "FACTORY-010",
+    title: "Close the Chief of Staff popover with Escape",
+    behaviour: "With the Chief of Staff popover open on the Factory screen, one Escape closes it: even while a tooltip is showing on the floating bubble, and with focus on a control outside the widget's subtree. When the popover is fullscreen, the first Escape leaves fullscreen and the next closes the popover.",
+    spec: ["SPEC.md#behaviour", "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21"],
+    surfaces: ["page:factory"],
+    web: "required",
+    phone: { excluded: "Escape needs a hardware keyboard; the popover's Close control and the fullscreen toggle do the same on a phone.", decision: "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21" },
+  },
 ];
 
 export default cases;
