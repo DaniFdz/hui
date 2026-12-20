@@ -491,7 +491,9 @@ test("a lane's worktree base is the request's, else the group's for its own dire
   // A group's Git choices describe its own directory, so a lane cut from another folder takes neither base ref.
   const elsewhere = await groupRepoHarness("origin/release");
   await startLane(elsewhere, { group: "ops", worktree: true, cwd: elsewhere.dir });
-  assert.equal(elsewhere.worktrees.created.at(-1)?.baseRef, undefined, "another directory gets no group base ref");
+  const elsewhereCreate = elsewhere.worktrees.created.at(-1);
+  assert.ok(elsewhereCreate !== undefined, "the lane cut from another directory still created its worktree");
+  assert.equal(elsewhereCreate.baseRef, undefined, "another directory gets no group base ref");
 
   const unnamed = await groupRepoHarness(undefined);
   await startLane(unnamed, { group: "ops", worktree: true });
