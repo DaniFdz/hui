@@ -3,17 +3,20 @@
  * would lose work.
  *
  * This wraps `git/worktrees.ts` rather than reimplementing git: a lane's checkout is created with the same rollback
- * contract a new session's is, on a `factory/` branch unless told otherwise. Inspection reads only (`status
- * --porcelain`, `rev-list --count --not --remotes`, and `rev-parse --verify` for the branch a missing checkout left
- * behind), and removal refuses to touch a dirty or unpushed worktree unless the caller forces it, so a lane cleanup
- * can never be the thing that loses a change. A checkout whose directory is already gone is still inspected: its
+ * contract a new session's is, on a `factory/` branch unless told otherwise, and cut from the branch the repository
+ * publishes as its remote default (`origin/<default>`) unless the caller names a base — never from whatever the
+ * shared checkout happens to have checked out, which in a stale checkout is a local branch far behind the remote.
+ * Inspection reads only (`status --porcelain`, `rev-list --count --not --remotes`, and `rev-parse --verify` for the
+ * branch a missing checkout left behind), and removal refuses to touch a dirty or unpushed worktree unless the
+ * caller forces it, so a lane cleanup can never be the thing that loses a change. A checkout whose directory is
+ * already gone is still inspected: its
  * branch may still carry commits no remote has, and removing the lane then prunes the stale worktree metadata and
  * deletes that branch instead of leaving it behind — unless the caller passes `keepBranch`, which keeps the local
  * branch for a lane that opened no pull request while still removing the checkout.
  */
 import { stat } from "node:fs/promises";
 
-import { createSessionWorktree, removeSessionWorktree, runGit } from "../git/worktrees.ts";
+import { createSessionWorktree, inspectGitCheckout, removeSessionWorktree, runGit } from "../git/worktrees.ts";
 import type { GitRunner } from "../git/worktrees.ts";
 import type { FactoryLaneWorktree } from "./state-machine.ts";
 
@@ -67,8 +70,30 @@ async function branchExists(git: GitRunner, repository: string, branch: string):
 }
 
 /**
+ * The base ref a lane's worktree is cut from when the caller names none: `origin/<default>` for the branch the
+ * repository advertises through `refs/remotes/origin/HEAD`, as long as that ref resolves. A local branch of the same
+ * name is deliberately not preferred — in a shared checkout local `main` can sit hundreds of commits behind
+ * `origin/main`, which is exactly the stale base a lane must not start from. A repository that advertises no remote
+ * default falls back to what `inspectGitCheckout` already prefers: a local `main`/`master`, the current branch, or
+ * `HEAD`.
+ */
+async function defaultLaneBaseRef(repository: string, git: GitRunner): Promise<string> {
+  const head = await git(repository, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
+  const remoteDefault = head.code === 0 ? head.stdout.trim().replace(/^origin\//u, "") : "";
+  if (remoteDefault) {
+    const base = `origin/${remoteDefault}`;
+    const resolved = await git(repository, ["rev-parse", "--verify", "--end-of-options", `${base}^{commit}`]);
+    if (resolved.code === 0) return base;
+  }
+  const checkout = await inspectGitCheckout(repository, git);
+  return checkout.defaultBranch || "HEAD";
+}
+
+/**
  * Create a lane's own worktree and branch: `branchPrefix` defaults to `factory/` and `branchName` defaults to the
- * lane's title. The returned rollback removes the worktree and branch if the lane is never registered.
+ * lane's title, and a base ref the caller names wins over the repository's remote default branch, which is the base
+ * when the caller names none (`defaultLaneBaseRef`). The returned rollback removes the worktree and branch if the
+ * lane is never registered.
  */
 export async function createLaneWorktree(options: {
   repository: string;
@@ -79,12 +104,14 @@ export async function createLaneWorktree(options: {
   root?: string;
   git?: GitRunner;
 }): Promise<FactoryLaneWorktreeCreation> {
+  const git = options.git ?? runGit;
+  const baseRef = options.baseRef?.trim() || await defaultLaneBaseRef(options.repository, git);
   const created = await createSessionWorktree({
     sourceDirectory: options.repository,
     title: options.title,
     branchPrefix: options.branchPrefix ?? FACTORY_BRANCH_PREFIX,
+    baseRef,
     ...(options.branchName !== undefined ? { branchName: options.branchName } : {}),
-    ...(options.baseRef !== undefined ? { baseRef: options.baseRef } : {}),
     ...(options.root !== undefined ? { root: options.root } : {}),
     ...(options.git !== undefined ? { git: options.git } : {}),
   });

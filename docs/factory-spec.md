@@ -968,7 +968,10 @@ pools:
   operator turned it off. The lane's checkout is cut with `createSessionWorktree` (`server/git/worktrees.ts`:
   `{ sourceDirectory, title, branchName?, baseRef?, branchPrefix } → { branch, path, cwd, rollback }`), whose
   branch name comes from `server/git/branch-names.ts` (`worktreeSlug`, `fallbackBranchName`) under the
-  configured branch prefix. Every stage's subagents work in that one checkout, so a lane leaves one worktree
+  configured branch prefix. The checkout's base is the request's `baseRef`, else the group's stored `baseRef`
+  when the lane is cut from the group's own directory, else the repository's remote default branch
+  (`origin/<default>` for the branch `refs/remotes/origin/HEAD` advertises, never the shared checkout's
+  possibly stale local `main`). Every stage's subagents work in that one checkout, so a lane leaves one worktree
   and one branch behind, never one per stage.
 - **`worktree: false`** runs every stage in the group's directory, on its branch. The Lane Detail says so
   plainly, because two lanes in that mode share a checkout.
