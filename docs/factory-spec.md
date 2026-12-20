@@ -481,11 +481,13 @@ mirror writes the same root on the worker, and the `hui doctor` check (`cli/doct
   group is offered a pipeline another repository carries. The **Factory page** carries the same list for the pipeline
   pickers reachable from it, and the New Agent Lane modal's lane inherits its pipeline from the chosen group, which the
   gateway resolves with that group's repository layer at launch. A repository file the gateway refuses answers 400
-  `pipeline-invalid` naming the file and the field, and Settings → Factory draws that sentence as an error in place of
-  the list — never as an empty list. A read that a later read overtook is dropped, and a refused read leaves no other
-  repository's list behind. The Send to Factory confirmation dialog reads no layers of its own yet: its picker lists
-  what the controller last read for a Factory screen, whatever group the dialog names, and the gateway still refuses a
-  launch whose pipeline does not resolve for the lane's repository.
+  `pipeline-invalid` naming the file and the field, and Settings → Factory draws that sentence as an error beside the
+  pipelines every layer that resolved still lists — naming the repository and the groups that name it — never as an
+  empty list, and the group's own defaults card shows the refusal too; only a refused global read, which leaves no
+  list to anchor on, replaces the list. A read that a later read overtook is dropped, and a single-query read the
+  gateway refuses (`loadPipelines`) leaves no other repository's list behind. The Send to Factory confirmation dialog
+  reads no layers of its own yet: its picker lists what the controller last read for a Factory screen, whatever group
+  the dialog names, and the gateway still refuses a launch whose pipeline does not resolve for the lane's repository.
 
 ### Built-in `default-sdlc`
 

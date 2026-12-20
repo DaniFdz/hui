@@ -2089,6 +2089,7 @@ export class HuiApp extends HuiElement {
       poolsNotice: factory.poolsNotice,
       pipelines: factory.pipelines,
       pipelinesError: factory.pipelinesError,
+      pipelineErrors: factory.pipelineErrors,
       selection: factory.selectionCheck,
       selectionError: factory.selectionError,
       settings: this.control.settings,

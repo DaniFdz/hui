@@ -1,7 +1,8 @@
 /**
  * Settings → Factory: the worker pools `workers.yaml` holds, read and written through the Factory's own routes; the
- * pipelines the factory resolves, with the file each came from; each pipeline node's route override; and each session
- * group's Factory defaults (its repository, default pipeline, worker pool and worktree choice).
+ * pipelines the factory resolves, with the file each came from and the sentence any refused repository read answered
+ * beside them; each pipeline node's route override; and each session group's Factory defaults (its repository, default
+ * pipeline, worker pool and worktree choice).
  *
  * The page is drawn through `views/settings-layout.ts` only — a choice is `hui-select-picker`, a boolean the shared
  * switch, a detail HUI's tooltip, and no `.settings-*` layout class is written here — which
@@ -14,6 +15,7 @@ import type { FactoryPipelineInfo, FactoryWorkerPool, FactoryWorkerSelection } f
 import type { SessionGroup, SessionGroupFactoryDefaults } from "../api/schema/sessions.ts";
 import type { Settings } from "../lib/settings/settings.ts";
 import { laneStageLabel } from "../lib/factory/control-room.ts";
+import { repositoryOfGroup } from "../lib/factory/pipeline-query.ts";
 import {
   renderSettingsAction,
   renderSettingsChoice,
@@ -49,7 +51,11 @@ export type FactorySettingsProps = {
   poolsNotice: string;
   /** The pipelines the factory resolves, lowest precedence first. */
   pipelines: readonly FactoryPipelineInfo[];
+  /** The global read's refusal: with no global layers there is no list to keep, so it stands in for the list. */
   pipelinesError: string;
+  /** The sentence each refused repository read answered, keyed by the repository it named (`""` is the global
+   * layers, whose refusal `pipelinesError` carries instead): drawn beside the pipelines that did resolve. */
+  pipelineErrors: Readonly<Record<string, string>>;
   /** The worker the selector picked, and why. */
   selection: FactoryWorkerSelection | undefined;
   selectionError: string;
@@ -128,6 +134,11 @@ function routeOptions(settings: Settings): { value: string; label: string }[] {
   ];
 }
 
+/** The label one refused repository read draws: the groups that name it, then the gateway's sentence verbatim. */
+export function pipelineReadErrorLabel(groups: readonly string[], error: string): string {
+  return groups.length === 0 ? error : `${groups.join(", ")} · ${error}`;
+}
+
 /** One pool's edit row and the control that runs the selector against it. */
 function renderPool(pool: FactoryWorkerPool, props: FactorySettingsProps): TemplateResult {
   const busy = props.poolsSaving || props.groupPending;
@@ -161,6 +172,11 @@ export function renderFactorySettingsPage(props: FactorySettingsProps): Template
   const drafts = poolDrafts(props.pools);
   const poolsLoaded = props.pools.length > 0 || Boolean(props.poolsError);
   const nodes = pipelineNodes(props.pipelines);
+  // One refusal per repository whose `.hui/factory.yaml` the gateway would not read; `""` is the global layers,
+  // whose refusal `pipelinesError` draws in place of the list instead.
+  const repositoryErrors = Object.entries(props.pipelineErrors).filter(([repository]) => repository !== "");
+  const groupsNaming = (repository: string): readonly string[] =>
+    props.groups.filter((group) => repositoryOfGroup(group) === repository).map((group) => group.label);
   return html`${renderSettingsIntro("Worker pools, pipelines and the defaults a lane starts from. The pools are written to workers.yaml on this gateway.")}
     ${renderSettingsSection({
       section: "pools",
@@ -216,16 +232,23 @@ export function renderFactorySettingsPage(props: FactorySettingsProps): Template
       heading: "Pipelines",
       description: "The pipelines the factory resolves, lowest precedence first: a built-in, a file under the factory's pipelines directory, then each group's own repository at .hui/factory.yaml.",
       actions: renderSettingsAction({ label: "Refresh", size: "sm", testId: "settings-pipelines-refresh", onClick: () => props.onRefreshPipelines() }),
+      // A refused global read draws its own sentence in place of the list; repository refusals are only named in group cards.
       body: props.pipelinesError
         ? renderSettingsState({ kind: "error", content: props.pipelinesError, retry: { label: "Try again", onClick: () => props.onRefreshPipelines() } })
-        : props.pipelines.length === 0
-          ? renderSettingsState({ kind: "empty", content: "No pipeline resolves yet. The built-in default-sdlc is always there." })
-          : html`${props.pipelines.map((pipeline) => renderSettingsRow({
-              title: pipeline.name,
-              description: html`${pipeline.stages.map((stage) => laneStageLabel(stage.id)).join(" → ")}${pipeline.description ? ` · ${pipeline.description}` : ""}`,
-              control: renderSettingsValue(pipeline.source),
-              data: { "data-factory-pipeline": pipeline.name },
-            }))}`,
+        : html`${props.pipelines.length === 0 && repositoryErrors.length === 0
+            ? renderSettingsState({ kind: "empty", content: "No pipeline resolves yet. The built-in default-sdlc is always there." })
+            : props.pipelines.map((pipeline) => renderSettingsRow({
+                title: pipeline.name,
+                description: html`${pipeline.stages.map((stage) => laneStageLabel(stage.id)).join(" → ")}${pipeline.description ? ` · ${pipeline.description}` : ""}`,
+                control: renderSettingsValue(pipeline.source),
+                data: { "data-factory-pipeline": pipeline.name },
+              }))}
+          ${repositoryErrors.map(([repository, sentence]) => renderSettingsState({
+            kind: "error",
+            content: pipelineReadErrorLabel(groupsNaming(repository), sentence),
+            retry: { label: "Try again", onClick: () => props.onRefreshPipelines() },
+            data: { "data-factory-pipeline-error": repository },
+          }))}`,
     })}
     ${renderSettingsSection({
       section: "nodes",
@@ -255,6 +278,11 @@ export function renderFactorySettingsPage(props: FactorySettingsProps): Template
             // A group's own binding is what it can resolve, so a pipeline only another repository carries is never offered;
             // the pipeline already saved stays drawn even when this read has not answered for that repository.
             const own = props.groupPipelines[group.label];
+            // A repository the gateway refused falls the group back on the global layer names; the refusal is said here
+            // as well, so the operator sees why its picker holds no pipeline of its own repository. It rides the row's
+            // description, which wraps, rather than a status whose sentence would run past a phone's card.
+            const repository = repositoryOfGroup(group);
+            const refused = repository ? props.pipelineErrors[repository] : "";
             const bindable = own === undefined
               ? props.pipelines
               : props.pipelines.filter((pipeline) => own.includes(pipeline.name) || pipeline.name === factory.pipeline);
@@ -269,7 +297,7 @@ export function renderFactorySettingsPage(props: FactorySettingsProps): Template
               body: html`
                 ${renderSettingsRow({ title: group.label, description: group.cwd ?? renderSettingsMuted("No directory stated"), control: renderSettingsValue(factory.pipeline ?? "Default pipeline") })}
                 ${renderSettingsRow({ title: "Repository", description: "A lane from this group works here unless the launch names its own.", control: renderSettingsInput({ label: `${group.label} repository`, name: "factoryCwd", value: factory.cwd ?? "", spellcheck: false, placeholder: group.cwd ?? "/abs/path", disabled: props.groupPending }) })}
-                ${renderSettingsRow({ title: "Pipeline", control: renderSettingsChoice({ label: `${group.label} pipeline`, value: factory.pipeline ?? "", disabled: props.groupPending, options: [{ value: "", label: "Default pipeline" }, ...bindable.map((pipeline) => ({ value: pipeline.name, label: pipeline.name }))], onChange: (value) => props.onSaveGroupFactory(group.label, { ...factory, pipeline: value }) }) })}
+                ${renderSettingsRow({ title: "Pipeline", description: refused ? `Pipeline read refused: ${refused}` : undefined, data: refused ? { "data-factory-group-pipeline-error": group.label } : undefined, control: renderSettingsChoice({ label: `${group.label} pipeline`, value: factory.pipeline ?? "", disabled: props.groupPending, options: [{ value: "", label: "Default pipeline" }, ...bindable.map((pipeline) => ({ value: pipeline.name, label: pipeline.name }))], onChange: (value) => props.onSaveGroupFactory(group.label, { ...factory, pipeline: value }) }) })}
                 ${renderSettingsRow({ title: "Worker pool", control: renderSettingsChoice({ label: `${group.label} worker pool`, value: factory.pool ?? "", disabled: props.groupPending, options: [{ value: "", label: "Default pool" }, ...props.pools.map((pool) => ({ value: pool.name, label: pool.name }))], onChange: (value) => props.onSaveGroupFactory(group.label, { ...factory, pool: value }) }) })}
                 ${renderSettingsRow({ title: "Own worktree", description: "One checkout and one branch per lane.", control: renderSettingsSwitch({ label: `${group.label} own worktree`, checked: factory.worktree !== false, disabled: props.groupPending, onChange: (checked) => props.onSaveGroupFactory(group.label, { ...factory, worktree: checked }) }) })}
                 <div class="factory-settings__actions">${renderSettingsAction({ label: "Save this group", size: "sm", submit: true, disabled: props.groupPending })}</div>`,
