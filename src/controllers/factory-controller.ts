@@ -17,7 +17,9 @@
  * timer and abort the reads in flight, whose rejections are then ignored rather than reported as errors.
  *
  * Actions. One action at a time per lane (`busyLaneIds`) and per card (`busyDecisionIds`, `answeringIds`), each
- * action's failure kept in `actionError` and its outcome in `actionNotice`. Closing a lane is asked for in one dialog
+ * action's failure kept in `actionError` and its outcome in `actionNotice`. Answering a card whose option names a
+ * GitHub action reports what that action did in the same banner: the pull request merged or marked ready on GitHub,
+ * or the reason GitHub refused it. Closing a lane is asked for in one dialog
  * the controller owns (`closeDialog`, `closePending`): it names the lane before anything is sent, keeps the worktree
  * guard's refusal up when the guard is what refused (`closeWorktreeRisk`), writing it as the readable lines
  * `worktreeRiskLines` composes and offering the forced close there. The Quick Task form's launch keeps its own refusal
@@ -37,7 +39,7 @@ import { GatewayHttpError } from "../api/gateway-error.ts";
 import type {
   FactoryAnswerDecisionResponse, FactoryArtifact, FactoryAssignFollowupRequest, FactoryChiefResponse,
   FactoryCloseLaneResponse, FactoryCounts, FactoryCreateLaneRequest, FactoryCrewResponse,
-  FactoryDecision, FactoryDraftResponse, FactoryDraftSummary, FactoryFollowup, FactoryFollowupAssignResponse,
+  FactoryDecision, FactoryDecisionActionOutcome, FactoryDraftResponse, FactoryDraftSummary, FactoryFollowup, FactoryFollowupAssignResponse,
   FactoryFollowupResponse, FactoryLane, FactoryLaneCreateResponse, FactoryLaneResponse, FactoryLaneSteerResponse,
   FactoryLaneSummary, FactoryLaneTakeoverResponse, FactoryLaneWorker, FactoryPipelineInfo, FactoryProjectMemoryResponse,
   FactoryStateResponse, FactoryWorkerPool, FactoryWorkerSelection,
@@ -353,12 +355,14 @@ export class FactoryController implements ReactiveController {
     this.busyDecisionIds = new Set(this.busyDecisionIds).add(id);
     this.answeringIds = new Set(this.answeringIds).add(id);
     this.actionError = "";
+    this.actionNotice = "";
     this.#host.requestUpdate();
     try {
       const response = await this.#deps.answerDecision(id, { ...payload, requestId: request });
       this.#answerRequests.delete(id);
       this.#mergeDecision(response.decision);
       this.#mergeLane(response.lane);
+      if (response.action !== undefined) this.#noteAnswerAction(response.action);
     } catch (error) {
       this.actionError = MESSAGE(error);
     } finally {
@@ -371,6 +375,25 @@ export class FactoryController implements ReactiveController {
       this.#host.requestUpdate();
     }
   };
+
+  /**
+   * Says in the page's one action message what the GitHub action an answered option named did: the pull request merged
+   * or marked ready on GitHub, or why GitHub did not take it. A refused write is the operator's alert, because the
+   * answer is recorded and the lane carries on without the GitHub step.
+   */
+  #noteAnswerAction(action: FactoryDecisionActionOutcome): void {
+    const pull = action.pullRequest ?? "the pull request";
+    if (action.ok) {
+      if (action.merged === true) {
+        this.actionNotice = `Merged ${pull} on GitHub.`;
+        return;
+      }
+      this.actionNotice = `Marked ${pull} ready for review on GitHub.`;
+      return;
+    }
+    const verb = action.action === "merge" ? "merge" : "mark ready";
+    this.actionError = `GitHub did not ${verb} ${pull}: ${action.error ?? "unknown error"}`;
+  }
 
   // ---- Lane controls ----------------------------------------------------------------------------------------------
 

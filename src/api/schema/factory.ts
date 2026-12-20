@@ -2,7 +2,7 @@
 
 export type FactoryAnswerDecisionRequest = { "optionId"?: string; "text"?: string; "requestId"?: string; };
 
-export type FactoryAnswerDecisionResponse = { "decision": FactoryDecision; "lane": FactoryLane; "delivery"?: FactoryDecisionAnswerDelivery; };
+export type FactoryAnswerDecisionResponse = { "decision": FactoryDecision; "lane": FactoryLane; "delivery"?: FactoryDecisionAnswerDelivery; "action"?: FactoryDecisionActionOutcome; };
 
 export type FactoryArtifact = { "id": string; "laneId": string; "stageId"?: string; "kind": ("plan") | ("diff") | ("screenshot") | ("test-report") | ("review") | ("pr") | ("preview") | ("note"); "label": string; "path"?: string; "href"?: string; "content"?: string; "createdAt": string; };
 
@@ -42,6 +42,8 @@ export type FactoryCrewSubagent = { "id": string; "laneId": string; "stage": str
 
 export type FactoryDecision = { "id": string; "laneId": string; "stageId": string; "loop": number; "kind": ("approval") | ("review") | ("escalation") | ("question"); "priority": number; "risk"?: FactoryDecisionRisk; "confidence"?: number; "type"?: string; "agent"?: string; "model"?: string; "reasoning"?: string; "fields"?: Array<FactoryReviewField>; "bodyLabel"?: string; "body"?: (string) | (Array<FactoryReviewSegment>); "format"?: ("text") | ("code"); "files"?: Array<FactoryReviewFile>; "steps"?: Array<FactoryReviewStep>; "sources"?: Array<string>; "header": FactoryDecisionHeader; "impact": FactoryDecisionImpact; "evidence": Array<FactoryDecisionEvidence>; "recommendation"?: string; "options": Array<FactoryDecisionOption>; "freeText"?: boolean; "status": ("open") | ("answered") | ("dismissed"); "answer"?: FactoryDecisionAnswer; "createdAt": string; "answeredAt"?: string; };
 
+export type FactoryDecisionActionOutcome = { "action": ("mark-ready") | ("merge"); "ok": boolean; "prUrl"?: string; "pullRequest"?: string; "state"?: string; "draft"?: boolean; "merged"?: boolean; "error"?: string; };
+
 export type FactoryDecisionAnswer = { "optionId"?: string; "text"?: string; "answeredAt": string; "requestId"?: string; };
 
 export type FactoryDecisionAnswerDelivery = { "delivered": boolean; "sessionId"?: string; "error"?: string; };
@@ -54,7 +56,7 @@ export type FactoryDecisionImpact = { "headline": string; "detail": string; };
 
 export type FactoryDecisionListResponse = { "decisions": Array<FactoryDecision>; };
 
-export type FactoryDecisionOption = { "id": string; "label": string; "description"?: string; "consequence"?: string; "recommended"?: boolean; "previewHtml"?: string; "metrics"?: Record<string, (string) | (number)>; "diffSize"?: string; "openRisk"?: string; "artifactIds"?: Array<string>; };
+export type FactoryDecisionOption = { "id": string; "label": string; "description"?: string; "consequence"?: string; "recommended"?: boolean; "action"?: ("mark-ready") | ("merge"); "previewHtml"?: string; "metrics"?: Record<string, (string) | (number)>; "diffSize"?: string; "openRisk"?: string; "artifactIds"?: Array<string>; };
 
 export type FactoryDecisionRisk = ("high") | ("medium") | ("low");
 

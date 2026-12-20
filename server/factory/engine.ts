@@ -6,8 +6,11 @@
  * `factory_record_artifact`, `factory_escalate`), the operator's pause, resume, steer, takeover and guarded close,
  * stall detection under `FACTORY_IDLE_BUDGET_MS`, and crash recovery from the ledger. Recording a `pr` artifact whose
  * href is a GitHub pull request URL also ensures the lane's detached shepherd watcher through the injected shepherd
- * port; a watcher that could not be ensured is recorded as a lane note and never fails the artifact. A `screenshot`
- * artifact recorded from a file inside the lane's checkout with no href is staged once into the presented-media store
+ * port; a watcher that could not be ensured is recorded as a lane note and never fails the artifact. An answered
+ * decision option that names a GitHub action (`mark-ready` or `merge`) runs it once on the lane's pull request through
+ * the injected GitHub port, after the answer is recorded: what GitHub reports is the answer's `action` and a lane
+ * note, a merge sends no stage brief because the shepherd watcher closes the lane, and a refused write is reported
+ * rather than thrown. A `screenshot` artifact recorded from a file inside the lane's checkout with no href is staged once into the presented-media store
  * through the injected media port, so the ledger record carries the staged `/__hui/media/…` URL beside its path and the
  * leader conversation's mirror reuses that one copy by its URL; staging that fails records the path alone, which the
  * mirror stages for itself, and never refuses the tool.
@@ -75,6 +78,7 @@ import {
   FACTORY_ARTIFACT_KINDS,
   FACTORY_ACTIVE_LANE_STATUSES,
   FACTORY_DECISION_DETAIL_LIMIT,
+  FACTORY_DECISION_OPTION_ACTIONS,
   FACTORY_PROMPT_LIMIT,
   FactoryConflictError,
   FactoryNotFoundError,
@@ -90,12 +94,16 @@ import type {
   FactoryDecision,
   FactoryDecisionEvidence,
   FactoryDecisionOption,
+  FactoryDecisionOptionAction,
   FactoryLane,
   FactoryLaneWorktree,
   FactoryStageRun,
   FactoryState,
   FactoryVerdict,
 } from "./state-machine.ts";
+import type { FactoryGitHubPort, FactoryGitHubActionResult } from "./github-actions.ts";
+import { lanePullRequestUrl } from "./github-actions.ts";
+import { pullRequestLabel } from "./pull-request-url.ts";
 import type { FactoryStore } from "./store.ts";
 import type { FactoryLaneWorktreeCreation, FactoryLaneWorktreeInspection, FactoryLaneWorktreeRemoval, FactoryWorktreeRisk } from "./worktrees.ts";
 import {
@@ -267,6 +275,8 @@ export type FactoryEngineDeps = {
   arena?: FactoryArenaPort;
   /** The shepherd glue: a recorded `pr` artifact keeps a detached watcher on its pull request. */
   shepherd?: FactoryShepherdPort;
+  /** The GitHub write actions an answered card's option can run: marking the lane's pull request ready, or merging it. */
+  github?: FactoryGitHubPort;
   /** The follow-up collector: collects a lane's follow-ups from its manifests and `suggest_task` cards. */
   followups?: FactoryFollowupPort;
   /** Stages the files a lane's tool recorded into HUI's presented-media store, so a screenshot artifact carries a
@@ -343,11 +353,36 @@ export type FactoryLaneEntry = {
   error?: string;
 };
 
+/**
+ * What the GitHub action named by an answered option did: which action ran on which pull request, whether GitHub took
+ * it, what GitHub reports now and why not when it refused. `ok` is false with the reason when the lane has no pull
+ * request recorded, when the gateway has no GitHub port, or when `gh` failed; the answer itself is recorded either
+ * way, so the operator's decision is never lost to a refused write.
+ */
+export type FactoryDecisionActionOutcome = {
+  action: FactoryDecisionOptionAction;
+  ok: boolean;
+  /** The pull request the action ran on, when the lane has one recorded. */
+  prUrl?: string;
+  /** The pull request as `owner/repo#number`. */
+  pullRequest?: string;
+  /** GitHub's state for the pull request after the write, such as `OPEN`, `MERGED` or `CLOSED`. */
+  state?: string;
+  /** Whether the pull request is still a draft. */
+  draft?: boolean;
+  /** Whether GitHub reports the pull request merged. */
+  merged?: boolean;
+  /** Why the action did not go through. */
+  error?: string;
+};
+
 /** What answering a card answers: the recorded answer and its lane, plus the delivery of a card the lane did not wait on. */
 export type FactoryAnsweredDecision = {
   decision: FactoryDecision;
   lane: FactoryLane;
   delivery?: FactoryDecisionAnswerDelivery;
+  /** What the option's GitHub action did, when the answered option named one. */
+  action?: FactoryDecisionActionOutcome;
 };
 
 /**
@@ -573,6 +608,13 @@ function escalationOptions(raw: unknown): FactoryDecisionOption[] {
     if (diffSize !== undefined) option.diffSize = diffSize;
     const openRisk = trimmed(entry["openRisk"]);
     if (openRisk !== undefined) option.openRisk = openRisk;
+    const action = trimmed(entry["action"]);
+    if (action !== undefined) {
+      if (!FACTORY_DECISION_OPTION_ACTIONS.includes(action as FactoryDecisionOptionAction)) {
+        throw new FactoryToolRefusal("invalid_request", `options[${index}].action must be one of ${FACTORY_DECISION_OPTION_ACTIONS.join(", ")}.`);
+      }
+      option.action = action as FactoryDecisionOptionAction;
+    }
     if (Array.isArray(entry["artifactIds"])) {
       const ids = entry["artifactIds"].filter((value): value is string => typeof value === "string" && value.trim() !== "");
       if (ids.length > 0) option.artifactIds = ids;
@@ -1964,11 +2006,16 @@ export class FactoryEngine {
    * with no leader conversation gets one there, and a lane whose leader still cannot be started is reported on its new
    * card — and the answer reports that brief's delivery (`delivery.delivered`, its `sessionId` and why the brief could
    * not be delivered, with the failure noted in the lane); a brief the leader takes queued behind its own turn still
-   * counts as delivered. An answer that closes the lane (escalation `abort`, which runs the same worktree guard and
+   * counts as delivered. An option may name a GitHub action (`mark-ready` or `merge`): the action runs once, on the
+   * lane's pull request, after the answer is recorded — so the operator's decision stands whatever GitHub says — and
+   * is reported in `action` and as a lane note. A merge that GitHub took sends no stage brief: the pull request is
+   * merged and the lane's shepherd watcher closes it when it next reports the merge, so the answer reports that wait
+   * instead of a brief. An answer that closes the lane (escalation `abort`, which runs the same worktree guard and
    * cleanup the explicit close does) or a paused lane starts nothing. Any other card the operator answers leaves the
    * lane as it was, so the answer is delivered into the lane's leader conversation as one
    * `[hui: factory decision <id>] <choice>` message and reported in `delivery`; a delivery that fails is recorded as a
-   * lane note and never loses the answer. An identical resend of an already-recorded answer delivers nothing twice.
+   * lane note and never loses the answer. An identical resend of an already-recorded answer performs and delivers
+   * nothing twice.
    */
   async answerDecision(
     decisionId: string,
@@ -1981,9 +2028,30 @@ export class FactoryEngine {
     if (before?.status === "open" && before.kind === "escalation" && laneBefore !== undefined && input.optionId === "abort" && before.options.some((option) => option.id === "abort")) {
       return await this.#abortLaneFromCard(state, laneBefore, decisionId, input);
     }
+    // The option's GitHub action, read from the card as it stood open: a resend of an answer already recorded names no
+    // action, so answering the same card twice never writes to GitHub twice.
+    const action = before?.status === "open" && input.optionId !== undefined
+      ? before.options.find((option) => option.id === input.optionId)?.action
+      : undefined;
     const answered = await this.#store.answerDecision({ decisionId, ...input });
+    const performed = action !== undefined && before !== undefined ? await this.#performDecisionAction(answered.lane, before, decisionId, input.optionId, action) : undefined;
+    const withAction = performed !== undefined ? { action: performed } : {};
     if (wasWaiting) {
-      if (answered.lane.status !== "running") return answered;
+      if (answered.lane.status !== "running") return { ...answered, ...withAction };
+      if (performed?.ok === true && performed.merged === true) {
+        // The pull request is merged: the lane's shepherd watcher closes the lane when it reports the merge, so no
+        // stage brief is sent for work that is already done.
+        const sessionId = answered.lane.leaderSessionId;
+        return {
+          ...answered,
+          ...withAction,
+          delivery: {
+            delivered: false,
+            ...(sessionId !== undefined ? { sessionId } : {}),
+            error: "The pull request merged: the lane closes when its shepherd watcher reports the merge.",
+          },
+        };
+      }
       const entered = await this.enterLane(answered.lane.id, { reason: "decision" });
       // Entering the lane may have opened its leader conversation or, when that still fails, put it back on an
       // escalation card: report the lane as the ledger now holds it rather than the state the answer left behind.
@@ -1995,6 +2063,7 @@ export class FactoryEngine {
       const error = entered.error ?? (sessionId === undefined ? "The lane has no leader conversation to carry the brief to." : undefined);
       return {
         ...answered,
+        ...withAction,
         lane,
         delivery: {
           delivered: entered.prompted,
@@ -2006,7 +2075,65 @@ export class FactoryEngine {
     // The card was already answered: the store replayed its answer and the leader was told once already.
     if (before?.status !== "open") return answered;
     const delivery = await this.#deliverDecisionAnswer(answered.lane, decisionId, input);
-    return { ...answered, delivery };
+    return { ...answered, ...withAction, delivery };
+  }
+
+  /**
+   * Run the GitHub action an answered option named, on the lane's pull request, and record what it did as a lane note.
+   * Never throws: a lane with no pull request, a gateway with no GitHub port and a refused write all answer `ok: false`
+   * with the reason, which the route reports to the operator and the note keeps in the lane.
+   */
+  async #performDecisionAction(
+    lane: FactoryLane,
+    decision: FactoryDecision,
+    decisionId: string,
+    optionId: string | undefined,
+    action: FactoryDecisionOptionAction,
+  ): Promise<FactoryDecisionActionOutcome> {
+    const state = await this.#store.read();
+    const prUrl = lanePullRequestUrl(state, lane.id);
+    const pullRequest = prUrl !== undefined ? pullRequestLabel(prUrl) : undefined;
+    let outcome: FactoryDecisionActionOutcome;
+    if (prUrl === undefined) {
+      outcome = { action, ok: false, error: "The lane has no pull request recorded, so there was nothing to do on GitHub." };
+    } else if (this.#deps.github === undefined) {
+      outcome = { action, ok: false, prUrl, ...(pullRequest !== undefined ? { pullRequest } : {}), error: "This gateway has no GitHub actions wired, so nothing was done on GitHub." };
+    } else {
+      const result: FactoryGitHubActionResult = await this.#deps.github.perform({ action, prUrl }).catch((error: unknown) => ({
+        ok: false as const,
+        error: error instanceof Error ? error.message : String(error),
+      }));
+      outcome = {
+        action,
+        ok: result.ok,
+        prUrl,
+        ...(pullRequest !== undefined ? { pullRequest } : {}),
+        ...(!result.ok || result.state !== undefined ? { state: result.state } : {}),
+        ...(!result.ok || result.draft !== undefined ? { draft: result.draft } : {}),
+        ...(!result.ok || result.merged !== undefined ? { merged: result.merged } : {}),
+        ...(!result.ok ? { error: result.error } : {}),
+      };
+    }
+    const verb = action === "merge" ? "merge" : "mark ready";
+    const what = pullRequest !== undefined ? `${pullRequest}` : "the lane's pull request";
+    const label = outcome.ok
+      ? outcome.merged === true
+        ? `Merged ${pullRequest ?? "the pull request"} on GitHub`
+        : `Marked ${what} ready for review on GitHub`
+      : `GitHub action did not go through: ${verb}`;
+    const content = outcome.ok
+      ? outcome.merged === true
+        ? `The operator answered card ${decisionId} with "${optionId ?? ""}"; the gateway marked ${what} ready for review and merged it on GitHub. GitHub reports ${outcome.state ?? "MERGED"}. The lane closes when its shepherd watcher reports the merge.`
+        : `The operator answered card ${decisionId} with "${optionId ?? ""}"; the gateway marked ${what} ready for review on GitHub. GitHub reports ${outcome.state ?? "OPEN"}${outcome.draft === true ? " (still a draft)" : ""}.`
+      : `The operator answered card ${decisionId} with "${optionId ?? ""}"${prUrl !== undefined ? ` for ${prUrl}` : ""}, but the GitHub action did not go through: ${outcome.error ?? "unknown error"}`;
+    await this.#store.recordArtifact({
+      laneId: lane.id,
+      stageId: decision.stageId,
+      kind: "note",
+      label,
+      content,
+    }).catch(() => undefined);
+    return outcome;
   }
 
   /**

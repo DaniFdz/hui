@@ -1301,3 +1301,57 @@ test("the Quick Task's worktree choice is controller state, so a re-render keeps
   assert.equal(h.controller.quickTaskWorktree, true);
   assert.ok(h.host.updates > updates);
 });
+
+test("answering a card whose option named a GitHub action says in the action banner what GitHub did", async () => {
+  const h = harness();
+  const open = card("d1", "l1");
+  h.controller.refresh();
+  h.state.calls[0]!.resolve(snapshot(1, { lanes: [laneSummary("l1", { status: "waiting_decision" })], decisions: [open] }));
+  await flush();
+
+  const answered: FactoryDecision = { ...open, status: "answered", answer: { optionId: "approve-merge", answeredAt: NOW } };
+  const answer = h.controller.answerDecision("d1", { optionId: "approve-merge" });
+  h.answer.calls[0]!.resolve({
+    decision: answered,
+    lane: lane("l1", { status: "running" }),
+    action: { action: "merge", ok: true, prUrl: "https://github.com/acme/widgets/pull/42", pullRequest: "acme/widgets#42", state: "MERGED", draft: false, merged: true },
+  });
+  await answer;
+  assert.equal(h.controller.actionError, "");
+  assert.equal(h.controller.actionNotice, "Merged acme/widgets#42 on GitHub.");
+
+  const ready = h.controller.answerDecision("d1", { optionId: "mark-ready" });
+  h.answer.calls[1]!.resolve({
+    decision: { ...answered, answer: { optionId: "mark-ready", answeredAt: NOW } },
+    lane: lane("l1", { status: "running" }),
+    action: { action: "mark-ready", ok: true, prUrl: "https://github.com/acme/widgets/pull/42", pullRequest: "acme/widgets#42", state: "OPEN", draft: false, merged: false },
+  });
+  await ready;
+  assert.equal(h.controller.actionNotice, "Marked acme/widgets#42 ready for review on GitHub.");
+
+  const refused = h.controller.answerDecision("d1", { optionId: "approve-merge" });
+  h.answer.calls[2]!.resolve({
+    decision: answered,
+    lane: lane("l1", { status: "running" }),
+    action: { action: "merge", ok: false, pullRequest: "acme/widgets#42", error: "Pull request acme/widgets#42 is not mergeable." },
+  });
+  await refused;
+  assert.equal(h.controller.actionNotice, "");
+  assert.equal(h.controller.actionError, "GitHub did not merge acme/widgets#42: Pull request acme/widgets#42 is not mergeable.");
+});
+
+test("an answer with no GitHub action leaves the action banner alone", async () => {
+  const h = harness();
+  const open = card("d1", "l1");
+  h.controller.refresh();
+  h.state.calls[0]!.resolve(snapshot(1, { lanes: [laneSummary("l1", { status: "waiting_decision" })], decisions: [open] }));
+  await flush();
+  const answer = h.controller.answerDecision("d1", { optionId: "approve" });
+  h.answer.calls[0]!.resolve({
+    decision: { ...open, status: "answered", answer: { optionId: "approve", answeredAt: NOW } },
+    lane: lane("l1", { status: "running" }),
+  });
+  await answer;
+  assert.equal(h.controller.actionNotice, "");
+  assert.equal(h.controller.actionError, "");
+});

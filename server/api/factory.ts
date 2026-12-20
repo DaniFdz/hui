@@ -384,6 +384,9 @@ export const FactoryDecisionOption = Type.Object({
   description: Type.Optional(Type.String()),
   consequence: Type.Optional(Type.String()),
   recommended: Type.Optional(Type.Boolean()),
+  /** The GitHub action answering this option runs on the lane's pull request: mark it ready for review, or mark it
+   * ready and merge it. */
+  action: Type.Optional(Type.Union([Type.Literal("mark-ready"), Type.Literal("merge")])),
   /** A tier 2 option's own rendered proof, as a self-contained HTML fragment. */
   previewHtml: Type.Optional(Type.String()),
   /** The numbers that tell this option apart from its siblings. */
@@ -712,12 +715,34 @@ export const FactoryDecisionAnswerDelivery = Type.Object({
 }, { $id: "FactoryDecisionAnswerDelivery" });
 export type FactoryDecisionAnswerDelivery = Static<typeof FactoryDecisionAnswerDelivery>;
 
+/** What the GitHub action an answered option named did on the lane's pull request: which action ran, whether GitHub
+ * took it, what GitHub reports now, and why not when it refused. The answer itself is recorded either way. */
+export const FactoryDecisionActionOutcome = Type.Object({
+  action: Type.Union([Type.Literal("mark-ready"), Type.Literal("merge")]),
+  ok: Type.Boolean(),
+  /** The pull request the action ran on, when the lane has one recorded. */
+  prUrl: Type.Optional(Type.String()),
+  /** The pull request as `owner/repo#number`. */
+  pullRequest: Type.Optional(Type.String()),
+  /** GitHub's state for the pull request after the write, such as `OPEN`, `MERGED` or `CLOSED`. */
+  state: Type.Optional(Type.String()),
+  /** Whether the pull request is still a draft. */
+  draft: Type.Optional(Type.Boolean()),
+  /** Whether GitHub reports the pull request merged. */
+  merged: Type.Optional(Type.Boolean()),
+  /** Why the action did not go through. */
+  error: Type.Optional(Type.String()),
+}, { $id: "FactoryDecisionActionOutcome" });
+export type FactoryDecisionActionOutcome = Static<typeof FactoryDecisionActionOutcome>;
+
 export const FactoryAnswerDecisionResponse = Type.Object({
   decision: FactoryDecision,
   lane: FactoryLane,
   /** What carrying the answer to the lane's leader conversation did, when the answer carried one: a card the lane
    * waited on re-enters the leader with a fresh stage brief, and any other card's choice is delivered as a message. */
   delivery: Type.Optional(FactoryDecisionAnswerDelivery),
+  /** What the GitHub action the answered option named did, when the option named one. */
+  action: Type.Optional(FactoryDecisionActionOutcome),
 }, { $id: "FactoryAnswerDecisionResponse" });
 export type FactoryAnswerDecisionResponse = Static<typeof FactoryAnswerDecisionResponse>;
 

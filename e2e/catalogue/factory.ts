@@ -187,6 +187,15 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "FACTORY-014",
+    title: "Answering a card whose option names a GitHub action says on the page what GitHub did",
+    behaviour: "A Decision Inbox option may name the GitHub write it stands for (`action: \"mark-ready\"` or `action: \"merge\"`); answering it posts the answer and the gateway runs that write on the lane's pull request, reporting what GitHub said in the answer's `action`. The Control Room's one action banner then says `Merged <owner/repo#number> on GitHub.` for a merge, `Marked <owner/repo#number> ready for review on GitHub.` for a ready-for-review write, or, when GitHub refused it, shows the alert `GitHub did not merge <owner/repo#number>: <reason>` and no notice.",
+    spec: ["SPEC.md#a-factory-cards-answer-does-the-github-step-so-the-lane-stops-asking-for-clicks-2026-12-20", "docs/api.md#post-__huifactorydecisionsidanswer"],
+    surfaces: ["page:factory", "route:POST /__hui/factory/decisions/:id/answer"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;
