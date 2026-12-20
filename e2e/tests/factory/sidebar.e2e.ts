@@ -173,6 +173,41 @@ test("a group with no folder empties the Folder, and switching groups clears the
   await expect(dialog).toBeVisible();
 });
 
+test("a lane start the gateway answers past the 20-second deadline still reaches the modal as started", { tags: ["FACTORY-005"], platforms: ["web"] }, async ({ screen, hui }) => {
+  await enableFactory(hui);
+  await openRoom(hui);
+  // The page's own clock: the deadline that would cut the write off is on it, so both sides of it are read without
+  // waiting for either.
+  await hui.controllableClock();
+
+  await screen.getByTestId("factory-new-lane").tap();
+  const dialog = screen.getByTestId("factory-new-lane-dialog");
+  await expect(dialog).toBeVisible();
+
+  // The gateway cuts the lane's checkout and then waits for the leader session's runtime to boot before it answers
+  // the lane POST (server/services.ts allows 120 s for that boot), so the lane is already starting while the
+  // browser still has no answer. Holding the write is that wait, without a slow machine behind it.
+  const create = await hui.intercept("POST", /\/__hui\/factory\/lanes$/u);
+  await dialog.getByLabel("Prompt").fill("Add a changelog entry for the new Factory Control Room.");
+  await dialog.getByLabel("Start Agent Lane").tap();
+  await create.arrived();
+  await expect(dialog.getByTestId("factory-new-lane-submit")).toBeDisabled();
+
+  // One second past the generic 20-second response deadline the write is still the lane starting: the modal keeps
+  // its launching state instead of reporting a start the gateway already made.
+  await hui.advanceClock(21_000);
+  await expect(dialog.getByTestId("factory-new-lane-error")).toHaveCount(0);
+  await expect(dialog.getByTestId("factory-new-lane-submit")).toBeDisabled();
+
+  await create.answer(JSON.stringify({
+    lane: factoryLane({ id: "lane-slow", title: "Add a changelog entry", status: "queued", currentStageId: "plan", waitingDecisionId: undefined, worktree: undefined }),
+    decisions: [],
+    artifacts: [],
+  }));
+  await expect(screen.getByTestId("factory-action-notice")).toContainText("Lane started");
+  await expect(screen.getByTestId("factory-new-lane-dialog")).toHaveCount(0);
+});
+
 test("a Folder the picker would offer as `~/…/` reaches the lane routes resolved, not as a literal `~`", { tags: ["FACTORY-005"], platforms: ["web"] }, async ({ screen, hui }) => {
   await enableFactory(hui);
   await hui.open("/factory");
