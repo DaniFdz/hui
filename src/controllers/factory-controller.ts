@@ -1,9 +1,9 @@
 /**
  * Owns the Software Factory page's state: the Control Room's snapshot (`GET /__hui/factory/state`) and the poll behind
- * it, the project filter, the selected lane and its detail, answering Decision Inbox cards, the operator's controls on
- * a lane, pending drafts (reviewing one into the confirmation dialog and dismissing one), follow-ups, the Send to
- * Factory flow of an ordinary session, General Chief, the Agent Crew and project memory of the sidebar, and the
- * pipelines, worker pools and worker selection of the settings it reads.
+ * it, the project filter, the Archive search over the closed lanes, the selected lane and its detail, answering
+ * Decision Inbox cards, the operator's controls on a lane, pending drafts (reviewing one into the confirmation dialog
+ * and dismissing one), follow-ups, the Send to Factory flow of an ordinary session, General Chief, the Agent Crew and
+ * project memory of the sidebar, and the pipelines, worker pools and worker selection of the settings it reads.
  *
  * Dormancy. The whole controller is behind two gates: `enabled()` (Settings → Labs holds `labs.factory`) and `shown()`
  * (the Factory page is in front). While either is false, `start`, `refresh` and every action issue no request at all and
@@ -17,20 +17,21 @@
  * timer and abort the reads in flight, whose rejections are then ignored rather than reported as errors.
  *
  * Actions. One action at a time per lane (`busyLaneIds`) and per card (`busyDecisionIds`, `answeringIds`), each
- * action's failure kept in `actionError` and its outcome in `actionNotice`. The Quick Task form's launch keeps its own
- * refusal (`quickTaskError`) and its in-flight flag (`quickTaskPending`), so a lane that could not start says why once,
- * in the form, and the page's action banner never repeats it. Every write the gateway answers with lane
- * or card records is merged into the lists the poll fills, so the page never shows a stale lane while waiting for the
- * next read.
+ * action's failure kept in `actionError` and its outcome in `actionNotice`. Closing a lane is asked for in one dialog
+ * the controller owns (`closeDialog`, `closePending`): it names the lane before anything is sent, keeps the worktree
+ * guard's refusal up when the guard is what refused (`closeWorktreeRisk`), writing it as the readable lines
+ * `worktreeRiskLines` composes and offering the forced close there. The Quick Task form's launch keeps its own refusal
+ * (`quickTaskError`) and its in-flight flag (`quickTaskPending`), so a lane that could not start says why once, in the
+ * form, and the page's action banner never repeats it. Every write the gateway answers with lane or card records is
+ * merged into the lists the poll fills, so the page never shows a stale lane while waiting for the next read.
  */
 import type { ReactiveController, ReactiveControllerHost } from "lit";
 import {
-  answerFactoryDecision, assignFactoryFollowup, closeFactoryLane, compileFactoryDraftSpec, createFactoryLane,
-  dismissFactoryDraft, dismissFactoryFollowup, ensureFactoryChief, fetchFactoryCrew, fetchFactoryDraft,
-  fetchFactoryLane, fetchFactoryLaneWorkers, fetchFactoryMemory, fetchFactoryPipelines, fetchFactoryState,
-  fetchFactoryWorkerPools,
-  pauseFactoryLane, promoteFactoryFollowup, resumeFactoryLane, saveFactoryWorkerPools, selectFactoryWorker,
-  steerFactoryLane, takeoverFactoryLane,
+  answerFactoryDecision, assignFactoryFollowup, closeFactoryLane, closeWorktreeRisk, compileFactoryDraftSpec,
+  createFactoryLane, dismissFactoryDraft, dismissFactoryFollowup, ensureFactoryChief, fetchFactoryCrew,
+  fetchFactoryDraft, fetchFactoryLane, fetchFactoryLaneWorkers, fetchFactoryMemory, fetchFactoryPipelines,
+  fetchFactoryState, fetchFactoryWorkerPools, pauseFactoryLane, promoteFactoryFollowup, resumeFactoryLane,
+  saveFactoryWorkerPools, selectFactoryWorker, steerFactoryLane, takeoverFactoryLane,
 } from "../api/factory.ts";
 import { GatewayHttpError } from "../api/gateway-error.ts";
 import type {
@@ -41,7 +42,8 @@ import type {
   FactoryLaneSummary, FactoryLaneTakeoverResponse, FactoryLaneWorker, FactoryPipelineInfo, FactoryProjectMemoryResponse,
   FactoryStateResponse, FactoryWorkerPool, FactoryWorkerSelection,
 } from "../api/schema/factory.ts";
-import { answerDecisionPayload, laneSummaryOf } from "../lib/factory/control-room.ts";
+import { answerDecisionPayload, laneSummaryOf, worktreeRiskLines } from "../lib/factory/control-room.ts";
+import type { FactoryCloseDialogState } from "../components/factory-close-dialog.ts";
 import type { FactoryPipelineQuery } from "../lib/factory/pipeline-query.ts";
 import {
   EMPTY_SEND_FORM, formFromDraft, formFromDraftSpec, laneRequestFromSendForm, sendFailedNotice, sendLaunchedNotice,
@@ -130,6 +132,8 @@ export class FactoryController implements ReactiveController {
   stateLoaded = false;
   stateError = "";
   groupFilter = "";
+  /** The Control Room's Archive search: what the operator typed to narrow the closed lanes. */
+  archiveQuery = "";
   selectedLaneId: string | null = null;
   lane: FactoryLane | undefined;
   laneDecisions: readonly FactoryDecision[] = [];
@@ -191,6 +195,11 @@ export class FactoryController implements ReactiveController {
   sendPending = false;
   sendDraft: SendForm = EMPTY_SEND_FORM;
   sendNotice: SendNotice | undefined;
+  /** The Close lane confirmation the Control Room's Finished list and the Task View both open: which lane it names and,
+   * once the worktree guard refused a close, the lines composed from what it would lose. */
+  closeDialog: FactoryCloseDialogState | undefined;
+  /** A close is in flight: the confirmation's actions rest and a dismiss is ignored until it settles. */
+  closePending = false;
 
   readonly #host: Pick<ReactiveControllerHost, "requestUpdate">;
   readonly #shown: () => boolean;
@@ -294,6 +303,13 @@ export class FactoryController implements ReactiveController {
     this.#host.requestUpdate();
   };
 
+  /** The Archive section's search box: the query is the view's own state and nothing is fetched for it. */
+  setArchiveQuery = (query: string): void => {
+    if (query === this.archiveQuery) return;
+    this.archiveQuery = query;
+    this.#host.requestUpdate();
+  };
+
   /** Opens one lane's detail, or closes it with `null`; a read already on its way for another lane is dropped. */
   selectLane = (id: string | null): void => {
     const next = id?.trim() ? id.trim() : null;
@@ -370,15 +386,69 @@ export class FactoryController implements ReactiveController {
     });
   };
 
-  closeLane = async (id: string, force = false): Promise<void> => {
-    await this.#laneAction(id, async () => {
-      const response = await this.#deps.closeLane(id, { force });
-      this.#mergeLane(response.lane);
-      this.actionNotice = `Closed ${response.lane.title}.`;
-      if (response.cleanup && !response.cleanup.removed && response.cleanup.error) {
-        this.actionError = response.cleanup.error;
-      }
-    });
+  /**
+   * Asks before closing: opens the one Close lane confirmation for a lane, naming it and saying what closing does.
+   * Nothing is sent until the operator answers it, and a close already in flight is left to settle first. The lane is
+   * read off the open Task View first, then the list, so a lane opened by address still names itself; a lane neither
+   * holds says so in the page's alert instead.
+   */
+  requestCloseLane = (id: string): void => {
+    if (this.closePending) return;
+    const lane = this.lane?.id === id ? this.lane : this.lanes.find((each) => each.id === id);
+    this.actionError = "";
+    this.actionNotice = "";
+    if (!lane) {
+      this.actionError = "That lane is no longer in the ledger.";
+      this.#host.requestUpdate();
+      return;
+    }
+    this.closeDialog = { laneId: id, title: lane.title };
+    this.#host.requestUpdate();
+  };
+
+  /** Drops the confirmation; a close in flight keeps it up until it settles. */
+  dismissCloseDialog = (): void => {
+    if (this.closePending || !this.closeDialog) return;
+    this.closeDialog = undefined;
+    this.#host.requestUpdate();
+  };
+
+  /**
+   * Answers the close confirmation: closes the lane the dialog names, merging the closed lane and leaving the notice a
+   * close leaves. A worktree guard that refused the close (409 `worktree-risk`) keeps the dialog up with the readable
+   * lines composed from its risks and the checkout inspection, beside the gateway's sentence, where the forced close
+   * is offered and the page's alert stays quiet; any other refusal closes the dialog and reports the gateway's sentence
+   * as every other lane action does. The dialog is only written while it still names the lane this close answered, so
+   * an answer for a lane the operator left cannot reopen or overwrite another lane's dialog.
+   */
+  confirmCloseLane = async (force = false): Promise<void> => {
+    const dialog = this.closeDialog;
+    if (!dialog || this.closePending) return;
+    this.closePending = true;
+    // Writes only the dialog this close answered: another lane's dialog is none of this close's business.
+    const writeDialog = (next: FactoryCloseDialogState | undefined): void => {
+      if (this.closeDialog?.laneId === dialog.laneId) this.closeDialog = next;
+    };
+    try {
+      await this.#laneAction(dialog.laneId, async () => {
+        try {
+          // A plain close sends the empty body the gateway reads; only the forced one names its flag.
+          this.#applyClosedLane(await this.#deps.closeLane(dialog.laneId, force ? { force: true } : {}));
+          writeDialog(undefined);
+        } catch (error) {
+          const refusal = closeWorktreeRisk(error);
+          if (refusal) {
+            writeDialog({ ...dialog, riskLines: worktreeRiskLines(refusal.risks, refusal.worktree), error: MESSAGE(error) });
+            return;
+          }
+          writeDialog(undefined);
+          throw error;
+        }
+      });
+    } finally {
+      this.closePending = false;
+      this.#host.requestUpdate();
+    }
   };
 
   /** One steer into the lane's leader: answers whether the gateway took it, so the view keeps the operator's text when
@@ -1078,6 +1148,15 @@ export class FactoryController implements ReactiveController {
       this.laneError = "";
     }
     for (const decision of response.decisions) this.#mergeDecision(decision);
+  }
+
+  /** What a settled close leaves: the closed lane merged in, its notice, and a cleanup that left the checkout behind. */
+  #applyClosedLane(response: FactoryCloseLaneResponse): void {
+    this.#mergeLane(response.lane);
+    this.actionNotice = `Closed ${response.lane.title}.`;
+    if (response.cleanup && !response.cleanup.removed && response.cleanup.error) {
+      this.actionError = response.cleanup.error;
+    }
   }
 
   // ---- Action plumbing --------------------------------------------------------------------------------------------

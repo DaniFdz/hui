@@ -2200,9 +2200,16 @@ clipped title and its live status — never its task or its transcript. A lane w
 Close a lane: `{ force? }`. The worktree is inspected first and nothing is written or deleted while its checkout carries
 uncommitted (`dirty`) or unpushed (`unpushed`) work — or its missing directory's branch does — unless `force` is `true`:
 that answer is 409 with `{ error, code: "worktree-risk", risks, worktree }` and the lane stays open with its worktree
-untouched. Otherwise the close is committed first and the cleanup runs after it, so a store that refuses a close leaves
-the checkout and its branch exactly as they were and a retry loses nothing. The answer is `{ lane, cleanup? }`, where
-`cleanup` says whether the worktree was removed (a missing directory prunes its stale worktree metadata and deletes its
+untouched, raising the `Lane worktree has work to lose` tier-3 card when the lane is in hand, which is what the
+operator can still act on. A lane that already finished (`completed` or `failed`) raises no card: the refusal is that
+409 alone and the lane stays in the status it finished in with no `closedAt`, so the Close lane dialog holds the
+refusal and offers `{ force: true }`. Otherwise the close is committed first, then the lane's leader conversation is
+archived in the session registry (the conversation and its descendants are marked archived, so the session sidebar
+stops listing them, while each conversation stays readable at its session address — never deleted), then the cleanup
+runs after it, so a store that refuses a close leaves the checkout and its branch exactly as they were and a retry
+loses nothing. A lane with no `leaderSessionId` archives nothing, and an archive that throws records a `Leader session
+left unarchived` lane note naming the conversation and the error rather than failing a close that already committed.
+The answer is `{ lane, cleanup? }`, where `cleanup` says whether the worktree was removed (a missing directory prunes its stale worktree metadata and deletes its
 branch), what was risked and what the inspection found. A cleanup that fails after the close committed still answers 200
 with the closed lane and a `cleanup` of `removed: false` carrying the risks, the inspection and the error, so nothing
 half-done is silent: closing again with `force: true` retries the cleanup. Closing an already closed lane commits
@@ -2226,8 +2233,11 @@ whose choice was delivered as one `[hui: factory decision <id>] <choice>` messag
 answer that starts nothing (a closing lane, a paused one, a card answered again) carries no `delivery`.
 An `abort` closes the lane through the same worktree guard as the close route: a dirty or unpushed checkout answers 409
 `{ error, code: "worktree-risk", risks, worktree }` with the lane left open and its tier-3 card raised, and a safe
-close removes the checkout, keeping the branch of a lane that opened no pull request. The answer carries `{ decision,
-lane }` only, not the close route's `cleanup`, so a cleanup that fails after the close committed is recorded as a
+close removes the checkout, keeping the branch of a lane that opened no pull request. Like the close route it archives
+the lane's leader conversation in the session registry once the close committed — hidden from the session sidebar,
+still readable at its session address, never deleted — and an archive that throws is recorded as a `Leader session
+left unarchived` lane note. The answer carries `{ decision, lane }` only, not the close route's `cleanup`, so a
+cleanup that fails after the close committed is recorded as a
 `Lane worktree left behind` lane note naming the checkout and the reason. A resend of the same `requestId`
 or the same choice returns the recorded answer unchanged; a different answer to an already answered card is 409 and an
 unknown decision is 404. A body with neither field, or one naming an option the card does not offer, is 400, and

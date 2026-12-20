@@ -738,14 +738,25 @@ The operator's controls:
 | **Pause** | `POST /__hui/factory/lanes/:id/pause` | Lets the running attempt settle and starts nothing else; a subagent's completion is recorded, and the lane stays paused |
 | **Resume** | `POST /__hui/factory/lanes/:id/resume` | Re-enters the leader from the ledger |
 | **Leader Prompt** (steer) | `POST /__hui/factory/lanes/:id/steer` (`{ text }`) | One message into the leader's Durable conversation, as a session's own steer or follow-up: an idle leader runs it now and one with a run in flight queues it behind that run, in order, for the end of the turn; steering is not lane state and the answer is `{ lane, queued }`. The Task View's Leader Prompt composer empties only once the gateway took the message, so a refusal (409) keeps the operator's text |
-| **Take over session** / **Take over worker** | `POST /__hui/factory/lanes/:id/takeover` (`{ sessionId? }`) → navigation target `{ kind: "session", id }` | Pauses the lane when it is at work and opens one of its conversations as an ordinary session: its leader's when the request names no `sessionId`, else the worker session it names. The Task View lists the leader beside each worker session the lane still has at work (`GET /__hui/factory/lanes/:id/workers`). The conversation's Artifacts view carries the lane's mirrored artifacts, under `factory-<artifact id>` |
-| **Close** | `POST /__hui/factory/lanes/:id/close` | Stops the lane (`status: "closed"`); the leader's Durable conversation stays as an ordinary session and is never deleted; any open card for the lane is dismissed as superseded and the dismissal is recorded; artifacts stay readable and the ledger record stays; then the worktree cleanup path runs with its guard — where the guard refuses, the lane raises a tier-3 card and removes nothing |
+| **Take over session** / **Take over worker** | `POST /__hui/factory/lanes/:id/takeover` (`{ sessionId? }`) → navigation target `{ kind: "session", id }` | Pauses the lane when it is at work and opens one of its conversations as an ordinary session: its leader's when the request names no `sessionId`, else the worker session it names. The Task View lists the leader beside each worker session the lane still has at work (`GET /__hui/factory/lanes/:id/workers`). The conversation's Artifacts view carries the lane's mirrored artifacts, under `factory-<artifact id>`. Once the lane closes that conversation is archived in the session registry (hidden from the session sidebar, still readable at this address), and the Control Room's Archive reopens it there |
+| **Close** | `POST /__hui/factory/lanes/:id/close` | Stops the lane (`status: "closed"`); the leader's Durable conversation is archived in the session registry — hidden from the session sidebar, still readable at its session address, never deleted — and an archive the registry refuses is recorded as a `Leader session left unarchived` lane note rather than failing the close; any open card for the lane is dismissed as superseded and the dismissal is recorded; artifacts stay readable and the ledger record stays; then the worktree cleanup path runs with its guard — where the guard refuses, a lane in hand raises a tier-3 card and nothing is removed, while a finished lane (`completed` or `failed`) stays in its status with no card. Offered for a finished lane from the Control Room's Finished list and from its Task View, both through one confirmation dialog that names the lane and, when the guard refuses (409 `worktree-risk`), keeps the dialog up with the readable lines composed from the guard's `risks` codes and the checkout inspection (`changedFiles`, `unpushedCommits`, branch, missing checkout) and offers the forced close (`{ force: true }`) that discards the checkout |
 
-**Close** stops the lane, records the dismissal of its open cards as superseded, and then runs the guarded worktree
-cleanup: a checkout with uncommitted or unpushed work refuses the close with 409 and raises a tier-3 card, removing
-nothing, unless the caller forces it, and a lane that opened no pull request removes only its checkout and keeps its
-local branch. Answering an escalation card with its `abort` option takes the same guarded close, so closing a lane from
-the Decision Inbox never skips the guard.
+**Close** stops the lane, records the dismissal of its open cards as superseded, archives its leader conversation in the
+session registry — never deleted, hidden from the session sidebar and still readable at its session address — and then
+runs the guarded worktree cleanup: a checkout with uncommitted or unpushed work refuses the close with 409, removing
+nothing unless the caller
+forces it, and raises a tier-3 card for the lane in hand it refused. A finished lane (`completed` or `failed`) gets no
+card: it has no stage waiting on the operator and no option the card could offer that closes it, so its refusal is the
+409 alone, held by the Close lane dialog. A lane that opened no pull request removes only its checkout and keeps its
+local branch. Answering an escalation card with its `abort` option takes the same guarded close and archive, so closing
+a lane from the Decision Inbox never skips the guard.
+
+The browser offers Close for a finished lane in two places — the Control Room's **Finished** list and the **Close lane**
+control of its Task View — and never for a lane still in hand. Both open the same confirmation dialog: it names the
+lane, says what closing does, and holds the guard's refusal (the `worktree-risk` 409 with its `risks` and the checkout
+inspection) as readable lines composed from those codes and that inspection — the changed files, the commits no remote
+has and their branch, a checkout that is gone, or the codes written out when there is nothing to inspect — so the
+operator sees what would be lost before the forced close posts `{ force: true }`.
 
 **Take over session** is a real handover, not a viewer. The lane's leader is a session record in the registry,
 so `{ kind: "session", id }` (`src/lib/navigation.ts`, path `/sessions/<id>`) opens the ordinary session
@@ -755,7 +766,9 @@ is `src/controllers/conversation-controller.ts`, exactly as for any other sessio
 The operator can then read every step the leader took, type to it, and use any tool it has; lane state still
 moves only through the four validated tools, so the operator's words can ask for a transition and the gateway
 still checks it. Leaving the session resumes nothing: the lane resumes when the operator resumes it or answers
-a card.
+a card. Closing the lane archives the leader conversation in the session registry, so it leaves the session
+sidebar while staying readable at this same address; the Control Room's **Archive** keeps an **Open session** control
+for each closed lane that opens it there.
 
 **Taking over a worker** is the same handover for a session the leader spawned: `{ sessionId }` names it, the engine
 accepts a session whose `parentId` chain reaches the lane's `leaderSessionId` (any attempt's worker, a nested one
@@ -1023,14 +1036,41 @@ pools:
   `factory_dispatch` waiting for the operator, with a clipped preview, **Review & launch** (which reads the full draft
   from `GET /__hui/factory/drafts/:id` into the confirmation dialog) and **Dismiss** (`POST /__hui/factory/drafts/:id/dismiss`).
 - **Decision Inbox**, next: the priority cards described above, each answerable in place.
-- **Agent Lanes**, below: one track per lane, `Plan -> Impl -> Verify -> Review -> PR -> Shepherd`, the current
-  stage marked, a loop-back badge on any arc the lane has taken (`2/2` from the ledger's own count, never a
-  guess), the lane's live status, and a click that opens the Lane Detail. A `silent` stage folds into its
-  neighbour rather than holding a column of its own.
+- **Agent Lanes**, below: the lanes in hand only — `queued`, `running`, `waiting_decision`, `blocked` and `paused`
+  — each on a fixed rolling thirty-minute track of `Plan -> Impl -> Verify -> Review -> PR -> Shepherd` blocks with the
+  role that worked each span (Worker → Reviewer → Worker), the lane's live status, its total spend, and a click that
+  opens the lane's Task View. A lane that ended (`completed`, `failed` or `closed`) draws no row here, however recently
+  it finished.
+- **Finished**, next (drawn only while at least one lane awaits a close): the lanes that ended and have not been closed
+  yet — `completed` or `failed`, never `closed` and never a lane in hand — newest first by `updatedAt`, under the
+  heading `Finished` with the count `<n> to close`. Each row carries the lane's title, `<group> · <pipeline>`, its
+  status word with its tone and its USD spend when the ledger recorded one; clicking the row opens the lane's Task
+  View, and its **Close** control asks through the one confirmation dialog below.
 - **Follow-ups**, a section of its own: the follow-ups every visible lane raised, collected from the manifests'
   `followups` and the `suggest_task` cards raised inside a lane, with the leader's promoted ones first. It
   aggregates across lanes rather than drawing an inline chat card per suggestion, and it reads
   `GET /__hui/factory/followups`; assigning one to a lane is `POST /__hui/factory/followups/:id/assign`.
+- **Archive**, last (drawn only while the ledger holds at least one closed lane): the lanes that were closed, newest
+  first by `closedAt` (falling back to `updatedAt`), under the heading `Archive` with the count `<n> closed`. It lists
+  every closed lane the ledger holds whatever project pill is pressed — it is the way back to a lane that is gone from
+  every other section — and its own search box narrows them by title, group label and pipeline name, saying
+  `No archived lane matches …` when nothing matches (`factory-archive-empty`). Each row carries the lane's title,
+  `<group> · <pipeline>`, a `Closed` status pill, the closed date (`YYYY-MM-DD`), the USD spend when the ledger
+  recorded one, a click that opens the lane's Task View, and an **Open session** control (`Open the leader session for
+  <title>`) for a lane that recorded a `leaderSessionId`, which opens its archived leader conversation at
+  `/sessions/<leaderSessionId>`.
+
+**Closing a finished lane** starts from one of two places — the Finished list's **Close** or the **Close lane** control
+in a finished lane's Task View — and both open the same confirmation dialog, which names the lane and says what closing
+does before anything is sent: it stops the lane, dismisses its open decision cards as superseded, removes its checkout
+when nothing would be lost, keeps the branch of a lane that never opened a pull request, keeps its artifacts and its
+ledger record, and archives its leader conversation in the session registry. *Cancel* closes the dialog and posts
+nothing. Confirming posts `POST /__hui/factory/lanes/:id/close` with `{}`; when the worktree guard refuses the checkout
+(409 `worktree-risk`) the dialog stays open with the gateway's own sentence and the readable lines composed from the
+guard's `risks` codes and the checkout inspection it read — the files with uncommitted changes, the commits no remote
+has and their branch, a checkout that is gone, or the codes written out when there is nothing to inspect — and swaps
+its actions for *Keep it open* and *Close and discard the worktree*, which posts `{ force: true }`. A settled close
+shows `Closed <title>.`, the lane's row leaves Finished and it takes its place under **Archive**.
 
 ### Lane Detail
 
@@ -1123,7 +1163,7 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | `server/factory/state-machine.ts` | The pure lane transitions: stage runs, loop budgets, escalations, decisions and answers, artifacts, the Leader's verdict ledger, follow-ups, drafts, group bindings, the aggregated `stageVisits`/`stageTimeMs`/`transitions` a detail view draws, every cap, and the events each transition emits | 2 |
 | `server/factory/store.ts` | The ledger `factory.json`: one writer at a time behind a queue, atomic writes, committed events for subscribers, the caps applied on load, and preserving a ledger it cannot parse or does not know the version of as `factory.json.corrupt-<timestamp>` before the next write commits a fresh document | 2 |
 | `server/factory/worker-pools.ts` | `workers.yaml`: pool validation, the implicit `default` pool a missing file reads as, the deterministic strategies, the utility-model path, the fallback chain, and the `{ pool, worker, strategy, reason, candidates, fallbackUsed }` selection record | 2 |
-| `server/factory/engine.ts` | The hybrid execution engine: pipeline, pool, worker and checkout resolution (the request's `cwd`, then the group's `factory.cwd`, then the group's `cwd`), the Lane Leader conversation, entering a stage with its brief, the four validated tool handlers, the commit at each settle, stall detection under `FACTORY_IDLE_BUDGET_MS`, recovery from the ledger, the operator's pause, resume, steer and takeover, and the guarded close | 2 |
+| `server/factory/engine.ts` | The hybrid execution engine: pipeline, pool, worker and checkout resolution (the request's `cwd`, then the group's `factory.cwd`, then the group's `cwd`), the Lane Leader conversation, entering a stage with its brief, the four validated tool handlers, the commit at each settle, stall detection under `FACTORY_IDLE_BUDGET_MS`, recovery from the ledger, the operator's pause, resume, steer and takeover, and the guarded close with the archive of the lane's leader conversation | 2 |
 | `server/factory/leader.ts` | The Lane Leader's prompt and prompt sections, the staff pack's `delegate` and `verify` playbooks, each node attempt's brief, the layered node-skill reader (`FACTORY_DIR/pipelines/skills/`, the repository's `.hui/factory/skills/`, the bundled `skills/`), the per-node route override (`resolveNodeRoute`) and the refusal vocabulary of the validated tools | 2 |
 | `server/factory/arena.ts` | Tier 2: the gateway's candidate checkouts off the lane's `HEAD`, the hidden rubric, the per-criterion comparison, the proof a split card carries and removing the candidate checkouts when it settles | 2 |
 | `server/factory/shepherd.ts` | The `shepherd` glue: one detached HUI watcher per pull request, re-armed when found dead, and what a merge or a close does to the lane | 2 |

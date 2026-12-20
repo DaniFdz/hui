@@ -1,8 +1,9 @@
 /**
  * Pure view model for the Factory main page's Agent Lanes timeline (AffectUI Agent Lanes port, adapted so each row is
  * one task/lane and each block along the rolling 30-minute track shows which agent role worked during that span — e.g.
- * Worker → Reviewer → Worker). Shows every open/active/waiting/paused/idle lane plus terminal lanes that had activity
- * within the last 30 minutes.
+ * Worker → Reviewer → Worker). It draws the lanes in hand only — queued, running, waiting on a decision, blocked or
+ * paused — and never a terminal one: a finished lane (`completed`, `failed` or `closed`) leaves the timeline, and the
+ * Control Room's Finished list is where a finished one is closed.
  */
 import type {
   FactoryDecision,
@@ -83,7 +84,8 @@ export type TaskLanesModel = {
   idleCount: number;
 };
 
-const TERMINAL_STATUSES = new Set<FactoryLaneStatus>(["completed", "failed", "closed"]);
+/** The statuses of a lane still in hand: the only ones the Agent Lanes timeline draws. */
+const IN_HAND_STATUSES = new Set<FactoryLaneStatus>(["queued", "running", "waiting_decision", "blocked", "paused"]);
 
 function parseStamp(value: string | undefined): number | undefined {
   if (!value) return undefined;
@@ -112,12 +114,13 @@ function latestLaneActivityMs(lane: FactoryLaneSummary): number {
   return latest;
 }
 
-/** Whether a lane belongs in the rolling 30m Agent Lanes view: all open/idle lanes, plus terminal lanes active within 30m. */
-export function isVisibleTaskLane(lane: FactoryLaneSummary, nowMs: number, spanMs = TASK_LANES_SPAN_MS): boolean {
-  if (!TERMINAL_STATUSES.has(lane.status)) return true;
-  const cutoff = nowMs - spanMs;
-  const latest = latestLaneActivityMs(lane);
-  return latest >= cutoff;
+/**
+ * Whether a lane belongs in the Agent Lanes view: every lane still in hand, never a terminal one, however recently it
+ * finished — a lane that ended belongs to the Finished list, where it is the operator's to close. The rolling window
+ * places the blocks along a row's track; it never decides whether the row is drawn.
+ */
+export function isVisibleTaskLane(lane: FactoryLaneSummary): boolean {
+  return IN_HAND_STATUSES.has(lane.status);
 }
 
 function buildTicks(spanMs: number): readonly TaskLaneTick[] {
@@ -187,7 +190,7 @@ export function buildTaskLanes(
     }
   }
 
-  const visible = lanes.filter((lane) => isVisibleTaskLane(lane, nowMs, spanMs));
+  const visible = lanes.filter((lane) => isVisibleTaskLane(lane));
   const rows: TaskLaneRow[] = visible.map((lane) => {
     const rawRuns = (lane.timeline && lane.timeline.length > 0) ? lane.timeline : fallbackBlocks(lane, nowMs);
     const openDecision = (lane.waitingDecisionId ? decisionById.get(lane.waitingDecisionId) : undefined)

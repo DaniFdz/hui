@@ -1,9 +1,10 @@
 /**
  * `<hui-factory-task-lanes>`: Lit-native port of AffectUI's Agent Lanes for the Factory Control Room main page. Each
- * row represents one task (Factory lane) over a fixed rolling 30-minute timeline ending at "now", showing active,
- * waiting, idle, and 30m-recent completed tasks, total spend ($ USD across leader + workers/subagents), spaced role
- * blocks (Worker → Reviewer → Worker) with dashed hand-offs, hover tooltips, inline Approve/Reject popovers on waiting
- * blocks, a bounded vertical scroll container when many lanes exist, and the "+ New Agent Lane" action in its header.
+ * row represents one lane in hand over a fixed rolling 30-minute timeline ending at "now", showing active, waiting and
+ * idle lanes (a lane that finished belongs to the Control Room's Finished list instead), total spend ($ USD across
+ * leader + workers/subagents), spaced role blocks (Worker → Reviewer → Worker) with dashed hand-offs, hover tooltips,
+ * inline Approve/Reject popovers on waiting blocks, a bounded vertical scroll container when many lanes exist, and the
+ * "+ New Agent Lane" action in its header.
  */
 import { html, nothing, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
@@ -223,7 +224,7 @@ export class FactoryTaskLanesElement extends HuiElement {
 
       ${model.rows.length === 0
         ? html`<div class="factory-tl__empty" data-testid="factory-lanes-empty">
-            <p>No active or recent lanes. Start a new Agent Lane to see tasks and role hand-offs live here.</p>
+            <p>No lanes in hand. Start a new Agent Lane to see tasks and role hand-offs live here.</p>
           </div>`
         : html`<div class="factory-tl__body">
             <div class="factory-tl__axis" aria-hidden="true">
