@@ -1,7 +1,7 @@
 /**
- * A session's lifecycle: creating one (optionally in a new worktree, named by the utility model), forking it, waiting
- * for its runtime, changing its record and deleting it with its subtree. `createSessionLifecycle(deps)` takes the
- * gateway services a deletion and a worktree launch reach.
+ * A session's lifecycle: creating one (optionally in a new worktree, named by the utility model), sending its first
+ * prompt once the runtime is idle, forking it, waiting for its runtime, changing its record and deleting it with its
+ * subtree. `createSessionLifecycle(deps)` takes the gateway services a deletion and a worktree launch reach.
  */
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
@@ -41,6 +41,9 @@ export { SESSION_TITLE_MAX };
 export const SESSION_GROUP_MAX = 200;
 /** A started suggestion's runtime must boot before its prompt is accepted. */
 const SUGGESTION_READY_TIMEOUT_MS = 30_000;
+/** A new session's first prompt waits on its runtime: no browser is waiting on the answer, so a
+ * slow boot is allowed. */
+const FIRST_PROMPT_READY_TIMEOUT_MS = 10 * 60_000;
 
 const SESSION_TEXT_LABELS = {
   title: ["Session name", "A session name"],
@@ -427,6 +430,37 @@ function waitForSessionReady(
   });
 }
 
+/** Sends a new session's first prompt once its runtime is idle, with the attachments that came with
+ * the create request. Rejects when the runtime never gets there or refuses the prompt. */
+async function deliverFirstPrompt(
+  readAttachments: SessionLifecycleDeps["readAttachments"],
+  sessionId: string,
+  prompt: string,
+  attachments: unknown,
+  sessions: Pick<typeof liveSessions, "watch" | "prompt">,
+): Promise<void> {
+  await waitForSessionReady(sessionId, FIRST_PROMPT_READY_TIMEOUT_MS, sessions);
+  const prepared = await readAttachments(sessionId, attachments);
+  await sessions.prompt(sessionId, prompt, prepared.attachments).catch(async (error: unknown) => {
+    await prepared.cleanupRejected();
+    throw error;
+  });
+}
+
+/** A first prompt that never reached its session is only logged: the session exists and its create
+ * request has already answered. The event names the session so the log leads back to it. */
+function recordInitialPromptFailure(sessionId: string, error: unknown): void {
+  // ponytail: the session shows its runtime error, but this prompt is only logged;
+  // hand it back like a failed checkout's `initialPrompt` if runtimes fail here in practice.
+  recordDiagnosticEvent({
+    area: "session",
+    level: "error",
+    action: "session_initial_prompt_failed",
+    sessionId,
+    summary: error instanceof Error ? error.message : "Could not send the first prompt.",
+  });
+}
+
 async function updateSession(
   id: string,
   body: Record<string, unknown>,
@@ -525,36 +559,41 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
         accept(deps.views.pendingView(entry));
       },
     });
+    let sessionId = "";
     void created.then(async (record) => {
+      sessionId = record.id;
       pendingSessions.delete(record.id);
       publishPendingStatus({ id: record.id, status: sessions.status(record.id) });
       if (!prompt) return;
-      // No browser is waiting on this, so allow a slow runtime boot.
-      await waitForSessionReady(record.id, 10 * 60_000, sessions);
-      const prepared = await deps.readAttachments(record.id, body["initialAttachments"]);
-      await sessions.prompt(record.id, prompt, prepared.attachments).catch(async (error: unknown) => {
-        await prepared.cleanupRejected();
-        throw error;
-      });
+      await deliverFirstPrompt(deps.readAttachments, record.id, prompt, body["initialAttachments"], sessions);
     }, (error: unknown) => {
       // Invalid input rejects before `onPending` and is answered by the request.
       if (!entry) return;
+      sessionId = entry.record.id;
       entry.creating = undefined;
       entry.error = error instanceof Error ? error.message : "Could not create the Git worktree.";
       publishPendingStatus(pendingStatus(entry));
-    }).catch((error: unknown) => {
-      // ponytail: the session shows its runtime error, but this prompt is only logged;
-      // hand it back like a failed checkout's `initialPrompt` if runtimes fail here in practice.
-      recordDiagnosticEvent({
-        area: "session",
-        level: "error",
-        action: "session_initial_prompt_failed",
-        summary: error instanceof Error ? error.message : "Could not send the first prompt.",
-      });
-    });
+    }).catch((error: unknown) => recordInitialPromptFailure(sessionId, error));
     // Invalid input rejects before `onPending`; otherwise the pending view wins.
     await Promise.race([accepted, created]);
     return accepted;
+  }
+
+  /**
+   * Sends a plain session's first prompt once its runtime is idle, as a worktree launch does: the
+   * create request carried the prompt and its attachments, so nothing depends on the launching
+   * page staying open. Nothing waits on this, and a failure is only logged: the session exists and
+   * its create request has answered already.
+   */
+  function sendInitialPrompt(
+    record: Pick<SessionRecord, "id">,
+    body: Record<string, unknown>,
+    sessions: Pick<typeof liveSessions, "watch" | "prompt"> = liveSessions,
+  ): void {
+    const prompt = typeof body["initialPrompt"] === "string" ? body["initialPrompt"].trim() : "";
+    if (!prompt) return;
+    void deliverFirstPrompt(deps.readAttachments, record.id, prompt, body["initialAttachments"], sessions)
+      .catch((error: unknown) => recordInitialPromptFailure(record.id, error));
   }
 
   /** Tombstone first to close stale open/events races. If durable removal fails,
@@ -626,6 +665,7 @@ export function createSessionLifecycle(deps: SessionLifecycleDeps) {
     forkSession,
     renameWithGeneratedTitle,
     startWorktreeSession,
+    sendInitialPrompt,
     waitForSessionReady,
     deleteSession,
     updateSession,

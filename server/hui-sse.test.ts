@@ -35,6 +35,7 @@ const {
   forkSession,
   renameWithGeneratedTitle,
   startWorktreeSession,
+  sendInitialPrompt,
   updateSession,
 } = createSessionLifecycle({
   views: createSessionViews({
@@ -51,6 +52,7 @@ const {
   managedBrowser: () => ({ closeOwner: () => undefined }),
 });
 const { LiveSessions } = await import("./sessions/live-sessions.ts");
+const { readObservability } = await import("./observability.ts");
 const { SessionRegistryError } = await import("./sessions/sessions.ts");
 const { runGit } = await import("./git/worktrees.ts");
 type SessionStreamMessage = import("./sessions/live-sessions.ts").SessionStreamMessage;
@@ -721,6 +723,61 @@ test("a worktree session returns before Git finishes and the gateway sends its p
   assert.deepEqual(calls, ["ensure true", "prompt true first turn shot.png"], "the gateway sends the first prompt once, after persisting");
 
   response.emit("close");
+});
+
+test("a plain session returns at once and the gateway sends its first prompt once the runtime is idle", { timeout: 20_000 }, async () => {
+  let stored: SessionRecord[] = [];
+  const calls: string[] = [];
+  const listeners: Array<(message: SessionStreamMessage) => void> = [];
+  let createdId = "";
+  const sessions = {
+    accept: () => undefined,
+    ensure: () => true,
+    watch: (id: string, listener: (message: SessionStreamMessage) => void) => {
+      calls.push(`watch ${id === createdId}`);
+      listeners.push(listener);
+      return { snapshot: { status: "starting" } as SessionSnapshot, unsubscribe: () => undefined };
+    },
+    prompt: async (id: string, text: string, attachments?: readonly { name: string }[]) => {
+      calls.push(`prompt ${id === createdId} ${text} ${attachments?.map(({ name }) => name).join()}`);
+    },
+  };
+  const body = {
+    cwd: tmpdir(),
+    title: "Plain session",
+    initialPrompt: " first turn ",
+    initialAttachments: [{ kind: "image", name: "shot.png", mimeType: "image/png", dataBase64: "iVBORw0K" }],
+  };
+  const record = await createSession(body, sessions, async (mutate) => { stored = [...mutate([])]; return stored; });
+  createdId = record.id;
+  assert.equal(stored[0]?.id, record.id, "the session is registered");
+  assert.deepEqual(calls, [], "creating a session sends no prompt itself");
+
+  sendInitialPrompt(record, body, sessions);
+  assert.deepEqual(calls, ["watch true"], "the prompt waits until the runtime reports idle");
+  listeners[0]!({ kind: "status", status: "idle" });
+  await waitFor("the first prompt", () => calls.length >= 2, { state: () => calls });
+  assert.deepEqual(calls, ["watch true", "prompt true first turn shot.png"], "the gateway sends the trimmed prompt once, with its attachment");
+
+  const failures = async () => (await readObservability([])).logs
+    .filter((entry) => entry.action === "session_initial_prompt_failed")
+    .map((entry) => `${entry.sessionId ?? ""} ${entry.summary}`);
+  sendInitialPrompt(record, { cwd: tmpdir(), initialPrompt: "again" }, {
+    watch: () => ({ snapshot: { status: "error" } as SessionSnapshot, unsubscribe: () => undefined }),
+    prompt: async () => { throw new Error("a runtime that failed is not prompted"); },
+  });
+  await waitFor("the failed runtime to be logged", async () => (await failures()).includes(`${record.id} The new session runtime could not start.`), { state: failures });
+
+  const refused: string[] = [];
+  sendInitialPrompt(record, { cwd: tmpdir(), initialPrompt: "and again" }, {
+    watch: () => ({ snapshot: { status: "idle" } as SessionSnapshot, unsubscribe: () => undefined }),
+    prompt: async () => { refused.push("prompt"); throw new Error("The runtime refused the prompt."); },
+  });
+  await waitFor("the refused prompt to be logged", async () => (await failures()).includes(`${record.id} The runtime refused the prompt.`), { state: failures });
+  const logged = await failures();
+  assert.ok(logged.length >= 2, "both failures are logged");
+  assert.ok(logged.every((entry) => entry.startsWith(`${record.id} `)), "every failure names the session it belongs to");
+  assert.deepEqual(refused, ["prompt"], "only the prompt was refused, after the session had started");
 });
 
 test("create preserves namespaced model ids through persistence and runtime startup", async () => {
