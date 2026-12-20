@@ -1485,6 +1485,32 @@ export class FactoryEngine {
     return Number.isFinite(created) && created >= startedAt;
   }
 
+  /**
+   * Whether `sessionId` is a worker session of this lane: a session whose `parentId` chain reaches the lane's leader.
+   * Any attempt's worker counts, so an operator can open a conversation the lane already settled as well as one at
+   * work. The walk is bounded and stops on a cycle or a missing record, so a malformed registry can never loop here.
+   */
+  async #isWorkerSession(lane: FactoryLane, sessionId: string): Promise<boolean> {
+    const leader = lane.leaderSessionId;
+    if (leader === undefined || sessionId === "" || sessionId === leader) return false;
+    const sessionOf = this.#deps.sessions.sessionOf;
+    const parentOf = this.#deps.sessions.parentOf;
+    if (sessionOf === undefined && parentOf === undefined) return false;
+    const parentIdOf = async (id: string): Promise<string | undefined> => {
+      if (sessionOf !== undefined) return (await sessionOf(id).catch(() => undefined))?.parentId;
+      return parentOf === undefined ? undefined : await parentOf(id).catch(() => undefined);
+    };
+    const seen = new Set<string>([sessionId]);
+    let parent = await parentIdOf(sessionId);
+    for (let hop = 0; hop < 16 && parent !== undefined && parent !== ""; hop += 1) {
+      if (parent === leader) return true;
+      if (seen.has(parent)) return false;
+      seen.add(parent);
+      parent = await parentIdOf(parent);
+    }
+    return false;
+  }
+
   async #raiseEscalationCard(
     lane: FactoryLane,
     stageId: string,
@@ -1658,15 +1684,22 @@ export class FactoryEngine {
     return { laneId: id, sessionId: lane.leaderSessionId, queued: delivery === "queued" };
   }
 
-  /** Take over the leader's conversation: pause the lane and return the navigation target an operator opens. */
-  async takeoverLane(id: string): Promise<{ lane: FactoryLane; sessionId: string; target: { kind: "session"; id: string } }> {
+  /** Take over one of the lane's conversations: pause the lane when it is at work and answer the navigation target an
+   * operator opens. With no `sessionId` that is the leader's own conversation; with one, a worker session below it — a
+   * node subagent the leader spawned — which a session the lane never held is refused for. */
+  async takeoverLane(id: string, options: { sessionId?: string } = {}): Promise<{ lane: FactoryLane; sessionId: string; target: { kind: "session"; id: string } }> {
     const state = await this.#store.read();
     const existing = state.lanes.find((each) => each.id === id);
     if (!existing) throw new FactoryNotFoundError(`Unknown lane: ${id}`);
     if (existing.leaderSessionId === undefined) throw new FactoryConflictError("Lane has no leader session yet.");
+    const requested = options.sessionId?.trim();
+    const sessionId = requested === undefined || requested === "" ? existing.leaderSessionId : requested;
+    if (sessionId !== existing.leaderSessionId && !await this.#isWorkerSession(existing, sessionId)) {
+      throw new FactoryConflictError("That session is not a worker on this lane.");
+    }
     let lane = existing;
     if (lane.status === "running" || lane.status === "waiting_decision") lane = await this.pauseLane(id);
-    return { lane, sessionId: existing.leaderSessionId, target: { kind: "session", id: existing.leaderSessionId } };
+    return { lane, sessionId, target: { kind: "session", id: sessionId } };
   }
 
   /** Whether the lane ever reached a pull-request stage or recorded a `pr` artifact. */

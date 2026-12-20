@@ -5,7 +5,8 @@ import { afterEach, test, vi } from "vitest";
 import {
   answerFactoryDecision, assignFactoryFollowup, closeFactoryLane, compileFactoryDraftSpec, createFactoryLane,
   dismissFactoryDraft, dismissFactoryFollowup, ensureFactoryChief, fetchFactoryCrew, fetchFactoryDecisions,
-  fetchFactoryDraft, fetchFactoryFollowups, fetchFactoryLane, fetchFactoryLanes, fetchFactoryMemory,
+  fetchFactoryDraft, fetchFactoryFollowups, fetchFactoryLane, fetchFactoryLaneWorkers, fetchFactoryLanes,
+  fetchFactoryMemory,
   fetchFactoryPipelines, fetchFactoryState, fetchFactoryWorkerPools, pauseFactoryLane, promoteFactoryFollowup,
   resumeFactoryLane, saveFactoryWorkerPools, selectFactoryWorker, steerFactoryLane, takeoverFactoryLane,
 } from "./factory.ts";
@@ -36,6 +37,7 @@ test("every read asks its own route with GET and hands the caller's signal to th
   await fetchFactoryState(signal);
   await fetchFactoryLanes(signal);
   await fetchFactoryLane("lane/1 a", signal);
+  await fetchFactoryLaneWorkers("lane/1 a", signal);
   await fetchFactoryDecisions(signal);
   await fetchFactoryDraft("draft 1", signal);
   await fetchFactoryFollowups(undefined, signal);
@@ -50,6 +52,7 @@ test("every read asks its own route with GET and hands the caller's signal to th
     "/__hui/factory/state",
     "/__hui/factory/lanes",
     "/__hui/factory/lanes/lane%2F1%20a",
+    "/__hui/factory/lanes/lane%2F1%20a/workers",
     "/__hui/factory/decisions",
     "/__hui/factory/drafts/draft%201",
     "/__hui/factory/followups",
@@ -98,6 +101,7 @@ test("every action writes its own route, method and JSON body", async () => {
   await resumeFactoryLane("l1");
   await steerFactoryLane("l1", { text: "look at the tests" });
   await takeoverFactoryLane("l1");
+  await takeoverFactoryLane("l1", { sessionId: "worker-1" });
   await answerFactoryDecision("d1", { optionId: "approve", requestId: "req-1" });
   await compileFactoryDraftSpec({ sessionId: "s1" });
   await dismissFactoryDraft("draft 1");
@@ -118,6 +122,7 @@ test("every action writes its own route, method and JSON body", async () => {
     ["POST", "/__hui/factory/lanes/l1/resume"],
     ["POST", "/__hui/factory/lanes/l1/steer"],
     ["POST", "/__hui/factory/lanes/l1/takeover"],
+    ["POST", "/__hui/factory/lanes/l1/takeover"],
     ["POST", "/__hui/factory/decisions/d1/answer"],
     ["POST", "/__hui/factory/draft-spec"],
     ["POST", "/__hui/factory/drafts/draft%201/dismiss"],
@@ -137,18 +142,20 @@ test("every action writes its own route, method and JSON body", async () => {
   assert.deepEqual(body(calls[0]!), { title: "Ship it", prompt: "Do the work", group: "proj", pipeline: "default-sdlc", workerPool: "default" });
   assert.deepEqual(body(calls[1]!), {}, "closing without a force flag sends the empty body the gateway reads");
   assert.deepEqual(body(calls[2]!), { force: true });
-  assert.deepEqual([calls[3]!.init.body, calls[4]!.init.body, calls[6]!.init.body, calls[17]!.init.body], [undefined, undefined, undefined, undefined], "pause, resume, takeover and chief send no body");
+  assert.deepEqual([calls[3]!.init.body, calls[4]!.init.body, calls[18]!.init.body], [undefined, undefined, undefined], "pause, resume and chief send no body");
   assert.deepEqual(body(calls[5]!), { text: "look at the tests" });
-  assert.deepEqual(body(calls[7]!), { optionId: "approve", requestId: "req-1" });
-  assert.deepEqual(body(calls[8]!), { sessionId: "s1" });
-  assert.deepEqual(body(calls[9]!), {});
+  assert.deepEqual(body(calls[6]!), {}, "taking over the leader names no session: the leader's own conversation is the one");
+  assert.deepEqual(body(calls[7]!), { sessionId: "worker-1" }, "taking over a worker names its session");
+  assert.deepEqual(body(calls[8]!), { optionId: "approve", requestId: "req-1" });
+  assert.deepEqual(body(calls[9]!), { sessionId: "s1" });
   assert.deepEqual(body(calls[10]!), {});
   assert.deepEqual(body(calls[11]!), {});
-  assert.deepEqual(body(calls[12]!), {}, "assigning with no lane starts a new one from the follow-up");
-  assert.deepEqual(body(calls[13]!), { lane: "l2" });
-  assert.deepEqual(body(calls[14]!), { pools: [{ name: "default", workers: ["local"], strategy: "least-loaded" }] });
-  assert.deepEqual(body(calls[15]!), {});
-  assert.deepEqual(body(calls[16]!), { pool: "default", pipeline: "default-sdlc", group: "proj", cwd: "/repo" });
+  assert.deepEqual(body(calls[12]!), {});
+  assert.deepEqual(body(calls[13]!), {}, "assigning with no lane starts a new one from the follow-up");
+  assert.deepEqual(body(calls[14]!), { lane: "l2" });
+  assert.deepEqual(body(calls[15]!), { pools: [{ name: "default", workers: ["local"], strategy: "least-loaded" }] });
+  assert.deepEqual(body(calls[16]!), {});
+  assert.deepEqual(body(calls[17]!), { pool: "default", pipeline: "default-sdlc", group: "proj", cwd: "/repo" });
 });
 
 test("a refusal keeps the gateway's own sentence", async () => {

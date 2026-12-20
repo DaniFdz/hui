@@ -184,6 +184,11 @@ export const SessionView = Type.Object({
   subagent: Type.Optional(SessionSubagent),
   bot: Type.Optional(Type.Object({ id: Type.String(), handle: Type.String(), name: Type.String() })),
   createdBy: Type.Optional(Type.Object({ id: Type.String(), handle: Type.String(), name: Type.String() })),
+  /** The Software Factory lane this session leads. Its worker subagents name it through `parentId`, so a list hides
+   * the leader and its whole tree the way it hides a bot's chat with what the bot spawned. */
+  factoryLane: Type.Optional(Type.String()),
+  /** General Chief's one Factory conversation: kept out of ordinary session lists beside the lanes it answers for. */
+  factoryChief: Type.Optional(Type.Literal(true)),
   /** The mode an Autonomous session runs in; absent on a session that is not one. */
   autonomousMode: Type.Optional(AutonomousMode),
   goal: Type.Optional(SessionGoal),
