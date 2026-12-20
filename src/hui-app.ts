@@ -53,6 +53,7 @@ import {
 import { sessionCopiedNotice, sessionGroupLabel, transcriptAsMarkdown } from "./lib/session/sessions.ts";
 import { resolveLaunchModel } from "./lib/model-selection.ts";
 import { draftSendAction, parseUpdateCommand, skillCommands } from "./lib/composer/slash-commands.ts";
+import { attachmentRefusal } from "./lib/attachments.ts";
 import { isListFilterShortcut } from "./components/list-filter.ts";
 import { withLiveChats, withoutBotSessions, type BotView } from "./lib/bots/bots.ts";
 import { createStaffChief } from "./api/staff.ts";
@@ -278,7 +279,6 @@ export class HuiApp extends HuiElement {
     },
     adoptEvent: (event) => this.adoptRunEvent(event),
     statusChanged: (id, status, interrupted) => this.followConversationStatus(id, status, interrupted),
-    flushLaunchPrompt: () => this.composer.flushLaunchPrompt(),
   });
   private readonly composer = new ComposerController(this, {
     conversation: this.conversation,
@@ -2089,6 +2089,7 @@ export class HuiApp extends HuiElement {
       poolsNotice: factory.poolsNotice,
       pipelines: factory.pipelines,
       pipelinesError: factory.pipelinesError,
+      pipelineErrors: factory.pipelineErrors,
       selection: factory.selectionCheck,
       selectionError: factory.selectionError,
       settings: this.control.settings,
@@ -2586,18 +2587,29 @@ export class HuiApp extends HuiElement {
       this.reloadLaunchResources(input.cwd);
       return;
     }
+    // The gateway sends the first prompt itself once the session's runtime is idle, so the prompt and its files
+    // travel on the create request. A `/goal` is not a first prompt: the browser starts it once the session is idle.
+    const gatewayPrompt = Boolean(prompt && draft?.kind !== "goal");
+    const launchAttachments = this.composer.attachments;
+    // The gateway checks the attachment list only when it sends the prompt, once the session exists, so a set the
+    // prompt route would refuse is refused here: nothing is created and the form keeps its draft and its files.
+    if (gatewayPrompt && launchAttachments.length) {
+      const refusal = attachmentRefusal(launchAttachments, { filesPane: !input.worker });
+      if (refusal) {
+        this.showLaunchNote(refusal, "error");
+        return;
+      }
+    }
     this.dictation.cancel();
     this.launching = true;
     this.showNote("");
     this.showLaunchNote("");
-    this.composer.pendingLaunchPrompt = draft?.kind === "goal" ? "" : prompt;
     this.composer.pendingLaunchGoal = draft?.kind === "goal" ? draft.objective : "";
-    const launchAttachments = this.composer.attachments;
     void createSession({
       ...sessionInput,
-      ...(prompt && draft?.kind !== "goal" ? { initialPrompt: prompt } : {}),
-      // The gateway sends a worktree session's first prompt, so it needs these too.
-      ...(input.worktree && prompt && draft?.kind !== "goal" && launchAttachments.length ? { initialAttachments: launchAttachments } : {}),
+      ...(gatewayPrompt ? { initialPrompt: prompt } : {}),
+      // The gateway sends the session's first prompt itself, so it needs the attachments too.
+      ...(gatewayPrompt && launchAttachments.length ? { initialAttachments: launchAttachments } : {}),
     })
       .then(async (session) => {
         await deleteComposerDraft(NEW_SESSION_DRAFT_KEY);
@@ -2616,18 +2628,17 @@ export class HuiApp extends HuiElement {
         if (!session.creating) this.conversation.select(session);
         await this.refreshSessions();
         if (!session.creating) this.navigate({ kind: "session", id: session.id });
-        // The gateway sends a worktree session's prompt once its checkout exists.
-        const pendingPrompt = session.creating ? "" : this.composer.pendingLaunchPrompt;
+        // The gateway sends the first prompt itself once the runtime is idle, worktree or not, so only a goal is
+        // left for the browser to start. A plain launch keeps a copy of its prompt only to put it back in the draft
+        // when its session cannot start; a worktree launch reports its own failure through the failed checkout.
         const pendingGoal = session.creating ? "" : this.composer.pendingLaunchGoal;
-        this.composer.pendingLaunchPrompt = "";
+        const restorePrompt = gatewayPrompt && !session.creating ? prompt : "";
         this.composer.pendingLaunchGoal = "";
         const openPane = (app: HuiApp) => {
-          app.composer.pendingLaunchPrompt = pendingPrompt;
+          app.composer.launchRestore = restorePrompt ? { prompt: restorePrompt, attachments: launchAttachments } : undefined;
           app.composer.pendingLaunchGoal = pendingGoal;
-          app.composer.pendingLaunchAttachments = pendingPrompt ? launchAttachments : [];
           app.composer.pendingCommandBrowse = commandDraft !== undefined;
           if (commandDraft !== undefined) app.composer.updateDraft(commandDraft);
-          app.composer.flushLaunchPrompt();
           app.composer.flushLaunchGoal();
         };
         if (session.creating) {
@@ -2638,11 +2649,10 @@ export class HuiApp extends HuiElement {
         this.composer.setDraft("");
       })
       .catch((error: unknown) => {
-        const restore = this.composer.pendingLaunchPrompt || (this.composer.pendingLaunchGoal ? `/goal ${this.composer.pendingLaunchGoal}` : "");
+        const restore = gatewayPrompt ? prompt : this.composer.pendingLaunchGoal ? `/goal ${this.composer.pendingLaunchGoal}` : "";
         if (restore) {
           this.composer.draftEdit += 1;
           this.composer.setDraft(restore);
-          this.composer.pendingLaunchPrompt = "";
           this.composer.pendingLaunchGoal = "";
           void this.composer.persistDraft();
         }

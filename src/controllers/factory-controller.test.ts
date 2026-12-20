@@ -1182,22 +1182,49 @@ test("Settings reads every layer a screen names, and a repository's own pipeline
   ], "a repository's document replaces the entry of its name wholesale while the rest is kept once");
   assert.deepEqual(h.controller.pipelines[0], replaced, "the repository's stages are what is shown");
   assert.equal(h.controller.pipelinesError, "");
+  assert.deepEqual(h.controller.pipelineErrors, {}, "no read refused, so no repository carries a sentence");
   assert.deepEqual(h.controller.pipelineLayers, {
     "": ["default-sdlc", "quick-fix"],
     "/repo": ["default-sdlc", "repo-flow"],
   }, "each layer's own names are kept, so a group is offered only what its repository resolves");
 });
 
-test("a bad repository file keeps the gateway's sentence and the reads that answered their own layers", async () => {
+test("a bad repository file keeps the gateway's sentence beside the layer that answered, and never replaces the list", async () => {
   const h = harness();
   const reading = h.controller.loadPipelinesFor([{}, { cwd: "/repo" }]);
   const message = "/repo/.hui/factory.yaml: unknown key \"typo_key\" in stages[1]";
   h.pipelines.calls[0]!.resolve({ pipelines: [{ name: "default-sdlc", worktree: true, stages: [], source: "builtin" }] });
   h.pipelines.calls[1]!.reject(new GatewayHttpError(400, message));
   await reading;
-  assert.equal(h.controller.pipelinesError, message, "the file and the field reach the operator verbatim, never as an empty list");
+  assert.equal(h.controller.pipelinesError, "", "a repository's refusal is not the global layers' refusal: the list stays");
+  assert.deepEqual(h.controller.pipelineErrors, { "/repo": message },
+    "the file and the field reach the operator verbatim, under the repository that named them");
   assert.deepEqual(h.controller.pipelines.map((each) => each.name), ["default-sdlc"], "the layers that answered are still shown");
   assert.deepEqual(Object.keys(h.controller.pipelineLayers), [""], "a repository whose file refused names no layer of its own");
+});
+
+test("a refused global read replaces the list and a refused repository stays beside it, and a later read clears both", async () => {
+  const h = harness();
+  const global = "/root/.hui/factory.yaml: stages[0] must be a mapping";
+  const repo = "/repo/.hui/factory.yaml: unknown key \"typo_key\" in stages[1]";
+  const reading = h.controller.loadPipelinesFor([{}, { cwd: "/repo" }, { cwd: "/other" }]);
+  h.pipelines.calls[0]!.reject(new GatewayHttpError(400, global));
+  h.pipelines.calls[1]!.reject(new GatewayHttpError(400, repo));
+  h.pipelines.calls[2]!.resolve({ pipelines: [{ name: "other-flow", worktree: true, stages: [], source: "repo" }] });
+  await reading;
+  assert.equal(h.controller.pipelinesError, global,
+    "the global read anchors the list, so its refusal is the one that stands in for it");
+  assert.deepEqual(h.controller.pipelineErrors, { "": global, "/repo": repo },
+    "every refused read is recorded under the repository it named, the global layers under the empty key");
+  assert.deepEqual(h.controller.pipelines.map((each) => each.name), ["other-flow"], "the layer that answered is still listed");
+
+  const later = h.controller.loadPipelinesFor([{}, { cwd: "/repo" }]);
+  h.pipelines.calls[3]!.resolve({ pipelines: [{ name: "default-sdlc", worktree: true, stages: [], source: "builtin" }] });
+  h.pipelines.calls[4]!.resolve({ pipelines: [{ name: "repo-flow", worktree: true, stages: [], source: "repo" }] });
+  await later;
+  assert.equal(h.controller.pipelinesError, "", "a read that answered clears the earlier refusal");
+  assert.deepEqual(h.controller.pipelineErrors, {}, "and no repository keeps a sentence it no longer earned");
+  assert.deepEqual(h.controller.pipelines.map((each) => each.name), ["default-sdlc", "repo-flow"]);
 });
 
 test("a pipeline read overtaken by a later one is dropped, and a refused read leaves no list behind", async () => {
@@ -1213,9 +1240,13 @@ test("a pipeline read overtaken by a later one is dropped, and a refused read le
   const refused = h.controller.loadPipelines({ cwd: "/third" });
   h.pipelines.calls[2]!.reject(new GatewayHttpError(400, "/third/.hui/factory.yaml: stages[0] must be a mapping"));
   await refused;
-  assert.equal(h.controller.pipelinesError, "/third/.hui/factory.yaml: stages[0] must be a mapping");
+  assert.equal(h.controller.pipelinesError, "",
+    "a repository's refusal no longer stands in for the list, so the page-wide error stays empty");
+  assert.deepEqual(h.controller.pipelineErrors, { "/third": "/third/.hui/factory.yaml: stages[0] must be a mapping" },
+    "the sentence is recorded under the repository the read named");
   assert.deepEqual(h.controller.pipelines, [], "a refused read leaves no other repository's list in the picker");
-  assert.deepEqual(h.controller.pipelineLayers, {});
+  assert.deepEqual(h.controller.pipelineLayers, {},
+    "and a refused repository names no layer of its own to be offered");
 });
 
 test("the Quick Task's worktree choice is controller state, so a re-render keeps the switch where the operator left it", () => {

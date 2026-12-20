@@ -3,8 +3,9 @@
  * and project filter pills, Pending drafts when an agent wrote one, the four sections (Review Center Decisions, Agent
  * Lanes of the lanes in hand, the Finished list of lanes to close, and always-expanded arrow-navigated Follow-ups with
  * "Start Factory task"), the Close lane confirmation, the reworked minimal Task View (with Task Decisions, Agent Loop +
- * Artifacts, and inline Leader Prompt), the collapsible/resizable Chief of Staff live session sidebar, and the
- * stylesheet guarantees (theme tokens, no `backdrop-filter`, reduced motion, and mobile widths).
+ * Artifacts, and inline Leader Prompt), the collapsible/resizable Chief of Staff live session sidebar with the
+ * window-level Escape binding its popover rides on, and the stylesheet guarantees (theme tokens, no `backdrop-filter`,
+ * reduced motion, and mobile widths).
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -21,6 +22,15 @@ import type {
 } from "../api/schema/factory.ts";
 import { renderFactoryPage, type FactoryProps } from "./factory.ts";
 import { submitLeaderPrompt, type FactoryLaneDetailProps } from "./factory-detail.ts";
+import {
+  bindChiefEscape,
+  ChiefEscapeBinding,
+  dismissChiefPopover,
+  renderFactoryChiefWidget,
+  type ChiefEscapeOptions,
+  type FactoryChiefPopoverHandlers,
+  type FactoryChiefPopoverProps,
+} from "./factory-sidebar.ts";
 import { renderTaskSuggestions } from "./chat/task-suggestion-card.ts";
 
 /** The markup a Lit template draws, without a DOM: its parts and the values bound to them, on one line. */
@@ -31,6 +41,26 @@ function markup(value: unknown): string {
   const template = value as { strings?: readonly string[]; values?: readonly unknown[] };
   if (template.strings && template.values) return template.strings.map((part, index) => part + markup(template.values?.[index])).join("");
   return template.values ? markup(template.values) : "";
+}
+
+/** The options the Chief widget's Escape directive was drawn with, read back out of the template it produced. */
+function chiefEscapeOptions(value: unknown): ChiefEscapeOptions {
+  const visit = (candidate: unknown): ChiefEscapeOptions | undefined => {
+    if (Array.isArray(candidate)) {
+      for (const item of candidate) {
+        const found = visit(item);
+        if (found) return found;
+      }
+      return undefined;
+    }
+    if (!candidate || typeof candidate !== "object") return undefined;
+    const drawn = candidate as { _$litDirective$?: unknown; values?: readonly unknown[] };
+    if (drawn._$litDirective$ && drawn.values) return drawn.values[0] as ChiefEscapeOptions;
+    return drawn.values ? visit(drawn.values) : undefined;
+  };
+  const options = visit(value);
+  assert.ok(options, "the Chief widget binds its Escape through the window directive");
+  return options;
 }
 
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 17, 10, minute)).toISOString();
@@ -531,6 +561,314 @@ test("the Chief of Staff floating bubble opens an elevated popover with the embe
   assert.match(open, /Chief of Staff/u);
   assert.match(open, /data-testid=chief-embedded-chat/u);
   assert.doesNotMatch(open, /factory-crew/u, "Agent Crew is removed from Chief widget");
+});
+
+/** One keydown press as a DOM-free test can hand it to a listener. */
+type Press = {
+  key: string;
+  isComposing: boolean;
+  defaultPrevented: boolean;
+  prevented: number;
+  stopped: number;
+  composedPath?: () => unknown[];
+  preventDefault: () => void;
+  stopPropagation: () => void;
+};
+
+/** A press whose path is the elements the browser would report, in the order the event travels them. */
+function press(overrides: { key?: string; isComposing?: boolean; defaultPrevented?: boolean; path?: unknown[]; withPath?: boolean } = {}): Press {
+  const path = overrides.path ?? [];
+  const event: Press = {
+    key: overrides.key ?? "Escape",
+    isComposing: overrides.isComposing ?? false,
+    defaultPrevented: overrides.defaultPrevented ?? false,
+    prevented: 0,
+    stopped: 0,
+    preventDefault() {
+      event.prevented += 1;
+      event.defaultPrevented = true;
+    },
+    stopPropagation() {
+      event.stopped += 1;
+    },
+  };
+  if (overrides.withPath !== false) event.composedPath = () => path;
+  return event;
+}
+
+/** A window-shaped target that records the keydown listeners it holds, capture and bubble apart. */
+function windowTarget() {
+  const capture: unknown[] = [];
+  const bubble: unknown[] = [];
+  const flag = (options?: boolean | AddEventListenerOptions) => typeof options === "boolean" ? options : options?.capture === true;
+  const target = {
+    addEventListener: (type: string, listener: unknown, options?: boolean | AddEventListenerOptions) => {
+      if (type !== "keydown") return;
+      const listeners = flag(options) ? capture : bubble;
+      assert.equal(listeners.includes(listener), false, "a keydown listener is registered once");
+      listeners.push(listener);
+    },
+    removeEventListener: (type: string, listener: unknown, options?: boolean | EventListenerOptions) => {
+      if (type !== "keydown") return;
+      const listeners = flag(options) ? capture : bubble;
+      const at = listeners.indexOf(listener);
+      assert.notEqual(at, -1, "a listener is removed with the same capture flag it was added with");
+      listeners.splice(at, 1);
+    },
+  };
+  return { target: target as unknown as Pick<Window, "addEventListener" | "removeEventListener">, capture, bubble };
+}
+type WindowTarget = ReturnType<typeof windowTarget>;
+
+/**
+ * One press travelling the browser's own order: the window in capture, then whatever inside the page asks for it, then
+ * the window in bubble — which a stopped press never reaches. Returns how many times each phase marked it handled.
+ */
+function pressThrough(window: WindowTarget, event: Press, inner?: (event: Press) => void) {
+  const fired = event as unknown as KeyboardEvent;
+  for (const listener of [...window.capture]) (listener as (event: KeyboardEvent) => void)(fired);
+  const capture = event.prevented;
+  if (event.stopped === 0) inner?.(event);
+  const innerHandled = event.prevented - capture;
+  if (event.stopped === 0) for (const listener of [...window.bubble]) (listener as (event: KeyboardEvent) => void)(fired);
+  return { capture, inner: innerHandled, bubble: event.prevented - capture - innerHandled, prevented: event.prevented };
+}
+
+/** The page's document as far as the Escape guards read it: an active element, a dialog and the open WA popovers. */
+function fakeDocument(facts: { activeElement?: unknown; dialogOpen?: boolean; openPopovers?: number } = {}): Document {
+  return {
+    activeElement: facts.activeElement ?? null,
+    querySelector: (selector: string) => (selector === "dialog[open]" && facts.dialogOpen ? { localName: "dialog", open: true } : null),
+    querySelectorAll: (selector: string) =>
+      selector === "wa-popover" ? Array.from({ length: facts.openPopovers ?? 0 }, () => ({ open: true })) : [],
+  } as unknown as Document;
+}
+
+test("an open Chief popover holds one window capture and one window bubble Escape listener, and closing it leaves none", () => {
+  const window = windowTarget();
+  let closed = 0;
+  const teardown = bindChiefEscape(() => true, () => { closed += 1; }, window.target, fakeDocument());
+  assert.equal(window.capture.length, 1, "one listener sees the press before the page does");
+  assert.equal(window.bubble.length, 1, "and one decides once every inner handler has had it");
+
+  teardown();
+  assert.equal(window.capture.length, 0, "a closed popover leaves no capture listener behind");
+  assert.equal(window.bubble.length, 0, "and no bubble listener either");
+  assert.equal(closed, 0, "neither listener ran");
+
+  // Without a window there is nothing to bind, and the teardown it hands back is still safe to call.
+  const domFree = bindChiefEscape(() => true, () => { closed += 1; }, undefined, fakeDocument());
+  domFree();
+  assert.equal(closed, 0, "a DOM-free call binds nothing and closes nothing");
+});
+
+test("one Escape closes the open Chief popover with focus outside its subtree, at the window's bubble phase", () => {
+  const window = windowTarget();
+  // Focus on the page body, as it is after any click outside the widget: the widget's own subtree never hears this.
+  let closed = 0;
+  bindChiefEscape(() => true, () => { closed += 1; }, window.target, fakeDocument({ activeElement: { localName: "body" } }));
+
+  const event = press({ path: [{ localName: "body" }] });
+  const ran = pressThrough(window, event);
+  assert.equal(closed, 1, "the binding does not ask where focus sits");
+  assert.equal(ran.capture, 0, "capture only watches: it leaves the press to the page");
+  assert.equal(ran.bubble, 1, "and the window's bubble phase is what marks it handled");
+  assert.equal(event.stopped, 0, "a press nobody else wants is never stopped");
+
+  // Not every press a test or a browser hands over carries `composedPath`.
+  const bare = press({ withPath: false });
+  pressThrough(window, bare);
+  assert.equal(closed, 2, "a press without a composedPath still closes the popover");
+  assert.equal(bare.prevented, 1, "and is marked handled");
+  assert.equal(bare.stopped, 0, "never stopped: marking it handled is the whole of it");
+});
+
+test("an inner Escape consumer keeps the first press, whether it stops it or only handles it", () => {
+  const window = windowTarget();
+  let closed = 0;
+  bindChiefEscape(() => true, () => { closed += 1; }, window.target, fakeDocument());
+
+  // Dictation cancel, the composer's picker, a reasoning fold: an inner owner that stops the press where it stands.
+  const stopped = press();
+  pressThrough(window, stopped, (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  assert.equal(closed, 0, "the popover stays open for the next Escape");
+  assert.equal(stopped.stopped, 1, "the inner handler stopped the press and our binding did not");
+
+  // An inner handler that only marks the press handled: the bubble phase reads that and leaves it alone.
+  const handled = press();
+  const ran = pressThrough(window, handled, (event) => { event.preventDefault(); });
+  assert.equal(ran.bubble, 0, "the window's bubble phase does not handle a press twice");
+  assert.equal(closed, 0, "and the popover is still open");
+
+  // The next Escape, with nobody else asking for it, is the popover's.
+  assert.equal(pressThrough(window, press()).bubble, 1);
+  assert.equal(closed, 1);
+});
+
+test("a hover card that consumes Escape in document capture still closes the Chief popover on that same press", () => {
+  const window = windowTarget();
+  let cardOpen = true;
+  let cardSaw = 0;
+  // `BadgeHovercardController.#keyDown`, installed on the document in capture (src/components/badge-hovercard.ts).
+  const cardListener = (event: Press) => {
+    if (event.key !== "Escape" || !cardOpen) return;
+    cardSaw += 1;
+    event.preventDefault();
+    event.stopPropagation();
+    cardOpen = false;
+  };
+  let closed = 0;
+  bindChiefEscape(() => true, () => { closed += 1; }, window.target, fakeDocument(), () => cardOpen);
+
+  // The card's document-capture listener is an inner consumer of that press, and it takes it by stopping it.
+  const event = press();
+  pressThrough(window, event, cardListener);
+  assert.equal(cardSaw, 1, "the card's own listener still received that first press");
+  assert.equal(cardOpen, false, "so the tooltip closed");
+  assert.equal(closed, 1, "and the popover closed with it, exactly once, on the first Escape");
+  assert.equal(event.prevented, 2, "the popover marks it handled and the card that consumed it does too");
+  assert.equal(event.stopped, 1, "and it was the card, not the popover, that stopped it");
+});
+
+test("an open dialog or Web Awesome popup keeps the first Escape, and an open transcript fold does not", () => {
+  let closed = 0;
+  const through = (fakes: Parameters<typeof fakeDocument>[0], event: Press) => {
+    const window = windowTarget();
+    const teardown = bindChiefEscape(() => true, () => { closed += 1; }, window.target, fakeDocument(fakes));
+    const ran = pressThrough(window, event);
+    teardown();
+    return ran;
+  };
+
+  const overlays: Array<[string, Press, Parameters<typeof fakeDocument>[0]]> = [
+    ["an open native dialog in the press's path", press({ path: [{ localName: "dialog", open: true }] }), {}],
+    ["an open native dialog elsewhere in the page", press(), { dialogOpen: true }],
+    ["an open Web Awesome dropdown in the press's path", press({ path: [{ localName: "wa-dropdown", open: true }] }), {}],
+    ["an open Web Awesome popover in the page", press(), { openPopovers: 1 }],
+  ];
+  for (const [label, event, fakes] of overlays) {
+    const ran = through(fakes, event);
+    assert.equal(closed, 0, `${label} keeps the first Escape`);
+    assert.equal(ran.prevented, 0, `${label} leaves the press to that layer`);
+    assert.equal(event.stopped, 0);
+  }
+
+  // The same layers closed: the press is the popover's again.
+  const open = through({ dialogOpen: false, openPopovers: 0 },
+    press({ path: [{ localName: "dialog", open: false }, { localName: "hui-menu", open: false }] }));
+  assert.equal(closed, 1, "a closed dialog and a closed menu hold nothing");
+  assert.equal(open.bubble, 1);
+
+  // A transcript `<details>` fold owns no Escape, so it is no dead zone for the popover's.
+  const fold = through({}, press({ path: [{ localName: "details", open: true }] }));
+  assert.equal(closed, 2, "Escape still closes the popover while a fold is open");
+  assert.equal(fold.bubble, 1, "at the window's bubble phase, where no inner handler claimed it");
+});
+
+test("Escape does nothing while the Chief popover is closed, composing, already handled or another key", () => {
+  const window = windowTarget();
+  let open = false;
+  let closed = 0;
+  bindChiefEscape(() => open, () => { closed += 1; }, window.target, fakeDocument());
+
+  const closedPress = press();
+  pressThrough(window, closedPress);
+  assert.equal(closed, 0, "a closed popover has no Escape to take");
+  assert.equal(closedPress.prevented, 0, "and leaves the press to whoever else wants it");
+  assert.equal(closedPress.stopped, 0);
+
+  open = true;
+  assert.equal(pressThrough(window, press({ key: "a" })).prevented, 0, "only Escape closes the popover");
+  assert.equal(pressThrough(window, press({ isComposing: true })).prevented, 0, "an IME's Escape is the input's");
+  assert.equal(pressThrough(window, press({ defaultPrevented: true })).prevented, 0, "a press another layer already handled is not handled again");
+  assert.equal(closed, 0, "no handler ran for any of those presses");
+});
+
+test("the Chief Escape binding binds once while the widget stays open, and never while it is disconnected", () => {
+  const calls: string[] = [];
+  const handlers: FactoryChiefPopoverHandlers = {
+    onToggleOpen: () => { calls.push("open"); },
+    onToggleFullscreen: () => { calls.push("fullscreen"); },
+    onOpenChief: () => undefined,
+    onOpenSession: () => undefined,
+  };
+  const options = (overrides: Partial<ChiefEscapeOptions> = {}): ChiefEscapeOptions => ({ open: true, fullscreen: false, handlers, ...overrides });
+
+  const binds: Array<{ teardowns: number; press: () => void; isOpen: () => boolean }> = [];
+  const binding = new ChiefEscapeBinding((isOpen, onEscape) => {
+    const record = { teardowns: 0, press: onEscape, isOpen };
+    binds.push(record);
+    return () => { record.teardowns += 1; };
+  });
+
+  // Mounted but closed: nothing listens.
+  binding.update(options({ open: false }), true);
+  assert.equal(binds.length, 0, "a closed popover puts no listener on the window");
+
+  // Open: one listener. A rerender moves the options and handlers under it, never a second binding.
+  binding.update(options({ open: true, handlers: { ...handlers, onToggleOpen: () => { calls.push("first close"); } } }), true);
+  assert.equal(binds.length, 1, "an open popover binds exactly one listener");
+  assert.equal(binds[0]!.isOpen(), true, "and asks the widget whether it is still open");
+
+  binding.update(options({ open: true, fullscreen: true, handlers: { ...handlers, onToggleFullscreen: () => { calls.push("second fullscreen"); } } }), true);
+  assert.equal(binds.length, 1, "a rerender does not bind a second listener");
+  binds[0]!.press();
+  assert.deepEqual(calls, ["second fullscreen"], "Escape calls the handlers the widget last rendered with");
+
+  // Closing unbinds, exactly once.
+  binding.update(options({ open: false }), true);
+  assert.equal(binds[0]!.isOpen(), false, "the binding reads the closed state");
+  assert.equal(binds[0]!.teardowns, 1, "a closed popover takes its listener off the window once");
+
+  // A disconnect unbinds, and an update lit delivers while disconnected never binds.
+  binding.update(options({ open: true }), true);
+  assert.equal(binds.length, 2, "reopening binds again");
+  binding.disconnected();
+  assert.equal(binds[1]!.teardowns, 1, "the listener goes when the widget leaves the page");
+  binding.update(options({ open: true }), false);
+  assert.equal(binds.length, 2, "an update that arrives while disconnected binds nothing");
+  binding.disconnected();
+  assert.equal(binds[1]!.teardowns, 1, "a second disconnect does not tear the same binding down twice");
+
+  // Reconnecting re-syncs the listener the widget needs.
+  binding.reconnected();
+  assert.equal(binds.length, 3, "the open popover binds again once the widget is back on the page");
+  binding.update(options({ open: false }), true);
+  assert.equal(binds[2]!.teardowns, 1, "and closing it after that tears that one down once");
+});
+
+test("Escape leaves the Chief popover's fullscreen before it closes it, and the widget binds that on the window", () => {
+  const calls: string[] = [];
+  const handlers: FactoryChiefPopoverHandlers = {
+    onToggleOpen: () => { calls.push("open"); },
+    onToggleFullscreen: () => { calls.push("fullscreen"); },
+    onOpenChief: () => undefined,
+    onOpenSession: () => undefined,
+  };
+  dismissChiefPopover({ fullscreen: true, handlers });
+  assert.deepEqual(calls, ["fullscreen"], "fullscreen is left first");
+  dismissChiefPopover({ fullscreen: false, handlers });
+  assert.deepEqual(calls, ["fullscreen", "open"], "and the next Escape closes the popover");
+
+  const widget: FactoryChiefPopoverProps = {
+    open: true,
+    fullscreen: true,
+    chief: undefined,
+    chiefLoading: false,
+    chiefError: "",
+    chiefChat: litHtml`<div data-testid="chief-embedded-chat">Live Chief chat</div>`,
+    handlers,
+  };
+  const drawn = markup(renderFactoryChiefWidget(widget)).replace(/\s+/gu, " ").replaceAll('"', "");
+  assert.doesNotMatch(drawn, /@keydown/u, "the widget no longer handles Escape on its own subtree");
+  const bound = chiefEscapeOptions(renderFactoryChiefWidget(widget));
+  assert.equal(bound.open, true, "the binding carries the open state a rerender moves");
+  assert.equal(bound.fullscreen, true, "and the fullscreen state that picks which dismissal Escape asks for");
+  assert.equal(bound.handlers.onToggleOpen, handlers.onToggleOpen, "the close handler");
+  assert.equal(bound.handlers.onToggleFullscreen, handlers.onToggleFullscreen, "the fullscreen handler");
 });
 
 test("the Factory stylesheet uses the theme tokens, blurs nothing behind a card, and stays mobile-safe", () => {

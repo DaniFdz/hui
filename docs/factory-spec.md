@@ -180,6 +180,13 @@ A lane's leader runs in its own Pi Durable conversation (`server/runtimes/durabl
 has a transcript the operator can open. It is a **fresh conversation per lane**, not a shared pool: no lane
 reads another lane's context.
 
+- **Its name, and a lane that could not open it.** The conversation's title is the lane's title under a
+  `Factory lane: ` prefix, clipped as a whole to `SESSION_TITLE_MAX` so a lane named at `FACTORY_TITLE_LIMIT`
+  still opens one; the lane keeps its own title. A conversation that cannot be created leaves the lane
+  `waiting_decision` on an escalation card naming the failure, and answering that card with `retry` — or
+  resuming a paused lane that returns to `running` with no leader (for example after its card was answered
+  while paused) — opens the leader then, from the same stage brief it would have started with, escalating
+  again if it still cannot be created.
 - **It follows a pstack-style delegation playbook.** The leader plans, delegates and judges; it never
   implements. Each node attempt spawns a fresh subagent on the brief the leader composed, and a retry spawns
   a new one rather than resuming the one that failed, so a failed attempt's context cannot leak into the
@@ -474,11 +481,13 @@ mirror writes the same root on the worker, and the `hui doctor` check (`cli/doct
   group is offered a pipeline another repository carries. The **Factory page** carries the same list for the pipeline
   pickers reachable from it, and the New Agent Lane modal's lane inherits its pipeline from the chosen group, which the
   gateway resolves with that group's repository layer at launch. A repository file the gateway refuses answers 400
-  `pipeline-invalid` naming the file and the field, and Settings → Factory draws that sentence as an error in place of
-  the list — never as an empty list. A read that a later read overtook is dropped, and a refused read leaves no other
-  repository's list behind. The Send to Factory confirmation dialog reads no layers of its own yet: its picker lists
-  what the controller last read for a Factory screen, whatever group the dialog names, and the gateway still refuses a
-  launch whose pipeline does not resolve for the lane's repository.
+  `pipeline-invalid` naming the file and the field, and Settings → Factory draws that sentence as an error beside the
+  pipelines every layer that resolved still lists — naming the repository and the groups that name it — never as an
+  empty list, and the group's own defaults card shows the refusal too; only a refused global read, which leaves no
+  list to anchor on, replaces the list. A read that a later read overtook is dropped, and a single-query read the
+  gateway refuses (`loadPipelines`) leaves no other repository's list behind. The Send to Factory confirmation dialog
+  reads no layers of its own yet: its picker lists what the controller last read for a Factory screen, whatever group
+  the dialog names, and the gateway still refuses a launch whose pipeline does not resolve for the lane's repository.
 
 ### Built-in `default-sdlc`
 

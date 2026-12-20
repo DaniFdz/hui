@@ -1,6 +1,6 @@
 /** Closing a finished lane: the Control Room's Finished list and the Task View both offer Close, one guarded dialog
  * names the lane first, a worktree guard's refusal keeps it up with the lines it was composed into and the forced close
- * that follows, a lane in hand never draws the control, and none of it scrolls sideways on a phone (FACTORY-010). */
+ * that follows, a lane in hand never draws the control, and none of it scrolls sideways on a phone (FACTORY-011). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 import {
@@ -19,7 +19,7 @@ async function enableFactory(hui: Hui): Promise<void> {
 
 const CLOSE_PATH = /\/__hui\/factory\/lanes\/lane-e2e-finished\/close$/u;
 
-test("the Control Room lists a finished lane under Finished and closes it through the guarded dialog", { tags: ["FACTORY-010"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("the Control Room lists a finished lane under Finished and closes it through the guarded dialog", { tags: ["FACTORY-011"], platforms: ["web"] }, async ({ screen, hui }) => {
   await enableFactory(hui);
   await hui.open("/factory");
 
@@ -70,7 +70,7 @@ test("the Control Room lists a finished lane under Finished and closes it throug
   await expect(screen.getByTestId("factory-finished-count")).toHaveCount(0);
 });
 
-test("a close the worktree guard refuses stays in the dialog with the lines it was composed into, and the forced close discards the checkout", { tags: ["FACTORY-010"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("a close the worktree guard refuses stays in the dialog with the lines it was composed into, and the forced close discards the checkout", { tags: ["FACTORY-011"], platforms: ["web"] }, async ({ screen, hui }) => {
   await enableFactory(hui);
   await hui.open("/factory");
 
@@ -137,7 +137,7 @@ test("a close the worktree guard refuses stays in the dialog with the lines it w
   await expect(screen.getByTestId("factory-finished-row")).toHaveCount(0);
 });
 
-test("the Task View offers Close lane to a finished lane only, and closes it through the same dialog", { tags: ["FACTORY-010"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("the Task View offers Close lane to a finished lane only, and closes it through the same dialog", { tags: ["FACTORY-011"], platforms: ["web"] }, async ({ screen, hui }) => {
   await enableFactory(hui);
 
   // A lane in hand draws no Close control at all.
@@ -181,7 +181,7 @@ test("the Task View offers Close lane to a finished lane only, and closes it thr
   await expect(screen.getByTestId("factory-lane-close")).toHaveCount(0);
 });
 
-test("the Finished list and its close dialog never scroll sideways on a phone", { tags: ["FACTORY-010"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("the Finished list and its close dialog never scroll sideways on a phone", { tags: ["FACTORY-011"], platforms: ["web"] }, async ({ screen, hui }) => {
   await enableFactory(hui);
   await hui.phoneScreen();
   await hui.open("/factory");

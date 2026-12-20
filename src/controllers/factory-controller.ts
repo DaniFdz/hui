@@ -166,6 +166,9 @@ export class FactoryController implements ReactiveController {
   /** The pipeline names each read answered, keyed by the repository it named (`""` for the global layers): what one
    * group's own layer resolves, so a group is never offered a pipeline only another repository carries. */
   pipelineLayers: Readonly<Record<string, readonly string[]>> = {};
+  /** The sentence each refused pipeline read answered, keyed by the repository it named (`""` for the global layers):
+   * one group's unparseable file never hides the pipelines every other layer still resolves. */
+  pipelineErrors: Readonly<Record<string, string>> = {};
   pools: readonly FactoryWorkerPool[] = [];
   poolsError = "";
   poolsSaving = false;
@@ -877,13 +880,17 @@ export class FactoryController implements ReactiveController {
       this.pipelines = response.pipelines;
       this.pipelinesError = "";
       this.pipelineLayers = { [query.cwd ?? ""]: response.pipelines.map((pipeline) => pipeline.name) };
+      this.pipelineErrors = {};
     } catch (error) {
       if (aborted(signal, error) || sequence !== this.#pipelineRead) return;
       // A list read for another group or repository is not this read's answer: the picker offers no pipeline it could
-      // not resolve, and the sentence naming the file stands in for the list.
+      // not resolve. The sentence is recorded under the repository the read named, and only a read with no repository
+      // stands in for the list.
+      const message = MESSAGE(error);
       this.pipelines = [];
       this.pipelineLayers = {};
-      this.pipelinesError = MESSAGE(error);
+      this.pipelineErrors = { [query.cwd ?? ""]: message };
+      this.pipelinesError = (query.cwd ?? "") === "" ? message : "";
     }
     this.#host.requestUpdate();
   };
@@ -891,9 +898,11 @@ export class FactoryController implements ReactiveController {
   /**
    * Reads every layer a screen names at once — Settings → Factory asks for the global layers and then each group's own
    * repository — and merges the answers the way the gateway layers its own files: a repository's document replaces the
-   * entry of the same name wholesale, and every other entry is kept once. A failed read keeps its sentence in
-   * `pipelinesError`, which Settings → Factory draws in place of the list, so a bad repository file never passes for an
-   * empty success. The newer read always wins: an answer that lands after a later read is dropped.
+   * entry of the same name wholesale, and every other entry is kept once. Every read that refused records its first
+   * sentence in `pipelineErrors` under the repository it named, so one unparseable `.hui/factory.yaml` is drawn beside
+   * the pipelines every layer that answered still lists. `pipelinesError` carries the global read's refusal alone,
+   * because the global layers anchor the list: only there is there no list to keep. The newer read always wins: an
+   * answer that lands after a later read is dropped.
    */
   loadPipelinesFor = async (queries: readonly FactoryPipelineQuery[]): Promise<void> => {
     if (!this.active) return;
@@ -907,14 +916,19 @@ export class FactoryController implements ReactiveController {
     if (signal.aborted || sequence !== this.#pipelineRead) return;
     const merged: FactoryPipelineInfo[] = [];
     const layers: Record<string, readonly string[]> = {};
+    const failures: Record<string, string> = {};
     let failure = "";
     for (const [index, result] of results.entries()) {
+      const repo = queries[index]?.cwd ?? "";
       if (!result.ok) {
         if (aborted(signal, result.error)) return;
-        if (!failure) failure = MESSAGE(result.error);
+        const sentence = MESSAGE(result.error);
+        // The first sentence a repository's read answered is the one that stands for it.
+        failures[repo] ??= sentence;
+        if (repo === "") failure = sentence;
         continue;
       }
-      layers[queries[index]?.cwd ?? ""] = [...new Set(result.pipelines.map((pipeline) => pipeline.name))];
+      layers[repo] = [...new Set(result.pipelines.map((pipeline) => pipeline.name))];
       for (const pipeline of result.pipelines) {
         const at = merged.findIndex((each) => each.name === pipeline.name);
         if (at < 0) merged.push(pipeline);
@@ -923,6 +937,7 @@ export class FactoryController implements ReactiveController {
     }
     this.pipelines = merged;
     this.pipelineLayers = layers;
+    this.pipelineErrors = failures;
     this.pipelinesError = failure;
     this.#host.requestUpdate();
   };

@@ -271,7 +271,7 @@ const sessionViews = createSessionViews({
   watchers: () => watchers,
 });
 const { toView, listSessionViews } = sessionViews;
-const { createSession, forkRequest, forkFromSession, startWorktreeSession, waitForSessionReady, deleteSession, updateSession } = createSessionLifecycle({  views: sessionViews,
+const { createSession, forkRequest, forkFromSession, startWorktreeSession, sendInitialPrompt, waitForSessionReady, deleteSession, updateSession } = createSessionLifecycle({  views: sessionViews,
   readAttachments,
   subagents: () => subagents,
   taskSuggestions: () => taskSuggestions,
@@ -1940,7 +1940,7 @@ function sessionJiraIssues(record: SessionRecord, transcript: readonly Transcrip
 export const sessionList = createSessionListHub(listSessionViews, 1_000, sessionViews.listSessionViewsStale);
 export const sessionRoutes = createSessionRoutes({
   sessionList,
-  lifecycle: { createSession, startWorktreeSession, deleteSession, updateSession },
+  lifecycle: { createSession, sendInitialPrompt, startWorktreeSession, deleteSession, updateSession },
   views: sessionViews,
   bots,
   workers,

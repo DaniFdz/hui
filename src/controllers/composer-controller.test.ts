@@ -529,7 +529,7 @@ test("a send from the composer stamps the trail's clock, and a refused one clear
   const conversationController = new ConversationController(host, {
     showError: () => {}, refreshSessions: async () => {}, paneCreating: () => false, paneCreationFailed: () => false,
     resetSession: () => {}, connectionLost: () => {}, adoptSnapshot: () => {}, adoptEvent: () => {},
-    statusChanged: () => {}, flushLaunchPrompt: () => {},
+    statusChanged: () => {},
   });
   conversationController.selected = { id: "s1", status: "idle" } as SessionView;
   const selected = { current: conversationController.selected };
@@ -605,21 +605,27 @@ test("a failed file-only send puts the file back in the composer", async () => {
   assert.deepEqual(notes.at(-1), "error:refused");
 });
 
-test("a launched session's first prompt waits for idle and returns to the composer if the start fails", async () => {
+test("a launched session's first prompt is the gateway's to send: its copy is dropped on idle and returns to the composer if the start fails", async () => {
   const selected = { current: { id: "s1", status: "starting" } as SessionView };
   const { controller } = composer(selected);
-  controller.pendingLaunchPrompt = "first";
-  controller.flushLaunchPrompt();
-  assert.equal(fake.prompts.length, 0);
+  controller.switchDraft(sessionDraftKey("s1"));
+  await settle();
+  const files = [megabytes(1, "notes.bin")];
+  controller.launchRestore = { prompt: "first", attachments: files };
   selected.current = { id: "s1", status: "idle" } as SessionView;
   controller.followStatus("idle");
-  assert.deepEqual(fake.prompts.map(({ text }) => text), ["first"]);
-  assert.equal(controller.pendingLaunchPrompt, "");
+  assert.deepEqual(fake.prompts, [], "the gateway sends the first prompt, so nothing goes from here");
+  assert.equal(controller.launchRestore, undefined, "the copy leaves once the runtime is idle");
+  assert.equal(controller.draft, "", "and nothing is put back in the composer");
 
-  controller.pendingLaunchPrompt = "second";
+  controller.launchRestore = { prompt: "second", attachments: files };
   controller.followStatus("error");
-  assert.equal(controller.draft, "second");
-  assert.equal(controller.pendingLaunchPrompt, "");
+  await settle();
+  assert.equal(controller.draft, "second", "a session that cannot start gives its prompt back");
+  assert.deepEqual(controller.attachments, files, "with its files");
+  assert.equal(controller.launchRestore, undefined, "and nothing is left to restore");
+  assert.deepEqual(fake.prompts, [], "nothing is sent either");
+  assert.deepEqual(fake.drafts.get(sessionDraftKey("s1")), { text: "second", attachments: files }, "the returned draft is stored");
 });
 
 test("rewinding works while the session runs and puts the message back in the composer, caret at its end", async () => {
@@ -797,22 +803,6 @@ test("a send holding restored oversize attachments posts nothing and reports the
   assert.deepEqual(controller.attachments, restored, "the files stay, merged in once and never duplicated");
 });
 
-test("a launch prompt the size check refuses comes back to the composer with its files", async () => {
-  const { controller, notes } = composer({ current: { id: "s1", status: "idle" } as SessionView });
-  controller.switchDraft(sessionDraftKey("s1"));
-  await settle();
-  const restored = [megabytes(9, "a.bin"), megabytes(9, "b.bin")];
-  controller.pendingLaunchPrompt = "first";
-  controller.pendingLaunchAttachments = restored;
-  controller.flushLaunchPrompt();
-  await settle();
-  assert.deepEqual(fake.prompts, [], "no request is built");
-  assert.deepEqual(notes, ["error:Attachments must be 16 MB or less in total. Larger files can go in the Files pane, which takes up to 2 GB each."]);
-  assert.equal(controller.draft, "first", "the launch prompt is not lost");
-  assert.deepEqual(controller.attachments.map(({ name }) => name), ["a.bin", "b.bin"]);
-  assert.equal(fake.drafts.get(sessionDraftKey("s1"))?.text, "first", "the restored draft is stored");
-});
-
 test("a pick that fails after the composer moved to another draft still reports it", async () => {
   const { controller, notes } = composer({ current: { id: "s1", status: "idle" } as SessionView });
   controller.switchDraft(sessionDraftKey("s1"));
@@ -827,20 +817,18 @@ test("a pick that fails after the composer moved to another draft still reports 
 
 const REFUSED_TOTAL = "error:Attachments must be 16 MB or less in total. Larger files can go in the Files pane, which takes up to 2 GB each.";
 
-/** Queues a launch prompt the size check refuses, with the files that are too large for one message. */
-function refusedLaunch(controller: ComposerController): readonly Attachment[] {
+/** Sends a prompt with the files that are too large for one message, which the size check refuses. */
+function refusedSend(controller: ComposerController): readonly Attachment[] {
   const files = [megabytes(9, "a.bin"), megabytes(9, "b.bin")];
-  controller.pendingLaunchPrompt = "first";
-  controller.pendingLaunchAttachments = files;
-  controller.flushLaunchPrompt();
+  controller.send("first", files);
   return files;
 }
 
-test("typing while a refused launch prompt is recovered keeps the typed text", async () => {
+test("typing while a refused send is recovered keeps the typed text", async () => {
   const { controller, notes } = composer({ current: { id: "s1", status: "idle" } as SessionView });
   controller.switchDraft(sessionDraftKey("s1"));
   await settle();
-  refusedLaunch(controller);
+  refusedSend(controller);
   // The operator goes on typing in the gap between the refusal and the recovered draft landing: what they type is
   // newer than the recovery, so it is what the composer keeps.
   controller.props().onDraftInput("first and then this");
@@ -851,12 +839,12 @@ test("typing while a refused launch prompt is recovered keeps the typed text", a
   assert.equal(fake.drafts.get(sessionDraftKey("s1"))?.text, "first and then this", "the newest draft is the stored one");
 });
 
-test("switching sessions while a refused launch prompt is recovered keeps it out of the new one", async () => {
+test("switching sessions while a refused send is recovered keeps it out of the new one", async () => {
   const selected = { current: { id: "s1", status: "idle" } as SessionView };
   const { controller, notes } = composer(selected);
   controller.switchDraft(sessionDraftKey("s1"));
   await settle();
-  const files = refusedLaunch(controller);
+  const files = refusedSend(controller);
   // The operator opens another conversation in the gap between the refusal and the recovered draft landing.
   selected.current = { id: "s2", status: "idle" } as SessionView;
   controller.switchDraft(sessionDraftKey("s2"));

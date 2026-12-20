@@ -1,7 +1,8 @@
 /**
  * `<hui-factory-new-lane-dialog>` in Node, which has no DOM, so its markup is read through the templates it draws: the
  * Worker picker's rows — Auto for the pool's own pick, this machine pinned as `local`, then the registry's remote
- * workers — and the lane request the chosen worker travels in.
+ * workers — the lane request the chosen worker travels in, the Folder that follows the chosen group and the gateway
+ * refusal a group change or a fresh open clears.
  */
 import assert from "node:assert/strict";
 import { test } from "vitest";
@@ -57,6 +58,41 @@ function pickers(element: FactoryNewLaneDialogElement): Map<string, PickerParams
   return new Map(drawn.map((params) => [params.label, params]));
 }
 
+/** The Folder input's value as drawn: the directory picker's own `.value=`, on the field named `cwd`. */
+function folderValue(element: FactoryNewLaneDialogElement): unknown {
+  let value: unknown;
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const child of node) walk(child);
+      return;
+    }
+    if (typeof node !== "object" || node === null) return;
+    const template = node as { strings?: readonly string[]; values?: readonly unknown[] };
+    if (!template.strings || !template.values) return;
+    if (template.strings.some((part) => part.includes('name="cwd"'))) {
+      template.strings.forEach((part, index) => {
+        if (part.endsWith(".value=")) value = template.values?.[index];
+      });
+    }
+    for (const child of template.values) walk(child);
+  };
+  walk(element.render());
+  return value;
+}
+
+/** The dialog opened on two groups, one with a folder of its own and one without. */
+function drawnOnTwoGroups(): FactoryNewLaneDialogElement {
+  const element = drawn({ groups: [{ name: "Sandbox", cwd: "/sandbox-repo" }, { name: "NoRepo" }] });
+  (element as unknown as { willUpdate(changed: Map<string, unknown>): void }).willUpdate(new Map([["open", false]]));
+  return element;
+}
+
+/** Submit the drawn form, as the send button would. */
+function submitForm(element: FactoryNewLaneDialogElement): void {
+  const submit = bound(element.render(), "@submit=").find((entry): entry is (event: unknown) => void => typeof entry === "function");
+  submit?.({ preventDefault: () => undefined });
+}
+
 test("the Worker rows are Auto for the pool's pick, this machine, then the registry's workers", () => {
   assert.deepEqual(laneWorkerOptions(REMOTE).map((option) => option.value), ["", "local", "pc-dani", "pc-dani-debian"]);
   assert.equal(laneWorkerOptions(REMOTE)[0]?.label, "Auto (pool picks)", "Auto is the pool's pick, not a group default");
@@ -80,15 +116,13 @@ test("the dialog offers Auto and this machine in its Worker picker, and submits 
   // The prompt the composer holds: a `@state` field a DOM `input` event would have set.
   (element as unknown as { prompt: string }).prompt = "Split the picker rows.";
   worker?.onChange?.("local");
-
-  const submit = bound(element.render(), "@submit=").find((entry): entry is (event: unknown) => void => typeof entry === "function");
-  submit?.({ preventDefault: () => undefined });
+  submitForm(element);
 
   assert.equal(requests.length, 1);
   assert.equal((requests[0] as { worker?: string }).worker, "local", "the pin the operator picked is the worker the lane starts on");
 
   worker?.onChange?.("");
-  submit?.({ preventDefault: () => undefined });
+  submitForm(element);
   assert.equal(requests.length, 2);
   assert.equal((requests[1] as { worker?: string }).worker, undefined, "Auto names no worker, so the pool picks one");
 });
@@ -112,4 +146,61 @@ test("the triggers run Group, Worker, Folder, and the folder asks that machine f
 
   worker?.onChange?.("");
   assert.deepEqual(asked.at(-1), ["/home/dani/Projects/HUI", undefined], "while Auto leaves the folder completion to this machine");
+});
+
+test("picking a group with no folder empties the Folder, so Start sends no folder", () => {
+  const element = drawnOnTwoGroups();
+  assert.equal(pickers(element).get("Group")?.value, "Sandbox", "the modal starts on the first group");
+  assert.equal(folderValue(element), "/sandbox-repo", "and on that group's own folder");
+
+  const requests: { group?: string; cwd?: string }[] = [];
+  element.onSubmitLane = (request) => void requests.push(request as { group?: string; cwd?: string });
+  (element as unknown as { prompt: string }).prompt = "Ship the folder fix.";
+
+  pickers(element).get("Group")?.onChange?.("NoRepo");
+  assert.equal(folderValue(element), "", "the previous group's folder does not travel with the new group");
+  submitForm(element);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]?.group, "NoRepo");
+  assert.equal("cwd" in (requests[0] ?? {}), false, "no folder is posted, so the gateway's own refusal names the group");
+});
+
+test("switching back refills the group's folder, and a folder the operator typed stays", () => {
+  const element = drawnOnTwoGroups();
+  pickers(element).get("Group")?.onChange?.("NoRepo");
+  assert.equal(folderValue(element), "");
+
+  pickers(element).get("Group")?.onChange?.("Sandbox");
+  assert.equal(folderValue(element), "/sandbox-repo", "the folder follows the group again");
+
+  // The Folder input's `@input` handler cannot be driven in Node (no DOM), so set what `#onDirectoryChange` sets: a
+  // folder typed by the operator is theirs.
+  const typed = element as unknown as { cwd: string; cwdEdited: boolean };
+  typed.cwd = "/typed/by/hand";
+  typed.cwdEdited = true;
+  pickers(element).get("Group")?.onChange?.("NoRepo");
+  assert.equal(folderValue(element), "/typed/by/hand", "a Group change never wipes the operator's own folder");
+});
+
+test("changing the group clears the gateway's refusal, and a later refusal still draws", () => {
+  const element = drawnOnTwoGroups();
+  element.error = "This group has no project directory. Set it in the group's New session defaults.";
+  assert.match(markup(element.render()), /factory-new-lane-error/u, "the gateway's refusal is drawn in the modal");
+
+  pickers(element).get("Group")?.onChange?.("NoRepo");
+  assert.doesNotMatch(markup(element.render()), /has no project directory/u, "a refusal about the group just left is cleared");
+  assert.doesNotMatch(markup(element.render()), /factory-new-lane-error/u);
+
+  element.error = "This group has no project directory. Set it in the group's New session defaults.";
+  assert.match(markup(element.render()), /has no project directory/u, "a second refusal is a fresh assignment and draws again");
+
+  // A dialog element remounted while the modal is open is committed with the controller's stale refusal, which the
+  // operator already dismissed: opening a modal has no refusal of its own.
+  const remounted = drawn({ groups: [{ name: "Sandbox", cwd: "/sandbox-repo" }, { name: "NoRepo" }] });
+  remounted.error = "This group has no project directory. Set it in the group's New session defaults.";
+  assert.match(markup(remounted.render()), /factory-new-lane-error/u, "the fresh element arrives carrying that refusal");
+  (remounted as unknown as { willUpdate(changed: Map<string, unknown>): void }).willUpdate(new Map([["open", false]]));
+  assert.doesNotMatch(markup(remounted.render()), /factory-new-lane-error/u, "and opening the modal drops it");
+  remounted.error = "This group has no project directory. Set it in the group's New session defaults.";
+  assert.match(markup(remounted.render()), /factory-new-lane-error/u, "a refusal set after the open still draws");
 });
