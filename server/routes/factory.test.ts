@@ -84,6 +84,39 @@ const dormant = normalizeSettings({ labs: { factory: false }, models: { primary:
 
 const exists = (path: string): Promise<boolean> => access(path).then(() => true, () => false);
 
+/** A second repository whose local `main` sits behind `origin/main` while the remote advertises `main` as its default
+ * branch: the shape of the operator's shared checkout, where a lane cut from the wrong base was reported. */
+async function staleMainRepository(): Promise<{ repository: string; localMain: string; originMain: string }> {
+  const dir = join(root, "stale-main");
+  const repository = join(dir, "repo");
+  const origin = join(dir, "origin.git");
+  await mkdir(repository, { recursive: true });
+  for (const args of [
+    ["init", "-q", "-b", "main"],
+    ["config", "user.email", "hui@example.invalid"],
+    ["config", "user.name", "HUI tests"],
+  ]) assert.equal((await runGit(repository, args)).code, 0, args.join(" "));
+  await writeFile(join(repository, "README.md"), "stale local main\n", "utf8");
+  assert.equal((await runGit(repository, ["add", "."])).code, 0);
+  assert.equal((await runGit(repository, ["commit", "-q", "-m", "stale local main"])).code, 0);
+  assert.equal((await runGit(dir, ["init", "-q", "--bare", origin])).code, 0);
+  assert.equal((await runGit(repository, ["remote", "add", "origin", origin])).code, 0);
+  assert.equal((await runGit(repository, ["push", "-q", "-u", "origin", "main"])).code, 0);
+  // The remote advertises its default branch, then moves ahead of the local `main` without the local branch following.
+  assert.equal((await runGit(repository, ["remote", "set-head", "origin", "main"])).code, 0);
+  assert.equal((await runGit(repository, ["checkout", "-q", "-b", "published"])).code, 0);
+  await writeFile(join(repository, "README.md"), "published later\n", "utf8");
+  assert.equal((await runGit(repository, ["add", "."])).code, 0);
+  assert.equal((await runGit(repository, ["commit", "-q", "-m", "published later"])).code, 0);
+  assert.equal((await runGit(repository, ["push", "-q", "origin", "published:main"])).code, 0);
+  assert.equal((await runGit(repository, ["fetch", "-q", "origin"])).code, 0);
+  assert.equal((await runGit(repository, ["checkout", "-q", "main"])).code, 0);
+  const localMain = (await runGit(repository, ["rev-parse", "main"])).stdout.trim();
+  const originMain = (await runGit(repository, ["rev-parse", "origin/main"])).stdout.trim();
+  assert.notEqual(localMain, originMain, "the fixture's local main is behind origin/main");
+  return { repository, localMain, originMain };
+}
+
 /** This machine and a connected worker `box`, plus a disconnected worker `off`. */
 const DEFAULT_WORKERS: readonly FactoryWorkerView[] = [
   { id: "local", name: "gateway-host", connected: true, cpuPercent: 10, memoryPercent: 20 },
@@ -402,6 +435,34 @@ test("creating a lane resolves its pipeline, picks a worker and checks out a fac
   assert.equal(pinned.worker, "local");
   assert.equal(pinned.worktree?.branch, "factory/lane-two");
   assert.equal(await exists(pinned.worktree!.path), true);
+});
+
+test("a lane with no baseRef is cut from origin/main, and a request baseRef still wins", async () => {
+  const { handle } = harness();
+  const { repository, localMain, originMain } = await staleMainRepository();
+
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", {
+    title: "Cut from the remote default",
+    prompt: "Do the work on the published base.",
+    cwd: repository,
+  })));
+  assert.ok(lane.worktree, "the default pipeline checks out a worktree");
+  const head = (await runGit(lane.worktree!.path, ["rev-parse", "HEAD"])).stdout.trim();
+  assert.equal(head, originMain, "a lane the request gave no base ref starts at origin/main");
+  assert.notEqual(head, localMain, "and not at the stale local main");
+
+  // A base ref the request names still wins over the gateway's default.
+  const pinned = createdLane(await handle(request("POST", "/__hui/factory/lanes", {
+    title: "Pinned to the local branch",
+    prompt: "Cut this one from the local main.",
+    cwd: repository,
+    baseRef: "main",
+  })));
+  assert.equal(
+    (await runGit(pinned.worktree!.path, ["rev-parse", "HEAD"])).stdout.trim(),
+    localMain,
+    "the request's own baseRef is honoured",
+  );
 });
 
 test("a lane started from a prompt alone derives its title from the prompt's first line", async () => {

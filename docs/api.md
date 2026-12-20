@@ -2135,7 +2135,14 @@ carrying the record as the ledger now reads it, still `pending` (or `dismissed` 
 
 The pipeline resolves from the built-in, user files and the repository's `.hui/factory.yaml`, a worker is selected
 from the pool (or validated when the request names one, which still requires the named pool to exist), and a
-`worktree: true` pipeline checks out a worktree unless `worktree: false` is sent. Answers `{ lane, decisions: [],
+`worktree: true` pipeline checks out a worktree unless `worktree: false` is sent. That checkout is cut from the
+request's `baseRef` when it names one, else from the group's stored `baseRef` when the group stored one and the lane
+is cut from the group's own directory (a group's Git choices describe its own directory, as `groupSessionDefaults`
+applies them), else from the repository's remote default branch — `origin/<default>` for the branch
+`refs/remotes/origin/HEAD` advertises while that ref resolves, which keeps the lane off the shared checkout's
+possibly stale local `main`; a repository that advertises no remote default, or advertises one that no longer
+resolves (a remote default branch deleted or renamed and pruned), falls back to a local `main`/`master`, the current
+branch or `HEAD`. Answers `{ lane, decisions: [],
 artifacts: [], draft? }` with the lane's full detail, and `draft` only when the request named one. 400 for a refused
 body (including a non-string or blank `cwd` or `prompt`, and a `draftId` over 200 characters), an invalid pipeline
 name, an unreadable repository or a worktree that cannot be made; 404 for an unknown draft; 409 for a draft that is not

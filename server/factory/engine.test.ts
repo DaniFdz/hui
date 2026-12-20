@@ -9,6 +9,7 @@ import { FactoryStore } from "./store.ts";
 import {
   FACTORY_IDLE_BUDGET_MS,
   FactoryWorktreeRiskError,
+  chooseLaneBaseRef,
   chooseLanePipeline,
   chooseLanePool,
   chooseLaneWorktree,
@@ -146,6 +147,8 @@ async function setup(options: SetupOptions = {}) {
   };
 
   const removed: Array<{ repository: string; path: string; branch: string; force?: boolean; keepBranch?: boolean }> = [];
+  /** Every `create` call's options, so a test can prove which base ref (if any) reached the worktrees port. */
+  const created: Array<{ repository: string; title: string; branchName?: string; baseRef?: string; branchPrefix?: string }> = [];
   const rolledBack: string[] = [];
   let inspectResult: FactoryLaneWorktreeInspection | undefined;
   let removeError: Error | undefined;
@@ -155,17 +158,20 @@ async function setup(options: SetupOptions = {}) {
   });
   const worktrees: FactoryWorktreePort & {
     removed: typeof removed;
+    created: typeof created;
     rolledBack: typeof rolledBack;
     setInspect(result: FactoryLaneWorktreeInspection | undefined): void;
     setRemoveError(error: Error | undefined): void;
     inspectOptions(options: { repository: string; path: string; branch: string }): FactoryLaneWorktreeInspection;
   } = {
     removed,
+    created,
     rolledBack,
     setInspect(result) { inspectResult = result; },
     setRemoveError(error) { removeError = error; },
     inspectOptions: cleanInspection,
     create: async (options) => {
+      created.push({ ...options });
       wtSeq += 1;
       const path = join(worktreesDir, `wt-${wtSeq}`);
       await mkdir(path, { recursive: true });
@@ -335,6 +341,29 @@ test("the pure resolvers pick the pipeline, pool and worktree with the documente
   assert.equal(chooseLaneWorktree({ pipeline: false, request: true }), false);
   assert.equal(chooseLaneWorktree({ pipeline: true, request: true }), true);
 
+  assert.equal(chooseLaneBaseRef({}), undefined);
+  assert.equal(
+    chooseLaneBaseRef({ request: "origin/main", group: "origin/release", repoDir: "/repo", groupRepoDir: "/repo" }),
+    "origin/main",
+    "the request's own base ref wins over the group's",
+  );
+  assert.equal(
+    chooseLaneBaseRef({ group: "origin/release", repoDir: "/repo", groupRepoDir: "/repo" }),
+    "origin/release",
+    "the group's stored base ref applies to its own directory",
+  );
+  assert.equal(
+    chooseLaneBaseRef({ group: "origin/release", repoDir: "/other", groupRepoDir: "/repo" }),
+    undefined,
+    "another directory takes no group base ref",
+  );
+  assert.equal(chooseLaneBaseRef({ group: "origin/release", repoDir: "/repo" }), undefined);
+  assert.equal(
+    chooseLaneBaseRef({ request: "  ", group: "origin/release", repoDir: "/repo", groupRepoDir: "/repo" }),
+    "origin/release",
+    "a blank request base ref names nothing",
+  );
+
   assert.equal(storeArtifactKind("spec"), "plan");
   assert.equal(storeArtifactKind("log"), "test-report");
   assert.equal(storeArtifactKind("diff"), "diff");
@@ -435,6 +464,44 @@ test("an operator's per-node route override flows into the leader wrapper and th
   assert.match(delivered.text, /Run it on `route: "reviewer"`\./u, "the wrapper names the override, not the stage's own route");
   assert.equal(delivered.text.includes('`route: "worker"`'), false, "the pipeline's route does not leak past the override");
   assert.match(delivered.text, /Route: reviewer/u, "the node brief carries the overridden route");
+});
+
+/** A harness with one session group `ops` whose own directory is the lane's repository, and `baseRef` stored on it
+ * when a test gives one. The group is added after `setup` so it can name the harness's own resolved repository. */
+async function groupRepoHarness(baseRef: string | undefined): Promise<Harness> {
+  const groups: SessionGroupConfig[] = [];
+  const harness = await setup({ groups });
+  groups.push({ label: "ops", cwd: harness.repoDir, ...(baseRef !== undefined ? { baseRef } : {}) });
+  return harness;
+}
+
+test("a lane's worktree base is the request's, else the group's for its own directory, else nothing", async () => {
+  const fromGroup = await groupRepoHarness("origin/release");
+  await startLane(fromGroup, { group: "ops", worktree: true });
+  assert.equal(
+    fromGroup.worktrees.created.at(-1)?.baseRef,
+    "origin/release",
+    "the group's stored baseRef reaches the worktrees port when the lane is cut from the group's own directory",
+  );
+
+  const requested = await groupRepoHarness("origin/release");
+  await startLane(requested, { group: "ops", worktree: true, baseRef: "origin/main" });
+  assert.equal(requested.worktrees.created.at(-1)?.baseRef, "origin/main", "the request's baseRef beats the group's");
+
+  // A group's Git choices describe its own directory, so a lane cut from another folder takes neither base ref.
+  const elsewhere = await groupRepoHarness("origin/release");
+  await startLane(elsewhere, { group: "ops", worktree: true, cwd: elsewhere.dir });
+  const elsewhereCreate = elsewhere.worktrees.created.at(-1);
+  assert.ok(elsewhereCreate !== undefined, "the lane cut from another directory still created its worktree");
+  assert.equal(elsewhereCreate.baseRef, undefined, "another directory gets no group base ref");
+
+  const unnamed = await groupRepoHarness(undefined);
+  await startLane(unnamed, { group: "ops", worktree: true });
+  assert.equal(
+    unnamed.worktrees.created.at(-1) === undefined ? true : "baseRef" in unnamed.worktrees.created.at(-1)!,
+    false,
+    "neither layer naming one leaves the base to the worktrees layer, which cuts the lane from the remote default",
+  );
 });
 
 test("starting a lane cuts a worktree by default and rolls it back when the store refuses the lane", async () => {

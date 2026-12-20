@@ -400,6 +400,26 @@ export function chooseLaneWorktree(input: { request?: boolean; groupFactory?: bo
 }
 
 /**
+ * The base ref a lane's worktree is cut from, or nothing when neither layer names one: the run's own when it names
+ * one, else the group's stored `baseRef` when the lane is cut from the group's own directory (a group's Git choices
+ * describe its own directory, the rule `groupSessionDefaults` applies), else undefined — which leaves the worktrees
+ * layer to cut the lane from the repository's remote default branch. Both directories are the ones the engine
+ * already resolved, so `~/Projects/HUI/` and its expansion compare equal; a blank value names nothing at any layer.
+ */
+export function chooseLaneBaseRef(input: {
+  request?: string;
+  group?: string;
+  repoDir?: string;
+  groupRepoDir?: string;
+}): string | undefined {
+  const requested = input.request?.trim();
+  if (requested) return requested;
+  const group = input.group?.trim();
+  if (!group || input.repoDir === undefined || input.groupRepoDir === undefined) return undefined;
+  return input.repoDir === input.groupRepoDir ? group : undefined;
+}
+
+/**
  * Whether the Software Factory preview is on: `Settings → Labs → labs.factory`. Every gateway-side Factory action
  * the engine and the shepherd settle hook take reads this, so turning the preview off stops recovery, stalls, the
  * settle hook and the agent tools, not only the HTTP routes. A Settings read that fails counts as off.
@@ -950,10 +970,12 @@ export class FactoryEngine {
    * the request's own `cwd`, else the group's `factory.cwd`, else the group's `cwd`; a group that names none of them
    * refuses with `GROUP_PROJECT_MISSING`. Whichever names it, the folder is resolved as a session's working directory
    * is (`~` and a relative path against the home folder) and refused 400 `No such directory: <path>` when it is not an
-   * existing directory on this machine, before a worker is picked or a worktree is cut. A leader that cannot be started
-   * leaves the lane at `waiting_decision` with an escalation card naming the failure; a first brief the leader's
-   * conversation refuses is recorded as a lane note and still answers the started lane, which the stall clock then
-   * drives.
+   * existing directory on this machine, before a worker is picked or a worktree is cut. The worktree is cut from the
+   * request's `baseRef`, else the group's stored one while the lane is cut from the group's own directory, else the
+   * repository's remote default branch (`chooseLaneBaseRef`, then `createLaneWorktree`). A leader that cannot be
+   * started leaves the lane at `waiting_decision` with an escalation card naming the failure; a first brief the
+   * leader's conversation refuses is recorded as a lane note and still answers the started lane, which the stall
+   * clock then drives.
    */
   async startLane(input: FactoryStartLaneInput): Promise<FactoryStartLaneResult> {
     const settings = await this.#deps.settings();
@@ -968,6 +990,19 @@ export class FactoryEngine {
     const namedRepo = namedDir(input.cwd) ?? namedDir(groupFactory?.cwd) ?? namedDir(groupConfig?.cwd);
     if (namedRepo === undefined) throw new FactoryValidationError(GROUP_PROJECT_MISSING);
     const repoDir = await existingRepoDir(namedRepo);
+    // A group's stored `baseRef` describes the group's own directory, so it lends its base only to a lane cut from
+    // that directory; a request's own `baseRef` wins over it, and neither leaves the worktrees layer to default.
+    const groupCwd = namedDir(groupConfig?.cwd);
+    const groupBaseRef = namedDir(groupConfig?.baseRef);
+    const groupRepoDir = groupCwd === undefined || groupBaseRef === undefined
+      ? undefined
+      : await existingDirectory(groupCwd).catch(() => undefined);
+    const baseRef = chooseLaneBaseRef({
+      ...(input.baseRef !== undefined ? { request: input.baseRef } : {}),
+      ...(groupBaseRef !== undefined ? { group: groupBaseRef } : {}),
+      ...(groupRepoDir !== undefined ? { groupRepoDir } : {}),
+      repoDir,
+    });
     const pipelineName = chooseLanePipeline({ ...(input.pipeline ? { request: input.pipeline } : {}), ...(groupFactory?.pipeline ? { groupFactory: groupFactory.pipeline } : {}), ...(binding?.pipeline ? { binding: binding.pipeline } : {}) });
     const pipeline: FactoryPipeline = await resolvePipeline({
       ...(pipelineName !== undefined ? { name: pipelineName } : {}),
@@ -1019,7 +1054,7 @@ export class FactoryEngine {
         repository: repoDir,
         title: input.title,
         ...(input.branchName !== undefined ? { branchName: input.branchName } : {}),
-        ...(input.baseRef !== undefined ? { baseRef: input.baseRef } : {}),
+        ...(baseRef !== undefined ? { baseRef } : {}),
       });
     }
     const worktree: FactoryLaneWorktree | undefined = created ? { path: created.path, branch: created.branch, repository: repoDir } : undefined;
