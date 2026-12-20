@@ -3,17 +3,23 @@
  * would lose work.
  *
  * This wraps `git/worktrees.ts` rather than reimplementing git: a lane's checkout is created with the same rollback
- * contract a new session's is, on a `factory/` branch unless told otherwise. Inspection reads only (`status
- * --porcelain`, `rev-list --count --not --remotes`, and `rev-parse --verify` for the branch a missing checkout left
- * behind), and removal refuses to touch a dirty or unpushed worktree unless the caller forces it, so a lane cleanup
- * can never be the thing that loses a change. A checkout whose directory is already gone is still inspected: its
- * branch may still carry commits no remote has, and removing the lane then prunes the stale worktree metadata and
- * deletes that branch instead of leaving it behind — unless the caller passes `keepBranch`, which keeps the local
- * branch for a lane that opened no pull request while still removing the checkout.
+ * contract a new session's is, on a `factory/` branch unless told otherwise, and cut from the base the caller names
+ * or, when it names none, from the branch the repository publishes as its remote default (`origin/<default>`) as long
+ * as that ref resolves — in a stale shared checkout that is the published base rather than the local branch checked
+ * out there, which can sit hundreds of commits behind. A repository that advertises no remote default, or advertises
+ * one that no longer resolves, falls back the way `inspectGitCheckout` prefers: a local `main`/`master`, then the
+ * current branch, then `HEAD`, so a dangling `refs/remotes/origin/HEAD` never stops a lane from starting.
+ * Inspection reads only (`status --porcelain`, `rev-list --count --not --remotes`, and `rev-parse --verify` for the
+ * branch a missing checkout left behind), and removal refuses to touch a dirty or unpushed worktree unless the
+ * caller forces it, so a lane cleanup can never be the thing that loses a change. A checkout whose directory is
+ * already gone is still inspected: its branch may still carry commits no remote has, and removing the lane then
+ * prunes the stale worktree metadata and deletes that branch instead of leaving it behind — unless the caller
+ * passes `keepBranch`, which keeps the local branch for a lane that opened no pull request while still removing the
+ * checkout.
  */
 import { stat } from "node:fs/promises";
 
-import { createSessionWorktree, removeSessionWorktree, runGit } from "../git/worktrees.ts";
+import { createSessionWorktree, inspectGitCheckout, removeSessionWorktree, runGit } from "../git/worktrees.ts";
 import type { GitRunner } from "../git/worktrees.ts";
 import type { FactoryLaneWorktree } from "./state-machine.ts";
 
@@ -67,8 +73,34 @@ async function branchExists(git: GitRunner, repository: string, branch: string):
 }
 
 /**
+ * The base ref a lane's worktree is cut from when the caller names none, tried in order: `origin/<default>` for the
+ * branch the repository advertises through `refs/remotes/origin/HEAD` when that ref resolves; what
+ * `inspectGitCheckout` prefers, a local `main`/`master` or the current branch, when the advertised ref resolves to
+ * nothing or the repository advertises none; the current branch; and `HEAD`. A local branch of the same name is
+ * deliberately not preferred while the advertised ref resolves — in a shared checkout local `main` can sit hundreds
+ * of commits behind `origin/main`, which is exactly the stale base a lane must not start from. Every candidate is
+ * verified to resolve, because `inspectGitCheckout`'s own default names the same unresolvable `origin/<default>`
+ * while `refs/remotes/origin/HEAD` dangles at a remote default branch that was deleted or renamed and pruned; handing
+ * that to `createSessionWorktree` would refuse every lane in the repository.
+ */
+async function defaultLaneBaseRef(repository: string, git: GitRunner): Promise<string> {
+  const resolves = async (ref: string): Promise<boolean> =>
+    (await git(repository, ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`])).code === 0;
+  const head = await git(repository, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
+  const remoteDefault = head.code === 0 ? head.stdout.trim().replace(/^origin\//u, "") : "";
+  if (remoteDefault && await resolves(`origin/${remoteDefault}`)) return `origin/${remoteDefault}`;
+  const checkout = await inspectGitCheckout(repository, git);
+  for (const candidate of [checkout.defaultBranch, checkout.headBranch]) {
+    if (candidate && await resolves(candidate)) return candidate;
+  }
+  return "HEAD";
+}
+
+/**
  * Create a lane's own worktree and branch: `branchPrefix` defaults to `factory/` and `branchName` defaults to the
- * lane's title. The returned rollback removes the worktree and branch if the lane is never registered.
+ * lane's title, and a base ref the caller names wins over the repository's remote default branch, which is the base
+ * when the caller names none (`defaultLaneBaseRef`). The returned rollback removes the worktree and branch if the
+ * lane is never registered.
  */
 export async function createLaneWorktree(options: {
   repository: string;
@@ -79,12 +111,14 @@ export async function createLaneWorktree(options: {
   root?: string;
   git?: GitRunner;
 }): Promise<FactoryLaneWorktreeCreation> {
+  const git = options.git ?? runGit;
+  const baseRef = options.baseRef?.trim() || await defaultLaneBaseRef(options.repository, git);
   const created = await createSessionWorktree({
     sourceDirectory: options.repository,
     title: options.title,
     branchPrefix: options.branchPrefix ?? FACTORY_BRANCH_PREFIX,
+    baseRef,
     ...(options.branchName !== undefined ? { branchName: options.branchName } : {}),
-    ...(options.baseRef !== undefined ? { baseRef: options.baseRef } : {}),
     ...(options.root !== undefined ? { root: options.root } : {}),
     ...(options.git !== undefined ? { git: options.git } : {}),
   });

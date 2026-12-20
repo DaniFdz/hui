@@ -53,6 +53,138 @@ async function workspace(): Promise<{
   };
 }
 
+/** A repository whose local `main` has fallen behind `origin/main` while the remote advertises `main` as its
+ * default branch: the shape of a shared checkout whose local branches nobody refreshed, which is where a lane cut
+ * from the wrong base was reported. */
+async function staleLocalMainWorkspace(): Promise<{
+  repository: string;
+  root: string;
+  localMain: string;
+  originMain: string;
+  cleanup: () => Promise<void>;
+}> {
+  const dir = await mkdtemp(join(tmpdir(), "hui-factory-stale-main-"));
+  const repository = join(dir, "repo");
+  const origin = join(dir, "origin.git");
+  const root = join(dir, "worktrees");
+  await mkdir(repository, { recursive: true });
+  for (const args of [
+    ["init", "-q", "-b", "main"],
+    ["config", "user.email", "hui@example.invalid"],
+    ["config", "user.name", "HUI tests"],
+  ]) assert.equal((await runGit(repository, args)).code, 0, args.join(" "));
+  await writeFile(join(repository, "README.md"), "stale local main\n", "utf8");
+  assert.equal((await runGit(repository, ["add", "."])).code, 0);
+  assert.equal((await runGit(repository, ["commit", "-q", "-m", "stale local main"])).code, 0);
+  assert.equal((await runGit(dir, ["init", "-q", "--bare", origin])).code, 0);
+  assert.equal((await runGit(repository, ["remote", "add", "origin", origin])).code, 0);
+  assert.equal((await runGit(repository, ["push", "-q", "-u", "origin", "main"])).code, 0);
+  // The remote advertises its default branch, then moves ahead of the local `main` without the local branch
+  // following it: local `main` stays where it was published, `origin/main` carries the newer commit.
+  assert.equal((await runGit(repository, ["remote", "set-head", "origin", "main"])).code, 0);
+  assert.equal((await runGit(repository, ["checkout", "-q", "-b", "published"])).code, 0);
+  await writeFile(join(repository, "README.md"), "published later\n", "utf8");
+  assert.equal((await runGit(repository, ["add", "."])).code, 0);
+  assert.equal((await runGit(repository, ["commit", "-q", "-m", "published later"])).code, 0);
+  assert.equal((await runGit(repository, ["push", "-q", "origin", "published:main"])).code, 0);
+  assert.equal((await runGit(repository, ["fetch", "-q", "origin"])).code, 0);
+  assert.equal((await runGit(repository, ["checkout", "-q", "main"])).code, 0);
+  const localMain = (await runGit(repository, ["rev-parse", "main"])).stdout.trim();
+  const originMain = (await runGit(repository, ["rev-parse", "origin/main"])).stdout.trim();
+  assert.notEqual(localMain, originMain, "the fixture's local main is behind origin/main");
+  return { repository, root, localMain, originMain, cleanup: () => rm(dir, { recursive: true, force: true }) };
+}
+
+/** A repository whose `refs/remotes/origin/HEAD` dangles: the remote's default branch was deleted and the refresh
+ * pruned it, while the local checkout kept no branch of that name, so the advertised `origin/<default>` resolves to
+ * nothing. Git leaves the symbolic ref behind in exactly this state, and every lane in that repository still has to
+ * start. */
+async function danglingOriginHeadWorkspace(): Promise<{
+  repository: string;
+  root: string;
+  feature: string;
+  cleanup: () => Promise<void>;
+}> {
+  const dir = await mkdtemp(join(tmpdir(), "hui-factory-dangling-origin-head-"));
+  const repository = join(dir, "repo");
+  const origin = join(dir, "origin.git");
+  const root = join(dir, "worktrees");
+  await mkdir(repository, { recursive: true });
+  for (const args of [
+    ["init", "-q", "-b", "main"],
+    ["config", "user.email", "hui@example.invalid"],
+    ["config", "user.name", "HUI tests"],
+  ]) assert.equal((await runGit(repository, args)).code, 0, args.join(" "));
+  await writeFile(join(repository, "README.md"), "default branch to be renamed\n", "utf8");
+  assert.equal((await runGit(repository, ["add", "."])).code, 0);
+  assert.equal((await runGit(repository, ["commit", "-q", "-m", "default branch to be renamed"])).code, 0);
+  assert.equal((await runGit(dir, ["init", "-q", "--bare", origin])).code, 0);
+  assert.equal((await runGit(repository, ["remote", "add", "origin", origin])).code, 0);
+  assert.equal((await runGit(repository, ["push", "-q", "-u", "origin", "main"])).code, 0);
+  assert.equal((await runGit(repository, ["remote", "set-head", "origin", "main"])).code, 0);
+  // The shared checkout sits on `feature`. The remote renames its default branch `main` -> `trunk`, and the refresh
+  // prunes `origin/main` without touching `refs/remotes/origin/HEAD`, which still points at the deleted branch.
+  assert.equal((await runGit(repository, ["checkout", "-q", "-b", "feature"])).code, 0);
+  await writeFile(join(repository, "README.md"), "work in progress on feature\n", "utf8");
+  assert.equal((await runGit(repository, ["add", "."])).code, 0);
+  assert.equal((await runGit(repository, ["commit", "-q", "-m", "work in progress on feature"])).code, 0);
+  assert.equal((await runGit(repository, ["checkout", "-q", "-b", "trunk"])).code, 0);
+  await writeFile(join(repository, "README.md"), "renamed default\n", "utf8");
+  assert.equal((await runGit(repository, ["add", "."])).code, 0);
+  assert.equal((await runGit(repository, ["commit", "-q", "-m", "renamed default"])).code, 0);
+  assert.equal((await runGit(repository, ["push", "-q", "origin", "trunk"])).code, 0);
+  assert.equal((await runGit(origin, ["branch", "-D", "main"])).code, 0);
+  assert.equal((await runGit(repository, ["fetch", "-q", "--prune", "origin"])).code, 0);
+  assert.equal((await runGit(repository, ["checkout", "-q", "feature"])).code, 0);
+  assert.equal((await runGit(repository, ["branch", "-D", "main"])).code, 0);
+  const feature = (await runGit(repository, ["rev-parse", "feature"])).stdout.trim();
+  // The fixture is the dangling shape only when the advertised default still names the deleted branch and neither it
+  // nor a local branch of that name resolves.
+  assert.equal(
+    (await runGit(repository, ["symbolic-ref", "refs/remotes/origin/HEAD"])).stdout.trim(),
+    "refs/remotes/origin/main",
+    "the fixture keeps origin/HEAD pointing at the deleted default branch",
+  );
+  assert.notEqual((await runGit(repository, ["rev-parse", "--verify", "--quiet", "origin/main"])).code, 0);
+  assert.notEqual((await runGit(repository, ["rev-parse", "--verify", "--quiet", "refs/heads/main"])).code, 0);
+  return { repository, root, feature, cleanup: () => rm(dir, { recursive: true, force: true }) };
+}
+
+test("a lane still starts from the current branch when origin/HEAD dangles at a deleted remote default", async () => {
+  const { repository, root, feature, cleanup } = await danglingOriginHeadWorkspace();
+  try {
+    const lane = await createLaneWorktree({ repository, title: "Fix the login form", root });
+    const laneHead = (await runGit(lane.path, ["rev-parse", "HEAD"])).stdout.trim();
+    assert.equal(
+      laneHead,
+      feature,
+      "the lane is cut from the branch the checkout is on, not an unresolvable origin/main",
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a lane with no baseRef is cut from the advertised remote default branch, not the stale local main", async () => {
+  const { repository, root, localMain, originMain, cleanup } = await staleLocalMainWorkspace();
+  try {
+    const lane = await createLaneWorktree({ repository, title: "Fix the login form", root });
+    const laneHead = (await runGit(lane.path, ["rev-parse", "HEAD"])).stdout.trim();
+    assert.equal(laneHead, originMain, "the lane starts at origin/main");
+    assert.notEqual(laneHead, localMain, "and not at the stale local main");
+
+    // A base ref the caller names still cuts exactly what it names, even when that is the stale local branch.
+    const pinned = await createLaneWorktree({ repository, title: "Pinned to local main", baseRef: "main", root });
+    assert.equal(
+      (await runGit(pinned.path, ["rev-parse", "HEAD"])).stdout.trim(),
+      localMain,
+      "an explicit baseRef is still honoured",
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
 test("a lane's worktree is checked out on a factory/ branch with a rollback that removes it again", async () => {
   const { dir, repository, root, branch, path, cleanup } = await workspace();
   try {
