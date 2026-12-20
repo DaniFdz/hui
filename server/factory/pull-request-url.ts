@@ -1,0 +1,24 @@
+/**
+ * The one shape the Software Factory accepts for a pull request: an https GitHub pull request URL. The shepherd
+ * watcher's command and `gh pr ready`/`gh pr merge` run only against a URL of that shape, so validation lives in one
+ * place that both read it — the watcher glue (`shepherd.ts`) and the GitHub writes an answered card can run
+ * (`github-actions.ts`) — and the label a card or a lane note shows for one (`owner/repo#number`) is the same read.
+ */
+const GITHUB_PR_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[0-9]+$/u;
+
+/** Whether a string is an https GitHub pull request URL: the only pull request a Factory watcher or write accepts. */
+export function isPullRequestUrl(url: string): boolean {
+  return GITHUB_PR_URL.test(url.trim());
+}
+
+function clip(value: string, max: number): string {
+  const clean = value.trim();
+  if (clean.length <= max) return clean;
+  return max <= 1 ? clean.slice(0, max) : `${clean.slice(0, max - 1).trimEnd()}…`;
+}
+
+/** The `owner/repo#number` a GitHub pull request URL names, or the URL itself when it cannot be read. */
+export function pullRequestLabel(prUrl: string): string {
+  const match = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/([0-9]+)$/u.exec(prUrl.trim());
+  return match ? `${match[1]}#${match[2]}` : clip(prUrl, 200);
+}

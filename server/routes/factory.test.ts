@@ -59,6 +59,7 @@ import { normalizeSettings, type Settings } from "../hui-settings.ts";
 import type { FactoryActiveLane, FactoryWorkerView } from "../factory/worker-pools.ts";
 import { SessionBusyError } from "../sessions/live-sessions.ts";
 import type { FactorySessionDelivery } from "../factory/engine.ts";
+import type { FactoryGitHubPort } from "../factory/github-actions.ts";
 import type { runPiUtilityPrompt } from "../runtimes/pi.ts";
 
 const root = await mkdtemp(join(tmpdir(), "hui-factory-routes-"));
@@ -152,6 +153,8 @@ type HarnessOptions = {
   deliver?: (sessionId: string, text: string) => Promise<FactorySessionDelivery>;
   /** One session's registry record by id: the parent links the engine walks to recognise a lane's worker session. */
   sessionOf?: (sessionId: string) => Promise<{ parentId?: string; createdAt?: string } | undefined>;
+  /** The GitHub port a card's option action runs through; absent leaves the gateway with no GitHub actions. */
+  github?: FactoryGitHubPort;
 };
 
 let counter = 0;
@@ -224,6 +227,7 @@ function harness(options: HarnessOptions = {}) {
     workerStats: async () => stats,
     run,
     readSessionGroups: async () => options.groups ?? [],
+    ...(options.github !== undefined ? { github: options.github } : {}),
     factoryDir: dir,
     workersFile: join(dir, "workers.yaml"),
     ...(options.now !== undefined ? { now: options.now } : {}),
@@ -2231,4 +2235,54 @@ test("General Chief, the crew and the memory file answer their own status with L
     assert.match(body.error, /labs\.factory/u, `${method} ${path} names the setting`);
   }
   assert.deepEqual(off.conversations, [], "the gate answers before the path is read, so Chief opens no conversation");
+});
+
+test("answering a card whose option names a GitHub action runs it and reports it in the response", async () => {
+  const calls: Array<{ action: string; prUrl: string }> = [];
+  let result: { ok: true; state: string; draft: boolean; merged: boolean } | { ok: false; error: string } = {
+    ok: true, state: "MERGED", draft: false, merged: true,
+  };
+  const { handle, store } = harness({ github: { perform: async (input) => { calls.push({ ...input }); return result; } } });
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Merge the PR", prompt: "Ship it.", cwd: repo, worktree: false })));
+  const prUrl = "https://github.com/acme/widgets/pull/42";
+  await store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: prUrl });
+  const card = await store.raiseDecision({
+    laneId: lane.id,
+    kind: "escalation",
+    impact: { headline: "Merge the pull request?", detail: "Green and approved." },
+    options: [
+      { id: "approve-merge", label: "Approve and merge", recommended: true, action: "merge" },
+      { id: "keep-waiting", label: "Keep waiting" },
+    ],
+  });
+
+  const response = await handle(request("POST", `/__hui/factory/decisions/${card.id}/answer`, { optionId: "approve-merge" }));
+  assert.equal(response?.status, 200);
+  expectSchema(FactoryAnswerDecisionResponse, response?.body);
+  const body = response!.body as FactoryAnswerDecisionResponse;
+  assert.deepEqual(calls, [{ action: "merge", prUrl }]);
+  assert.deepEqual(body.action, {
+    action: "merge", ok: true, prUrl, pullRequest: "acme/widgets#42", state: "MERGED", draft: false, merged: true,
+  });
+  assert.equal(body.lane.status, "running");
+  assert.equal(body.delivery?.delivered, false, "a merged pull request sends no stage brief");
+
+  // A refused write is reported in the same shape, and the answer stands.
+  const second = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Refused merge", prompt: "Ship it too.", cwd: repo, worktree: false })));
+  await store.recordArtifact({ laneId: second.id, kind: "pr", label: "Pull request", href: prUrl });
+  const refusedCard = await store.raiseDecision({
+    laneId: second.id,
+    kind: "escalation",
+    impact: { headline: "Merge it?", detail: "Green." },
+    options: [{ id: "approve-merge", label: "Approve and merge", recommended: true, action: "merge" }],
+  });
+  result = { ok: false, error: "Pull request acme/widgets#42 is not mergeable." };
+  const refusedBody = await handle(request("POST", `/__hui/factory/decisions/${refusedCard.id}/answer`, { optionId: "approve-merge" }));
+  assert.equal(refusedBody?.status, 200);
+  expectSchema(FactoryAnswerDecisionResponse, refusedBody?.body);
+  const refusedAnswer = refusedBody!.body as FactoryAnswerDecisionResponse;
+  assert.equal(refusedAnswer.decision.status, "answered");
+  assert.equal(refusedAnswer.action?.ok, false);
+  assert.match(refusedAnswer.action?.error ?? "", /not mergeable/u);
+  assert.equal(refusedAnswer.delivery?.delivered, true, "a refused write leaves the lane resuming as usual");
 });

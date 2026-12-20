@@ -1563,3 +1563,29 @@ test("draftPreview collapses whitespace, leaves short specs intact, and clips lo
   assert.equal(preview, `${"a".repeat(FACTORY_DRAFT_PREVIEW_LIMIT - 1)}…`, "trailing spaces before the ellipsis are trimmed");
   assert.ok(preview.length <= FACTORY_DRAFT_PREVIEW_LIMIT + 1);
 });
+
+test("a card option may name the GitHub action it runs, and any other action is refused", () => {
+  const h = harness();
+  const card = raiseDecision(h.state, {
+    laneId: h.lane.id,
+    kind: "escalation",
+    impact: { headline: "Merge the pull request?", detail: "The checks are green." },
+    options: [
+      { id: "approve-merge", label: "Approve and merge", recommended: true, action: "merge" },
+      { id: "ready-only", label: "Mark ready only", action: "mark-ready" },
+      { id: "keep-waiting", label: "Keep waiting" },
+    ],
+  }, h.ctx).value;
+  assert.equal(card.options[0]!.action, "merge");
+  assert.equal(card.options[1]!.action, "mark-ready");
+  assert.equal(card.options[2]!.action, undefined, "an option with no GitHub step carries no action");
+
+  assert.throws(
+    () => raiseDecision(h.state, {
+      laneId: h.lane.id,
+      impact: { headline: "Bad action", detail: "Not a GitHub action." },
+      options: [{ id: "go", label: "Go", action: "delete-branch" as never }],
+    }, h.ctx),
+    (error: unknown) => error instanceof FactoryValidationError && /action must be one of mark-ready, merge/u.test(error.message),
+  );
+});

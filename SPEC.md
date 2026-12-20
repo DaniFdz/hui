@@ -6794,3 +6794,26 @@ of that decision stands.
   conversation as an ordinary session.
 
 Full contract: [docs/factory-spec.md](docs/factory-spec.md#the-lane-leader-and-takeover).
+
+### A Factory card's answer does the GitHub step, so the lane stops asking for clicks (2026-12-20)
+
+The operator answered four Software Factory cards whose recommended option was the approval to merge — `approve-merge`,
+`merge-on-github` twice, `merged-on-github` — and none of them produced GitHub activity: each re-run of the lane's
+shepherd found the pull request still a draft, asked the operator to click **Mark ready** and **Merge** on GitHub again,
+and the lane never ended. The lane's answer is the operator's click. This is a correction to
+[Software Factory (Preview)](#software-factory-preview-is-an-autonomous-spec-to-pr-workspace-2026-12-15); the rest of
+that decision stands.
+
+- **An option names the GitHub action it stands for.** A Decision Inbox option may carry `action: "mark-ready"` or
+  `action: "merge"` (any other value is refused). Answering that option makes the gateway run the write on the lane's
+  pull request — its newest `pr` artifact — through the operator's own GitHub CLI: `gh pr view` first, `gh pr ready` when
+  it is still a draft, then `gh pr merge --squash --delete-branch` for a merge, then `gh pr view` again, where only
+  `MERGED` counts as merged. The lane itself never runs either command, and a card never asks the operator to click on
+  GitHub: the approving option's answer is the click.
+- **The answer is recorded first, and reports what GitHub said.** The response carries `action` — which action ran on
+  which pull request, whether GitHub took it, and the state it reports or the reason it refused — the Control Room's
+  action banner says the pull request was marked ready, merged or why GitHub would not, and the lane keeps the outcome
+  as a note. A refused write leaves the answer recorded and the lane carrying on; a merge that went through sends no
+  stage brief, because the shepherd watcher closes the lane when it reports the merge.
+
+Full contract: [docs/factory-spec.md](docs/factory-spec.md#what-the-gateway-enforces).

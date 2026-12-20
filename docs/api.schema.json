@@ -7343,6 +7343,9 @@
         },
         "delivery": {
           "$ref": "#/$defs/FactoryDecisionAnswerDelivery"
+        },
+        "action": {
+          "$ref": "#/$defs/FactoryDecisionActionOutcome"
         }
       }
     },
@@ -8141,6 +8144,48 @@
         }
       }
     },
+    "FactoryDecisionActionOutcome": {
+      "type": "object",
+      "required": [
+        "action",
+        "ok"
+      ],
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "mark-ready"
+            },
+            {
+              "type": "string",
+              "const": "merge"
+            }
+          ]
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "prUrl": {
+          "type": "string"
+        },
+        "pullRequest": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "draft": {
+          "type": "boolean"
+        },
+        "merged": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    },
     "FactoryDecisionAnswer": {
       "type": "object",
       "required": [
@@ -8298,6 +8343,18 @@
         },
         "recommended": {
           "type": "boolean"
+        },
+        "action": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "mark-ready"
+            },
+            {
+              "type": "string",
+              "const": "merge"
+            }
+          ]
         },
         "previewHtml": {
           "type": "string"
@@ -21379,6 +21436,7 @@
       "FactoryCrewResponse",
       "FactoryCrewSubagent",
       "FactoryDecision",
+      "FactoryDecisionActionOutcome",
       "FactoryDecisionAnswer",
       "FactoryDecisionAnswerDelivery",
       "FactoryDecisionEvidence",

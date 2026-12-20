@@ -5,7 +5,9 @@
  * A lane walks its pipeline's stages. A stage passes, fails, or loops back to an earlier stage within its own retry
  * budget; when the budget is spent the lane stops and asks the operator instead of looping forever. Every decision
  * the operator must make is a card in the same state document, and answering the card a lane waits on puts the lane
- * back to work. Nothing here touches disk or the clock: `now` and `uuid` arrive in the context, so a transition is
+ * back to work. An option of a card may name the GitHub action answering it runs (`mark-ready` or `merge` on the
+ * lane's pull request): the option only records the operator's go-ahead, and the engine performs the write. Nothing
+ * here touches disk or the clock: `now` and `uuid` arrive in the context, so a transition is
  * deterministic and `store.ts` owns persistence, ordering and subscribers. Strings are clipped to their caps rather
  * than refused, so a long summary never loses a transition. A name that would reach an object's prototype instead of
  * becoming one of its own entries (`__proto__`, `constructor`, `prototype`) is refused rather than dropped: a metric
@@ -297,6 +299,15 @@ export type FactoryDecisionEvidence = {
   recommended?: boolean;
 };
 
+/**
+ * The GitHub action an option performs when the operator answers the card with it: the gateway marks the lane's draft
+ * pull request ready for review (`mark-ready`) or marks it ready and then merges it (`merge`), so the operator's one
+ * click in the Decision Inbox is the whole GitHub step. Both are writes to GitHub and run only from this answer — the
+ * lane itself never marks a pull request ready or merges it. The pull request is the lane's own `pr` artifact.
+ */
+export type FactoryDecisionOptionAction = "mark-ready" | "merge";
+export const FACTORY_DECISION_OPTION_ACTIONS: readonly FactoryDecisionOptionAction[] = ["mark-ready", "merge"];
+
 /** One answer the operator may give a decision. */
 export type FactoryDecisionOption = {
   id: string;
@@ -304,6 +315,8 @@ export type FactoryDecisionOption = {
   description?: string;
   consequence?: string;
   recommended?: boolean;
+  /** The GitHub action answering this option runs, when the answer is the operator's go-ahead for one. */
+  action?: FactoryDecisionOptionAction;
   /** A tier 2 option's own rendered proof: a self-contained HTML fragment the card may draw beside it. */
   previewHtml?: string;
   /** The numbers that differ between this option and its siblings, such as load time or bundle size. */
@@ -1449,6 +1462,12 @@ function runRaiseDecision(
       }
       entry.artifactIds = option.artifactIds.map((artifactId, at) =>
         clip(requiredText(artifactId, `${where}.artifactIds[${at}]`), FACTORY_DECISION_OPTION_ARTIFACT_ID_LIMIT));
+    }
+    if (option.action !== undefined) {
+      if (!FACTORY_DECISION_OPTION_ACTIONS.includes(option.action)) {
+        throw new FactoryValidationError(`${where}.action must be one of ${FACTORY_DECISION_OPTION_ACTIONS.join(", ")}`);
+      }
+      entry.action = option.action;
     }
     if (option.recommended !== undefined) {
       if (typeof option.recommended !== "boolean") throw new FactoryValidationError(`${where}.recommended must be a boolean`);

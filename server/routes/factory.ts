@@ -862,12 +862,17 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const text = trimmed(raw["text"]);
     if (optionId === undefined && text === undefined) throw new FactoryValidationError("An answer needs an option or some text.");
     const requestId = trimmed(raw["requestId"]);
-    const { decision, lane, delivery } = await deps.engine.answerDecision(id, {
+    const { decision, lane, delivery, action } = await deps.engine.answerDecision(id, {
       ...(optionId !== undefined ? { optionId } : {}),
       ...(text !== undefined ? { text } : {}),
       ...(requestId !== undefined ? { requestId } : {}),
     });
-    return reply(FactoryAnswerDecisionResponse, { decision, lane, ...(delivery !== undefined ? { delivery } : {}) });
+    return reply(FactoryAnswerDecisionResponse, {
+      decision,
+      lane,
+      ...(delivery !== undefined ? { delivery } : {}),
+      ...(action !== undefined ? { action } : {}),
+    });
   }
 
   async function pipelines(request: RouteRequest): Promise<JsonResult> {

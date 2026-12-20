@@ -30,6 +30,7 @@ import type { WorktreeRisk, WorktreeRow } from "../api/worktrees.ts";
 import type { Watcher, WatcherState } from "../api/watchers.ts";
 import { WATCHER_LIMITS } from "../agent-tools/watchers.ts";
 import { isMergedCleanupCandidate, riskAcknowledged } from "../git/worktrees.ts";
+import { isPullRequestUrl, pullRequestLabel } from "./pull-request-url.ts";
 import { FactoryNotFoundError } from "./state-machine.ts";
 import type { FactoryDecision, FactoryLane, FactoryLaneWorktree, FactoryState, RaiseDecisionInput } from "./state-machine.ts";
 import type { FactoryLaneCloseResult, FactoryWorktreePort } from "./engine.ts";
@@ -47,12 +48,7 @@ export class ShepherdInputError extends Error {
   override name = "ShepherdInputError";
 }
 
-const GITHUB_PR_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[0-9]+$/u;
-
-/** Whether a string is an https GitHub pull request URL: the only pull request a shepherd watcher waits on. */
-export function isPullRequestUrl(url: string): boolean {
-  return GITHUB_PR_URL.test(url.trim());
-}
+export { isPullRequestUrl, pullRequestLabel } from "./pull-request-url.ts";
 
 /** Whether a watcher is a Factory shepherd watcher, by the purpose prefix `ensureShepherdWatcher` writes. */
 export function isShepherdWatcher(watcher: Pick<Watcher, "purpose">): boolean {
@@ -91,12 +87,6 @@ function clip(value: string, max: number): string {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/** The `owner/repo#number` a GitHub pull request URL names, or the URL itself when it cannot be read. */
-export function pullRequestLabel(prUrl: string): string {
-  const match = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/([0-9]+)$/u.exec(prUrl.trim());
-  return match ? `${match[1]}#${match[2]}` : clip(prUrl, 200);
 }
 
 /**
