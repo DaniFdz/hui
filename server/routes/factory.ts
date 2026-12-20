@@ -40,6 +40,8 @@ import {
   FactoryLaneResponse,
   FactoryLaneSteerResponse,
   FactoryLaneTakeoverResponse,
+  FactoryLaneWorker,
+  FactoryLaneWorkersResponse,
   FactoryPipelineListResponse,
   FactoryProjectMemoryResponse,
   FactoryWorkerPoolListResponse,
@@ -110,6 +112,7 @@ const PAUSE_LANE_ROUTE = /^\/__hui\/factory\/lanes\/([^/]+)\/pause$/u;
 const RESUME_LANE_ROUTE = /^\/__hui\/factory\/lanes\/([^/]+)\/resume$/u;
 const STEER_LANE_ROUTE = /^\/__hui\/factory\/lanes\/([^/]+)\/steer$/u;
 const TAKEOVER_LANE_ROUTE = /^\/__hui\/factory\/lanes\/([^/]+)\/takeover$/u;
+const LANE_WORKERS_ROUTE = /^\/__hui\/factory\/lanes\/([^/]+)\/workers$/u;
 const DECISIONS_ROUTE = /^\/__hui\/factory\/decisions$/u;
 const ANSWER_DECISION_ROUTE = /^\/__hui\/factory\/decisions\/([^/]+)\/answer$/u;
 const DRAFT_SPEC_ROUTE = /^\/__hui\/factory\/draft-spec$/u;
@@ -215,6 +218,20 @@ function decode(value: string | undefined): string {
 }
 
 const notAllowed = (): JsonResult => reply(FactoryError, { error: "method not allowed", code: "method-not-allowed" }, 405);
+
+/** How far a lane's worker listing walks below its leader session; a subagent tree is never this deep. */
+const FACTORY_LANE_WORKER_DEPTH = 16;
+/** How many worker sessions one lane's listing carries: a lane at work holds a handful, never a transcript's worth. */
+const FACTORY_LANE_WORKERS_LIMIT = 16;
+/** How long a worker row's title may be. */
+const FACTORY_LANE_WORKER_TITLE_LIMIT = 120;
+
+/** `value` cut to at most `max` UTF-16 units without splitting a surrogate pair. */
+function clippedText(value: string, max: number): string {
+  if (value.length <= max) return value;
+  const last = value.charCodeAt(max - 1);
+  return value.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
+}
 
 /** Map a factory error to its HTTP answer: status, stable code and message. */
 function failure(error: unknown, fallback: string): JsonResult {
@@ -652,11 +669,60 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     return reply(FactoryLaneSteerResponse, { lane, queued: steered.queued });
   }
 
-  /** Pause the lane and answer the leader conversation the operator opens. */
+  /** Pause the lane and answer the conversation the operator opens: its leader's, or the worker session the request
+   * named. */
   async function takeoverLane(request: RouteRequest, id: string): Promise<JsonResult> {
-    await readOptionalBody(request, SMALL_BODY_BYTES);
-    const taken = await deps.engine.takeoverLane(id);
+    const body = await readOptionalBody(request, SMALL_BODY_BYTES);
+    const sessionId = optionalText(body, "sessionId");
+    const taken = await deps.engine.takeoverLane(id, sessionId === undefined ? {} : { sessionId });
     return reply(FactoryLaneTakeoverResponse, { lane: taken.lane, sessionId: taken.sessionId, target: taken.target });
+  }
+
+  /** The worker sessions one lane has at work: the node subagents below its leader session, as the takeover controls
+   * name them. A worker that settled its attempt is not carried — the lane's history is its stage runs, not dead
+   * chats — and neither is its task or its transcript: a row is its id, its clipped title and its live status. */
+  async function laneWorkers(id: string): Promise<JsonResult> {
+    const state = await deps.store.read();
+    const lane = state.lanes.find((each) => each.id === id);
+    if (!lane) throw new FactoryNotFoundError(`Unknown factory lane: ${id}`);
+    return reply(FactoryLaneWorkersResponse, { workers: await laneWorkerSessions(lane) });
+  }
+
+  /** One lane's live worker sessions, read from the session records the crew joins on: the descendants of the lane's
+   * leader that are still at work (any status but `idle`), newest first and capped, each with its clipped title. */
+  async function laneWorkerSessions(lane: FactoryLane): Promise<FactoryLaneWorker[]> {
+    const leader = lane.leaderSessionId;
+    if (leader === undefined || leader === "" || deps.readSessions === undefined) return [];
+    const records = await deps.readSessions().catch(() => []);
+    const children = new Map<string, CrewSessionRecord[]>();
+    for (const record of records) {
+      if (record.parentId === undefined || record.parentId === "" || record.archived === true) continue;
+      const list = children.get(record.parentId);
+      if (list) list.push(record);
+      else children.set(record.parentId, [record]);
+    }
+    const workers: CrewSessionRecord[] = [];
+    const seen = new Set<string>([leader]);
+    const walk = (id: string, depth: number) => {
+      if (depth > FACTORY_LANE_WORKER_DEPTH) return;
+      for (const child of children.get(id) ?? []) {
+        if (seen.has(child.id)) continue;
+        seen.add(child.id);
+        workers.push(child);
+        walk(child.id, depth + 1);
+      }
+    };
+    walk(leader, 0);
+    return workers
+      .filter((record) => record.status !== "idle")
+      .toSorted((left, right) => stampOf(right.updatedAt).localeCompare(stampOf(left.updatedAt)) || left.id.localeCompare(right.id))
+      .slice(0, FACTORY_LANE_WORKERS_LIMIT)
+      .map((record) => ({
+        id: record.id,
+        title: clippedText(record.title ?? "Worker session", FACTORY_LANE_WORKER_TITLE_LIMIT),
+        status: record.status,
+        ...(record.updatedAt !== undefined ? { updatedAt: record.updatedAt } : {}),
+      }));
   }
 
   /** Compile one conversation into a draft spec; nothing starts a lane. */
@@ -1101,6 +1167,15 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
         return await takeoverLane(request, decode(takingOver[1]));
       } catch (error) {
         return failure(error, "The lane could not be taken over.");
+      }
+    }
+    const workers = LANE_WORKERS_ROUTE.exec(path);
+    if (workers) {
+      if (method !== "GET") return notAllowed();
+      try {
+        return await laneWorkers(decode(workers[1]));
+      } catch (error) {
+        return failure(error, "The lane's workers could not be read.");
       }
     }
     const answering = ANSWER_DECISION_ROUTE.exec(path);

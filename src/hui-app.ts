@@ -56,6 +56,7 @@ import { draftSendAction, parseUpdateCommand, skillCommands } from "./lib/compos
 import { attachmentRefusal } from "./lib/attachments.ts";
 import { isListFilterShortcut } from "./components/list-filter.ts";
 import { withLiveChats, withoutBotSessions, type BotView } from "./lib/bots/bots.ts";
+import { withSelectedFactorySession, withoutFactorySessions } from "./lib/factory/sessions.ts";
 import { createStaffChief } from "./api/staff.ts";
 import { isBotSettingsShortcut, type BotPanelView, type SidebarTab } from "./lib/bots/roster.ts";
 import { JiraDialogsController } from "./controllers/jira-dialogs-controller.ts";
@@ -2930,18 +2931,34 @@ export class HuiApp extends HuiElement {
     return runStatusIndicator(model) ?? (queue.counts.working ? "running" : undefined);
   }
 
-  /** Session lists never show bot chats; the Bots tab lists their bots. The
-   * unfiltered registry stays in `groups` so a bot pane can open its chat. */
+  /** Session lists never show bot chats or the Factory's own conversations (a lane leader, its worker subagents and
+   * General Chief); the Bots tab lists the bots and the Factory page lists the lanes. The unfiltered registry stays in
+   * `groups` so a bot pane can open its chat and a lane takeover can open its session. */
   private listedGroupsSource: readonly SessionGroup[] | undefined;
   private listedGroupsCache: readonly SessionGroup[] = [];
+  /** The sidebar's groups: the lists above with the Factory session in front kept as a row, so a taken-over
+   * conversation still shows where the operator is. Cached by the list and the selection it was built for. */
+  private sidebarGroupsSource: readonly SessionGroup[] | undefined;
+  private sidebarSelectedId = "";
+  private sidebarGroupsCache: readonly SessionGroup[] = [];
   /** The queries the Factory screen in front last read its pipelines with, so a steady page asks for nothing twice. */
   private factoryPipelinesRead = "";
   private get listedGroups(): readonly SessionGroup[] {
     if (this.listedGroupsSource !== this.sessions.groups) {
       this.listedGroupsSource = this.sessions.groups;
-      this.listedGroupsCache = withoutBotSessions(this.sessions.groups);
+      this.listedGroupsCache = withoutFactorySessions(withoutBotSessions(this.sessions.groups));
     }
     return this.listedGroupsCache;
+  }
+
+  private sidebarGroups(selectedId: string): readonly SessionGroup[] {
+    const listed = this.listedGroups;
+    if (this.sidebarGroupsSource !== listed || this.sidebarSelectedId !== selectedId) {
+      this.sidebarGroupsSource = listed;
+      this.sidebarSelectedId = selectedId;
+      this.sidebarGroupsCache = withSelectedFactorySession(listed, this.sessions.groups, selectedId);
+    }
+    return this.sidebarGroupsCache;
   }
 
   private activeBot(): BotView | undefined {
@@ -4578,6 +4595,7 @@ export class HuiApp extends HuiElement {
       lane: factory.lane,
       laneDecisions: factory.laneDecisions,
       laneArtifacts: factory.laneArtifacts,
+      laneWorkers: factory.laneWorkers,
       laneLoading: factory.laneLoading,
       laneError: factory.laneError,
       chiefOpen: !factory.sidebarCollapsed,
@@ -4609,6 +4627,7 @@ export class HuiApp extends HuiElement {
       onOpenLane: this.openFactoryLane,
       onAnswerDecision: (id, answer) => void factory.answerDecision(id, answer),
       onSteerLane: (id, text) => factory.steerLane(id, text),
+      onTakeOver: (id, sessionId) => void this.takeOverFactoryConversation(id, sessionId),
       onFollowupIndex: factory.setFollowupIndex,
       onStartFactoryFromFollowup: this.openFactoryNewLaneFromFollowup,
       onCreateJiraFromFollowup: (item) => {
@@ -4669,6 +4688,15 @@ export class HuiApp extends HuiElement {
       window.history.pushState({ ...window.history.state, huiSessionLayout: this.work.layout }, "", path);
     }
     this.applyNavigation({ kind: "page", page });
+  };
+
+  /** Takes one of a lane's conversations over: the gateway pauses the lane and answers the session to open, which the
+   * app selects as an ordinary conversation. A refused takeover keeps the operator on the Factory page, where its
+   * action banner says why. */
+  private takeOverFactoryConversation = (laneId: string, sessionId?: string): void => {
+    void this.factory.takeoverLane(laneId, sessionId).then((response) => {
+      if (response) this.openSessionById(response.target.id);
+    });
   };
 
   private dedicatedPageProps(): DedicatedPageProps {
@@ -4819,6 +4847,9 @@ export class HuiApp extends HuiElement {
         }
       : undefined;
 
+    // A bot's chat is the Bots tab's and the Factory's conversations are the Factory page's: neither is selected here,
+    // and the one taken-over Factory conversation that is in front keeps its sidebar row.
+    const selectedSessionId = this.view === "bot" || this.view === "bots" ? "" : this.conversation.selected?.id ?? "";
     const props = {
       view: this.view,
       activePage: this.activePage,
@@ -4829,10 +4860,10 @@ export class HuiApp extends HuiElement {
       settingsOpen: this.settingsOpen,
       settingsSidebar: settingsProps ? renderSettingsSidebar(settingsProps) : undefined,
       settingsHref: navigationPath({ kind: "settings", page: this.settingsPage }),
-      selectedSessionId: this.view === "bot" || this.view === "bots" ? "" : this.conversation.selected?.id ?? "",
+      selectedSessionId,
       splitSessionId: "",
       openSessionIds: new Set(this.work.layout && sessionPanes(this.work.layout).length > 1 ? sessionPanes(this.work.layout).map(({ sessionId }) => sessionId) : []),
-      groups: this.listedGroups,
+      groups: this.sidebarGroups(selectedSessionId),
       dashboardNeedsCount: this.dashboard.needsYouCount,
       labsFactory: this.control.settings.labs.factory === true,
       bots: this.shellBotsProps(),

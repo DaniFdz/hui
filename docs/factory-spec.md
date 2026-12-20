@@ -738,7 +738,7 @@ The operator's controls:
 | **Pause** | `POST /__hui/factory/lanes/:id/pause` | Lets the running attempt settle and starts nothing else; a subagent's completion is recorded, and the lane stays paused |
 | **Resume** | `POST /__hui/factory/lanes/:id/resume` | Re-enters the leader from the ledger |
 | **Leader Prompt** (steer) | `POST /__hui/factory/lanes/:id/steer` (`{ text }`) | One message into the leader's Durable conversation, as a session's own steer or follow-up: an idle leader runs it now and one with a run in flight queues it behind that run, in order, for the end of the turn; steering is not lane state and the answer is `{ lane, queued }`. The Task View's Leader Prompt composer empties only once the gateway took the message, so a refusal (409) keeps the operator's text |
-| **Take over session** | navigation target `{ kind: "session", id }` | Opens the leader's Pi Durable conversation as an ordinary session; the conversation's Artifacts view carries the lane's mirrored artifacts, under `factory-<artifact id>`. Once the lane closes that conversation is archived in the session registry (hidden from the session sidebar, still readable at this address), and the Control Room's Archive reopens it there |
+| **Take over session** / **Take over worker** | `POST /__hui/factory/lanes/:id/takeover` (`{ sessionId? }`) → navigation target `{ kind: "session", id }` | Pauses the lane when it is at work and opens one of its conversations as an ordinary session: its leader's when the request names no `sessionId`, else the worker session it names. The Task View lists the leader beside each worker session the lane still has at work (`GET /__hui/factory/lanes/:id/workers`). The conversation's Artifacts view carries the lane's mirrored artifacts, under `factory-<artifact id>`. Once the lane closes that conversation is archived in the session registry (hidden from the session sidebar, still readable at this address), and the Control Room's Archive reopens it there |
 | **Close** | `POST /__hui/factory/lanes/:id/close` | Stops the lane (`status: "closed"`); the leader's Durable conversation is archived in the session registry — hidden from the session sidebar, still readable at its session address, never deleted — and an archive the registry refuses is recorded as a `Leader session left unarchived` lane note rather than failing the close; any open card for the lane is dismissed as superseded and the dismissal is recorded; artifacts stay readable and the ledger record stays; then the worktree cleanup path runs with its guard — where the guard refuses, a lane in hand raises a tier-3 card and nothing is removed, while a finished lane (`completed` or `failed`) stays in its status with no card. Offered for a finished lane from the Control Room's Finished list and from its Task View, both through one confirmation dialog that names the lane and, when the guard refuses (409 `worktree-risk`), keeps the dialog up with the readable lines composed from the guard's `risks` codes and the checkout inspection (`changedFiles`, `unpushedCommits`, branch, missing checkout) and offers the forced close (`{ force: true }`) that discards the checkout |
 
 **Close** stops the lane, records the dismissal of its open cards as superseded, archives its leader conversation in the
@@ -769,6 +769,13 @@ still checks it. Leaving the session resumes nothing: the lane resumes when the 
 a card. Closing the lane archives the leader conversation in the session registry, so it leaves the session
 sidebar while staying readable at this same address; the Control Room's **Archive** keeps an **Open session** control
 for each closed lane that opens it there.
+
+**Taking over a worker** is the same handover for a session the leader spawned: `{ sessionId }` names it, the engine
+accepts a session whose `parentId` chain reaches the lane's `leaderSessionId` (any attempt's worker, a nested one
+included) and refuses any other session with 409, and the lane is paused as it is for the leader. The Task View draws
+one control per worker session the lane still has at work, from `GET /__hui/factory/lanes/:id/workers`: those rows
+carry only the session's id, clipped title and live status, never its task or its transcript, and a worker whose
+attempt settled (its session reads `idle`) is no longer listed — the lane's history is its stage runs.
 
 ## Decision Inbox
 
@@ -835,6 +842,14 @@ of a title and one collapse icon control. It has no resizer of its own.
   session. Its conversation id lives in `FACTORY_DIR/runs/chief.json`. `POST /__hui/factory/chief` ensures
   the conversation exists and returns its session id, so the sidebar embeds the ordinary session view rather
   than a second chat of its own.
+- **The Factory's own conversations stay out of ordinary session lists.** A lane's leader session (its record
+  carries `factoryLane`), every worker subagent below it and General Chief's conversation (the session record
+  `POST /__hui/factory/chief` records, marked `factoryChief` on the view) are the Factory page's, so the session
+  list's views carry those markers and the browser's ordinary lists — the Agents sidebar, the session pickers and
+  the command palette — draw no row for them, the way a bot's chat is kept out. The registry still holds them, so
+  the embedded Chief chat and a takeover still open them; the conversation a takeover opens keeps its sidebar row
+  while it is the one in front (`withoutFactorySessions`, `withSelectedFactorySession` in
+  `src/lib/factory/sessions.ts`).
 - **Agent Crew telemetry,** beside General Chief: one row per live subagent across the visible lanes, with its
   context bar (used-of-window), its model and route, and the live handoff — the brief it was given and what it
   returned — read through `GET /__hui/factory/crew` (subagent id, lane, stage, attempt, route, model, context

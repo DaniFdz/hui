@@ -29,9 +29,9 @@ import type { ReactiveController, ReactiveControllerHost } from "lit";
 import {
   answerFactoryDecision, assignFactoryFollowup, closeFactoryLane, closeWorktreeRisk, compileFactoryDraftSpec,
   createFactoryLane, dismissFactoryDraft, dismissFactoryFollowup, ensureFactoryChief, fetchFactoryCrew,
-  fetchFactoryDraft, fetchFactoryLane, fetchFactoryMemory, fetchFactoryPipelines, fetchFactoryState,
-  fetchFactoryWorkerPools, pauseFactoryLane, promoteFactoryFollowup, resumeFactoryLane, saveFactoryWorkerPools,
-  selectFactoryWorker, steerFactoryLane, takeoverFactoryLane,
+  fetchFactoryDraft, fetchFactoryLane, fetchFactoryLaneWorkers, fetchFactoryMemory, fetchFactoryPipelines,
+  fetchFactoryState, fetchFactoryWorkerPools, pauseFactoryLane, promoteFactoryFollowup, resumeFactoryLane,
+  saveFactoryWorkerPools, selectFactoryWorker, steerFactoryLane, takeoverFactoryLane,
 } from "../api/factory.ts";
 import { GatewayHttpError } from "../api/gateway-error.ts";
 import type {
@@ -39,7 +39,7 @@ import type {
   FactoryCloseLaneResponse, FactoryCounts, FactoryCreateLaneRequest, FactoryCrewResponse,
   FactoryDecision, FactoryDraftResponse, FactoryDraftSummary, FactoryFollowup, FactoryFollowupAssignResponse,
   FactoryFollowupResponse, FactoryLane, FactoryLaneCreateResponse, FactoryLaneResponse, FactoryLaneSteerResponse,
-  FactoryLaneSummary, FactoryLaneTakeoverResponse, FactoryPipelineInfo, FactoryProjectMemoryResponse,
+  FactoryLaneSummary, FactoryLaneTakeoverResponse, FactoryLaneWorker, FactoryPipelineInfo, FactoryProjectMemoryResponse,
   FactoryStateResponse, FactoryWorkerPool, FactoryWorkerSelection,
 } from "../api/schema/factory.ts";
 import { answerDecisionPayload, laneSummaryOf, worktreeRiskLines } from "../lib/factory/control-room.ts";
@@ -68,7 +68,9 @@ export type FactoryControllerDeps = {
   pauseLane: (id: string) => Promise<FactoryLaneResponse>;
   resumeLane: (id: string) => Promise<FactoryLaneResponse>;
   steerLane: (id: string, request: { text: string }) => Promise<FactoryLaneSteerResponse>;
-  takeoverLane: (id: string) => Promise<FactoryLaneTakeoverResponse>;
+  takeoverLane: (id: string, request?: { sessionId?: string }) => Promise<FactoryLaneTakeoverResponse>;
+  /** The worker sessions a lane still has at work: the node subagents its leader spawned. */
+  fetchLaneWorkers: (id: string, signal?: AbortSignal) => Promise<{ workers: FactoryLaneWorker[] }>;
   answerDecision: (id: string, request: { optionId?: string; text?: string; requestId?: string }) => Promise<FactoryAnswerDecisionResponse>;
   compileDraftSpec: (request: { sessionId: string }) => Promise<{ title: string; spec: string; group?: string }>;
   fetchDraft: (id: string, signal?: AbortSignal) => Promise<FactoryDraftResponse>;
@@ -138,6 +140,8 @@ export class FactoryController implements ReactiveController {
   laneArtifacts: readonly FactoryArtifact[] = [];
   laneLoading = false;
   laneError = "";
+  /** The worker sessions the lane in front still has at work, as its takeover controls name them. */
+  laneWorkers: readonly FactoryLaneWorker[] = [];
   /** Floating Chief of Staff popover state (starts collapsed to the bottom-right bubble). */
   sidebarCollapsed = true;
   chiefFullscreen = false;
@@ -239,6 +243,7 @@ export class FactoryController implements ReactiveController {
       resumeLane: resumeFactoryLane,
       steerLane: steerFactoryLane,
       takeoverLane: takeoverFactoryLane,
+      fetchLaneWorkers: fetchFactoryLaneWorkers,
       answerDecision: answerFactoryDecision,
       compileDraftSpec: compileFactoryDraftSpec,
       fetchDraft: fetchFactoryDraft,
@@ -314,6 +319,7 @@ export class FactoryController implements ReactiveController {
     this.lane = undefined;
     this.laneDecisions = [];
     this.laneArtifacts = [];
+    this.laneWorkers = [];
     this.laneError = "";
     this.laneLoading = false;
     this.#host.requestUpdate();
@@ -466,10 +472,11 @@ export class FactoryController implements ReactiveController {
     return steered === true;
   };
 
-  /** Opens the lane's leader as an ordinary session and pauses the lane; the navigation target, or nothing on failure. */
-  takeoverLane = (id: string): Promise<FactoryLaneTakeoverResponse | undefined> =>
+  /** Opens the lane's leader as an ordinary session and pauses the lane, or opens the worker session the caller names
+   * the same way; the navigation target, or nothing on failure. */
+  takeoverLane = (id: string, sessionId?: string): Promise<FactoryLaneTakeoverResponse | undefined> =>
     this.#laneAction(id, async () => {
-      const response = await this.#deps.takeoverLane(id);
+      const response = await this.#deps.takeoverLane(id, sessionId === undefined ? {} : { sessionId });
       this.#mergeLane(response.lane);
       return response;
     });
@@ -1081,10 +1088,25 @@ export class FactoryController implements ReactiveController {
       this.laneLoading = false;
       this.laneError = "";
       this.#host.requestUpdate();
+      void this.#readLaneWorkers(id, signal);
     }, (error: unknown) => {
       if (signal.aborted || this.selectedLaneId !== id) return;
       this.laneLoading = false;
       this.laneError = MESSAGE(error);
+      this.#host.requestUpdate();
+    });
+  }
+
+  /** Reads the lane's live worker sessions beside its detail; a read that fails leaves the leader's own takeover alone
+   * instead of failing the lane, and an answer for a lane the operator left is dropped. */
+  #readLaneWorkers(id: string, signal: AbortSignal): Promise<void> {
+    return this.#deps.fetchLaneWorkers(id, signal).then((response) => {
+      if (signal.aborted || this.selectedLaneId !== id) return;
+      this.laneWorkers = response.workers;
+      this.#host.requestUpdate();
+    }, () => {
+      if (signal.aborted || this.selectedLaneId !== id) return;
+      this.laneWorkers = [];
       this.#host.requestUpdate();
     });
   }

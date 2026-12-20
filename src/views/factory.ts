@@ -17,6 +17,7 @@ import type {
   FactoryFollowup,
   FactoryLane,
   FactoryLaneSummary,
+  FactoryLaneWorker,
 } from "../api/schema/factory.ts";
 import type { PickerOption } from "../lib/picker-options.ts";
 import { archivedLanes, filterFactoryDecisions, filterFactoryDrafts, filterFactoryFinishedLanes, filterFactoryFollowups, filterFactoryLanes, factoryGroupPills } from "../lib/factory/control-room.ts";
@@ -58,6 +59,8 @@ export type FactoryProps = {
   lane: FactoryLane | undefined;
   laneDecisions: readonly FactoryDecision[];
   laneArtifacts: readonly FactoryArtifact[];
+  /** The worker sessions the lane in front still has at work, for its takeover controls. */
+  laneWorkers: readonly FactoryLaneWorker[];
   laneLoading: boolean;
   laneError: string;
   chiefOpen: boolean;
@@ -93,6 +96,8 @@ export type FactoryProps = {
   onOpenLane: (id: string | null) => void;
   onAnswerDecision: (id: string, answer: FactoryAnswer) => void;
   onSteerLane: (id: string, text: string) => Promise<boolean>;
+  /** Takes one of a lane's conversations over: its leader's, or the worker session the id names. */
+  onTakeOver: (id: string, sessionId?: string) => void;
   onFollowupIndex: (index: number) => void;
   onStartFactoryFromFollowup: (item: ExpandedFollowupItem) => void;
   onCreateJiraFromFollowup?: (item: ExpandedFollowupItem) => void;
@@ -245,6 +250,7 @@ export function renderFactoryPage(props: FactoryProps): TemplateResult {
             laneId: props.selectedLaneId ?? "",
             decisions: props.laneDecisions,
             artifacts: props.laneArtifacts,
+            workers: props.laneWorkers,
             busyDecisionIds: props.busyDecisionIds,
             busyLaneIds: props.busyLaneIds,
             loading: props.laneLoading,
@@ -252,6 +258,7 @@ export function renderFactoryPage(props: FactoryProps): TemplateResult {
             handlers: {
               onBack: () => props.onOpenLane(null),
               onSteerLane: props.onSteerLane,
+              onTakeOver: props.onTakeOver,
               onAnswerDecision: props.onAnswerDecision,
               onRequestCloseLane: (id) => props.onRequestCloseLane(id),
             },

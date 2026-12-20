@@ -21,7 +21,7 @@ import type {
   FactoryStageRun,
 } from "../api/schema/factory.ts";
 import { renderFactoryPage, type FactoryProps } from "./factory.ts";
-import { submitLeaderPrompt, type FactoryLaneDetailProps } from "./factory-detail.ts";
+import { submitLeaderPrompt, renderFactoryLaneDetail, type FactoryLaneDetailProps } from "./factory-detail.ts";
 import {
   bindChiefEscape,
   ChiefEscapeBinding,
@@ -61,6 +61,30 @@ function chiefEscapeOptions(value: unknown): ChiefEscapeOptions {
   const options = visit(value);
   assert.ok(options, "the Chief widget binds its Escape through the window directive");
   return options;
+}
+
+/** Every click handler the template binds, in draw order. */
+function clickHandlers(value: unknown): Array<() => void> {
+  const handlers: Array<() => void> = [];
+  const visit = (candidate: unknown): void => {
+    if (Array.isArray(candidate)) {
+      for (const item of candidate) visit(item);
+      return;
+    }
+    if (!candidate || typeof candidate !== "object") return;
+    const template = candidate as { strings?: readonly string[]; values?: readonly unknown[] };
+    if (template.strings && template.values) {
+      template.strings.forEach((part, index) => {
+        const bound = template.values?.[index];
+        if (/@click=$/u.test(part) && typeof bound === "function") handlers.push(bound as () => void);
+        else visit(bound);
+      });
+      return;
+    }
+    if (template.values) visit(template.values);
+  };
+  visit(value);
+  return handlers;
 }
 
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 17, 10, minute)).toISOString();
@@ -223,6 +247,7 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     lane: undefined,
     laneDecisions: [],
     laneArtifacts: [],
+    laneWorkers: [],
     laneLoading: false,
     laneError: "",
     chiefOpen: false,
@@ -258,6 +283,7 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     onOpenLane: () => undefined,
     onAnswerDecision: () => undefined,
     onSteerLane: async () => false,
+    onTakeOver: () => undefined,
     onFollowupIndex: () => undefined,
     onStartFactoryFromFollowup: () => undefined,
     onCreateJiraFromFollowup: () => undefined,
@@ -486,7 +512,7 @@ test("the shared session followup component adds Start Factory task when labs.fa
   assert.match(html, /Start Factory task/u);
 });
 
-test("the reworked Task View has a minimal header (no Pause or Take over), optional Task Decisions, Agent Loop, and Leader Prompt", () => {
+test("the reworked Task View has a minimal header, optional Task Decisions, Agent Loop and Leader Prompt", () => {
   const withDecision = draw({
     selectedLaneId: "lane-1",
     lane: lane(),
@@ -502,7 +528,6 @@ test("the reworked Task View has a minimal header (no Pause or Take over), optio
   assert.match(withDecision, /data-testid=factory-leader-prompt/u);
   assert.doesNotMatch(withDecision, /factory-lane-pause/u, "minimal Task View omits Pause");
   assert.doesNotMatch(withDecision, /data-testid=factory-lane-close /u, "a lane waiting on a decision has nothing to close");
-  assert.doesNotMatch(withDecision, /factory-lane-takeover/u, "minimal Task View omits Take over");
 
   const withoutDecision = draw({
     selectedLaneId: "lane-1",
@@ -511,6 +536,61 @@ test("the reworked Task View has a minimal header (no Pause or Take over), optio
     laneArtifacts: [],
   });
   assert.doesNotMatch(withoutDecision, /data-testid=factory-task-decisions/u, "Task Decisions hides when there are no open decisions");
+});
+
+test("the Task View takes over the lane's leader session and each worker session it has at work", () => {
+  const taken: Array<[string, string | undefined]> = [];
+  const view = renderFactoryLaneDetail({
+    lane: lane({ leaderSessionId: "leader-1" }),
+    laneId: "lane-1",
+    decisions: [],
+    artifacts: [],
+    workers: [{ id: "worker-1", title: "Implement the cache split", status: "running", updatedAt: at(5) }],
+    busyDecisionIds: new Set(),
+    busyLaneIds: new Set(),
+    loading: false,
+    error: "",
+    handlers: {
+      onBack: () => undefined,
+      onSteerLane: async () => false,
+      onTakeOver: (id, sessionId) => taken.push([id, sessionId]),
+      onAnswerDecision: () => undefined,
+      onRequestCloseLane: () => undefined,
+    },
+  });
+  const bar = markup(view).replace(/\s+/gu, " ").replaceAll("\"", "");
+  assert.match(bar, /data-testid=factory-lane-takeover/u);
+  assert.match(bar, /data-testid=factory-takeover-session/u);
+  assert.match(bar, />Take over session</u);
+  assert.match(bar, /data-testid=factory-lane-worker[^>]*data-session-id=worker-1/u);
+  assert.match(bar, /Implement the cache split/u, "a worker row names its session's own title");
+  assert.match(bar, /Working/u, "a worker row says what its session is doing");
+  assert.match(bar, />Take over worker</u);
+  assert.deepEqual(taken, [], "drawing the controls takes nothing over");
+  for (const click of clickHandlers(view)) click();
+  assert.deepEqual(taken, [["lane-1", undefined], ["lane-1", "worker-1"]], "the leader's button takes over the lane's session and the worker's names its own");
+});
+
+test("the Task View draws no takeover bar for a lane with no leader session and no worker at work", () => {
+  const view = renderFactoryLaneDetail({
+    lane: lane({ leaderSessionId: undefined }),
+    laneId: "lane-1",
+    decisions: [],
+    artifacts: [],
+    workers: [],
+    busyDecisionIds: new Set(),
+    busyLaneIds: new Set(),
+    loading: false,
+    error: "",
+    handlers: {
+      onBack: () => undefined,
+      onSteerLane: async () => false,
+      onTakeOver: () => undefined,
+      onAnswerDecision: () => undefined,
+      onRequestCloseLane: () => undefined,
+    },
+  });
+  assert.doesNotMatch(markup(view), /data-testid=factory-lane-takeover/u);
 });
 
 test("the Task View offers Close lane to a finished lane only, and the Control Room hands it the same confirmation", () => {
@@ -578,6 +658,7 @@ test("the leader prompt bar keeps the typed text when the gateway refused it and
     laneId: laneOne.id,
     decisions: [],
     artifacts: [],
+    workers: [],
     busyDecisionIds: new Set(),
     busyLaneIds: new Set(),
     loading: false,
@@ -585,6 +666,7 @@ test("the leader prompt bar keeps the typed text when the gateway refused it and
     handlers: {
       onBack: () => undefined,
       onSteerLane: async (id, text) => { steers.push({ id, text }); return taken; },
+      onTakeOver: () => undefined,
       onAnswerDecision: () => undefined,
       onRequestCloseLane: () => undefined,
     },

@@ -32,7 +32,9 @@ import type {
   FactoryLaneListResponse,
   FactoryLaneResponse,
   FactoryLaneSteerResponse,
+  FactoryLaneTakeoverRequest,
   FactoryLaneTakeoverResponse,
+  FactoryLaneWorkersResponse,
   FactoryPipelineListResponse,
   FactoryProjectMemoryResponse,
   FactorySelectWorkerRequest,
@@ -150,9 +152,15 @@ export function steerFactoryLane(id: string, request: FactorySteerLaneRequest): 
   return writeJson<FactoryLaneSteerResponse>(laneUrl(id, "/steer"), "POST", request);
 }
 
-/** Pauses the lane when it is at work and answers the navigation target that opens its leader as a session. */
-export function takeoverFactoryLane(id: string): Promise<FactoryLaneTakeoverResponse> {
-  return writeAction<FactoryLaneTakeoverResponse>(laneUrl(id, "/takeover"));
+/** Pauses the lane when it is at work and answers the navigation target that opens one of its conversations: its
+ * leader's, or the worker session `request.sessionId` names. */
+export function takeoverFactoryLane(id: string, request: FactoryLaneTakeoverRequest = {}): Promise<FactoryLaneTakeoverResponse> {
+  return writeJson<FactoryLaneTakeoverResponse>(laneUrl(id, "/takeover"), "POST", request);
+}
+
+/** The worker sessions the lane still has at work, as the takeover controls beside its leader name them. */
+export function fetchFactoryLaneWorkers(id: string, signal?: AbortSignal): Promise<FactoryLaneWorkersResponse> {
+  return fetchJson<FactoryLaneWorkersResponse>(laneUrl(id, "/workers"), undefined, signal);
 }
 
 /** The Decision Inbox: every card the ledger holds, open ones first in the queue's own order. */

@@ -1,12 +1,13 @@
 /**
  * The reworked Factory Task View (`/factory?lane=<id>`): a minimal header (Back button, task title, status pill, the
- * Close lane control of a finished lane, and group/branch subtitle), followed by Task Decisions (Review Center,
+ * Close lane control of a finished lane, and group/branch subtitle), the Take over row of the lane's conversations —
+ * its leader's and each worker session it still has at work — followed by Task Decisions (Review Center,
  * rendered only when open decisions exist for this task), the non-wrapping Agent Loop state machine (horizontal scroll
  * on landscape/desktop, vertical scroll on portrait/phone) with step-linked Artifacts + HUI rich artifact viewer
  * directly underneath, and an inline HUI-styled prompt bar to message the lane leader directly.
  */
 import { html, nothing, type TemplateResult } from "lit";
-import type { FactoryArtifact, FactoryDecision, FactoryLane } from "../api/schema/factory.ts";
+import type { FactoryArtifact, FactoryDecision, FactoryLane, FactoryLaneWorker } from "../api/schema/factory.ts";
 import { groupLabel, laneFinished, laneStatusLabel, laneStatusTone, laneWorktreeLabel } from "../lib/factory/control-room.ts";
 import { formatUsd } from "../lib/factory/task-lanes.ts";
 import "../components/factory-review-center.ts";
@@ -15,6 +16,8 @@ import "../components/factory-agent-loop.ts";
 export type FactoryLaneDetailHandlers = {
   onBack: () => void;
   onSteerLane: (id: string, text: string) => Promise<boolean>;
+  /** Takes one of the lane's conversations over: its leader's when no `sessionId` is named, else that worker's. */
+  onTakeOver: (id: string, sessionId?: string) => void;
   onAnswerDecision: (decisionId: string, answer: { optionId?: string; text?: string }) => void;
   /** Asks to close the lane: the controller's one close dialog says what that does and holds the guard's answer. */
   onRequestCloseLane: (id: string) => void;
@@ -25,6 +28,8 @@ export type FactoryLaneDetailProps = {
   laneId: string;
   decisions: readonly FactoryDecision[];
   artifacts: readonly FactoryArtifact[];
+  /** The worker sessions the lane still has at work, as its takeover controls name them. */
+  workers: readonly FactoryLaneWorker[];
   busyDecisionIds: ReadonlySet<string>;
   busyLaneIds: ReadonlySet<string>;
   loading: boolean;
@@ -37,6 +42,49 @@ const sendIcon = html`<svg width="15" height="15" viewBox="0 0 24 24" fill="none
 /** Whether the lane ended for good — `completed`, `failed` or `closed` — the statuses the Leader Prompt composer rests
  * in, since the gateway refuses a steer into any terminal lane status. */
 const laneEnded = (lane: FactoryLane): boolean => laneFinished(lane.status) || lane.status === "closed";
+
+/** A worker session's live status as the takeover row writes it: the session statuses the gateway reports, named for an
+ * operator, and anything else as it arrived. */
+function workerStatusLabel(status: string): string {
+  const known: Readonly<Record<string, string>> = {
+    starting: "Starting",
+    running: "Working",
+    waiting: "Needs input",
+    error: "Failed",
+    reconnecting: "Reconnecting",
+    disconnected: "Disconnected",
+    idle: "Idle",
+  };
+  return known[status] ?? status;
+}
+
+/**
+ * The lane's conversations the operator can take over: the leader's own, then each worker session the lane still has
+ * at work. Taking one over pauses the lane and opens that conversation as an ordinary session, so the operator talks
+ * to the agent that holds the work instead of only steering the leader.
+ */
+function renderTakeoverBar(props: FactoryLaneDetailProps, lane: FactoryLane): TemplateResult | typeof nothing {
+  const leader = lane.leaderSessionId;
+  const workers = props.workers;
+  if (!leader && workers.length === 0) return nothing;
+  const busy = props.busyLaneIds.has(lane.id);
+  return html`<section class="factory-task__takeover" data-testid="factory-lane-takeover">
+    <span class="factory-task__takeover-label">Take over</span>
+    ${leader
+      ? html`<button type="button" class="btn btn--sm factory-task__takeover-leader" data-testid="factory-takeover-session"
+          ?disabled=${busy} data-hui-tooltip="Pause the lane and open its leader conversation"
+          @click=${() => props.handlers.onTakeOver(lane.id)}>Take over session</button>`
+      : nothing}
+    ${workers.map((worker) => html`<span class="factory-task__worker" data-testid="factory-lane-worker"
+      data-session-id=${worker.id} data-status=${worker.status}>
+      <span class="factory-task__worker-title">${worker.title}</span>
+      <span class="factory-task__worker-status">${workerStatusLabel(worker.status)}</span>
+      <button type="button" class="btn btn--sm" data-testid="factory-takeover-worker" ?disabled=${busy}
+        aria-label=${`Take over worker: ${worker.title}`} data-hui-tooltip="Pause the lane and open this worker's conversation"
+        @click=${() => props.handlers.onTakeOver(lane.id, worker.id)}>Take over worker</button>
+    </span>`)}
+  </section>`;
+}
 
 /** Minimal Task View header: Back button, task title, status chip, total spend, Close lane for a finished lane, and
  * group/branch meta. A lane in any other status draws no Close control. */
@@ -134,6 +182,7 @@ export function renderFactoryLaneDetail(props: FactoryLaneDetailProps): Template
 
   return html`<div class="factory-detail factory-task" data-testid="factory-lane-page" data-lane-id=${lane.id}>
     ${renderMinimalHeader(props, lane)}
+    ${renderTakeoverBar(props, lane)}
     ${props.error ? html`<p class="factory-error" role="alert" data-testid="factory-lane-error">${props.error}</p>` : nothing}
     ${openDecisions.length > 0
       ? html`<section class="factory-task__decisions" data-testid="factory-task-decisions">

@@ -1485,6 +1485,8 @@ type SessionView = {
   bot?: { id: string; handle: string; name: string }; // the bot whose forever chat this is; see Bots
   createdBy?: { id: string; handle: string; name: string }; // the bot that started this session with
                         // create_session; absent on a bot's own chat and on sessions created before it was recorded
+  factoryLane?: string; // the Software Factory lane this session leads; its worker subagents name it through parentId
+  factoryChief?: true;  // General Chief's one Factory conversation; see Software Factory
   pullRequests?: SessionPullRequest[]; // oldest first, at most 20
   jiraIssues?: SessionJiraIssue[];     // oldest first, at most 20
   goal?: SessionGoal;                  // the objective this conversation pursues, if any
@@ -2051,8 +2053,13 @@ a brief no conversation would take is recorded as a `Stage brief not delivered` 
 running; resuming a lane back to `running` whose pass already settled starts the stage's next attempt, a new `stageRuns`
 row with `stageVisits` one higher and `currentStageStartedAt` moved to it. Every lane records `leaderSessionId`, the Pi
 Durable conversation that leads it: it is the caller the validated tools compare against, the conversation a steer and
-a stage brief are delivered into and the session a takeover opens.
-Steering writes no lane state at all.
+a stage brief are delivered into and the session a takeover opens. Steering writes no lane state at all.
+
+**The Factory's own sessions.** A lane's leader session (its record carries `factoryLane`), the worker subagents below
+it and General Chief's conversation (the one session record `factoryChief` marks) are the Factory page's: the session
+list carries the markers so the browser keeps them out of every ordinary session list, the way a bot's chat is kept
+out, while the registry still holds them for the embedded Chief chat and for takeover. A conversation a takeover opens
+draws its sidebar row while it is the conversation in front.
 
 **Progress a detail view draws.** A lane keeps aggregates instead of requiring a replay of its history: `stageVisits`
 (how many times each stage was attempted, retries and loop-backs included), `stageTimeMs` (the added time of each
@@ -2172,10 +2179,21 @@ forced steer) — and a 409 keeps the operator's text in the lane's Leader Promp
 
 ### `POST /__hui/factory/lanes/:id/takeover`
 
-Take over a lane's leader conversation: an empty body, or `{}`. The lane is paused when it is `running` or
-`waiting_decision`, and the answer is `{ lane, sessionId, target }`, where `sessionId` is the lane's `leaderSessionId`
-and `target` is `{ kind: "session", id: sessionId }`: the navigation target that opens the leader's conversation as an
-ordinary session. 404 for an unknown lane; 409 for a lane with no leader session yet.
+Take over one of a lane's conversations: `{ sessionId? }`. An empty body, or `{}`, takes over the lane's leader
+conversation; a `sessionId` names one of the lane's worker sessions — a node subagent whose `parentId` chain reaches
+`leaderSessionId` — and is refused for any session the lane never held. The lane is paused when it is `running` or
+`waiting_decision`, and the answer is `{ lane, sessionId, target }`, where `sessionId` is the conversation taken over
+and `target` is `{ kind: "session", id: sessionId }`: the navigation target that opens it as an ordinary session. 404
+for an unknown lane; 409 for a lane with no leader session yet, and for a `sessionId` that is not a worker on the lane.
+
+### `GET /__hui/factory/lanes/:id/workers`
+
+The worker sessions a lane still has at work, as the Task View's takeover controls name them: `{ workers }`, each
+`{ id, title, status, updatedAt? }` with `title` clipped to 120 characters. They are the node subagents below the
+lane's `leaderSessionId`, newest first and capped at 16, and a worker that settled its attempt (its session reads
+`idle`) is not carried: the lane's history is its stage runs, not dead chats. A row is the session's card — its id, its
+clipped title and its live status — never its task or its transcript. A lane with no leader session answers
+`{ "workers": [] }`; 404 for an unknown lane; other methods return 405.
 
 ### `POST /__hui/factory/lanes/:id/close`
 

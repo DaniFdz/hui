@@ -9,7 +9,7 @@ import type { SessionRecord } from "./sessions.ts";
 // The registry path is read once, at import time, so the throwaway home has to be in place before the module is loaded.
 process.env["XDG_CONFIG_HOME"] = await mkdtemp(join(tmpdir(), "hui-views-"));
 
-const { boundedText, createSessionViews, questionView, runFailureMessage, transcriptRunFailed } = await import("./views.ts");
+const { boundedText, createSessionViews, questionView, runFailureMessage, transcriptRunFailed, withFactoryChiefMarker } = await import("./views.ts");
 const { liveSessions } = await import("./live-sessions.ts");
 
 afterEach(() => vi.restoreAllMocks());
@@ -236,4 +236,14 @@ test("a goal with a full attempt log keeps its payload bounded", () => {
   const bytes = Buffer.byteLength(JSON.stringify(view), "utf8");
   // Worst case measures 32,283 bytes; the bound rounds it up and leaves room for the machine's own paths.
   assert(bytes < 33_000, "a full attempt log still fits one session view");
+});
+
+test("a lane leader's view names its lane, and General Chief's conversation carries the Factory's own marker", () => {
+  const lane = record("lane-leader", { factoryLane: "lane-7" });
+  assert.equal(views.toView(lane, "idle").factoryLane, "lane-7", "a lane leader's view names the lane it leads");
+  assert.equal("factoryLane" in views.toView(record("ordinary"), "idle"), false, "an ordinary session leads no lane");
+  const chief = views.toView(record("chief"), "idle");
+  assert.equal(withFactoryChiefMarker(chief, "chief").factoryChief, true, "the conversation the record names is marked");
+  assert.equal("factoryChief" in withFactoryChiefMarker(chief, "another"), false, "no other conversation is marked");
+  assert.equal("factoryChief" in withFactoryChiefMarker(chief, undefined), false, "a gateway with no Chief record marks none");
 });
