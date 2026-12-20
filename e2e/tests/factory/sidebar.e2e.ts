@@ -122,6 +122,49 @@ test("New Agent Lane inside Agent Lanes opens a New Session-style modal with Gro
   await expect(screen.getByTestId("factory-action-notice")).toContainText("Lane started");
 });
 
+test("a group with no folder empties the Folder, and switching groups clears the gateway's refusal", { tags: ["FACTORY-005"], platforms: ["web"] }, async ({ screen, hui }) => {
+  await enableFactory(hui);
+  const withFolder = `E2E Folder ${Date.now().toString(36)}`;
+  const withoutFolder = `E2E No Folder ${Date.now().toString(36)}`;
+  await hui.api("POST", "/__hui/session-groups", { name: withFolder, cwd: hui.workspace });
+  await hui.api("POST", "/__hui/session-groups", { name: withoutFolder });
+  await openRoom(hui);
+
+  await screen.getByTestId("factory-new-lane").tap();
+  const dialog = screen.getByTestId("factory-new-lane-dialog");
+  await expect(dialog).toBeVisible();
+  const group = hui.picker(dialog, { prefix: "Group: " });
+  const folder = dialog.getByLabel("Folder");
+  const options = screen.getByTestId("picker-list", { visible: true });
+
+  await group.tap();
+  await options.getByRole("option").filter({ hasText: withFolder }).tap();
+  await expect(group).toHaveAttribute("aria-label", `Group: ${withFolder}`);
+  await expect(folder).toHaveValue(hui.workspace);
+
+  // A group that names no project directory empties the Folder rather than carrying the previous group's along.
+  await group.tap();
+  await options.getByRole("option").filter({ hasText: withoutFolder }).tap();
+  await expect(group).toHaveAttribute("aria-label", `Group: ${withoutFolder}`);
+  await expect(folder).toHaveValue("");
+
+  const prompt = "Report the group that has no project directory.";
+  await dialog.getByLabel("Prompt").fill(prompt);
+  await dialog.getByLabel("Start Agent Lane").tap();
+  const error = dialog.getByTestId("factory-new-lane-error");
+  await expect(error).toBeVisible();
+  expect(await hui.textOf(error)).toBe("This group has no project directory. Set it in the group's New session defaults.");
+
+  // The refusal was about the group the operator just left, so picking another group clears it and the prompt stays.
+  await group.tap();
+  await options.getByRole("option").filter({ hasText: withFolder }).tap();
+  await expect(group).toHaveAttribute("aria-label", `Group: ${withFolder}`);
+  await expect(dialog.getByTestId("factory-new-lane-error")).toHaveCount(0);
+  await expect(folder).toHaveValue(hui.workspace);
+  await expect(dialog.getByLabel("Prompt")).toHaveValue(prompt);
+  await expect(dialog).toBeVisible();
+});
+
 test("a Folder the picker would offer as `~/…/` reaches the lane routes resolved, not as a literal `~`", { tags: ["FACTORY-005"], platforms: ["web"] }, async ({ screen, hui }) => {
   await enableFactory(hui);
   await hui.open("/factory");
