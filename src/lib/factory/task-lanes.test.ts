@@ -1,5 +1,5 @@
-/** Tests for the Control Room's Agent Lanes pure model: rolling 30m window inclusion (all open/idle + 30m-recent
- * completed lanes), role blocks (Worker → Reviewer → Worker) with hand-off connectors, and row badge ordering. */
+/** Tests for the Control Room's Agent Lanes pure model: the lanes in hand it draws and the terminal ones it leaves to
+ * the Finished list, role blocks (Worker → Reviewer → Worker) with hand-off connectors, and row badge ordering. */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { FactoryDecision, FactoryLaneSummary } from "../../api/schema/factory.ts";
@@ -34,11 +34,21 @@ function laneSummary(overrides: Partial<FactoryLaneSummary> = {}): FactoryLaneSu
   };
 }
 
-test("isVisibleTaskLane keeps all open/idle lanes plus terminal lanes active within the last 30 minutes", () => {
-  assert.equal(isVisibleTaskLane(laneSummary({ status: "paused", updatedAt: ago(120), timeline: [] }), NOW), true);
-  assert.equal(isVisibleTaskLane(laneSummary({ status: "completed", updatedAt: ago(10), timeline: [] }), NOW), true);
-  assert.equal(isVisibleTaskLane(laneSummary({ status: "completed", updatedAt: ago(45), timeline: [] }), NOW), false);
-  assert.equal(isVisibleTaskLane(laneSummary({ status: "closed", updatedAt: ago(90), timeline: [] }), NOW), false);
+test("isVisibleTaskLane draws the lanes in hand and never a terminal one, however recently it finished", () => {
+  for (const status of ["queued", "running", "waiting_decision", "blocked", "paused"] as const) {
+    assert.equal(isVisibleTaskLane(laneSummary({ status, updatedAt: ago(120), timeline: [] })), true, `${status} is in hand`);
+  }
+  assert.equal(isVisibleTaskLane(laneSummary({ status: "completed", updatedAt: ago(10), timeline: [] })), false,
+    "a finished lane leaves Agent Lanes for the Finished list, even minutes after it ended");
+  assert.equal(isVisibleTaskLane(laneSummary({ status: "failed", updatedAt: ago(2), timeline: [] })), false);
+  assert.equal(isVisibleTaskLane(laneSummary({ status: "closed", updatedAt: ago(90), timeline: [] })), false);
+
+  const model = buildTaskLanes([
+    laneSummary({ id: "lane-run", status: "running" }),
+    laneSummary({ id: "lane-done", status: "completed", updatedAt: ago(5), timeline: [] }),
+    laneSummary({ id: "lane-closed", status: "closed", updatedAt: ago(5), timeline: [] }),
+  ], [], NOW, TASK_LANES_SPAN_MS);
+  assert.deepEqual(model.rows.map((row) => row.laneId), ["lane-run"], "only the lanes in hand reach the timeline");
 });
 
 test("buildTaskLanes produces Worker -> Reviewer -> Worker blocks with hand-offs and orders Needs you ahead of Running and Idle", () => {

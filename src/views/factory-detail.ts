@@ -1,13 +1,13 @@
 /**
- * The reworked Factory Task View (`/factory?lane=<id>`): a minimal header (Back button, task title, status pill, and
- * group/branch subtitle), followed by Task Decisions (Review Center, rendered only when open decisions exist for this
- * task), the non-wrapping Agent Loop state machine (horizontal scroll on landscape/desktop, vertical scroll on
- * portrait/phone) with step-linked Artifacts + HUI rich artifact viewer directly underneath, and an inline HUI-styled
- * prompt bar to message the lane leader directly.
+ * The reworked Factory Task View (`/factory?lane=<id>`): a minimal header (Back button, task title, status pill, the
+ * Close lane control of a finished lane, and group/branch subtitle), followed by Task Decisions (Review Center,
+ * rendered only when open decisions exist for this task), the non-wrapping Agent Loop state machine (horizontal scroll
+ * on landscape/desktop, vertical scroll on portrait/phone) with step-linked Artifacts + HUI rich artifact viewer
+ * directly underneath, and an inline HUI-styled prompt bar to message the lane leader directly.
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type { FactoryArtifact, FactoryDecision, FactoryLane } from "../api/schema/factory.ts";
-import { groupLabel, laneStatusLabel, laneStatusTone, laneWorktreeLabel } from "../lib/factory/control-room.ts";
+import { groupLabel, laneFinished, laneStatusLabel, laneStatusTone, laneWorktreeLabel } from "../lib/factory/control-room.ts";
 import { formatUsd } from "../lib/factory/task-lanes.ts";
 import "../components/factory-review-center.ts";
 import "../components/factory-agent-loop.ts";
@@ -16,6 +16,8 @@ export type FactoryLaneDetailHandlers = {
   onBack: () => void;
   onSteerLane: (id: string, text: string) => Promise<boolean>;
   onAnswerDecision: (decisionId: string, answer: { optionId?: string; text?: string }) => void;
+  /** Asks to close the lane: the controller's one close dialog says what that does and holds the guard's answer. */
+  onRequestCloseLane: (id: string) => void;
 };
 
 export type FactoryLaneDetailProps = {
@@ -32,7 +34,12 @@ export type FactoryLaneDetailProps = {
 
 const sendIcon = html`<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>`;
 
-/** Minimal Task View header: Back button, task title, status chip, total spend, and group/branch meta. */
+/** Whether the lane ended for good — `completed`, `failed` or `closed` — the statuses the Leader Prompt composer rests
+ * in, since the gateway refuses a steer into any terminal lane status. */
+const laneEnded = (lane: FactoryLane): boolean => laneFinished(lane.status) || lane.status === "closed";
+
+/** Minimal Task View header: Back button, task title, status chip, total spend, Close lane for a finished lane, and
+ * group/branch meta. A lane in any other status draws no Close control. */
 function renderMinimalHeader(props: FactoryLaneDetailProps, lane: FactoryLane): TemplateResult {
   const worktree = laneWorktreeLabel(lane);
   const stageCost = lane.stageRuns.reduce((sum, run) => sum + (typeof run.costUsd === "number" && Number.isFinite(run.costUsd) ? run.costUsd : 0), 0);
@@ -48,6 +55,9 @@ function renderMinimalHeader(props: FactoryLaneDetailProps, lane: FactoryLane): 
       <h2 class="factory-task__title">${lane.title}</h2>
       <span class="factory-lane__status" data-tone=${laneStatusTone(lane.status)}>${laneStatusLabel(lane.status)}</span>
       ${totalCost ? html`<span class="factory-task__cost" data-testid="factory-task-cost" data-hui-tooltip=${costTip}>${totalCost} spent</span>` : nothing}
+      ${laneFinished(lane.status) ? html`<button type="button" class="btn btn--sm" data-testid="factory-lane-close"
+        ?disabled=${props.busyLaneIds.has(lane.id)}
+        @click=${() => props.handlers.onRequestCloseLane(lane.id)}>Close lane</button>` : nothing}
     </div>
     <p class="factory-task__meta">
       <span>${groupLabel(lane.group)}</span>
@@ -69,7 +79,7 @@ function renderMinimalHeader(props: FactoryLaneDetailProps, lane: FactoryLane): 
 export async function submitLeaderPrompt(props: FactoryLaneDetailProps, lane: FactoryLane, form: HTMLFormElement): Promise<void> {
   const field = form.querySelector<HTMLTextAreaElement>("textarea[name=leaderPrompt]");
   const text = field?.value.trim() ?? "";
-  if (!text || props.busyLaneIds.has(lane.id) || lane.status === "closed" || lane.status === "completed") return;
+  if (!text || props.busyLaneIds.has(lane.id) || laneEnded(lane)) return;
   const taken = await props.handlers.onSteerLane(lane.id, text);
   if (!taken) return;
   const current = form.querySelector<HTMLTextAreaElement>("textarea[name=leaderPrompt]");
@@ -79,7 +89,7 @@ export async function submitLeaderPrompt(props: FactoryLaneDetailProps, lane: Fa
 /** Compact inline HUI-styled composer bar for prompting the lane leader directly from Task View. */
 function renderLeaderPromptBar(props: FactoryLaneDetailProps, lane: FactoryLane): TemplateResult {
   const busy = props.busyLaneIds.has(lane.id);
-  const disabled = busy || lane.status === "closed" || lane.status === "completed";
+  const disabled = busy || laneEnded(lane);
   const submit = (form: HTMLFormElement) => void submitLeaderPrompt(props, lane, form);
   return html`<section class="factory-task__prompt" data-testid="factory-leader-prompt" aria-label="Prompt lane leader">
     <form class="agent-chat__composer-shell factory-task__composer" @submit=${(event: SubmitEvent) => {

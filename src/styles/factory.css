@@ -321,7 +321,44 @@
 
 .factory-drafts__list,
 .factory-lanes__list,
+.factory-finished__list,
 .factory-followups__list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+
+/* ── Finished lanes (the Control Room's to-close list) ─────────────────── */
+
+.factory-finished { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+
+.factory-finished__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface, var(--card, var(--bg)));
+}
+
+.factory-finished__open {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.factory-finished__title { flex: 1 1 160px; min-width: 0; color: var(--text-strong); font-size: var(--control-ui-text-sm, 13px); font-weight: 650; overflow-wrap: anywhere; }
+.factory-finished__meta { min-width: 0; color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); overflow-wrap: anywhere; }
+.factory-finished__cost { color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); font-variant-numeric: tabular-nums; }
 
 /* ── Pending drafts ────────────────────────────────────────────────────── */
 
@@ -760,6 +797,27 @@
 .factory-send-dialog__spec { min-height: 200px; max-height: 42vh; resize: vertical; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
 .factory-send-dialog__choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; min-width: 0; }
 .factory-send-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+/* ── Close lane confirmation ───────────────────────────────────────────── */
+
+.factory-close-dialog__body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.factory-close-dialog__title { margin: 0; }
+.factory-close-dialog__copy { margin: 0; overflow-wrap: anywhere; }
+.factory-close-dialog__alert {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+}
+.factory-close-dialog__error { margin: 0; color: var(--text-strong); font-size: var(--control-ui-text-sm, 13px); overflow-wrap: anywhere; }
+.factory-close-dialog__risks { display: flex; flex-direction: column; gap: 4px; margin: 0; padding-inline-start: 18px; color: var(--text); font-size: var(--control-ui-text-sm, 13px); }
+.factory-close-dialog__risk { overflow-wrap: anywhere; }
+.factory-close-dialog__warn { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); }
+.factory-close-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 
 
 /* ── the Agent Lanes timeline (affectUI's lanes, in HUI tokens) ─────────── */

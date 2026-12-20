@@ -2175,8 +2175,12 @@ ordinary session. 404 for an unknown lane; 409 for a lane with no leader session
 Close a lane: `{ force? }`. The worktree is inspected first and nothing is written or deleted while its checkout carries
 uncommitted (`dirty`) or unpushed (`unpushed`) work — or its missing directory's branch does — unless `force` is `true`:
 that answer is 409 with `{ error, code: "worktree-risk", risks, worktree }` and the lane stays open with its worktree
-untouched. Otherwise the close is committed first and the cleanup runs after it, so a store that refuses a close leaves
-the checkout and its branch exactly as they were and a retry loses nothing. The answer is `{ lane, cleanup? }`, where
+untouched, raising the `Lane worktree has work to lose` tier-3 card when the lane is in hand, which is what the
+operator can still act on. A lane that already finished (`completed` or `failed`) raises no card: the refusal is that
+409 alone and the lane stays in the status it finished in with no `closedAt`, so the Close lane dialog holds the
+refusal and offers `{ force: true }`. Otherwise the close is committed first and the cleanup runs after it, so a store
+that refuses a close leaves the checkout and its branch exactly as they were and a retry loses nothing. The answer is
+`{ lane, cleanup? }`, where
 `cleanup` says whether the worktree was removed (a missing directory prunes its stale worktree metadata and deletes its
 branch), what was risked and what the inspection found. A cleanup that fails after the close committed still answers 200
 with the closed lane and a `cleanup` of `removed: false` carrying the risks, the inspection and the error, so nothing

@@ -49,8 +49,8 @@ const cases: UseCase[] = [
   },
   {
     id: "FACTORY-003",
-    title: "Review decisions, inspect 30m Agent Lanes with spend, and navigate expanded Follow-ups",
-    behaviour: "The Control Room renders Decisions using AffectUI's Review Center (risk-sorted split queue/detail, All/High risk/Unsure filters, flagged spans with Agent's Note tooltips, diffs, plan steps, Arena candidates, keyboard shortcuts A/E/R/S/J/K/F/Z, and a 5 s Undo window before committing), Agent Lanes as a rolling 30m task-per-row timeline with spaced role blocks (Worker -> Reviewer -> Worker), inline waiting popovers, internal vertical scrolling, per-lane total USD spend, and a \"+ New Agent Lane\" button in its header, and Follow-ups as an always-expanded arrow-navigated card offering Copy, Dismiss, Create Jira task (when configured), and \"Start Factory task\".",
+    title: "Review decisions, inspect the Agent Lanes timeline with spend, and navigate expanded Follow-ups",
+    behaviour: "The Control Room renders Decisions using AffectUI's Review Center (risk-sorted split queue/detail, All/High risk/Unsure filters, flagged spans with Agent's Note tooltips, diffs, plan steps, Arena candidates, keyboard shortcuts A/E/R/S/J/K/F/Z, and a 5 s Undo window before committing), Agent Lanes as a rolling 30m task-per-row timeline of the lanes in hand (queued, running, waiting, blocked or paused — never a lane that finished, which leaves the timeline for Finished) with spaced role blocks (Worker -> Reviewer -> Worker), inline waiting popovers, internal vertical scrolling, per-lane total USD spend, and a \"+ New Agent Lane\" button in its header, the Finished list of the lanes that ended and still await a close (drawn only while one waits, beside the other sections), and Follow-ups as an always-expanded arrow-navigated card offering Copy, Dismiss, Create Jira task (when configured), and \"Start Factory task\".",
     spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
     surfaces: [...FACTORY_ROUTES.filter((route) => route !== "route:POST /__hui/factory/lanes/:id/takeover")],
     web: "required",
@@ -59,7 +59,7 @@ const cases: UseCase[] = [
   {
     id: "FACTORY-004",
     title: "Inspect a task's single decision, compact animated Agent Loop, context popover, artifacts and leader prompt",
-    behaviour: "Task View (`/factory?lane=<id>`) shows a minimal header (Back, title, status, total USD spend, group/branch), a focused single \"Decision needed\" Review Center card when one decision is open (falling back to the split queue when multiple are open), a compact non-wrapping Agent Loop state machine (horizontal scroll on desktop/landscape with animated loop-back arcs underneath, vertical stack with right-side arcs on phone/portrait) showing each step's model, cost, tokens, and `% ctx` with a floating AffectUI Context Window cell-field hover popover, step-linked Artifact tiles that open HUI's shared rich artifact viewer, and an inline Leader Prompt composer that empties only once the gateway took the message: a message the leader cannot take yet keeps its typed text with one message saying why, and one sent to a busy leader is queued for the end of its turn. Nothing scrolls sideways on a phone.",
+    behaviour: "Task View (`/factory?lane=<id>`) shows a minimal header (Back, title, status, total USD spend, group/branch, and the Close lane control a finished lane carries — no other status draws one), a focused single \"Decision needed\" Review Center card when one decision is open (falling back to the split queue when multiple are open), a compact non-wrapping Agent Loop state machine (horizontal scroll on desktop/landscape with animated loop-back arcs underneath, vertical stack with right-side arcs on phone/portrait) showing each step's model, cost, tokens, and `% ctx` with a floating AffectUI Context Window cell-field hover popover, step-linked Artifact tiles that open HUI's shared rich artifact viewer, and an inline Leader Prompt composer that empties only once the gateway took the message: a message the leader cannot take yet keeps its typed text with one message saying why, and one sent to a busy leader is queued for the end of its turn; the composer rests for a lane that finished or closed, which the gateway will not steer. Nothing scrolls sideways on a phone.",
     spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
     surfaces: [
       "route:GET /__hui/factory/lanes/:id",
@@ -136,6 +136,20 @@ const cases: UseCase[] = [
       "route:POST /__hui/factory/lanes",
       "route:GET /__hui/factory/pipelines",
       "route:GET /__hui/factory/worker-pools",
+    ],
+    web: "required",
+    phone: "required",
+  },
+  {
+    id: "FACTORY-010",
+    title: "Close a finished lane from the Finished list or its Task View, with the worktree guard's refusal and the forced close",
+    behaviour: "A lane that ended and has not been closed (`completed` or `failed`; never `closed`, never a lane in hand) leaves the Agent Lanes timeline and is listed under the Control Room's *Finished* section, newest first, headed `Finished` with `<n> to close`: each row carries the lane's title, `<group> · <pipeline>`, its status word with its tone and its USD spend when one was recorded, opens the lane's Task View, and offers a *Close* action (`Close <title>`). The Task View of a finished lane offers *Close lane* in its header; a lane in any other status draws no Close control. Both open one confirmation dialog that names the lane (`Close “<title>”?`) and says what closing does — it stops the lane, dismisses its open decision cards as superseded, removes its checkout when nothing would be lost, keeps the branch of a lane that never opened a pull request, and leaves its artifacts, ledger record and leader conversation. *Cancel* closes the dialog and posts nothing. Confirming posts `POST /__hui/factory/lanes/:id/close` with `{}`; a worktree guard that refuses the checkout (409 `worktree-risk`) keeps the dialog open with the gateway's sentence and readable lines composed from the guard's `risks` codes and the checkout inspection it read (changed files, unpushed commits and their branch, a missing checkout) rather than the raw codes, where *Keep it open* dismisses and *Close and discard the worktree* posts `{ force: true }`. A close that succeeds shows `Closed <title>.`, merges the closed lane and drops its row from Finished. Nothing scrolls sideways on a phone.",
+    spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
+    surfaces: [
+      "page:factory",
+      "route:GET /__hui/factory/state",
+      "route:GET /__hui/factory/lanes/:id",
+      "route:POST /__hui/factory/lanes/:id/close",
     ],
     web: "required",
     phone: "required",

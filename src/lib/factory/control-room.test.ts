@@ -1,5 +1,6 @@
-/** The Control Room's pure projections: the project pills and filters, a lane's labels and tones, and the Decision
- * Inbox's header, impact, evidence, option order and answer payload. */
+/** The Control Room's pure projections: the project pills and filters (including the Finished list of lanes to close), a
+ * lane's labels and tones, the readable lines a refused close draws from the guard's risks, and the Decision Inbox's
+ * header, impact, evidence, option order and answer payload. */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type {
@@ -10,6 +11,7 @@ import type {
   FactoryLane,
   FactoryLaneStatus,
   FactoryLaneSummary,
+  FactoryWorktreeInspection,
 } from "../../api/schema/factory.ts";
 import {
   answerDecisionPayload,
@@ -21,6 +23,7 @@ import {
   factoryGroupPills,
   filterFactoryDecisions,
   filterFactoryDrafts,
+  filterFactoryFinishedLanes,
   filterFactoryFollowups,
   filterFactoryLanes,
   followupAssignmentLabel,
@@ -29,6 +32,7 @@ import {
   followupStatusLabel,
   groupLabel,
   laneCurrentStage,
+  laneFinished,
   laneLoopCount,
   lanePullRequestHref,
   laneStageLabel,
@@ -36,6 +40,7 @@ import {
   laneStatusTone,
   laneSummaryOf,
   laneWorktreeLabel,
+  worktreeRiskLines,
 } from "./control-room.ts";
 
 function summary(id: string, group: string, patch: Partial<FactoryLaneSummary> = {}): FactoryLaneSummary {
@@ -87,6 +92,37 @@ test("the filters narrow lanes, decisions and follow-ups by project, and an empt
   const drafts = [{ id: "dr1", group: "proj" }, { id: "dr2", group: "default" }];
   assert.deepEqual(filterFactoryDrafts(drafts, "proj").map((draft) => draft.id), ["dr1"]);
   assert.equal(filterFactoryDrafts(drafts, "").length, 2);
+});
+
+test("the Finished list holds the lanes that ended and await a close, newest first, narrowed by the project pill", () => {
+  const at = (minute: number) => `2026-11-04T10:${String(minute).padStart(2, "0")}:00Z`;
+  const lanes = [
+    summary("l-run", "proj", { status: "running", updatedAt: at(30) }),
+    summary("l-done-old", "proj", { status: "completed", updatedAt: at(5) }),
+    summary("l-failed", "proj", { status: "failed", updatedAt: at(20) }),
+    summary("l-closed", "proj", { status: "closed", updatedAt: at(25) }),
+    summary("l-wait", "default", { status: "waiting_decision", updatedAt: at(28) }),
+    summary("l-done-new", "default", { status: "completed", updatedAt: at(15) }),
+    summary("l-paused", "default", { status: "paused", updatedAt: at(26) }),
+  ];
+  assert.deepEqual(filterFactoryFinishedLanes(lanes, "").map((lane) => lane.id), ["l-failed", "l-done-new", "l-done-old"],
+    "only completed and failed lanes, newest first; a closed or in-hand lane is never listed");
+  assert.deepEqual(filterFactoryFinishedLanes(lanes, "proj").map((lane) => lane.id), ["l-failed", "l-done-old"]);
+  assert.deepEqual(filterFactoryFinishedLanes(lanes, "default").map((lane) => lane.id), ["l-done-new"]);
+  assert.deepEqual(filterFactoryFinishedLanes([summary("l-run", "proj")], ""), [], "no finished lane lists nothing");
+
+  // A lane whose stamp cannot be read sorts last, and lanes whose stamps tie keep the snapshot's own order.
+  const unreadable = [
+    summary("l-bad", "proj", { status: "failed", updatedAt: "not a date" }),
+    summary("l-first", "proj", { status: "completed", updatedAt: at(10) }),
+    summary("l-second", "proj", { status: "failed", updatedAt: at(10) }),
+  ];
+  assert.deepEqual(filterFactoryFinishedLanes(unreadable, "").map((lane) => lane.id), ["l-first", "l-second", "l-bad"]);
+  assert.equal(laneFinished("completed"), true);
+  assert.equal(laneFinished("failed"), true);
+  for (const status of ["queued", "running", "waiting_decision", "blocked", "paused", "closed"] as const) {
+    assert.equal(laneFinished(status), false, `${status} is not a finished lane`);
+  }
 });
 
 test("a lane's status has one word and one tone", () => {
@@ -164,6 +200,71 @@ test("the recommended option leads, both halves keeping the gateway's order", ()
     options: [option("a"), option("b"), option("c", true), option("d"), option("e", true)],
   }));
   assert.deepEqual(options.map((each) => each.id), ["c", "e", "a", "b", "d"]);
+});
+
+function inspection(patch: Partial<FactoryWorktreeInspection> = {}): FactoryWorktreeInspection {
+  return {
+    path: "/tmp/factory-worktree",
+    branch: "factory/old-reader",
+    repository: "/tmp/factory-repo",
+    dirty: false,
+    changedFiles: [],
+    unpushedCommits: 0,
+    risks: [],
+    ...patch,
+  };
+}
+
+test("a refused close says what it would lose, composed from the guard's codes and the checkout it inspected", () => {
+  assert.deepEqual(
+    worktreeRiskLines(["dirty"], inspection({ dirty: true, changedFiles: ["src/store.ts"], risks: ["dirty"] })),
+    ["Uncommitted changes in 1 file: src/store.ts."],
+    "one changed file reads in the singular",
+  );
+  assert.deepEqual(
+    worktreeRiskLines(["unpushed"], inspection({ unpushedCommits: 2, risks: ["unpushed"] })),
+    ["2 unpushed commits on factory/old-reader."],
+  );
+  assert.deepEqual(
+    worktreeRiskLines(
+      ["dirty", "unpushed"],
+      inspection({ dirty: true, changedFiles: ["src/store.ts", "src/readers.ts"], unpushedCommits: 1, risks: ["dirty", "unpushed"] }),
+    ),
+    ["Uncommitted changes in 2 files: src/store.ts, src/readers.ts.", "1 unpushed commit on factory/old-reader."],
+    "both risks read as two lines, the work lost first and the commits after it",
+  );
+  assert.deepEqual(
+    worktreeRiskLines(["unpushed"], inspection({ missing: true, unpushedCommits: 3, risks: ["unpushed"] })),
+    ["The checkout at /tmp/factory-worktree is gone.", "3 unpushed commits on factory/old-reader."],
+    "a checkout that is gone still names the branch that outlived it",
+  );
+  assert.deepEqual(
+    worktreeRiskLines(["dirty"], inspection({ dirty: true, changedFiles: ["a", "b", "c", "d", "e", "f", "g"], risks: ["dirty"] })),
+    ["Uncommitted changes in 7 files: a, b, c, d, e, and 2 more."],
+    "more than five files names the first five and counts the rest",
+  );
+  assert.deepEqual(
+    worktreeRiskLines(["dirty"], inspection({ unpushedCommits: 1 })),
+    ["1 unpushed commit on factory/old-reader."],
+    "the inspection is what the lines come from, whatever the codes say",
+  );
+
+  // No inspection to read: the codes are written out, any other code as the gateway wrote it.
+  assert.deepEqual(worktreeRiskLines(["dirty", "unpushed"], undefined), [
+    "Uncommitted changes in the checkout.",
+    "Commits the remote does not have yet.",
+  ]);
+  assert.deepEqual(worktreeRiskLines(["survey-failed"], undefined), ["survey-failed"], "an unknown code is drawn as it came");
+  assert.deepEqual(
+    worktreeRiskLines(["dirty"], inspection({ dirty: true })),
+    ["Uncommitted changes in the checkout."],
+    "an inspection with nothing to draw falls back to the codes",
+  );
+  assert.deepEqual(
+    worktreeRiskLines([], undefined),
+    ["The checkout carries work that would be lost."],
+    "the list is never empty, so the dialog always has a line to show",
+  );
 });
 
 test("an answer trims both fields, sends only what was given, and needs at least one", () => {

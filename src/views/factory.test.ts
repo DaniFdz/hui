@@ -1,8 +1,9 @@
 /**
  * The reworked Software Factory page in Node: the dormant screen, the Control Room's header with New Agent Lane button
- * and project filter pills, Pending drafts when an agent wrote one, the three sections (Review Center Decisions, 30m Task Lanes, and always-expanded
- * arrow-navigated Follow-ups with "Start Factory task"), the reworked minimal Task View (with Task Decisions, Agent
- * Loop + Artifacts, and inline Leader Prompt), the collapsible/resizable Chief of Staff live session sidebar, and the
+ * and project filter pills, Pending drafts when an agent wrote one, the four sections (Review Center Decisions, Agent
+ * Lanes of the lanes in hand, the Finished list of lanes to close, and always-expanded arrow-navigated Follow-ups with
+ * "Start Factory task"), the Close lane confirmation, the reworked minimal Task View (with Task Decisions, Agent Loop +
+ * Artifacts, and inline Leader Prompt), the collapsible/resizable Chief of Staff live session sidebar, and the
  * stylesheet guarantees (theme tokens, no `backdrop-filter`, reduced motion, and mobile widths).
  */
 import assert from "node:assert/strict";
@@ -218,6 +219,8 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     busyDraftIds: new Set(),
     actionError: "",
     actionNotice: "",
+    closeDialog: undefined,
+    closePending: false,
     onSelectGroup: () => undefined,
     onRefresh: () => undefined,
     onOpenLane: () => undefined,
@@ -239,6 +242,9 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     onDirectoryInput: () => undefined,
     onCreateLane: () => undefined,
     onDismissActionError: () => undefined,
+    onRequestCloseLane: () => undefined,
+    onConfirmCloseLane: () => undefined,
+    onDismissCloseDialog: () => undefined,
   };
   return { ...base, ...overrides };
 }
@@ -296,14 +302,52 @@ test("the Control Room header names the preview, filters by project and mounts N
   assert.match(html, /<hui-factory-new-lane-dialog/u);
 });
 
-test("the Control Room mounts the three sections in order: Decisions (Review Center), Agent Lanes, and expanded Follow-ups", () => {
-  const html = draw();
+test("the Control Room mounts the four sections in order: Decisions (Review Center), Agent Lanes, Finished and expanded Follow-ups", () => {
+  const html = draw({ lanes: [summary(), summary({ id: "lane-done", title: "Close the old reader", status: "completed", updatedAt: at(9) })] });
   const decisionsAt = html.indexOf("<hui-factory-review-center");
   const lanesAt = html.indexOf("<hui-factory-task-lanes");
+  const finishedAt = html.indexOf("data-testid=factory-finished");
   const followupsAt = html.indexOf("data-testid=factory-followups");
   assert.ok(decisionsAt > 0, "Decisions mounts Review Center");
   assert.ok(lanesAt > decisionsAt, "Agent Lanes follows Decisions");
-  assert.ok(followupsAt > lanesAt, "Follow-ups follows Agent Lanes");
+  assert.ok(finishedAt > lanesAt, "Finished follows Agent Lanes");
+  assert.ok(followupsAt > finishedAt, "Follow-ups follows Finished");
+});
+
+test("the Finished section lists the lanes to close with their status and spend, opens one, and disappears with no finished lane", () => {
+  const html = draw({ lanes: [summary(), summary({ id: "lane-done", title: "Close the old reader", status: "completed", costUsd: 1.84, updatedAt: at(9) })] });
+  const section = html.slice(html.indexOf("data-testid=factory-finished"), html.indexOf("data-testid=factory-followups"));
+  assert.match(section, /<h2 class=factory-section__title>Finished<\/h2>/u);
+  assert.match(section, /data-testid=factory-finished-count>1 to close</u);
+  assert.match(section, /data-testid=factory-finished-row data-lane-id=lane-done/u);
+  assert.match(section, /<span class=factory-finished__title>Close the old reader<\/span>/u);
+  assert.match(section, /<span class=factory-finished__meta>factory · default-sdlc<\/span>/u);
+  assert.match(section, /<span class=factory-lane__status data-tone=ok>Completed<\/span>/u);
+  assert.match(section, /<span class=factory-finished__cost>\$1\.84<\/span>/u);
+  assert.match(section, /data-testid=factory-finished-close aria-label=Close Close the old reader \?disabled= @click/u);
+  assert.doesNotMatch(section, /Ship the inbox/u, "a lane in hand belongs to Agent Lanes, never to Finished");
+
+  // A failed lane is finished too, and its tone is the failure's.
+  const failed = draw({ lanes: [summary({ id: "lane-bad", title: "Drop the queue", status: "failed", updatedAt: at(9) })] });
+  assert.match(failed, /data-testid=factory-finished-row data-lane-id=lane-bad/u);
+  assert.match(failed, /<span class=factory-lane__status data-tone=danger>Failed<\/span>/u);
+  assert.doesNotMatch(failed, /factory-finished__cost/u, "a lane with no recorded spend draws no cost");
+
+  // A busy lane's Close rests, and a closed lane leaves the list for good.
+  const busy = draw({ lanes: [summary({ id: "lane-done", status: "completed" })], busyLaneIds: new Set(["lane-done"]) });
+  assert.match(busy, /data-testid=factory-finished-close aria-label=Close Ship the inbox \?disabled=true/u);
+
+  for (const lanes of [
+    [summary({ id: "lane-run", status: "running" })],
+    [summary({ id: "lane-closed", status: "closed" })],
+    [summary({ id: "lane-wait", status: "waiting_decision" })],
+  ]) {
+    assert.doesNotMatch(draw({ lanes }), /data-testid=factory-finished/u, "no finished lane waiting to be closed draws no Finished section");
+  }
+
+  // Another project's finished lane is hidden by the project filter.
+  const otherGroup = draw({ lanes: [summary({ id: "lane-ops", group: "ops", status: "completed" })], groupFilter: "factory" });
+  assert.doesNotMatch(otherGroup, /data-testid=factory-finished/u);
 });
 
 test("the Follow-ups section renders always expanded (non-collapsible) with arrow navigation and Start Factory task", () => {
@@ -340,7 +384,7 @@ test("the shared session followup component adds Start Factory task when labs.fa
   assert.match(html, /Start Factory task/u);
 });
 
-test("the reworked Task View has a minimal header (no Pause/Close/Take over), optional Task Decisions, Agent Loop, and Leader Prompt", () => {
+test("the reworked Task View has a minimal header (no Pause or Take over), optional Task Decisions, Agent Loop, and Leader Prompt", () => {
   const withDecision = draw({
     selectedLaneId: "lane-1",
     lane: lane(),
@@ -355,7 +399,7 @@ test("the reworked Task View has a minimal header (no Pause/Close/Take over), op
   assert.match(withDecision, /<hui-factory-agent-loop/u);
   assert.match(withDecision, /data-testid=factory-leader-prompt/u);
   assert.doesNotMatch(withDecision, /factory-lane-pause/u, "minimal Task View omits Pause");
-  assert.doesNotMatch(withDecision, /factory-lane-close-details/u, "minimal Task View omits Close");
+  assert.doesNotMatch(withDecision, /data-testid=factory-lane-close /u, "a lane waiting on a decision has nothing to close");
   assert.doesNotMatch(withDecision, /factory-lane-takeover/u, "minimal Task View omits Take over");
 
   const withoutDecision = draw({
@@ -365,6 +409,59 @@ test("the reworked Task View has a minimal header (no Pause/Close/Take over), op
     laneArtifacts: [],
   });
   assert.doesNotMatch(withoutDecision, /data-testid=factory-task-decisions/u, "Task Decisions hides when there are no open decisions");
+});
+
+test("the Task View offers Close lane to a finished lane only, and the Control Room hands it the same confirmation", () => {
+  const view = (status: FactoryLane["status"]): string => draw({ selectedLaneId: "lane-1", lane: lane({ status }), laneDecisions: [], laneArtifacts: [] });
+
+  const completed = view("completed");
+  const header = completed.slice(completed.indexOf("factory-task__title-row"), completed.indexOf("factory-task__meta"));
+  assert.match(header, /data-testid=factory-lane-close \?disabled= @click=[\s\S]{0,80}?>Close lane</u);
+  assert.match(view("failed"), /data-testid=factory-lane-close/u, "a failed lane is finished as well");
+  for (const status of ["queued", "running", "waiting_decision", "blocked", "paused", "closed"] as const) {
+    assert.doesNotMatch(view(status), /data-testid=factory-lane-close/u, `a ${status} lane draws no Close control`);
+  }
+  const busy = draw({ selectedLaneId: "lane-1", lane: lane({ status: "completed" }), busyLaneIds: new Set(["lane-1"]) });
+  assert.match(busy, /data-testid=factory-lane-close \?disabled=true/u);
+
+  // The Control Room's Finished row asks the controller for the same confirmation, and its title opens the lane.
+  const room = draw({ lanes: [summary({ id: "lane-done", title: "Close the old reader", status: "completed" })] });
+  const row = room.slice(room.indexOf("data-testid=factory-finished-row"), room.indexOf("data-testid=factory-followups"));
+  assert.match(row, /<button type=button class=factory-finished__open @click=\(\) => props\.onOpenLane\(lane\.id\)>/u);
+  assert.match(row, /@click=\(\) => props\.onRequestCloseLane\(lane\.id\)>Close<\/button>/u);
+});
+
+test("a finished lane's Leader Prompt rests, since the gateway refuses a steer into any terminal status", () => {
+  const view = (status: FactoryLane["status"]): string => {
+    const html = draw({ selectedLaneId: "lane-1", lane: lane({ status }), laneDecisions: [], laneArtifacts: [] });
+    return html.slice(html.indexOf("data-testid=factory-leader-prompt"));
+  };
+  for (const status of ["completed", "failed", "closed"] as const) {
+    const bar = view(status);
+    assert.match(bar, /placeholder=This task is finished\./u, `a ${status} lane says the task finished`);
+    assert.match(bar, /data-testid=factory-leader-prompt-send \?disabled=true/u, `a ${status} lane cannot send`);
+  }
+  assert.doesNotMatch(view("running"), /This task is finished\./u);
+});
+
+test("the page mounts the Close lane confirmation only while one lane is being confirmed, with its risks or its pending state", () => {
+  assert.doesNotMatch(draw(), /hui-factory-close-dialog/u, "no lane is being closed");
+  assert.doesNotMatch(draw(), /factory-close-dialog/u);
+
+  const asking = draw({ closeDialog: { laneId: "lane-1", title: "Ship the inbox" } });
+  assert.match(asking, /<hui-factory-close-dialog/u);
+  assert.match(asking, /\.title=Ship the inbox/u);
+  assert.match(asking, /\.pending= /u);
+
+  const guarded = draw({
+    closeDialog: { laneId: "lane-1", title: "Ship the inbox", riskLines: ["Uncommitted changes in 1 file: src/store.ts."], error: "The lane's worktree has uncommitted or unpushed work." },
+    closePending: false,
+  });
+  assert.match(guarded, /\.riskLines=Uncommitted changes in 1 file: src\/store\.ts\./u);
+  assert.match(guarded, /\.error=The lane's worktree has uncommitted or unpushed work\./u);
+
+  const closing = draw({ closeDialog: { laneId: "lane-1", title: "Ship the inbox" }, closePending: true });
+  assert.match(closing, /\.pending=true/u);
 });
 
 test("the leader prompt bar keeps the typed text when the gateway refused it and empties the box once it took it", async () => {
@@ -387,6 +484,7 @@ test("the leader prompt bar keeps the typed text when the gateway refused it and
       onBack: () => undefined,
       onSteerLane: async (id, text) => { steers.push({ id, text }); return taken; },
       onAnswerDecision: () => undefined,
+      onRequestCloseLane: () => undefined,
     },
   };
   const submit = (): Promise<void> => submitLeaderPrompt(detail, laneOne, form as unknown as HTMLFormElement);

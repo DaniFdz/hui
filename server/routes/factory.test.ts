@@ -740,6 +740,48 @@ test("a lane whose worktree directory is already gone still closes and keeps its
   assert.equal((await runGit(repo, ["branch", "--list", behind.branch])).stdout.includes(behind.branch), true, "the branch is kept because the lane opened no pull request");
 });
 
+test("a finished lane's dirty checkout refuses the close without a tier-3 card, and the forced close removes it", async () => {
+  const { handle, store } = harness();
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Close a finished lane", prompt: "Finish, then close.", cwd: repo })));
+  const worktree = lane.worktree!;
+  // Drive the lane through its pipeline: the last stage passing completes it, the status the Finished list offers.
+  let finished = lane;
+  for (let stage = 0; stage < lane.pipeline.stages.length && finished.status !== "completed"; stage += 1) {
+    finished = await store.completeStage({ laneId: lane.id, outcome: "passed" });
+  }
+  assert.equal(finished.status, "completed", "the lane finished its pipeline and awaits a close");
+  assert.equal(finished.closedAt, undefined);
+
+  await writeFile(join(worktree.path, "login.txt"), "a change\n", "utf8");
+  const refusedClose = refused(await handle(request("POST", `/__hui/factory/lanes/${lane.id}/close`, {})), 409, "worktree-risk");
+  assert.match(refusedClose.error, /uncommitted or unpushed/u);
+  assert.deepEqual(refusedClose.risks, ["dirty"]);
+  assert.equal(refusedClose.worktree?.path, worktree.path);
+  assert.equal(refusedClose.worktree?.branch, worktree.branch);
+  assert.equal(refusedClose.worktree?.dirty, true);
+  assert.ok(refusedClose.worktree?.changedFiles.some((file) => file.endsWith("login.txt")));
+  const stillFinished = (await handle(request("GET", `/__hui/factory/lanes/${lane.id}`)))!.body as FactoryLaneResponse;
+  assert.equal(stillFinished.lane.status, "completed", "the refusal leaves the lane in the status it finished in");
+  assert.equal(stillFinished.lane.closedAt, undefined);
+  assert.equal(await exists(worktree.path), true, "nothing is removed while the lane stays open");
+  const state = (await handle(request("GET", "/__hui/factory/state")))!.body as FactoryStateResponse;
+  assert.equal(
+    state.decisions.some((decision) => decision.laneId === lane.id && decision.impact.headline === "Lane worktree has work to lose"),
+    false,
+    "a finished lane's refusal raises no card: it is the 409 the Close lane dialog holds",
+  );
+
+  const closed = await handle(request("POST", `/__hui/factory/lanes/${lane.id}/close`, { force: true }));
+  assert.equal(closed?.status, 200);
+  expectSchema(FactoryCloseLaneResponse, closed?.body);
+  const result = closed!.body as FactoryCloseLaneResponse;
+  assert.equal(result.lane.status, "closed");
+  assert.ok(result.lane.closedAt);
+  assert.equal(result.cleanup?.removed, true);
+  assert.deepEqual(result.cleanup?.risks, ["dirty"]);
+  assert.equal(await exists(worktree.path), false, "the checkout is gone");
+});
+
 test("a cleanup that fails after the close committed answers the closed lane with the cleanup, and a forced retry finishes it", async () => {
   // The precheck sees a clean checkout and the removal that follows is refused anyway (a file changed in between, or
   // git itself refused): the lane is closed by then, so the answer carries the closed lane and the failed cleanup

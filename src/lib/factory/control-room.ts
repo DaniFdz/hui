@@ -1,7 +1,8 @@
 /**
- * Pure projections of the Factory Control Room: the project filter pills and the filters behind them, a lane's status
- * label and tone, its loop total, its current stage, its worktree and pull-request links, and the Decision Inbox's
- * header, impact lines, evidence, option order and answer payload, plus the follow-up labels.
+ * Pure projections of the Factory Control Room: the project filter pills and the filters behind them (including the
+ * Finished list of lanes still to close), a lane's status label and tone, its loop total, its current stage, its
+ * worktree and pull-request links, the readable lines a refused close draws from the worktree guard's risks, and the
+ * Decision Inbox's header, impact lines, evidence, option order and answer payload, plus the follow-up labels.
  *
  * Nothing here fetches: every function takes the payload the gateway published (`src/api/schema/factory.ts`) and hands
  * back what a view draws, so the same inputs always draw the same Control Room.
@@ -15,6 +16,7 @@ import type {
   FactoryLane,
   FactoryLaneStatus,
   FactoryLaneSummary,
+  FactoryWorktreeInspection,
   FactoryWorktreeRef,
 } from "../../api/schema/factory.ts";
 
@@ -63,6 +65,79 @@ export function factoryGroupPills(lanes: readonly FactoryLaneSummary[], selected
 /** The lanes one project filter pill shows; an empty group is every lane. */
 export function filterFactoryLanes(lanes: readonly FactoryLaneSummary[], group: string): readonly FactoryLaneSummary[] {
   return group ? lanes.filter((lane) => lane.group === group) : lanes;
+}
+
+/** Whether a lane has finished and is still the operator's to close: `completed` or `failed`, never `closed` and never
+ * a status in hand. */
+export function laneFinished(status: FactoryLaneStatus): boolean {
+  return status === "completed" || status === "failed";
+}
+
+/**
+ * The finished lanes one project filter shows, newest first: the lanes that ended and have not been closed yet, which
+ * the Control Room's Finished list offers to close. A lane in hand belongs to Agent Lanes and a closed lane is gone, so
+ * only `completed` and `failed` appear here. A lane whose `updatedAt` is missing or unreadable sorts last, and lanes
+ * whose stamps tie keep the order the snapshot gave them.
+ */
+export function filterFactoryFinishedLanes(lanes: readonly FactoryLaneSummary[], group: string): readonly FactoryLaneSummary[] {
+  const stamp = (lane: FactoryLaneSummary): number | undefined => {
+    const ms = lane.updatedAt ? Date.parse(lane.updatedAt) : NaN;
+    return Number.isFinite(ms) ? ms : undefined;
+  };
+  return filterFactoryLanes(lanes, group)
+    .filter((lane) => laneFinished(lane.status))
+    .sort((one, other) => {
+      const left = stamp(one);
+      const right = stamp(other);
+      if (left === undefined && right === undefined) return 0;
+      if (left === undefined) return 1;
+      if (right === undefined) return -1;
+      return right - left;
+    });
+}
+
+/** What a risk code the guard named says when the inspection gave nothing to draw: the two codes the guard raises,
+ * and any other code drawn as the gateway wrote it. */
+const WORKTREE_RISK_LABELS: Readonly<Record<string, string>> = {
+  dirty: "Uncommitted changes in the checkout.",
+  unpushed: "Commits the remote does not have yet.",
+};
+
+/** The changed files one risk line names before it counts the rest, so a wide checkout stays one readable line. */
+const WORKTREE_RISK_FILES_SHOWN = 5;
+
+/**
+ * What a refused close says it would lose, composed from the guard's `risks` codes and the checkout inspection it
+ * read: a missing checkout, the files with uncommitted changes (the first five, then how many more), the commits no
+ * remote has and the branch they sit on. When the inspection says nothing — no inspection, or one with nothing to
+ * draw — the codes are written out instead, and a refusal whose codes are all empty still names what is at stake.
+ * The list is never empty, so the dialog always has something to show beside the gateway's sentence.
+ */
+export function worktreeRiskLines(
+  risks: readonly string[],
+  worktree: FactoryWorktreeInspection | undefined,
+): readonly string[] {
+  const lines: string[] = [];
+  if (worktree?.missing === true) lines.push(`The checkout at ${worktree.path} is gone.`);
+  const changed = worktree?.changedFiles ?? [];
+  if (changed.length > 0) {
+    const shown = changed.slice(0, WORKTREE_RISK_FILES_SHOWN).join(", ");
+    const more = changed.length - WORKTREE_RISK_FILES_SHOWN;
+    lines.push(`Uncommitted changes in ${changed.length} file${changed.length === 1 ? "" : "s"}: ${shown}${more > 0 ? `, and ${more} more` : ""}.`);
+  }
+  const unpushed = worktree?.unpushedCommits ?? 0;
+  if (worktree !== undefined && unpushed > 0) {
+    const branch = worktree.branch.trim();
+    lines.push(`${unpushed} unpushed commit${unpushed === 1 ? "" : "s"}${branch ? ` on ${branch}` : ""}.`);
+  }
+  if (lines.length === 0) {
+    for (const risk of risks) {
+      const line = WORKTREE_RISK_LABELS[risk] ?? risk.trim();
+      if (line && !lines.includes(line)) lines.push(line);
+    }
+  }
+  if (lines.length === 0) lines.push("The checkout carries work that would be lost.");
+  return lines;
 }
 
 /**

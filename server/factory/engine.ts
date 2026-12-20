@@ -24,7 +24,8 @@
  * busy, and a brief nothing could take is recorded as a lane note while the transition the tool committed still
  * settles (`nextBrief` says what happened). A lane that never opened a pull request keeps its local
  * branch when its checkout is removed (`keepBranch`), and the dirty/unpushed guard refuses the close with its 409
- * result and raises a tier-3 card, removing nothing. Answering an escalation card with `abort` closes the lane through
+ * result and raises a tier-3 card for the lane in hand it refused, removing nothing. A finished lane's refusal is the
+ * 409 alone: the Close lane dialog holds it. Answering an escalation card with `abort` closes the lane through
  * that same guard and cleanup, so a card can never be the way around it.
  *
  * `Settings → Labs → labs.factory` gates every action the engine takes on its own, not only the HTTP routes
@@ -1566,8 +1567,11 @@ export class FactoryEngine {
    * The worktree guard every lane close runs before anything is written: a dirty or unpushed checkout with no
    * `force` answers `{ kind: "risk" }` (the route's 409) and raises one tier-3 card, removing nothing — except a lane
    * already closed whose checkout is gone, which keeps its local branch on purpose so a retried close is idempotent.
-   * Otherwise it answers `{ kind: "ok" }` with the inspection it read and whether the cleanup keeps the lane's branch:
-   * a lane that never opened a pull request keeps it. A lane with no worktree answers `{ kind: "ok", keepBranch: false }`.
+   * Only a lane in hand raises that card: a finished lane (`completed` or `failed`) has no stage waiting on the
+   * operator and no option the card could offer that closes it, so its refusal is the 409 alone, which the Close
+   * lane dialog holds. Otherwise it answers `{ kind: "ok" }` with the inspection it read and whether the cleanup keeps
+   * the lane's branch: a lane that never opened a pull request keeps it. A lane with no worktree answers
+   * `{ kind: "ok", keepBranch: false }`.
    */
   async #guardLaneClose(
     state: FactoryState,
@@ -1584,7 +1588,7 @@ export class FactoryEngine {
     if (checked.risks.length > 0 && !force && !keptBranchAfterClose) {
       const headline = "Lane worktree has work to lose";
       const already = state.decisions.some((decision) => decision.laneId === lane.id && decision.status === "open" && decision.impact.headline === headline);
-      if (!already && lane.status !== "closed" && lane.currentStageId !== undefined) {
+      if (!already && !isTerminalLaneStatus(lane.status) && lane.currentStageId !== undefined) {
         await this.#store.raiseDecision({
           laneId: lane.id,
           stageId: lane.currentStageId,
@@ -1651,9 +1655,10 @@ export class FactoryEngine {
 
   /**
    * Close a lane with its worktree guard: the checkout is inspected first and a dirty or unpushed risk without
-   * `force` answers `{ kind: "risk" }` (the route's 409) and raises a tier-3 card, removing nothing. Otherwise the
-   * lane closes first (`closeLane`, which dismisses its open cards), then the cleanup runs keeping the branch of a
-   * lane that never opened a pull request. A cleanup that fails after the close committed answers the closed lane
+   * `force` answers `{ kind: "risk" }` (the route's 409) and raises a tier-3 card for a lane in hand, removing
+   * nothing; a finished lane's refusal stays that 409 alone, with no card. Otherwise the lane closes first
+   * (`closeLane`, which dismisses its open cards), then the cleanup runs keeping the branch of a lane that never
+   * opened a pull request. A cleanup that fails after the close committed answers the closed lane
    * with its `cleanup` error; closing again with `force` retries it.
    */
   async closeLane(id: string, options: { force?: boolean } = {}): Promise<FactoryLaneCloseResult> {

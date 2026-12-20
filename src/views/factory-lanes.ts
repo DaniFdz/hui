@@ -1,11 +1,13 @@
 /**
- * The Control Room's Agent Lanes section (`<hui-factory-task-lanes>`, one row per task on a live 30m rolling timeline
- * with role hand-offs and inline waiting popovers) and Follow-ups section (always-expanded, non-collapsible shared
- * followup card with `← 1 / N →` arrow navigation and "Start Factory task").
+ * The Control Room's three sections: Agent Lanes (`<hui-factory-task-lanes>`, one row per lane in hand on a live 30m
+ * rolling timeline with role hand-offs and inline waiting popovers), the Finished list (the lanes that ended and still
+ * await a close, each row opening its Task View or asking to close it) and Follow-ups (always-expanded, non-collapsible
+ * shared followup card with `← 1 / N →` arrow navigation and "Start Factory task").
  */
-import { html, type TemplateResult } from "lit";
+import { html, nothing, type TemplateResult } from "lit";
 import type { FactoryDecision, FactoryFollowup, FactoryLaneSummary } from "../api/schema/factory.ts";
-import { decisionHeader } from "../lib/factory/control-room.ts";
+import { decisionHeader, groupLabel, laneStatusLabel, laneStatusTone } from "../lib/factory/control-room.ts";
+import { formatUsd } from "../lib/factory/task-lanes.ts";
 import { renderExpandedFollowupNavigator, type ExpandedFollowupItem } from "./chat/task-suggestion-card.ts";
 import "../components/factory-task-lanes.ts";
 
@@ -28,6 +30,45 @@ export function renderFactoryLanes(props: FactoryLanesProps): TemplateResult {
     .onOpenNewLane=${props.onOpenNewLane}
     .onAnswerDecision=${props.onAnswerDecision}
   ></hui-factory-task-lanes>`;
+}
+
+export type FactoryFinishedProps = {
+  /** The finished lanes the project filter keeps, newest first (already filtered by `filterFactoryFinishedLanes`). */
+  lanes: readonly FactoryLaneSummary[];
+  busyLaneIds: ReadonlySet<string>;
+  onOpenLane: (id: string) => void;
+  onRequestCloseLane: (id: string) => void;
+};
+
+/**
+ * The Finished section: the lanes that ended (`completed` or `failed`) and have not been closed yet, newest first. A
+ * row opens the lane's Task View and carries the Close control that asks the controller's one close dialog; nothing is
+ * drawn while no finished lane awaits a close.
+ */
+export function renderFactoryFinished(props: FactoryFinishedProps): TemplateResult | typeof nothing {
+  if (props.lanes.length === 0) return nothing;
+  return html`<section class="factory-finished" data-testid="factory-finished">
+    <header class="factory-section__head">
+      <h2 class="factory-section__title">Finished</h2>
+      <span class="factory-section__count" data-testid="factory-finished-count">${props.lanes.length} to close</span>
+    </header>
+    <ul class="factory-finished__list">
+      ${props.lanes.map((lane) => {
+        const spend = formatUsd(lane.costUsd);
+        return html`<li class="factory-finished__row" data-testid="factory-finished-row" data-lane-id=${lane.id}>
+          <button type="button" class="factory-finished__open" @click=${() => props.onOpenLane(lane.id)}>
+            <span class="factory-finished__title">${lane.title}</span>
+            <span class="factory-finished__meta">${groupLabel(lane.group)} · ${lane.pipelineName}</span>
+            <span class="factory-lane__status" data-tone=${laneStatusTone(lane.status)}>${laneStatusLabel(lane.status)}</span>
+            ${spend ? html`<span class="factory-finished__cost">${spend}</span>` : nothing}
+          </button>
+          <button type="button" class="btn btn--sm" data-testid="factory-finished-close"
+            aria-label=${`Close ${lane.title}`} ?disabled=${props.busyLaneIds.has(lane.id)}
+            @click=${() => props.onRequestCloseLane(lane.id)}>Close</button>
+        </li>`;
+      })}
+    </ul>
+  </section>`;
 }
 
 export type FactoryFollowupHandlers = {

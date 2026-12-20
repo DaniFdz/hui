@@ -1,14 +1,18 @@
 /** Every `/__hui/factory/*` route has one client function: its URL, method, JSON body and the caller's signal are what
- * the gateway has to receive. */
+ * the gateway has to receive, and a refused close names the worktree guard's risks and its checkout inspection only
+ * when the guard refused it. */
 import assert from "node:assert/strict";
 import { afterEach, test, vi } from "vitest";
 import {
-  answerFactoryDecision, assignFactoryFollowup, closeFactoryLane, compileFactoryDraftSpec, createFactoryLane,
-  dismissFactoryDraft, dismissFactoryFollowup, ensureFactoryChief, fetchFactoryCrew, fetchFactoryDecisions,
-  fetchFactoryDraft, fetchFactoryFollowups, fetchFactoryLane, fetchFactoryLanes, fetchFactoryMemory,
-  fetchFactoryPipelines, fetchFactoryState, fetchFactoryWorkerPools, pauseFactoryLane, promoteFactoryFollowup,
-  resumeFactoryLane, saveFactoryWorkerPools, selectFactoryWorker, steerFactoryLane, takeoverFactoryLane,
+  answerFactoryDecision, assignFactoryFollowup, closeFactoryLane, closeWorktreeRisk, compileFactoryDraftSpec,
+  createFactoryLane, dismissFactoryDraft, dismissFactoryFollowup, ensureFactoryChief, fetchFactoryCrew,
+  fetchFactoryDecisions, fetchFactoryDraft, fetchFactoryFollowups, fetchFactoryLane, fetchFactoryLanes,
+  fetchFactoryMemory, fetchFactoryPipelines, fetchFactoryState, fetchFactoryWorkerPools, pauseFactoryLane,
+  promoteFactoryFollowup, resumeFactoryLane, saveFactoryWorkerPools, selectFactoryWorker, steerFactoryLane,
+  takeoverFactoryLane,
 } from "./factory.ts";
+import { GatewayHttpError } from "./gateway-error.ts";
+import type { FactoryWorktreeInspection } from "./schema/factory.ts";
 
 type Call = { url: string; init: RequestInit };
 
@@ -155,4 +159,44 @@ test("a refusal keeps the gateway's own sentence", async () => {
   vi.stubGlobal("fetch", async () => Response.json({ error: "labs.factory is off.", code: "factory-disabled" }, { status: 409 }));
   await assert.rejects(fetchFactoryState(), (error: unknown) =>
     error instanceof Error && error.message === "labs.factory is off.");
+});
+
+test("a refused close names the worktree guard's risks and its checkout inspection only when the guard is what refused", () => {
+  const message = "The lane's worktree has uncommitted or unpushed work.";
+  const inspection: FactoryWorktreeInspection = {
+    path: "/tmp/wt",
+    branch: "factory/l1",
+    repository: "/repo",
+    dirty: true,
+    changedFiles: ["src/store.ts"],
+    unpushedCommits: 2,
+    risks: ["dirty", "unpushed"],
+  };
+  const refused = new GatewayHttpError(409, message, {
+    error: message,
+    code: "worktree-risk",
+    risks: ["dirty", "unpushed"],
+    worktree: inspection,
+  });
+  assert.deepEqual(closeWorktreeRisk(refused), { risks: ["dirty", "unpushed"], worktree: inspection });
+  assert.deepEqual(
+    closeWorktreeRisk(new GatewayHttpError(409, message, { error: message, code: "worktree-risk", risks: ["dirty"] })),
+    { risks: ["dirty"] },
+    "a refusal with no inspection keeps its codes, so the dialog still names them",
+  );
+  assert.deepEqual(
+    closeWorktreeRisk(new GatewayHttpError(409, message, { code: "worktree-risk", risks: ["unpushed"], worktree: { path: "/tmp/wt" } })),
+    { risks: ["unpushed"] },
+    "an inspection the dialog cannot draw is left off rather than half read",
+  );
+  assert.equal(
+    closeWorktreeRisk(new GatewayHttpError(409, "The lane has no leader session.", { error: "x", code: "no-leader" })),
+    undefined,
+    "a 409 of another kind is no worktree refusal",
+  );
+  assert.equal(closeWorktreeRisk(new GatewayHttpError(500, message, { code: "worktree-risk", risks: ["dirty"] })), undefined, "another status is no worktree refusal");
+  assert.equal(closeWorktreeRisk(new GatewayHttpError(409, message, { code: "worktree-risk", risks: "dirty" })), undefined, "risks that are not a list are no worktree refusal");
+  assert.equal(closeWorktreeRisk(new GatewayHttpError(409, message)), undefined, "a refusal that carried no body is no worktree refusal");
+  assert.equal(closeWorktreeRisk(new Error("The lane is gone.")), undefined, "a plain error is no refusal of the guard's");
+  assert.equal(closeWorktreeRisk(undefined), undefined);
 });

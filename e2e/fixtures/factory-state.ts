@@ -1,4 +1,5 @@
-/** The Software Factory records the shared tests and the fixture seed draw from: one lane waiting on a two-candidate decision, its artifacts, its follow-up and the crew the sidebar lists. */
+/** The Software Factory records the shared tests and the fixture seed draw from: one lane waiting on a two-candidate
+ * decision, one lane that finished and awaits a close, their artifacts, the follow-up and the crew the sidebar lists. */
 import type {
   FactoryArtifact,
   FactoryCrewResponse,
@@ -18,6 +19,9 @@ const AT = ago(30);
 
 /** The lane every factory test draws: plan done, verify waiting on the operator after two loop-backs. */
 export const LANE_ID = "lane-e2e";
+
+/** The finished lane the Control Room's Finished list offers to close. */
+export const FINISHED_LANE_ID = "lane-e2e-finished";
 
 /** The pending drafts the fixture seeds: one the test reviews and launches, and one it dismisses. */
 export const DRAFT_LAUNCH_ID = "draft-e2e-launch";
@@ -129,6 +133,60 @@ export function factoryLaneSummary(overrides: Partial<FactoryLaneSummary> = {}):
     leaderSessionId: lane.leaderSessionId,
     createdAt: AT,
     updatedAt: AT,
+    ...overrides,
+  };
+}
+
+/** The finished lane: completed, nothing in hand, no card waiting on the operator and no checkout left on disk; its
+ * stamp is fresher than the waiting lane's, so the Finished list draws it first. */
+export function factoryFinishedLane(overrides: Partial<FactoryLane> = {}): FactoryLane {
+  return factoryLane({
+    id: FINISHED_LANE_ID,
+    title: "Close the old reader",
+    status: "completed",
+    currentStageId: undefined,
+    waitingDecisionId: undefined,
+    worktree: undefined,
+    pausedAt: undefined,
+    closedAt: undefined,
+    costUsd: 1.84,
+    leaderSessionId: "leader-e2e-finished",
+    stageRuns: [
+      { id: "run-finished-plan", laneId: FINISHED_LANE_ID, stageId: "plan", skill: "factory-plan", attempt: 1, status: "passed", startedAt: ago(40), endedAt: ago(38), durationMs: 120_000, summary: "Planned the reader swap" },
+      { id: "run-finished-implement", laneId: FINISHED_LANE_ID, stageId: "implement", skill: "factory-implement", attempt: 1, status: "passed", startedAt: ago(38), endedAt: ago(30), durationMs: 480_000, summary: "Removed the old reader" },
+      { id: "run-finished-verify", laneId: FINISHED_LANE_ID, stageId: "verify", skill: "factory-verify", attempt: 1, status: "passed", startedAt: ago(30), endedAt: ago(24), durationMs: 360_000, summary: "Every check green" },
+    ],
+    stageVisits: { plan: 1, implement: 1, verify: 1 },
+    loopCounts: {},
+    transitions: [{ id: "t-finished-verify", from: "implement", to: "verify", label: "advance", count: 1 }],
+    createdAt: ago(42),
+    updatedAt: ago(5),
+    ...overrides,
+  });
+}
+
+/** The finished lane as `GET /__hui/factory/state` lists it. */
+export function factoryFinishedLaneSummary(overrides: Partial<FactoryLaneSummary> = {}): FactoryLaneSummary {
+  const lane = factoryFinishedLane();
+  return {
+    id: lane.id,
+    title: lane.title,
+    group: lane.group,
+    repoDir: lane.repoDir,
+    cwd: lane.cwd,
+    pipelineName: lane.pipeline.name,
+    status: lane.status,
+    stageCount: lane.pipeline.stages.length,
+    loopCount: 0,
+    stageVisits: lane.stageVisits,
+    stageTimeMs: lane.stageTimeMs,
+    transitions: lane.transitions,
+    worker: lane.worker,
+    workerPool: lane.workerPool,
+    leaderSessionId: lane.leaderSessionId,
+    ...(lane.costUsd !== undefined ? { costUsd: lane.costUsd } : {}),
+    createdAt: lane.createdAt,
+    updatedAt: lane.updatedAt,
     ...overrides,
   };
 }
@@ -255,11 +313,11 @@ export function factorySeedDrafts(): FactoryDraft[] {
 export function factoryState(overrides: Partial<FactoryStateResponse> = {}): FactoryStateResponse {
   return {
     revision: 7,
-    lanes: [factoryLaneSummary()],
+    lanes: [factoryLaneSummary(), factoryFinishedLaneSummary()],
     decisions: [factoryDecision()],
     followups: [factoryFollowup()],
     drafts: [],
-    counts: { lanes: 1, running: 0, waitingDecision: 1, paused: 0, openDecisions: 1, completed: 0, failed: 0, closed: 0 },
+    counts: { lanes: 2, running: 0, waitingDecision: 1, paused: 0, openDecisions: 1, completed: 1, failed: 0, closed: 0 },
     ...overrides,
   };
 }

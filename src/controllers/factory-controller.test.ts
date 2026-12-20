@@ -174,7 +174,9 @@ test("a controller that is off or off-screen asks the gateway nothing and leaves
     await h.controller.answerDecision("d1", { optionId: "approve" });
     await h.controller.pauseLane("l1");
     await h.controller.resumeLane("l1");
-    await h.controller.closeLane("l1");
+    h.controller.closeDialog = { laneId: "l1", title: "Lane l1" };
+    await h.controller.confirmCloseLane();
+    h.controller.dismissCloseDialog();
     await h.controller.steerLane("l1", "look at this");
     assert.equal(await h.controller.takeoverLane("l1"), undefined);
     await h.controller.promoteFollowup("f1");
@@ -441,7 +443,7 @@ test("the lane in front is read again when the snapshot's revision moved, and a 
   assert.equal(h.controller.lane, undefined, "an answer for the lane the operator left is dropped");
 });
 
-test("pausing, resuming, steering and closing a lane merge what the gateway answers into the lane and the list", async () => {
+test("pausing, resuming and steering a lane merge what the gateway answers into the lane and the list", async () => {
   const h = harness();
   h.controller.refresh();
   h.state.calls[0]!.resolve(snapshot(1, { lanes: [laneSummary("l1")] }));
@@ -491,29 +493,157 @@ test("pausing, resuming, steering and closing a lane merge what the gateway answ
   assert.equal(h.controller.actionError, "The steered messages are being sent now. Try again in a moment.");
   assert.equal(h.controller.actionNotice, "", "a failed action clears the notice an earlier one set");
   assert.equal(h.controller.busyLaneIds.size, 0);
+});
 
-  const closing = h.controller.closeLane("l1", true);
-  assert.deepEqual(arg<{ force?: boolean }>(h.close.calls[0]!, 1), { force: true });
-  h.close.calls[0]!.resolve({ lane: lane("l1", { status: "closed", closedAt: NOW }) });
-  await closing;
-  assert.equal(h.controller.lanes[0]!.status, "closed");
-  assert.equal(h.controller.lane?.status, "closed");
+test("closing a finished lane asks first: the dialog names it, the guard's refusal keeps it open and the forced close takes it", async () => {
+  const h = harness();
+  h.controller.refresh();
+  h.state.calls[0]!.resolve(snapshot(1, { lanes: [laneSummary("l1", { title: "Close the old reader", status: "completed" })] }));
+  await flush();
+
+  // Asking names the lane before anything is posted, and clears the last action's messages.
+  h.controller.actionNotice = "Follow-up promoted.";
+  h.controller.actionError = "Something earlier.";
+  h.controller.requestCloseLane("l1");
+  assert.deepEqual(h.controller.closeDialog, { laneId: "l1", title: "Close the old reader" });
   assert.equal(h.controller.actionError, "");
+  assert.equal(h.controller.actionNotice, "");
+  assert.equal(h.close.calls.length, 0, "asking the question sends nothing");
 
-  const refusedClose = h.controller.closeLane("l1");
-  assert.deepEqual(arg<{ force?: boolean }>(h.close.calls[1]!, 1), { force: false });
-  h.close.calls[1]!.reject(new Error("The worktree holds uncommitted changes."));
-  await refusedClose;
-  assert.equal(h.controller.actionError, "The worktree holds uncommitted changes.");
+  // Confirming posts the empty body the gateway reads; the close settles, merges the lane and says so.
+  const settled = h.controller.confirmCloseLane();
+  assert.deepEqual(arg<{ force?: boolean }>(h.close.calls[0]!, 1), {}, "a plain close sends the empty body the gateway reads");
+  h.close.calls[0]!.resolve({ lane: lane("l1", { status: "closed", closedAt: NOW }) });
+  await settled;
+  assert.equal(h.controller.closeDialog, undefined);
+  assert.equal(h.controller.lanes[0]!.status, "closed");
+  assert.equal(h.controller.actionNotice, "Closed Lane l1.");
+  assert.equal(h.controller.actionError, "");
+  assert.equal(h.controller.closePending, false);
   assert.equal(h.controller.busyLaneIds.size, 0);
 
-  const kept = h.controller.closeLane("l1", true);
-  h.close.calls[2]!.resolve({
+  // The guard refuses the checkout: the dialog stays up with the lines the refusal composes and the page's banner
+  // stays quiet.
+  const message = "The lane's worktree has uncommitted or unpushed work.";
+  const dirty = { ...inspection, dirty: true, changedFiles: ["src/store.ts", "src/readers.ts"], unpushedCommits: 2, risks: ["dirty", "unpushed"] };
+  h.controller.requestCloseLane("l1");
+  const confirming = h.controller.confirmCloseLane();
+  assert.deepEqual(arg<{ force?: boolean }>(h.close.calls[1]!, 1), {});
+  assert.equal(h.controller.closePending, true);
+  h.controller.dismissCloseDialog();
+  assert.ok(h.controller.closeDialog, "a dismiss while the close is in flight is ignored");
+  h.controller.requestCloseLane("l1");
+  assert.ok(h.controller.closeDialog, "and the dialog it named stays the one it named");
+  h.close.calls[1]!.reject(new GatewayHttpError(409, message, { error: message, code: "worktree-risk", risks: ["dirty", "unpushed"], worktree: dirty }));
+  await confirming;
+  assert.equal(h.controller.closePending, false);
+  assert.equal(h.controller.busyLaneIds.size, 0);
+  assert.deepEqual(h.controller.closeDialog, {
+    laneId: "l1",
+    title: "Lane l1",
+    riskLines: ["Uncommitted changes in 2 files: src/store.ts, src/readers.ts.", "2 unpushed commits on factory/l1."],
+    error: message,
+  });
+  assert.equal(h.controller.actionError, "", "the dialog says why; the page's alert does not repeat it");
+
+  // The forced close discards the checkout: the lane merges as closed, the dialog clears and the notice names it.
+  const forced = h.controller.confirmCloseLane(true);
+  assert.deepEqual(arg<{ force?: boolean }>(h.close.calls[2]!, 1), { force: true });
+  h.close.calls[2]!.resolve({ lane: lane("l1", { status: "closed", closedAt: NOW }) });
+  await forced;
+  assert.equal(h.controller.closeDialog, undefined);
+  assert.equal(h.controller.lanes[0]!.status, "closed");
+  assert.equal(h.controller.actionNotice, "Closed Lane l1.");
+  assert.equal(h.controller.actionError, "");
+
+  // A cleanup that left the checkout behind still says so, with the close already committed.
+  h.controller.requestCloseLane("l1");
+  const leftBehind = h.controller.confirmCloseLane(true);
+  h.close.calls[3]!.resolve({
     lane: lane("l1", { status: "closed", closedAt: NOW }),
     cleanup: { removed: false, risks: ["dirty"], inspection, error: "Could not remove the worktree." },
   });
-  await kept;
-  assert.equal(h.controller.actionError, "Could not remove the worktree.", "a cleanup that failed after the close is not silent");
+  await leftBehind;
+  assert.equal(h.controller.closeDialog, undefined);
+  assert.equal(h.controller.actionError, "Could not remove the worktree.");
+
+  // A refusal that is not the guard's closes the dialog and reports its sentence as any other lane action does.
+  h.controller.requestCloseLane("l1");
+  const refusedOther = h.controller.confirmCloseLane();
+  h.close.calls[4]!.reject(new Error("The lane has no leader session."));
+  await refusedOther;
+  assert.equal(h.controller.closeDialog, undefined);
+  assert.equal(h.controller.actionError, "The lane has no leader session.");
+
+  // Dismissing a dialog nothing is waiting on drops it and writes nothing more.
+  h.controller.requestCloseLane("l1");
+  h.controller.dismissCloseDialog();
+  assert.equal(h.controller.closeDialog, undefined);
+  assert.equal(h.close.calls.length, 5, "a dismissed confirmation posts nothing");
+});
+
+test("a close confirmation answers only its own lane, and a lane the ledger does not hold opens none", async () => {
+  const h = harness();
+  h.controller.refresh();
+  h.state.calls[0]!.resolve(snapshot(1, { lanes: [laneSummary("l1", { title: "Close the old reader", status: "completed" })] }));
+  await flush();
+
+  // A lane neither the Task View nor the list holds says so in the page's alert and opens no dialog.
+  h.controller.requestCloseLane("gone");
+  assert.equal(h.controller.actionError, "That lane is no longer in the ledger.");
+  assert.equal(h.controller.closeDialog, undefined);
+  assert.equal(h.close.calls.length, 0);
+
+  // A second confirm while the first is in flight is ignored and sends nothing twice.
+  h.controller.requestCloseLane("l1");
+  const confirming = h.controller.confirmCloseLane();
+  assert.equal(h.close.calls.length, 1);
+  h.controller.requestCloseLane("l1");
+  await h.controller.confirmCloseLane(true);
+  assert.equal(h.close.calls.length, 1, "the close in flight is the only one sent");
+
+  // A guard refusal writes the dialog the close answered and no other, even if another lane's dialog is now open.
+  const message = "The lane's worktree has uncommitted or unpushed work.";
+  const other = { laneId: "l2", title: "Another lane" };
+  h.controller.closeDialog = other;
+  h.close.calls[0]!.reject(new GatewayHttpError(409, message, {
+    error: message,
+    code: "worktree-risk",
+    risks: ["dirty"],
+    worktree: { ...inspection, dirty: true, changedFiles: ["src/store.ts"], risks: ["dirty"] },
+  }));
+  await confirming;
+  assert.deepEqual(h.controller.closeDialog, other, "another lane's dialog is left exactly as it was");
+  assert.equal(h.controller.closePending, false);
+  assert.equal(h.controller.actionError, "", "the guard's refusal is the dialog's news, not the page's");
+
+  // A lane the ledger no longer has (404) closes the dialog and keeps the gateway's own sentence in the alert.
+  h.controller.requestCloseLane("l1");
+  const vanished = h.controller.confirmCloseLane();
+  h.close.calls[1]!.reject(new GatewayHttpError(404, "Unknown factory lane: l1", { error: "Unknown factory lane: l1", code: "not-found" }));
+  await vanished;
+  assert.equal(h.controller.closeDialog, undefined);
+  assert.equal(h.controller.actionError, "Unknown factory lane: l1");
+  assert.equal(h.controller.busyLaneIds.size, 0);
+});
+
+test("a Task View opened by address names its own lane in the close confirmation, with the list still empty", async () => {
+  const finished = "lane-e2e-finished";
+  const h = harness();
+  h.controller.selectLane(finished);
+  h.laneRead.calls[0]!.resolve({ lane: lane(finished, { title: "Close the old reader", status: "completed" }), decisions: [], artifacts: [] });
+  await flush();
+  assert.equal(h.controller.lanes.length, 0, "no snapshot was read: the lane is known from its own route");
+
+  h.controller.requestCloseLane(finished);
+  assert.deepEqual(h.controller.closeDialog, { laneId: finished, title: "Close the old reader" });
+  const closing = h.controller.confirmCloseLane(true);
+  assert.deepEqual(arg<{ force?: boolean }>(h.close.calls[0]!, 1), { force: true });
+  h.close.calls[0]!.resolve({ lane: lane(finished, { title: "Close the old reader", status: "closed", closedAt: NOW }) });
+  await closing;
+  assert.equal(h.controller.closeDialog, undefined);
+  assert.equal(h.controller.lane?.status, "closed", "the open Task View draws the lane the close settled");
+  assert.equal(h.controller.actionNotice, "Closed Close the old reader.");
 });
 
 test("takeover answers the navigation target, merges the paused lane, and answers nothing on a refusal", async () => {

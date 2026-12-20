@@ -1,9 +1,10 @@
 /**
- * The reworked Software Factory page: full-width Control Room with Pending drafts above three sections — Decisions
- * (Review Center), Agent Lanes (live 30m task timeline with "+ New Agent Lane" inside its header and total spend per
- * lane), and Follow-ups (always-expanded arrow-navigated card) — plus a bottom-right floating Chief of Staff chat
- * bubble/popover, a New Session-style "New Agent Lane" prompt modal (with dictation & file/screenshot attachments),
- * and the reworked Task View (`/factory?lane=<id>`).
+ * The reworked Software Factory page: full-width Control Room with Pending drafts above four sections — Decisions
+ * (Review Center), Agent Lanes (the lanes in hand on a live 30m task timeline with "+ New Agent Lane" inside its header
+ * and total spend per lane), Finished (the lanes that ended and await a close) and Follow-ups (always-expanded
+ * arrow-navigated card) — plus a bottom-right floating Chief of Staff chat bubble/popover, a New Session-style "New
+ * Agent Lane" prompt modal (with dictation & file/screenshot attachments), the one Close lane confirmation, and the
+ * reworked Task View (`/factory?lane=<id>`).
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type {
@@ -17,17 +18,19 @@ import type {
   FactoryLaneSummary,
 } from "../api/schema/factory.ts";
 import type { PickerOption } from "../lib/picker-options.ts";
-import { filterFactoryDecisions, filterFactoryDrafts, filterFactoryFollowups, filterFactoryLanes, factoryGroupPills } from "../lib/factory/control-room.ts";
+import { filterFactoryDecisions, filterFactoryDrafts, filterFactoryFinishedLanes, filterFactoryFollowups, filterFactoryLanes, factoryGroupPills } from "../lib/factory/control-room.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 import type { DictationProps } from "./home.ts";
 import type { ExpandedFollowupItem } from "./chat/task-suggestion-card.ts";
 import { renderPendingDrafts } from "./factory-drafts.ts";
 import { renderFactoryInbox } from "./factory-inbox.ts";
-import { renderFactoryFollowups, renderFactoryLanes } from "./factory-lanes.ts";
+import { renderFactoryFinished, renderFactoryFollowups, renderFactoryLanes } from "./factory-lanes.ts";
 import { renderFactoryLaneDetail } from "./factory-detail.ts";
 import { renderFactoryChiefWidget } from "./factory-sidebar.ts";
 import type { NewLaneGroupInfo, NewLanePrefill } from "../components/factory-new-lane-dialog.ts";
+import type { FactoryCloseDialogState } from "../components/factory-close-dialog.ts";
 import "../components/factory-new-lane-dialog.ts";
+import "../components/factory-close-dialog.ts";
 
 loadViewAssets(() => import("../styles/factory.css"));
 
@@ -76,6 +79,10 @@ export type FactoryProps = {
   busyDraftIds: ReadonlySet<string>;
   actionError: string;
   actionNotice: string;
+  /** The lane the Close lane confirmation names, and what the worktree guard refused it for, or nothing when closed. */
+  closeDialog: FactoryCloseDialogState | undefined;
+  /** A close is in flight: the confirmation's actions rest and a dismiss is ignored. */
+  closePending: boolean;
   onSelectGroup: (group: string) => void;
   onRefresh: () => void;
   onOpenLane: (id: string | null) => void;
@@ -98,6 +105,11 @@ export type FactoryProps = {
   onDirectoryInput: (value: string, worker?: string) => void;
   onCreateLane: (request: FactoryCreateLaneRequest) => void;
   onDismissActionError: () => void;
+  /** Opens the one Close lane confirmation for a lane the Control Room's Finished list or the Task View named. */
+  onRequestCloseLane: (id: string) => void;
+  /** Answers that confirmation: `false` closes the lane, `true` closes it discarding the worktree. */
+  onConfirmCloseLane: (force: boolean) => void;
+  onDismissCloseDialog: () => void;
 };
 
 /** Top page header: title, Preview badge, and Refresh. */
@@ -145,6 +157,7 @@ function renderActionStatus(props: FactoryProps): TemplateResult | typeof nothin
 
 function renderControlRoom(props: FactoryProps): TemplateResult {
   const lanes = filterFactoryLanes(props.lanes, props.groupFilter);
+  const finished = filterFactoryFinishedLanes(props.lanes, props.groupFilter);
   const decisions = filterFactoryDecisions(props.decisions, props.groupFilter, props.lanes);
   const followups = filterFactoryFollowups(props.followups, props.groupFilter);
   const openDecisions = decisions.filter((decision) => decision.status === "open");
@@ -177,6 +190,12 @@ function renderControlRoom(props: FactoryProps): TemplateResult {
       onOpenLane: (id) => props.onOpenLane(id),
       onOpenNewLane: props.onOpenNewLane,
       onAnswerDecision: props.onAnswerDecision,
+    })}
+    ${renderFactoryFinished({
+      lanes: finished,
+      busyLaneIds: props.busyLaneIds,
+      onOpenLane: (id) => props.onOpenLane(id),
+      onRequestCloseLane: (id) => props.onRequestCloseLane(id),
     })}
     ${renderFactoryFollowups({
       followups,
@@ -219,6 +238,7 @@ export function renderFactoryPage(props: FactoryProps): TemplateResult {
               onBack: () => props.onOpenLane(null),
               onSteerLane: props.onSteerLane,
               onAnswerDecision: props.onAnswerDecision,
+              onRequestCloseLane: (id) => props.onRequestCloseLane(id),
             },
           })}
         </main>`
@@ -251,6 +271,16 @@ export function renderFactoryPage(props: FactoryProps): TemplateResult {
       .onSubmitLane=${props.onCreateLane}
       .onClose=${props.onCloseNewLane}
     ></hui-factory-new-lane-dialog>
+    ${props.closeDialog
+      ? html`<hui-factory-close-dialog
+          .title=${props.closeDialog.title}
+          .riskLines=${props.closeDialog.riskLines}
+          .error=${props.closeDialog.error ?? ""}
+          .pending=${props.closePending}
+          .onConfirm=${(force: boolean) => props.onConfirmCloseLane(force)}
+          .onDismiss=${props.onDismissCloseDialog}
+        ></hui-factory-close-dialog>`
+      : nothing}
   </div>`;
 }
 
