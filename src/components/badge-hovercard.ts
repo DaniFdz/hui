@@ -8,7 +8,8 @@
  *
  * Every timer, the touch gate, the pointer and focus holds and the content of the card stay here: the seam draws the box,
  * this controller decides when it is open and what is in it, and it is what re-places the card as the page scrolls or
- * resizes.
+ * resizes. The cards open across every controller are tracked here too, so a layer listening on the window can ask
+ * whether Escape is about to be consumed by a card rather than reaching it.
  */
 import { nothing, render, type TemplateResult } from "lit";
 import { openHoverCard, type HoverCardHandle } from "./ui-sdk/hover-card.ts";
@@ -20,6 +21,19 @@ const SWEEP_DELAY_MS = 60;
 const CLOSE_DELAY_MS = 120;
 /** Leaving the badge: time to reach the card before it closes. */
 const POINTER_EXIT_GRACE_MS = 280;
+
+/** Every card a `BadgeHovercardController` currently holds open, on either drawing path. */
+const openCards = new Set<HTMLElement>();
+
+/**
+ * Whether a hover card — a badge's preview or a tooltip — is showing. A layer listening on the window can tell from
+ * this that Escape is about to be consumed by that card: `BadgeHovercardController.#keyDown` listens on the document in
+ * capture, which the press reaches after a window listener's own capture and before any bubble listener, and takes the
+ * press there, so the layer's bubble handlers never see it.
+ */
+export function hoverCardShowing(): boolean {
+  return openCards.size > 0;
+}
 
 export type BadgeHovercardOptions<Data> = {
   /** Anchor selector, for example `a.session-pr-badge`. */
@@ -201,6 +215,7 @@ export class BadgeHovercardController<Data> {
     handle.element.addEventListener("pointerenter", this.#cardPointerEnter);
     handle.element.addEventListener("pointerleave", this.#cardPointerLeave);
     this.#card = handle.element;
+    openCards.add(handle.element);
     this.#handle = handle;
     this.#recentlyOpen = true;
     handle.position();
@@ -218,6 +233,7 @@ export class BadgeHovercardController<Data> {
     this.#pointerOverCard = false;
     this.#badge = null;
     if (this.#card) {
+      openCards.delete(this.#card);
       render(nothing, this.#card);
       // The seam owns the surface it drew: closing it takes the card off the page and the badge's `aria-describedby` with
       // it, on both paths.
