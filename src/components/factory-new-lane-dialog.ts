@@ -169,8 +169,10 @@ export class FactoryNewLaneDialogElement extends HuiElement {
   }
 
   #onDirectoryChange(value: string): void {
+    // Opening the field's list asks for completion of the value it already holds; that is not the operator choosing a
+    // folder, so a group picked afterwards still lends its own folder.
+    if (value !== this.cwd) this.cwdEdited = true;
     this.cwd = value;
-    this.cwdEdited = true;
     this.onDirectoryInput?.(value, this.worker || undefined);
   }
 
@@ -286,7 +288,8 @@ export class FactoryNewLaneDialogElement extends HuiElement {
               onInput: (value) => this.#onDirectoryChange(value),
               inputClass: "new-session-page__trigger factory-new-lane__dir-input",
               placeholder: "Group default folder",
-              openOnFocus: false,
+              // This modal's autofocus lands on its Close button, never on this field, so the Folder trigger opens its
+              // list on focus the way New Session's directory field does.
               disabled: this.launching,
             })}
           </div>
