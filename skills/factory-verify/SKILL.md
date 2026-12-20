@@ -34,6 +34,7 @@ You finish by writing two files in your run directory:
   which is one line of text naming what blocked you, written ONLY when
   `status: blocked` and omitted otherwise (never `[]`, `""` or an empty key).
   Write `[]` for a list you have nothing for.
+  A plain scalar holding `: `, ` #` or starting with a YAML indicator such as `[`, `{`, `*`, `&`, `!`, `|`, `>`, `%`, `@`, `-` or `` ` `` should be double-quoted, for example `ref: "vitest: command not found"`.
 
 The verdict is the Leader's, in the lane ledger. Never write one into
 `state.yaml`.
