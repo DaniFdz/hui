@@ -54,14 +54,27 @@ const JSON_HEADERS = { "content-type": "application/json" } as const;
 const laneUrl = (id: string, suffix = "") => `${FACTORY_URL}/lanes/${encodeURIComponent(id)}${suffix}`;
 const followupUrl = (id: string, suffix = "") => `${FACTORY_URL}/followups/${encodeURIComponent(id)}${suffix}`;
 
-/** A write whose request body is a JSON object, sent with the JSON content type. */
-function writeJson<T>(url: string, method: "POST" | "PUT", body: unknown): Promise<T> {
-  return fetchJson<T>(url, { method, headers: JSON_HEADERS, body: JSON.stringify(body) });
+/** How long the gateway may take to answer the Factory writes that wait on a session's runtime, on the delivery of a
+ * message into the leader's conversation, or on the utility model: a lane start cuts its checkout and then waits for
+ * the leader session to boot (`server/services.ts` allows 120 s for it, and the worktree is cut inside the same
+ * request), General Chief's answer waits for its own conversation the same way, a resume, a steer and an answered
+ * decision reach the leader through `liveSessions.deliver`, which starts a cold session and awaits its boot up to 60 s
+ * (`DELIVER_BOOT_TIMEOUT_MS`), and a compiled draft spec gives the utility model 45 s. The generic
+ * `RESPONSE_TIMEOUT_MS` is 20 s, so it aborted these writes in the browser while the gateway still finished them:
+ * the New Agent Lane modal then reported a failed start for a lane that had started, and a steer or an answered card
+ * reported a failure for a message the leader had taken. `startTaskSuggestion` carries a deadline of its own for the
+ * same reason. */
+const RUNTIME_WRITE_RESPONSE_MS = 10 * 60_000;
+
+/** A write whose request body is a JSON object, sent with the JSON content type. `responseTimeoutMs` replaces the
+ * generic response deadline for a write the gateway cannot answer within it. */
+function writeJson<T>(url: string, method: "POST" | "PUT", body: unknown, responseTimeoutMs?: number): Promise<T> {
+  return fetchJson<T>(url, { method, headers: JSON_HEADERS, body: JSON.stringify(body) }, undefined, responseTimeoutMs);
 }
 
 /** A write an operator's click triggers with nothing to send: no body, so the gateway reads it as the empty one. */
-function writeAction<T>(url: string, method: "POST" | "PUT" = "POST"): Promise<T> {
-  return fetchJson<T>(url, { method, headers: JSON_HEADERS });
+function writeAction<T>(url: string, method: "POST" | "PUT" = "POST", responseTimeoutMs?: number): Promise<T> {
+  return fetchJson<T>(url, { method, headers: JSON_HEADERS }, undefined, responseTimeoutMs);
 }
 
 /** The whole factory as the Control Room draws it: `revision`, lane summaries, the decision queue, follow-ups, pending drafts, counts. */
@@ -79,9 +92,10 @@ export function fetchFactoryLane(id: string, signal?: AbortSignal): Promise<Fact
   return fetchJson<FactoryLaneResponse>(laneUrl(id), undefined, signal);
 }
 
-/** Starts a lane from a confirmed spec, a Quick Task prompt or a pending draft. */
+/** Starts a lane from a confirmed spec, a Quick Task prompt or a pending draft. The gateway answers once it has cut
+ * the checkout and the leader session's runtime is up, so the write carries its own response budget. */
 export function createFactoryLane(request: FactoryCreateLaneRequest): Promise<FactoryLaneCreateResponse> {
-  return writeJson<FactoryLaneCreateResponse>(`${FACTORY_URL}/lanes`, "POST", request);
+  return writeJson<FactoryLaneCreateResponse>(`${FACTORY_URL}/lanes`, "POST", request, RUNTIME_WRITE_RESPONSE_MS);
 }
 
 /** Closes a lane and cleans up its worktree; without `force` a checkout still holding work answers 409. */
@@ -141,15 +155,18 @@ export function pauseFactoryLane(id: string): Promise<FactoryLaneResponse> {
   return writeAction<FactoryLaneResponse>(laneUrl(id, "/pause"));
 }
 
-/** Resumes a paused lane; the gateway refuses a lane that is not paused. */
+/** Resumes a paused lane; the gateway refuses a lane that is not paused, and a resumed lane's brief goes into the
+ * leader's conversation through a delivery that may wait for its session to boot, so the write carries its own
+ * response budget. */
 export function resumeFactoryLane(id: string): Promise<FactoryLaneResponse> {
-  return writeAction<FactoryLaneResponse>(laneUrl(id, "/resume"));
+  return writeAction<FactoryLaneResponse>(laneUrl(id, "/resume"), "POST", RUNTIME_WRITE_RESPONSE_MS);
 }
 
 /** Sends one prompt into the lane leader's conversation. Steering writes no lane state; `queued` is true when the
- * leader was mid-turn and the text waits behind its run. */
+ * leader was mid-turn and the text waits behind its run. Delivering to a leader whose session is cold waits for its
+ * boot on the gateway's side, so the write carries its own response budget. */
 export function steerFactoryLane(id: string, request: FactorySteerLaneRequest): Promise<FactoryLaneSteerResponse> {
-  return writeJson<FactoryLaneSteerResponse>(laneUrl(id, "/steer"), "POST", request);
+  return writeJson<FactoryLaneSteerResponse>(laneUrl(id, "/steer"), "POST", request, RUNTIME_WRITE_RESPONSE_MS);
 }
 
 /** Pauses the lane when it is at work and answers the navigation target that opens one of its conversations: its
@@ -168,14 +185,17 @@ export function fetchFactoryDecisions(signal?: AbortSignal): Promise<FactoryDeci
   return fetchJson<FactoryDecisionListResponse>(`${FACTORY_URL}/decisions`, undefined, signal);
 }
 
-/** Answers one card; the `requestId` makes a resend of the same answer idempotent at the gateway. */
+/** Answers one card; the `requestId` makes a resend of the same answer idempotent at the gateway. A card the lane
+ * was waiting on also delivers the next brief into the leader's conversation, which may wait for its session to
+ * boot, so the write carries its own response budget. */
 export function answerFactoryDecision(id: string, request: FactoryAnswerDecisionRequest): Promise<FactoryAnswerDecisionResponse> {
-  return writeJson<FactoryAnswerDecisionResponse>(`${FACTORY_URL}/decisions/${encodeURIComponent(id)}/answer`, "POST", request);
+  return writeJson<FactoryAnswerDecisionResponse>(`${FACTORY_URL}/decisions/${encodeURIComponent(id)}/answer`, "POST", request, RUNTIME_WRITE_RESPONSE_MS);
 }
 
-/** Compiles one session's transcript into a draft spec with HUI's utility model; nothing starts and nothing is stored. */
+/** Compiles one session's transcript into a draft spec with HUI's utility model; nothing starts and nothing is stored.
+ * The utility model has 45 s on the gateway's side, so the write carries its own response budget. */
 export function compileFactoryDraftSpec(request: FactoryDraftSpecRequest): Promise<FactoryDraftSpecResponse> {
-  return writeJson<FactoryDraftSpecResponse>(`${FACTORY_URL}/draft-spec`, "POST", request);
+  return writeJson<FactoryDraftSpecResponse>(`${FACTORY_URL}/draft-spec`, "POST", request, RUNTIME_WRITE_RESPONSE_MS);
 }
 
 /** One pending draft for the confirmation dialog; reading it claims and dismisses nothing. */
@@ -204,9 +224,10 @@ export function dismissFactoryFollowup(id: string): Promise<FactoryFollowupRespo
   return writeJson<FactoryFollowupResponse>(followupUrl(id, "/dismiss"), "POST", {});
 }
 
-/** Hands one follow-up to an existing lane, or starts a new lane from it when the request names none. */
+/** Hands one follow-up to an existing lane, or starts a new lane from it when the request names none; starting one
+ * is the same slow start `createFactoryLane` is, so the write carries the same response budget. */
 export function assignFactoryFollowup(id: string, request: FactoryAssignFollowupRequest = {}): Promise<FactoryFollowupAssignResponse> {
-  return writeJson<FactoryFollowupAssignResponse>(followupUrl(id, "/assign"), "POST", request);
+  return writeJson<FactoryFollowupAssignResponse>(followupUrl(id, "/assign"), "POST", request, RUNTIME_WRITE_RESPONSE_MS);
 }
 
 /** The pipelines the factory resolves, lowest precedence first; `cwd` adds a repository's own and `group` checks its binding. */
@@ -236,9 +257,10 @@ export function selectFactoryWorker(request: FactorySelectWorkerRequest = {}): P
   return writeJson<FactoryWorkerSelection>(`${FACTORY_URL}/worker-pools/select`, "POST", request);
 }
 
-/** Ensures General Chief's conversation exists and answers it with the bounded digest it reads. No body is sent. */
+/** Ensures General Chief's conversation exists and answers it with the bounded digest it reads. No body is sent, and
+ * the gateway waits for that conversation's runtime to boot, so the write carries its own response budget. */
 export function ensureFactoryChief(): Promise<FactoryChiefResponse> {
-  return writeAction<FactoryChiefResponse>(`${FACTORY_URL}/chief`);
+  return writeAction<FactoryChiefResponse>(`${FACTORY_URL}/chief`, "POST", RUNTIME_WRITE_RESPONSE_MS);
 }
 
 /** Agent Crew telemetry: one row per live subagent across the lanes still in hand. */
