@@ -180,6 +180,13 @@ A lane's leader runs in its own Pi Durable conversation (`server/runtimes/durabl
 has a transcript the operator can open. It is a **fresh conversation per lane**, not a shared pool: no lane
 reads another lane's context.
 
+- **Its name, and a lane that could not open it.** The conversation's title is the lane's title under a
+  `Factory lane: ` prefix, clipped as a whole to `SESSION_TITLE_MAX` so a lane named at `FACTORY_TITLE_LIMIT`
+  still opens one; the lane keeps its own title. A conversation that cannot be created leaves the lane
+  `waiting_decision` on an escalation card naming the failure, and answering that card with `retry` — or
+  resuming a paused lane that returns to `running` with no leader (for example after its card was answered
+  while paused) — opens the leader then, from the same stage brief it would have started with, escalating
+  again if it still cannot be created.
 - **It follows a pstack-style delegation playbook.** The leader plans, delegates and judges; it never
   implements. Each node attempt spawns a fresh subagent on the brief the leader composed, and a retry spawns
   a new one rather than resuming the one that failed, so a failed attempt's context cannot leak into the
