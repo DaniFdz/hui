@@ -1158,6 +1158,16 @@ test("the sidebar collapses and switches its view, a rail jump expands it on tha
   h.controller.chooseSidebarView("chief");
   h.controller.setGroupFilter("proj");
   assert.equal(h.host.updates, updates);
+  // The Archive search is the view's own state: it redraws for a new query and asks for nothing else.
+  assert.equal(h.controller.archiveQuery, "");
+  h.controller.setArchiveQuery("old reader");
+  assert.equal(h.controller.archiveQuery, "old reader");
+  assert.equal(h.host.updates, updates + 1, "a new query redraws the Control Room");
+  h.controller.setArchiveQuery("old reader");
+  assert.equal(h.host.updates, updates + 1, "the same query redraws nothing");
+  h.controller.setArchiveQuery("");
+  assert.equal(h.controller.archiveQuery, "");
+  assert.equal(h.host.updates, updates + 2);
   const artifact: FactoryArtifact = { id: "a1", laneId: "l1", kind: "pr", label: "PR", href: "https://github.com/o/r/pull/1", createdAt: NOW };
   h.controller.selectLane("l1");
   h.laneRead.calls[0]!.resolve({ lane: lane("l1"), decisions: [], artifacts: [artifact] });

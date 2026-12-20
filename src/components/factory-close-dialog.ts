@@ -1,9 +1,10 @@
 /**
  * The Close lane confirmation: one modal that says what closing a lane does — stops it, dismisses its open decision
  * cards as superseded, removes its checkout when nothing would be lost, keeps the branch of a lane that never opened a
- * pull request, and leaves its artifacts, ledger record and leader conversation — and asks before the gateway closes
- * anything. When the worktree guard refused the close (`409` `worktree-risk`), the same dialog stays up with the lines
- * the refusal was composed into and offers the forced close that discards the checkout.
+ * pull request, keeps its artifacts and ledger record, and archives its leader conversation in the session registry —
+ * and asks before the gateway closes anything. When the worktree guard refused the close (`409` `worktree-risk`), the
+ * same dialog stays up with the lines the refusal was composed into and offers the forced close that discards the
+ * checkout.
  *
  * It draws what it is handed and reports both answers up: nothing is sent and nothing is dismissed until the operator
  * presses a button. Which lane it names, and whether a close is in flight, belong to the controller.
@@ -59,7 +60,7 @@ export function renderFactoryCloseDialog(props: FactoryCloseDialogProps) {
       <h2 class="exec-approval-title factory-close-dialog__title" id="factory-close-title">Close “${props.title}”?</h2>
       <p class="exec-approval-sub factory-close-dialog__copy">Closing stops the lane and dismisses its open decision
         cards as superseded. Its checkout is removed when nothing would be lost, the branch of a lane that never opened
-        a pull request is kept, and its artifacts, ledger record and leader conversation stay.</p>
+        a pull request is kept, its artifacts and ledger record stay, and its leader conversation is archived.</p>
       ${guard}
       <div class="factory-close-dialog__actions">
         ${riskLines === undefined

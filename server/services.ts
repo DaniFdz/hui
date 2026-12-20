@@ -199,6 +199,7 @@ import { createSessionLifecycle, defaultSessionTool, SESSION_TITLE_MAX } from ".
 import { groupNamed, groupSessionDefaults, type RequestedWorker } from "./sessions/group-session-defaults.ts";
 import { claimGoalContinuation, recordGoalAttempt, updateGoalFromAgent } from "./sessions/goals.ts";
 import { SessionProgress } from "./sessions/session-progress.ts";
+import { sessionTreeIds } from "./sessions/session-tree.ts";
 import { createSessionViews } from "./sessions/views.ts";
 
 const piMutations = new PiMutationService();
@@ -772,8 +773,8 @@ async function readFactoryWorkerStats(): Promise<{ workers: FactoryWorkerView[] 
   };
 }
 /** The Software Factory's engine: a leader session created through HUI's session path, a real git commit at each
- * settle, the factory's own worktrees, and the leader prompt section wired into the Durable host's per-request
- * prompt. */
+ * settle, the factory's own worktrees, the lane leader conversation archived in the registry when its lane closes,
+ * and the leader prompt section wired into the Durable host's per-request prompt. */
 const factorySessions: FactorySessionPort = {
   createLeader: async ({ laneId, title, cwd, group }) => {
     const record = await createSession({ cwd, group, title }, liveSessions, updateRegistry);
@@ -803,6 +804,19 @@ const factorySessions: FactorySessionPort = {
     return status === "running" || status === "starting";
   },
   exists: async (sessionId) => (await readRegistry()).some((record) => record.id === sessionId),
+  // Closing a lane archives its leader conversation: the conversation and every descendant of it in the registry (its
+  // tree) are marked `archived: true`, the way the session PATCH route archives a tree, so the session sidebar stops
+  // listing them while each conversation stays readable at its own session address — never deleted. A session id the
+  // registry does not hold is a no-op: there is nothing to hide.
+  archive: async (sessionId) => {
+    const records = await readRegistry();
+    if (!records.some((record) => record.id === sessionId)) return;
+    const tree = sessionTreeIds(records, sessionId);
+    const written = await updateRegistry((current) => current.map((record) => (
+      tree.has(record.id) ? { ...record, archived: true } : record
+    )));
+    for (const record of written) if (tree.has(record.id)) liveSessions.follow(record);
+  },
   // The registry record of one session: who spawned it and when, so a node subagent of a lane is scoped to the attempt
   // in hand and a stale attempt's subagent is refused.
   sessionOf: async (sessionId) => {

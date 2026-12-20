@@ -38,7 +38,8 @@ test("the dialog names the lane it closes, says what closing does, and offers Ca
   assert.match(html, /aria-labelledby=factory-close-title/u);
   assert.match(html, /<h2 class=exec-approval-title factory-close-dialog__title id=factory-close-title>Close “Close the old reader”\?</u);
   assert.match(html, /Closing stops the lane and dismisses its open decision cards as superseded\./u);
-  assert.match(html, /Its checkout is removed when nothing would be lost, the branch of a lane that never opened a pull request is kept, and its artifacts, ledger record and leader conversation stay\./u);
+  assert.match(html, /Its checkout is removed when nothing would be lost, the branch of a lane that never opened a pull request is kept, its artifacts and ledger record stay, and its leader conversation is archived\./u);
+  assert.doesNotMatch(html, /leader conversation stay/u, "closing archives the leader conversation, it does not leave it as it was");
   assert.doesNotMatch(html, /data-testid=factory-close-error/u, "no guard refused this close");
   assert.doesNotMatch(html, /data-testid=factory-close-risks/u);
   assert.match(html, />Cancel</u);

@@ -15,12 +15,14 @@ import type {
 } from "../../api/schema/factory.ts";
 import {
   answerDecisionPayload,
+  archivedLanes,
   decisionEvidence,
   decisionHeader,
   decisionImpactLines,
   decisionOptions,
   decisionPriorityLabel,
   factoryGroupPills,
+  filterArchivedLanes,
   filterFactoryDecisions,
   filterFactoryDrafts,
   filterFactoryFinishedLanes,
@@ -123,6 +125,46 @@ test("the Finished list holds the lanes that ended and await a close, newest fir
   for (const status of ["queued", "running", "waiting_decision", "blocked", "paused", "closed"] as const) {
     assert.equal(laneFinished(status), false, `${status} is not a finished lane`);
   }
+});
+
+test("the Archive lists every closed lane newest first by when it closed, and never a lane still in hand or merely finished", () => {
+  const at = (minute: number) => `2026-11-04T10:${String(minute).padStart(2, "0")}:00Z`;
+  const lanes = [
+    summary("l-run", "proj", { status: "running", updatedAt: at(40) }),
+    summary("l-closed-old", "proj", { status: "closed", closedAt: at(5), updatedAt: at(60) }),
+    summary("l-closed-new", "default", { status: "closed", closedAt: at(20), updatedAt: at(21) }),
+    summary("l-done", "proj", { status: "completed", updatedAt: at(50) }),
+    summary("l-failed", "default", { status: "failed", updatedAt: at(45) }),
+    // No readable `closedAt`: its last update is what orders it.
+    summary("l-closed-updated", "proj", { status: "closed", updatedAt: at(10) }),
+  ];
+  assert.deepEqual(archivedLanes(lanes).map((lane) => lane.id), ["l-closed-new", "l-closed-updated", "l-closed-old"],
+    "closed lanes only, newest close first, whichever project they belong to");
+  assert.deepEqual(archivedLanes([summary("l-done", "proj", { status: "completed" })]), [], "no closed lane archives nothing");
+
+  // A lane whose stamps are missing or unreadable sorts last, and lanes whose stamps tie keep the snapshot's order.
+  const unreadable = [
+    summary("l-bad", "proj", { status: "closed", closedAt: "not a date", updatedAt: "also not a date" }),
+    summary("l-first", "proj", { status: "closed", closedAt: at(10) }),
+    summary("l-second", "proj", { status: "closed", closedAt: at(10) }),
+  ];
+  assert.deepEqual(archivedLanes(unreadable).map((lane) => lane.id), ["l-first", "l-second", "l-bad"]);
+});
+
+test("the Archive search keeps the lanes whose title, group or pipeline matches, case-insensitively", () => {
+  const at = "2026-11-04T10:00:00Z";
+  const lanes = archivedLanes([
+    summary("l1", "proj", { title: "Close the old reader", pipelineName: "default-sdlc", status: "closed", closedAt: at }),
+    summary("l2", "ops", { title: "Harden the retry loop", pipelineName: "fast-fix", status: "closed", closedAt: at }),
+    summary("l3", "default", { title: "Drop the legacy store", pipelineName: "default-sdlc", status: "closed", closedAt: at }),
+  ]);
+  assert.deepEqual(filterArchivedLanes(lanes, "").map((lane) => lane.id), ["l1", "l2", "l3"], "an empty query keeps them all");
+  assert.deepEqual(filterArchivedLanes(lanes, "   \t ").map((lane) => lane.id), ["l1", "l2", "l3"], "a blank query keeps them all");
+  assert.deepEqual(filterArchivedLanes(lanes, "READER").map((lane) => lane.id), ["l1"], "the title matches whatever case it was typed in");
+  assert.deepEqual(filterArchivedLanes(lanes, "ops").map((lane) => lane.id), ["l2"], "the group label matches");
+  assert.deepEqual(filterArchivedLanes(lanes, "default").map((lane) => lane.id), ["l1", "l3"], "the pipeline name matches too");
+  assert.deepEqual(filterArchivedLanes(lanes, "  the   old  ").map((lane) => lane.id), ["l1"], "the query's own whitespace collapses");
+  assert.deepEqual(filterArchivedLanes(lanes, "nothing like this"), [], "a query nothing matches keeps none");
 });
 
 test("a lane's status has one word and one tone", () => {

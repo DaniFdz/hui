@@ -1,8 +1,9 @@
 /**
  * Pure projections of the Factory Control Room: the project filter pills and the filters behind them (including the
- * Finished list of lanes still to close), a lane's status label and tone, its loop total, its current stage, its
- * worktree and pull-request links, the readable lines a refused close draws from the worktree guard's risks, and the
- * Decision Inbox's header, impact lines, evidence, option order and answer payload, plus the follow-up labels.
+ * Finished list of lanes still to close and the Archive of the lanes already closed with its search), a lane's status
+ * label and tone, its loop total, its current stage, its worktree and pull-request links, the readable lines a refused
+ * close draws from the worktree guard's risks, and the Decision Inbox's header, impact lines, evidence, option order and
+ * answer payload, plus the follow-up labels.
  *
  * Nothing here fetches: every function takes the payload the gateway published (`src/api/schema/factory.ts`) and hands
  * back what a view draws, so the same inputs always draw the same Control Room.
@@ -94,6 +95,47 @@ export function filterFactoryFinishedLanes(lanes: readonly FactoryLaneSummary[],
       if (right === undefined) return -1;
       return right - left;
     });
+}
+
+/** The stamp a closed lane is ordered by: when it closed, falling back to its last update; none when neither reads as a
+ * date. */
+function closedStamp(lane: FactoryLaneSummary): number | undefined {
+  for (const stamp of [lane.closedAt, lane.updatedAt]) {
+    const ms = stamp ? Date.parse(stamp) : NaN;
+    if (Number.isFinite(ms)) return ms;
+  }
+  return undefined;
+}
+
+/**
+ * The closed lanes the Control Room's Archive section lists, newest first by when the lane closed (`closedAt`, falling
+ * back to `updatedAt`): every lane in status `closed`, whatever project filter pill is pressed, so an old lane is
+ * always one search away. A lane whose stamps are missing or unreadable sorts last, and lanes whose stamps tie keep
+ * the order the snapshot gave them.
+ */
+export function archivedLanes(lanes: readonly FactoryLaneSummary[]): readonly FactoryLaneSummary[] {
+  return lanes
+    .filter((lane) => lane.status === "closed")
+    .sort((one, other) => {
+      const left = closedStamp(one);
+      const right = closedStamp(other);
+      if (left === undefined && right === undefined) return 0;
+      if (left === undefined) return 1;
+      if (right === undefined) return -1;
+      return right - left;
+    });
+}
+
+/**
+ * The archived lanes one search query keeps, in the order it was handed (`archivedLanes`): a case-insensitive match of
+ * the whitespace-collapsed query against the lane's title, its group label and its pipeline name. An empty or blank
+ * query keeps every archived lane, and a query nothing matches keeps none.
+ */
+export function filterArchivedLanes(lanes: readonly FactoryLaneSummary[], query: string): readonly FactoryLaneSummary[] {
+  const needle = query.replace(/\s+/gu, " ").trim().toLowerCase();
+  if (!needle) return lanes;
+  return lanes.filter((lane) => [lane.title, groupLabel(lane.group), lane.pipelineName]
+    .some((field) => field.toLowerCase().includes(needle)));
 }
 
 /** What a risk code the guard named says when the inspection gave nothing to draw: the two codes the guard raises,

@@ -218,6 +218,7 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     stateLoaded: true,
     stateError: "",
     groupFilter: "",
+    archiveQuery: "",
     selectedLaneId: null,
     lane: undefined,
     laneDecisions: [],
@@ -252,6 +253,7 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     closeDialog: undefined,
     closePending: false,
     onSelectGroup: () => undefined,
+    onArchiveQuery: () => undefined,
     onRefresh: () => undefined,
     onOpenLane: () => undefined,
     onAnswerDecision: () => undefined,
@@ -338,10 +340,12 @@ test("the Control Room mounts the four sections in order: Decisions (Review Cent
   const lanesAt = html.indexOf("<hui-factory-task-lanes");
   const finishedAt = html.indexOf("data-testid=factory-finished");
   const followupsAt = html.indexOf("data-testid=factory-followups");
+  const archiveAt = html.indexOf("data-testid=factory-archive");
   assert.ok(decisionsAt > 0, "Decisions mounts Review Center");
   assert.ok(lanesAt > decisionsAt, "Agent Lanes follows Decisions");
   assert.ok(finishedAt > lanesAt, "Finished follows Agent Lanes");
   assert.ok(followupsAt > finishedAt, "Follow-ups follows Finished");
+  assert.equal(archiveAt, -1, "no closed lane draws no Archive section");
 });
 
 test("the Finished section lists the lanes to close with their status and spend, opens one, and disappears with no finished lane", () => {
@@ -378,6 +382,74 @@ test("the Finished section lists the lanes to close with their status and spend,
   // Another project's finished lane is hidden by the project filter.
   const otherGroup = draw({ lanes: [summary({ id: "lane-ops", group: "ops", status: "completed" })], groupFilter: "factory" });
   assert.doesNotMatch(otherGroup, /data-testid=factory-finished/u);
+});
+
+test("the Archive sits below Follow-ups, lists the closed lanes with their closed date, searches them and opens each leader session", () => {
+  const closed = summary({ id: "lane-old", title: "Close the old reader", status: "closed", costUsd: 1.84, closedAt: "2026-12-17T10:20:00.000Z", leaderSessionId: "session-old" });
+  const html = draw({ lanes: [summary(), closed, summary({ id: "lane-done", title: "Drop the queue", status: "completed" })] });
+  const archiveAt = html.indexOf("data-testid=factory-archive");
+  assert.ok(archiveAt > html.indexOf("data-testid=factory-followups"), "the Archive is the Control Room's last section");
+  const section = html.slice(archiveAt, html.indexOf("factory-chief"));
+  assert.match(section, /<h2 class=factory-section__title>Archive<\/h2>/u);
+  assert.match(section, /data-testid=factory-archive-count>1 closed</u);
+  assert.match(section, /<input class=settings-input factory-archive__search type=search placeholder=Search archived lanes aria-label=Search archived lanes autocomplete=off data-testid=factory-archive-search/u);
+  assert.match(section, /data-testid=factory-archive-row data-lane-id=lane-old/u);
+  assert.match(section, /<span class=factory-archive__title>Close the old reader<\/span>/u);
+  assert.match(section, /<span class=factory-archive__meta>factory · default-sdlc<\/span>/u);
+  assert.match(section, /<span class=factory-lane__status data-tone=muted>Closed<\/span>/u);
+  assert.match(section, /<span class=factory-archive__date>2026-12-17<\/span>/u);
+  assert.match(section, /<span class=factory-archive__cost>\$1\.84<\/span>/u);
+  assert.match(section, /data-testid=factory-archive-session aria-label=Open the leader session for Close the old reader @click=\(\) => props\.onOpenSession\(leader\)>Open session</u);
+  assert.doesNotMatch(section, /Ship the inbox/u, "a lane in hand is never archived");
+  assert.doesNotMatch(section, /Drop the queue/u, "a lane that finished and still awaits a close belongs to Finished, not the Archive");
+
+  // A closed lane with no recorded leader session offers no Open session control, and no closed date draws none.
+  const noLeader = draw({ lanes: [summary({ id: "lane-bare", status: "closed", leaderSessionId: undefined, closedAt: undefined })] });
+  assert.match(noLeader, /data-testid=factory-archive-row data-lane-id=lane-bare/u);
+  assert.doesNotMatch(noLeader, /factory-archive-session/u);
+  assert.doesNotMatch(noLeader, /factory-archive__date/u);
+  assert.doesNotMatch(noLeader, /factory-archive__cost/u);
+});
+
+test("the Archive is drawn only for a closed lane, narrows its rows by the search query and says when nothing matches", () => {
+  for (const lanes of [
+    [summary({ id: "lane-run", status: "running" })],
+    [summary({ id: "lane-done", status: "completed" })],
+    [summary({ id: "lane-bad", status: "failed" })],
+    [summary({ id: "lane-wait", status: "waiting_decision" })],
+  ]) {
+    assert.doesNotMatch(draw({ lanes }), /data-testid=factory-archive/u, "no closed lane draws no Archive section");
+  }
+
+  const lanes = [
+    summary({ id: "lane-reader", title: "Close the old reader", status: "closed", closedAt: at(20) }),
+    summary({ id: "lane-retry", title: "Harden the retry loop", group: "ops", pipelineName: "fast-fix", status: "closed", closedAt: at(10) }),
+  ];
+  const narrowed = draw({ lanes, archiveQuery: "reader" });
+  assert.match(narrowed, /\.value=reader/u, "the search box carries the query it was given");
+  assert.match(narrowed, /data-lane-id=lane-reader/u);
+  assert.doesNotMatch(narrowed, /data-lane-id=lane-retry/u);
+  assert.match(narrowed, /data-testid=factory-archive-count>2 closed</u, "the count is every closed lane the ledger holds");
+
+  const otherProject = draw({ lanes, archiveQuery: "ops" });
+  assert.match(otherProject, /data-lane-id=lane-retry/u, "the search matches a lane's group, not only its title");
+  assert.doesNotMatch(otherProject, /data-lane-id=lane-reader/u);
+
+  const nothing = draw({ lanes, archiveQuery: "nothing like this" });
+  assert.match(nothing, /data-testid=factory-archive-empty/u);
+  assert.doesNotMatch(nothing, /factory-archive-row/u);
+  assert.match(nothing, /No archived lane matches/u);
+
+  // The Archive lists every closed lane whatever project pill is pressed; its own search is what narrows them.
+  const otherPill = draw({ lanes, groupFilter: "factory" });
+  assert.match(otherPill, /data-lane-id=lane-reader/u);
+  assert.match(otherPill, /data-lane-id=lane-retry/u);
+});
+
+test("the close confirmation the Control Room mounts is the one component that names the lane", () => {
+  const html = draw({ lanes: [summary({ id: "lane-done", status: "completed" })], closeDialog: { laneId: "lane-done", title: "Close the old reader" } });
+  assert.match(html, /<hui-factory-close-dialog \.title=Close the old reader/u);
+  assert.doesNotMatch(draw({ lanes: [summary({ id: "lane-done", status: "completed" })] }), /hui-factory-close-dialog/u, "no close is asked for until one is");
 });
 
 test("the Follow-ups section renders always expanded (non-collapsible) with arrow navigation and Start Factory task", () => {

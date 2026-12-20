@@ -1,6 +1,7 @@
 /** Closing a finished lane: the Control Room's Finished list and the Task View both offer Close, one guarded dialog
  * names the lane first, a worktree guard's refusal keeps it up with the lines it was composed into and the forced close
- * that follows, a lane in hand never draws the control, and none of it scrolls sideways on a phone (FACTORY-011). */
+ * that follows, the closed lane moves to the Control Room's Archive with a search and a link to its archived leader
+ * conversation, a lane in hand never draws the control, and none of it scrolls sideways on a phone (FACTORY-011). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 import {
@@ -21,6 +22,11 @@ const CLOSE_PATH = /\/__hui\/factory\/lanes\/lane-e2e-finished\/close$/u;
 
 test("the Control Room lists a finished lane under Finished and closes it through the guarded dialog", { tags: ["FACTORY-011"], platforms: ["web"] }, async ({ screen, hui }) => {
   await enableFactory(hui);
+  // A real conversation stands in for the lane's leader: closing a lane archives the conversation the lane recorded,
+  // and the Archive's Open session has to land on it, so the fixture creates one and archives it the way a close does —
+  // hidden from the session sidebar, still readable at its own session address.
+  const leader = await hui.createSession({ title: "Leader for Close the old reader" });
+  await hui.api("PATCH", `/__hui/sessions/${leader.id}`, { archived: true });
   await hui.open("/factory");
 
   // Finished draws the completed lane with its group, pipeline, status and spend; Agent Lanes draws the lane in hand.
@@ -44,7 +50,7 @@ test("the Control Room lists a finished lane under Finished and closes it throug
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("heading", "Close “Close the old reader”?")).toBeVisible();
   await expect(dialog).toContainText("Closing stops the lane and dismisses its open decision cards as superseded.");
-  await expect(dialog).toContainText("its artifacts, ledger record and leader conversation stay.");
+  await expect(dialog).toContainText("its artifacts and ledger record stay, and its leader conversation is archived.");
   await dialog.getByRole("button", "Cancel").tap();
   await expect(screen.getByTestId("factory-close-dialog")).toHaveCount(0);
   expect(closing.count()).toBe(0);
@@ -55,11 +61,12 @@ test("the Control Room lists a finished lane under Finished and closes it throug
   await dialog.getByTestId("factory-close-confirm").tap();
   await closing.arrived();
   expect(JSON.parse(closing.request().body)).toEqual({});
-  const closedLane = factoryFinishedLane({ status: "closed", closedAt: new Date().toISOString() });
+  const closedAt = new Date().toISOString();
+  const closedLane = factoryFinishedLane({ status: "closed", closedAt, leaderSessionId: leader.id });
   // Keep the following state polls aligned with the close the intercept answered.
   await hui.answerAll("GET", /\/__hui\/factory\/state$/u, JSON.stringify(factoryState({
     revision: 9,
-    lanes: [factoryLaneSummary(), factoryFinishedLaneSummary({ status: "closed" })],
+    lanes: [factoryLaneSummary(), factoryFinishedLaneSummary({ status: "closed", closedAt, leaderSessionId: leader.id })],
     counts: { lanes: 2, running: 0, waitingDecision: 1, paused: 0, openDecisions: 1, completed: 0, failed: 0, closed: 1 },
   })));
   await closing.answer(JSON.stringify({ lane: closedLane }));
@@ -68,6 +75,53 @@ test("the Control Room lists a finished lane under Finished and closes it throug
   await expect(screen.getByTestId("factory-finished")).toHaveCount(0);
   await expect(screen.getByTestId("factory-finished-row")).toHaveCount(0);
   await expect(screen.getByTestId("factory-finished-count")).toHaveCount(0);
+
+  // The closed lane takes its place under Archive, with its status, the date it closed and its spend.
+  const archive = screen.getByTestId("factory-archive");
+  await expect(archive).toBeVisible();
+  await expect(archive.getByRole("heading", "Archive")).toBeVisible();
+  await expect(archive.getByTestId("factory-archive-count")).toHaveText("1 closed");
+  const archivedRow = archive.getByTestId("factory-archive-row");
+  await expect(archivedRow).toHaveCount(1);
+  await expect(archivedRow).toContainText("Close the old reader");
+  await expect(archivedRow).toContainText("E2E Factory · default-sdlc");
+  await expect(archivedRow).toContainText(/closed/iu);
+  await expect(archivedRow).toContainText(closedAt.slice(0, 10));
+  await expect(archivedRow).toContainText("$1.84");
+
+  // The Archive's search narrows the rows as the operator types, says when nothing matches, and brings the lane back
+  // once the query is cleared.
+  const search = screen.getByLabel("Search archived lanes");
+  await search.fill("nothing like this");
+  await expect(archive.getByTestId("factory-archive-row")).toHaveCount(0);
+  await expect(archive.getByTestId("factory-archive-empty")).toBeVisible();
+  await expect(search).toHaveValue("nothing like this");
+  await search.fill("old reader");
+  await expect(archive.getByTestId("factory-archive-row")).toHaveCount(1);
+  await expect(archive.getByTestId("factory-archive-empty")).toHaveCount(0);
+  // The query narrows by the lane's group and its pipeline too, not only its title.
+  await search.fill("e2e factory");
+  await expect(archive.getByTestId("factory-archive-row")).toHaveCount(1);
+  await search.fill("default-sdlc");
+  await expect(archive.getByTestId("factory-archive-row")).toHaveCount(1);
+  await search.fill("");
+  await expect(archive.getByTestId("factory-archive-row")).toHaveCount(1);
+
+  // Clicking the archived row opens the lane's Task View, and the Control Room is one route back from it.
+  await archivedRow.getByRole("button", { name: /^Close the old reader/u }).tap();
+  await expect.poll(() => hui.url()).toContain(`/factory?lane=${FINISHED_LANE_ID}`);
+  await expect(screen.getByTestId("factory-lane-detail")).toContainText("Close the old reader");
+  await hui.open("/factory");
+  const backToArchive = screen.getByTestId("factory-archive");
+  await expect(backToArchive.getByTestId("factory-archive-row")).toHaveCount(1);
+
+  // Open session takes the operator to the lane's archived leader conversation at its own session address: the
+  // conversation opens there although the sidebar no longer lists it.
+  await backToArchive.getByTestId("factory-archive-session").tap();
+  await expect.poll(() => hui.url()).toContain(`/sessions/${leader.id}`);
+  await expect(screen.getByTestId("session-title", { visible: true })).toHaveText("Leader for Close the old reader");
+  await hui.sessionList();
+  await expect(screen.getByLabel(/^Leader for Close the old reader, status /u)).toBeHidden();
 });
 
 test("a close the worktree guard refuses stays in the dialog with the lines it was composed into, and the forced close discards the checkout", { tags: ["FACTORY-011"], platforms: ["web"] }, async ({ screen, hui }) => {
@@ -202,4 +256,23 @@ test("the Finished list and its close dialog never scroll sideways on a phone", 
 
   await dialog.getByRole("button", "Cancel").tap();
   await expect(screen.getByTestId("factory-close-dialog")).toHaveCount(0);
+
+  // Closing it puts the lane in the Archive, whose row with its search box fits the phone too.
+  const closing = await hui.intercept("POST", CLOSE_PATH);
+  await row.getByTestId("factory-finished-close").tap();
+  await expect(dialog).toBeVisible();
+  await dialog.getByTestId("factory-close-confirm").tap();
+  await closing.arrived();
+  const closedAt = new Date().toISOString();
+  await hui.answerAll("GET", /\/__hui\/factory\/state$/u, JSON.stringify(factoryState({
+    revision: 9,
+    lanes: [factoryLaneSummary(), factoryFinishedLaneSummary({ status: "closed", closedAt })],
+    counts: { lanes: 2, running: 0, waitingDecision: 1, paused: 0, openDecisions: 1, completed: 0, failed: 0, closed: 1 },
+  })));
+  await closing.answer(JSON.stringify({ lane: factoryFinishedLane({ status: "closed", closedAt }) }));
+  const archive = screen.getByTestId("factory-archive");
+  await expect(archive).toBeVisible();
+  await expect(archive.getByTestId("factory-archive-row")).toBeVisible();
+  await expect(screen.getByLabel("Search archived lanes")).toBeVisible();
+  expect(await hui.overflowsSideways()).toBe(false);
 });

@@ -322,6 +322,7 @@
 .factory-drafts__list,
 .factory-lanes__list,
 .factory-finished__list,
+.factory-archive__list,
 .factory-followups__list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 
 /* ── Finished lanes (the Control Room's to-close list) ─────────────────── */
@@ -359,6 +360,45 @@
 .factory-finished__title { flex: 1 1 160px; min-width: 0; color: var(--text-strong); font-size: var(--control-ui-text-sm, 13px); font-weight: 650; overflow-wrap: anywhere; }
 .factory-finished__meta { min-width: 0; color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); overflow-wrap: anywhere; }
 .factory-finished__cost { color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); font-variant-numeric: tabular-nums; }
+
+/* ── Archive (the closed lanes, searched) ─────────────────────────────── */
+
+.factory-archive { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.factory-archive__search { width: 100%; max-width: 360px; box-sizing: border-box; min-width: 0; }
+.factory-archive__empty { margin: 0; color: var(--muted); font-size: var(--control-ui-text-sm, 13px); overflow-wrap: anywhere; }
+
+.factory-archive__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface, var(--card, var(--bg)));
+}
+
+.factory-archive__open {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.factory-archive__title { flex: 1 1 160px; min-width: 0; color: var(--text-strong); font-size: var(--control-ui-text-sm, 13px); font-weight: 650; overflow-wrap: anywhere; }
+.factory-archive__meta { min-width: 0; color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); overflow-wrap: anywhere; }
+.factory-archive__date { color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); font-variant-numeric: tabular-nums; }
+.factory-archive__cost { color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); font-variant-numeric: tabular-nums; }
 
 /* ── Pending drafts ────────────────────────────────────────────────────── */
 

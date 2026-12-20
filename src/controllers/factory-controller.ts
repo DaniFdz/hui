@@ -1,9 +1,9 @@
 /**
  * Owns the Software Factory page's state: the Control Room's snapshot (`GET /__hui/factory/state`) and the poll behind
- * it, the project filter, the selected lane and its detail, answering Decision Inbox cards, the operator's controls on
- * a lane, pending drafts (reviewing one into the confirmation dialog and dismissing one), follow-ups, the Send to
- * Factory flow of an ordinary session, General Chief, the Agent Crew and project memory of the sidebar, and the
- * pipelines, worker pools and worker selection of the settings it reads.
+ * it, the project filter, the Archive search over the closed lanes, the selected lane and its detail, answering
+ * Decision Inbox cards, the operator's controls on a lane, pending drafts (reviewing one into the confirmation dialog
+ * and dismissing one), follow-ups, the Send to Factory flow of an ordinary session, General Chief, the Agent Crew and
+ * project memory of the sidebar, and the pipelines, worker pools and worker selection of the settings it reads.
  *
  * Dormancy. The whole controller is behind two gates: `enabled()` (Settings → Labs holds `labs.factory`) and `shown()`
  * (the Factory page is in front). While either is false, `start`, `refresh` and every action issue no request at all and
@@ -130,6 +130,8 @@ export class FactoryController implements ReactiveController {
   stateLoaded = false;
   stateError = "";
   groupFilter = "";
+  /** The Control Room's Archive search: what the operator typed to narrow the closed lanes. */
+  archiveQuery = "";
   selectedLaneId: string | null = null;
   lane: FactoryLane | undefined;
   laneDecisions: readonly FactoryDecision[] = [];
@@ -293,6 +295,13 @@ export class FactoryController implements ReactiveController {
   setGroupFilter = (group: string): void => {
     if (group === this.groupFilter) return;
     this.groupFilter = group;
+    this.#host.requestUpdate();
+  };
+
+  /** The Archive section's search box: the query is the view's own state and nothing is fetched for it. */
+  setArchiveQuery = (query: string): void => {
+    if (query === this.archiveQuery) return;
+    this.archiveQuery = query;
     this.#host.requestUpdate();
   };
 

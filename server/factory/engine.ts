@@ -28,8 +28,11 @@
  * recorded as a lane note while the transition the tool committed still settles (`nextBrief` says what happened). A
  * lane that never opened a pull request keeps its local branch when its checkout is removed (`keepBranch`), and the
  * dirty/unpushed guard refuses the close with its 409 result and raises a tier-3 card for the lane in hand it refused,
- * removing nothing. A finished lane's refusal is the 409 alone: the Close lane dialog holds it. Answering an escalation
- * card with `abort` closes the lane through that same guard and cleanup, so a card can never be the way around it.
+ * removing nothing. A finished lane's refusal is the 409 alone: the Close lane dialog holds it. A close also archives the
+ * lane's leader conversation in the session registry once the close committed — never deleted, hidden from the session
+ * sidebar and still readable at its session address — and a leader the registry would not archive is recorded as a
+ * `Leader session left unarchived` lane note rather than failing the close. Answering an escalation card with `abort`
+ * closes the lane through that same guard, archive and cleanup, so a card can never be the way around it.
  *
  * `Settings → Labs → labs.factory` gates every action the engine takes on its own, not only the HTTP routes
  * (`factoryPreviewEnabled`, `whenFactoryPreviewEnabled`): `start` recovers and arms the stall timer only while the
@@ -164,6 +167,9 @@ export type FactorySessionPort = {
   live(sessionId: string): Promise<boolean>;
   /** Whether the conversation still exists in the session registry. */
   exists(sessionId: string): Promise<boolean>;
+  /** Archive a conversation and its tree in the session registry: hidden from the session sidebar and still readable at
+   * its session address, never deleted. A conversation the registry does not hold is a no-op. */
+  archive?(sessionId: string): Promise<void>;
   /** The session that spawned this one, for recognising a node subagent by its ancestor chain. A host that also
    * knows when a session was created offers `sessionOf`, which scopes the subagent to the lane's current attempt. */
   parentOf?(sessionId: string): Promise<string | undefined>;
@@ -1767,12 +1773,37 @@ export class FactoryEngine {
   }
 
   /**
+   * Archive a closing lane's leader conversation in the session registry, once the close committed: the conversation is
+   * hidden from the session sidebar and stays readable at its session address, never deleted. A lane with no leader
+   * conversation archives nothing, and a session port that offers no archive (a test's fake) is left alone. An archive
+   * that throws never fails a close that already committed, and is recorded as a `Leader session left unarchived` lane
+   * note naming the conversation and the error, so it is never silent.
+   */
+  async #archiveLaneLeader(laneId: string, sessionId: string | undefined): Promise<void> {
+    if (sessionId === undefined) return;
+    const archive = this.#deps.sessions.archive;
+    if (archive === undefined) return;
+    try {
+      await archive.call(this.#deps.sessions, sessionId);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      await this.#store.recordArtifact({
+        laneId,
+        kind: "note",
+        label: "Leader session left unarchived",
+        content: `The lane closed but its leader conversation ${sessionId} was left unarchived: ${reason}`,
+      }).catch(() => undefined);
+    }
+  }
+
+  /**
    * Close a lane with its worktree guard: the checkout is inspected first and a dirty or unpushed risk without
    * `force` answers `{ kind: "risk" }` (the route's 409) and raises a tier-3 card for a lane in hand, removing
    * nothing; a finished lane's refusal stays that 409 alone, with no card. Otherwise the lane closes first
-   * (`closeLane`, which dismisses its open cards), then the cleanup runs keeping the branch of a lane that never
-   * opened a pull request. A cleanup that fails after the close committed answers the closed lane
-   * with its `cleanup` error; closing again with `force` retries it.
+   * (`closeLane`, which dismisses its open cards), then its leader conversation is archived in the session registry
+   * (hidden from the session sidebar, still readable at its session address, never deleted), then the cleanup runs
+   * keeping the branch of a lane that never opened a pull request. A cleanup that fails after the close committed
+   * answers the closed lane with its `cleanup` error; closing again with `force` retries it.
    */
   async closeLane(id: string, options: { force?: boolean } = {}): Promise<FactoryLaneCloseResult> {
     const force = options.force === true;
@@ -1784,6 +1815,7 @@ export class FactoryEngine {
     const openCards = state.decisions.filter((decision) => decision.laneId === id && decision.status === "open").length;
     const lane = await this.#store.closeLane({ laneId: id });
     await this.#noteLaneClosed(id, openCards);
+    await this.#archiveLaneLeader(id, lane.leaderSessionId ?? existing.leaderSessionId);
     const cleanup = await this.#removeLaneCheckout(existing, guard.checked, { force, keepBranch: guard.keepBranch });
     return cleanup === undefined ? { kind: "closed", lane } : { kind: "closed", lane, cleanup };
   }
@@ -1793,9 +1825,10 @@ export class FactoryEngine {
    * checkout with work to lose throws `FactoryWorktreeRiskError` (the route's 409) with the lane left open on the
    * tier-3 card the guard raised; the guard writes only that card, nothing is removed and no answer is recorded.
    * Otherwise the answer is recorded — the state machine folds it in, closes the lane, dismisses the cards it left
-   * open and emits `lane.closed` — the dismissal is noted and the cleanup runs keeping the branch of a lane that
-   * opened no pull request. A cleanup that fails is recorded as a lane note so it is never silent. A closing lane is
-   * told nothing: no prompt, no delivery.
+   * open and emits `lane.closed` — the dismissal is noted, the lane's leader conversation is archived in the session
+   * registry (never deleted) and the cleanup runs keeping the branch of a lane that opened no pull request. A cleanup
+   * that fails is recorded as a lane note so it is never silent. A closing lane is told nothing: no prompt, no
+   * delivery.
    */
   async #abortLaneFromCard(
     state: FactoryState,
@@ -1810,6 +1843,7 @@ export class FactoryEngine {
     ).length;
     const answered = await this.#store.answerDecision({ decisionId, ...input });
     await this.#noteLaneClosed(lane.id, otherOpenCards);
+    await this.#archiveLaneLeader(lane.id, lane.leaderSessionId);
     const cleanup = await this.#removeLaneCheckout(lane, guard.checked, { force: false, keepBranch: guard.keepBranch });
     if (cleanup !== undefined && !cleanup.removed) {
       const path = cleanup.inspection.path;

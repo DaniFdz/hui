@@ -1,12 +1,15 @@
 /**
- * The Control Room's three sections: Agent Lanes (`<hui-factory-task-lanes>`, one row per lane in hand on a live 30m
+ * The Control Room's sections: Agent Lanes (`<hui-factory-task-lanes>`, one row per lane in hand on a live 30m
  * rolling timeline with role hand-offs and inline waiting popovers), the Finished list (the lanes that ended and still
- * await a close, each row opening its Task View or asking to close it) and Follow-ups (always-expanded, non-collapsible
- * shared followup card with `← 1 / N →` arrow navigation and "Start Factory task").
+ * await a close, each row opening its Task View or asking to close it), Follow-ups (always-expanded, non-collapsible
+ * shared followup card with `← 1 / N →` arrow navigation and "Start Factory task") and the Archive of the lanes
+ * already closed, searched by title, group and pipeline, with each row opening its Task View or its archived leader
+ * conversation.
  */
 import { html, nothing, type TemplateResult } from "lit";
+import { live } from "lit/directives/live.js";
 import type { FactoryDecision, FactoryFollowup, FactoryLaneSummary } from "../api/schema/factory.ts";
-import { decisionHeader, groupLabel, laneStatusLabel, laneStatusTone } from "../lib/factory/control-room.ts";
+import { decisionHeader, filterArchivedLanes, groupLabel, laneStatusLabel, laneStatusTone } from "../lib/factory/control-room.ts";
 import { formatUsd } from "../lib/factory/task-lanes.ts";
 import { renderExpandedFollowupNavigator, type ExpandedFollowupItem } from "./chat/task-suggestion-card.ts";
 import "../components/factory-task-lanes.ts";
@@ -68,6 +71,62 @@ export function renderFactoryFinished(props: FactoryFinishedProps): TemplateResu
         </li>`;
       })}
     </ul>
+  </section>`;
+}
+
+export type FactoryArchiveProps = {
+  /** Every closed lane the ledger holds, newest first (already ordered by `archivedLanes`), whatever project pill is
+   * pressed: the search below is what narrows them. */
+  lanes: readonly FactoryLaneSummary[];
+  /** What the operator typed into the Archive's search box, narrowing the rows by title, group and pipeline. */
+  query: string;
+  onQuery: (query: string) => void;
+  onOpenLane: (id: string) => void;
+  onOpenSession: (sessionId: string) => void;
+};
+
+/**
+ * The Archive section: every lane the ledger holds in status `closed`, newest first, under the heading `Archive` with
+ * the count `<n> closed`. A search box narrows the rows by title, group label and pipeline name — it is bound with
+ * `live()`, so a redraw the controller asked for keeps the caret where the operator is typing and only writes the
+ * value back when the query really changed — and a search that matches nothing says so (`factory-archive-empty`)
+ * instead of drawing an empty list. Each row opens the lane's Task View and carries **Open session** for its archived
+ * leader conversation when the lane recorded one. Nothing is drawn while the ledger holds no closed lane.
+ */
+export function renderFactoryArchive(props: FactoryArchiveProps): TemplateResult | typeof nothing {
+  if (props.lanes.length === 0) return nothing;
+  const shown = filterArchivedLanes(props.lanes, props.query);
+  return html`<section class="factory-archive" data-testid="factory-archive">
+    <header class="factory-section__head">
+      <h2 class="factory-section__title">Archive</h2>
+      <span class="factory-section__count" data-testid="factory-archive-count">${props.lanes.length} closed</span>
+    </header>
+    <input class="settings-input factory-archive__search" type="search" placeholder="Search archived lanes"
+      aria-label="Search archived lanes" autocomplete="off" data-testid="factory-archive-search"
+      .value=${live(props.query)} @input=${(event: Event) => props.onQuery((event.currentTarget as HTMLInputElement).value)} />
+    ${shown.length === 0
+      ? html`<p class="factory-archive__empty" role="status" data-testid="factory-archive-empty">No archived lane matches “${props.query.trim()}”.</p>`
+      : html`<ul class="factory-archive__list">
+          ${shown.map((lane) => {
+            const spend = formatUsd(lane.costUsd);
+            const closed = lane.closedAt?.slice(0, 10);
+            const leader = lane.leaderSessionId?.trim();
+            return html`<li class="factory-archive__row" data-testid="factory-archive-row" data-lane-id=${lane.id}>
+              <button type="button" class="factory-archive__open" @click=${() => props.onOpenLane(lane.id)}>
+                <span class="factory-archive__title">${lane.title}</span>
+                <span class="factory-archive__meta">${groupLabel(lane.group)} · ${lane.pipelineName}</span>
+                <span class="factory-lane__status" data-tone=${laneStatusTone(lane.status)}>${laneStatusLabel(lane.status)}</span>
+                ${closed ? html`<span class="factory-archive__date">${closed}</span>` : nothing}
+                ${spend ? html`<span class="factory-archive__cost">${spend}</span>` : nothing}
+              </button>
+              ${leader
+                ? html`<button type="button" class="btn btn--sm" data-testid="factory-archive-session"
+                    aria-label=${`Open the leader session for ${lane.title}`}
+                    @click=${() => props.onOpenSession(leader)}>Open session</button>`
+                : nothing}
+            </li>`;
+          })}
+        </ul>`}
   </section>`;
 }
 

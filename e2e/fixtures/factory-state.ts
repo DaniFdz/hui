@@ -195,6 +195,7 @@ export function factoryFinishedLaneSummary(overrides: Partial<FactoryLaneSummary
     ...(lane.costUsd !== undefined ? { costUsd: lane.costUsd } : {}),
     createdAt: lane.createdAt,
     updatedAt: lane.updatedAt,
+    ...(lane.closedAt !== undefined ? { closedAt: lane.closedAt } : {}),
     ...overrides,
   };
 }

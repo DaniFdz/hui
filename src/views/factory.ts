@@ -1,10 +1,11 @@
 /**
- * The reworked Software Factory page: full-width Control Room with Pending drafts above four sections — Decisions
+ * The reworked Software Factory page: full-width Control Room with Pending drafts above five sections — Decisions
  * (Review Center), Agent Lanes (the lanes in hand on a live 30m task timeline with "+ New Agent Lane" inside its header
  * and total spend per lane), Finished (the lanes that ended and await a close) and Follow-ups (always-expanded
- * arrow-navigated card) — plus a bottom-right floating Chief of Staff chat bubble/popover, a New Session-style "New
- * Agent Lane" prompt modal (with dictation & file/screenshot attachments), the one Close lane confirmation, and the
- * reworked Task View (`/factory?lane=<id>`).
+ * arrow-navigated card), then the Archive of the lanes already closed, searched by title, group and pipeline — plus a
+ * bottom-right floating Chief of Staff chat bubble/popover, a New Session-style "New Agent Lane" prompt modal (with
+ * dictation & file/screenshot attachments), the one Close lane confirmation, and the reworked Task View
+ * (`/factory?lane=<id>`).
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type {
@@ -18,13 +19,13 @@ import type {
   FactoryLaneSummary,
 } from "../api/schema/factory.ts";
 import type { PickerOption } from "../lib/picker-options.ts";
-import { filterFactoryDecisions, filterFactoryDrafts, filterFactoryFinishedLanes, filterFactoryFollowups, filterFactoryLanes, factoryGroupPills } from "../lib/factory/control-room.ts";
+import { archivedLanes, filterFactoryDecisions, filterFactoryDrafts, filterFactoryFinishedLanes, filterFactoryFollowups, filterFactoryLanes, factoryGroupPills } from "../lib/factory/control-room.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 import type { DictationProps } from "./home.ts";
 import type { ExpandedFollowupItem } from "./chat/task-suggestion-card.ts";
 import { renderPendingDrafts } from "./factory-drafts.ts";
 import { renderFactoryInbox } from "./factory-inbox.ts";
-import { renderFactoryFinished, renderFactoryFollowups, renderFactoryLanes } from "./factory-lanes.ts";
+import { renderFactoryArchive, renderFactoryFinished, renderFactoryFollowups, renderFactoryLanes } from "./factory-lanes.ts";
 import { renderFactoryLaneDetail } from "./factory-detail.ts";
 import { renderFactoryChiefWidget } from "./factory-sidebar.ts";
 import type { NewLaneGroupInfo, NewLanePrefill } from "../components/factory-new-lane-dialog.ts";
@@ -51,6 +52,8 @@ export type FactoryProps = {
   stateLoaded: boolean;
   stateError: string;
   groupFilter: string;
+  /** What the operator typed into the Archive's search box, narrowing the closed lanes. */
+  archiveQuery: string;
   selectedLaneId: string | null;
   lane: FactoryLane | undefined;
   laneDecisions: readonly FactoryDecision[];
@@ -84,6 +87,8 @@ export type FactoryProps = {
   /** A close is in flight: the confirmation's actions rest and a dismiss is ignored. */
   closePending: boolean;
   onSelectGroup: (group: string) => void;
+  /** The Archive search changed: the query the Control Room holds. */
+  onArchiveQuery: (query: string) => void;
   onRefresh: () => void;
   onOpenLane: (id: string | null) => void;
   onAnswerDecision: (id: string, answer: FactoryAnswer) => void;
@@ -158,6 +163,9 @@ function renderActionStatus(props: FactoryProps): TemplateResult | typeof nothin
 function renderControlRoom(props: FactoryProps): TemplateResult {
   const lanes = filterFactoryLanes(props.lanes, props.groupFilter);
   const finished = filterFactoryFinishedLanes(props.lanes, props.groupFilter);
+  // The Archive is the way back to a lane that is gone from every other section, so it lists every closed lane the
+  // ledger holds whatever project pill is pressed; its own search narrows them by title, group and pipeline.
+  const archived = archivedLanes(props.lanes);
   const decisions = filterFactoryDecisions(props.decisions, props.groupFilter, props.lanes);
   const followups = filterFactoryFollowups(props.followups, props.groupFilter);
   const openDecisions = decisions.filter((decision) => decision.status === "open");
@@ -212,6 +220,13 @@ function renderControlRoom(props: FactoryProps): TemplateResult {
         onDismiss: props.onDismissFollowup,
         onOpenLane: (id) => props.onOpenLane(id),
       },
+    })}
+    ${renderFactoryArchive({
+      lanes: archived,
+      query: props.archiveQuery,
+      onQuery: (query) => props.onArchiveQuery(query),
+      onOpenLane: (id) => props.onOpenLane(id),
+      onOpenSession: (sessionId) => props.onOpenSession(sessionId),
     })}
   </main>`;
 }
