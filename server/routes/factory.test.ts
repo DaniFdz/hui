@@ -49,6 +49,7 @@ import { FactoryNotFoundError } from "../factory/state-machine.ts";
 import { FACTORY_TERMINAL_LANE_LIMIT } from "../factory/state-machine.ts";
 import { FACTORY_TITLE_LIMIT } from "../factory/state-machine.ts";
 import { GROUP_PROJECT_MISSING } from "../sessions/group-session-defaults.ts";
+import { SESSION_TITLE_MAX } from "../sessions/sessions.ts";
 import type { SessionGroupConfig } from "../sessions/sessions.ts";
 import { createLaneWorktree, inspectLaneWorktree, removeLaneWorktree } from "../factory/worktrees.ts";
 import type { FactoryWorktreeRisk } from "../factory/worktrees.ts";
@@ -157,12 +158,16 @@ function harness(options: HarnessOptions = {}) {
     sessionExists: options.sessionExists ?? (async (sessionId) => conversations.includes(sessionId)),
   });
   const leaderPrompts: string[] = [];
+  // The titles the engine asked for, in order: the session boundary refuses one over `SESSION_TITLE_MAX`.
+  const leaderTitles: string[] = [];
   let leaders = 0;
   const engine = createFactoryEngine({
     store,
     settings: async () => options.settings ?? settings,
     sessions: {
-      createLeader: async () => {
+      createLeader: async (input) => {
+        leaderTitles.push(input.title);
+        if (input.title.length > SESSION_TITLE_MAX) throw new Error(`Session name is at most ${SESSION_TITLE_MAX} characters.`);
         leaders += 1;
         return { id: `leader-${leaders}` };
       },
@@ -211,7 +216,7 @@ function harness(options: HarnessOptions = {}) {
     ...(options.readSessions !== undefined ? { readSessions: options.readSessions } : {}),
     ...(options.usage !== undefined ? { usage: options.usage } : {}),
   });
-  return { handle, store, dir, worktrees, prompts, leaderPrompts, engine, conversations, memoryDir };
+  return { handle, store, dir, worktrees, prompts, leaderPrompts, leaderTitles, engine, conversations, memoryDir };
 }
 
 function request(
@@ -456,6 +461,21 @@ test("a derived title is clipped to the gateway's title bound with no trailing s
     worktree: false,
   })));
   assert.equal(clipped.title, "q".repeat(FACTORY_TITLE_LIMIT - 1), "the clip leaves no trailing space on the title");
+});
+
+test("a lane named from a long prompt starts a leader the session registry accepts", async () => {
+  const { handle, leaderTitles } = harness();
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", {
+    prompt: "p".repeat(FACTORY_TITLE_LIMIT + 50),
+    cwd: repo,
+    worktree: false,
+  })));
+  assert.equal(lane.status, "running", "the lane starts rather than waiting on a card");
+  assert.ok(lane.leaderSessionId, "the lane has its leader conversation");
+  assert.equal(lane.title.length, FACTORY_TITLE_LIMIT);
+  const leaderTitle = leaderTitles.at(-1)!;
+  assert.ok(leaderTitle.length <= SESSION_TITLE_MAX, `${leaderTitle.length} characters exceeds the session bound`);
+  assert.ok(leaderTitle.startsWith("Factory lane: "), leaderTitle);
 });
 
 test("a lane request with no prompt is refused at the prompt, not at the title it would have derived", async () => {

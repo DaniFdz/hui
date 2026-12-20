@@ -180,6 +180,13 @@ A lane's leader runs in its own Pi Durable conversation (`server/runtimes/durabl
 has a transcript the operator can open. It is a **fresh conversation per lane**, not a shared pool: no lane
 reads another lane's context.
 
+- **Its name, and a lane that could not open it.** The conversation's title is the lane's title under a
+  `Factory lane: ` prefix, clipped as a whole to `SESSION_TITLE_MAX` so a lane named at `FACTORY_TITLE_LIMIT`
+  still opens one; the lane keeps its own title. A conversation that cannot be created leaves the lane
+  `waiting_decision` on an escalation card naming the failure, and answering that card with `retry` — or
+  resuming a paused lane that returns to `running` with no leader (for example after its card was answered
+  while paused) — opens the leader then, from the same stage brief it would have started with, escalating
+  again if it still cannot be created.
 - **It follows a pstack-style delegation playbook.** The leader plans, delegates and judges; it never
   implements. Each node attempt spawns a fresh subagent on the brief the leader composed, and a retry spawns
   a new one rather than resuming the one that failed, so a failed attempt's context cannot leak into the
@@ -203,7 +210,15 @@ reads another lane's context.
   the artifact paths the node's YAML `reads` list names, the artifact kinds the stage's YAML `artifacts` list
   declares (expected outputs, never an advance gate), and one line naming the loop-back when the node is entered
   on one. A custom node gets the identical brief shape: its `SKILL.md` is its behaviour and the YAML is its
-  wiring.
+  wiring. Each delivered message wraps that brief in a short leader-directed directive (`composeLeaderBrief`,
+  `server/factory/leader.ts`): this conversation is the lane's Lane Leader and not the node, so it spawns a fresh
+  subagent with `sessions_spawn` on the node's route (or with `route` omitted, so the subagent inherits the
+  leader's own model, when neither the pipeline nor the operator's per-node override names one) and hands it the
+  node brief verbatim as its prompt — handing that same brief to the lane's worker conversation instead for
+  `verify`, the one stage the worker runs on the leader's word. The leader ends its turn instead of holding it:
+  the subagent's completion event arrives in its conversation as the next message and wakes it, and it then reads
+  the attempt's `report.md` and `state.yaml` and records its verdict with the factory tools in that turn. The node
+  brief inside the wrapper is unchanged, and the engine still returns the raw node brief as `FactoryLaneEntry.brief`.
 - **It judges the evidence; the gateway checks the shape.** The leader reads the attempt's `report.md` and
   `state.yaml`, the command logs and screenshots in the lane's artifacts, and the pull request the lane opened,
   and its verdict — `advance`, `loop_back` or `escalate`, with a one-line reason — is recorded in the lane
@@ -231,9 +246,11 @@ checks the calling conversation before it reads anything else.
   message once that turn ends. A `queued` brief is only as durable as the inbox that holds it: a Durable leader keeps
   it in its own persisted inbox, while a legacy PI session keeps it in the gateway's memory until the turn ends, so a
   gateway that stops in between loses it (the next `recover()` re-reads the ledger and delivers the stage's brief
-  again). A brief nothing could take is recorded as a lane note and still settles the verdict it belongs to
-  (`nextBrief.delivered: false` with its `error`), and a lane whose recovery prompt is refused reports
-  `reentry_failed` and is tried again by the next `recover()`.
+  again). The delivered brief is always the leader-directed wrapper around the node brief, never the bare node brief:
+  the leader delegates the attempt (ending its turn until the subagent's completion arrives), then judges the
+  evidence and records the verdict with the factory tools. A brief nothing could take is recorded as a lane note
+  and still settles the verdict it belongs to (`nextBrief.delivered: false` with its `error`), and a lane whose
+  recovery prompt is refused reports `reentry_failed` and is tried again by the next `recover()`.
 
 A recorded artifact is drawn, and mirrored, without changing the ledger:
 

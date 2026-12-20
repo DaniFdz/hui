@@ -1,4 +1,4 @@
-/** The Lane Leader's prompt, its staff-pack playbooks, layered node-skill resolution and the pure node brief composer. */
+/** The Lane Leader's prompt, its staff-pack playbooks, layered node-skill resolution and the pure brief composers. */
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,6 +10,7 @@ import {
   FactoryToolRefusal,
   LANE_LEADER_PROMPT,
   attemptOutputDir,
+  composeLeaderBrief,
   composeNodeBrief,
   factoryLaneRoleOf,
   factoryLeaderSection,
@@ -213,6 +214,97 @@ test("a node whose stage names no route inherits the leader's own model and the 
   assert.match(brief, /Route: none named \u2014 spawn this node with `sessions_spawn` and omit its `route` argument, so it runs on the leader's own model/u);
   assert.equal(brief.includes("Route: default"), false, "no brief ever names a route called default");
   assert.equal(brief.includes("Route: undefined"), false);
+});
+
+test("composeLeaderBrief tells the leader to delegate the attempt and carries the node brief verbatim", () => {
+  const brief = composeNodeBrief({
+    lane: { id: "lane-1", title: "Fix the form", repoDir: "/repo", cwd: "/worktrees/lane-1", specPath: "/factory/artifacts/lane-1/spec.md" },
+    stage: { id: "implement", skill: "factory-implement", route: "worker" },
+    attempt: { number: 1, outputDir: attemptOutputDir("/factory", "lane-1", "implement", 1) },
+    skill: { text: "Implement the change.", path: "/skills/factory-implement/SKILL.md" },
+    reads: [],
+    route: "worker",
+  });
+  const wrapped = composeLeaderBrief({
+    lane: { id: "lane-1", title: "Fix the form" },
+    stage: { id: "implement", skill: "factory-implement" },
+    attempt: 1,
+    brief,
+    route: "worker",
+  });
+  assert.match(wrapped, /^# Lane Leader: delegate stage implement \(factory-implement\), attempt 1\n/u);
+  assert.match(wrapped, /Lane Leader of lane lane-1 \("Fix the form"\)/u);
+  assert.match(wrapped, /not the node/u);
+  assert.match(wrapped, /do not write the node's files/u);
+  assert.match(wrapped, /write its `report\.md` and `state\.yaml` yourself/u);
+  assert.match(wrapped, /lane notes and evidence stay yours/u);
+  assert.match(wrapped, /spawn a fresh subagent with `sessions_spawn`/u);
+  assert.match(wrapped, /pass it the node brief below verbatim as its prompt/u);
+  assert.match(wrapped, /Run it on `route: "worker"`\./u);
+  assert.match(wrapped, /End your turn after spawning/u);
+  assert.match(wrapped, /completion arrives in this conversation as your next message and wakes you/u);
+  assert.match(wrapped, /read this attempt's `report\.md` and `state\.yaml`/u);
+  assert.match(wrapped, /`factory_advance \{ lane, stage, reason \}`/u);
+  assert.match(wrapped, /`factory_loop_back` \/ `factory_escalate`/u);
+  assert.match(wrapped, /End your turn once it commits/u);
+  assert.match(wrapped, /never record `advance` on an attempt with no evidence/u);
+  assert.match(wrapped, /its `Route:` line is your instruction/u);
+  // The leader is woken by the completion event, so no wording may ask it to hold the turn for a verdict.
+  assert.equal(wrapped.includes("in this same turn"), false, "the leader ends its turn instead of holding it");
+  assert.equal(wrapped.includes("Never end the turn"), false, "no wording tells the leader to stay in the turn");
+  // The node brief travels unchanged under its own heading and ends the message.
+  assert.ok(wrapped.includes(brief), "the node brief is carried verbatim inside the wrapper");
+  assert.ok(wrapped.endsWith(`## Node brief (hand this to the subagent verbatim)\n\n${brief}`), "the brief is passed through untouched, last in the message");
+  // The wrapper never repeats the engine header's pattern, so an engine assertion on it can only be the header.
+  assert.equal(wrapped.includes('stage "implement", attempt 1'), false);
+
+  const unroutedBrief = composeNodeBrief({
+    lane: { id: "lane-1", title: "Fix the form", repoDir: "/repo", cwd: "/worktrees/lane-1", specPath: "/factory/artifacts/lane-1/spec.md" },
+    stage: { id: "implement", skill: "factory-implement" },
+    attempt: { number: 2, outputDir: attemptOutputDir("/factory", "lane-1", "implement", 2) },
+    skill: { text: "Implement the change.", path: "/skills/factory-implement/SKILL.md" },
+    reads: [],
+  });
+  const unrouted = composeLeaderBrief({
+    lane: { id: "lane-1", title: "Fix the form" },
+    stage: { id: "implement", skill: "factory-implement" },
+    attempt: 2,
+    brief: unroutedBrief,
+  });
+  assert.match(unrouted, /Omit the `route` argument so the subagent inherits your own model\./u);
+  assert.equal(unrouted.includes('`route: "'), false, "no route is invented when the pipeline names none");
+  assert.ok(unrouted.includes(unroutedBrief), "the unrouted brief travels verbatim too");
+});
+
+test("composeLeaderBrief hands a verify attempt to the lane's worker instead of spawning a fresh subagent", () => {
+  const brief = composeNodeBrief({
+    lane: { id: "lane-1", title: "Fix the form", repoDir: "/repo", cwd: "/worktrees/lane-1", specPath: "/factory/artifacts/lane-1/spec.md" },
+    stage: { id: "verify", skill: "factory-verify", route: "verifier" },
+    attempt: { number: 1, outputDir: attemptOutputDir("/factory", "lane-1", "verify", 1) },
+    skill: { text: "Verify the change.", path: "/skills/factory-verify/SKILL.md" },
+    reads: [],
+    route: "verifier",
+  });
+  const wrapped = composeLeaderBrief({
+    lane: { id: "lane-1", title: "Fix the form" },
+    stage: { id: "verify", skill: "factory-verify" },
+    attempt: 1,
+    brief,
+    route: "verifier",
+  });
+  assert.match(wrapped, /^# Lane Leader: delegate stage verify \(factory-verify\), attempt 1\n/u);
+  assert.match(wrapped, /`verify` is the one exception/u);
+  assert.match(wrapped, /to that worker conversation instead of spawning a fresh subagent/u);
+  assert.match(wrapped, /End your turn once you have handed it over/u);
+  assert.match(wrapped, /its reply arrives in this conversation as your next message and wakes you/u);
+  assert.match(wrapped, /its `Route:` line is not an instruction to the worker/u);
+  assert.equal(wrapped.includes('`route: "'), false, "the verify handover names no spawn route");
+  assert.equal(
+    wrapped.includes("spawn a fresh subagent with `sessions_spawn`"),
+    false,
+    "a verify attempt is handed to the lane's worker, never to a fresh subagent",
+  );
+  assert.ok(wrapped.endsWith(`## Node brief (hand this to the worker verbatim)\n\n${brief}`), "the verify brief travels verbatim too");
 });
 
 test("composeNodeBrief names the artifact kinds a stage's YAML declares, and adds nothing when it declares none", () => {

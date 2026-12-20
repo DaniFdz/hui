@@ -17,15 +17,19 @@
  * Refusals are settled results (`{ ok: false, code, error }`) whose code is one of the published tool refusal codes
  * (`server/factory/leader.ts`), and a refusal changes no state except the one the spec calls for: a spent loop
  * budget raises its Decision Inbox card straight away. A lane with a stored record always gets a leader or a card
- * saying why it has none: when `createLeader` fails the lane moves to `waiting_decision` with an escalation card
- * naming the failure rather than sitting silently dead. A stage brief is delivered, never prompted blind: the leader
- * that just recorded a verdict is usually the session whose own run is still streaming that tool call, so the
- * session port runs the text now when the conversation is idle and queues it behind the run in flight when it is
- * busy, and a brief nothing could take is recorded as a lane note while the transition the tool committed still
- * settles (`nextBrief` says what happened). A lane that never opened a pull request keeps its local
- * branch when its checkout is removed (`keepBranch`), and the dirty/unpushed guard refuses the close with its 409
- * result and raises a tier-3 card, removing nothing. Answering an escalation card with `abort` closes the lane through
- * that same guard and cleanup, so a card can never be the way around it.
+ * saying why it has none: the leader conversation's title is the lane's under a fixed prefix, clipped to the session
+ * registry's name bound so a lane title at the Factory's own bound still opens a conversation, and when `createLeader`
+ * fails the lane moves to `waiting_decision` with an escalation card naming the failure rather than sitting silently
+ * dead. Answering that card with `retry` — or resuming a paused lane that returns to `running` with no leader
+ * recorded — opens the leader then, from the stage brief it would have started with, and escalates again if it still
+ * cannot be started. A stage brief is delivered, never prompted blind: the leader that just recorded a verdict is
+ * usually the session whose own run is still streaming that tool call, so the session port runs the text now when the
+ * conversation is idle and queues it behind the run in flight when it is busy, and a brief nothing could take is
+ * recorded as a lane note while the transition the tool committed still settles (`nextBrief` says what happened). A
+ * lane that never opened a pull request keeps its local branch when its checkout is removed (`keepBranch`), and the
+ * dirty/unpushed guard refuses the close with its 409 result and raises a tier-3 card, removing nothing. Answering an
+ * escalation card with `abort` closes the lane through that same guard and cleanup, so a card can never be the way
+ * around it.
  *
  * `Settings → Labs → labs.factory` gates every action the engine takes on its own, not only the HTTP routes
  * (`factoryPreviewEnabled`, `whenFactoryPreviewEnabled`): `start` recovers and arms the stall timer only while the
@@ -46,7 +50,7 @@ import type { Settings } from "../hui-settings.ts";
 import type { runPiUtilityPrompt } from "../runtimes/pi.ts";
 import type { SessionGroupConfig } from "../sessions/sessions.ts";
 import { GROUP_PROJECT_MISSING } from "../sessions/group-session-defaults.ts";
-import { readSessionGroups } from "../sessions/sessions.ts";
+import { SESSION_TITLE_MAX, readSessionGroups } from "../sessions/sessions.ts";
 import {
   DEFAULT_MAX_LANES_PER_WORKER,
   WorkerPoolUnavailableError,
@@ -67,6 +71,7 @@ import type { NodeManifest } from "./manifest.ts";
 import {
   FACTORY_ARTIFACT_KINDS,
   FACTORY_ACTIVE_LANE_STATUSES,
+  FACTORY_DECISION_DETAIL_LIMIT,
   FACTORY_PROMPT_LIMIT,
   FactoryConflictError,
   FactoryNotFoundError,
@@ -92,6 +97,7 @@ import type { FactoryStore } from "./store.ts";
 import type { FactoryLaneWorktreeCreation, FactoryLaneWorktreeInspection, FactoryLaneWorktreeRemoval, FactoryWorktreeRisk } from "./worktrees.ts";
 import {
   attemptOutputDir,
+  composeLeaderBrief,
   composeNodeBrief,
   laneSpecPath,
   resolveNodeRoute,
@@ -580,10 +586,34 @@ function escalationEvidence(raw: unknown): FactoryDecisionEvidence[] {
   });
 }
 
-/** The brief prompt a leader receives: a one-line header naming the lane, stage and attempt, then the brief. */
-function briefPrompt(lane: FactoryLane, stageId: string, attempt: number, brief: string, preface?: string): string {
-  const header = `[factory] Lane ${lane.id} ("${lane.title}") — stage "${stageId}", attempt ${attempt}.`;
-  return [header, ...(preface ? [preface] : []), brief].join("\n\n");
+/**
+ * The message a leader receives for one attempt: a one-line header naming the lane, stage and attempt, then the node
+ * brief wrapped in the leader-directed directive (`composeLeaderBrief`), so the leader delegates the attempt — a fresh
+ * subagent through `sessions_spawn`, or the lane's worker for `verify` — and ends its turn until the completion event
+ * wakes it, instead of acting as the node itself. The node brief travels verbatim inside it.
+ */
+function briefPrompt(
+  lane: FactoryLane,
+  stage: { id: string; skill: string },
+  attempt: number,
+  composed: { brief: string; route?: string },
+): string {
+  const header = `[factory] Lane ${lane.id} ("${lane.title}") — stage "${stage.id}", attempt ${attempt}.`;
+  const directive = composeLeaderBrief({
+    lane: { id: lane.id, title: lane.title },
+    stage: { id: stage.id, skill: stage.skill },
+    attempt,
+    brief: composed.brief,
+    ...(composed.route !== undefined ? { route: composed.route } : {}),
+  });
+  return [header, directive].join("\n\n");
+}
+
+/** The leader conversation's own title: the lane's title under a fixed prefix, clipped as a whole to the session
+ * registry's name bound (`SESSION_TITLE_MAX`) so a lane title at the Factory's own bound still opens a conversation. */
+export function leaderSessionTitle(laneTitle: string): string {
+  const title = `Factory lane: ${laneTitle}`;
+  return title.length <= SESSION_TITLE_MAX ? title : `${title.slice(0, SESSION_TITLE_MAX - 1).trimEnd()}…`;
 }
 
 /** What one lane entry says about its brief, in the shape the verdict tools report as `nextBrief`. */
@@ -613,6 +643,10 @@ export class FactoryEngine {
   readonly #liveSeen = new Map<string, number>();
   /** Lanes recovery already re-entered (or already reported leaderless), so a second recovery does nothing. */
   readonly #recovered = new Set<string>();
+  /** Per-lane in-flight leader creation so concurrent entries share one session instead of opening two. */
+  readonly #startingLeaders = new Map<string, Promise<{ sessionId: string } | { stopped: true } | { error: string }>>();
+  /** Per-lane tail for leader-unavailable card writes so concurrent failures deduplicate against each other. */
+  readonly #leaderCardChain = new Map<string, Promise<void>>();
   #timer: unknown;
 
   constructor(deps: FactoryEngineDeps) {
@@ -731,8 +765,8 @@ export class FactoryEngine {
     }
   }
 
-  /** Resolve the current stage's brief for one running lane. */
-  async #composeBriefFor(lane: FactoryLane, state: FactoryState, stage: FactoryStage, attempt: number, loopBack?: FactoryLoopBackContext) {
+  /** Resolve the current stage's brief for one running lane, with the route it resolved the node runs on. */
+  async #composeBriefFor(lane: FactoryLane, state: FactoryState, stage: FactoryStage, attempt: number, loopBack?: FactoryLoopBackContext): Promise<{ brief: string; route?: string }> {
     const settings = await this.#deps.settings();
     const route = resolveNodeRoute(stage, settings.factory.nodeRoutes);
     const routeEntry = route
@@ -763,7 +797,7 @@ export class FactoryEngine {
       return { name, ...(path !== undefined ? { path } : {}) };
     });
     const outputDir = attemptOutputDir(this.#factoryDir, lane.id, stage.id, attempt);
-    return composeNodeBrief({
+    const brief = composeNodeBrief({
       lane: { id: lane.id, title: lane.title, repoDir: lane.repoDir, cwd: lane.cwd, specPath: laneSpecPath(this.#factoryDir, lane.id) },
       stage,
       attempt: { number: attempt, outputDir },
@@ -772,6 +806,7 @@ export class FactoryEngine {
       ...(route !== undefined ? { route } : {}),
       ...(loopBack ? { loopBack } : {}),
     });
+    return { brief, ...(route !== undefined ? { route } : {}) };
   }
 
   /** Record that a stage brief never reached the leader: the transition that produced it has already committed, so the
@@ -837,11 +872,16 @@ export class FactoryEngine {
 
   /**
    * Enter the lane's current stage: compose its brief and deliver it into the leader's conversation. A terminal,
-   * paused, waiting or leaderless lane is never entered. The leader is often the session that just called a verdict
-   * tool from inside its own run, so a busy leader takes the brief queued behind that turn (`delivery: "queued"`); a
-   * brief no conversation would take is recorded as a lane note and returned as `{ prompted: false, error }` rather
-   * than thrown, so the transition that asked for it still settles — including a brief whose own composition failed,
-   * which is noted the same way rather than thrown after a committed advance. Returns the brief it composed either way.
+   * paused or waiting lane is never entered. A running lane with no leader conversation gets one here, from its own
+   * clipped leader title and this brief as its opening prompt: that is the way back for a lane whose leader could not
+   * be started and whose escalation card the operator answered with `retry`, and for a paused lane resumed back to
+   * `running` whose leader was never recorded. A leader that still cannot be started — or a brief that cannot be
+   * composed for a leaderless lane — raises the same escalation card the start does and answers
+   * `{ prompted: false, error }`. The leader is often the session that just called a verdict tool from inside its own
+   * run, so a busy leader takes the brief queued behind that turn (`delivery: "queued"`); a brief no conversation
+   * would take is recorded as a lane note and returned as `{ prompted: false, error }` rather than thrown, so the
+   * transition that asked for it still settles — including a brief whose own composition failed, which is noted the
+   * same way rather than thrown after a committed advance. Returns the brief it composed either way.
    */
   async enterLane(
     laneId: string,
@@ -861,26 +901,42 @@ export class FactoryEngine {
     const lane = state.lanes.find((each) => each.id === laneId);
     if (!lane) throw new FactoryNotFoundError(`Unknown lane: ${laneId}`);
     if (NEVER_NUDGED.has(lane.status) || isTerminalLaneStatus(lane.status)) return { prompted: false };
-    if (lane.status !== "running" || lane.leaderSessionId === undefined) return { prompted: false };
+    if (lane.status !== "running") return { prompted: false };
     const stageId = lane.currentStageId;
     if (stageId === undefined) return { prompted: false };
     const stage = lane.pipeline.stages.find((each) => each.id === stageId);
     if (!stage) return { prompted: false };
     const attempt = this.#currentAttempt(lane, stageId);
-    const sessionId = lane.leaderSessionId;
     const loopBack = options.loopBack
       ?? (options.reason === "loop_back" ? this.#loopBackContext(lane, stage.id, stage.id) : undefined);
     let brief: string;
     let text: string;
     try {
-      brief = await this.#composeBriefFor(lane, state, stage, attempt, loopBack);
-      text = briefPrompt(lane, stageId, attempt, brief);
+      const composed = await this.#composeBriefFor(lane, state, stage, attempt, loopBack);
+      brief = composed.brief;
+      text = briefPrompt(lane, stage, attempt, composed);
     } catch (error) {
       // The transition that asked for this brief has already committed, so a brief that cannot be composed is noted in
-      // the lane rather than thrown over it: the verdict the leader recorded still stands.
+      // the lane rather than thrown over it: the verdict the leader recorded still stands. When the lane has no leader
+      // conversation yet, also raise its escalation card so it never stays `running` with nothing to drive it.
       const message = error instanceof Error ? error.message : String(error);
       await this.#noteBriefFailure(lane.id, stageId, attempt, message);
-      return { prompted: false, error: message, sessionId };
+      if (lane.leaderSessionId === undefined) await this.#raiseLeaderUnavailableCard(lane, message);
+      return { prompted: false, error: message, ...(lane.leaderSessionId !== undefined ? { sessionId: lane.leaderSessionId } : {}) };
+    }
+    // A running lane with no leader conversation — a lane whose leader could not be started and whose escalation card
+    // the operator answered with `retry`, or a paused lane resumed back to `running` with its leader never recorded —
+    // gets its leader now, from the same brief it would have opened with. A leader that still cannot be started
+    // escalates again rather than leaving the lane running with nothing to drive it.
+    let sessionId = lane.leaderSessionId;
+    if (sessionId === undefined) {
+      const started = await this.#startLeader(lane, text);
+      if ("stopped" in started) return { prompted: false, brief };
+      if ("error" in started) {
+        await this.#raiseLeaderUnavailableCard(lane, started.error);
+        return { prompted: false, error: started.error, brief };
+      }
+      sessionId = started.sessionId;
     }
     const delivered = await this.#deliverBrief(lane, sessionId, stageId, attempt, text);
     return delivered.delivered
@@ -998,7 +1054,7 @@ export class FactoryEngine {
     let leaderPrompt: string;
     try {
       const firstBrief = await this.#composeBriefFor(lane, firstState, firstStage, 1);
-      leaderPrompt = briefPrompt(lane, firstStage.id, 1, firstBrief);
+      leaderPrompt = briefPrompt(lane, firstStage, 1, firstBrief);
     } catch (error) {
       // The lane is already on record, so a brief that cannot be composed is noted in it and the lane goes to the
       // operator with the card a leader that could not be started gets, rather than failing the start half-way.
@@ -1006,38 +1062,113 @@ export class FactoryEngine {
       await this.#noteBriefFailure(lane.id, firstStage.id, 1, message);
       return this.#leaderUnavailable(lane, message);
     }
-    let leaderId: string | undefined;
-    try {
-      const createdLeader = await this.#deps.sessions.createLeader({
-        laneId: lane.id,
-        title: `Factory lane: ${lane.title}`,
-        cwd: lane.cwd,
-        group: lane.group,
-        prompt: leaderPrompt,
-      });
-      leaderId = createdLeader.id;
-    } catch (error) {
-      // A lane cannot proceed without its leader: record why in the ledger as an escalation card the operator sees
-      // instead of leaving the lane silently dead.
-      return this.#leaderUnavailable(lane, error instanceof Error ? error.message : String(error));
-    }
-    await this.#store.setLeaderSession({ laneId: lane.id, sessionId: leaderId });
-    this.#steered.set(lane.id, this.#nowMs());
+    const leader = await this.#startLeader(lane, leaderPrompt);
+    // A lane cannot proceed without its leader: record why in the ledger as an escalation card the operator sees
+    // instead of leaving the lane silently dead.
+    if ("stopped" in leader) return { lane: await this.#laneAsStored(lane), decisions: [], artifacts: [] };
+    if ("error" in leader) return this.#leaderUnavailable(lane, leader.error);
+    const leaderId = leader.sessionId;
     await this.#deliverBrief(lane, leaderId, firstStage.id, 1, leaderPrompt);
-    const updated = (await this.#store.read()).lanes.find((each) => each.id === lane.id) ?? lane;
-    return { lane: updated, decisions: [], artifacts: [] };
+    return { lane: await this.#laneAsStored(lane), decisions: [], artifacts: [] };
+  }
+
+  /**
+   * Open the lane's leader conversation and record it, under the lane's clipped leader title (`leaderSessionTitle`),
+   * and mark the lane as just steered so the stall clock counts from now. Concurrent callers for the same lane share
+   * one in-flight creation so a leaderless lane never spawns two conversations. Re-reads the ledger before creating:
+   * a missing or closed lane returns `{ error }`, any other non-running lane returns `{ stopped: true }` without
+   * spawning a conversation, and only a `running` lane may call `createLeader`. Any failure creating or recording the
+   * leader answers `{ error }` instead of throwing, so its caller can escalate it the way its own path needs without
+   * marking the lane as steered.
+   */
+  async #startLeader(
+    lane: FactoryLane,
+    prompt: string,
+  ): Promise<{ sessionId: string } | { stopped: true } | { error: string }> {
+    const inFlight = this.#startingLeaders.get(lane.id);
+    if (inFlight) return inFlight;
+    const creation = (async (): Promise<{ sessionId: string } | { stopped: true } | { error: string }> => {
+      try {
+        const current = (await this.#store.read()).lanes.find((each) => each.id === lane.id);
+        if (!current) return { error: `Unknown lane: ${lane.id}` };
+        if (current.status === "closed") return { error: "That lane is closed." };
+        if (current.status !== "running") return { stopped: true };
+        if (current.leaderSessionId !== undefined) return { sessionId: current.leaderSessionId };
+        const created = await this.#deps.sessions.createLeader({
+          laneId: lane.id,
+          title: leaderSessionTitle(lane.title),
+          cwd: lane.cwd,
+          group: lane.group,
+          prompt,
+        });
+        await this.#store.setLeaderSession({ laneId: lane.id, sessionId: created.id });
+        this.#steered.set(lane.id, this.#nowMs());
+        return { sessionId: created.id };
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) };
+      }
+    })();
+    this.#startingLeaders.set(lane.id, creation);
+    try {
+      return await creation;
+    } finally {
+      if (this.#startingLeaders.get(lane.id) === creation) this.#startingLeaders.delete(lane.id);
+    }
+  }
+
+  /** The escalation card of a lane whose leader conversation could not be started, naming why: the operator's way back
+   * into a lane that would otherwise sit with nothing to drive it. Re-reads the ledger inside the per-lane chain and
+   * skips escalation unless the lane is still `running` with no `leaderSessionId`, so a stale concurrent failure never
+   * knocks a healthy, paused, waiting or closed lane off its state. An open escalation card on the same lane that
+   * already carries the exact same clipped detail is kept as-is so concurrent retries do not stack duplicate cards,
+   * while an earlier card the operator already answered never suppresses a fresh one. */
+  async #raiseLeaderUnavailableCard(lane: FactoryLane, message: string): Promise<void> {
+    const detail = `The lane's leader conversation could not be started: ${message}`
+      .trim()
+      .slice(0, FACTORY_DECISION_DETAIL_LIMIT)
+      .trim();
+    const prev = this.#leaderCardChain.get(lane.id) ?? Promise.resolve();
+    const next = prev.then(async () => {
+      let state: FactoryState;
+      try {
+        state = await this.#store.read();
+      } catch {
+        return;
+      }
+      const current = state.lanes.find((each) => each.id === lane.id);
+      if (!current || current.status !== "running" || current.leaderSessionId !== undefined) return;
+      const duplicate = state.decisions.some(
+        (decision) =>
+          decision.laneId === lane.id
+          && decision.status === "open"
+          && decision.kind === "escalation"
+          && decision.impact.detail === detail,
+      );
+      if (duplicate) return;
+      await this.#store.escalate({
+        laneId: lane.id,
+        reason: detail,
+        ...(current.currentStageId !== undefined ? { stageId: current.currentStageId } : {}),
+      }).catch(() => undefined);
+    });
+    this.#leaderCardChain.set(lane.id, next);
+    try {
+      await next;
+    } finally {
+      if (this.#leaderCardChain.get(lane.id) === next) this.#leaderCardChain.delete(lane.id);
+    }
+  }
+
+  /** One lane as the ledger holds it now: what a caller answers with after work that may have moved the lane on. */
+  async #laneAsStored(lane: FactoryLane): Promise<FactoryLane> {
+    return (await this.#store.read()).lanes.find((each) => each.id === lane.id) ?? lane;
   }
 
   /** The lane of a start whose leader could not be started: an escalation card the operator sees, naming why, and the
    * lane as the ledger now holds it. */
   async #leaderUnavailable(lane: FactoryLane, message: string): Promise<FactoryStartLaneResult> {
-    await this.#store.escalate({
-      laneId: lane.id,
-      reason: `The lane's leader conversation could not be started: ${message}`,
-      ...(lane.currentStageId !== undefined ? { stageId: lane.currentStageId } : {}),
-    }).catch(() => undefined);
-    const refreshed = (await this.#store.read()).lanes.find((each) => each.id === lane.id) ?? lane;
-    return { lane: refreshed, decisions: [], artifacts: [] };
+    await this.#raiseLeaderUnavailableCard(lane, message);
+    return { lane: await this.#laneAsStored(lane), decisions: [], artifacts: [] };
   }
 
   /**
@@ -1498,13 +1629,16 @@ export class FactoryEngine {
     return lane;
   }
 
-  /** Resume a paused lane and re-enter its leader from the ledger when it is back to running. A brief the leader's
-   * conversation would not take is recorded as a lane note; the lane is resumed either way. */
+  /** Resume a paused lane and re-enter its leader from the ledger when it is back to running. When it returns to
+   * `running`, a leaderless lane gets the leader conversation it never had; a paused lane that still holds a waiting
+   * card returns to `waiting_decision` without starting a leader. A brief the leader's conversation would not take is
+   * recorded as a lane note and a leader that still cannot be started puts the lane back on an escalation card. The
+   * lane answers as the ledger now holds it, resumed either way. */
   async resumeLane(id: string): Promise<FactoryLane> {
     const lane = await this.#store.resumeLane({ laneId: id });
     this.#stalls.delete(id);
     if (lane.status === "running") await this.enterLane(id, { reason: "resume" });
-    return lane;
+    return this.#laneAsStored(lane);
   }
 
   /** Steer the leader: one message into its Durable conversation, run now when it is idle and queued behind the turn in
@@ -1720,14 +1854,15 @@ export class FactoryEngine {
 
   /**
    * Answer a decision card and carry the answer where it belongs. When the answered card was the one the lane waited
-   * on and the lane goes back to `running`, the leader is re-entered from the ledger with a fresh stage brief, and
-   * the answer reports that brief's delivery (`delivery.delivered`, its `sessionId` and why the brief could not be
-   * delivered, with the failure noted in the lane); a brief the leader takes queued behind its own turn still counts
-   * as delivered. An answer that closes the lane (escalation `abort`, which runs the same worktree guard and cleanup
-   * the explicit close does) or a paused lane starts nothing. Any other card the operator answers leaves the lane as
-   * it was, so the answer is delivered into the lane's leader conversation as one `[hui: factory decision <id>]
-   * <choice>` message and reported in `delivery`; a delivery that fails is recorded as a lane note and never loses
-   * the answer. An identical resend of an already-recorded answer delivers nothing twice.
+   * on and the lane goes back to `running`, the leader is re-entered from the ledger with a fresh stage brief — a lane
+   * with no leader conversation gets one there, and a lane whose leader still cannot be started is reported on its new
+   * card — and the answer reports that brief's delivery (`delivery.delivered`, its `sessionId` and why the brief could
+   * not be delivered, with the failure noted in the lane); a brief the leader takes queued behind its own turn still
+   * counts as delivered. An answer that closes the lane (escalation `abort`, which runs the same worktree guard and
+   * cleanup the explicit close does) or a paused lane starts nothing. Any other card the operator answers leaves the
+   * lane as it was, so the answer is delivered into the lane's leader conversation as one
+   * `[hui: factory decision <id>] <choice>` message and reported in `delivery`; a delivery that fails is recorded as a
+   * lane note and never loses the answer. An identical resend of an already-recorded answer delivers nothing twice.
    */
   async answerDecision(
     decisionId: string,
@@ -1743,13 +1878,18 @@ export class FactoryEngine {
     const answered = await this.#store.answerDecision({ decisionId, ...input });
     if (wasWaiting) {
       if (answered.lane.status !== "running") return answered;
-      const sessionId = answered.lane.leaderSessionId;
       const entered = await this.enterLane(answered.lane.id, { reason: "decision" });
-      // A running lane with no leader conversation enters nothing and reports no error of its own: say why the brief
-      // has nowhere to go instead of leaving the operator with a bare `delivered: false`.
+      // Entering the lane may have opened its leader conversation or, when that still fails, put it back on an
+      // escalation card: report the lane as the ledger now holds it rather than the state the answer left behind.
+      const lane = await this.#laneAsStored(answered.lane);
+      const sessionId = entered.sessionId ?? lane.leaderSessionId;
+      // Defensive fallback: if `enterLane` bailed before starting a leader (for example, the lane left `running` or
+      // had no current stage by the time `enterLane` read the ledger), still explain why nothing was delivered rather
+      // than leaving the operator with a bare `delivered: false`.
       const error = entered.error ?? (sessionId === undefined ? "The lane has no leader conversation to carry the brief to." : undefined);
       return {
         ...answered,
+        lane,
         delivery: {
           delivered: entered.prompted,
           ...(sessionId !== undefined ? { sessionId } : {}),
