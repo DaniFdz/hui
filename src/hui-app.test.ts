@@ -3,6 +3,7 @@ import { beforeEach, test, vi } from "vitest";
 import * as sessionsApi from "./api/sessions.ts";
 import type { RuntimeCompaction, RuntimeModel, RuntimeQuestion, SessionGroup, SessionView, SubagentTaskView } from "./api/sessions.ts";
 import type { PowerStatus } from "./api/schema/power.ts";
+import type { FactoryPipelineInfo } from "./api/schema/factory.ts";
 import type { ConnectorView } from "./api/connectors.ts";
 import type { ComposerController } from "./controllers/composer-controller.ts";
 import type { ConversationController } from "./controllers/conversation-controller.ts";
@@ -22,8 +23,10 @@ import type { NoteLevel } from "./lib/session/ui-state.ts";
 import type { RuntimeEvent } from "./api/sessions.ts";
 import type { PowerNoticeProps } from "./views/power-notice.ts";
 import { closeDrawerOnEscape } from "./views/shell.ts";
+import { renderFactorySettingsPage, type FactorySettingsProps } from "./views/settings-factory.ts";
 import { fakeMicrophone } from "./lib/dictation/fakes.ts";
 import { HuiApp } from "./hui-app.ts";
+import { GatewayHttpError } from "./api/gateway-error.ts";
 import type { RunStatusProps } from "./views/chat/run-status.ts";
 import { botWorkQueue, EMPTY_WORK_QUEUE, type WorkQueue } from "./lib/bots/work-queue.ts";
 
@@ -41,8 +44,14 @@ const launchApi = vi.hoisted(() => ({
   /** What the gateway answers a launch with, when a test needs it to refuse. */
   failure: undefined as unknown,
 }));
-/** Every pipeline read the shell makes, with the query it carried. */
-const factoryApi = vi.hoisted(() => ({ pipelineQueries: [] as Record<string, unknown>[] }));
+/** Every pipeline read the shell makes, with the query it carried: what each layer answers, and the repository whose
+ * read the gateway refuses the way a repository's unparseable `.hui/factory.yaml` makes it. */
+const factoryApi = vi.hoisted(() => ({
+  pipelineQueries: [] as Record<string, unknown>[],
+  refusedRepo: "",
+  /** The pipelines a healthy read answers, by repository (the global layers under ""). */
+  layers: {} as Record<string, readonly FactoryPipelineInfo[]>,
+}));
 
 vi.mock("./api/sessions.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./api/sessions.ts")>(),
@@ -91,7 +100,11 @@ vi.mock("./api/factory.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./api/factory.ts")>(),
   fetchFactoryPipelines: async (query: Record<string, unknown> = {}) => {
     factoryApi.pipelineQueries.push(query);
-    return { pipelines: [] };
+    const repo = typeof query.cwd === "string" ? query.cwd : "";
+    if (repo && repo === factoryApi.refusedRepo) {
+      throw new GatewayHttpError(400, `${repo}/.hui/factory.yaml: unknown key "typo_key" in stages[1]`);
+    }
+    return { pipelines: factoryApi.layers[repo] ?? [] };
   },
 }));
 
@@ -135,6 +148,7 @@ type Shell = {
   renderSessionMultiplex: () => unknown;
   renderGroupActionDialog: () => unknown;
   homeProps: () => HomeProps;
+  factorySettingsProps: () => FactorySettingsProps;
   setSessionMetadata: (session: SessionView, patch: { unread?: boolean; archived?: boolean; icon?: string }, success: string) => void;
   navigate: (target: NavigationTarget, replace?: boolean) => void;
   syncFromLocation: () => void;
@@ -211,6 +225,8 @@ beforeEach(() => {
   launchApi.checkouts = [];
   launchApi.failure = undefined;
   factoryApi.pipelineQueries = [];
+  factoryApi.refusedRepo = "";
+  factoryApi.layers = {};
   vi.stubGlobal("document", { querySelector: () => null, querySelectorAll: () => [] });
   vi.stubGlobal("HTMLDialogElement", class {});
 });
@@ -881,6 +897,42 @@ test("a Factory screen entered before the session registry arrives reads its rep
   app.willUpdate(new Map());
   await settle();
   assert.deepEqual(factoryApi.pipelineQueries, [], "a steady page reads nothing again");
+  app.factory.stop();
+});
+
+test("Settings → Factory still lists the pipelines that resolved when one group's repository file is refused", async () => {
+  vi.stubGlobal("window", {
+    location: { pathname: "/settings/factory", search: "", hash: "" },
+    history: { state: {}, pushState: () => {}, replaceState: () => {} },
+    addEventListener: () => {}, removeEventListener: () => {},
+  });
+  const app = shell();
+  app.renderRoot = { querySelector: () => null };
+  const internals = app as unknown as Record<string, unknown>;
+  internals["loadSettingsData"] = () => {};
+  app.control.settings = { ...app.control.settings, labs: { ...app.control.settings.labs, factory: true } };
+  app.sessions.groups = [group("Bad Repo", "/work/bad", "/bad-repo"), group("Other Repo", "/work/other", "/other-repo")];
+  factoryApi.refusedRepo = "/bad-repo";
+  factoryApi.layers = {
+    "": [{ name: "default-sdlc", worktree: true, stages: [], source: "builtin" }],
+    "/other-repo": [{ name: "other-flow", worktree: true, stages: [], source: "repo" }],
+  };
+
+  app.applyNavigation({ kind: "settings", page: "factory" });
+  await settle();
+  await settle();
+  const sentence = '/bad-repo/.hui/factory.yaml: unknown key "typo_key" in stages[1]';
+  assert.equal(app.factory.pipelinesError, "", "a repository's refusal is not the global layers' refusal");
+  assert.deepEqual(app.factory.pipelineErrors, { "/bad-repo": sentence });
+  assert.deepEqual(app.factory.pipelines.map((each) => each.name), ["default-sdlc", "other-flow"],
+    "the reads that answered still fill the list beside the refusal");
+
+  const props = app.factorySettingsProps();
+  const page = text(renderFactorySettingsPage(props));
+  assert.ok(page.includes("default-sdlc"), "the built-in pipeline is still drawn");
+  assert.ok(page.includes("other-flow"), "and so is another repository's pipeline");
+  assert.ok(page.includes(`Bad Repo · ${sentence}`), "the refusal names the repository's group and the gateway's sentence");
+  assert.ok(!page.includes("No pipeline resolves yet"), "a refusal never passes for an empty list");
   app.factory.stop();
 });
 
