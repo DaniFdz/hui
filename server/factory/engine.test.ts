@@ -87,6 +87,8 @@ async function setup(options: SetupOptions = {}) {
   const store = new FactoryStore({ file: join(dir, "factory.json"), now, uuid });
 
   const prompts: Array<{ sessionId: string; text: string; delivery: FactorySessionDelivery }> = [];
+  const archived: string[] = [];
+  let archiveError: Error | undefined;
   const createLeaderCalls: Array<{ laneId: string; title: string; cwd: string; group: string; prompt: string }> = [];
   let leaderSeq = 0;
   let createLeaderError: Error | undefined;
@@ -94,6 +96,8 @@ async function setup(options: SetupOptions = {}) {
   let promptError: { sessionId?: string; error: Error } | undefined;
   const sessions: FactorySessionPort & {
     prompts: typeof prompts;
+    /** The leader conversations the engine asked the registry to archive. */
+    archived: typeof archived;
     /** Conversations with a run in flight: a delivery to one of them is queued behind that run. */
     busyIds: Set<string>;
     createLeaderCalls: typeof createLeaderCalls;
@@ -103,8 +107,10 @@ async function setup(options: SetupOptions = {}) {
     setCreateLeaderError(error: Error | undefined): void;
     setCreateLeaderGate(gate: (() => Promise<void>) | undefined): void;
     setPromptError(sessionId: string | undefined, error: Error | undefined): void;
+    setArchiveError(error: Error | undefined): void;
   } = {
     prompts,
+    archived,
     busyIds: new Set<string>(),
     createLeaderCalls,
     liveIds: new Set<string>(),
@@ -113,6 +119,7 @@ async function setup(options: SetupOptions = {}) {
     setCreateLeaderError(error) { createLeaderError = error; },
     setCreateLeaderGate(gate) { createLeaderGate = gate; },
     setPromptError(sessionId, error) { promptError = error === undefined ? undefined : { ...(sessionId !== undefined ? { sessionId } : {}), error }; },
+    setArchiveError(error) { archiveError = error; },
     createLeader: async (input) => {
       createLeaderCalls.push(input);
       if (createLeaderGate) await createLeaderGate();
@@ -133,6 +140,10 @@ async function setup(options: SetupOptions = {}) {
     live: async (sessionId) => sessions.liveIds.has(sessionId),
     exists: async (sessionId) => !sessions.missingIds.has(sessionId),
     sessionOf: async (sessionId) => sessions.records.get(sessionId),
+    archive: async (sessionId) => {
+      archived.push(sessionId);
+      if (archiveError !== undefined) throw archiveError;
+    },
   };
 
   const commits: Array<{ cwd: string; message: string }> = [];
@@ -2049,6 +2060,71 @@ test("closing a lane behind the dirty guard refuses, raises one card and removes
   await assert.rejects(() => h.engine.closeLane("missing", {}), /Unknown factory lane/u);
 });
 
+test("closing a lane archives its leader conversation, and an archive that fails still closes it", async () => {
+  // A close commits the ledger first, then archives the leader conversation in the session registry.
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const leader = leaderOf(lane);
+  const closed = await h.engine.closeLane(lane.id, {});
+  assert.equal(closed.kind, "closed");
+  assert.deepEqual(h.sessions.archived, [leader], "the leader conversation is archived once, never deleted");
+
+  // A session port that offers no archive at all still closes the lane and records no note about it.
+  const unport = await setup();
+  const plain = await startLane(unport, { worktree: undefined });
+  delete unport.sessions.archive;
+  const plainClosed = await unport.engine.closeLane(plain.id, {});
+  assert.equal(plainClosed.kind, "closed");
+  const plainState = await unport.store.read();
+  assert.equal(plainState.artifacts.some((artifact) => artifact.label === "Leader session left unarchived"), false,
+    "a host with no archive has nothing to record");
+
+  // A lane with no leader session archives nothing.
+  const leaderless = await setup();
+  const bare = await leaderless.store.createLane({
+    title: "No leader yet", prompt: "x", repoDir: leaderless.repoDir, cwd: leaderless.repoDir,
+    pipeline: { name: "one", worktree: false, stages: [{ id: "plan", skill: "factory-plan", maxRetries: 1 }] },
+  });
+  const bareClosed = await leaderless.engine.closeLane(bare.id, {});
+  assert.equal(bareClosed.kind, "closed");
+  assert.deepEqual(leaderless.sessions.archived, [], "a lane with no leader session archives nothing");
+
+  // An archive that throws leaves the lane closed and records the conversation and the error as a lane note.
+  const failing = await setup();
+  const noted = await startLane(failing, { worktree: undefined });
+  const notedLeader = leaderOf(noted);
+  failing.sessions.setArchiveError(new Error("the session registry is read-only"));
+  const stillClosed = await failing.engine.closeLane(noted.id, {});
+  assert.equal(stillClosed.kind, "closed", "a refused archive never undoes a close that committed");
+  assert.equal(stillClosed.kind === "closed" ? stillClosed.lane.status : "", "closed");
+  const notedState = await failing.store.read();
+  const note = notedState.artifacts.find((artifact) => artifact.kind === "note" && artifact.label === "Leader session left unarchived");
+  assert.ok(note, "the conversation left unarchived is recorded as a lane note");
+  assert.ok((note.content ?? "").includes(notedLeader), "the note names the leader conversation");
+  assert.match(note.content ?? "", /the session registry is read-only/u);
+
+  // A guarded refusal that closed nothing archives nothing; the forced close that follows archives it.
+  const guarded = await setup();
+  const dirty = await startLane(guarded, { worktree: undefined });
+  const checkout = dirty.worktree!;
+  guarded.worktrees.setInspect({
+    path: checkout.path,
+    branch: checkout.branch,
+    repository: checkout.repository,
+    dirty: true,
+    changedFiles: ["src/login.ts"],
+    unpushedCommits: 0,
+    risks: ["dirty"],
+  });
+  const risk = await guarded.engine.closeLane(dirty.id, {});
+  assert.equal(risk.kind, "risk");
+  assert.deepEqual(guarded.sessions.archived, [], "a refusal that closed nothing archives nothing");
+  guarded.worktrees.setInspect(undefined);
+  const forced = await guarded.engine.closeLane(dirty.id, { force: true });
+  assert.equal(forced.kind, "closed");
+  assert.deepEqual(guarded.sessions.archived, [leaderOf(dirty)], "the forced close archives the leader conversation too");
+});
+
 test("a closed lane whose checkout is gone retries idempotently without the guard refusing its kept branch", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: undefined });
@@ -2306,6 +2382,7 @@ test("answering an escalation card with abort closes the lane under the same wor
     return true;
   });
   assert.equal(h.removed.length, 0, "a refused abort removes nothing");
+  assert.deepEqual(h.sessions.archived, [], "a refused abort archives nothing");
   const refusedState = await h.store.read();
   const refusedLane = refusedState.lanes.find((each) => each.id === lane.id)!;
   assert.equal(refusedLane.closedAt, undefined, "the lane is not closed");
@@ -2328,6 +2405,7 @@ test("answering an escalation card with abort closes the lane under the same wor
   assert.equal(h.removed[0]!.keepBranch, true, "a lane that opened no pull request keeps its branch");
   assert.equal(h.removed[0]!.force, false);
   assert.equal(h.prompts.length, promptsBefore, "no leader prompt for a closing lane");
+  assert.deepEqual(h.sessions.archived, [leaderOf(lane)], "the abort archives the lane's leader conversation as the close route does");
   const closedState = await h.store.read();
   const note = closedState.artifacts.find((artifact) => artifact.kind === "note" && artifact.label === "Lane closed");
   assert.ok(note, "the dismissal is recorded in the ledger");

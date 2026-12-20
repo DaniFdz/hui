@@ -8,7 +8,9 @@
  * Every payload type is the generated `schema/factory.ts`, so this module declares no shape of its own. A read takes the
  * caller's `AbortSignal` as its third argument to `fetchJson`, which cancels the read without replacing the header
  * deadline; a write takes its body as JSON and omits the body for the actions the gateway reads as empty (pause, resume,
- * chief, and the ones whose request body is an optional object, which default to `{}`).
+ * takeover, chief, and the ones whose request body is an optional object, which default to `{}`). `closeWorktreeRisk`
+ * reads the worktree guard's objection off a refused close — its `risks` codes and the checkout inspection that came
+ * with them — so a caller offers the forced close only when the guard is what refused.
  */
 import type {
   FactoryAnswerDecisionRequest,
@@ -41,8 +43,10 @@ import type {
   FactoryWorkerPoolListResponse,
   FactoryWorkerPoolsUpdateRequest,
   FactoryWorkerSelection,
+  FactoryWorktreeInspection,
 } from "./schema/factory.ts";
 import { fetchJson } from "./request.ts";
+import { GatewayHttpError } from "./gateway-error.ts";
 
 const FACTORY_URL = "/__hui/factory";
 const JSON_HEADERS = { "content-type": "application/json" } as const;
@@ -83,6 +87,53 @@ export function createFactoryLane(request: FactoryCreateLaneRequest): Promise<Fa
 /** Closes a lane and cleans up its worktree; without `force` a checkout still holding work answers 409. */
 export function closeFactoryLane(id: string, request: FactoryCloseLaneRequest = {}): Promise<FactoryCloseLaneResponse> {
   return writeJson<FactoryCloseLaneResponse>(laneUrl(id, "/close"), "POST", request);
+}
+
+/** What the worktree guard refused a close for: the risk codes it named and, when the gateway read one, the checkout
+ * inspection that goes with them, so a view can draw readable lines instead of the bare codes. */
+export type FactoryCloseWorktreeRisk = {
+  risks: readonly string[];
+  worktree?: FactoryWorktreeInspection;
+};
+
+/**
+ * What the worktree guard refused a close for, read off the refused answer: the gateway answers 409 with
+ * `{ error, code: "worktree-risk", risks, worktree }` while the lane's checkout still holds uncommitted or unpushed
+ * work. Anything else — a refusal of another kind, another status, a plain error, or a body whose `risks` is not a
+ * list — is no worktree refusal and answers `undefined`, so only the guard's own refusal offers the forced close. A
+ * `worktree` that is not an inspection the dialog can read (an older gateway, a malformed body) is left off, and the
+ * refusal keeps its codes.
+ */
+export function closeWorktreeRisk(error: unknown): FactoryCloseWorktreeRisk | undefined {
+  if (!(error instanceof GatewayHttpError) || error.status !== 409) return undefined;
+  const body = error.body;
+  if (typeof body !== "object" || body === null) return undefined;
+  const { code, risks, worktree } = body as { code?: unknown; risks?: unknown; worktree?: unknown };
+  if (code !== "worktree-risk" || !Array.isArray(risks)) return undefined;
+  const inspection = readWorktreeInspection(worktree);
+  return {
+    risks: risks.filter((risk): risk is string => typeof risk === "string"),
+    ...(inspection !== undefined ? { worktree: inspection } : {}),
+  };
+}
+
+/** The checkout inspection a guard refusal carries, read only when the body holds every field the dialog draws. */
+function readWorktreeInspection(value: unknown): FactoryWorktreeInspection | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const each = value as Record<string, unknown>;
+  if (typeof each.path !== "string" || typeof each.branch !== "string" || typeof each.repository !== "string") return undefined;
+  if (typeof each.dirty !== "boolean" || typeof each.unpushedCommits !== "number") return undefined;
+  if (!Array.isArray(each.changedFiles) || !Array.isArray(each.risks)) return undefined;
+  return {
+    path: each.path,
+    branch: each.branch,
+    repository: each.repository,
+    ...(typeof each.missing === "boolean" ? { missing: each.missing } : {}),
+    dirty: each.dirty,
+    changedFiles: each.changedFiles.filter((file): file is string => typeof file === "string"),
+    unpushedCommits: each.unpushedCommits,
+    risks: each.risks.filter((risk): risk is string => typeof risk === "string"),
+  };
 }
 
 /** Pauses a running or waiting lane, keeping its stage run and the card it waits on. */

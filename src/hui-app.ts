@@ -4590,6 +4590,7 @@ export class HuiApp extends HuiElement {
       stateLoaded: factory.stateLoaded,
       stateError: factory.stateError,
       groupFilter: factory.groupFilter,
+      archiveQuery: factory.archiveQuery,
       selectedLaneId: factory.selectedLaneId,
       lane: factory.lane,
       laneDecisions: factory.laneDecisions,
@@ -4618,7 +4619,10 @@ export class HuiApp extends HuiElement {
       busyDraftIds: factory.busyDraftIds,
       actionError: factory.actionError,
       actionNotice: factory.actionNotice,
+      closeDialog: factory.closeDialog,
+      closePending: factory.closePending,
       onSelectGroup: factory.setGroupFilter,
+      onArchiveQuery: factory.setArchiveQuery,
       onRefresh: factory.refresh,
       onOpenLane: this.openFactoryLane,
       onAnswerDecision: (id, answer) => void factory.answerDecision(id, answer),
@@ -4665,6 +4669,9 @@ export class HuiApp extends HuiElement {
       onDirectoryInput: (value, worker) => this.launcher.loadDirectorySuggestions(value, worker),
       onCreateLane: (request) => void factory.createLane(request),
       onDismissActionError: factory.dismissActionError,
+      onRequestCloseLane: factory.requestCloseLane,
+      onConfirmCloseLane: (force: boolean) => void factory.confirmCloseLane(force),
+      onDismissCloseDialog: factory.dismissCloseDialog,
     };
   }
 
