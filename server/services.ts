@@ -269,6 +269,9 @@ const sessionViews = createSessionViews({
   pullRequestStatuses: () => pullRequestStatuses,
   jiraIssues: sessionJiraIssues,
   watchers: () => watchers,
+  // General Chief's conversation is a session record like any other, so the list marks its id: the browser keeps it
+  // out of the ordinary session lists beside the lanes it answers for.
+  factoryChiefSessionId: async () => (await factoryChief.record())?.sessionId,
 });
 const { toView, listSessionViews } = sessionViews;
 const { createSession, forkRequest, forkFromSession, startWorktreeSession, sendInitialPrompt, waitForSessionReady, deleteSession, updateSession } = createSessionLifecycle({  views: sessionViews,

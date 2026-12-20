@@ -9094,6 +9094,14 @@
         }
       }
     },
+    "FactoryLaneTakeoverRequest": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      }
+    },
     "FactoryLaneTakeoverResponse": {
       "type": "object",
       "required": [
@@ -9179,6 +9187,42 @@
         },
         "decisionId": {
           "type": "string"
+        }
+      }
+    },
+    "FactoryLaneWorker": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryLaneWorkersResponse": {
+      "type": "object",
+      "required": [
+        "workers"
+      ],
+      "properties": {
+        "workers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryLaneWorker"
+          }
         }
       }
     },
@@ -16627,6 +16671,13 @@
             }
           }
         },
+        "factoryLane": {
+          "type": "string"
+        },
+        "factoryChief": {
+          "type": "boolean",
+          "const": true
+        },
         "autonomousMode": {
           "$ref": "#/$defs/AutonomousMode"
         },
@@ -21354,8 +21405,11 @@
       "FactoryLaneStatus",
       "FactoryLaneSteerResponse",
       "FactoryLaneSummary",
+      "FactoryLaneTakeoverRequest",
       "FactoryLaneTakeoverResponse",
       "FactoryLaneTimelineBlock",
+      "FactoryLaneWorker",
+      "FactoryLaneWorkersResponse",
       "FactoryLoopEvent",
       "FactoryNodeManifest",
       "FactoryNodeManifestCheck",
@@ -22206,8 +22260,18 @@
     {
       "method": "POST",
       "path": "/__hui/factory/lanes/:id/takeover",
+      "request": {
+        "$ref": "#/$defs/FactoryLaneTakeoverRequest"
+      },
       "response": {
         "$ref": "#/$defs/FactoryLaneTakeoverResponse"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/factory/lanes/:id/workers",
+      "response": {
+        "$ref": "#/$defs/FactoryLaneWorkersResponse"
       }
     },
     {

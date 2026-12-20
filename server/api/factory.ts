@@ -757,12 +757,19 @@ export const FactoryLaneSteerResponse = Type.Object({
 }, { $id: "FactoryLaneSteerResponse" });
 export type FactoryLaneSteerResponse = Static<typeof FactoryLaneSteerResponse>;
 
-/** Where takeover navigates: the lane leader's own conversation. */
+/** Where takeover navigates: the lane's leader conversation, or a worker session of the lane. */
 export const FactorySessionTarget = Type.Object({
   kind: Type.Literal("session"),
   id: Type.String(),
 }, { $id: "FactorySessionTarget" });
 export type FactorySessionTarget = Static<typeof FactorySessionTarget>;
+
+/** What `POST /__hui/factory/lanes/:id/takeover` may name: no `sessionId` takes over the lane's leader conversation,
+ * one names a worker session of the lane to open instead. */
+export const FactoryLaneTakeoverRequest = Type.Object({
+  sessionId: Type.Optional(Type.String()),
+}, { $id: "FactoryLaneTakeoverRequest" });
+export type FactoryLaneTakeoverRequest = Static<typeof FactoryLaneTakeoverRequest>;
 
 /** Taking a lane over pauses it and answers the conversation the operator opens. */
 export const FactoryLaneTakeoverResponse = Type.Object({
@@ -771,6 +778,22 @@ export const FactoryLaneTakeoverResponse = Type.Object({
   target: FactorySessionTarget,
 }, { $id: "FactoryLaneTakeoverResponse" });
 export type FactoryLaneTakeoverResponse = Static<typeof FactoryLaneTakeoverResponse>;
+
+/** One worker session the lane still has at work: a node subagent the leader spawned, as a takeover control names it.
+ * Only its card rides — its id, its clipped title and its live status — never its task or its transcript. */
+export const FactoryLaneWorker = Type.Object({
+  id: Type.String(),
+  title: Type.String(),
+  status: Type.String(),
+  updatedAt: Type.Optional(Type.String()),
+}, { $id: "FactoryLaneWorker" });
+export type FactoryLaneWorker = Static<typeof FactoryLaneWorker>;
+
+/** The worker sessions one lane has at work, for the takeover controls beside its leader conversation. */
+export const FactoryLaneWorkersResponse = Type.Object({
+  workers: Type.Array(FactoryLaneWorker),
+}, { $id: "FactoryLaneWorkersResponse" });
+export type FactoryLaneWorkersResponse = Static<typeof FactoryLaneWorkersResponse>;
 
 /** What `POST /__hui/factory/draft-spec` reads: one session's transcript. */
 export const FactoryDraftSpecRequest = Type.Object({
@@ -968,7 +991,8 @@ export const routeSchemas = [
   { method: "POST", path: "/__hui/factory/lanes/:id/pause", response: FactoryLaneResponse },
   { method: "POST", path: "/__hui/factory/lanes/:id/resume", response: FactoryLaneResponse },
   { method: "POST", path: "/__hui/factory/lanes/:id/steer", request: FactorySteerLaneRequest, response: FactoryLaneSteerResponse },
-  { method: "POST", path: "/__hui/factory/lanes/:id/takeover", response: FactoryLaneTakeoverResponse },
+  { method: "POST", path: "/__hui/factory/lanes/:id/takeover", request: FactoryLaneTakeoverRequest, response: FactoryLaneTakeoverResponse },
+  { method: "GET", path: "/__hui/factory/lanes/:id/workers", response: FactoryLaneWorkersResponse },
   { method: "GET", path: "/__hui/factory/decisions", response: FactoryDecisionListResponse },
   { method: "POST", path: "/__hui/factory/decisions/:id/answer", request: FactoryAnswerDecisionRequest, response: FactoryAnswerDecisionResponse },
   { method: "POST", path: "/__hui/factory/draft-spec", request: FactoryDraftSpecRequest, response: FactoryDraftSpecResponse },

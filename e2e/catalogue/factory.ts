@@ -12,6 +12,7 @@ const FACTORY_ROUTES = [
   "route:POST /__hui/factory/lanes/:id/resume",
   "route:POST /__hui/factory/lanes/:id/steer",
   "route:POST /__hui/factory/lanes/:id/takeover",
+  "route:GET /__hui/factory/lanes/:id/workers",
   "route:GET /__hui/factory/decisions",
   "route:POST /__hui/factory/decisions/:id/answer",
   "route:POST /__hui/factory/draft-spec",
@@ -148,6 +149,29 @@ const cases: UseCase[] = [
     surfaces: ["page:factory"],
     web: "required",
     phone: { excluded: "Escape needs a hardware keyboard; the popover's Close control and the fullscreen toggle do the same on a phone.", decision: "SPEC.md#keyboard-only-affordances-stay-on-the-web-2026-10-21" },
+  },
+  {
+    id: "FACTORY-011",
+    title: "Take over a lane's leader session or a live worker session",
+    behaviour: "The Task View's takeover bar offers **Take over session** for the lane leader's own conversation and one **Take over worker** control for each worker session the lane still has at work, listed with its session's title and live status from `GET /__hui/factory/lanes/:id/workers`. Taking one over pauses the lane and opens that conversation as an ordinary session: the leader's button names no session, a worker's sends its session id to `POST /__hui/factory/lanes/:id/takeover`, and the app then opens the conversation the answer's `target` names. A lane with no leader session and no worker at work draws no takeover bar.",
+    spec: ["SPEC.md#factory-lanes-keep-their-conversations-out-of-ordinary-session-lists-and-a-lane-hands-over-its-workers-too-2026-12-20", "docs/api.md#software-factory"],
+    surfaces: [
+      "page:factory",
+      "route:GET /__hui/factory/lanes/:id",
+      "route:GET /__hui/factory/lanes/:id/workers",
+      "route:POST /__hui/factory/lanes/:id/takeover",
+    ],
+    web: "required",
+    phone: "required",
+  },
+  {
+    id: "FACTORY-012",
+    title: "Keep Factory lanes and General Chief out of the ordinary session list",
+    behaviour: "A Factory lane's leader session, every worker subagent below it and General Chief's conversation are the Factory's own: they are session records the gateway still holds, and the ordinary session list draws no row for them, while an ordinary conversation keeps its row. A lane conversation opened by takeover draws its sidebar row while it is the conversation in front, so the operator still sees where they are.",
+    spec: ["SPEC.md#factory-lanes-keep-their-conversations-out-of-ordinary-session-lists-and-a-lane-hands-over-its-workers-too-2026-12-20"],
+    surfaces: ["page:factory", "page:sessions", "route:POST /__hui/factory/lanes", "route:GET /__hui/factory/lanes/:id", "route:POST /__hui/factory/lanes/:id/takeover"],
+    web: "required",
+    phone: "required",
   },
 ];
 

@@ -26,6 +26,7 @@ import {
   FactoryLaneResponse,
   FactoryLaneSteerResponse,
   FactoryLaneTakeoverResponse,
+  FactoryLaneWorkersResponse,
   FactoryPipelineListResponse,
   FactoryProjectMemoryResponse,
   FactoryStateResponse,
@@ -149,6 +150,8 @@ type HarnessOptions = {
   /** What the lane leader's conversation answers a delivery with: a port that refuses the text, as a conversation with
    * no runtime that can take it does. By default every delivery is accepted as `sent`. */
   deliver?: (sessionId: string, text: string) => Promise<FactorySessionDelivery>;
+  /** One session's registry record by id: the parent links the engine walks to recognise a lane's worker session. */
+  sessionOf?: (sessionId: string) => Promise<{ parentId?: string; createdAt?: string } | undefined>;
 };
 
 let counter = 0;
@@ -210,7 +213,7 @@ function harness(options: HarnessOptions = {}) {
       }),
       live: async () => false,
       exists: async () => true,
-      parentOf: async () => undefined,
+      ...(options.sessionOf !== undefined ? { sessionOf: options.sessionOf } : { parentOf: async () => undefined }),
     },
     git: { commitAll: async () => ({}) },
     worktrees: {
@@ -1470,6 +1473,7 @@ test("the factory routes answer only their own paths and refuse a wrong method",
     ["GET", "/__hui/factory/lanes/missing/resume"],
     ["GET", "/__hui/factory/lanes/missing/steer"],
     ["GET", "/__hui/factory/lanes/missing/takeover"],
+    ["POST", "/__hui/factory/lanes/missing/workers"],
     ["POST", "/__hui/factory/decisions"],
     ["GET", "/__hui/factory/decisions/missing/answer"],
     ["GET", "/__hui/factory/draft-spec"],
@@ -1513,6 +1517,7 @@ test("every factory route answers 409 naming labs.factory while the Labs key is 
     ["POST", `/__hui/factory/lanes/${lane.id}/resume`],
     ["POST", `/__hui/factory/lanes/${lane.id}/steer`],
     ["POST", `/__hui/factory/lanes/${lane.id}/takeover`],
+    ["GET", `/__hui/factory/lanes/${lane.id}/workers`],
     ["GET", "/__hui/factory/decisions"],
     ["POST", "/__hui/factory/decisions/missing/answer"],
     ["POST", "/__hui/factory/draft-spec"],
@@ -1711,6 +1716,63 @@ test("steering a lane whose leader conversation cannot take the message is a con
   assert.equal(lane.status, "running", "the lane itself is recorded even though its first brief could not be delivered");
   const conflict = refused(await handle(request("POST", `/__hui/factory/lanes/${lane.id}/steer`, { text: "Go on." })), 409, "conflict");
   assert.match(conflict.error, /HUI is disconnected/u);
+});
+
+test("a lane names the worker sessions it has at work and takes over one of them by id", async () => {
+  const records: Record<string, { parentId?: string; createdAt?: string }> = {};
+  const longTitle = `Implement ${'the long work '.repeat(20)}`;
+  const { handle, store, dir } = harness({
+    sessionOf: async (id) => records[id],
+    readSessions: async () => [
+      { id: "worker-1", parentId: "leader-1", cwd: repo, status: "running", title: "Implement the cache split", updatedAt: "2026-12-15T10:05:00.000Z" },
+      { id: "worker-long", parentId: "leader-1", cwd: repo, status: "waiting", title: longTitle, updatedAt: "2026-12-15T10:06:00.000Z" },
+      { id: "nested-1", parentId: "worker-1", cwd: repo, status: "starting", title: "A nested worker", updatedAt: "2026-12-15T10:07:00.000Z" },
+      { id: "worker-done", parentId: "leader-1", cwd: repo, status: "idle", title: "Settled attempt", updatedAt: "2026-12-15T10:08:00.000Z" },
+      { id: "other-lane", parentId: "leader-9", cwd: repo, status: "running", title: "Another lane's worker", updatedAt: "2026-12-15T10:09:00.000Z" },
+    ],
+  });
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Take over workers", prompt: "Do the work.", cwd: repo, worktree: false })));
+  const leader = (await store.read()).lanes.find((each) => each.id === lane.id)!.leaderSessionId!;
+  assert.equal(leader, "leader-1");
+  records["worker-1"] = { parentId: leader, createdAt: "2026-12-15T10:04:00.000Z" };
+  records["worker-long"] = { parentId: leader, createdAt: "2026-12-15T10:04:00.000Z" };
+  records["nested-1"] = { parentId: "worker-1", createdAt: "2026-12-15T10:04:00.000Z" };
+  records["worker-done"] = { parentId: leader, createdAt: "2026-12-15T10:04:00.000Z" };
+  records["other-lane"] = { parentId: "leader-9" };
+
+  const listed = await handle(request("GET", `/__hui/factory/lanes/${lane.id}/workers`));
+  assert.equal(listed?.status, 200);
+  expectSchema(FactoryLaneWorkersResponse, listed?.body);
+  const workers = (listed!.body as FactoryLaneWorkersResponse).workers;
+  assert.deepEqual(workers.map((worker) => worker.id), ["nested-1", "worker-long", "worker-1"],
+    "the lane's live workers, a nested one included, newest first; a settled attempt and another lane's worker stay out");
+  assert.deepEqual(workers.map((worker) => worker.status), ["starting", "waiting", "running"]);
+  assert(workers.every((worker) => worker.title.length <= 120), "a worker row's title is clipped");
+  assert(workers.some((worker) => worker.title.startsWith("Implement the long work")), "a clipped title keeps its head");
+
+  // Taking a worker over pauses the lane and names that worker's own conversation.
+  const taken = await handle(request("POST", `/__hui/factory/lanes/${lane.id}/takeover`, { sessionId: "worker-1" }));
+  assert.equal(taken?.status, 200);
+  expectSchema(FactoryLaneTakeoverResponse, taken?.body);
+  const takeover = taken!.body as FactoryLaneTakeoverResponse;
+  assert.equal(takeover.lane.status, "paused");
+  assert.equal(takeover.sessionId, "worker-1");
+  assert.deepEqual(takeover.target, { kind: "session", id: "worker-1" });
+
+  // A session the lane never held — another lane's worker, an unknown id — is refused.
+  refused(await handle(request("POST", `/__hui/factory/lanes/${lane.id}/takeover`, { sessionId: "other-lane" })), 409, "conflict");
+  refused(await handle(request("POST", `/__hui/factory/lanes/${lane.id}/takeover`, { sessionId: "nobody" })), 409, "conflict");
+  refused(await handle(request("GET", "/__hui/factory/lanes/missing/workers")), 404, "not-found");
+
+  // A lane with no leader has no worker sessions to name.
+  const leaderless = await store.createLane({
+    title: "Leaderless", prompt: "No leader yet.", group: "default", repoDir: repo, cwd: repo,
+    pipeline: await resolvePipeline({ configDir: dir, routeNames: [] }),
+  });
+  const none = await handle(request("GET", `/__hui/factory/lanes/${leaderless.id}/workers`));
+  assert.equal(none?.status, 200);
+  assert.deepEqual((none!.body as FactoryLaneWorkersResponse).workers, [], "a lane with no leader names no workers");
+  refused(await handle(request("POST", `/__hui/factory/lanes/${leaderless.id}/takeover`, { sessionId: "worker-1" })), 409, "conflict");
 });
 
 test("draft-spec compiles a session through the injected compiler and drafts read back unclaimed", async () => {

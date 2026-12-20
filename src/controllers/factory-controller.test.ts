@@ -9,7 +9,8 @@ import type {
   FactoryCrewResponse, FactoryDecision, FactoryDraft, FactoryDraftResponse, FactoryDraftSpecResponse,
   FactoryDraftSummary, FactoryFollowup, FactoryFollowupAssignResponse,
   FactoryFollowupResponse, FactoryLane, FactoryLaneCreateResponse, FactoryLaneResponse, FactoryLaneSteerResponse,
-  FactoryLaneSummary, FactoryLaneTakeoverResponse, FactoryPipelineInfo, FactoryProjectMemoryResponse,
+  FactoryLaneSummary, FactoryLaneTakeoverResponse, FactoryLaneWorkersResponse, FactoryPipelineInfo,
+  FactoryProjectMemoryResponse,
   FactoryStateResponse, FactoryWorkerPool, FactoryWorkerPoolListResponse, FactoryWorkerSelection,
   FactoryWorktreeInspection,
 } from "../api/schema/factory.ts";
@@ -41,6 +42,7 @@ function harness() {
   const resume = spy<FactoryLaneResponse>();
   const steer = spy<FactoryLaneSteerResponse>();
   const takeover = spy<FactoryLaneTakeoverResponse>();
+  const laneWorkers = spy<FactoryLaneWorkersResponse>();
   const answer = spy<FactoryAnswerDecisionResponse>();
   const compile = spy<FactoryDraftSpecResponse>();
   const fetchDraft = spy<FactoryDraftResponse>();
@@ -64,6 +66,7 @@ function harness() {
     resumeLane: resume.fn,
     steerLane: steer.fn,
     takeoverLane: takeover.fn,
+    fetchLaneWorkers: laneWorkers.fn,
     answerDecision: answer.fn,
     compileDraftSpec: compile.fn,
     fetchDraft: fetchDraft.fn,
@@ -80,11 +83,11 @@ function harness() {
     fetchMemory: memory.fn,
   } as unknown as FactoryControllerDeps;
   const controller = new FactoryController(host, () => flags.shown, () => flags.enabled, deps);
-  const spies = [state, laneRead, create, close, pause, resume, steer, takeover, answer, compile, fetchDraft,
+  const spies = [state, laneRead, create, close, pause, resume, steer, takeover, laneWorkers, answer, compile, fetchDraft,
     dismissDraft, promote, dismiss, assign, pipelines, pools, savePools, select, chief, crew, memory];
   const total = () => spies.reduce((count, each) => count + each.calls.length, 0);
   return {
-    controller, host, flags, state, laneRead, create, close, pause, resume, steer, takeover, answer, compile,
+    controller, host, flags, state, laneRead, create, close, pause, resume, steer, takeover, laneWorkers, answer, compile,
     fetchDraft, dismissDraft, promote, dismiss, assign, pipelines, pools, savePools, select, chief, crew, memory, total,
   };
 }
@@ -530,6 +533,33 @@ test("takeover answers the navigation target, merges the paused lane, and answer
   assert.equal(await refused, undefined);
   assert.equal(h.controller.actionError, "This lane has no leader session yet.");
   assert.equal(h.controller.busyLaneIds.size, 0);
+});
+
+test("taking over a worker names its session, and the lane's detail reads its live workers beside the leader", async () => {
+  const h = harness();
+  h.controller.selectLane("l1");
+  assert.deepEqual(arg<string>(h.laneRead.calls[0]!, 0), "l1");
+  h.laneRead.calls[0]!.resolve({ lane: lane("l1"), decisions: [], artifacts: [] });
+  await flush();
+  assert.deepEqual(arg<string>(h.laneWorkers.calls[0]!, 0), "l1", "the lane's workers are read with its detail");
+  h.laneWorkers.calls[0]!.resolve({ workers: [{ id: "w1", title: "Implement the split", status: "running", updatedAt: NOW }] });
+  await flush();
+  assert.deepEqual(h.controller.laneWorkers.map(({ id }) => id), ["w1"]);
+
+  const target = { kind: "session" as const, id: "w1" };
+  const pending = h.controller.takeoverLane("l1", "w1");
+  assert.deepEqual(arg<{ sessionId: string }>(h.takeover.calls[0]!, 1), { sessionId: "w1" });
+  h.takeover.calls[0]!.resolve({ lane: lane("l1", { status: "paused", pausedAt: NOW }), sessionId: "w1", target });
+  assert.deepEqual(await pending, { lane: lane("l1", { status: "paused", pausedAt: NOW }), sessionId: "w1", target });
+
+  // A workers read that fails leaves the lane's own takeover in place instead of failing the lane.
+  h.controller.selectLane("l1");
+  h.laneRead.calls[1]!.resolve({ lane: lane("l1"), decisions: [], artifacts: [] });
+  await flush();
+  h.laneWorkers.calls[1]!.reject(new Error("workers unavailable"));
+  await flush();
+  assert.deepEqual(h.controller.laneWorkers, []);
+  assert.equal(h.controller.laneError, "");
 });
 
 test("follow-ups promote, dismiss and assign in place, and an assignment reads the snapshot again", async () => {

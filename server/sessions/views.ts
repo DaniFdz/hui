@@ -72,12 +72,21 @@ function subagentView({ task: _task, summary: _summary, ...view }: SubagentRecor
   return view;
 }
 
+/** Marks General Chief's one Factory conversation: the view `chiefId` names carries `factoryChief`, and every other view
+ * is answered as it was. The marker is not stored on the record, so a conversation an older HUI created is marked too. */
+export function withFactoryChiefMarker(view: SessionView, chiefId: string | undefined): SessionView {
+  return chiefId !== undefined && view.id === chiefId ? { ...view, factoryChief: true as const } : view;
+}
+
 export type SessionViewDeps = {
   bots: () => { identity(botId: string): SessionView["bot"]; byHandle(handle: string): SessionView["bot"] };
   botRegistry: { list(): Promise<unknown> };
   pullRequestStatuses: () => Pick<PullRequestStatuses, "view">;
   jiraIssues: (record: SessionRecord, transcript: readonly TranscriptEntry[]) => SessionJiraIssue[];
   watchers: () => Pick<WatcherService, "list">;
+  /** General Chief's one Factory conversation, when the gateway holds one. The list marks it so no ordinary session
+   * list draws it beside the lanes; a list that cannot tell (no lookup, or one that fails) marks nothing. */
+  factoryChiefSessionId?: () => Promise<string | undefined>;
 };
 
 /** The run a conversation ends with failed when its last entry, a compaction aside, is that failure's error. */
@@ -197,6 +206,7 @@ export function createSessionViews(deps: SessionViewDeps) {
       ...(record.parentId ? { parentId: record.parentId } : {}),
       ...(record.subagent ? { subagent: subagentView(record.subagent) } : {}),
       ...(bot ? { bot } : {}),
+      ...(record.factoryLane ? { factoryLane: record.factoryLane } : {}),
       // A bot's own forever chat never reports a creator: `createdByBot` on such a record would say the bot started
       // itself, so the bot field itself, not the roster, decides.
       ...(createdBy && !bot ? { createdBy } : {}),
@@ -237,6 +247,9 @@ export function createSessionViews(deps: SessionViewDeps) {
     }]));
     const registered = new Set(registry.sessions.map(({ id }) => id));
     const pending = new Map(pendingSnapshot.filter(({ record }) => !registered.has(record.id)).map((entry) => [entry.record.id, entry]));
+    // General Chief's conversation is read once per list: it is one id the registry already holds, so no record
+    // carries a marker of its own and a conversation an older HUI created is marked too.
+    const chiefId = await deps.factoryChiefSessionId?.().catch(() => undefined);
     const views = groupSessions([...registry.sessions, ...[...pending.values()].map(({ record }) => record)], registry.groups).map((group) => ({
       label: group.label,
       ...(group.cwd ? { cwd: group.cwd } : {}),
@@ -250,7 +263,8 @@ export function createSessionViews(deps: SessionViewDeps) {
       ...(group.factory ? { factory: group.factory } : {}),
       sessions: group.sessions.map((record) => {
         const entry = pending.get(record.id);
-        return entry ? pendingView(entry) : toView(record, liveSessions.status(record.id), runtimeViews.get(record.id));
+        const view = entry ? pendingView(entry) : toView(record, liveSessions.status(record.id), runtimeViews.get(record.id));
+        return withFactoryChiefMarker(view, chiefId);
       }),
     }));
     const all = views.flatMap((group) => group.sessions);

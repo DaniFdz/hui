@@ -1942,6 +1942,30 @@ test("operator controls: pause, resume, steer and takeover", async () => {
   await assert.rejects(() => h.engine.steerLane(lane.id, "   "), /needs text/u);
 });
 
+test("takeover opens a worker session the lane spawned and refuses a session the lane never held", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  h.sessions.records.set("worker-1", { parentId: leader, createdAt: new Date(0).toISOString() });
+  h.sessions.records.set("nested-1", { parentId: "worker-1", createdAt: new Date(0).toISOString() });
+  h.sessions.records.set("foreign-1", { parentId: "another-leader" });
+  h.sessions.records.set("loop-a", { parentId: "loop-b" });
+  h.sessions.records.set("loop-b", { parentId: "loop-a" });
+
+  const nested = await h.engine.takeoverLane(lane.id, { sessionId: "nested-1" });
+  assert.equal(nested.sessionId, "nested-1", "a worker below a worker is still the lane's");
+  assert.deepEqual(nested.target, { kind: "session", id: "nested-1" });
+  assert.equal(nested.lane.status, "paused", "taking a worker over pauses the lane too");
+
+  await assert.rejects(() => h.engine.takeoverLane(lane.id, { sessionId: "foreign-1" }), /not a worker on this lane/u);
+  await assert.rejects(() => h.engine.takeoverLane(lane.id, { sessionId: "nobody" }), /not a worker on this lane/u);
+  await assert.rejects(() => h.engine.takeoverLane(lane.id, { sessionId: "loop-a" }), /not a worker on this lane/u,
+    "a cycle in the parent links is refused instead of looping");
+
+  const blank = await h.engine.takeoverLane(lane.id, { sessionId: "  " });
+  assert.equal(blank.sessionId, leader, "a blank session id takes over the leader's own conversation");
+});
+
 test("resuming a lane whose brief the port refuses keeps it running and notes the failure instead of throwing", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: false });
