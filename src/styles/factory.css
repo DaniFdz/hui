@@ -1173,6 +1173,9 @@
 .factory-rc__workspace {
   display: grid;
   grid-template-columns: minmax(210px, 256px) minmax(0, 1fr);
+  /* One bounded row: an implicit auto row would grow past max-height and spill out of the clipped card,
+   * leaving the detail column unable to scroll and its Approve/Reject footer behind the card's edge. */
+  grid-template-rows: minmax(0, 1fr);
   min-height: 310px;
   max-height: 430px;
 }
@@ -1807,7 +1810,10 @@
 
 @container (max-width: 640px) {
   .factory-rc__workspace {
-    grid-template-columns: 1fr;
+    /* A stacked queue and detail: no capped row to share, so the card grows to the whole decision instead of
+     * clipping a track wider than itself. */
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
     max-height: none;
   }
   .factory-rc__queue {
@@ -3515,6 +3521,7 @@
 /* Single-decision Review Center mode (Task View when only 1 decision is open) */
 .factory-rc__workspace--single {
   grid-template-columns: 1fr;
+  grid-template-rows: none;
   min-height: 0;
   max-height: none;
 }
