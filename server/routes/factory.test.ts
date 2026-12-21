@@ -155,6 +155,8 @@ type HarnessOptions = {
   sessionOf?: (sessionId: string) => Promise<{ parentId?: string; createdAt?: string } | undefined>;
   /** The GitHub port a card's option action runs through; absent leaves the gateway with no GitHub actions. */
   github?: FactoryGitHubPort;
+  /** What resolving the `suggest_task` card a lane started from does; by default it records nothing and succeeds. */
+  removeSuggestion?: FactoryRouteDeps["removeSuggestion"];
 };
 
 let counter = 0;
@@ -255,6 +257,7 @@ function harness(options: HarnessOptions = {}) {
     memoryDir: () => memoryDir,
     ...(options.readSessions !== undefined ? { readSessions: options.readSessions } : {}),
     ...(options.usage !== undefined ? { usage: options.usage } : {}),
+    ...(options.removeSuggestion !== undefined ? { removeSuggestion: options.removeSuggestion } : {}),
   });
   return { handle, store, dir, worktrees, prompts, leaderPrompts, leaderTitles, engine, conversations, memoryDir };
 }
@@ -616,6 +619,10 @@ test("a lane request the factory refuses is a 400 naming the reason", async () =
   refused(await handle(request("POST", "/__hui/factory/lanes", { ...base, cwd: 7 })), 400, "invalid-request");
   refused(await handle(request("POST", "/__hui/factory/lanes", { ...base, prompt: 7 })), 400, "invalid-request");
   refused(await handle(request("POST", "/__hui/factory/lanes", { ...base, draftId: "d".repeat(201) })), 400, "invalid-request");
+  refused(await handle(request("POST", "/__hui/factory/lanes", { ...base, suggestion: "a card" })), 400, "invalid-request");
+  refused(await handle(request("POST", "/__hui/factory/lanes", { ...base, suggestion: { sessionId: "session-1" } })), 400, "invalid-request");
+  refused(await handle(request("POST", "/__hui/factory/lanes", { ...base, suggestion: { sessionId: "", id: "suggestion-1" } })), 400, "invalid-request");
+  refused(await handle(request("POST", "/__hui/factory/lanes", { ...base, suggestion: { sessionId: "s".repeat(201), id: "suggestion-1" } })), 400, "invalid-request");
   refused(await handle(request("POST", "/__hui/factory/lanes", { ...base, worktree: "yes" })), 400, "invalid-request");
   refused(await handle(request("POST", "/__hui/factory/lanes", ["not", "an", "object"])), 400, "invalid-request");
   refused(await handle(request("POST", "/__hui/factory/lanes", undefined, { unreadable: true })), 400, "invalid-request");
@@ -686,6 +693,61 @@ test("a lane launched from a pending draft is filled from it and claims it", asy
   assert.equal(claimed.status, "claimed");
   assert.ok(claimed.claimedAt);
   assert.equal((await store.read()).lanes.filter((each) => each.title === "Drafted by a session").length, 1);
+});
+
+test("a lane started from a pending suggestion resolves that card once the lane runs", async () => {
+  const resolved: { sessionId: string; suggestionId: string }[] = [];
+  const { handle, store } = harness({
+    removeSuggestion: (sessionId, suggestionId) => { resolved.push({ sessionId, suggestionId }); },
+  });
+
+  const response = await handle(request("POST", "/__hui/factory/lanes", {
+    title: "From a suggestion",
+    prompt: "# From a suggestion\n\n## Problem\n\nThe card stays.",
+    cwd: repo,
+    worktree: false,
+    suggestion: { sessionId: "session-1", id: "suggestion-1" },
+  }));
+  assert.equal(response?.status, 200);
+  expectSchema(FactoryLaneCreateResponse, response?.body);
+  assert.deepEqual(resolved, [{ sessionId: "session-1", suggestionId: "suggestion-1" }], "the card is resolved once, for the conversation that raised it");
+  assert.equal((await store.read()).lanes.length, 1, "the lane the request started is in the ledger");
+});
+
+test("a lane request the gateway refuses, and a card that is already gone, leave the suggestion rules alone", async () => {
+  const resolved: { sessionId: string; suggestionId: string }[] = [];
+  const { handle, store } = harness({
+    removeSuggestion: (sessionId, suggestionId) => {
+      resolved.push({ sessionId, suggestionId });
+      // The card a concurrent dismissal or start already removed: the store refuses, the lane still runs.
+      throw new Error(`No pending suggestion ${suggestionId}`);
+    },
+  });
+
+  // A refused launch removes nothing: the card stays for the operator to retry with.
+  refused(await handle(request("POST", "/__hui/factory/lanes", {
+    title: "Refused",
+    prompt: "Do it.",
+    cwd: repo,
+    worktree: false,
+    pipeline: "ghost",
+    suggestion: { sessionId: "session-1", id: "suggestion-1" },
+  })), 400, "pipeline-invalid");
+  assert.deepEqual(resolved, [], "a refused launch resolves no suggestion");
+  assert.deepEqual((await store.read()).lanes, []);
+
+  // The lane is running when the removal runs: a gone card is never the request's failure.
+  const started = await handle(request("POST", "/__hui/factory/lanes", {
+    title: "Already resolved",
+    prompt: "Do it.",
+    cwd: repo,
+    worktree: false,
+    suggestion: { sessionId: "session-1", id: "suggestion-1" },
+  }));
+  assert.equal(started?.status, 200);
+  expectSchema(FactoryLaneCreateResponse, started?.body);
+  assert.equal((started!.body as FactoryLaneCreateResponse).lane.title, "Already resolved");
+  assert.equal((await store.read()).lanes.length, 1);
 });
 
 test("a lane request's own title and prompt win over the draft it claims", async () => {

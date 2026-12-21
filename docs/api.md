@@ -2113,7 +2113,7 @@ queue order and `artifacts` are its newest 100, newest first. 404 for an unknown
 
 ### `POST /__hui/factory/lanes`
 
-Create a lane: `{ title?, prompt?, cwd?, draftId?, group?, pipeline?, workerPool?, worker?, worktree?, branchName?, baseRef? }`.
+Create a lane: `{ title?, prompt?, cwd?, draftId?, suggestion?, group?, pipeline?, workerPool?, worker?, worktree?, branchName?, baseRef? }`.
 `title` is at most 200 characters and `prompt` at most 16000 bytes. A lane needs a prompt once a named draft has
 filled what the request left out, and its title is the request's own, else the draft's, else the prompt's first line
 with content, its whitespace runs collapsed and clipped to 200 characters, so a prompt alone starts a lane; a request
@@ -2134,6 +2134,13 @@ one already `claimed` or `dismissed` is 409 with a message saying which, and eit
 checkout exists. The draft is claimed (`claimDraft`) only after the lane has started, because the lane is already
 running by then: a claim that cannot be recorded never fails the request — it answers 200 with the lane and `draft`
 carrying the record as the ledger now reads it, still `pending` (or `dismissed` meanwhile).
+
+`suggestion` names the pending `suggest_task` card the lane was started from — `{ sessionId, id }`, both non-empty and at
+most 200 characters, anything else 400 `invalid-request`. The card leaves that conversation once the lane is running,
+the same way a started card does: the card's store announces the removal on that session's snapshot, so every open view
+of the conversation stops drawing it. A start the gateway refuses removes nothing — the card is still pending — and a
+card that is already gone by the time the lane runs (dismissed meanwhile, or started elsewhere) never fails the
+request: the lane is running and the answer says nothing about the card.
 
 The pipeline resolves from the built-in, user files and the repository's `.hui/factory.yaml`, a worker is selected
 from the pool (or validated when the request names one, which still requires the named pool to exist), and a
@@ -7322,6 +7329,14 @@ offers only Start, Copy and Dismiss. The Jira routes accept `suggestionId` to
 file a card as a work item; the dialog prefills summary from `title` and
 description from `## Problem` plus, when known, `## Proposed fix` (the local
 `cwd` is not sent), and the utility model only proposes a parent.
+
+With Settings → Labs → Factory on, the card also offers **Start Factory task**,
+which opens the New Agent Lane modal prefilled from the card: its title as the
+lane title, `# <title>`, `## Problem` and `## Proposed fix` as the prompt, its
+`cwd` as the folder. The modal keeps the card's `{ sessionId, id }` and names it
+as `suggestion` in the `POST /__hui/factory/lanes` request, so the card leaves
+the conversation as soon as the lane has started — a cancelled modal, and a
+launch the gateway refuses, leave the card pending.
 
 ### Conversation artifacts
 

@@ -196,6 +196,15 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "FACTORY-015",
+    title: "Start a Factory lane from a suggested task, which resolves the card once the lane runs",
+    behaviour: "With Settings → Labs → Factory on, an expanded Suggested task row offers **Start Factory task**, which opens the New Agent Lane modal prefilled from the card: its title as the lane title, `# <title>`, `## Problem` and `## Proposed fix` as the prompt, its folder as the Folder. Closing the modal starts nothing and leaves the card pending. Starting names the card as `suggestion` (`{ sessionId, id }`) in the `POST /__hui/factory/lanes` request, so the card leaves the conversation as soon as the lane has started: the row goes and the session header's count drops. A launch the gateway refuses, or a card already gone by the time the lane runs, leaves the lane's own outcome as it is: a refused launch keeps the card, and a card resolved meanwhile never fails the lane.",
+    spec: ["docs/api.md#suggested-tasks", "docs/api.md#post-__huifactorylanes"],
+    surfaces: ["route:POST /__hui/factory/lanes", "tool:suggest_task"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;

@@ -7,7 +7,7 @@
  */
 import { html, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
-import type { FactoryCreateLaneRequest } from "../api/schema/factory.ts";
+import type { FactoryCreateLaneRequest, FactoryLaneSuggestion } from "../api/schema/factory.ts";
 import { HuiElement } from "../lit/hui-element.ts";
 import { closeModal, ensureModal } from "../lib/modal-dialog.ts";
 import type { PickerOption } from "../lib/picker-options.ts";
@@ -21,6 +21,9 @@ export type NewLanePrefill = {
   spec?: string;
   group?: string;
   cwd?: string;
+  /** The pending suggestion the modal was opened from: the lane request names it, so its card leaves the session
+   * once the lane runs. */
+  suggestion?: FactoryLaneSuggestion;
 };
 
 export type NewLaneGroupInfo = {
@@ -214,6 +217,7 @@ export class FactoryNewLaneDialogElement extends HuiElement {
       group: this.group || "default",
       ...(this.cwd.trim() ? { cwd: this.cwd.trim() } : {}),
       ...(this.worker.trim() ? { worker: this.worker.trim() } : {}),
+      ...(this.prefill?.suggestion ? { suggestion: this.prefill.suggestion } : {}),
     };
     this.onSubmitLane?.(request);
   }

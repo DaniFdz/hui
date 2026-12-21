@@ -261,7 +261,7 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   Dismiss. *Start in a new session* creates a session in that directory whose
   first turn is the problem plus the fix, or a request to confirm the root
   cause first; its arrow menu, as in OpenClaw, also offers *Start in a new
-  worktree* (same, in a fresh Git worktree) and *Start in this session*; *Create Jira task* opens the Jira dialog prefilled from the card. Either action resolves the card. Cards live only in gateway memory
+  worktree* (same, in a fresh Git worktree) and *Start in this session*; *Create Jira task* opens the Jira dialog prefilled from the card. With the Software Factory preview on, the card also offers *Start Factory task*, which opens the New Agent Lane modal prefilled from the card and leaves it pending until the lane has started, then resolves it the way a started card is resolved. Either action resolves the card. Cards live only in gateway memory
   and disappear on restart.
 - Settings → Integrations → GitHub shows the gateway's GitHub CLI account.
   *Connect GitHub* runs `gh auth login --web` on the HUI machine and shows the

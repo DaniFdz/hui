@@ -2187,6 +2187,8 @@ export class HuiApp extends HuiElement {
     fix?: string;
     cwd?: string;
     group?: string;
+    /** The `suggest_task` card this modal was opened from, so the lane resolves it once it runs. */
+    suggestion?: { sessionId: string; id: string };
   }): void => {
     this.launcher.loadWorkers();
     const sections = [
@@ -2205,6 +2207,7 @@ export class HuiApp extends HuiElement {
       spec: sections.join("\n"),
       group: activeGroup,
       ...(item.cwd?.trim() ? { cwd: item.cwd.trim() } : {}),
+      ...(item.suggestion ? { suggestion: item.suggestion } : {}),
     });
   };
 
@@ -4204,6 +4207,7 @@ export class HuiApp extends HuiElement {
           ...(suggestion.fix ? { fix: suggestion.fix } : {}),
           cwd: suggestion.cwd,
           ...(this.conversation.selected?.group ? { group: this.conversation.selected.group } : {}),
+          ...(this.conversation.selected ? { suggestion: { sessionId: this.conversation.selected.id, id: suggestion.id } } : {}),
         }),
         onCreateJira: this.suggestions.fileInJira,
         onCopy: (suggestion) => { void this.conversation.copy(taskSuggestionPrompt(suggestion), `suggestion:${suggestion.id}`); },

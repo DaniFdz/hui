@@ -162,6 +162,9 @@ export type FactoryRouteDeps = {
   run: typeof runPiUtilityPrompt;
   /** The follow-up routes' store, lane starter and `suggest_task` lister. */
   followups: FactoryFollowupRouteDeps;
+  /** Removes one of a session's pending `suggest_task` cards (`TaskSuggestionStore.remove`): a lane the request names
+   * a suggestion for resolves that card once it is running. */
+  removeSuggestion?: (sessionId: string, suggestionId: string) => void;
   /** Compiles one session's transcript into a draft spec; injected so a test never reaches a provider. */
   draftSpec: FactoryDraftSpecCompiler;
   factoryDir?: () => string;
@@ -414,6 +417,7 @@ type LaneRequestFields = {
   prompt?: string;
   cwd?: string;
   draftId?: string;
+  suggestion?: LaneSuggestionRef;
   group?: string;
   pipeline?: string;
   workerPool?: string;
@@ -423,8 +427,30 @@ type LaneRequestFields = {
   baseRef?: string;
 };
 
+/** The `suggest_task` card a lane request says it was started from: the conversation holding it and the card's id. */
+type LaneSuggestionRef = { sessionId: string; id: string };
+
 /** The longest draft id a request may name; a real one is a UUID and an unknown one is a 404 either way. */
 const DRAFT_ID_LIMIT = 200;
+
+/** The most one suggestion's session or card id may be; a real one is a UUID and a card that is gone is ignored. */
+const SUGGESTION_ID_LIMIT = 200;
+
+/** The `suggestion` a lane request may name: both ids, neither blank and neither over its bound. Nothing else the
+ * request could carry is read: a card that is gone by the time the lane runs is ignored, never a refusal. */
+function parseSuggestionRef(raw: unknown): LaneSuggestionRef | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!isRecord(raw)) throw new FactoryValidationError("suggestion must name a sessionId and an id.");
+  const sessionId = optionalText(raw, "sessionId");
+  const id = optionalText(raw, "id");
+  if (sessionId === undefined || id === undefined) {
+    throw new FactoryValidationError("suggestion must name a sessionId and an id.");
+  }
+  if (sessionId.length > SUGGESTION_ID_LIMIT || id.length > SUGGESTION_ID_LIMIT) {
+    throw new FactoryValidationError(`A suggestion's sessionId and id are at most ${SUGGESTION_ID_LIMIT} characters.`);
+  }
+  return { sessionId, id };
+}
 
 function parseCreateLane(body: unknown): LaneRequestFields {
   if (!isRecord(body)) throw new FactoryValidationError("A lane request is required.");
@@ -454,6 +480,7 @@ function parseCreateLane(body: unknown): LaneRequestFields {
   if (draftId !== undefined && draftId.length > DRAFT_ID_LIMIT) {
     throw new FactoryValidationError(`draftId is at most ${DRAFT_ID_LIMIT} characters.`);
   }
+  const suggestion = parseSuggestionRef(body["suggestion"]);
   const pipeline = optionalText(body, "pipeline");
   const workerPool = optionalText(body, "workerPool");
   const worker = optionalText(body, "worker");
@@ -465,6 +492,7 @@ function parseCreateLane(body: unknown): LaneRequestFields {
     ...(prompt !== undefined ? { prompt } : {}),
     ...(cwd !== undefined ? { cwd } : {}),
     ...(draftId !== undefined ? { draftId } : {}),
+    ...(suggestion !== undefined ? { suggestion } : {}),
     ...(group !== undefined ? { group } : {}),
     ...(pipeline !== undefined ? { pipeline } : {}),
     ...(workerPool !== undefined ? { workerPool } : {}),
@@ -828,11 +856,25 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     }
   }
 
+  /**
+   * Resolve the `suggest_task` card a lane was started from. The lane is already running by now, so a card that is no
+   * longer there — dismissed meanwhile, or started elsewhere — is never the request's failure; the card's own store
+   * announces the removal, which is how the conversation that raised it stops drawing it.
+   */
+  function resolveSuggestion(ref: LaneSuggestionRef): void {
+    try {
+      deps.removeSuggestion?.(ref.sessionId, ref.id);
+    } catch {
+      // Already resolved: the card left its conversation while the lane was starting.
+    }
+  }
+
   async function createLane(request: RouteRequest): Promise<JsonResult> {
     const fields = parseCreateLane(await readBody(request, LANE_BODY_BYTES));
     const draft = fields.draftId !== undefined ? await namedDraft(fields.draftId) : undefined;
     const started = await deps.engine.startLane(laneStartBody(fields, draft));
     const launched = draft !== undefined ? await claimDraftAfterLaunch(draft.id) : undefined;
+    if (fields.suggestion !== undefined) resolveSuggestion(fields.suggestion);
     return reply(FactoryLaneCreateResponse, {
       lane: started.lane,
       decisions: started.decisions,

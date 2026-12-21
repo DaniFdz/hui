@@ -46,7 +46,8 @@ import type {
   FactoryCloseLaneResponse, FactoryCounts, FactoryCreateLaneRequest, FactoryCrewResponse,
   FactoryDecision, FactoryDecisionActionOutcome, FactoryDraftResponse, FactoryDraftSummary, FactoryFollowup, FactoryFollowupAssignResponse,
   FactoryFollowupResponse, FactoryLane, FactoryLaneCreateResponse, FactoryLaneResponse, FactoryLaneSteerResponse,
-  FactoryLaneSummary, FactoryLaneTakeoverResponse, FactoryLaneWorker, FactoryPipelineInfo, FactoryProjectMemoryResponse,
+  FactoryLaneSuggestion, FactoryLaneSummary, FactoryLaneTakeoverResponse, FactoryLaneWorker, FactoryPipelineInfo,
+  FactoryProjectMemoryResponse,
   FactoryStateResponse, FactoryWorkerPool, FactoryWorkerSelection,
 } from "../api/schema/factory.ts";
 import { answerDecisionPayload, laneSummaryOf, worktreeRiskLines } from "../lib/factory/control-room.ts";
@@ -112,6 +113,8 @@ export type FactoryNewLanePrefill = {
   spec?: string;
   group?: string;
   cwd?: string;
+  /** The pending suggestion the modal was opened from: the lane request names it, so its card leaves the session. */
+  suggestion?: FactoryLaneSuggestion;
 };
 
 const FACTORY_SIDEBAR_WIDTH_KEY = "hui.factory.sidebarWidth";
