@@ -258,3 +258,28 @@ test("clicking the Folder trigger opens its list, asks that machine for folders,
   pickers(element).get("Group")?.onChange?.("Other");
   assert.equal((element as unknown as { cwd: string }).cwd, "/home/dani/Projects/Other");
 });
+
+test("a modal opened from a pending suggestion sends it, so the card leaves the conversation once the lane runs", () => {
+  const requests: unknown[] = [];
+  const element = drawn({
+    prefill: {
+      title: "From a suggestion",
+      spec: "# From a suggestion\n\n## Problem\n\nThe card stays.",
+      suggestion: { sessionId: "session-1", id: "suggestion-1" },
+    },
+  });
+  element.onSubmitLane = (request) => void requests.push(request);
+  (element as unknown as { prompt: string }).prompt = "# From a suggestion\n\n## Problem\n\nThe card stays.";
+  submitForm(element);
+
+  assert.equal(requests.length, 1);
+  assert.deepEqual((requests[0] as { suggestion?: unknown }).suggestion, { sessionId: "session-1", id: "suggestion-1" });
+
+  // A lane started from anywhere else — the modal's own New Agent Lane button, or a Factory follow-up — names no card.
+  const plain = drawn();
+  plain.onSubmitLane = (request) => void requests.push(request);
+  (plain as unknown as { prompt: string }).prompt = "Start something.";
+  submitForm(plain);
+  assert.equal(requests.length, 2);
+  assert.equal((requests[1] as { suggestion?: unknown }).suggestion, undefined);
+});

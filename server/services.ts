@@ -1137,6 +1137,9 @@ export const factoryRoutes = createFactoryRoutes({
     store: factoryStore,
     engine: factoryEngine,
   },
+  removeSuggestion: (sessionId, suggestionId) => {
+    taskSuggestions.remove(sessionId, suggestionId);
+  },
   draftSpec: draftFactorySpec,
   chief: factoryChief,
   memoryDir: () => FACTORY_MEMORY_DIR,

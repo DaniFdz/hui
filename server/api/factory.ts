@@ -640,6 +640,13 @@ export const FactoryLaneCreateResponse = Type.Object({
 }, { $id: "FactoryLaneCreateResponse" });
 export type FactoryLaneCreateResponse = Static<typeof FactoryLaneCreateResponse>;
 
+/** The pending `suggest_task` card a lane is started from: the conversation that holds it and the card's own id. */
+export const FactoryLaneSuggestion = Type.Object({
+  sessionId: Type.String(),
+  id: Type.String(),
+}, { $id: "FactoryLaneSuggestion" });
+export type FactoryLaneSuggestion = Static<typeof FactoryLaneSuggestion>;
+
 /** What `POST /__hui/factory/lanes` may carry. `prompt` is required unless `draftId` names a pending draft, which
  * fills what the request leaves out (the request's own fields win); an absent `cwd` is resolved by the engine from the
  * group's `factory.cwd`, then the group's `cwd`. An explicit `title` wins, and an omitted one is derived from the
@@ -650,6 +657,8 @@ export const FactoryCreateLaneRequest = Type.Object({
   cwd: Type.Optional(Type.String()),
   /** A pending draft to launch and claim; unknown is 404 and one already claimed or dismissed is 409. */
   draftId: Type.Optional(Type.String()),
+  /** The pending suggestion this lane was started from: once the lane runs, its card leaves that conversation. */
+  suggestion: Type.Optional(FactoryLaneSuggestion),
   group: Type.Optional(Type.String()),
   pipeline: Type.Optional(Type.String()),
   workerPool: Type.Optional(Type.String()),

@@ -7708,6 +7708,9 @@
         "draftId": {
           "type": "string"
         },
+        "suggestion": {
+          "$ref": "#/$defs/FactoryLaneSuggestion"
+        },
         "group": {
           "type": "string"
         },
@@ -9027,6 +9030,21 @@
         },
         "queued": {
           "type": "boolean"
+        }
+      }
+    },
+    "FactoryLaneSuggestion": {
+      "type": "object",
+      "required": [
+        "sessionId",
+        "id"
+      ],
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
         }
       }
     },
@@ -21462,6 +21480,7 @@
       "FactoryLaneResponse",
       "FactoryLaneStatus",
       "FactoryLaneSteerResponse",
+      "FactoryLaneSuggestion",
       "FactoryLaneSummary",
       "FactoryLaneTakeoverRequest",
       "FactoryLaneTakeoverResponse",
