@@ -384,6 +384,32 @@ test("buildAgentLoop draws every forward hand-off as a labelled transition with 
   assert.equal(loopedThen.loops[0]?.live, true, "the newly taken loop-back into Implement carries the moving light");
 });
 
+test("a custom stage id keeps the plain advance hand-off label instead of inheriting a built-in one", () => {
+  const base = makeLane();
+  const custom: FactoryLane = {
+    ...base,
+    status: "running",
+    currentStageId: "security-review",
+    pipeline: {
+      ...base.pipeline,
+      stages: [
+        { id: "planning-sync", skill: "custom-plan", maxRetries: 1 },
+        { id: "security-review", skill: "custom-review", maxRetries: 1 },
+      ],
+    },
+    stageRuns: [],
+    loopEvents: [],
+    loopCounts: {},
+    verdicts: [],
+    stageVisits: {},
+    stageTimeMs: {},
+    transitions: [{ id: "t-custom", from: "planning-sync", to: "security-review", label: "advance", count: 1 }],
+  };
+  const model = buildAgentLoop(custom, [], [], NOW);
+  assert.equal(model.edges[0]?.label, "advance");
+  assert.equal(model.edges[0]?.count, 1);
+});
+
 test("a spent loop budget keeps the settled pass's time and draws the retry as the next attempt, with no loop arc", () => {
   const card: FactoryDecision = {
     id: "d-budget",

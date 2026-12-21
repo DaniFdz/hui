@@ -1116,8 +1116,8 @@ shows `Closed <title>.`, the lane's row leaves Finished and it takes its place u
     memory notes and reported artifacts), timestamps, summary and failure; its hand-offs; and buttons that open its
     artifacts in the shared viewer below. Clicking any transition (forward hand-off, loop-back or retry) opens its
     hand-off card: what passed or why it looped back, the count and budget, the recorded loop reasons and the Leader's
-    verdicts. Every control is a button with `aria-expanded`, and Esc closes the open card from anywhere in the
-    diagram.
+    verdicts. State cards, transition controls and artifact tiles are buttons carrying `aria-expanded`; closing a
+    card restores focus to its opener, and Esc closes the open card from anywhere in the diagram.
   - **Layout and responsiveness.** A non-wrapping single row on desktop and landscape scrolls horizontally, with the
     arc stack underneath; on a portrait phone it stacks vertically with the arcs on the right and a wrapped loop list
     below. The viewport carries padding around the cards so their hover lift, focus ring and running glow are never

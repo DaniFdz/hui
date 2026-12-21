@@ -66,6 +66,11 @@ function verdictDecisionLabel(decision: FactoryVerdict["decision"]): string {
   }
 }
 
+/** A heading count that matches the capped list it labels: `12`, or `latest 10 of 12` when the list is trimmed. */
+function listCountLabel(total: number, shown: number): string {
+  return total <= shown ? String(total) : `latest ${shown} of ${total}`;
+}
+
 const checkCircleIcon = html`<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="10" opacity="0.16"/><path d="M9 12.5 11 14.5 15.5 9.5" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const failCircleIcon = html`<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="10" opacity="0.16"/><path d="m15 9-6 6m0-6 6 6" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/></svg>`;
 const waitCircleIcon = html`<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="10" opacity="0.18"/><path d="M12 8v4.5M12 16h.01" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/></svg>`;
@@ -112,6 +117,7 @@ export class FactoryAgentLoopElement extends HuiElement {
   #mediaQuery: MediaQueryList | undefined;
   #tickTimer: ReturnType<typeof setInterval> | undefined;
   #contextHideTimer: ReturnType<typeof setTimeout> | undefined;
+  #focusReturn: string | undefined;
 
   #onMediaChange = (): void => {
     this.vertical = this.#mediaQuery?.matches ?? false;
@@ -181,18 +187,60 @@ export class FactoryAgentLoopElement extends HuiElement {
     }
   }
 
-  #toggleStep(id: string): void {
+  #rememberFocus(selector: string): void {
+    this.#focusReturn = selector;
+  }
+
+  #restoreFocus(): void {
+    const selector = this.#focusReturn;
+    this.#focusReturn = undefined;
+    if (selector) this.#focusAfterUpdate(selector);
+  }
+
+  #focusAfterUpdate(selector: string): void {
+    void this.updateComplete.then(() => {
+      this.querySelector<HTMLElement>(selector)?.focus();
+    });
+  }
+
+  #clearDetails(): void {
+    this.selectedStepId = "";
     this.selectedEdgeId = "";
-    this.selectedStepId = this.selectedStepId === id ? "" : id;
+    this.selectedArtifactId = "";
+    this.hoveredContextStepId = "";
+    this.contextAnchor = undefined;
+    this.#restoreFocus();
+  }
+
+  #toggleStep(id: string): void {
+    if (this.selectedStepId === id) {
+      this.selectedStepId = "";
+      this.#restoreFocus();
+      return;
+    }
+    this.#rememberFocus(`[data-loop-step-id="${CSS.escape(id)}"]`);
+    this.selectedEdgeId = "";
+    this.selectedStepId = id;
   }
 
   #toggleEdge(id: string): void {
+    if (this.selectedEdgeId === id) {
+      this.selectedEdgeId = "";
+      this.#restoreFocus();
+      return;
+    }
+    this.#rememberFocus(`[data-edge-id="${CSS.escape(id)}"]`);
     this.selectedStepId = "";
-    this.selectedEdgeId = this.selectedEdgeId === id ? "" : id;
+    this.selectedEdgeId = id;
   }
 
   #toggleArtifact(id: string): void {
-    this.selectedArtifactId = this.selectedArtifactId === id ? "" : id;
+    if (this.selectedArtifactId === id) {
+      this.selectedArtifactId = "";
+      this.#focusAfterUpdate(`[data-artifact-id="${CSS.escape(id)}"]`);
+      return;
+    }
+    this.selectedArtifactId = id;
   }
 
   /** Opens a step's artifact in the viewer below the state machine, scrolling the viewer into view once it rendered. */
@@ -212,10 +260,9 @@ export class FactoryAgentLoopElement extends HuiElement {
     else if (event.key === "Home") targetIndex = 0;
     else if (event.key === "End") targetIndex = steps.length - 1;
     else if (event.key === "Escape") {
-      this.selectedStepId = "";
-      this.selectedEdgeId = "";
-      this.selectedArtifactId = "";
-      this.hoveredContextStepId = "";
+      event.preventDefault();
+      event.stopPropagation();
+      this.#clearDetails();
       return;
     }
     if (targetIndex === undefined || targetIndex === index) return;
@@ -477,7 +524,7 @@ export class FactoryAgentLoopElement extends HuiElement {
     const memoryNotes = manifest.memory_notes ?? [];
     const reportedArtifacts = manifest.artifacts ?? [];
     const hasDetails = checks.length + findings.length + escalations.length + followups.length + memoryNotes.length + reportedArtifacts.length > 0;
-    return html`<div class="factory-al__manifest" data-testid="factory-al-attempt-manifest" data-status=${manifest.status}>
+    return html`<div class="factory-al__manifest" data-testid="factory-al-attempt-manifest" data-manifest-attempt=${manifest.attempt} data-status=${manifest.status}>
       <div class="factory-al__manifest-head">
         <span class="factory-al__manifest-badge" data-status=${manifest.status}>state.yaml · ${manifest.status}</span>
         ${manifest.blocked_by ? html`<span class="factory-al__manifest-blocked"><strong>Blocked by</strong> ${manifest.blocked_by}</span>` : nothing}
@@ -592,7 +639,7 @@ export class FactoryAgentLoopElement extends HuiElement {
             ${step.contextPercent !== undefined ? html` · <span>${step.contextPercent}% context</span>` : nothing}
           </p>
         </div>
-        <button type="button" class="btn btn--sm btn--ghost" @click=${() => { this.selectedStepId = ""; }}>Close</button>
+        <button type="button" class="btn btn--sm btn--ghost" @click=${() => { this.selectedStepId = ""; this.#restoreFocus(); }}>Close</button>
       </div>
       ${facts.length > 0 ? html`<dl class="factory-al__facts">
         ${facts.map((fact) => html`<div><dt>${fact.label}</dt><dd>${fact.value}</dd></div>`)}
@@ -600,11 +647,11 @@ export class FactoryAgentLoopElement extends HuiElement {
       <p class="factory-al__detail-summary">${step.summary}</p>
       ${step.decision ? this.#renderStepDecision(step.decision) : nothing}
       ${step.verdicts.length > 0 ? html`<section class="factory-al__detail-section" data-testid="factory-al-step-verdicts">
-        <h5 class="factory-al__detail-heading">Leader verdicts <span>${step.verdicts.length}</span></h5>
+        <h5 class="factory-al__detail-heading">Leader verdicts <span>${listCountLabel(step.verdicts.length, 8)}</span></h5>
         ${this.#renderVerdictList(step.verdicts)}
       </section>` : nothing}
       <section class="factory-al__detail-section" data-testid="factory-al-step-attempts">
-        <h5 class="factory-al__detail-heading">Attempts <span>${step.attempts.length}</span></h5>
+        <h5 class="factory-al__detail-heading">Attempts <span>${listCountLabel(step.attempts.length, 10)}</span></h5>
         ${step.attempts.length > 0
           ? html`<ol class="factory-al__attempts">
               ${[...step.attempts].reverse().slice(0, 10).map((run) => this.#renderAttempt(run, now, this.decisions))}
@@ -616,7 +663,13 @@ export class FactoryAgentLoopElement extends HuiElement {
         <ul class="factory-al__handoffs">
           ${relatedEdges.map((edge) => html`<li>
             <button type="button" class="factory-al__handoff" data-edge-id=${edge.id}
-              @click=${() => { this.selectedStepId = ""; this.selectedEdgeId = edge.id; }}>
+              @click=${() => {
+                const selector = `[data-edge-id="${CSS.escape(edge.id)}"]`;
+                this.#rememberFocus(selector);
+                this.selectedStepId = "";
+                this.selectedEdgeId = edge.id;
+                this.#focusAfterUpdate(selector);
+              }}>
               <span class="factory-al__handoff-route">${edge.fromLabel} → ${edge.toLabel}</span>
               <span class="factory-al__handoff-label">${edge.label}</span>
               <strong>${edge.count > 0 ? `${edge.count}×` : "not taken"}</strong>
@@ -641,7 +694,7 @@ export class FactoryAgentLoopElement extends HuiElement {
     const answerOption = answer?.optionId ? decision.options.find((option) => option.id === answer.optionId) : undefined;
     const answerText = answerOption?.label ?? answer?.optionId ?? answer?.text;
     return html`<section class="factory-al__detail-section factory-al__step-decision" data-testid="factory-al-step-decision" data-status=${decision.status}>
-      <h5 class="factory-al__detail-heading">${open ? "Decision needed" : "Decision answered"} <span>${decision.kind}</span></h5>
+      <h5 class="factory-al__detail-heading">${open ? "Decision needed" : decision.status === "answered" ? "Decision answered" : "Decision dismissed"} <span>${decision.kind}</span></h5>
       <p class="factory-al__decision-headline">${decision.impact.headline}</p>
       ${decision.impact.detail ? html`<p class="factory-al__decision-detail">${decision.impact.detail}</p>` : nothing}
       ${decision.recommendation ? html`<p class="factory-al__decision-reco"><strong>Recommended</strong> ${decision.recommendation}</p>` : nothing}
@@ -667,7 +720,7 @@ export class FactoryAgentLoopElement extends HuiElement {
             ${edge.lastAt ? html` · <span>last ${formatStamp(edge.lastAt)}</span>` : nothing}
           </p>
         </div>
-        <button type="button" class="btn btn--sm btn--ghost" @click=${() => { this.selectedEdgeId = ""; }}>Close</button>
+        <button type="button" class="btn btn--sm btn--ghost" @click=${() => { this.selectedEdgeId = ""; this.#restoreFocus(); }}>Close</button>
       </div>
       ${edge.lastDetail ? html`<div class="factory-al__handoff-detail">
         <h5 class="factory-al__detail-heading">${detailTitle}</h5>
@@ -678,7 +731,7 @@ export class FactoryAgentLoopElement extends HuiElement {
         <ul class="factory-al__reasons">${edge.reasons.map((reason) => html`<li>${reason}</li>`)}</ul>
       </section>` : nothing}
       ${edge.verdicts.length > 0 ? html`<section class="factory-al__detail-section">
-        <h5 class="factory-al__detail-heading">Leader verdicts <span>${edge.verdicts.length}</span></h5>
+        <h5 class="factory-al__detail-heading">Leader verdicts <span>${listCountLabel(edge.verdicts.length, 8)}</span></h5>
         ${this.#renderVerdictList(edge.verdicts)}
       </section>` : nothing}
     </div>`;
@@ -699,7 +752,11 @@ export class FactoryAgentLoopElement extends HuiElement {
         </div>
         <div class="factory-al__viewer-actions">
           ${href ? html`<a class="btn btn--sm" href=${href} target="_blank" rel="noopener noreferrer">Open link</a>` : nothing}
-          <button type="button" class="btn btn--sm btn--ghost" @click=${() => { this.selectedArtifactId = ""; }}>Close</button>
+          <button type="button" class="btn btn--sm btn--ghost" @click=${() => {
+            const id = this.selectedArtifactId;
+            this.selectedArtifactId = "";
+            if (id) this.#focusAfterUpdate(`[data-artifact-id="${CSS.escape(id)}"]`);
+          }}>Close</button>
         </div>
       </div>
       <div class="factory-al__viewer-body">
@@ -731,11 +788,8 @@ export class FactoryAgentLoopElement extends HuiElement {
         if (event.key !== "Escape") return;
         if (!this.selectedStepId && !this.selectedEdgeId && !this.selectedArtifactId && !this.hoveredContextStepId) return;
         event.preventDefault();
-        this.selectedStepId = "";
-        this.selectedEdgeId = "";
-        this.selectedArtifactId = "";
-        this.hoveredContextStepId = "";
-        this.contextAnchor = undefined;
+        event.stopPropagation();
+        this.#clearDetails();
       }}>
       <header class="factory-al__head">
         <div class="factory-al__head-left">

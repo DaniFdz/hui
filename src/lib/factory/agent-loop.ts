@@ -1,8 +1,9 @@
 /**
- * Pure view model for the Task View's Agent Loop (AffectUI Agent Loop port): transforms one `FactoryLane`, its
- * `FactoryDecision[]`, and its `FactoryArtifact[]` into ordered step cards, counted loop-back arcs with reasons, and
- * step-linked artifact tiles. Cards keep fixed readable dimensions (horizontal scroll on landscape/desktop, vertical
- * stack on portrait/phone) with no wrapping or scale-shrinking.
+ * Pure view model for the Task View's Agent State Machine (AffectUI Agent State Machine port): transforms one
+ * `FactoryLane`, its `FactoryDecision[]`, and its `FactoryArtifact[]` into ordered step cards with stage config, loop
+ * budgets, verdicts and decisions; labelled forward hand-off edges and counted loop-back arcs with their details,
+ * reasons, verdicts and live-edge selection; and step-linked artifact tiles. Cards keep fixed readable dimensions
+ * (horizontal scroll on landscape/desktop, vertical stack on portrait/phone) with no wrapping or scale-shrinking.
  */
 import type {
   FactoryArtifact,
@@ -167,17 +168,20 @@ export function formatLoopDuration(ms: number | undefined): string {
   return `${hours}h ${String(remMin).padStart(2, "0")}m`;
 }
 
-/** What a forward hand-off from this stage communicates, in the built-in pipeline's own words; a custom stage keeps
- * the engine's plain `advance` label. */
+/** What a forward hand-off from this stage communicates, in the built-in pipeline's own words; every other stage
+ * keeps the engine's plain `advance` label. */
 function forwardEdgeLabel(stageId: string): string {
-  const token = stageId.toLowerCase();
-  if (token === "plan" || token.includes("plan")) return "plan ready";
-  if (token === "implement" || token === "impl" || token.includes("implement")) return "change ready";
-  if (token === "verify" || token === "qa" || token.includes("verify")) return "verified";
-  if (token === "review" || token.includes("review")) return "reviewed";
-  if (token === "pr") return "PR open";
-  if (token === "shepherd") return "handed off";
-  return "advance";
+  switch (stageId.toLowerCase()) {
+    case "plan": return "plan ready";
+    case "implement":
+    case "impl": return "change ready";
+    case "verify":
+    case "qa": return "verified";
+    case "review": return "reviewed";
+    case "pr": return "PR open";
+    case "shepherd": return "handed off";
+    default: return "advance";
+  }
 }
 
 function stageTools(stageId: string, skill: string): readonly string[] {

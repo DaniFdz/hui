@@ -60,7 +60,7 @@ test("the Task View renders minimal header, Task Decisions, Agent Loop, step-lin
   await expect(stepDetail).toContainText("2 / 3 used");
   await expect(screen.getByTestId("factory-al-step-decision")).toContainText("Both candidates pass");
   await expect(screen.getByTestId("factory-al-step-verdicts")).toContainText("Two checks red: the retry test and the reader swap.");
-  const manifest = screen.getByTestId("factory-al-attempt-manifest");
+  const manifest = screen.getByTestId("factory-al-attempt-manifest").first();
   await expect(manifest).toBeVisible();
   await expect(manifest).toContainText("Two checks red in the verify suite.");
   await expect(manifest).toContainText("npm test -- src/store.test.ts");
