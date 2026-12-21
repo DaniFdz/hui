@@ -8,9 +8,16 @@
  * artifact may instead name an item already in that store by its `/__hui/media/<id>/<name>` URL: the store then
  * reuses that one copy rather than staging a second.
  *
- * An upsert stages its file, resolves its url or validates its html before it merges, and the merge itself reads the
- * conversation's artifacts and writes them back without awaiting, so two upserts that overlap an await both keep
- * their artifact.
+ * An upsert accepts only what the acceptance rules allow: an id's kind never changes, a `pr` must be a GitHub pull
+ * request URL, a mermaid diagram must name a known diagram type, no second id may repeat a live artifact's URL
+ * identity or media SHA-256, `factory-` ids belong to the Factory mirror, and an operator-removed id is tombstoned
+ * against recreation (an agent's own removal is not). Records already in `artifacts.json` are grandfathered: they
+ * load as they are and only new upserts are validated. A media record keeps its file's SHA-256 so the duplicate
+ * check costs no read of its copy.
+ *
+ * An upsert stages its file, resolves its url, hashes media or validates its html before it merges, and the merge
+ * itself reads the conversation's artifacts and writes them back without awaiting, so two upserts that overlap an
+ * await both keep their artifact.
  */
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -18,8 +25,15 @@ import { dirname } from "node:path";
 import type { Artifact, ArtifactKind, ArtifactMedia, ArtifactSummary } from "../api/artifacts.ts";
 import { validateWidget, WIDGET_CODE_MAX_BYTES, WidgetInputError } from "../runtimes/widget-code.mjs";
 import {
+  artifactUrlIdentity,
+  canonicalGitHubPullUrl,
+  isReservedArtifactId,
+  mermaidDiagramType,
+} from "./artifact-rules.ts";
+import {
   isPresentedMediaUrl,
   presentedMediaFromUrl,
+  presentedMediaSha256,
   PresentedMediaInputError,
   stagePresentedMedia,
   type PresentedMedia,
@@ -51,6 +65,8 @@ export class ArtifactNotFoundError extends Error {
 type StoredFile = {
   version: 1;
   sessions: Record<string, Artifact[]>;
+  /** Ids the operator removed from each conversation: tombstones no upsert may recreate. Omitted when empty. */
+  removed?: Record<string, string[]>;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -131,6 +147,44 @@ function assertArtifactRoom(current: readonly Artifact[], existing: Artifact | u
   }
 }
 
+/** Refuses an upsert whose canonical URL another live artifact already shows, naming that artifact's id. */
+function assertUrlAvailable(current: readonly Artifact[], id: string, url: string): void {
+  const identity = artifactUrlIdentity(url);
+  const other = current.find((item) => item.id !== id && item.url !== undefined && artifactUrlIdentity(item.url) === identity);
+  if (other) {
+    throw new ArtifactInputError(`Artifact "${other.id}" already shows this URL. Update that artifact instead, or remove it first.`);
+  }
+}
+
+/** Refuses an upsert whose media file another live artifact already holds: the same staged copy or the same SHA-256. */
+function assertMediaAvailable(
+  current: readonly Artifact[],
+  id: string,
+  media: ArtifactMedia,
+  knownHash: (media: ArtifactMedia) => string | undefined,
+): void {
+  const other = current.find((item) => {
+    if (item.id === id || item.kind !== "media" || item.media === undefined) return false;
+    if (item.media.url === media.url) return true;
+    if (media.sha256 === undefined) return false;
+    return (item.media.sha256 ?? knownHash(item.media)) === media.sha256;
+  });
+  if (other) {
+    throw new ArtifactInputError(`Artifact "${other.id}" already holds this file. Update that artifact instead, or remove it first.`);
+  }
+}
+
+/** Refuses a mermaid body whose first real line names no diagram type mermaid knows. */
+function assertMermaidDiagramType(source: string): void {
+  if (mermaidDiagramType(source) !== undefined) return;
+  throw new ArtifactInputError("Mermaid content must start with a known diagram type (such as flowchart, sequenceDiagram or classDiagram).");
+}
+
+/** The agent's `artifact` tool never writes the Factory mirror's ids; the mirror's own upsert bypasses the tool. */
+function assertAgentArtifactId(id: string): void {
+  if (isReservedArtifactId(id)) throw new ArtifactInputError("`factory-` ids belong to the Factory mirror; choose another id.");
+}
+
 /** The presented-media URL a `media` upsert may carry instead of a local file: it must name a staged item, since
  * that address is the only one the store can reuse without copying. */
 function parseMediaUrl(raw: unknown): string {
@@ -141,44 +195,48 @@ function parseMediaUrl(raw: unknown): string {
   return value;
 }
 
-/** The await an upsert still owes for the conversation's artifacts as they stand: the local file a `media` artifact
- * would stage or the presented-media URL it would reuse, or the code an `html` artifact would validate. Both are
- * read from the caller's own params rather than from the list, so the result is kept and the merge that follows
- * never awaits. */
-type UpsertWork =
-  | { kind: "media"; url?: string; path?: string }
-  | { kind: "html"; title: string; code: string };
+/** The await a media upsert still owes for the conversation's artifacts as they stand: the presented-media URL it
+ * would resolve or the local file it would stage, or undefined when it owes none. A param that needs no awaiting is
+ * not work, a media url the conversation already shows is reused without resolving it, and a missing or refused field
+ * is left for the merge's own refusal to report. */
+type MediaWork = { url?: string; path?: string };
 
-/** What an upsert's awaits produced: the staged or reused media file and the validated html code, each keyed by the
- * input it came from, plus the presented-media URL a pass already failed to resolve so it is not looked up again. */
+/** What an upsert's awaits produced: the staged or reused media file and its SHA-256, the validated html code, the
+ * presented-media URL a pass already failed to resolve so it is not looked up again, and the media URL `sha256`
+ * belongs to (so a repeated pass does not read the file again and a changed payload is hashed afresh). */
 type UpsertStaged = {
   media?: ArtifactMedia;
+  sha256?: string;
+  hashedUrl?: string;
   missingUrl?: string;
   html?: { title: string; code: string };
 };
 
-/** The await a merge owes for `params` over `existing`, or undefined when it owes none: a param that needs no
- * awaiting is not work, a media url the conversation already shows is reused without resolving it, and a missing or
- * refused field is left for the merge's own refusal to report. */
-function pendingUpsertWork(params: Record<string, unknown>, existing: Artifact | undefined, staged: UpsertStaged): UpsertWork | undefined {
-  const kind = params["kind"] !== undefined ? parseKind(params["kind"]) : existing?.kind;
-  if (kind === "media") {
-    if (staged.media !== undefined) return undefined;
-    const url = params["url"] !== undefined ? parseMediaUrl(params["url"]) : undefined;
-    const rawPath = params["path"];
-    const path = typeof rawPath === "string" && rawPath.trim() !== "" ? rawPath.trim() : undefined;
-    if (url === undefined) return path === undefined ? undefined : { kind: "media", path };
-    // The conversation already shows this staged item: reuse it without asking the store again.
-    if (existing?.kind === "media" && existing.media?.url === url) return undefined;
-    if (staged.missingUrl !== url) return { kind: "media", url, ...(path !== undefined ? { path } : {}) };
-    // The url named nothing in the store: a path beside it still gives the artifact something to show.
-    return path === undefined ? undefined : { kind: "media", path };
-  }
-  if (kind === "html" && typeof params["content"] === "string") {
-    const title = params["title"] !== undefined ? parseTitle(params["title"]) : existing?.title;
-    return title ? { kind: "html", title, code: params["content"] } : undefined;
-  }
-  return undefined;
+function pendingMediaWork(params: Record<string, unknown>, existing: Artifact | undefined, staged: UpsertStaged): MediaWork | undefined {
+  if (staged.media !== undefined) return undefined;
+  const url = params["url"] !== undefined ? parseMediaUrl(params["url"]) : undefined;
+  const rawPath = params["path"];
+  const path = typeof rawPath === "string" && rawPath.trim() !== "" ? rawPath.trim() : undefined;
+  if (url === undefined) return path === undefined ? undefined : { path };
+  // The conversation already shows this staged item: reuse it without asking the store again.
+  if (existing?.kind === "media" && existing.media?.url === url) return undefined;
+  if (staged.missingUrl !== url) return { url, ...(path !== undefined ? { path } : {}) };
+  // The url named nothing in the store: a path beside it still gives the artifact something to show.
+  return path === undefined ? undefined : { path };
+}
+
+/** The html validation an upsert still owes, or undefined when the body it would validate is already validated. */
+function pendingHtmlWork(
+  kind: ArtifactKind | undefined,
+  params: Record<string, unknown>,
+  existing: Artifact | undefined,
+  staged: UpsertStaged,
+): { title: string; code: string } | undefined {
+  if (kind !== "html" || typeof params["content"] !== "string") return undefined;
+  const title = params["title"] !== undefined ? parseTitle(params["title"]) : existing?.title;
+  if (!title) return undefined;
+  if (staged.html?.title === title && staged.html.code === params["content"]) return undefined;
+  return { title, code: params["content"] };
 }
 
 export function artifactSummary(artifact: Artifact): ArtifactSummary {
@@ -195,15 +253,21 @@ export function artifactSummary(artifact: Artifact): ArtifactSummary {
   };
 }
 
+const MEDIA_SHA256 = /^[0-9a-f]{64}$/u;
+
 function sanitizeMedia(raw: unknown): ArtifactMedia | undefined {
   if (!isRecord(raw)) return undefined;
-  const { id, name, kind, mimeType, size, url, path } = raw;
+  const { id, name, kind, mimeType, size, url, path, sha256 } = raw;
   if (
     typeof id !== "string" || typeof name !== "string" || typeof mimeType !== "string" ||
     typeof size !== "number" || typeof url !== "string" ||
     !(kind === "image" || kind === "video" || kind === "audio" || kind === "file")
   ) return undefined;
-  return { id, name, kind, mimeType, size, url, ...(typeof path === "string" ? { path } : {}) };
+  return {
+    id, name, kind, mimeType, size, url,
+    ...(typeof path === "string" ? { path } : {}),
+    ...(typeof sha256 === "string" && MEDIA_SHA256.test(sha256) ? { sha256 } : {}),
+  };
 }
 
 function sanitizeArtifact(raw: unknown): Artifact | undefined {
@@ -238,6 +302,8 @@ export type ArtifactStoreOptions = {
   stageMedia?: (cwd: string, paths: readonly string[]) => Promise<PresentedMedia[]>;
   /** The staged item a presented-media URL names, or undefined when the store has no such item. */
   resolveMedia?: (url: string) => Promise<PresentedMedia | undefined>;
+  /** The SHA-256 of a media artifact's staged copy, or undefined when the copy cannot be read. */
+  hashMedia?: (media: ArtifactMedia) => Promise<string | undefined>;
 };
 
 export class ArtifactStore {
@@ -246,7 +312,12 @@ export class ArtifactStore {
   #now: () => Date;
   #stageMedia: (cwd: string, paths: readonly string[]) => Promise<PresentedMedia[]>;
   #resolveMedia: (url: string) => Promise<PresentedMedia | undefined>;
+  #hashMedia: (media: ArtifactMedia) => Promise<string | undefined>;
   #bySession = new Map<string, Artifact[]>();
+  /** Operator-removed ids per conversation: tombstones that refuse recreation until the conversation is deleted. */
+  #removed = new Map<string, Set<string>>();
+  /** SHA-256 per staged presented-media URL (`null` for a copy already found unreadable), so a pass hashes it once. */
+  #mediaHashes = new Map<string, string | null>();
   #writeChain: Promise<void> = Promise.resolve();
 
   constructor(options: ArtifactStoreOptions = {}) {
@@ -255,6 +326,7 @@ export class ArtifactStore {
     this.#now = options.now ?? (() => new Date());
     this.#stageMedia = options.stageMedia ?? ((cwd, paths) => stagePresentedMedia(cwd, paths));
     this.#resolveMedia = options.resolveMedia ?? ((url) => presentedMediaFromUrl(url));
+    this.#hashMedia = options.hashMedia ?? ((media) => presentedMediaSha256(media.url));
   }
 
   setChangeListener(listener: (sessionId: string) => void): void {
@@ -273,6 +345,7 @@ export class ArtifactStore {
     const parsed = JSON.parse(rawText) as unknown;
     if (!isRecord(parsed) || !isRecord(parsed["sessions"])) return;
     const loaded = new Map<string, Artifact[]>();
+    const hashes = new Map<string, string | null>();
     for (const [sessionId, list] of Object.entries(parsed["sessions"])) {
       if (!sessionId.trim() || !Array.isArray(list)) continue;
       const seen = new Set<string>();
@@ -284,16 +357,39 @@ export class ArtifactStore {
         valid.push(artifact);
       }
       if (valid.length) loaded.set(sessionId, valid.sort(compareArtifacts));
+      for (const artifact of valid) {
+        if (artifact.media?.sha256 !== undefined) hashes.set(artifact.media.url, artifact.media.sha256);
+      }
+    }
+    const removed = new Map<string, Set<string>>();
+    const storedRemoved = parsed["removed"];
+    if (isRecord(storedRemoved)) {
+      for (const [sessionId, list] of Object.entries(storedRemoved)) {
+        if (!sessionId.trim() || !Array.isArray(list)) continue;
+        const ids = new Set<string>();
+        for (const entry of list) {
+          if (typeof entry === "string" && ARTIFACT_ID.test(entry)) ids.add(entry);
+        }
+        // A live artifact always wins over a tombstone for the same id: only a removed id is blocked.
+        for (const artifact of loaded.get(sessionId) ?? []) ids.delete(artifact.id);
+        if (ids.size) removed.set(sessionId, ids);
+      }
     }
     this.#bySession = loaded;
+    this.#removed = removed;
+    this.#mediaHashes = hashes;
   }
 
   async #persist(): Promise<void> {
     const file = this.#file;
     if (!file) return;
+    const removed = [...this.#removed.entries()]
+      .filter(([, ids]) => ids.size > 0)
+      .map(([sessionId, ids]) => [sessionId, [...ids].sort()] as const);
     const snapshot: StoredFile = {
       version: 1,
       sessions: Object.fromEntries([...this.#bySession.entries()].map(([id, items]) => [id, [...items]])),
+      ...(removed.length ? { removed: Object.fromEntries(removed) } : {}),
     };
     const body = `${JSON.stringify(snapshot, null, 2)}\n`;
     this.#writeChain = this.#writeChain.catch(() => undefined).then(async () => {
@@ -319,36 +415,75 @@ export class ArtifactStore {
     return found;
   }
 
-  /** Create or update one artifact. Staging a media file, resolving a staged one and validating html code all await,
-   * and this conversation's artifacts can change while they do: a lane's screenshot mirror staging its file while a
-   * markdown mirror merges, or the conversation's own `artifact` call writes. So each pass reads the conversation's
-   * artifacts as they stand, does only the await that state still owes, and merges into the list it just read
-   * without awaiting — two upserts can never both merge into the same list and lose one. What a pass staged,
-   * resolved or validated is kept, so a file is staged once, a url resolved once and a body validated once. */
+  /** Create or update one artifact. Staging a media file, resolving a staged one, hashing media and validating html
+   * code all await, and this conversation's artifacts can change while they do: a lane's screenshot mirror staging
+   * its file while a markdown mirror merges, or the conversation's own `artifact` call writes. So each pass reads the
+   * conversation's artifacts as they stand, does only the await that state still owes, and merges into the list it
+   * just read without awaiting — two upserts can never both merge into the same list and lose one. What a pass
+   * staged, resolved, hashed or validated is kept, so a file is staged once, a url resolved once and a body
+   * validated once. */
   async upsert(sessionId: string, params: Record<string, unknown>, defaultCwd: string): Promise<{ artifact: Artifact; created: boolean }> {
     const id = parseId(params["id"]);
     const staged: UpsertStaged = {};
-    for (let pass = 0; pass < 4; pass += 1) {
+    for (let pass = 0; pass < 8; pass += 1) {
       const current = this.#bySession.get(sessionId) ?? [];
       const existing = current.find((item) => item.id === id);
+      // The operator's removal is a tombstone: the id never comes back while the conversation exists.
+      if (!existing && this.#removed.get(sessionId)?.has(id)) {
+        throw new ArtifactInputError(`The operator removed the artifact "${id}" from this conversation; choose a new id.`);
+      }
+      const kind = params["kind"] !== undefined ? parseKind(params["kind"]) : existing?.kind;
+      // An id names one thing: its kind is fixed once created, so its version history never switches payload shape.
+      if (existing && kind !== undefined && kind !== existing.kind) {
+        throw new ArtifactInputError(`Artifact "${id}" is ${existing.kind}; its kind cannot change. Use a new id for a ${kind} artifact.`);
+      }
       // The cap is refused here as well as read by the merge below, so a full conversation answers before staging a
       // file it would not keep; the pass that merges re-reads both.
       assertArtifactRoom(current, existing);
-      const work = pendingUpsertWork(params, existing, staged);
-      if (work?.kind === "media" && staged.media === undefined && (work.url !== undefined || work.path !== undefined)) {
-        if (work.url !== undefined) {
-          // A url the store has no item for is remembered so the next pass falls back to the path or refuses,
-          // instead of looking it up again on every pass.
-          const resolved = await this.#resolveMedia(work.url);
-          if (resolved !== undefined) staged.media = resolved;
-          else staged.missingUrl = work.url;
-        } else if (work.path !== undefined) {
-          staged.media = await this.#stageUpsertMedia(defaultCwd, work.path);
+      if (kind === "media") {
+        const work = pendingMediaWork(params, existing, staged);
+        if (work !== undefined) {
+          if (work.url !== undefined) {
+            // A url the store has no item for is remembered so the next pass falls back to the path or refuses,
+            // instead of looking it up again on every pass.
+            const resolved = await this.#resolveMedia(work.url);
+            if (resolved !== undefined) staged.media = resolved;
+            else staged.missingUrl = work.url;
+          } else if (work.path !== undefined) {
+            staged.media = await this.#stageUpsertMedia(defaultCwd, work.path);
+          }
+          continue;
         }
-        continue;
+        // The merge compares media by SHA-256 without awaiting, so read the incoming file's hash and every other
+        // media artifact's missing hash first; each read owes a fresh pass over the list.
+        const incoming = staged.media ?? existing?.media;
+        if (incoming !== undefined && staged.hashedUrl !== incoming.url) {
+          const known = incoming.sha256 ?? this.#mediaHashes.get(incoming.url);
+          if (typeof known === "string") {
+            staged.sha256 = known;
+            staged.hashedUrl = incoming.url;
+          } else if (known === null) {
+            staged.sha256 = undefined;
+            staged.hashedUrl = incoming.url;
+          } else {
+            staged.sha256 = await this.#rememberMediaHash(incoming);
+            staged.hashedUrl = incoming.url;
+            continue;
+          }
+        }
+        const owesHash = current.some((item) => item.kind === "media" && item.media !== undefined
+          && item.media.sha256 === undefined && !this.#mediaHashes.has(item.media.url));
+        if (owesHash) {
+          for (const item of current) {
+            if (item.kind !== "media" || item.media === undefined || item.media.sha256 !== undefined) continue;
+            if (!this.#mediaHashes.has(item.media.url)) await this.#rememberMediaHash(item.media);
+          }
+          continue;
+        }
       }
-      if (work?.kind === "html" && (staged.html?.title !== work.title || staged.html?.code !== work.code)) {
-        staged.html = { title: work.title, code: await this.#validateUpsertHtml(work.title, work.code) };
+      const htmlWork = pendingHtmlWork(kind, params, existing, staged);
+      if (htmlWork !== undefined) {
+        staged.html = { title: htmlWork.title, code: await this.#validateUpsertHtml(htmlWork.title, htmlWork.code) };
         continue;
       }
       const merged = this.#mergeUpsert(sessionId, id, params, current, existing, staged);
@@ -356,9 +491,24 @@ export class ArtifactStore {
       this.#onChange(sessionId);
       return merged;
     }
-    // Reaching this needs the conversation's artifacts to change under four consecutive passes, each naming a
-    // different kind for the same id. Refuse rather than stage again.
+    // Reaching this needs the conversation's artifacts to change under eight consecutive passes. Refuse rather than
+    // stage again.
     throw new ArtifactInputError("This conversation's artifacts changed while this one was being saved. Try again.");
+  }
+
+  /** The SHA-256 of one media copy, read once and remembered (a `null` entry for a copy that could not be read). */
+  async #rememberMediaHash(media: ArtifactMedia): Promise<string | undefined> {
+    const cached = this.#mediaHashes.get(media.url);
+    if (cached !== undefined) return cached ?? undefined;
+    let hash: string | undefined;
+    try { hash = await this.#hashMedia(media); } catch { hash = undefined; }
+    const normalized = typeof hash === "string" ? hash.toLowerCase() : undefined;
+    if (normalized !== undefined && MEDIA_SHA256.test(normalized)) {
+      this.#mediaHashes.set(media.url, normalized);
+      return normalized;
+    }
+    this.#mediaHashes.set(media.url, null);
+    return undefined;
   }
 
   async #stageUpsertMedia(defaultCwd: string, path: string): Promise<ArtifactMedia> {
@@ -407,13 +557,33 @@ export class ArtifactStore {
     let media: ArtifactMedia | undefined;
 
     if (kind === "pr" || kind === "link") {
-      if (params["url"] !== undefined) url = parseUrl(params["url"]);
-      else if (sameKind && existing?.url) url = existing.url;
-      else throw new ArtifactInputError(`A ${kind} artifact requires a valid http(s) url.`);
+      if (params["url"] !== undefined) {
+        const parsedUrl = parseUrl(params["url"]);
+        if (kind === "pr") {
+          const canonical = canonicalGitHubPullUrl(parsedUrl);
+          if (canonical === undefined) {
+            throw new ArtifactInputError("A pr artifact requires a GitHub pull request URL: https://github.com/<owner>/<repo>/pull/<number>.");
+          }
+          url = canonical;
+        } else {
+          url = parsedUrl;
+        }
+      } else if (sameKind && existing?.url) {
+        url = existing.url;
+      } else if (kind === "pr") {
+        throw new ArtifactInputError("A pr artifact requires a GitHub pull request URL: https://github.com/<owner>/<repo>/pull/<number>.");
+      } else {
+        throw new ArtifactInputError("A link artifact requires a valid http(s) url.");
+      }
     } else if (kind === "mermaid") {
-      if (params["content"] !== undefined) content = parseTextContent(params["content"], "Mermaid", ARTIFACT_LIMITS.mermaidBytes, stripMermaidFence);
-      else if (sameKind && existing?.content) content = existing.content;
-      else throw new ArtifactInputError("A mermaid artifact requires Mermaid diagram content.");
+      if (params["content"] !== undefined) {
+        content = parseTextContent(params["content"], "Mermaid", ARTIFACT_LIMITS.mermaidBytes, stripMermaidFence);
+        assertMermaidDiagramType(content);
+      } else if (sameKind && existing?.content) {
+        content = existing.content;
+      } else {
+        throw new ArtifactInputError("A mermaid artifact requires Mermaid diagram content.");
+      }
     } else if (kind === "markdown") {
       if (params["content"] !== undefined) content = parseTextContent(params["content"], "Markdown", ARTIFACT_LIMITS.markdownBytes);
       else if (sameKind && existing?.content) content = existing.content;
@@ -421,8 +591,8 @@ export class ArtifactStore {
     } else if (kind === "html") {
       if (params["content"] !== undefined) {
         if (typeof params["content"] !== "string") throw new ArtifactInputError("An html artifact requires string content.");
-        // The pass that reached this merge validated the body before it: `pendingUpsertWork` names any html body a
-        // merge still owes, so the code here is the validated one.
+        // As for html, the pass that reached this merge validated the body before it: `pendingHtmlWork` names any
+        // html body a merge still owes, so the code here is the validated one.
         content = staged.html?.code;
         if (content === undefined) throw new ArtifactInputError("An html artifact requires HTML or SVG fragment content.");
       } else if (sameKind && existing?.content) {
@@ -437,18 +607,39 @@ export class ArtifactStore {
         // The conversation already shows this staged item: reuse that copy rather than staging another.
         media = existing.media;
       } else if (url !== undefined) {
-        // As for html, the pass that reached this merge staged or resolved what `pendingUpsertWork` named.
+        // As for html, the pass that reached this merge staged or resolved what `pendingMediaWork` named.
         media = staged.media;
         if (media === undefined) throw new ArtifactInputError("Media file could not be staged.");
       } else if (rawPath !== undefined) {
         if (typeof rawPath !== "string" || !rawPath.trim()) throw new ArtifactInputError("path must be a non-empty local file path.");
-        // As for html, the pass that reached this merge staged the file `pendingUpsertWork` named.
+        // As for html, the pass that reached this merge staged the file `pendingMediaWork` named.
         media = staged.media;
         if (media === undefined) throw new ArtifactInputError("Media file could not be staged.");
       } else if (sameKind && existing?.media) {
         media = existing.media;
       } else {
         throw new ArtifactInputError("A media artifact requires a local file path (screenshot, image, video, audio or file) or an existing presented-media url.");
+      }
+    }
+    if (media !== undefined && staged.sha256 !== undefined && staged.hashedUrl === media.url) {
+      media = { ...media, sha256: staged.sha256 };
+    }
+
+    // Duplicates are refused against the conversation's live artifacts only: a tombstone keeps no payload claim.
+    // An edit that keeps the id's own payload is no new duplicate, so a grandfathered legacy duplicate stays editable.
+    if (url !== undefined) {
+      const previousUrl = existing?.url;
+      if (previousUrl === undefined || artifactUrlIdentity(previousUrl) !== artifactUrlIdentity(url)) {
+        assertUrlAvailable(current, id, url);
+      }
+    }
+    if (media !== undefined) {
+      const previous = existing?.media;
+      const previousSha256 = previous?.sha256 ?? (previous ? this.#mediaHashes.get(previous.url) ?? undefined : undefined);
+      const unchanged = previous !== undefined
+        && (previous.url === media.url || (media.sha256 !== undefined && previousSha256 === media.sha256));
+      if (!unchanged) {
+        assertMediaAvailable(current, id, media, (other) => other.sha256 ?? this.#mediaHashes.get(other.url) ?? undefined);
       }
     }
 
@@ -468,10 +659,13 @@ export class ArtifactStore {
 
     const next = [artifact, ...current.filter((item) => item.id !== id)].sort(compareArtifacts);
     this.#bySession.set(sessionId, next);
+    if (artifact.media?.sha256 !== undefined) this.#mediaHashes.set(artifact.media.url, artifact.media.sha256);
     return { artifact, created: !existing };
   }
 
-  async remove(sessionId: string, id: string): Promise<Artifact> {
+  /** Remove one artifact. The operator's removal (`tombstone: true`) remembers the id so no upsert can recreate it;
+   * the agent's own removal drops the record and leaves the id re-creatable. */
+  async remove(sessionId: string, id: string, options: { tombstone?: boolean } = {}): Promise<Artifact> {
     const cleanId = parseId(id);
     const current = this.#bySession.get(sessionId) ?? [];
     const found = current.find((item) => item.id === cleanId);
@@ -479,6 +673,11 @@ export class ArtifactStore {
     const next = current.filter((item) => item.id !== cleanId);
     if (next.length) this.#bySession.set(sessionId, next);
     else this.#bySession.delete(sessionId);
+    if (options.tombstone === true) {
+      const tombstones = this.#removed.get(sessionId) ?? new Set<string>();
+      tombstones.add(cleanId);
+      this.#removed.set(sessionId, tombstones);
+    }
     await this.#persist();
     this.#onChange(sessionId);
     return found;
@@ -488,6 +687,7 @@ export class ArtifactStore {
     let changed = false;
     for (const id of sessionIds) {
       if (this.#bySession.delete(id)) changed = true;
+      if (this.#removed.delete(id)) changed = true;
     }
     if (changed) await this.#persist();
   }
@@ -497,6 +697,12 @@ export class ArtifactStore {
     for (const id of [...this.#bySession.keys()]) {
       if (!validSessionIds.has(id)) {
         this.#bySession.delete(id);
+        changed = true;
+      }
+    }
+    for (const id of [...this.#removed.keys()]) {
+      if (!validSessionIds.has(id)) {
+        this.#removed.delete(id);
         changed = true;
       }
     }
@@ -519,6 +725,7 @@ export class ArtifactStore {
       };
     }
     if (action === "upsert") {
+      assertAgentArtifactId(parseId(params["id"]));
       const inline = params["inline"] === true;
       const { artifact, created } = await this.upsert(sessionId, params, defaultCwd);
       return {
@@ -528,7 +735,9 @@ export class ArtifactStore {
       };
     }
     if (action === "remove") {
-      const removed = await this.remove(sessionId, typeof params["id"] === "string" ? params["id"] : "");
+      const id = typeof params["id"] === "string" ? params["id"] : "";
+      assertAgentArtifactId(parseId(id));
+      const removed = await this.remove(sessionId, id);
       return { status: "removed", id: removed.id };
     }
     throw new ArtifactInputError("action must be one of: upsert, show, list, remove.");

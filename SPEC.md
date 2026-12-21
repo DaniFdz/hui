@@ -1861,6 +1861,26 @@ and are removed when their conversation is deleted; HTML artifacts use HUI's
 opaque-origin widget sandbox and syntax validation, and media artifacts stage a
 fresh copy into HUI's presented-media store on every upsert.
 
+The store accepts an `upsert` only when it meets these rules, and refuses
+anything else with a corrective error: an existing `id` keeps its kind; `pr`
+requires a GitHub pull-request URL (`https://github.com/<owner>/<repo>/pull/<n>`,
+with `http` and `www.` accepted and stored canonical) while `link` takes any
+http(s) URL; a `mermaid` artifact must start with a known diagram type (leading
+`%%` comments, `%%{ … }%%` directives and closed YAML front matter are skipped;
+parsing the diagram stays in the renderer); a second `id` may not repeat a live
+artifact's URL — GitHub pull and issue URLs compare as `owner/repo#n` with
+owner/repo lowercased and `www`/http/trailing paths ignored, other URLs as their
+`new URL` form — nor a media file's bytes (each media record carries its file's
+SHA-256, and an older record without one is hashed from its staged copy on first
+compare). Ids starting with `factory-` belong to the Factory mirror, and the
+agent tool refuses to upsert or remove them. The operator's removal tombstones
+the id (`removed` in `artifacts.json`), so no upsert can recreate it while the
+conversation exists; the agent's own `remove` leaves no tombstone and frees the
+id, URL and file again. The 30-artifact cap is shared by agent and mirror, and
+the mirror skips a record whose copy a duplicate or the cap would refuse.
+Records already stored in `artifacts.json` are grandfathered: they load as they
+are and only new upserts are validated.
+
 Agents are told to treat the panel as the operator's live view of the session:
 for work that takes more than a couple of steps the tool's guidance asks for a
 `status` markdown artifact with the goal, the plan and where the work stands,
