@@ -1,8 +1,11 @@
-/** The Software Factory records the shared tests and the fixture seed draw from: one lane waiting on a two-candidate decision, its artifacts, its follow-up and the crew the sidebar lists. */
+/** The Software Factory records the shared tests and the fixture seed draw from: one lane waiting on a two-candidate
+ * decision, one lane that finished and awaits a close, their artifacts, the follow-up and the crew the sidebar lists. */
 import type {
   FactoryArtifact,
   FactoryCrewResponse,
   FactoryDecision,
+  FactoryDraft,
+  FactoryDraftSummary,
   FactoryFollowup,
   FactoryLane,
   FactoryLaneSummary,
@@ -17,12 +20,46 @@ const AT = ago(30);
 /** The lane every factory test draws: plan done, verify waiting on the operator after two loop-backs. */
 export const LANE_ID = "lane-e2e";
 
+/** The finished lane the Control Room's Finished list offers to close. */
+export const FINISHED_LANE_ID = "lane-e2e-finished";
+
+/** The pending drafts the fixture seeds: one the test reviews and launches, and one it dismisses. */
+export const DRAFT_LAUNCH_ID = "draft-e2e-launch";
+export const DRAFT_DISMISS_ID = "draft-e2e-dismiss";
+
+/** A multi-paragraph spec longer than 240 characters so the Control Room row clips its preview while the dialog shows
+ * the full Markdown. */
+export const DRAFT_LAUNCH_SPEC = [
+  "# Harden the webhook retry loop",
+  "",
+  "Add exponential backoff with jitter when webhook delivery returns 429 or 5xx, cap attempts at five, and persist the final failure reason so operators can inspect dropped payloads without grepping gateway logs.",
+  "",
+  "Verify retry timing with a fake clock and confirm rollback notes stay accurate.",
+].join("\n");
+
+const DRAFT_PREVIEW_LIMIT = 240;
+
+/** One-line preview matching `draftPreview` on the gateway: whitespace collapsed and clipped at 240 characters. */
+function collapseDraftPreview(spec: string): string {
+  const collapsed = spec.replace(/\s+/gu, " ").trim();
+  if (collapsed.length <= DRAFT_PREVIEW_LIMIT) return collapsed;
+  return `${collapsed.slice(0, DRAFT_PREVIEW_LIMIT).trimEnd()}…`;
+}
+
 /** The inline SVG both the decision's screenshot evidence and the lane's screenshot artifact draw, so no test needs a
  * file on disk or a network image: the shared Artifacts renderer draws any `data:image/…` href as zoomable media. */
 const SCREENSHOT_SVG = "data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22520%22%20height%3D%22180%22%3E%3Crect%20width%3D%22520%22%20height%3D%22180%22%20fill%3D%22%23f6f8fa%22%2F%3E%3Crect%20x%3D%2216%22%20y%3D%2216%22%20width%3D%22488%22%20height%3D%2236%22%20rx%3D%226%22%20fill%3D%22%23ffffff%22%20stroke%3D%22%23d0d7de%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%2228%22%20width%3D%22120%22%20height%3D%2212%22%20rx%3D%223%22%20fill%3D%22%231f2328%22%2F%3E%3Crect%20x%3D%2216%22%20y%3D%2264%22%20width%3D%22488%22%20height%3D%2244%22%20rx%3D%226%22%20fill%3D%22%23ffffff%22%20stroke%3D%22%23d0d7de%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%2276%22%20width%3D%22220%22%20height%3D%2210%22%20rx%3D%223%22%20fill%3D%22%2357606a%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%2292%22%20width%3D%22300%22%20height%3D%228%22%20rx%3D%223%22%20fill%3D%22%238c959f%22%2F%3E%3Crect%20x%3D%2216%22%20y%3D%22120%22%20width%3D%22488%22%20height%3D%2244%22%20rx%3D%226%22%20fill%3D%22%23ffffff%22%20stroke%3D%22%23d0d7de%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%22132%22%20width%3D%22260%22%20height%3D%2210%22%20rx%3D%223%22%20fill%3D%22%2357606a%22%2F%3E%3Crect%20x%3D%2228%22%20y%3D%22148%22%20width%3D%22180%22%20height%3D%228%22%20rx%3D%223%22%20fill%3D%22%238c959f%22%2F%3E%3C%2Fsvg%3E";
 
-/** The Markdown a lane's `test-report` artifact carries, drawn by the shared Artifacts renderer. */
-const VERIFY_REPORT = "## Verify report\n\n- `npm test` passed\n- 2 checks green";
+/** The Markdown a lane's `test-report` artifact carries, drawn by the shared Artifacts renderer: a passing verify log
+ * whose prose names a TypeScript directive and a word an error heuristic would mistake for a verdict, like the real
+ * lane ca8fdd8b's report. */
+const VERIFY_REPORT = [
+  "## Verify report",
+  "",
+  "- `npm test`: Tests 26 passed (26), exit 0",
+  "- 2 checks green",
+  "- Type probe: tsc --noEmit --strict on a consumer.ts consumed all three @ts-expect-error directives, exit 0",
+].join("\n");
 
 /** The unified diff a lane's `diff` artifact carries: the renderer fences it as a `diff` code block. Exported so the
  * shared test can name the exact diff the block copies. */
@@ -108,6 +145,61 @@ export function factoryLaneSummary(overrides: Partial<FactoryLaneSummary> = {}):
   };
 }
 
+/** The finished lane: completed, nothing in hand, no card waiting on the operator and no checkout left on disk; its
+ * stamp is fresher than the waiting lane's, so the Finished list draws it first. */
+export function factoryFinishedLane(overrides: Partial<FactoryLane> = {}): FactoryLane {
+  return factoryLane({
+    id: FINISHED_LANE_ID,
+    title: "Close the old reader",
+    status: "completed",
+    currentStageId: undefined,
+    waitingDecisionId: undefined,
+    worktree: undefined,
+    pausedAt: undefined,
+    closedAt: undefined,
+    costUsd: 1.84,
+    leaderSessionId: "leader-e2e-finished",
+    stageRuns: [
+      { id: "run-finished-plan", laneId: FINISHED_LANE_ID, stageId: "plan", skill: "factory-plan", attempt: 1, status: "passed", startedAt: ago(40), endedAt: ago(38), durationMs: 120_000, summary: "Planned the reader swap" },
+      { id: "run-finished-implement", laneId: FINISHED_LANE_ID, stageId: "implement", skill: "factory-implement", attempt: 1, status: "passed", startedAt: ago(38), endedAt: ago(30), durationMs: 480_000, summary: "Removed the old reader" },
+      { id: "run-finished-verify", laneId: FINISHED_LANE_ID, stageId: "verify", skill: "factory-verify", attempt: 1, status: "passed", startedAt: ago(30), endedAt: ago(24), durationMs: 360_000, summary: "Every check green" },
+    ],
+    stageVisits: { plan: 1, implement: 1, verify: 1 },
+    loopCounts: {},
+    transitions: [{ id: "t-finished-verify", from: "implement", to: "verify", label: "advance", count: 1 }],
+    createdAt: ago(42),
+    updatedAt: ago(5),
+    ...overrides,
+  });
+}
+
+/** The finished lane as `GET /__hui/factory/state` lists it. */
+export function factoryFinishedLaneSummary(overrides: Partial<FactoryLaneSummary> = {}): FactoryLaneSummary {
+  const lane = factoryFinishedLane();
+  return {
+    id: lane.id,
+    title: lane.title,
+    group: lane.group,
+    repoDir: lane.repoDir,
+    cwd: lane.cwd,
+    pipelineName: lane.pipeline.name,
+    status: lane.status,
+    stageCount: lane.pipeline.stages.length,
+    loopCount: 0,
+    stageVisits: lane.stageVisits,
+    stageTimeMs: lane.stageTimeMs,
+    transitions: lane.transitions,
+    worker: lane.worker,
+    workerPool: lane.workerPool,
+    leaderSessionId: lane.leaderSessionId,
+    ...(lane.costUsd !== undefined ? { costUsd: lane.costUsd } : {}),
+    createdAt: lane.createdAt,
+    updatedAt: lane.updatedAt,
+    ...(lane.closedAt !== undefined ? { closedAt: lane.closedAt } : {}),
+    ...overrides,
+  };
+}
+
 /** The open card in the Decision Inbox: two candidates of a tier-2 Arena, each with its own proof. */
 export function factoryDecision(overrides: Partial<FactoryDecision> = {}): FactoryDecision {
   return {
@@ -173,14 +265,68 @@ export function factoryArtifacts(): FactoryArtifact[] {
   ];
 }
 
+/** One stored pending draft in `factory.json`, as `factory_dispatch` writes it and `GET /__hui/factory/drafts/:id`
+ * returns it. */
+export function factoryDraft(overrides: Partial<FactoryDraft> = {}): FactoryDraft {
+  return {
+    id: DRAFT_LAUNCH_ID,
+    title: "Harden the webhook retry loop",
+    spec: DRAFT_LAUNCH_SPEC,
+    group: "E2E Factory",
+    pipeline: "default-sdlc",
+    pool: "heavy",
+    status: "pending",
+    sourceSessionId: "sess-e2e-launch",
+    createdAt: ago(10),
+    updatedAt: ago(10),
+    ...overrides,
+  };
+}
+
+/** One pending draft as `GET /__hui/factory/state` lists it: clipped preview and no full spec. */
+export function factoryDraftSummary(overrides: Partial<FactoryDraftSummary> = {}): FactoryDraftSummary {
+  const draft = factoryDraft();
+  return {
+    id: draft.id,
+    title: draft.title,
+    preview: collapseDraftPreview(draft.spec),
+    group: draft.group,
+    ...(draft.pipeline !== undefined ? { pipeline: draft.pipeline } : {}),
+    ...(draft.pool !== undefined ? { pool: draft.pool } : {}),
+    ...(draft.sourceSessionId !== undefined ? { sourceSessionId: draft.sourceSessionId } : {}),
+    createdAt: draft.createdAt,
+    ...overrides,
+  };
+}
+
+/** The two pending drafts seeded in `factory.json`: distinct ids, titles, groups, pipelines, pools and source sessions,
+ * with the launch draft's spec long enough to prove preview clipping. */
+export function factorySeedDrafts(): FactoryDraft[] {
+  return [
+    factoryDraft(),
+    factoryDraft({
+      id: DRAFT_DISMISS_ID,
+      title: "Drop unused queue metrics",
+      spec: "# Drop unused queue metrics\n\nRemove the legacy queue-depth counters that no dashboard reads.",
+      group: "default",
+      pipeline: "quick-fix",
+      pool: "default",
+      sourceSessionId: "sess-e2e-dismiss",
+      createdAt: ago(15),
+      updatedAt: ago(15),
+    }),
+  ];
+}
+
 /** The whole factory as `GET /__hui/factory/state` answers it. */
 export function factoryState(overrides: Partial<FactoryStateResponse> = {}): FactoryStateResponse {
   return {
     revision: 7,
-    lanes: [factoryLaneSummary()],
+    lanes: [factoryLaneSummary(), factoryFinishedLaneSummary()],
     decisions: [factoryDecision()],
     followups: [factoryFollowup()],
-    counts: { lanes: 1, running: 0, waitingDecision: 1, paused: 0, openDecisions: 1, completed: 0, failed: 0, closed: 0 },
+    drafts: [],
+    counts: { lanes: 2, running: 0, waitingDecision: 1, paused: 0, openDecisions: 1, completed: 1, failed: 0, closed: 0 },
     ...overrides,
   };
 }

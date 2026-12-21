@@ -1,7 +1,7 @@
 /** The Software Factory engine against a temp ledger, fake sessions, git, worktrees, arena and clock: lane start,
  * the four validated tools and their refusals, operator controls, stall detection and crash recovery. */
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, test } from "vitest";
@@ -9,11 +9,13 @@ import { FactoryStore } from "./store.ts";
 import {
   FACTORY_IDLE_BUDGET_MS,
   FactoryWorktreeRiskError,
+  chooseLaneBaseRef,
   chooseLanePipeline,
   chooseLanePool,
   chooseLaneWorktree,
   composeRecoveryPrompt,
   createFactoryEngine,
+  leaderSessionTitle,
   storeArtifactKind,
   whenFactoryPreviewEnabled,
   type FactoryArenaPort,
@@ -30,17 +32,19 @@ import {
   type FactorySessionRecord,
   type FactoryFollowupPort,
 } from "./engine.ts";
-import { attemptOutputDir, laneSpecPath } from "./leader.ts";
+import { attemptOutputDir, composeNodeBrief, laneSpecPath } from "./leader.ts";
+import type { FactoryGitHubPort, FactoryGitHubActionResult } from "./github-actions.ts";
 import { stagePresentedMedia, type PresentedMedia } from "../agent-tools/presented-media.ts";
 import { collectFollowups } from "./followups.ts";
 import type { TaskSuggestion } from "../api/task-suggestions.ts";
 import { GROUP_PROJECT_MISSING } from "../sessions/group-session-defaults.ts";
 import { SessionBusyError } from "../sessions/live-sessions.ts";
 import type { FactoryLane } from "./state-machine.ts";
-import { FactoryValidationError } from "./state-machine.ts";
+import { FactoryValidationError, FACTORY_TITLE_LIMIT } from "./state-machine.ts";
 import type { FactoryLaneWorktreeInspection, FactoryWorktreeRisk } from "./worktrees.ts";
 import { normalizeSettings, type Settings } from "../hui-settings.ts";
 import type { SessionGroupConfig } from "../sessions/sessions.ts";
+import { SESSION_TITLE_MAX } from "../sessions/sessions.ts";
 import type { FactoryWorkerView } from "./worker-pools.ts";
 import type { runPiUtilityPrompt } from "../runtimes/pi.ts";
 
@@ -59,6 +63,8 @@ type SetupOptions = {
   groups?: SessionGroupConfig[];
   arena?: FactoryArenaPort;
   shepherd?: FactoryShepherdPort;
+  /** A real GitHub port for a test that wants one; the default answers what `gh` is told to and records every call. */
+  github?: FactoryGitHubPort;
   idleBudgetMs?: number;
   /** A real follow-up collection run through the injected port, so a test can prove what reaches the ledger. */
   onCollect?: (laneId: string, store: FactoryStore) => Promise<void>;
@@ -84,12 +90,17 @@ async function setup(options: SetupOptions = {}) {
   const store = new FactoryStore({ file: join(dir, "factory.json"), now, uuid });
 
   const prompts: Array<{ sessionId: string; text: string; delivery: FactorySessionDelivery }> = [];
+  const archived: string[] = [];
+  let archiveError: Error | undefined;
   const createLeaderCalls: Array<{ laneId: string; title: string; cwd: string; group: string; prompt: string }> = [];
   let leaderSeq = 0;
   let createLeaderError: Error | undefined;
+  let createLeaderGate: (() => Promise<void>) | undefined;
   let promptError: { sessionId?: string; error: Error } | undefined;
   const sessions: FactorySessionPort & {
     prompts: typeof prompts;
+    /** The leader conversations the engine asked the registry to archive. */
+    archived: typeof archived;
     /** Conversations with a run in flight: a delivery to one of them is queued behind that run. */
     busyIds: Set<string>;
     createLeaderCalls: typeof createLeaderCalls;
@@ -97,19 +108,27 @@ async function setup(options: SetupOptions = {}) {
     missingIds: Set<string>;
     records: Map<string, FactorySessionRecord>;
     setCreateLeaderError(error: Error | undefined): void;
+    setCreateLeaderGate(gate: (() => Promise<void>) | undefined): void;
     setPromptError(sessionId: string | undefined, error: Error | undefined): void;
+    setArchiveError(error: Error | undefined): void;
   } = {
     prompts,
+    archived,
     busyIds: new Set<string>(),
     createLeaderCalls,
     liveIds: new Set<string>(),
     missingIds: new Set<string>(),
     records: new Map<string, FactorySessionRecord>(),
     setCreateLeaderError(error) { createLeaderError = error; },
+    setCreateLeaderGate(gate) { createLeaderGate = gate; },
     setPromptError(sessionId, error) { promptError = error === undefined ? undefined : { ...(sessionId !== undefined ? { sessionId } : {}), error }; },
+    setArchiveError(error) { archiveError = error; },
     createLeader: async (input) => {
       createLeaderCalls.push(input);
+      if (createLeaderGate) await createLeaderGate();
       if (createLeaderError) throw createLeaderError;
+      // The real session boundary refuses a name over the registry's bound, so a title that overruns it fails here.
+      if (input.title.length > SESSION_TITLE_MAX) throw new Error(`Session name is at most ${SESSION_TITLE_MAX} characters.`);
       leaderSeq += 1;
       return { id: `leader-${leaderSeq}` };
     },
@@ -124,6 +143,10 @@ async function setup(options: SetupOptions = {}) {
     live: async (sessionId) => sessions.liveIds.has(sessionId),
     exists: async (sessionId) => !sessions.missingIds.has(sessionId),
     sessionOf: async (sessionId) => sessions.records.get(sessionId),
+    archive: async (sessionId) => {
+      archived.push(sessionId);
+      if (archiveError !== undefined) throw archiveError;
+    },
   };
 
   const commits: Array<{ cwd: string; message: string }> = [];
@@ -138,6 +161,8 @@ async function setup(options: SetupOptions = {}) {
   };
 
   const removed: Array<{ repository: string; path: string; branch: string; force?: boolean; keepBranch?: boolean }> = [];
+  /** Every `create` call's options, so a test can prove which base ref (if any) reached the worktrees port. */
+  const created: Array<{ repository: string; title: string; branchName?: string; baseRef?: string; branchPrefix?: string }> = [];
   const rolledBack: string[] = [];
   let inspectResult: FactoryLaneWorktreeInspection | undefined;
   let removeError: Error | undefined;
@@ -147,17 +172,20 @@ async function setup(options: SetupOptions = {}) {
   });
   const worktrees: FactoryWorktreePort & {
     removed: typeof removed;
+    created: typeof created;
     rolledBack: typeof rolledBack;
     setInspect(result: FactoryLaneWorktreeInspection | undefined): void;
     setRemoveError(error: Error | undefined): void;
     inspectOptions(options: { repository: string; path: string; branch: string }): FactoryLaneWorktreeInspection;
   } = {
     removed,
+    created,
     rolledBack,
     setInspect(result) { inspectResult = result; },
     setRemoveError(error) { removeError = error; },
     inspectOptions: cleanInspection,
     create: async (options) => {
+      created.push({ ...options });
       wtSeq += 1;
       const path = join(worktreesDir, `wt-${wtSeq}`);
       await mkdir(path, { recursive: true });
@@ -204,13 +232,25 @@ async function setup(options: SetupOptions = {}) {
     },
   };
 
+  const githubCalls: Array<{ action: "mark-ready" | "merge"; prUrl: string }> = [];
+  const githubResult: { value: FactoryGitHubActionResult | Error } = { value: { ok: true, state: "MERGED", draft: false, merged: true } };
+  const githubPort: FactoryGitHubPort = {
+    perform: async (input) => {
+      githubCalls.push({ ...input });
+      if (githubResult.value instanceof Error) throw githubResult.value;
+      return githubResult.value;
+    },
+  };
+
   const settings = options.settings ?? normalizeSettings({
     models: { routes: [{ name: "worker", model: "p/m" }, { name: "reviewer", model: "p/m" }] },
     labs: { factory: options.factoryPreview ?? true },
   });
 
   const skillCalls: Array<{ skill: string; repoDir: string }> = [];
-  let skillOverride: ((skill: string, repoDir: string) => { text: string; path: string } | undefined) | undefined;
+  let skillOverride:
+    | ((skill: string, repoDir: string) => { text: string; path: string } | undefined | Promise<{ text: string; path: string } | undefined>)
+    | undefined;
 
   const followupCollections: string[] = [];
   let followupError: Error | undefined;
@@ -232,12 +272,13 @@ async function setup(options: SetupOptions = {}) {
     run: (async () => "{}") as unknown as typeof runPiUtilityPrompt,
     readNodeSkill: async (skill, repoDir) => {
       skillCalls.push({ skill, repoDir });
-      if (skillOverride) return skillOverride(skill, repoDir);
+      if (skillOverride) return await skillOverride(skill, repoDir);
       return { text: `SKILL BODY ${skill}`, path: `/skills/${skill}/SKILL.md` };
     },
     readSessionGroups: async () => options.groups ?? [],
     ...(options.arena !== undefined ? { arena: options.arena } : { arena: arenaPort }),
     ...(options.shepherd !== undefined ? { shepherd: options.shepherd } : { shepherd: shepherdPort }),
+    ...(options.github !== undefined ? { github: options.github } : { github: githubPort }),
     followups: followupPort,
     // Screenshots are staged into a temporary media store, never the operator's real one.
     stageMedia: options.stageMedia ?? ((cwd, paths) => stagePresentedMedia(cwd, paths, join(dir, "presented-media"))),
@@ -262,7 +303,11 @@ async function setup(options: SetupOptions = {}) {
     clock += ms;
   }
 
-  function setSkills(fn: ((skill: string, repoDir: string) => { text: string; path: string } | undefined) | undefined): void {
+  function setSkills(
+    fn:
+      | ((skill: string, repoDir: string) => { text: string; path: string } | undefined | Promise<{ text: string; path: string } | undefined>)
+      | undefined,
+  ): void {
     skillOverride = fn;
   }
 
@@ -272,7 +317,7 @@ async function setup(options: SetupOptions = {}) {
 
   return {
     engine, store, dir, factoryDir, repoDir, worktreesDir, sessions, git, worktrees, timers, intervals, cleared,
-    arenaCalls, arenaResult, shepherdCalls, shepherdResult, shepherdPort, settings, skillCalls, prompts, commits, removed, rolledBack,
+    arenaCalls, arenaResult, shepherdCalls, shepherdResult, shepherdPort, githubCalls, githubResult, githubPort, settings, skillCalls, prompts, commits, removed, rolledBack,
     followupCollections, now, advanceClock, writePipeline, writeWorkers, setSkills, setFollowupError,
   };
 }
@@ -320,6 +365,29 @@ test("the pure resolvers pick the pipeline, pool and worktree with the documente
   assert.equal(chooseLaneWorktree({ pipeline: true, groupFactory: false }), false);
   assert.equal(chooseLaneWorktree({ pipeline: false, request: true }), false);
   assert.equal(chooseLaneWorktree({ pipeline: true, request: true }), true);
+
+  assert.equal(chooseLaneBaseRef({}), undefined);
+  assert.equal(
+    chooseLaneBaseRef({ request: "origin/main", group: "origin/release", repoDir: "/repo", groupRepoDir: "/repo" }),
+    "origin/main",
+    "the request's own base ref wins over the group's",
+  );
+  assert.equal(
+    chooseLaneBaseRef({ group: "origin/release", repoDir: "/repo", groupRepoDir: "/repo" }),
+    "origin/release",
+    "the group's stored base ref applies to its own directory",
+  );
+  assert.equal(
+    chooseLaneBaseRef({ group: "origin/release", repoDir: "/other", groupRepoDir: "/repo" }),
+    undefined,
+    "another directory takes no group base ref",
+  );
+  assert.equal(chooseLaneBaseRef({ group: "origin/release", repoDir: "/repo" }), undefined);
+  assert.equal(
+    chooseLaneBaseRef({ request: "  ", group: "origin/release", repoDir: "/repo", groupRepoDir: "/repo" }),
+    "origin/release",
+    "a blank request base ref names nothing",
+  );
 
   assert.equal(storeArtifactKind("spec"), "plan");
   assert.equal(storeArtifactKind("log"), "test-report");
@@ -374,8 +442,91 @@ test("starting a lane resolves its pipeline, pool and worker, records its leader
   assert.match(first.text, /SKILL BODY factory-implement/u);
   assert.match(first.text, new RegExp(laneSpecPath(harness.factoryDir, lane.id).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"));
   assert.match(first.text, /Route: worker/u);
+  // The brief arrives inside the leader-directed wrapper: this conversation leads the lane and delegates the node.
+  assert.match(first.text, /# Lane Leader: delegate stage implement \(factory-implement\), attempt 1/u);
+  assert.match(first.text, /not the node/u);
+  assert.match(first.text, /do not write the node's files/u);
+  assert.match(first.text, /spawn a fresh subagent with `sessions_spawn`/u);
+  assert.match(first.text, /Run it on `route: "worker"`\./u, "the wrapper names the route the node runs on");
+  assert.match(first.text, /End your turn after spawning/u, "the leader ends its turn and is woken by the completion event");
+  assert.equal(first.text.includes("Never end the turn"), false, "no wording holds the leader in the turn");
+  assert.match(first.text, /`factory_advance \{ lane, stage, reason \}`/u);
+  // The full node brief travels verbatim inside the wrapper, so the header cannot pass on its own.
+  const firstBrief = composeNodeBrief({
+    lane: { id: lane.id, title: "Group-bound lane", repoDir: harness.repoDir, cwd: lane.cwd, specPath: laneSpecPath(harness.factoryDir, lane.id) },
+    stage: { id: "implement", skill: "factory-implement", route: "worker" },
+    attempt: { number: 1, outputDir: attemptOutputDir(harness.factoryDir, lane.id, "implement", 1) },
+    skill: { text: "SKILL BODY factory-implement", path: "/skills/factory-implement/SKILL.md" },
+    reads: [],
+    route: "worker",
+  });
+  assert.ok(first.text.includes(firstBrief), "the delivered message carries the whole node brief verbatim");
+  assert.ok(first.text.includes(`# Node brief: implement (factory-implement) — lane ${lane.id} "Group-bound lane"`));
+  assert.match(first.text, /## Node skill\nSKILL BODY factory-implement/u);
   // The lane's spec file was written beside its artifacts.
   assert.equal((await harness.store.read()).lanes.length, 1);
+});
+
+test("an operator's per-node route override flows into the leader wrapper and the node brief", async () => {
+  const h = await setup({
+    settings: normalizeSettings({
+      models: { routes: [{ name: "worker", model: "p/m" }, { name: "reviewer", model: "p/m" }] },
+      labs: { factory: true },
+      factory: { nodeRoutes: { implement: "reviewer" } },
+    }),
+  });
+  await h.writePipeline("overridden", [
+    "name: overridden",
+    "worktree: false",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "    route: worker",
+    "",
+  ].join("\n"));
+  await startLane(h, { pipeline: "overridden", group: "default" });
+  const delivered = h.prompts[h.prompts.length - 1]!;
+  assert.match(delivered.text, /Run it on `route: "reviewer"`\./u, "the wrapper names the override, not the stage's own route");
+  assert.equal(delivered.text.includes('`route: "worker"`'), false, "the pipeline's route does not leak past the override");
+  assert.match(delivered.text, /Route: reviewer/u, "the node brief carries the overridden route");
+});
+
+/** A harness with one session group `ops` whose own directory is the lane's repository, and `baseRef` stored on it
+ * when a test gives one. The group is added after `setup` so it can name the harness's own resolved repository. */
+async function groupRepoHarness(baseRef: string | undefined): Promise<Harness> {
+  const groups: SessionGroupConfig[] = [];
+  const harness = await setup({ groups });
+  groups.push({ label: "ops", cwd: harness.repoDir, ...(baseRef !== undefined ? { baseRef } : {}) });
+  return harness;
+}
+
+test("a lane's worktree base is the request's, else the group's for its own directory, else nothing", async () => {
+  const fromGroup = await groupRepoHarness("origin/release");
+  await startLane(fromGroup, { group: "ops", worktree: true });
+  assert.equal(
+    fromGroup.worktrees.created.at(-1)?.baseRef,
+    "origin/release",
+    "the group's stored baseRef reaches the worktrees port when the lane is cut from the group's own directory",
+  );
+
+  const requested = await groupRepoHarness("origin/release");
+  await startLane(requested, { group: "ops", worktree: true, baseRef: "origin/main" });
+  assert.equal(requested.worktrees.created.at(-1)?.baseRef, "origin/main", "the request's baseRef beats the group's");
+
+  // A group's Git choices describe its own directory, so a lane cut from another folder takes neither base ref.
+  const elsewhere = await groupRepoHarness("origin/release");
+  await startLane(elsewhere, { group: "ops", worktree: true, cwd: elsewhere.dir });
+  const elsewhereCreate = elsewhere.worktrees.created.at(-1);
+  assert.ok(elsewhereCreate !== undefined, "the lane cut from another directory still created its worktree");
+  assert.equal(elsewhereCreate.baseRef, undefined, "another directory gets no group base ref");
+
+  const unnamed = await groupRepoHarness(undefined);
+  await startLane(unnamed, { group: "ops", worktree: true });
+  assert.equal(
+    unnamed.worktrees.created.at(-1) === undefined ? true : "baseRef" in unnamed.worktrees.created.at(-1)!,
+    false,
+    "neither layer naming one leaves the base to the worktrees layer, which cuts the lane from the remote default",
+  );
 });
 
 test("starting a lane cuts a worktree by default and rolls it back when the store refuses the lane", async () => {
@@ -464,6 +615,358 @@ test("a lane whose leader conversation cannot be started waits on an escalation 
   assert.match(card!.impact.detail, /leader conversation could not be started: the Durable store refused the conversation/u);
 });
 
+test("a lane titled at the Factory's own bound still opens a leader conversation the session registry accepts", async () => {
+  const h = await setup();
+  const title = "t".repeat(FACTORY_TITLE_LIMIT);
+  const started = await startLane(h, { title, worktree: false });
+  assert.equal(started.status, "running", "the long title does not cost the lane its leader");
+  assert.equal(started.title, title, "the lane keeps its own title");
+  assert.equal(started.leaderSessionId, "leader-1");
+  const leaderTitle = h.sessions.createLeaderCalls[0]!.title;
+  assert.ok(leaderTitle.length <= SESSION_TITLE_MAX, `${leaderTitle.length} characters exceeds the session bound`);
+  assert.ok(leaderTitle.startsWith("Factory lane: "), leaderTitle);
+  assert.ok(leaderTitle.endsWith("…"), "the whole name is clipped, prefix included");
+  assert.equal(leaderTitle.length, SESSION_TITLE_MAX, "the clip spends the bound rather than falling short");
+  assert.equal(leaderSessionTitle(title), leaderTitle);
+});
+
+test("answering the leader-failure card with retry opens the leader from the stage brief", async () => {
+  const h = await setup();
+  h.sessions.setCreateLeaderError(new Error("the Durable store refused the conversation"));
+  const started = await h.engine.startLane({ title: "Retry the leader", prompt: "Fix it.", cwd: h.repoDir, group: "default", worktree: false });
+  assert.equal(started.lane.status, "waiting_decision");
+  const card = (await h.store.read()).decisions.find((decision) => decision.laneId === started.lane.id)!;
+  assert.ok(card);
+
+  // A retry the session boundary still refuses escalates again rather than leaving the lane running and silent.
+  const refused = await h.engine.answerDecision(card.id, { optionId: "retry" });
+  assert.equal(refused.decision.status, "answered", "the answer itself is never lost");
+  assert.equal(refused.lane.status, "waiting_decision", "the lane is back on a card, not running with no leader");
+  assert.equal(refused.delivery?.delivered, false);
+  assert.match(refused.delivery?.error ?? "", /the Durable store refused the conversation/u);
+  assert.equal(h.sessions.createLeaderCalls.length, 2, "the retry tried to open the conversation again");
+  const retried = (await h.store.read()).decisions.find(
+    (decision) => decision.laneId === started.lane.id && decision.status === "open",
+  );
+  assert.ok(retried, "a fresh escalation card names the failure");
+  assert.equal(retried!.kind, "escalation");
+  assert.match(retried!.impact.detail, /leader conversation could not be started: the Durable store refused the conversation/u);
+  assert.equal(h.prompts.length, 0, "nothing was told to a conversation that does not exist");
+
+  // Once the conversation can be opened, the next retry opens it and delivers that stage's brief into it.
+  h.sessions.setCreateLeaderError(undefined);
+  const answered = await h.engine.answerDecision(retried!.id, { optionId: "retry" });
+  assert.equal(answered.lane.status, "running");
+  assert.equal(answered.lane.leaderSessionId, "leader-1", "the lane now has the leader it never had");
+  assert.deepEqual(answered.delivery, { delivered: true, sessionId: "leader-1" });
+  assert.equal(h.prompts.length, 1);
+  assert.equal(h.prompts[0]!.sessionId, "leader-1");
+  assert.match(h.prompts[0]!.text, /stage "plan", attempt 1/u);
+  assert.equal(h.sessions.createLeaderCalls.length, 3);
+  assert.equal(h.sessions.createLeaderCalls[2]!.prompt, h.prompts[0]!.text, "the leader opens on the brief it was delivered");
+});
+
+test("concurrent entries on a leaderless lane create one leader session and deduplicate identical failure cards", async () => {
+  // Part 1: two concurrent entries share a single createLeader call and one leaderSessionId.
+  const h = await setup();
+  h.sessions.setCreateLeaderError(new Error("initial store failure"));
+  const started = await h.engine.startLane({ title: "Concurrent leader", prompt: "Fix it.", cwd: h.repoDir, group: "default", worktree: false });
+  const card = (await h.store.read()).decisions.find((decision) => decision.laneId === started.lane.id)!;
+  assert.equal(h.sessions.createLeaderCalls.length, 1);
+
+  h.sessions.setCreateLeaderError(undefined);
+  let onEnteredCreateLeader!: () => void;
+  const enteredCreateLeader = new Promise<void>((resolve) => { onEnteredCreateLeader = resolve; });
+  let releaseCreateLeader!: () => void;
+  const createLeaderGate = new Promise<void>((resolve) => { releaseCreateLeader = resolve; });
+  h.sessions.setCreateLeaderGate(async () => {
+    onEnteredCreateLeader();
+    await createLeaderGate;
+  });
+
+  let onSecondBrief!: () => void;
+  const secondBrief = new Promise<void>((resolve) => { onSecondBrief = resolve; });
+  let skillReads = 0;
+  h.setSkills((skill) => {
+    skillReads += 1;
+    if (skillReads === 2) onSecondBrief();
+    return { text: `SKILL BODY ${skill}`, path: `/skills/${skill}/SKILL.md` };
+  });
+
+  const retryPromise = h.engine.answerDecision(card.id, { optionId: "retry" });
+  await enteredCreateLeader;
+  const concurrentEntry = h.engine.enterLane(started.lane.id, { reason: "decision" });
+  await secondBrief;
+  releaseCreateLeader();
+
+  const [answered, entered] = await Promise.all([retryPromise, concurrentEntry]);
+  assert.equal(h.sessions.createLeaderCalls.length, 2, "concurrent entries share one createLeader call");
+  assert.equal(answered.lane.status, "running");
+  assert.equal(answered.lane.leaderSessionId, "leader-1");
+  assert.equal(entered.sessionId, "leader-1");
+  assert.equal((await h.store.read()).lanes.find((each) => each.id === started.lane.id)?.leaderSessionId, "leader-1");
+
+  // Part 2: concurrent failures raise one open escalation card, while a retry after answering still raises a fresh one.
+  const h2 = await setup();
+  h2.sessions.setCreateLeaderError(new Error("store offline"));
+  const started2 = await h2.engine.startLane({ title: "Concurrent failure", prompt: "Fix it.", cwd: h2.repoDir, group: "default", worktree: false });
+  const card2 = (await h2.store.read()).decisions.find((decision) => decision.laneId === started2.lane.id)!;
+
+  let onEnteredFail!: () => void;
+  const enteredFail = new Promise<void>((resolve) => { onEnteredFail = resolve; });
+  let releaseFail!: () => void;
+  const failGate = new Promise<void>((resolve) => { releaseFail = resolve; });
+  h2.sessions.setCreateLeaderGate(async () => {
+    onEnteredFail();
+    await failGate;
+  });
+
+  let onSecondFailBrief!: () => void;
+  const secondFailBrief = new Promise<void>((resolve) => { onSecondFailBrief = resolve; });
+  let failSkillReads = 0;
+  h2.setSkills((skill) => {
+    failSkillReads += 1;
+    if (failSkillReads === 2) onSecondFailBrief();
+    return { text: `SKILL BODY ${skill}`, path: `/skills/${skill}/SKILL.md` };
+  });
+
+  const retryFail = h2.engine.answerDecision(card2.id, { optionId: "retry" });
+  await enteredFail;
+  const concurrentFail = h2.engine.enterLane(started2.lane.id, { reason: "decision" });
+  await secondFailBrief;
+  releaseFail();
+
+  await Promise.all([retryFail, concurrentFail]);
+  assert.equal(h2.sessions.createLeaderCalls.length, 2, "concurrent failing entries share one createLeader attempt");
+  const openAfterConcurrent = (await h2.store.read()).decisions.filter(
+    (decision) => decision.laneId === started2.lane.id && decision.status === "open",
+  );
+  assert.equal(openAfterConcurrent.length, 1, "identical concurrent failures deduplicate to one open escalation card");
+
+  // Answering that open card and failing again with the same message still raises a fresh escalation card.
+  h2.sessions.setCreateLeaderGate(undefined);
+  h2.setSkills(undefined);
+  await h2.engine.answerDecision(openAfterConcurrent[0]!.id, { optionId: "retry" });
+  const openAfterNextRetry = (await h2.store.read()).decisions.filter(
+    (decision) => decision.laneId === started2.lane.id && decision.status === "open",
+  );
+  assert.equal(openAfterNextRetry.length, 1, "answering the earlier card does not suppress a fresh escalation card");
+  assert.notEqual(openAfterNextRetry[0]!.id, openAfterConcurrent[0]!.id);
+});
+
+test("brief-composition failure on a leaderless lane in enterLane raises an escalation card", async () => {
+  const h = await setup();
+  h.sessions.setCreateLeaderError(new Error("store offline"));
+  const started = await h.engine.startLane({ title: "Brief failure", prompt: "Fix it.", cwd: h.repoDir, group: "default", worktree: false });
+  const card = (await h.store.read()).decisions.find((decision) => decision.laneId === started.lane.id)!;
+
+  h.sessions.setCreateLeaderError(undefined);
+  h.setSkills(() => { throw new Error("skill index corrupted"); });
+  const answered = await h.engine.answerDecision(card.id, { optionId: "retry" });
+  assert.equal(answered.lane.status, "waiting_decision", "a leaderless lane never stays running without a card");
+  assert.equal(answered.lane.leaderSessionId, undefined);
+  assert.equal(answered.delivery?.delivered, false);
+  assert.match(answered.delivery?.error ?? "", /skill index corrupted/u);
+  assert.equal(h.sessions.createLeaderCalls.length, 1, "createLeader was not called after brief composition failed");
+  const state = await h.store.read();
+  const freshCard = state.decisions.find((decision) => decision.laneId === started.lane.id && decision.status === "open");
+  assert.ok(freshCard);
+  assert.equal(freshCard!.kind, "escalation");
+  assert.match(freshCard!.impact.detail, /leader conversation could not be started: skill index corrupted/u);
+  assert.ok(state.artifacts.some((artifact) => artifact.kind === "note" && artifact.label === "Stage brief not delivered"));
+});
+
+test("closing a lane mid-leader-creation settles with an error instead of escaping setLeaderSession", async () => {
+  const h = await setup();
+  h.sessions.setCreateLeaderError(new Error("store offline"));
+  const started = await h.engine.startLane({ title: "Closed mid-start", prompt: "Fix it.", cwd: h.repoDir, group: "default", worktree: false });
+  const card = (await h.store.read()).decisions.find((decision) => decision.laneId === started.lane.id)!;
+
+  h.sessions.setCreateLeaderError(undefined);
+  let onEnteredCreateLeader!: () => void;
+  const enteredCreateLeader = new Promise<void>((resolve) => { onEnteredCreateLeader = resolve; });
+  let releaseCreateLeader!: () => void;
+  const createLeaderGate = new Promise<void>((resolve) => { releaseCreateLeader = resolve; });
+  h.sessions.setCreateLeaderGate(async () => {
+    onEnteredCreateLeader();
+    await createLeaderGate;
+  });
+
+  const retryPromise = h.engine.answerDecision(card.id, { optionId: "retry" });
+  await enteredCreateLeader;
+  await h.engine.closeLane(started.lane.id);
+  releaseCreateLeader();
+
+  const answered = await retryPromise;
+  assert.equal(answered.lane.status, "closed");
+  assert.equal(answered.lane.leaderSessionId, undefined);
+  assert.equal(answered.delivery?.delivered, false);
+  assert.match(answered.delivery?.error ?? "", /closed/iu);
+});
+
+test("resuming a paused leaderless lane opens its leader once its waiting card is answered", async () => {
+  const h = await setup();
+  h.sessions.setCreateLeaderError(new Error("store offline"));
+  const started = await h.engine.startLane({ title: "Resume leaderless", prompt: "Fix it.", cwd: h.repoDir, group: "default", worktree: false });
+  const card = (await h.store.read()).decisions.find((decision) => decision.laneId === started.lane.id)!;
+
+  // Pausing and resuming while the card is still open returns the lane to waiting_decision without starting a leader.
+  const paused = await h.engine.pauseLane(started.lane.id);
+  assert.equal(paused.status, "paused");
+  const stillWaiting = await h.engine.resumeLane(started.lane.id);
+  assert.equal(stillWaiting.status, "waiting_decision");
+  assert.equal(stillWaiting.leaderSessionId, undefined);
+  assert.equal(h.sessions.createLeaderCalls.length, 1);
+
+  // Answering the card while paused clears waitingDecisionId while keeping the lane paused; resuming then opens the leader.
+  await h.engine.pauseLane(started.lane.id);
+  const answeredWhilePaused = await h.engine.answerDecision(card.id, { optionId: "retry" });
+  assert.equal(answeredWhilePaused.lane.status, "paused");
+  assert.equal(answeredWhilePaused.lane.waitingDecisionId, undefined);
+  assert.equal(answeredWhilePaused.lane.leaderSessionId, undefined);
+  assert.equal(h.sessions.createLeaderCalls.length, 1);
+
+  h.sessions.setCreateLeaderError(undefined);
+  const resumed = await h.engine.resumeLane(started.lane.id);
+  assert.equal(resumed.status, "running");
+  assert.equal(resumed.leaderSessionId, "leader-1");
+  assert.equal(h.sessions.createLeaderCalls.length, 2);
+  assert.equal(h.prompts.length, 1);
+  assert.equal(h.prompts[0]!.sessionId, "leader-1");
+  assert.match(h.prompts[0]!.text, /stage "plan", attempt 1/u);
+});
+
+test("pausing or closing a leaderless lane while composing its brief skips createLeader and raises no escalation card", async () => {
+  // Part 1: pausing mid-brief stops cleanly without spawning a leader or raising an escalation card.
+  const h = await setup();
+  h.sessions.setCreateLeaderError(new Error("store offline"));
+  const started = await h.engine.startLane({ title: "Pause mid-brief", prompt: "Fix it.", cwd: h.repoDir, group: "default", worktree: false });
+  const card = (await h.store.read()).decisions.find((decision) => decision.laneId === started.lane.id)!;
+
+  h.sessions.setCreateLeaderError(undefined);
+  let onEnteredBrief!: () => void;
+  const enteredBrief = new Promise<void>((resolve) => { onEnteredBrief = resolve; });
+  let releaseBrief!: () => void;
+  const briefGate = new Promise<void>((resolve) => { releaseBrief = resolve; });
+  h.setSkills(async (skill) => {
+    onEnteredBrief();
+    await briefGate;
+    return { text: `SKILL BODY ${skill}`, path: `/skills/${skill}/SKILL.md` };
+  });
+
+  // Put the lane back to running with no leader by answering its card while gated on brief composition.
+  const retryPromise = h.engine.answerDecision(card.id, { optionId: "retry" });
+  await enteredBrief;
+  await h.engine.pauseLane(started.lane.id);
+  releaseBrief();
+
+  await retryPromise;
+  assert.equal(h.sessions.createLeaderCalls.length, 1, "createLeader is not called after the lane was paused");
+  assert.equal(h.prompts.length, 0, "no brief is delivered to a paused lane");
+  const pausedState = await h.store.read();
+  const pausedLane = pausedState.lanes.find((each) => each.id === started.lane.id)!;
+  assert.equal(pausedLane.status, "paused");
+  assert.equal(pausedLane.leaderSessionId, undefined);
+  assert.equal(
+    pausedState.decisions.filter((decision) => decision.laneId === started.lane.id && decision.status === "open").length,
+    0,
+    "pausing mid-brief raises no escalation card",
+  );
+
+  // Part 2: closing mid-brief returns an error from enterLane without calling createLeader or raising a card.
+  const h2 = await setup();
+  h2.sessions.setCreateLeaderError(new Error("store offline"));
+  const started2 = await h2.engine.startLane({ title: "Close mid-brief", prompt: "Fix it.", cwd: h2.repoDir, group: "default", worktree: false });
+  const card2 = (await h2.store.read()).decisions.find((decision) => decision.laneId === started2.lane.id)!;
+
+  h2.sessions.setCreateLeaderError(undefined);
+  let onEnteredBrief2!: () => void;
+  const enteredBrief2 = new Promise<void>((resolve) => { onEnteredBrief2 = resolve; });
+  let releaseBrief2!: () => void;
+  const briefGate2 = new Promise<void>((resolve) => { releaseBrief2 = resolve; });
+  h2.setSkills(async (skill) => {
+    onEnteredBrief2();
+    await briefGate2;
+    return { text: `SKILL BODY ${skill}`, path: `/skills/${skill}/SKILL.md` };
+  });
+
+  const retryPromise2 = h2.engine.answerDecision(card2.id, { optionId: "retry" });
+  await enteredBrief2;
+  await h2.engine.closeLane(started2.lane.id);
+  releaseBrief2();
+
+  const closedAnswer = await retryPromise2;
+  assert.equal(h2.sessions.createLeaderCalls.length, 1, "createLeader is not called after the lane was closed");
+  assert.equal(closedAnswer.lane.status, "closed");
+  assert.equal(closedAnswer.lane.leaderSessionId, undefined);
+  assert.equal(closedAnswer.delivery?.delivered, false);
+  assert.match(closedAnswer.delivery?.error ?? "", /closed/iu);
+  const closedState = await h2.store.read();
+  assert.equal(
+    closedState.decisions.filter((decision) => decision.laneId === started2.lane.id && decision.status === "open").length,
+    0,
+    "closing mid-brief raises no escalation card",
+  );
+});
+
+test("a late concurrent brief-composition failure does not knock a leader-backed running lane off running", async () => {
+  const h = await setup();
+  h.sessions.setCreateLeaderError(new Error("store offline"));
+  const started = await h.engine.startLane({ title: "Concurrent brief race", prompt: "Fix it.", cwd: h.repoDir, group: "default", worktree: false });
+  const card = (await h.store.read()).decisions.find((decision) => decision.laneId === started.lane.id)!;
+
+  h.sessions.setCreateLeaderError(undefined);
+  let onFirstBrief!: () => void;
+  const firstBrief = new Promise<void>((resolve) => { onFirstBrief = resolve; });
+  let releaseFirstBrief!: () => void;
+  const firstBriefGate = new Promise<void>((resolve) => { releaseFirstBrief = resolve; });
+  let onSecondBrief!: () => void;
+  const secondBrief = new Promise<void>((resolve) => { onSecondBrief = resolve; });
+  let releaseSecondBrief!: () => void;
+  const secondBriefGate = new Promise<void>((resolve) => { releaseSecondBrief = resolve; });
+
+  let skillCall = 0;
+  h.setSkills(async (skill) => {
+    skillCall += 1;
+    if (skillCall === 1) {
+      onFirstBrief();
+      await firstBriefGate;
+      return { text: `SKILL BODY ${skill}`, path: `/skills/${skill}/SKILL.md` };
+    }
+    onSecondBrief();
+    await secondBriefGate;
+    throw new Error("late brief failure");
+  });
+
+  // Both entries read the lane while it is running and leaderless.
+  const firstEntry = h.engine.answerDecision(card.id, { optionId: "retry" });
+  await firstBrief;
+  const secondEntry = h.engine.enterLane(started.lane.id, { reason: "decision" });
+  await secondBrief;
+
+  // Let the first entry finish and create the leader before the second entry's brief composition throws.
+  releaseFirstBrief();
+  const answered = await firstEntry;
+  assert.equal(answered.lane.status, "running");
+  assert.equal(answered.lane.leaderSessionId, "leader-1");
+
+  releaseSecondBrief();
+  const failedEntry = await secondEntry;
+  assert.equal(failedEntry.prompted, false);
+  assert.equal(failedEntry.error, "late brief failure");
+
+  // The stale failure must not move the healthy leader-backed lane to waiting_decision or raise an escalation card.
+  const state = await h.store.read();
+  const lane = state.lanes.find((each) => each.id === started.lane.id)!;
+  assert.equal(lane.status, "running");
+  assert.equal(lane.leaderSessionId, "leader-1");
+  assert.equal(
+    state.decisions.filter((decision) => decision.laneId === started.lane.id && decision.status === "open").length,
+    0,
+    "no escalation card is raised after the lane already has a leader",
+  );
+});
+
 test("a lane whose first brief the port refuses still starts and records the note", async () => {
   const h = await setup();
   h.sessions.setPromptError(undefined, new Error("the leader runtime would not start"));
@@ -518,6 +1021,23 @@ test("advanceStage commits, records the verdict, completes the stage and deliver
   assert.equal(lastPrompt.sessionId, leader);
   assert.match(lastPrompt.text, /stage "implement", attempt 1/u);
   assert.match(lastPrompt.text, /SKILL BODY factory-implement/u);
+  // The advance's next brief is delivered wrapped: the leader delegates instead of acting as the node.
+  assert.match(lastPrompt.text, /# Lane Leader: delegate stage implement \(factory-implement\), attempt 1/u);
+  assert.match(lastPrompt.text, /not the node/u);
+  assert.match(lastPrompt.text, /spawn a fresh subagent with `sessions_spawn`/u);
+  assert.match(lastPrompt.text, /Run it on `route: "worker"`\./u);
+  assert.match(lastPrompt.text, /`factory_advance \{ lane, stage, reason \}`/u);
+  assert.ok(
+    lastPrompt.text.includes(composeNodeBrief({
+      lane: { id: lane.id, title: "Fix the form", repoDir: h.repoDir, cwd: lane.cwd, specPath: laneSpecPath(h.factoryDir, lane.id) },
+      stage: { id: "implement", skill: "factory-implement", route: "worker" },
+      attempt: { number: 1, outputDir: attemptOutputDir(h.factoryDir, lane.id, "implement", 1) },
+      skill: { text: "SKILL BODY factory-implement", path: "/skills/factory-implement/SKILL.md" },
+      reads: [],
+      route: "worker",
+    })),
+    "the delivered advance brief is the whole node brief, verbatim",
+  );
 });
 
 test("advancing from a busy leader turn queues the next brief and settles the committed advance", async () => {
@@ -626,6 +1146,64 @@ test("advanceStage allows a missing state.yaml but refuses a malformed manifest 
   assert.equal((await h.store.read()).lanes[0]!.currentStageId, "implement");
 });
 
+test("advanceStage refuses a manifest whose plain scalar YAML cannot read, naming the file and the quoting rule", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const leader = leaderOf(lane);
+  // A failing check's ref holding `: ` was written unquoted: the parser cannot read it, and the refusal says to quote it.
+  const file = await writeManifest(h, lane, "plan", 1, [
+    "node: plan",
+    "attempt: 1",
+    "status: failed",
+    "summary: the check could not run",
+    "artifacts: []",
+    "checks:",
+    "  - cmd: vitest",
+    "    exit: 127",
+    "    ref: vitest: command not found",
+    "findings: []",
+    "escalations: []",
+    "followups: []",
+    "memory_notes: []",
+    "",
+  ].join("\n"));
+  const before = await h.store.read();
+  const refused = await h.engine.advanceStage(leader, { lane: lane.id, stage: "plan", reason: "Looks fine." });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, "invalid_manifest");
+  const error = refused.ok ? "" : refused.error;
+  assert.ok(error.startsWith(file), `the refusal names the manifest file: ${error}`);
+  assert.match(error, /invalid YAML/u);
+  assert.match(error, /may need quoting/u);
+  assert.match(error, /should be double-quoted/u);
+  assert.equal(h.commits.length, 0, "a refused manifest commits nothing");
+  const after = await h.store.read();
+  assert.equal(after.revision, before.revision, "a refusal changes no state");
+  assert.equal(after.lanes[0]!.verdicts.length, 0);
+  assert.equal(after.lanes[0]!.currentStageId, "plan");
+
+  // Quoting the same value is a manifest the gateway accepts, so the quoting rule is the whole difference.
+  await writeManifest(h, lane, "plan", 1, [
+    "node: plan",
+    "attempt: 1",
+    "status: failed",
+    "summary: the check could not run",
+    "artifacts: []",
+    "checks:",
+    "  - cmd: vitest",
+    "    exit: 127",
+    '    ref: "vitest: command not found"',
+    "findings: []",
+    "escalations: []",
+    "followups: []",
+    "memory_notes: []",
+    "",
+  ].join("\n"));
+  const accepted = await h.engine.advanceStage(leader, { lane: lane.id, stage: "plan", reason: "Quoted now." });
+  assert.equal(accepted.ok, true, "the quoted scalar is a manifest the gateway reads");
+  assert.equal((await h.store.read()).lanes[0]!.currentStageId, "implement");
+});
+
 test("advanceStage, loopBack and recordArtifact refuse unknown lanes, wrong callers and stale stages", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: false });
@@ -714,6 +1292,25 @@ test("loopBack counts the arc, records the verdict and prompts the target brief 
   assert.match(prompt.text, /login\.test\.ts failed/u);
   assert.match(prompt.text, /loop budget 1\/2/u);
   assert.match(prompt.text, /SKILL BODY factory-implement/u);
+  // The loop-back attempt's message is the leader directive too, carrying the node brief verbatim including its line.
+  assert.match(prompt.text, /# Lane Leader: delegate stage implement \(factory-implement\), attempt 2/u);
+  assert.match(prompt.text, /not the node/u);
+  assert.match(prompt.text, /spawn a fresh subagent with `sessions_spawn`/u);
+  assert.match(prompt.text, /`factory_advance \{ lane, stage, reason \}`/u);
+  assert.ok(
+    prompt.text.includes(composeNodeBrief({
+      lane: { id: lane.id, title: "Fix the form", repoDir: h.repoDir, cwd: lane.cwd, specPath: laneSpecPath(h.factoryDir, lane.id) },
+      stage: { id: "implement", skill: "factory-implement" },
+      attempt: { number: 2, outputDir: attemptOutputDir(h.factoryDir, lane.id, "implement", 2) },
+      skill: { text: "SKILL BODY factory-implement", path: "/skills/factory-implement/SKILL.md" },
+      reads: [],
+      loopBack: { fromStageId: "verify", fromAttempt: 1, reason: "login.test.ts failed: expected 200", count: 1, max: 2 },
+    })),
+    "the delivered loop-back brief is the whole node brief, verbatim, with its loop-back line",
+  );
+  // The loop pipeline names no route, so the wrapper tells the leader to omit `route` rather than invent one.
+  assert.match(prompt.text, /Omit the `route` argument so the subagent inherits your own model\./u);
+  assert.equal(prompt.text.includes('`route: "'), false, "the wrapper names no route for a stage the pipeline left unrouted");
 });
 
 test("a loop-back from a busy leader turn queues the target brief and settles the arc", async () => {
@@ -795,6 +1392,150 @@ test("loopBack refuses a stage with no arc as verdict_not_allowed and a spent bu
   assert.equal(card!.kind, "escalation");
   assert.match(card!.impact.detail, /used all 1 loop\(s\) back to "implement"/u);
   assert.equal(h2.prompts.length, promptsBefore, "the leader is not prompted with a new attempt");
+});
+
+test("a spent loop budget settles verify's pass and its card's retry opens the next attempt in its own directory", async () => {
+  const h = await setup();
+  await h.writePipeline("tight", [
+    "name: tight",
+    "worktree: false",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "  - id: verify",
+    "    skill: factory-verify",
+    "    loop_to: implement",
+    "    max_retries: 0",
+    "",
+  ].join("\n"));
+  const lane = await startLane(h, { pipeline: "tight", group: "default" });
+  const leader = leaderOf(lane);
+  await h.store.completeStage({ laneId: lane.id, stageId: "implement", outcome: "passed" });
+
+  // The first pass wrote its report and manifest into its own attempt directory.
+  const report1 = join(attemptOutputDir(h.factoryDir, lane.id, "verify", 1), "report.md");
+  await mkdir(attemptOutputDir(h.factoryDir, lane.id, "verify", 1), { recursive: true });
+  const reportText = "# Verify pass 1\n\nThe login test fails.\n";
+  await writeFile(report1, reportText, "utf8");
+  const manifestText = [
+    "node: verify",
+    "attempt: 1",
+    "status: failed",
+    "summary: the login test fails",
+    "checks:",
+    "  - cmd: npm test",
+    "    exit: 1",
+    "",
+  ].join("\n");
+  const manifest1 = await writeManifest(h, lane, "verify", 1, manifestText);
+
+  h.advanceClock(30_000);
+  const spent = await h.engine.loopBack(leader, { lane: lane.id, stage: "verify", reason: "Still failing." });
+  assert.equal(spent.ok, false);
+  assert.equal(spent.code, "budget_spent");
+  const decisionId = typeof spent.decisionId === "string" ? spent.decisionId : "";
+  assert.ok(decisionId, "a spent budget raises a card instead of looping");
+  const waitingState = await h.store.read();
+  const waiting = waitingState.lanes[0]!;
+  assert.equal(waiting.status, "waiting_decision");
+  const pass1 = waiting.stageRuns.filter((run) => run.stageId === "verify").at(-1)!;
+  assert.equal(pass1.attempt, 1);
+  assert.equal(pass1.status, "failed", "the pass that spent the budget is settled, not left open");
+  assert.ok(pass1.endedAt);
+  assert.ok((pass1.durationMs ?? 0) > 0, "the settled pass is timed");
+  assert.equal(waiting.stageTimeMs.verify, pass1.durationMs, "its time counts toward the stage's total");
+
+  // Answering the card's retry re-enters the stage as its next attempt, in its own attempt directory.
+  const promptsBefore = h.prompts.length;
+  await h.engine.answerDecision(decisionId, { optionId: "retry" });
+  assert.equal(h.prompts.length, promptsBefore + 1, "the leader is prompted with the next attempt's brief");
+  const prompt = h.prompts[h.prompts.length - 1]!;
+  assert.match(prompt.text, /stage "verify", attempt 2/u, "the re-entry is the stage's second attempt");
+  const attempt2Dir = attemptOutputDir(h.factoryDir, lane.id, "verify", 2);
+  assert.ok(prompt.text.includes(attempt2Dir), `the brief names the second attempt's output directory: ${attempt2Dir}`);
+  assert.ok(!prompt.text.includes(attemptOutputDir(h.factoryDir, lane.id, "verify", 1)));
+
+  // The first pass's own files are left exactly where they were written.
+  assert.equal(await readFile(report1, "utf8"), reportText);
+  assert.equal(await readFile(manifest1, "utf8"), manifestText);
+
+  const retried = await h.store.read();
+  const updated = retried.lanes[0]!;
+  const verifyRuns = updated.stageRuns.filter((run) => run.stageId === "verify");
+  assert.deepEqual(verifyRuns.map((run) => [run.attempt, run.status]), [[1, "failed"], [2, "running"]]);
+  assert.equal(updated.stageVisits.verify, 2);
+  assert.equal(updated.stageTimeMs.verify, pass1.durationMs, "answering the card accrues no time by itself");
+  assert.equal(updated.status, "running");
+
+  // The advance reads the running attempt's own manifest: the previous pass's is left malformed where it was written,
+  // and the second attempt has written none yet, which is allowed.
+  await writeFile(manifest1, "node: verify\nattempt: 1\nstatus: ok\nunknown_key: boom\n", "utf8");
+  await assert.rejects(readFile(join(attempt2Dir, "state.yaml"), "utf8"), { code: "ENOENT" });
+  const advanced = await h.engine.advanceStage(leader, { lane: lane.id, stage: "verify", reason: "The retry is green." });
+  assert.equal(advanced.ok, true, `the advance never reads the previous attempt's manifest: ${advanced.ok ? "" : advanced.error}`);
+  const completed = (await h.store.read()).lanes[0]!;
+  const settledRun = completed.stageRuns.filter((run) => run.stageId === "verify").at(-1)!;
+  assert.equal(settledRun.attempt, 2);
+  assert.equal(settledRun.status, "passed");
+  assert.equal(settledRun.manifest, undefined, "no manifest was read from the first attempt's directory");
+  assert.equal(completed.status, "completed", "the last stage passing completes the lane");
+});
+
+test("a paused lane's spent-budget card starts the next attempt when the lane is resumed", async () => {
+  const h = await setup();
+  await h.writePipeline("tight", [
+    "name: tight",
+    "worktree: false",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "  - id: verify",
+    "    skill: factory-verify",
+    "    loop_to: implement",
+    "    max_retries: 0",
+    "",
+  ].join("\n"));
+  const lane = await startLane(h, { pipeline: "tight", group: "default" });
+  const leader = leaderOf(lane);
+  await h.store.completeStage({ laneId: lane.id, stageId: "implement", outcome: "passed" });
+  h.advanceClock(45_000);
+  const spent = await h.engine.loopBack(leader, { lane: lane.id, stage: "verify", reason: "Still failing." });
+  assert.equal(spent.ok, false);
+  assert.equal(spent.code, "budget_spent");
+  const decisionId = typeof spent.decisionId === "string" ? spent.decisionId : "";
+  assert.ok(decisionId, "a spent budget raises a card instead of looping");
+  const pass1 = (await h.store.read()).lanes[0]!.stageRuns.filter((run) => run.stageId === "verify").at(-1)!;
+  assert.equal(pass1.status, "failed", "the pass that spent the budget is settled");
+  assert.ok((pass1.durationMs ?? 0) > 0, "the settled pass is timed");
+
+  // Pausing keeps the card and the settled pass, and answering the card while paused starts nothing.
+  const paused = await h.engine.pauseLane(lane.id);
+  assert.equal(paused.status, "paused");
+  const promptsBefore = h.prompts.length;
+  await h.engine.answerDecision(decisionId, { optionId: "retry" });
+  assert.equal(h.prompts.length, promptsBefore, "an answer never starts work in a paused lane");
+  const answered = (await h.store.read()).lanes[0]!;
+  assert.equal(answered.status, "paused");
+  assert.equal(answered.waitingDecisionId, undefined);
+  assert.equal(answered.stageRuns.filter((run) => run.stageId === "verify").length, 1, "no attempt started while paused");
+  assert.equal(answered.stageVisits.verify, 1);
+
+  // Resuming puts the lane back to work as the stage's next attempt, in its own attempt directory.
+  const resumed = await h.engine.resumeLane(lane.id);
+  assert.equal(resumed.status, "running");
+  assert.equal(h.prompts.length, promptsBefore + 1, "the resume prompts the leader with the next attempt's brief");
+  const brief = h.prompts[h.prompts.length - 1]!;
+  assert.equal(brief.sessionId, leader);
+  assert.match(brief.text, /stage "verify", attempt 2/u, "the resume starts the stage's second attempt");
+  const attempt2Dir = attemptOutputDir(h.factoryDir, lane.id, "verify", 2);
+  assert.ok(brief.text.includes(attempt2Dir), `the brief names the second attempt's output directory: ${attempt2Dir}`);
+  assert.ok(!brief.text.includes(attemptOutputDir(h.factoryDir, lane.id, "verify", 1)));
+  const running = (await h.store.read()).lanes[0]!;
+  const verifyRuns = running.stageRuns.filter((run) => run.stageId === "verify");
+  assert.deepEqual(verifyRuns.map((run) => [run.attempt, run.status]), [[1, "failed"], [2, "running"]]);
+  assert.equal(running.stageVisits.verify, 2);
+  assert.equal(running.stageTimeMs.verify, pass1.durationMs, "the resumed lane counts no time of its own");
+  assert.equal(running.currentStageStartedAt, verifyRuns.at(-1)!.startedAt, "the stage's clock moved to the new attempt");
 });
 
 test("recordArtifact maps the six YAML kinds, keeps paths inside the checkout and refuses paths outside", async () => {
@@ -1192,6 +1933,16 @@ test("operator controls: pause, resume, steer and takeover", async () => {
   assert.equal(h.prompts.length, promptsWhilePaused + 1, "resuming re-enters the leader from the ledger");
   assert.match(h.prompts[h.prompts.length - 1]!.text, /stage "plan", attempt 1/u);
 
+  // The engine still returns the raw node brief on the entry; only what the leader receives carries the wrapper.
+  const reentered = await h.engine.enterLane(lane.id, { reason: "resume" });
+  const rawBrief = reentered.brief;
+  assert.ok(rawBrief !== undefined, "entering a running lane reports the brief it composed");
+  assert.ok(rawBrief.startsWith("# Node brief:"), "the entry carries the raw node brief");
+  assert.equal(rawBrief.includes("# Lane Leader"), false, "the entry's brief is not the leader wrapper");
+  const delivered = h.prompts[h.prompts.length - 1]!.text;
+  assert.match(delivered, /# Lane Leader: delegate stage plan \(factory-plan\), attempt 1/u);
+  assert.ok(delivered.includes(rawBrief), "the delivered message wraps that same node brief verbatim");
+
   // Steering is one prompt into the conversation and writes no ledger state.
   const beforeSteer = await h.store.read();
   const steered = await h.engine.steerLane(lane.id, "Check the failing login test first.");
@@ -1214,6 +1965,30 @@ test("operator controls: pause, resume, steer and takeover", async () => {
   await assert.rejects(() => h.engine.takeoverLane(leaderless.id), /no leader session/u);
   await assert.rejects(() => h.engine.steerLane(leaderless.id, "hello"), /no leader session/u);
   await assert.rejects(() => h.engine.steerLane(lane.id, "   "), /needs text/u);
+});
+
+test("takeover opens a worker session the lane spawned and refuses a session the lane never held", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  h.sessions.records.set("worker-1", { parentId: leader, createdAt: new Date(0).toISOString() });
+  h.sessions.records.set("nested-1", { parentId: "worker-1", createdAt: new Date(0).toISOString() });
+  h.sessions.records.set("foreign-1", { parentId: "another-leader" });
+  h.sessions.records.set("loop-a", { parentId: "loop-b" });
+  h.sessions.records.set("loop-b", { parentId: "loop-a" });
+
+  const nested = await h.engine.takeoverLane(lane.id, { sessionId: "nested-1" });
+  assert.equal(nested.sessionId, "nested-1", "a worker below a worker is still the lane's");
+  assert.deepEqual(nested.target, { kind: "session", id: "nested-1" });
+  assert.equal(nested.lane.status, "paused", "taking a worker over pauses the lane too");
+
+  await assert.rejects(() => h.engine.takeoverLane(lane.id, { sessionId: "foreign-1" }), /not a worker on this lane/u);
+  await assert.rejects(() => h.engine.takeoverLane(lane.id, { sessionId: "nobody" }), /not a worker on this lane/u);
+  await assert.rejects(() => h.engine.takeoverLane(lane.id, { sessionId: "loop-a" }), /not a worker on this lane/u,
+    "a cycle in the parent links is refused instead of looping");
+
+  const blank = await h.engine.takeoverLane(lane.id, { sessionId: "  " });
+  assert.equal(blank.sessionId, leader, "a blank session id takes over the leader's own conversation");
 });
 
 test("resuming a lane whose brief the port refuses keeps it running and notes the failure instead of throwing", async () => {
@@ -1297,6 +2072,71 @@ test("closing a lane behind the dirty guard refuses, raises one card and removes
   assert.equal(failedCleanup.cleanup?.error, "Could not delete branch");
 
   await assert.rejects(() => h.engine.closeLane("missing", {}), /Unknown factory lane/u);
+});
+
+test("closing a lane archives its leader conversation, and an archive that fails still closes it", async () => {
+  // A close commits the ledger first, then archives the leader conversation in the session registry.
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const leader = leaderOf(lane);
+  const closed = await h.engine.closeLane(lane.id, {});
+  assert.equal(closed.kind, "closed");
+  assert.deepEqual(h.sessions.archived, [leader], "the leader conversation is archived once, never deleted");
+
+  // A session port that offers no archive at all still closes the lane and records no note about it.
+  const unport = await setup();
+  const plain = await startLane(unport, { worktree: undefined });
+  delete unport.sessions.archive;
+  const plainClosed = await unport.engine.closeLane(plain.id, {});
+  assert.equal(plainClosed.kind, "closed");
+  const plainState = await unport.store.read();
+  assert.equal(plainState.artifacts.some((artifact) => artifact.label === "Leader session left unarchived"), false,
+    "a host with no archive has nothing to record");
+
+  // A lane with no leader session archives nothing.
+  const leaderless = await setup();
+  const bare = await leaderless.store.createLane({
+    title: "No leader yet", prompt: "x", repoDir: leaderless.repoDir, cwd: leaderless.repoDir,
+    pipeline: { name: "one", worktree: false, stages: [{ id: "plan", skill: "factory-plan", maxRetries: 1 }] },
+  });
+  const bareClosed = await leaderless.engine.closeLane(bare.id, {});
+  assert.equal(bareClosed.kind, "closed");
+  assert.deepEqual(leaderless.sessions.archived, [], "a lane with no leader session archives nothing");
+
+  // An archive that throws leaves the lane closed and records the conversation and the error as a lane note.
+  const failing = await setup();
+  const noted = await startLane(failing, { worktree: undefined });
+  const notedLeader = leaderOf(noted);
+  failing.sessions.setArchiveError(new Error("the session registry is read-only"));
+  const stillClosed = await failing.engine.closeLane(noted.id, {});
+  assert.equal(stillClosed.kind, "closed", "a refused archive never undoes a close that committed");
+  assert.equal(stillClosed.kind === "closed" ? stillClosed.lane.status : "", "closed");
+  const notedState = await failing.store.read();
+  const note = notedState.artifacts.find((artifact) => artifact.kind === "note" && artifact.label === "Leader session left unarchived");
+  assert.ok(note, "the conversation left unarchived is recorded as a lane note");
+  assert.ok((note.content ?? "").includes(notedLeader), "the note names the leader conversation");
+  assert.match(note.content ?? "", /the session registry is read-only/u);
+
+  // A guarded refusal that closed nothing archives nothing; the forced close that follows archives it.
+  const guarded = await setup();
+  const dirty = await startLane(guarded, { worktree: undefined });
+  const checkout = dirty.worktree!;
+  guarded.worktrees.setInspect({
+    path: checkout.path,
+    branch: checkout.branch,
+    repository: checkout.repository,
+    dirty: true,
+    changedFiles: ["src/login.ts"],
+    unpushedCommits: 0,
+    risks: ["dirty"],
+  });
+  const risk = await guarded.engine.closeLane(dirty.id, {});
+  assert.equal(risk.kind, "risk");
+  assert.deepEqual(guarded.sessions.archived, [], "a refusal that closed nothing archives nothing");
+  guarded.worktrees.setInspect(undefined);
+  const forced = await guarded.engine.closeLane(dirty.id, { force: true });
+  assert.equal(forced.kind, "closed");
+  assert.deepEqual(guarded.sessions.archived, [leaderOf(dirty)], "the forced close archives the leader conversation too");
 });
 
 test("a closed lane whose checkout is gone retries idempotently without the guard refusing its kept branch", async () => {
@@ -1556,6 +2396,7 @@ test("answering an escalation card with abort closes the lane under the same wor
     return true;
   });
   assert.equal(h.removed.length, 0, "a refused abort removes nothing");
+  assert.deepEqual(h.sessions.archived, [], "a refused abort archives nothing");
   const refusedState = await h.store.read();
   const refusedLane = refusedState.lanes.find((each) => each.id === lane.id)!;
   assert.equal(refusedLane.closedAt, undefined, "the lane is not closed");
@@ -1578,6 +2419,7 @@ test("answering an escalation card with abort closes the lane under the same wor
   assert.equal(h.removed[0]!.keepBranch, true, "a lane that opened no pull request keeps its branch");
   assert.equal(h.removed[0]!.force, false);
   assert.equal(h.prompts.length, promptsBefore, "no leader prompt for a closing lane");
+  assert.deepEqual(h.sessions.archived, [leaderOf(lane)], "the abort archives the lane's leader conversation as the close route does");
   const closedState = await h.store.read();
   const note = closedState.artifacts.find((artifact) => artifact.kind === "note" && artifact.label === "Lane closed");
   assert.ok(note, "the dismissal is recorded in the ledger");
@@ -1979,4 +2821,183 @@ test("a lane's repository directory comes from the request, then the group's fac
     (error: unknown) => error instanceof Error && error.message === GROUP_PROJECT_MISSING,
   );
   assert.equal((await h3.store.read()).lanes.length, 0, "no lane is recorded for a group that names no directory");
+});
+
+const PR_URL = "https://github.com/acme/widgets/pull/42";
+
+/** Raises the card a shepherd stage raises for a merge: its approving option names the GitHub action it stands for. */
+async function raisePullRequestCard(
+  h: Harness,
+  lane: FactoryLane,
+  action: "mark-ready" | "merge",
+): Promise<{ id: string }> {
+  return await h.store.raiseDecision({
+    laneId: lane.id,
+    kind: "escalation",
+    impact: { headline: "Merge the pull request?", detail: "The checks are green and the diff is the verified one." },
+    options: [
+      { id: "approve-merge", label: "Approve and merge", recommended: true, action },
+      { id: "keep-waiting", label: "Keep waiting" },
+    ],
+  });
+}
+
+test("answering a merge card merges the lane's pull request and sends no stage brief", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  const card = await raisePullRequestCard(h, lane, "merge");
+  const promptsBefore = h.prompts.length;
+
+  const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
+  assert.deepEqual(h.githubCalls, [{ action: "merge", prUrl: PR_URL }]);
+  assert.deepEqual(answered.action, {
+    action: "merge", ok: true, prUrl: PR_URL, pullRequest: "acme/widgets#42", state: "MERGED", draft: false, merged: true,
+  });
+  assert.equal(answered.decision.status, "answered");
+  assert.equal(answered.lane.status, "running");
+  assert.equal(answered.delivery?.delivered, false, "no stage brief is delivered for a merged pull request");
+  assert.match(answered.delivery?.error ?? "", /merged: the lane closes when its shepherd watcher reports the merge/u);
+  assert.equal(h.prompts.length, promptsBefore, "the leader conversation is told nothing about a done lane");
+  const note = (await h.store.read()).artifacts.find((each) => each.kind === "note" && each.label === "Merged acme/widgets#42 on GitHub");
+  assert.ok(note, "the action's outcome is kept in the lane");
+  assert.match(note!.content ?? "", /approve-merge/u);
+  assert.match(note!.content ?? "", /GitHub reports MERGED/u);
+});
+
+test("answering a mark-ready card marks it ready and still briefs the leader", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  const card = await raisePullRequestCard(h, lane, "mark-ready");
+  h.githubResult.value = { ok: true, state: "OPEN", draft: false, merged: false };
+  const promptsBefore = h.prompts.length;
+
+  const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
+  assert.deepEqual(h.githubCalls, [{ action: "mark-ready", prUrl: PR_URL }]);
+  assert.equal(answered.action?.ok, true);
+  assert.equal(answered.action?.merged, false);
+  assert.equal(answered.action?.draft, false);
+  assert.equal(answered.delivery?.delivered, true, "the lane resumes as usual");
+  assert.equal(h.prompts.length, promptsBefore + 1);
+  const note = (await h.store.read()).artifacts.find((each) => each.kind === "note" && each.label === "Marked acme/widgets#42 ready for review on GitHub");
+  assert.ok(note);
+});
+
+test("a refused GitHub write is reported and noted, and the lane resumes as usual", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  const card = await raisePullRequestCard(h, lane, "merge");
+  h.githubResult.value = { ok: false, error: "Pull request acme/widgets#42 is not mergeable: the base branch policy prohibits the merge.", state: "OPEN", draft: false, merged: false };
+  const promptsBefore = h.prompts.length;
+
+  const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
+  assert.equal(answered.decision.status, "answered", "the answer stands whatever GitHub said");
+  assert.equal(answered.action?.ok, false);
+  assert.match(answered.action?.error ?? "", /not mergeable/u);
+  assert.equal(answered.delivery?.delivered, true, "the lane is not left waiting on a write GitHub refused");
+  assert.equal(h.prompts.length, promptsBefore + 1);
+  const note = (await h.store.read()).artifacts.find((each) => each.kind === "note" && each.label === "GitHub action did not go through: merge");
+  assert.ok(note);
+  assert.match(note!.content ?? "", /base branch policy prohibits the merge/u);
+});
+
+test("a GitHub port that throws is reported as a failed action, never a failed answer", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  const card = await raisePullRequestCard(h, lane, "merge");
+  h.githubResult.value = new Error("gh is not installed");
+
+  const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
+  assert.equal(answered.decision.status, "answered");
+  assert.equal(answered.action?.ok, false);
+  assert.equal(answered.action?.error, "gh is not installed");
+  assert.equal(answered.delivery?.delivered, true);
+});
+
+test("a resend of the same answer runs the GitHub action once", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  const card = await raisePullRequestCard(h, lane, "merge");
+  h.githubResult.value = { ok: true, state: "OPEN", draft: false, merged: false };
+
+  await h.engine.answerDecision(card.id, { optionId: "approve-merge", requestId: "r-1" });
+  const resent = await h.engine.answerDecision(card.id, { optionId: "approve-merge", requestId: "r-1" });
+  assert.equal(h.githubCalls.length, 1, "the store replayed the answer, so nothing ran twice");
+  assert.equal(resent.action, undefined);
+  assert.equal(resent.decision.status, "answered");
+});
+
+test("a card without a GitHub action runs nothing, and a lane with no pull request refuses the action with the reason", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const plain = await h.store.raiseDecision({
+    laneId: lane.id,
+    kind: "escalation",
+    impact: { headline: "Use the helper?", detail: "Two shapes are defensible." },
+    options: [{ id: "retry", label: "Retry the stage", recommended: true }],
+  });
+  const answeredPlain = await h.engine.answerDecision(plain.id, { optionId: "retry" });
+  assert.equal(h.githubCalls.length, 0, "an option with no action never reaches GitHub");
+  assert.equal(answeredPlain.action, undefined);
+
+  const card = await raisePullRequestCard(h, lane, "merge");
+  const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
+  assert.equal(h.githubCalls.length, 0, "a lane with no pull request recorded has nothing to ask GitHub about");
+  assert.equal(answered.action?.ok, false);
+  assert.match(answered.action?.error ?? "", /no pull request recorded/u);
+  const note = (await h.store.read()).artifacts.find((each) => each.kind === "note" && each.label === "GitHub action did not go through: merge");
+  assert.ok(note);
+  assert.match(note!.content ?? "", /no pull request recorded/u);
+});
+
+test("a card answered while the lane is paused still runs its GitHub action and leaves the lane paused", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  const card = await raisePullRequestCard(h, lane, "merge");
+  await h.engine.pauseLane(lane.id);
+  h.githubResult.value = { ok: true, state: "OPEN", draft: false, merged: false };
+
+  const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
+  assert.equal(h.githubCalls.length, 1, "the operator's answer is the go-ahead whether or not the lane is paused");
+  assert.equal(answered.action?.ok, true);
+  assert.equal(answered.lane.status, "paused");
+});
+
+test("factory_escalate carries an option's GitHub action onto the card and refuses one it does not know", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  const params = {
+    lane: lane.id,
+    stage: "plan",
+    tier: 3,
+    title: "Merge the pull request?",
+    question: "The checks are green and the diff is the verified one. Merge it?",
+    recommendation: "Answer the approving option: the gateway merges it on GitHub.",
+  };
+  const refused = await h.engine.escalate(leader, {
+    ...params,
+    options: [{ id: "approve-merge", label: "Approve and merge", recommended: true, action: "squash" }],
+  });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, "invalid_request");
+  assert.match(refused.error ?? "", /action must be one of mark-ready, merge/u);
+
+  const raised = await h.engine.escalate(leader, {
+    ...params,
+    options: [
+      { id: "approve-merge", label: "Approve and merge", recommended: true, action: "merge" },
+      { id: "keep-waiting", label: "Keep waiting" },
+    ],
+  });
+  assert.equal(raised.ok, true);
+  const card = (await h.store.read()).decisions.find((each) => each.id === raised.decisionId);
+  assert.ok(card);
+  assert.equal(card!.options[0]!.action, "merge");
+  assert.equal(card!.options[1]!.action, undefined);
 });

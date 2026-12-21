@@ -6,9 +6,11 @@ import { GatewayHttpError } from "../api/gateway-error.ts";
 import type {
   FactoryAnswerDecisionRequest, FactoryAnswerDecisionResponse, FactoryArtifact, FactoryAssignFollowupRequest, FactoryChiefContext,
   FactoryChiefResponse, FactoryCloseLaneResponse, FactoryCreateLaneRequest,
-  FactoryCrewResponse, FactoryDecision, FactoryDraftSpecResponse, FactoryFollowup, FactoryFollowupAssignResponse,
+  FactoryCrewResponse, FactoryDecision, FactoryDraft, FactoryDraftResponse, FactoryDraftSpecResponse,
+  FactoryDraftSummary, FactoryFollowup, FactoryFollowupAssignResponse,
   FactoryFollowupResponse, FactoryLane, FactoryLaneCreateResponse, FactoryLaneResponse, FactoryLaneSteerResponse,
-  FactoryLaneSummary, FactoryLaneTakeoverResponse, FactoryPipelineInfo, FactoryProjectMemoryResponse,
+  FactoryLaneSummary, FactoryLaneTakeoverResponse, FactoryLaneWorkersResponse, FactoryPipelineInfo,
+  FactoryProjectMemoryResponse,
   FactoryStateResponse, FactoryWorkerPool, FactoryWorkerPoolListResponse, FactoryWorkerSelection,
   FactoryWorktreeInspection,
 } from "../api/schema/factory.ts";
@@ -40,8 +42,11 @@ function harness() {
   const resume = spy<FactoryLaneResponse>();
   const steer = spy<FactoryLaneSteerResponse>();
   const takeover = spy<FactoryLaneTakeoverResponse>();
+  const laneWorkers = spy<FactoryLaneWorkersResponse>();
   const answer = spy<FactoryAnswerDecisionResponse>();
   const compile = spy<FactoryDraftSpecResponse>();
+  const fetchDraft = spy<FactoryDraftResponse>();
+  const dismissDraft = spy<FactoryDraftResponse>();
   const promote = spy<FactoryFollowupResponse>();
   const dismiss = spy<FactoryFollowupResponse>();
   const assign = spy<FactoryFollowupAssignResponse>();
@@ -61,8 +66,11 @@ function harness() {
     resumeLane: resume.fn,
     steerLane: steer.fn,
     takeoverLane: takeover.fn,
+    fetchLaneWorkers: laneWorkers.fn,
     answerDecision: answer.fn,
     compileDraftSpec: compile.fn,
+    fetchDraft: fetchDraft.fn,
+    dismissDraft: dismissDraft.fn,
     promoteFollowup: promote.fn,
     dismissFollowup: dismiss.fn,
     assignFollowup: assign.fn,
@@ -75,12 +83,12 @@ function harness() {
     fetchMemory: memory.fn,
   } as unknown as FactoryControllerDeps;
   const controller = new FactoryController(host, () => flags.shown, () => flags.enabled, deps);
-  const spies = [state, laneRead, create, close, pause, resume, steer, takeover, answer, compile, promote, dismiss,
-    assign, pipelines, pools, savePools, select, chief, crew, memory];
+  const spies = [state, laneRead, create, close, pause, resume, steer, takeover, laneWorkers, answer, compile, fetchDraft,
+    dismissDraft, promote, dismiss, assign, pipelines, pools, savePools, select, chief, crew, memory];
   const total = () => spies.reduce((count, each) => count + each.calls.length, 0);
   return {
-    controller, host, flags, state, laneRead, create, close, pause, resume, steer, takeover, answer, compile, promote,
-    dismiss, assign, pipelines, pools, savePools, select, chief, crew, memory, total,
+    controller, host, flags, state, laneRead, create, close, pause, resume, steer, takeover, laneWorkers, answer, compile,
+    fetchDraft, dismissDraft, promote, dismiss, assign, pipelines, pools, savePools, select, chief, crew, memory, total,
   };
 }
 
@@ -124,9 +132,22 @@ function followup(id: string, patch: Partial<FactoryFollowup> = {}): FactoryFoll
   };
 }
 
+function draftSummary(id: string, patch: Partial<FactoryDraftSummary> = {}): FactoryDraftSummary {
+  return {
+    id, title: `Draft ${id}`, preview: "Do the drafted work.", group: "proj", createdAt: NOW, ...patch,
+  };
+}
+
+function draftRecord(id: string, patch: Partial<FactoryDraft> = {}): FactoryDraft {
+  return {
+    id, title: `Draft ${id}`, spec: "# Spec\n\nDo the drafted work.", group: "proj", pipeline: "default-sdlc",
+    pool: "quiet", status: "pending", sourceSessionId: "s1", createdAt: NOW, updatedAt: NOW, ...patch,
+  };
+}
+
 function snapshot(revision: number, patch: Partial<FactoryStateResponse> = {}): FactoryStateResponse {
   return {
-    revision, lanes: [], decisions: [], followups: [],
+    revision, lanes: [], decisions: [], followups: [], drafts: [],
     counts: { lanes: 0, running: 0, waitingDecision: 0, paused: 0, openDecisions: 0, completed: 0, failed: 0, closed: 0 },
     ...patch,
   };
@@ -156,12 +177,16 @@ test("a controller that is off or off-screen asks the gateway nothing and leaves
     await h.controller.answerDecision("d1", { optionId: "approve" });
     await h.controller.pauseLane("l1");
     await h.controller.resumeLane("l1");
-    await h.controller.closeLane("l1");
+    h.controller.closeDialog = { laneId: "l1", title: "Lane l1" };
+    await h.controller.confirmCloseLane();
+    h.controller.dismissCloseDialog();
     await h.controller.steerLane("l1", "look at this");
     assert.equal(await h.controller.takeoverLane("l1"), undefined);
     await h.controller.promoteFollowup("f1");
     await h.controller.dismissFollowup("f1");
     await h.controller.assignFollowup("f1");
+    await h.controller.reviewDraft("dr1");
+    await h.controller.dismissDraft("dr1");
     assert.equal(await h.controller.createLane({ prompt: "Do it" }), undefined);
     await h.controller.sendToFactory("s1");
     assert.equal(await h.controller.launchSendDraft(), undefined);
@@ -169,6 +194,7 @@ test("a controller that is off or off-screen asks the gateway nothing and leaves
     await h.controller.loadCrew();
     await h.controller.loadMemory("hui");
     await h.controller.loadPipelines();
+    await h.controller.loadPipelinesFor([{}, { cwd: "/repo" }]);
     await h.controller.loadPools();
     await h.controller.savePools([pool]);
     await h.controller.checkSelection();
@@ -420,7 +446,7 @@ test("the lane in front is read again when the snapshot's revision moved, and a 
   assert.equal(h.controller.lane, undefined, "an answer for the lane the operator left is dropped");
 });
 
-test("pausing, resuming, steering and closing a lane merge what the gateway answers into the lane and the list", async () => {
+test("pausing, resuming and steering a lane merge what the gateway answers into the lane and the list", async () => {
   const h = harness();
   h.controller.refresh();
   h.state.calls[0]!.resolve(snapshot(1, { lanes: [laneSummary("l1")] }));
@@ -470,29 +496,157 @@ test("pausing, resuming, steering and closing a lane merge what the gateway answ
   assert.equal(h.controller.actionError, "The steered messages are being sent now. Try again in a moment.");
   assert.equal(h.controller.actionNotice, "", "a failed action clears the notice an earlier one set");
   assert.equal(h.controller.busyLaneIds.size, 0);
+});
 
-  const closing = h.controller.closeLane("l1", true);
-  assert.deepEqual(arg<{ force?: boolean }>(h.close.calls[0]!, 1), { force: true });
-  h.close.calls[0]!.resolve({ lane: lane("l1", { status: "closed", closedAt: NOW }) });
-  await closing;
-  assert.equal(h.controller.lanes[0]!.status, "closed");
-  assert.equal(h.controller.lane?.status, "closed");
+test("closing a finished lane asks first: the dialog names it, the guard's refusal keeps it open and the forced close takes it", async () => {
+  const h = harness();
+  h.controller.refresh();
+  h.state.calls[0]!.resolve(snapshot(1, { lanes: [laneSummary("l1", { title: "Close the old reader", status: "completed" })] }));
+  await flush();
+
+  // Asking names the lane before anything is posted, and clears the last action's messages.
+  h.controller.actionNotice = "Follow-up promoted.";
+  h.controller.actionError = "Something earlier.";
+  h.controller.requestCloseLane("l1");
+  assert.deepEqual(h.controller.closeDialog, { laneId: "l1", title: "Close the old reader" });
   assert.equal(h.controller.actionError, "");
+  assert.equal(h.controller.actionNotice, "");
+  assert.equal(h.close.calls.length, 0, "asking the question sends nothing");
 
-  const refusedClose = h.controller.closeLane("l1");
-  assert.deepEqual(arg<{ force?: boolean }>(h.close.calls[1]!, 1), { force: false });
-  h.close.calls[1]!.reject(new Error("The worktree holds uncommitted changes."));
-  await refusedClose;
-  assert.equal(h.controller.actionError, "The worktree holds uncommitted changes.");
+  // Confirming posts the empty body the gateway reads; the close settles, merges the lane and says so.
+  const settled = h.controller.confirmCloseLane();
+  assert.deepEqual(arg<{ force?: boolean }>(h.close.calls[0]!, 1), {}, "a plain close sends the empty body the gateway reads");
+  h.close.calls[0]!.resolve({ lane: lane("l1", { status: "closed", closedAt: NOW }) });
+  await settled;
+  assert.equal(h.controller.closeDialog, undefined);
+  assert.equal(h.controller.lanes[0]!.status, "closed");
+  assert.equal(h.controller.actionNotice, "Closed Lane l1.");
+  assert.equal(h.controller.actionError, "");
+  assert.equal(h.controller.closePending, false);
   assert.equal(h.controller.busyLaneIds.size, 0);
 
-  const kept = h.controller.closeLane("l1", true);
-  h.close.calls[2]!.resolve({
+  // The guard refuses the checkout: the dialog stays up with the lines the refusal composes and the page's banner
+  // stays quiet.
+  const message = "The lane's worktree has uncommitted or unpushed work.";
+  const dirty = { ...inspection, dirty: true, changedFiles: ["src/store.ts", "src/readers.ts"], unpushedCommits: 2, risks: ["dirty", "unpushed"] };
+  h.controller.requestCloseLane("l1");
+  const confirming = h.controller.confirmCloseLane();
+  assert.deepEqual(arg<{ force?: boolean }>(h.close.calls[1]!, 1), {});
+  assert.equal(h.controller.closePending, true);
+  h.controller.dismissCloseDialog();
+  assert.ok(h.controller.closeDialog, "a dismiss while the close is in flight is ignored");
+  h.controller.requestCloseLane("l1");
+  assert.ok(h.controller.closeDialog, "and the dialog it named stays the one it named");
+  h.close.calls[1]!.reject(new GatewayHttpError(409, message, { error: message, code: "worktree-risk", risks: ["dirty", "unpushed"], worktree: dirty }));
+  await confirming;
+  assert.equal(h.controller.closePending, false);
+  assert.equal(h.controller.busyLaneIds.size, 0);
+  assert.deepEqual(h.controller.closeDialog, {
+    laneId: "l1",
+    title: "Lane l1",
+    riskLines: ["Uncommitted changes in 2 files: src/store.ts, src/readers.ts.", "2 unpushed commits on factory/l1."],
+    error: message,
+  });
+  assert.equal(h.controller.actionError, "", "the dialog says why; the page's alert does not repeat it");
+
+  // The forced close discards the checkout: the lane merges as closed, the dialog clears and the notice names it.
+  const forced = h.controller.confirmCloseLane(true);
+  assert.deepEqual(arg<{ force?: boolean }>(h.close.calls[2]!, 1), { force: true });
+  h.close.calls[2]!.resolve({ lane: lane("l1", { status: "closed", closedAt: NOW }) });
+  await forced;
+  assert.equal(h.controller.closeDialog, undefined);
+  assert.equal(h.controller.lanes[0]!.status, "closed");
+  assert.equal(h.controller.actionNotice, "Closed Lane l1.");
+  assert.equal(h.controller.actionError, "");
+
+  // A cleanup that left the checkout behind still says so, with the close already committed.
+  h.controller.requestCloseLane("l1");
+  const leftBehind = h.controller.confirmCloseLane(true);
+  h.close.calls[3]!.resolve({
     lane: lane("l1", { status: "closed", closedAt: NOW }),
     cleanup: { removed: false, risks: ["dirty"], inspection, error: "Could not remove the worktree." },
   });
-  await kept;
-  assert.equal(h.controller.actionError, "Could not remove the worktree.", "a cleanup that failed after the close is not silent");
+  await leftBehind;
+  assert.equal(h.controller.closeDialog, undefined);
+  assert.equal(h.controller.actionError, "Could not remove the worktree.");
+
+  // A refusal that is not the guard's closes the dialog and reports its sentence as any other lane action does.
+  h.controller.requestCloseLane("l1");
+  const refusedOther = h.controller.confirmCloseLane();
+  h.close.calls[4]!.reject(new Error("The lane has no leader session."));
+  await refusedOther;
+  assert.equal(h.controller.closeDialog, undefined);
+  assert.equal(h.controller.actionError, "The lane has no leader session.");
+
+  // Dismissing a dialog nothing is waiting on drops it and writes nothing more.
+  h.controller.requestCloseLane("l1");
+  h.controller.dismissCloseDialog();
+  assert.equal(h.controller.closeDialog, undefined);
+  assert.equal(h.close.calls.length, 5, "a dismissed confirmation posts nothing");
+});
+
+test("a close confirmation answers only its own lane, and a lane the ledger does not hold opens none", async () => {
+  const h = harness();
+  h.controller.refresh();
+  h.state.calls[0]!.resolve(snapshot(1, { lanes: [laneSummary("l1", { title: "Close the old reader", status: "completed" })] }));
+  await flush();
+
+  // A lane neither the Task View nor the list holds says so in the page's alert and opens no dialog.
+  h.controller.requestCloseLane("gone");
+  assert.equal(h.controller.actionError, "That lane is no longer in the ledger.");
+  assert.equal(h.controller.closeDialog, undefined);
+  assert.equal(h.close.calls.length, 0);
+
+  // A second confirm while the first is in flight is ignored and sends nothing twice.
+  h.controller.requestCloseLane("l1");
+  const confirming = h.controller.confirmCloseLane();
+  assert.equal(h.close.calls.length, 1);
+  h.controller.requestCloseLane("l1");
+  await h.controller.confirmCloseLane(true);
+  assert.equal(h.close.calls.length, 1, "the close in flight is the only one sent");
+
+  // A guard refusal writes the dialog the close answered and no other, even if another lane's dialog is now open.
+  const message = "The lane's worktree has uncommitted or unpushed work.";
+  const other = { laneId: "l2", title: "Another lane" };
+  h.controller.closeDialog = other;
+  h.close.calls[0]!.reject(new GatewayHttpError(409, message, {
+    error: message,
+    code: "worktree-risk",
+    risks: ["dirty"],
+    worktree: { ...inspection, dirty: true, changedFiles: ["src/store.ts"], risks: ["dirty"] },
+  }));
+  await confirming;
+  assert.deepEqual(h.controller.closeDialog, other, "another lane's dialog is left exactly as it was");
+  assert.equal(h.controller.closePending, false);
+  assert.equal(h.controller.actionError, "", "the guard's refusal is the dialog's news, not the page's");
+
+  // A lane the ledger no longer has (404) closes the dialog and keeps the gateway's own sentence in the alert.
+  h.controller.requestCloseLane("l1");
+  const vanished = h.controller.confirmCloseLane();
+  h.close.calls[1]!.reject(new GatewayHttpError(404, "Unknown factory lane: l1", { error: "Unknown factory lane: l1", code: "not-found" }));
+  await vanished;
+  assert.equal(h.controller.closeDialog, undefined);
+  assert.equal(h.controller.actionError, "Unknown factory lane: l1");
+  assert.equal(h.controller.busyLaneIds.size, 0);
+});
+
+test("a Task View opened by address names its own lane in the close confirmation, with the list still empty", async () => {
+  const finished = "lane-e2e-finished";
+  const h = harness();
+  h.controller.selectLane(finished);
+  h.laneRead.calls[0]!.resolve({ lane: lane(finished, { title: "Close the old reader", status: "completed" }), decisions: [], artifacts: [] });
+  await flush();
+  assert.equal(h.controller.lanes.length, 0, "no snapshot was read: the lane is known from its own route");
+
+  h.controller.requestCloseLane(finished);
+  assert.deepEqual(h.controller.closeDialog, { laneId: finished, title: "Close the old reader" });
+  const closing = h.controller.confirmCloseLane(true);
+  assert.deepEqual(arg<{ force?: boolean }>(h.close.calls[0]!, 1), { force: true });
+  h.close.calls[0]!.resolve({ lane: lane(finished, { title: "Close the old reader", status: "closed", closedAt: NOW }) });
+  await closing;
+  assert.equal(h.controller.closeDialog, undefined);
+  assert.equal(h.controller.lane?.status, "closed", "the open Task View draws the lane the close settled");
+  assert.equal(h.controller.actionNotice, "Closed Close the old reader.");
 });
 
 test("takeover answers the navigation target, merges the paused lane, and answers nothing on a refusal", async () => {
@@ -509,6 +663,33 @@ test("takeover answers the navigation target, merges the paused lane, and answer
   assert.equal(await refused, undefined);
   assert.equal(h.controller.actionError, "This lane has no leader session yet.");
   assert.equal(h.controller.busyLaneIds.size, 0);
+});
+
+test("taking over a worker names its session, and the lane's detail reads its live workers beside the leader", async () => {
+  const h = harness();
+  h.controller.selectLane("l1");
+  assert.deepEqual(arg<string>(h.laneRead.calls[0]!, 0), "l1");
+  h.laneRead.calls[0]!.resolve({ lane: lane("l1"), decisions: [], artifacts: [] });
+  await flush();
+  assert.deepEqual(arg<string>(h.laneWorkers.calls[0]!, 0), "l1", "the lane's workers are read with its detail");
+  h.laneWorkers.calls[0]!.resolve({ workers: [{ id: "w1", title: "Implement the split", status: "running", updatedAt: NOW }] });
+  await flush();
+  assert.deepEqual(h.controller.laneWorkers.map(({ id }) => id), ["w1"]);
+
+  const target = { kind: "session" as const, id: "w1" };
+  const pending = h.controller.takeoverLane("l1", "w1");
+  assert.deepEqual(arg<{ sessionId: string }>(h.takeover.calls[0]!, 1), { sessionId: "w1" });
+  h.takeover.calls[0]!.resolve({ lane: lane("l1", { status: "paused", pausedAt: NOW }), sessionId: "w1", target });
+  assert.deepEqual(await pending, { lane: lane("l1", { status: "paused", pausedAt: NOW }), sessionId: "w1", target });
+
+  // A workers read that fails leaves the lane's own takeover in place instead of failing the lane.
+  h.controller.selectLane("l1");
+  h.laneRead.calls[1]!.resolve({ lane: lane("l1"), decisions: [], artifacts: [] });
+  await flush();
+  h.laneWorkers.calls[1]!.reject(new Error("workers unavailable"));
+  await flush();
+  assert.deepEqual(h.controller.laneWorkers, []);
+  assert.equal(h.controller.laneError, "");
 });
 
 test("follow-ups promote, dismiss and assign in place, and an assignment reads the snapshot again", async () => {
@@ -676,6 +857,214 @@ test("a failed draft or launch keeps the gateway's sentence, and retry re-runs t
   assert.equal(h.controller.sendPhase, "launched");
 });
 
+test("pending drafts populate from state, review prefills Send to Factory with draftId, and launching or dismissing settles them", async () => {
+  const h = harness();
+  const pending = draftSummary("dr1", { title: "Refactor auth", sourceSessionId: "s1" });
+  h.controller.refresh();
+  h.state.calls[0]!.resolve(snapshot(1, { drafts: [pending] }));
+  await flush();
+  assert.deepEqual(h.controller.drafts, [pending]);
+
+  const reviewing = h.controller.reviewDraft("dr1");
+  assert.equal(h.controller.busyDraftIds.has("dr1"), true);
+  assert.equal(arg<string>(h.fetchDraft.calls[0]!, 0), "dr1");
+  h.fetchDraft.calls[0]!.resolve({ draft: draftRecord("dr1", { title: "Refactor auth" }) });
+  await reviewing;
+  assert.equal(h.controller.busyDraftIds.size, 0);
+  assert.equal(h.controller.sendPhase, "ready");
+  assert.deepEqual(h.controller.sendDraft, {
+    title: "Refactor auth",
+    spec: "# Spec\n\nDo the drafted work.",
+    group: "proj",
+    pipeline: "default-sdlc",
+    pool: "quiet",
+    draftId: "dr1",
+  });
+
+  // A failed launch from a draft keeps the dialog open with its error and no session sendNotice.
+  const failedLaunch = h.controller.launchSendDraft();
+  assert.deepEqual(arg<FactoryCreateLaneRequest>(h.create.calls[0]!, 0), {
+    title: "Refactor auth",
+    prompt: "# Spec\n\nDo the drafted work.",
+    group: "proj",
+    pipeline: "default-sdlc",
+    workerPool: "quiet",
+    draftId: "dr1",
+  });
+  h.create.calls[0]!.reject(new Error("This group has no project directory."));
+  assert.equal(await failedLaunch, undefined);
+  assert.equal(h.controller.sendPhase, "ready", "dialog stays open on a draft launch refusal");
+  assert.equal(h.controller.sendError, "This group has no project directory.");
+  assert.equal(h.controller.sendNotice, undefined);
+
+  // Confirming again succeeds: closes the dialog to idle, sets actionNotice and asks for a fresh state read.
+  const succeeded = h.controller.launchSendDraft();
+  assert.equal(arg<FactoryCreateLaneRequest>(h.create.calls[1]!, 0).draftId, "dr1");
+  const created: FactoryLaneCreateResponse = {
+    lane: lane("l9", { title: "Refactor auth" }),
+    decisions: [],
+    artifacts: [],
+    draft: draftRecord("dr1", { title: "Refactor auth", status: "claimed", claimedAt: NOW }),
+  };
+  h.create.calls[1]!.resolve(created);
+  assert.equal(await succeeded, created);
+  assert.equal(h.controller.sendPhase, "idle");
+  assert.deepEqual(h.controller.sendDraft, EMPTY_SEND_FORM);
+  assert.equal(h.controller.sendNotice, undefined);
+  assert.equal(h.controller.sendError, "");
+  assert.equal(h.controller.actionNotice, "Lane started: Refactor auth");
+  assert.equal(h.state.calls.length, 2, "a draft launch asks for a fresh snapshot");
+  assert.equal(h.controller.drafts.length, 0);
+});
+
+test("reviewing a non-pending draft reports why and rereads state; dismissing a draft removes it or keeps it on failure", async () => {
+  const h = harness();
+  const one = draftSummary("dr1");
+  const two = draftSummary("dr2");
+  h.controller.refresh();
+  h.state.calls[0]!.resolve(snapshot(1, { drafts: [one, two] }));
+  await flush();
+
+  const claimedReview = h.controller.reviewDraft("dr1");
+  h.fetchDraft.calls[0]!.resolve({ draft: draftRecord("dr1", { status: "claimed", claimedAt: NOW }) });
+  await claimedReview;
+  assert.equal(h.controller.sendPhase, "idle");
+  assert.equal(h.controller.actionError, "That draft was already claimed.");
+  assert.equal(h.state.calls.length, 2, "a stale draft triggers a fresh snapshot read");
+  h.state.calls[1]!.resolve(snapshot(2, { drafts: [one, two] }));
+  await flush();
+
+  const dismissedReview = h.controller.reviewDraft("dr2");
+  h.fetchDraft.calls[1]!.resolve({ draft: draftRecord("dr2", { status: "dismissed", dismissedAt: NOW }) });
+  await dismissedReview;
+  assert.equal(h.controller.sendPhase, "idle");
+  assert.equal(h.controller.actionError, "That draft was dismissed.");
+  assert.equal(h.state.calls.length, 3);
+  h.state.calls[2]!.resolve(snapshot(2, { drafts: [one, two] }));
+  await flush();
+
+  const dismissing = h.controller.dismissDraft("dr1");
+  assert.equal(h.controller.busyDraftIds.has("dr1"), true);
+  assert.equal(arg<string>(h.dismissDraft.calls[0]!, 0), "dr1");
+  h.dismissDraft.calls[0]!.resolve({ draft: draftRecord("dr1", { status: "dismissed", dismissedAt: NOW }) });
+  await dismissing;
+  assert.equal(h.controller.busyDraftIds.size, 0);
+  assert.deepEqual(h.controller.drafts.map((each) => each.id), ["dr2"]);
+  assert.equal(h.controller.actionNotice, "Draft dismissed.");
+
+  const failedDismiss = h.controller.dismissDraft("dr2");
+  h.dismissDraft.calls[1]!.reject(new Error("That draft was already claimed."));
+  await failedDismiss;
+  assert.deepEqual(h.controller.drafts.map((each) => each.id), ["dr2"], "a failed dismiss keeps the row");
+  assert.equal(h.controller.actionError, "That draft was already claimed.");
+  assert.equal(h.controller.busyDraftIds.size, 0);
+});
+
+test("a session compile resolving after a draft review opened leaves the draft form intact and launch posts its draftId", async () => {
+  const h = harness();
+  const compiling = h.controller.sendToFactory("s1");
+  assert.equal(h.controller.sendPhase, "drafting");
+
+  const reviewing = h.controller.reviewDraft("dr1");
+  h.fetchDraft.calls[0]!.resolve({
+    draft: draftRecord("dr1", { title: "Refactor auth", spec: "# Spec\n\nAuth changes." }),
+  });
+  await reviewing;
+  assert.equal(h.controller.sendPhase, "ready");
+  assert.equal(h.controller.sendDraft.draftId, "dr1");
+
+  h.compile.calls[0]!.resolve({ title: "Stale session spec", spec: "Should be ignored.", group: "other" });
+  await compiling;
+  assert.equal(h.controller.sendPhase, "ready");
+  assert.equal(h.controller.sendDraft.draftId, "dr1");
+  assert.equal(h.controller.sendDraft.title, "Refactor auth");
+  assert.equal(h.controller.sendDraft.spec, "# Spec\n\nAuth changes.");
+  assert.equal(h.controller.sendError, "");
+  assert.equal(h.controller.sendNotice, undefined);
+
+  const launching = h.controller.launchSendDraft();
+  assert.deepEqual(arg<FactoryCreateLaneRequest>(h.create.calls[0]!, 0), {
+    title: "Refactor auth",
+    prompt: "# Spec\n\nAuth changes.",
+    group: "proj",
+    pipeline: "default-sdlc",
+    workerPool: "quiet",
+    draftId: "dr1",
+  });
+  h.create.calls[0]!.resolve({
+    lane: lane("l9", { title: "Refactor auth" }),
+    decisions: [],
+    artifacts: [],
+    draft: draftRecord("dr1", { title: "Refactor auth", status: "claimed", claimedAt: NOW }),
+  });
+  await launching;
+  assert.equal(h.controller.sendPhase, "idle");
+  assert.equal(h.controller.actionNotice, "Lane started: Refactor auth");
+});
+
+test("a session compile resolving or failing after the flow was dismissed leaves the form idle and empty", async () => {
+  const h = harness();
+  const compiling = h.controller.sendToFactory("s1");
+  assert.equal(h.controller.sendPhase, "drafting");
+
+  h.controller.dismissSendNotice();
+  assert.equal(h.controller.sendPhase, "idle");
+  assert.deepEqual(h.controller.sendDraft, EMPTY_SEND_FORM);
+
+  h.compile.calls[0]!.resolve({ title: "Late spec", spec: "Too late." });
+  await compiling;
+  assert.equal(h.controller.sendPhase, "idle");
+  assert.deepEqual(h.controller.sendDraft, EMPTY_SEND_FORM);
+  assert.equal(h.controller.sendError, "");
+  assert.equal(h.controller.sendNotice, undefined);
+
+  const failingCompile = h.controller.sendToFactory("s2");
+  h.controller.dismissSendNotice();
+  h.compile.calls[1]!.reject(new Error("Stale compile failure."));
+  await failingCompile;
+  assert.equal(h.controller.sendPhase, "idle");
+  assert.deepEqual(h.controller.sendDraft, EMPTY_SEND_FORM);
+  assert.equal(h.controller.sendError, "");
+  assert.equal(h.controller.sendNotice, undefined);
+});
+
+test("two reviewDraft calls where the first settles last leave the second draft's form untouched", async () => {
+  const h = harness();
+  const first = h.controller.reviewDraft("dr1");
+  const second = h.controller.reviewDraft("dr2");
+
+  h.fetchDraft.calls[1]!.resolve({
+    draft: draftRecord("dr2", { title: "Second draft", spec: "Second spec." }),
+  });
+  await second;
+  assert.equal(h.controller.sendPhase, "ready");
+  assert.equal(h.controller.sendDraft.draftId, "dr2");
+  assert.equal(h.controller.sendDraft.title, "Second draft");
+
+  h.fetchDraft.calls[0]!.resolve({
+    draft: draftRecord("dr1", { title: "First draft", spec: "First spec." }),
+  });
+  await first;
+  assert.equal(h.controller.sendPhase, "ready");
+  assert.equal(h.controller.sendDraft.draftId, "dr2");
+  assert.equal(h.controller.sendDraft.title, "Second draft");
+  assert.equal(h.controller.sendDraft.spec, "Second spec.");
+  assert.equal(h.controller.actionError, "");
+  assert.equal(h.controller.busyDraftIds.size, 0);
+
+  const third = h.controller.reviewDraft("dr3");
+  const fourth = h.controller.reviewDraft("dr4");
+  h.fetchDraft.calls[3]!.resolve({
+    draft: draftRecord("dr4", { title: "Fourth draft", spec: "Fourth spec." }),
+  });
+  await fourth;
+  h.fetchDraft.calls[2]!.reject(new Error("Stale draft read failure."));
+  await third;
+  assert.equal(h.controller.sendDraft.draftId, "dr4");
+  assert.equal(h.controller.actionError, "", "a superseded draft read failure sets no actionError");
+  assert.equal(h.controller.busyDraftIds.size, 0);
+});
+
 test("chief, crew and project memory load, and a repository with no memory file says so", async () => {
   const h = harness();
   const chief = h.controller.openChief();
@@ -799,12 +1188,105 @@ test("the sidebar collapses and switches its view, a rail jump expands it on tha
   h.controller.chooseSidebarView("chief");
   h.controller.setGroupFilter("proj");
   assert.equal(h.host.updates, updates);
+  // The Archive search is the view's own state: it redraws for a new query and asks for nothing else.
+  assert.equal(h.controller.archiveQuery, "");
+  h.controller.setArchiveQuery("old reader");
+  assert.equal(h.controller.archiveQuery, "old reader");
+  assert.equal(h.host.updates, updates + 1, "a new query redraws the Control Room");
+  h.controller.setArchiveQuery("old reader");
+  assert.equal(h.host.updates, updates + 1, "the same query redraws nothing");
+  h.controller.setArchiveQuery("");
+  assert.equal(h.controller.archiveQuery, "");
+  assert.equal(h.host.updates, updates + 2);
   const artifact: FactoryArtifact = { id: "a1", laneId: "l1", kind: "pr", label: "PR", href: "https://github.com/o/r/pull/1", createdAt: NOW };
   h.controller.selectLane("l1");
   h.laneRead.calls[0]!.resolve({ lane: lane("l1"), decisions: [], artifacts: [artifact] });
   return flush().then(() => {
     assert.deepEqual(h.controller.laneArtifacts, [artifact]);
   });
+});
+
+test("Settings reads every layer a screen names, and a repository's own pipeline replaces the global one of that name", async () => {
+  const h = harness();
+  const reading = h.controller.loadPipelinesFor([{}, { cwd: "/repo" }]);
+  assert.deepEqual(h.pipelines.calls.map((call) => arg(call, 0)), [{}, { cwd: "/repo" }], "one read per layer, in the order given");
+  const global = { name: "default-sdlc", worktree: true, stages: [], source: "builtin" as const };
+  const replaced = { name: "default-sdlc", worktree: true, stages: [{ id: "plan", skill: "factory-plan", maxRetries: 0 }], source: "repo" as const };
+  h.pipelines.calls[0]!.resolve({ pipelines: [global, { name: "quick-fix", worktree: true, stages: [], source: "user" }] });
+  h.pipelines.calls[1]!.resolve({ pipelines: [{ ...global }, replaced, { name: "repo-flow", worktree: true, stages: [], source: "repo" }] });
+  await reading;
+  assert.deepEqual(h.controller.pipelines.map((each) => [each.name, each.source]), [
+    ["default-sdlc", "repo"],
+    ["quick-fix", "user"],
+    ["repo-flow", "repo"],
+  ], "a repository's document replaces the entry of its name wholesale while the rest is kept once");
+  assert.deepEqual(h.controller.pipelines[0], replaced, "the repository's stages are what is shown");
+  assert.equal(h.controller.pipelinesError, "");
+  assert.deepEqual(h.controller.pipelineErrors, {}, "no read refused, so no repository carries a sentence");
+  assert.deepEqual(h.controller.pipelineLayers, {
+    "": ["default-sdlc", "quick-fix"],
+    "/repo": ["default-sdlc", "repo-flow"],
+  }, "each layer's own names are kept, so a group is offered only what its repository resolves");
+});
+
+test("a bad repository file keeps the gateway's sentence beside the layer that answered, and never replaces the list", async () => {
+  const h = harness();
+  const reading = h.controller.loadPipelinesFor([{}, { cwd: "/repo" }]);
+  const message = "/repo/.hui/factory.yaml: unknown key \"typo_key\" in stages[1]";
+  h.pipelines.calls[0]!.resolve({ pipelines: [{ name: "default-sdlc", worktree: true, stages: [], source: "builtin" }] });
+  h.pipelines.calls[1]!.reject(new GatewayHttpError(400, message));
+  await reading;
+  assert.equal(h.controller.pipelinesError, "", "a repository's refusal is not the global layers' refusal: the list stays");
+  assert.deepEqual(h.controller.pipelineErrors, { "/repo": message },
+    "the file and the field reach the operator verbatim, under the repository that named them");
+  assert.deepEqual(h.controller.pipelines.map((each) => each.name), ["default-sdlc"], "the layers that answered are still shown");
+  assert.deepEqual(Object.keys(h.controller.pipelineLayers), [""], "a repository whose file refused names no layer of its own");
+});
+
+test("a refused global read replaces the list and a refused repository stays beside it, and a later read clears both", async () => {
+  const h = harness();
+  const global = "/root/.hui/factory.yaml: stages[0] must be a mapping";
+  const repo = "/repo/.hui/factory.yaml: unknown key \"typo_key\" in stages[1]";
+  const reading = h.controller.loadPipelinesFor([{}, { cwd: "/repo" }, { cwd: "/other" }]);
+  h.pipelines.calls[0]!.reject(new GatewayHttpError(400, global));
+  h.pipelines.calls[1]!.reject(new GatewayHttpError(400, repo));
+  h.pipelines.calls[2]!.resolve({ pipelines: [{ name: "other-flow", worktree: true, stages: [], source: "repo" }] });
+  await reading;
+  assert.equal(h.controller.pipelinesError, global,
+    "the global read anchors the list, so its refusal is the one that stands in for it");
+  assert.deepEqual(h.controller.pipelineErrors, { "": global, "/repo": repo },
+    "every refused read is recorded under the repository it named, the global layers under the empty key");
+  assert.deepEqual(h.controller.pipelines.map((each) => each.name), ["other-flow"], "the layer that answered is still listed");
+
+  const later = h.controller.loadPipelinesFor([{}, { cwd: "/repo" }]);
+  h.pipelines.calls[3]!.resolve({ pipelines: [{ name: "default-sdlc", worktree: true, stages: [], source: "builtin" }] });
+  h.pipelines.calls[4]!.resolve({ pipelines: [{ name: "repo-flow", worktree: true, stages: [], source: "repo" }] });
+  await later;
+  assert.equal(h.controller.pipelinesError, "", "a read that answered clears the earlier refusal");
+  assert.deepEqual(h.controller.pipelineErrors, {}, "and no repository keeps a sentence it no longer earned");
+  assert.deepEqual(h.controller.pipelines.map((each) => each.name), ["default-sdlc", "repo-flow"]);
+});
+
+test("a pipeline read overtaken by a later one is dropped, and a refused read leaves no list behind", async () => {
+  const h = harness();
+  const first = h.controller.loadPipelines({ cwd: "/first" });
+  const second = h.controller.loadPipelines({ cwd: "/second" });
+  h.pipelines.calls[1]!.resolve({ pipelines: [{ name: "second-flow", worktree: true, stages: [], source: "repo" }] });
+  await second;
+  h.pipelines.calls[0]!.resolve({ pipelines: [{ name: "first-flow", worktree: true, stages: [], source: "repo" }] });
+  await first;
+  assert.deepEqual(h.controller.pipelines.map((each) => each.name), ["second-flow"], "the newer read is what the picker shows");
+
+  const refused = h.controller.loadPipelines({ cwd: "/third" });
+  h.pipelines.calls[2]!.reject(new GatewayHttpError(400, "/third/.hui/factory.yaml: stages[0] must be a mapping"));
+  await refused;
+  assert.equal(h.controller.pipelinesError, "",
+    "a repository's refusal no longer stands in for the list, so the page-wide error stays empty");
+  assert.deepEqual(h.controller.pipelineErrors, { "/third": "/third/.hui/factory.yaml: stages[0] must be a mapping" },
+    "the sentence is recorded under the repository the read named");
+  assert.deepEqual(h.controller.pipelines, [], "a refused read leaves no other repository's list in the picker");
+  assert.deepEqual(h.controller.pipelineLayers, {},
+    "and a refused repository names no layer of its own to be offered");
 });
 
 test("the Quick Task's worktree choice is controller state, so a re-render keeps the switch where the operator left it", () => {
@@ -818,4 +1300,58 @@ test("the Quick Task's worktree choice is controller state, so a re-render keeps
   h.controller.setQuickTaskWorktree(true);
   assert.equal(h.controller.quickTaskWorktree, true);
   assert.ok(h.host.updates > updates);
+});
+
+test("answering a card whose option named a GitHub action says in the action banner what GitHub did", async () => {
+  const h = harness();
+  const open = card("d1", "l1");
+  h.controller.refresh();
+  h.state.calls[0]!.resolve(snapshot(1, { lanes: [laneSummary("l1", { status: "waiting_decision" })], decisions: [open] }));
+  await flush();
+
+  const answered: FactoryDecision = { ...open, status: "answered", answer: { optionId: "approve-merge", answeredAt: NOW } };
+  const answer = h.controller.answerDecision("d1", { optionId: "approve-merge" });
+  h.answer.calls[0]!.resolve({
+    decision: answered,
+    lane: lane("l1", { status: "running" }),
+    action: { action: "merge", ok: true, prUrl: "https://github.com/acme/widgets/pull/42", pullRequest: "acme/widgets#42", state: "MERGED", draft: false, merged: true },
+  });
+  await answer;
+  assert.equal(h.controller.actionError, "");
+  assert.equal(h.controller.actionNotice, "Merged acme/widgets#42 on GitHub.");
+
+  const ready = h.controller.answerDecision("d1", { optionId: "mark-ready" });
+  h.answer.calls[1]!.resolve({
+    decision: { ...answered, answer: { optionId: "mark-ready", answeredAt: NOW } },
+    lane: lane("l1", { status: "running" }),
+    action: { action: "mark-ready", ok: true, prUrl: "https://github.com/acme/widgets/pull/42", pullRequest: "acme/widgets#42", state: "OPEN", draft: false, merged: false },
+  });
+  await ready;
+  assert.equal(h.controller.actionNotice, "Marked acme/widgets#42 ready for review on GitHub.");
+
+  const refused = h.controller.answerDecision("d1", { optionId: "approve-merge" });
+  h.answer.calls[2]!.resolve({
+    decision: answered,
+    lane: lane("l1", { status: "running" }),
+    action: { action: "merge", ok: false, pullRequest: "acme/widgets#42", error: "Pull request acme/widgets#42 is not mergeable." },
+  });
+  await refused;
+  assert.equal(h.controller.actionNotice, "");
+  assert.equal(h.controller.actionError, "GitHub did not merge acme/widgets#42: Pull request acme/widgets#42 is not mergeable.");
+});
+
+test("an answer with no GitHub action leaves the action banner alone", async () => {
+  const h = harness();
+  const open = card("d1", "l1");
+  h.controller.refresh();
+  h.state.calls[0]!.resolve(snapshot(1, { lanes: [laneSummary("l1", { status: "waiting_decision" })], decisions: [open] }));
+  await flush();
+  const answer = h.controller.answerDecision("d1", { optionId: "approve" });
+  h.answer.calls[0]!.resolve({
+    decision: { ...open, status: "answered", answer: { optionId: "approve", answeredAt: NOW } },
+    lane: lane("l1", { status: "running" }),
+  });
+  await answer;
+  assert.equal(h.controller.actionNotice, "");
+  assert.equal(h.controller.actionError, "");
 });

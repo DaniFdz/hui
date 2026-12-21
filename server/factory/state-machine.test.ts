@@ -16,6 +16,7 @@ import {
   FACTORY_DECISION_OPTION_OPEN_RISK_LIMIT,
   FACTORY_DECISION_OPTION_PREVIEW_LIMIT,
   FACTORY_DRAFT_LIMIT,
+  FACTORY_DRAFT_PREVIEW_LIMIT,
   FACTORY_DRAFT_SPEC_LIMIT,
   FACTORY_DRAFT_TITLE_LIMIT,
   FACTORY_FOLLOWUP_FILES_LIMIT,
@@ -43,6 +44,7 @@ import {
   createLane,
   dismissDraft,
   dismissFollowup,
+  draftPreview,
   emptyFactoryState,
   escalate,
   loopTo,
@@ -298,6 +300,120 @@ test("an explicit loop goes back within the stage, refuses a forward target, and
   assert.equal(spent.value.status, "waiting_decision");
   assert.equal(spent.value.loopCounts["verify->implement"], 3);
   assert.deepEqual(spent.events.map((event) => event.type), ["lane.escalated", "decision.raised"]);
+});
+
+/** A pipeline whose `verify` loops back to `implement` with no retry budget: its first loop is already spent. */
+function spentLoopPipeline(): FactoryPipeline {
+  const pipeline = defaultPipeline();
+  const verify = pipeline.stages.find((stage) => stage.id === "verify")!;
+  verify.loopTo = "implement";
+  verify.maxRetries = 0;
+  return pipeline;
+}
+
+test("a spent loop budget settles the pass and the card's retry starts the next attempt", () => {
+  const h = harness();
+  h.lane.pipeline = spentLoopPipeline();
+  h.pass();
+  h.pass();
+  assert.equal(h.lane.currentStageId, "verify");
+  const verifyRuns = () => h.lane.stageRuns.filter((run) => run.stageId === "verify");
+
+  const reason = "verify failed at contract.test.ts";
+  const spent = loopTo(h.state, { laneId: h.lane.id, reason }, h.ctx);
+  assert.equal(spent.value.status, "waiting_decision");
+  assert.deepEqual(spent.value.loopCounts, {}, "a refused arc counts no loop");
+  assert.deepEqual(spent.events.map((event) => event.type), ["lane.escalated", "decision.raised"]);
+  const first = verifyRuns()[0]!;
+  assert.equal(first.attempt, 1);
+  assert.equal(first.status, "failed", "the pass that spent its budget is settled, not left open");
+  assert.ok(first.endedAt, "the settled pass records when it ended");
+  assert.match(first.failure ?? "", /verify failed at contract\.test\.ts/u);
+  assert.ok(first.durationMs! > 0, "the settled pass carries the time it took");
+  assert.equal(h.lane.stageTimeMs.verify, first.durationMs, "its time counts toward the stage's total");
+  assert.equal(h.lane.stageVisits.verify, 1);
+  const firstCard = h.lane.waitingDecisionId!;
+  assert.ok(firstCard);
+  assert.equal(h.state.decisions.find((each) => each.id === firstCard)!.status, "open");
+
+  // The card's retry enters the stage again as its next attempt rather than re-arming the settled pass.
+  const retried = answerDecision(h.state, { decisionId: firstCard, optionId: "retry" }, h.ctx);
+  assert.equal(retried.value.lane.status, "running");
+  assert.deepEqual(verifyRuns().map((run) => [run.attempt, run.status]), [[1, "failed"], [2, "running"]]);
+  assert.equal(h.lane.stageVisits.verify, 2, "the retry is the stage's second attempt, not a re-armed first one");
+  assert.equal(h.lane.stageTimeMs.verify, first.durationMs, "answering the card accrues no time by itself");
+  const second = verifyRuns()[1]!;
+  assert.equal(h.lane.currentStageStartedAt, second.startedAt);
+  const resume = h.lane.transitions.find((each) => each.from === "waiting" && each.to === "verify")!;
+  assert.equal(resume.label, "resume");
+  assert.equal(resume.count, 1);
+  assert.equal(resume.lastDetail, "retry");
+
+  // Still spent: the next explicit loop settles this pass too and adds its time to the same stage total.
+  const spentAgain = loopTo(h.state, { laneId: h.lane.id, reason: "still failing" }, h.ctx);
+  assert.equal(spentAgain.value.status, "waiting_decision");
+  assert.equal(second.status, "failed");
+  assert.ok(second.endedAt);
+  assert.ok(second.durationMs! > 0, "the second pass is timed on its own");
+  assert.equal(h.lane.stageTimeMs.verify, first.durationMs! + second.durationMs!, "passes add up and never reset");
+  assert.equal(h.lane.stageVisits.verify, 2);
+  const secondCard = h.lane.waitingDecisionId!;
+  assert.ok(secondCard);
+  assert.notEqual(secondCard, firstCard, "the second pass raises its own card");
+  assert.equal(h.state.decisions.find((each) => each.id === secondCard)!.status, "open");
+
+  answerDecision(h.state, { decisionId: secondCard, optionId: "retry" }, h.ctx);
+  const third = verifyRuns().at(-1)!;
+  assert.equal(third.attempt, 3);
+  assert.equal(third.status, "running");
+  assert.equal(h.lane.stageVisits.verify, 3);
+  assert.equal(h.lane.stageTimeMs.verify, first.durationMs! + second.durationMs!, "the settled passes stay the only time counted");
+});
+
+test("a spent-budget card's abort closes the lane instead of starting another attempt", () => {
+  const h = harness();
+  h.lane.pipeline = spentLoopPipeline();
+  h.pass();
+  h.pass();
+  const spent = loopTo(h.state, { laneId: h.lane.id, reason: "no budget left" }, h.ctx);
+  const card = spent.value.waitingDecisionId!;
+  assert.ok(card);
+  const settledRun = h.lane.stageRuns.filter((run) => run.stageId === "verify").at(-1)!;
+  assert.equal(settledRun.status, "failed");
+  assert.ok(settledRun.durationMs! > 0, "the pass that spent the budget is timed when it settles");
+  assert.equal(h.lane.stageTimeMs.verify, settledRun.durationMs, "its time counts toward the stage's total");
+
+  const aborted = answerDecision(h.state, { decisionId: card, optionId: "abort" }, h.ctx);
+  assert.equal(aborted.value.lane.status, "closed");
+  assert.equal(h.lane.stageVisits.verify, 1, "close the lane, run no further attempt");
+  const verifyRuns = h.lane.stageRuns.filter((run) => run.stageId === "verify");
+  assert.equal(verifyRuns.length, 1);
+  assert.equal(verifyRuns[0]!.status, "failed", "the settled pass is the attempt the lane ended on");
+  assert.equal(h.lane.stageTimeMs.verify, settledRun.durationMs, "closing the lane never re-times the settled pass");
+});
+
+test("answering a spent-budget card while paused resumes into the next attempt", () => {
+  const h = harness();
+  h.lane.pipeline = spentLoopPipeline();
+  h.pass();
+  h.pass();
+  const spent = loopTo(h.state, { laneId: h.lane.id, reason: "no budget left" }, h.ctx);
+  const card = spent.value.waitingDecisionId!;
+  assert.ok(card);
+  pauseLane(h.state, { laneId: h.lane.id }, h.ctx);
+
+  const answered = answerDecision(h.state, { decisionId: card, optionId: "retry" }, h.ctx);
+  assert.equal(answered.value.lane.status, "paused", "an answer never silently resumes a paused lane");
+  assert.equal(h.lane.waitingDecisionId, undefined);
+  assert.equal(h.lane.stageVisits.verify, 1, "nothing starts while the lane is paused");
+
+  const resumed = resumeLane(h.state, { laneId: h.lane.id }, h.ctx);
+  assert.equal(resumed.value.status, "running");
+  assert.deepEqual(resumed.events.map((event) => event.type), ["lane.resumed"], "a resumed lane reports only its resume");
+  const verifyRuns = h.lane.stageRuns.filter((run) => run.stageId === "verify");
+  assert.deepEqual(verifyRuns.map((run) => [run.attempt, run.status]), [[1, "failed"], [2, "running"]]);
+  assert.equal(h.lane.stageVisits.verify, 2, "the resume starts the next attempt the paused answer did not");
+  assert.equal(h.lane.currentStageStartedAt, verifyRuns.at(-1)!.startedAt);
 });
 
 test("a stage may loop to itself", () => {
@@ -1123,7 +1239,7 @@ test("a lane that completes and one that is closed record their own terminal tra
   assert.equal(aborted.lane.transitions.at(-1)!.label, "close", "the abort closed the lane too");
 });
 
-test("a retry budget that runs out escalates on the same attempt, with no extra run and no arena", () => {
+test("a retry budget that runs out settles the pass and escalates, with no extra run and no arena", () => {
   const h = harness();
   h.pass();
   h.pass();
@@ -1431,4 +1547,45 @@ test("drafts and follow-ups survive the decision and lane caps", () => {
   assert.equal(state.drafts[0]!.status, "pending");
   assert.deepEqual(state.followups.map((each) => each.id), [followup.id], "a follow-up of a lane still in hand stays");
   assert.equal(state.lanes.some((each) => each.id === lane.id), true);
+});
+
+test("draftPreview collapses whitespace, leaves short specs intact, and clips long specs with an ellipsis", () => {
+  assert.equal(draftPreview(""), "");
+  assert.equal(draftPreview("   \n\t\r\n  "), "");
+  assert.equal(draftPreview("  # Heading\n\nFirst\tline\n   second   line  "), "# Heading First line second line");
+
+  const exact = "a".repeat(FACTORY_DRAFT_PREVIEW_LIMIT);
+  assert.equal(draftPreview(exact), exact, "a spec at the exact limit stays intact without an ellipsis");
+
+  const long = `${"a".repeat(FACTORY_DRAFT_PREVIEW_LIMIT - 1)}  extra words that overflow`;
+  const preview = draftPreview(long);
+  assert.equal(preview.endsWith("…"), true);
+  assert.equal(preview, `${"a".repeat(FACTORY_DRAFT_PREVIEW_LIMIT - 1)}…`, "trailing spaces before the ellipsis are trimmed");
+  assert.ok(preview.length <= FACTORY_DRAFT_PREVIEW_LIMIT + 1);
+});
+
+test("a card option may name the GitHub action it runs, and any other action is refused", () => {
+  const h = harness();
+  const card = raiseDecision(h.state, {
+    laneId: h.lane.id,
+    kind: "escalation",
+    impact: { headline: "Merge the pull request?", detail: "The checks are green." },
+    options: [
+      { id: "approve-merge", label: "Approve and merge", recommended: true, action: "merge" },
+      { id: "ready-only", label: "Mark ready only", action: "mark-ready" },
+      { id: "keep-waiting", label: "Keep waiting" },
+    ],
+  }, h.ctx).value;
+  assert.equal(card.options[0]!.action, "merge");
+  assert.equal(card.options[1]!.action, "mark-ready");
+  assert.equal(card.options[2]!.action, undefined, "an option with no GitHub step carries no action");
+
+  assert.throws(
+    () => raiseDecision(h.state, {
+      laneId: h.lane.id,
+      impact: { headline: "Bad action", detail: "Not a GitHub action." },
+      options: [{ id: "go", label: "Go", action: "delete-branch" as never }],
+    }, h.ctx),
+    (error: unknown) => error instanceof FactoryValidationError && /action must be one of mark-ready, merge/u.test(error.message),
+  );
 });

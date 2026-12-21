@@ -16,8 +16,13 @@
  * outputs, never an advance gate), the checkout it works in, the attempt directory it writes `report.md` and
  * `state.yaml` into, the route it runs on (or a line saying to omit it and inherit the leader's own model when no
  * route is named) and, on a loop-back, one line naming where it came back from and how much of the retry budget
- * is spent. `FactoryToolRefusal` is the typed refusal the gateway answers a validated tool call with: the eight
- * published codes plus `invalid_artifact` for an artifact kind outside the six the pipeline YAML names, and
+ * is spent. `composeLeaderBrief` is the pure builder of the message that carries that brief to the Lane Leader: a
+ * short leader-directed directive (this conversation leads the lane and is not the node; it spawns a fresh subagent
+ * with `sessions_spawn` on the node's route — or hands the brief to the lane's worker for `verify` — and ends its
+ * turn so the completion event wakes it, then reads `report.md` and `state.yaml` and records the verdict in that
+ * turn) with the node brief carried verbatim under its own heading, so the leader hands it to its subagent instead
+ * of acting as the node. `FactoryToolRefusal` is the typed refusal the gateway answers a validated tool call with:
+ * the eight published codes plus `invalid_artifact` for an artifact kind outside the six the pipeline YAML names, and
  * `invalid_request` for a malformed argument the caller can fix.
  *
  * `factoryLaneRoleOf` reads one session's Factory role from the registry: the leader of a lane (its `factoryLane`
@@ -141,6 +146,55 @@ export function composeNodeBrief(input: ComposeNodeBriefInput): string {
   return lines.join("\n");
 }
 
+/** Everything `composeLeaderBrief` reads: the lane, the stage, the attempt, the node brief and its route. */
+export type ComposeLeaderBriefInput = {
+  lane: { id: string; title: string };
+  stage: { id: string; skill: string };
+  attempt: number;
+  /** The node brief, carried verbatim under the wrapper's own heading, never altered. */
+  brief: string;
+  /** The route the node runs on, when one was resolved; undefined tells the leader to omit `sessions_spawn`'s
+   * `route` argument so the subagent inherits the leader's own model. */
+  route?: string;
+};
+
+/**
+ * The message a Lane Leader receives for one node attempt: a short leader-directed directive that says this
+ * conversation leads the lane and is not the node, that it delegates the attempt — spawning a fresh subagent with
+ * `sessions_spawn` on the node's route when one is named, else with `route` omitted, or handing the brief to the
+ * lane's worker for `verify` — and ends its turn so the completion event wakes it, then reads the attempt's
+ * `report.md` and `state.yaml` and records its verdict with the gateway tools in that turn — with the node brief
+ * itself carried verbatim under its own heading so the leader can hand it to the subagent as its prompt.
+ * Pure: every value is named by the caller, and the brief is never trimmed, rewrapped or altered.
+ */
+export function composeLeaderBrief(input: ComposeLeaderBriefInput): string {
+  const { lane, stage, attempt, brief, route } = input;
+  const namedRoute = route?.trim();
+  const routeInstruction = namedRoute !== undefined && namedRoute !== ""
+    ? `Run it on \`route: "${namedRoute}"\`.`
+    : "Omit the `route` argument so the subagent inherits your own model.";
+  // `verify` is the one stage the lane's worker runs itself: the leader hands the brief to that conversation rather
+  // than spawning a fresh subagent for it, so the node's spawn route does not apply there.
+  const verifyStage = stage.skill === "factory-verify";
+  const delegate = verifyStage ? "worker" : "subagent";
+  const delegation = verifyStage
+    ? `For this attempt, \`verify\` is the one exception in your Lane Leader rules: the lane's worker runs it on your word, so hand the node brief below verbatim to that worker conversation instead of spawning a fresh subagent; it keeps fixing while checks are red. End your turn once you have handed it over: its reply arrives in this conversation as your next message and wakes you. Do not poll for it, and do not start the node's work while you wait.`
+    : `For this attempt, spawn a fresh subagent with \`sessions_spawn\` and pass it the node brief below verbatim as its prompt. ${routeInstruction} End your turn after spawning: the subagent's completion arrives in this conversation as your next message and wakes you. Do not poll for it, and do not start the node's work while you wait.`;
+  const briefAddress = verifyStage
+    ? "The node brief below is the worker's prompt and is written to the node; its `Route:` line is not an instruction to the worker."
+    : "The node brief below is the subagent's prompt and is written to the node; its `Route:` line is your instruction, not the subagent's.";
+  return [
+    `# Lane Leader: delegate stage ${stage.id} (${stage.skill}), attempt ${attempt}`,
+    `You are the Lane Leader of lane ${lane.id} ("${lane.title}"). This conversation is not the node: do not do this stage's work here — do not write the node's files, run its checks, or write its \`report.md\` and \`state.yaml\` yourself (lane notes and evidence stay yours).`,
+    delegation,
+    `When the completion event arrives, read this attempt's \`report.md\` and \`state.yaml\` — the attempt directory is named in the brief below — and judge its evidence, never its prose. Then record the verdict with the gateway: \`factory_advance { lane, stage, reason }\`, or \`factory_loop_back\` / \`factory_escalate\` when the evidence demands one. End your turn once it commits: the next brief arrives as your next user message.`,
+    `Never act on the child's findings yourself — no extra fixes, checks or files in this conversation — and never record \`advance\` on an attempt with no evidence: a failed or empty attempt is \`factory_loop_back\` or \`factory_escalate\`.`,
+    briefAddress,
+    `## Node brief (hand this to the ${delegate} verbatim)`,
+    brief,
+  ].join("\n\n");
+}
+
 /** The lane's own spec file under the Factory state root's artifacts folder. */
 export function laneSpecPath(factoryDir: string, laneId: string): string {
   return join(factoryDir, "artifacts", laneId, "spec.md");
@@ -214,11 +268,11 @@ export const LANE_LEADER_PROMPT = [
   "- Spawn a fresh subagent with `sessions_spawn` on the node's route for every attempt. A retry spawns a new subagent rather than resuming the one that failed, so a failed attempt's context never leaks into its replacement. `verify` is the one exception: the lane's worker runs it on your word and keeps fixing while checks are red.",
   "- `implement` is always one worker, never a slice fan-out. Work discovered along the way is a follow-up (`state.yaml`'s `followups` or `suggest_task`), not a second worker inside the same attempt.",
   "- Judge the evidence, never the prose: read the attempt's `report.md` and `state.yaml`, the command logs and screenshots in the lane's artifacts, and the pull request through `gh`. \"The tests passed\" in a report is not evidence; a recorded check with its command and exit status is. A skipped check is skipped, never green.",
-  "- Record every state change only through the four validated gateway tools: `factory_advance { lane, stage, reason }`, `factory_loop_back { lane, stage, reason }`, `factory_record_artifact { lane, stage, kind, label, path|href|text }` and `factory_escalate { lane, stage, tier, title, question, options, recommendation, evidence? }`. A verdict names the evidence in one line. The gateway validates graph legality, the manifest schema and the loop budget; it never re-judges your evidence.",
+  "- Record every state change only through the four validated gateway tools: `factory_advance { lane, stage, reason }`, `factory_loop_back { lane, stage, reason }`, `factory_record_artifact { lane, stage, kind, label, path|href|text }` and `factory_escalate { lane, stage, tier, title, question, options, recommendation, evidence? }`. An option of a card may carry `action: \"mark-ready\"` or `action: \"merge\"`: answering it makes the gateway do that on the lane's pull request. A verdict names the evidence in one line. The gateway validates graph legality, the manifest schema and the loop budget; it never re-judges your evidence.",
   "- Once a verdict tool commits the stage, the next node's brief arrives as your next user message once this turn ends: end your turn instead of waiting for it or retrying the call.",
   "- Tiers: a tier-1 decision is a reversible detail — decide it and record a lane note (`factory_record_artifact` with kind `note`). A tier-2 fork is an Arena: call `factory_escalate` with `tier: 2`. A tier-3 decision — anything irreversible, any security or auth boundary, a spec contradiction, a spent loop budget, a stall, any merge — raises a Decision Inbox card with `factory_escalate` `tier: 3`.",
   "- The gateway commits each node's work as the node settles, so a loop-back resumes from a known `HEAD` and fixes forward from it.",
-  "- You never merge and never mark a pull request ready for review: the operator decides both. Escalate anything irreversible rather than doing it.",
+  "- You never mark a pull request ready for review and never merge it yourself: the operator decides both, and your own turns never run `gh pr ready` or `gh pr merge`. Ask for it with a tier-3 card whose approving option names the GitHub action it stands for: `action: \"merge\"` on the option that marks the draft ready and merges it, `action: \"mark-ready\"` on one that only marks it ready. Never ask the operator to click on GitHub — answering that option is the click, and the gateway runs the GitHub write on the lane's pull request and reports what GitHub said. Escalate anything irreversible rather than doing it.",
   "- When no task is in hand (a resumed conversation), read the lane's state: continue the current attempt or escalate. Never repeat an attempt that already committed.",
 ].join("\n");
 

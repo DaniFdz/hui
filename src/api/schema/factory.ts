@@ -2,7 +2,7 @@
 
 export type FactoryAnswerDecisionRequest = { "optionId"?: string; "text"?: string; "requestId"?: string; };
 
-export type FactoryAnswerDecisionResponse = { "decision": FactoryDecision; "lane": FactoryLane; "delivery"?: FactoryDecisionAnswerDelivery; };
+export type FactoryAnswerDecisionResponse = { "decision": FactoryDecision; "lane": FactoryLane; "delivery"?: FactoryDecisionAnswerDelivery; "action"?: FactoryDecisionActionOutcome; };
 
 export type FactoryArtifact = { "id": string; "laneId": string; "stageId"?: string; "kind": ("plan") | ("diff") | ("screenshot") | ("test-report") | ("review") | ("pr") | ("preview") | ("note"); "label": string; "path"?: string; "href"?: string; "content"?: string; "createdAt": string; };
 
@@ -42,6 +42,8 @@ export type FactoryCrewSubagent = { "id": string; "laneId": string; "stage": str
 
 export type FactoryDecision = { "id": string; "laneId": string; "stageId": string; "loop": number; "kind": ("approval") | ("review") | ("escalation") | ("question"); "priority": number; "risk"?: FactoryDecisionRisk; "confidence"?: number; "type"?: string; "agent"?: string; "model"?: string; "reasoning"?: string; "fields"?: Array<FactoryReviewField>; "bodyLabel"?: string; "body"?: (string) | (Array<FactoryReviewSegment>); "format"?: ("text") | ("code"); "files"?: Array<FactoryReviewFile>; "steps"?: Array<FactoryReviewStep>; "sources"?: Array<string>; "header": FactoryDecisionHeader; "impact": FactoryDecisionImpact; "evidence": Array<FactoryDecisionEvidence>; "recommendation"?: string; "options": Array<FactoryDecisionOption>; "freeText"?: boolean; "status": ("open") | ("answered") | ("dismissed"); "answer"?: FactoryDecisionAnswer; "createdAt": string; "answeredAt"?: string; };
 
+export type FactoryDecisionActionOutcome = { "action": ("mark-ready") | ("merge"); "ok": boolean; "prUrl"?: string; "pullRequest"?: string; "state"?: string; "draft"?: boolean; "merged"?: boolean; "error"?: string; };
+
 export type FactoryDecisionAnswer = { "optionId"?: string; "text"?: string; "answeredAt": string; "requestId"?: string; };
 
 export type FactoryDecisionAnswerDelivery = { "delivered": boolean; "sessionId"?: string; "error"?: string; };
@@ -54,7 +56,7 @@ export type FactoryDecisionImpact = { "headline": string; "detail": string; };
 
 export type FactoryDecisionListResponse = { "decisions": Array<FactoryDecision>; };
 
-export type FactoryDecisionOption = { "id": string; "label": string; "description"?: string; "consequence"?: string; "recommended"?: boolean; "previewHtml"?: string; "metrics"?: Record<string, (string) | (number)>; "diffSize"?: string; "openRisk"?: string; "artifactIds"?: Array<string>; };
+export type FactoryDecisionOption = { "id": string; "label": string; "description"?: string; "consequence"?: string; "recommended"?: boolean; "action"?: ("mark-ready") | ("merge"); "previewHtml"?: string; "metrics"?: Record<string, (string) | (number)>; "diffSize"?: string; "openRisk"?: string; "artifactIds"?: Array<string>; };
 
 export type FactoryDecisionRisk = ("high") | ("medium") | ("low");
 
@@ -65,6 +67,8 @@ export type FactoryDraftResponse = { "draft": FactoryDraft; };
 export type FactoryDraftSpecRequest = { "sessionId": string; };
 
 export type FactoryDraftSpecResponse = { "title": string; "spec": string; "group"?: string; };
+
+export type FactoryDraftSummary = { "id": string; "title": string; "preview": string; "group": string; "pipeline"?: string; "pool"?: string; "sourceSessionId"?: string; "createdAt": string; };
 
 export type FactoryError = { "error": string; "code"?: string; "risks"?: Array<string>; "worktree"?: FactoryWorktreeInspection; };
 
@@ -92,9 +96,15 @@ export type FactoryLaneSteerResponse = { "lane": FactoryLane; "queued": boolean;
 
 export type FactoryLaneSummary = { "id": string; "title": string; "group": string; "repoDir": string; "cwd": string; "pipelineName": string; "status": FactoryLaneStatus; "currentStageId"?: string; "stageCount": number; "loopCount": number; "stageVisits": Record<string, number>; "stageTimeMs": Record<string, number>; "transitions": Array<FactoryTransition>; "timeline"?: Array<FactoryLaneTimelineBlock>; "currentStageStartedAt"?: string; "worker"?: string; "workerPool"?: string; "worktree"?: FactoryWorktreeRef; "costUsd"?: number; "leaderCostUsd"?: number; "subagentCostUsd"?: number; "totalTokens"?: number; "waitingDecisionId"?: string; "leaderSessionId"?: string; "pausedAt"?: string; "createdAt": string; "updatedAt": string; "closedAt"?: string; };
 
+export type FactoryLaneTakeoverRequest = { "sessionId"?: string; };
+
 export type FactoryLaneTakeoverResponse = { "lane": FactoryLane; "sessionId": string; "target": FactorySessionTarget; };
 
 export type FactoryLaneTimelineBlock = { "id": string; "stageId": string; "role": string; "route"?: string; "model"?: string; "attempt": number; "status": ("pending") | ("running") | ("waiting_decision") | ("passed") | ("failed"); "startedAt"?: string; "endedAt"?: string; "durationMs"?: number; "summary"?: string; "decisionId"?: string; };
+
+export type FactoryLaneWorker = { "id": string; "title": string; "status": string; "updatedAt"?: string; };
+
+export type FactoryLaneWorkersResponse = { "workers": Array<FactoryLaneWorker>; };
 
 export type FactoryLoopEvent = { "id": string; "laneId": string; "fromStageId": string; "toStageId": string; "reason": string; "attempt": number; "createdAt": string; };
 
@@ -136,7 +146,7 @@ export type FactoryStage = { "id": string; "skill": string; "route"?: string; "r
 
 export type FactoryStageRun = { "id": string; "laneId": string; "stageId": string; "skill": string; "attempt": number; "status": ("pending") | ("running") | ("waiting_decision") | ("passed") | ("failed"); "role"?: string; "route"?: string; "model"?: string; "tokens"?: number; "costUsd"?: number; "contextUsed"?: number; "contextWindow"?: number; "contextParts"?: Array<FactoryContextPart>; "worker"?: string; "startedAt"?: string; "endedAt"?: string; "durationMs"?: number; "decisionId"?: string; "summary"?: string; "failure"?: string; "manifest"?: FactoryNodeManifest; };
 
-export type FactoryStateResponse = { "revision": number; "lanes": Array<FactoryLaneSummary>; "decisions": Array<FactoryDecision>; "followups": Array<FactoryFollowup>; "counts": FactoryCounts; };
+export type FactoryStateResponse = { "revision": number; "lanes": Array<FactoryLaneSummary>; "decisions": Array<FactoryDecision>; "followups": Array<FactoryFollowup>; "drafts": Array<FactoryDraftSummary>; "counts": FactoryCounts; };
 
 export type FactorySteerLaneRequest = { "text": string; };
 

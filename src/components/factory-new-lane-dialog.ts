@@ -130,6 +130,7 @@ export class FactoryNewLaneDialogElement extends HuiElement {
       this.titleHint = pre?.title ?? "";
       this.cwdEdited = Boolean(pre?.cwd?.trim());
       this.localError = "";
+      this.error = "";
       this.attachments = [];
       this.dragActive = false;
     } else if (changed.has("open") && !this.open) {
@@ -153,10 +154,12 @@ export class FactoryNewLaneDialogElement extends HuiElement {
 
   #onGroupChange(nextGroup: string): void {
     this.group = nextGroup;
-    if (!this.cwdEdited) {
-      const nextCwd = this.#defaultCwdForGroup(nextGroup);
-      if (nextCwd) this.cwd = nextCwd;
-    }
+    // The Folder follows the group: a group with no directory of its own empties it, so Start sends no folder and the
+    // gateway's own refusal names the group. A folder the operator typed, or the modal opened with, is theirs.
+    if (!this.cwdEdited) this.cwd = this.#defaultCwdForGroup(nextGroup);
+    // The refusal on screen — the group's, or the gateway's folder answer — answered the choices the operator just
+    // moved away from.
+    this.error = "";
   }
 
   #onWorkerChange(nextWorker: string): void {
@@ -166,8 +169,10 @@ export class FactoryNewLaneDialogElement extends HuiElement {
   }
 
   #onDirectoryChange(value: string): void {
+    // Opening the field's list asks for completion of the value it already holds; that is not the operator choosing a
+    // folder, so a group picked afterwards still lends its own folder.
+    if (value !== this.cwd) this.cwdEdited = true;
     this.cwd = value;
-    this.cwdEdited = true;
     this.onDirectoryInput?.(value, this.worker || undefined);
   }
 
@@ -283,7 +288,8 @@ export class FactoryNewLaneDialogElement extends HuiElement {
               onInput: (value) => this.#onDirectoryChange(value),
               inputClass: "new-session-page__trigger factory-new-lane__dir-input",
               placeholder: "Group default folder",
-              openOnFocus: false,
+              // This modal's autofocus lands on its Close button, never on this field, so the Folder trigger opens its
+              // list on focus the way New Session's directory field does.
               disabled: this.launching,
             })}
           </div>

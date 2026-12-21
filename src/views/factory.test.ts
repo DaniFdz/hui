@@ -1,9 +1,11 @@
 /**
  * The reworked Software Factory page in Node: the dormant screen, the Control Room's header with New Agent Lane button
- * and project filter pills, the three sections (Review Center Decisions, 30m Task Lanes, and always-expanded
- * arrow-navigated Follow-ups with "Start Factory task"), the reworked minimal Task View (with Task Decisions, Agent
- * Loop + Artifacts, and inline Leader Prompt), the collapsible/resizable Chief of Staff live session sidebar, and the
- * stylesheet guarantees (theme tokens, no `backdrop-filter`, reduced motion, and mobile widths).
+ * and project filter pills, Pending drafts when an agent wrote one, the four sections (Review Center Decisions, Agent
+ * Lanes of the lanes in hand, the Finished list of lanes to close, and always-expanded arrow-navigated Follow-ups with
+ * "Start Factory task"), the Close lane confirmation, the reworked minimal Task View (with Task Decisions, Agent Loop +
+ * Artifacts, and inline Leader Prompt), the collapsible/resizable Chief of Staff live session sidebar with the
+ * window-level Escape binding its popover rides on, and the stylesheet guarantees (theme tokens, no `backdrop-filter`,
+ * reduced motion, and mobile widths).
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -12,13 +14,23 @@ import { test } from "vitest";
 import type {
   FactoryArtifact,
   FactoryDecision,
+  FactoryDraftSummary,
   FactoryFollowup,
   FactoryLane,
   FactoryLaneSummary,
   FactoryStageRun,
 } from "../api/schema/factory.ts";
 import { renderFactoryPage, type FactoryProps } from "./factory.ts";
-import { submitLeaderPrompt, type FactoryLaneDetailProps } from "./factory-detail.ts";
+import { submitLeaderPrompt, renderFactoryLaneDetail, type FactoryLaneDetailProps } from "./factory-detail.ts";
+import {
+  bindChiefEscape,
+  ChiefEscapeBinding,
+  dismissChiefPopover,
+  renderFactoryChiefWidget,
+  type ChiefEscapeOptions,
+  type FactoryChiefPopoverHandlers,
+  type FactoryChiefPopoverProps,
+} from "./factory-sidebar.ts";
 import { renderTaskSuggestions } from "./chat/task-suggestion-card.ts";
 
 /** The markup a Lit template draws, without a DOM: its parts and the values bound to them, on one line. */
@@ -29,6 +41,50 @@ function markup(value: unknown): string {
   const template = value as { strings?: readonly string[]; values?: readonly unknown[] };
   if (template.strings && template.values) return template.strings.map((part, index) => part + markup(template.values?.[index])).join("");
   return template.values ? markup(template.values) : "";
+}
+
+/** The options the Chief widget's Escape directive was drawn with, read back out of the template it produced. */
+function chiefEscapeOptions(value: unknown): ChiefEscapeOptions {
+  const visit = (candidate: unknown): ChiefEscapeOptions | undefined => {
+    if (Array.isArray(candidate)) {
+      for (const item of candidate) {
+        const found = visit(item);
+        if (found) return found;
+      }
+      return undefined;
+    }
+    if (!candidate || typeof candidate !== "object") return undefined;
+    const drawn = candidate as { _$litDirective$?: unknown; values?: readonly unknown[] };
+    if (drawn._$litDirective$ && drawn.values) return drawn.values[0] as ChiefEscapeOptions;
+    return drawn.values ? visit(drawn.values) : undefined;
+  };
+  const options = visit(value);
+  assert.ok(options, "the Chief widget binds its Escape through the window directive");
+  return options;
+}
+
+/** Every click handler the template binds, in draw order. */
+function clickHandlers(value: unknown): Array<() => void> {
+  const handlers: Array<() => void> = [];
+  const visit = (candidate: unknown): void => {
+    if (Array.isArray(candidate)) {
+      for (const item of candidate) visit(item);
+      return;
+    }
+    if (!candidate || typeof candidate !== "object") return;
+    const template = candidate as { strings?: readonly string[]; values?: readonly unknown[] };
+    if (template.strings && template.values) {
+      template.strings.forEach((part, index) => {
+        const bound = template.values?.[index];
+        if (/@click=$/u.test(part) && typeof bound === "function") handlers.push(bound as () => void);
+        else visit(bound);
+      });
+      return;
+    }
+    if (template.values) visit(template.values);
+  };
+  visit(value);
+  return handlers;
 }
 
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 17, 10, minute)).toISOString();
@@ -108,6 +164,20 @@ function followup(overrides: Partial<FactoryFollowup> = {}): FactoryFollowup {
   };
 }
 
+function draftSummary(overrides: Partial<FactoryDraftSummary> = {}): FactoryDraftSummary {
+  return {
+    id: "draft-1",
+    title: "Extract the parser",
+    preview: "Move the parser out of routes into its own module.",
+    group: "factory",
+    pipeline: "default-sdlc",
+    pool: "default",
+    sourceSessionId: "session-9",
+    createdAt: at(2),
+    ...overrides,
+  };
+}
+
 function run(index: number): FactoryStageRun {
   return {
     id: `run-${index}`,
@@ -168,13 +238,16 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     followupIndex: 0,
     followupCopiedId: "",
     jiraConfigured: true,
+    drafts: [],
     stateLoaded: true,
     stateError: "",
     groupFilter: "",
+    archiveQuery: "",
     selectedLaneId: null,
     lane: undefined,
     laneDecisions: [],
     laneArtifacts: [],
+    laneWorkers: [],
     laneLoading: false,
     laneError: "",
     chiefOpen: false,
@@ -199,18 +272,25 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     busyLaneIds: new Set(),
     busyDecisionIds: new Set(),
     busyFollowupIds: new Set(),
+    busyDraftIds: new Set(),
     actionError: "",
     actionNotice: "",
+    closeDialog: undefined,
+    closePending: false,
     onSelectGroup: () => undefined,
+    onArchiveQuery: () => undefined,
     onRefresh: () => undefined,
     onOpenLane: () => undefined,
     onAnswerDecision: () => undefined,
     onSteerLane: async () => false,
+    onTakeOver: () => undefined,
     onFollowupIndex: () => undefined,
     onStartFactoryFromFollowup: () => undefined,
     onCreateJiraFromFollowup: () => undefined,
     onCopyFollowup: () => undefined,
     onDismissFollowup: () => undefined,
+    onReviewDraft: () => undefined,
+    onDismissDraft: () => undefined,
     onToggleChief: () => undefined,
     onToggleChiefFullscreen: () => undefined,
     onOpenChief: () => undefined,
@@ -220,12 +300,45 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     onDirectoryInput: () => undefined,
     onCreateLane: () => undefined,
     onDismissActionError: () => undefined,
+    onRequestCloseLane: () => undefined,
+    onConfirmCloseLane: () => undefined,
+    onDismissCloseDialog: () => undefined,
   };
   return { ...base, ...overrides };
 }
 
 const draw = (overrides: Partial<FactoryProps> = {}): string =>
   markup(renderFactoryPage(props(overrides))).replace(/\s+/gu, " ").replaceAll("\"", "");
+
+test("Pending drafts draw before the Decision Inbox when present, stay silent when empty, filter by group and disable while busy", () => {
+  const empty = draw();
+  assert.doesNotMatch(empty, /data-testid=factory-drafts/u, "no drafts section is drawn when there are no pending drafts");
+  assert.doesNotMatch(empty, /Pending drafts/u);
+
+  const html = draw({ drafts: [draftSummary()] });
+  const draftsAt = html.indexOf("data-testid=factory-drafts");
+  const inboxAt = html.indexOf("data-testid=factory-inbox");
+  assert.ok(draftsAt >= 0 && inboxAt > draftsAt, "Pending drafts draw before the Decision Inbox");
+  const section = html.slice(draftsAt, inboxAt);
+  assert.match(section, /Pending drafts/u);
+  assert.match(section, /data-testid=factory-draft data-draft-id=draft-1 data-busy=false/u);
+  assert.match(section, /Extract the parser/u);
+  assert.match(section, /Move the parser out of routes into its own module\./u);
+  assert.match(section, /<span>factory<\/span>/u);
+  assert.match(section, /Source session session-9/u);
+  assert.match(section, />Review &amp; launch</u);
+  assert.match(section, />Dismiss</u);
+
+  const filteredOut = draw({ drafts: [draftSummary({ group: "ops" })], groupFilter: "factory" });
+  assert.doesNotMatch(filteredOut, /data-testid=factory-drafts/u, "a group filter hides drafts from other groups");
+
+  const busy = draw({ drafts: [draftSummary()], busyDraftIds: new Set(["draft-1"]) });
+  const busySection = busy.slice(busy.indexOf("data-testid=factory-drafts"), busy.indexOf("data-testid=factory-inbox"));
+  assert.match(busySection, /data-busy=true/u);
+  assert.match(busySection, /\?disabled=true @click=\(\) => handlers\.onReviewDraft\(draft\.id\)>Review &amp; launch</u);
+  assert.match(busySection, /\?disabled=true @click=\(\) => handlers\.onDismissDraft\(draft\.id\)>Dismiss</u);
+});
+
 
 test("a closed preview draws the dormant page and no factory control at all", () => {
   const html = draw({ enabled: false, lanes: [], decisions: [], followups: [] });
@@ -247,14 +360,122 @@ test("the Control Room header names the preview, filters by project and mounts N
   assert.match(html, /<hui-factory-new-lane-dialog/u);
 });
 
-test("the Control Room mounts the three sections in order: Decisions (Review Center), Agent Lanes, and expanded Follow-ups", () => {
-  const html = draw();
+test("the Control Room mounts the four sections in order: Decisions (Review Center), Agent Lanes, Finished and expanded Follow-ups", () => {
+  const html = draw({ lanes: [summary(), summary({ id: "lane-done", title: "Close the old reader", status: "completed", updatedAt: at(9) })] });
   const decisionsAt = html.indexOf("<hui-factory-review-center");
   const lanesAt = html.indexOf("<hui-factory-task-lanes");
+  const finishedAt = html.indexOf("data-testid=factory-finished");
   const followupsAt = html.indexOf("data-testid=factory-followups");
+  const archiveAt = html.indexOf("data-testid=factory-archive");
   assert.ok(decisionsAt > 0, "Decisions mounts Review Center");
   assert.ok(lanesAt > decisionsAt, "Agent Lanes follows Decisions");
-  assert.ok(followupsAt > lanesAt, "Follow-ups follows Agent Lanes");
+  assert.ok(finishedAt > lanesAt, "Finished follows Agent Lanes");
+  assert.ok(followupsAt > finishedAt, "Follow-ups follows Finished");
+  assert.equal(archiveAt, -1, "no closed lane draws no Archive section");
+});
+
+test("the Finished section lists the lanes to close with their status and spend, opens one, and disappears with no finished lane", () => {
+  const html = draw({ lanes: [summary(), summary({ id: "lane-done", title: "Close the old reader", status: "completed", costUsd: 1.84, updatedAt: at(9) })] });
+  const section = html.slice(html.indexOf("data-testid=factory-finished"), html.indexOf("data-testid=factory-followups"));
+  assert.match(section, /<h2 class=factory-section__title>Finished<\/h2>/u);
+  assert.match(section, /data-testid=factory-finished-count>1 to close</u);
+  assert.match(section, /data-testid=factory-finished-row data-lane-id=lane-done/u);
+  assert.match(section, /<span class=factory-finished__title>Close the old reader<\/span>/u);
+  assert.match(section, /<span class=factory-finished__meta>factory · default-sdlc<\/span>/u);
+  assert.match(section, /<span class=factory-lane__status data-tone=ok>Completed<\/span>/u);
+  assert.match(section, /<span class=factory-finished__cost>\$1\.84<\/span>/u);
+  assert.match(section, /data-testid=factory-finished-close aria-label=Close Close the old reader \?disabled= @click/u);
+  assert.doesNotMatch(section, /Ship the inbox/u, "a lane in hand belongs to Agent Lanes, never to Finished");
+
+  // A failed lane is finished too, and its tone is the failure's.
+  const failed = draw({ lanes: [summary({ id: "lane-bad", title: "Drop the queue", status: "failed", updatedAt: at(9) })] });
+  assert.match(failed, /data-testid=factory-finished-row data-lane-id=lane-bad/u);
+  assert.match(failed, /<span class=factory-lane__status data-tone=danger>Failed<\/span>/u);
+  assert.doesNotMatch(failed, /factory-finished__cost/u, "a lane with no recorded spend draws no cost");
+
+  // A busy lane's Close rests, and a closed lane leaves the list for good.
+  const busy = draw({ lanes: [summary({ id: "lane-done", status: "completed" })], busyLaneIds: new Set(["lane-done"]) });
+  assert.match(busy, /data-testid=factory-finished-close aria-label=Close Ship the inbox \?disabled=true/u);
+
+  for (const lanes of [
+    [summary({ id: "lane-run", status: "running" })],
+    [summary({ id: "lane-closed", status: "closed" })],
+    [summary({ id: "lane-wait", status: "waiting_decision" })],
+  ]) {
+    assert.doesNotMatch(draw({ lanes }), /data-testid=factory-finished/u, "no finished lane waiting to be closed draws no Finished section");
+  }
+
+  // Another project's finished lane is hidden by the project filter.
+  const otherGroup = draw({ lanes: [summary({ id: "lane-ops", group: "ops", status: "completed" })], groupFilter: "factory" });
+  assert.doesNotMatch(otherGroup, /data-testid=factory-finished/u);
+});
+
+test("the Archive sits below Follow-ups, lists the closed lanes with their closed date, searches them and opens each leader session", () => {
+  const closed = summary({ id: "lane-old", title: "Close the old reader", status: "closed", costUsd: 1.84, closedAt: "2026-12-17T10:20:00.000Z", leaderSessionId: "session-old" });
+  const html = draw({ lanes: [summary(), closed, summary({ id: "lane-done", title: "Drop the queue", status: "completed" })] });
+  const archiveAt = html.indexOf("data-testid=factory-archive");
+  assert.ok(archiveAt > html.indexOf("data-testid=factory-followups"), "the Archive is the Control Room's last section");
+  const section = html.slice(archiveAt, html.indexOf("factory-chief"));
+  assert.match(section, /<h2 class=factory-section__title>Archive<\/h2>/u);
+  assert.match(section, /data-testid=factory-archive-count>1 closed</u);
+  assert.match(section, /<input class=settings-input factory-archive__search type=search placeholder=Search archived lanes aria-label=Search archived lanes autocomplete=off data-testid=factory-archive-search/u);
+  assert.match(section, /data-testid=factory-archive-row data-lane-id=lane-old/u);
+  assert.match(section, /<span class=factory-archive__title>Close the old reader<\/span>/u);
+  assert.match(section, /<span class=factory-archive__meta>factory · default-sdlc<\/span>/u);
+  assert.match(section, /<span class=factory-lane__status data-tone=muted>Closed<\/span>/u);
+  assert.match(section, /<span class=factory-archive__date>2026-12-17<\/span>/u);
+  assert.match(section, /<span class=factory-archive__cost>\$1\.84<\/span>/u);
+  assert.match(section, /data-testid=factory-archive-session aria-label=Open the leader session for Close the old reader @click=\(\) => props\.onOpenSession\(leader\)>Open session</u);
+  assert.doesNotMatch(section, /Ship the inbox/u, "a lane in hand is never archived");
+  assert.doesNotMatch(section, /Drop the queue/u, "a lane that finished and still awaits a close belongs to Finished, not the Archive");
+
+  // A closed lane with no recorded leader session offers no Open session control, and no closed date draws none.
+  const noLeader = draw({ lanes: [summary({ id: "lane-bare", status: "closed", leaderSessionId: undefined, closedAt: undefined })] });
+  assert.match(noLeader, /data-testid=factory-archive-row data-lane-id=lane-bare/u);
+  assert.doesNotMatch(noLeader, /factory-archive-session/u);
+  assert.doesNotMatch(noLeader, /factory-archive__date/u);
+  assert.doesNotMatch(noLeader, /factory-archive__cost/u);
+});
+
+test("the Archive is drawn only for a closed lane, narrows its rows by the search query and says when nothing matches", () => {
+  for (const lanes of [
+    [summary({ id: "lane-run", status: "running" })],
+    [summary({ id: "lane-done", status: "completed" })],
+    [summary({ id: "lane-bad", status: "failed" })],
+    [summary({ id: "lane-wait", status: "waiting_decision" })],
+  ]) {
+    assert.doesNotMatch(draw({ lanes }), /data-testid=factory-archive/u, "no closed lane draws no Archive section");
+  }
+
+  const lanes = [
+    summary({ id: "lane-reader", title: "Close the old reader", status: "closed", closedAt: at(20) }),
+    summary({ id: "lane-retry", title: "Harden the retry loop", group: "ops", pipelineName: "fast-fix", status: "closed", closedAt: at(10) }),
+  ];
+  const narrowed = draw({ lanes, archiveQuery: "reader" });
+  assert.match(narrowed, /\.value=reader/u, "the search box carries the query it was given");
+  assert.match(narrowed, /data-lane-id=lane-reader/u);
+  assert.doesNotMatch(narrowed, /data-lane-id=lane-retry/u);
+  assert.match(narrowed, /data-testid=factory-archive-count>2 closed</u, "the count is every closed lane the ledger holds");
+
+  const otherProject = draw({ lanes, archiveQuery: "ops" });
+  assert.match(otherProject, /data-lane-id=lane-retry/u, "the search matches a lane's group, not only its title");
+  assert.doesNotMatch(otherProject, /data-lane-id=lane-reader/u);
+
+  const nothing = draw({ lanes, archiveQuery: "nothing like this" });
+  assert.match(nothing, /data-testid=factory-archive-empty/u);
+  assert.doesNotMatch(nothing, /factory-archive-row/u);
+  assert.match(nothing, /No archived lane matches/u);
+
+  // The Archive lists every closed lane whatever project pill is pressed; its own search is what narrows them.
+  const otherPill = draw({ lanes, groupFilter: "factory" });
+  assert.match(otherPill, /data-lane-id=lane-reader/u);
+  assert.match(otherPill, /data-lane-id=lane-retry/u);
+});
+
+test("the close confirmation the Control Room mounts is the one component that names the lane", () => {
+  const html = draw({ lanes: [summary({ id: "lane-done", status: "completed" })], closeDialog: { laneId: "lane-done", title: "Close the old reader" } });
+  assert.match(html, /<hui-factory-close-dialog \.title=Close the old reader/u);
+  assert.doesNotMatch(draw({ lanes: [summary({ id: "lane-done", status: "completed" })] }), /hui-factory-close-dialog/u, "no close is asked for until one is");
 });
 
 test("the Follow-ups section renders always expanded (non-collapsible) with arrow navigation and Start Factory task", () => {
@@ -291,7 +512,7 @@ test("the shared session followup component adds Start Factory task when labs.fa
   assert.match(html, /Start Factory task/u);
 });
 
-test("the reworked Task View has a minimal header (no Pause/Close/Take over), optional Task Decisions, Agent Loop, and Leader Prompt", () => {
+test("the reworked Task View has a minimal header, optional Task Decisions, Agent Loop and Leader Prompt", () => {
   const withDecision = draw({
     selectedLaneId: "lane-1",
     lane: lane(),
@@ -306,8 +527,7 @@ test("the reworked Task View has a minimal header (no Pause/Close/Take over), op
   assert.match(withDecision, /<hui-factory-agent-loop/u);
   assert.match(withDecision, /data-testid=factory-leader-prompt/u);
   assert.doesNotMatch(withDecision, /factory-lane-pause/u, "minimal Task View omits Pause");
-  assert.doesNotMatch(withDecision, /factory-lane-close-details/u, "minimal Task View omits Close");
-  assert.doesNotMatch(withDecision, /factory-lane-takeover/u, "minimal Task View omits Take over");
+  assert.doesNotMatch(withDecision, /data-testid=factory-lane-close /u, "a lane waiting on a decision has nothing to close");
 
   const withoutDecision = draw({
     selectedLaneId: "lane-1",
@@ -316,6 +536,114 @@ test("the reworked Task View has a minimal header (no Pause/Close/Take over), op
     laneArtifacts: [],
   });
   assert.doesNotMatch(withoutDecision, /data-testid=factory-task-decisions/u, "Task Decisions hides when there are no open decisions");
+});
+
+test("the Task View takes over the lane's leader session and each worker session it has at work", () => {
+  const taken: Array<[string, string | undefined]> = [];
+  const view = renderFactoryLaneDetail({
+    lane: lane({ leaderSessionId: "leader-1" }),
+    laneId: "lane-1",
+    decisions: [],
+    artifacts: [],
+    workers: [{ id: "worker-1", title: "Implement the cache split", status: "running", updatedAt: at(5) }],
+    busyDecisionIds: new Set(),
+    busyLaneIds: new Set(),
+    loading: false,
+    error: "",
+    handlers: {
+      onBack: () => undefined,
+      onSteerLane: async () => false,
+      onTakeOver: (id, sessionId) => taken.push([id, sessionId]),
+      onAnswerDecision: () => undefined,
+      onRequestCloseLane: () => undefined,
+    },
+  });
+  const bar = markup(view).replace(/\s+/gu, " ").replaceAll("\"", "");
+  assert.match(bar, /data-testid=factory-lane-takeover/u);
+  assert.match(bar, /data-testid=factory-takeover-session/u);
+  assert.match(bar, />Take over session</u);
+  assert.match(bar, /data-testid=factory-lane-worker[^>]*data-session-id=worker-1/u);
+  assert.match(bar, /Implement the cache split/u, "a worker row names its session's own title");
+  assert.match(bar, /Working/u, "a worker row says what its session is doing");
+  assert.match(bar, />Take over worker</u);
+  assert.deepEqual(taken, [], "drawing the controls takes nothing over");
+  for (const click of clickHandlers(view)) click();
+  assert.deepEqual(taken, [["lane-1", undefined], ["lane-1", "worker-1"]], "the leader's button takes over the lane's session and the worker's names its own");
+});
+
+test("the Task View draws no takeover bar for a lane with no leader session and no worker at work", () => {
+  const view = renderFactoryLaneDetail({
+    lane: lane({ leaderSessionId: undefined }),
+    laneId: "lane-1",
+    decisions: [],
+    artifacts: [],
+    workers: [],
+    busyDecisionIds: new Set(),
+    busyLaneIds: new Set(),
+    loading: false,
+    error: "",
+    handlers: {
+      onBack: () => undefined,
+      onSteerLane: async () => false,
+      onTakeOver: () => undefined,
+      onAnswerDecision: () => undefined,
+      onRequestCloseLane: () => undefined,
+    },
+  });
+  assert.doesNotMatch(markup(view), /data-testid=factory-lane-takeover/u);
+});
+
+test("the Task View offers Close lane to a finished lane only, and the Control Room hands it the same confirmation", () => {
+  const view = (status: FactoryLane["status"]): string => draw({ selectedLaneId: "lane-1", lane: lane({ status }), laneDecisions: [], laneArtifacts: [] });
+
+  const completed = view("completed");
+  const header = completed.slice(completed.indexOf("factory-task__title-row"), completed.indexOf("factory-task__meta"));
+  assert.match(header, /data-testid=factory-lane-close \?disabled= @click=[\s\S]{0,80}?>Close lane</u);
+  assert.match(view("failed"), /data-testid=factory-lane-close/u, "a failed lane is finished as well");
+  for (const status of ["queued", "running", "waiting_decision", "blocked", "paused", "closed"] as const) {
+    assert.doesNotMatch(view(status), /data-testid=factory-lane-close/u, `a ${status} lane draws no Close control`);
+  }
+  const busy = draw({ selectedLaneId: "lane-1", lane: lane({ status: "completed" }), busyLaneIds: new Set(["lane-1"]) });
+  assert.match(busy, /data-testid=factory-lane-close \?disabled=true/u);
+
+  // The Control Room's Finished row asks the controller for the same confirmation, and its title opens the lane.
+  const room = draw({ lanes: [summary({ id: "lane-done", title: "Close the old reader", status: "completed" })] });
+  const row = room.slice(room.indexOf("data-testid=factory-finished-row"), room.indexOf("data-testid=factory-followups"));
+  assert.match(row, /<button type=button class=factory-finished__open @click=\(\) => props\.onOpenLane\(lane\.id\)>/u);
+  assert.match(row, /@click=\(\) => props\.onRequestCloseLane\(lane\.id\)>Close<\/button>/u);
+});
+
+test("a finished lane's Leader Prompt rests, since the gateway refuses a steer into any terminal status", () => {
+  const view = (status: FactoryLane["status"]): string => {
+    const html = draw({ selectedLaneId: "lane-1", lane: lane({ status }), laneDecisions: [], laneArtifacts: [] });
+    return html.slice(html.indexOf("data-testid=factory-leader-prompt"));
+  };
+  for (const status of ["completed", "failed", "closed"] as const) {
+    const bar = view(status);
+    assert.match(bar, /placeholder=This task is finished\./u, `a ${status} lane says the task finished`);
+    assert.match(bar, /data-testid=factory-leader-prompt-send \?disabled=true/u, `a ${status} lane cannot send`);
+  }
+  assert.doesNotMatch(view("running"), /This task is finished\./u);
+});
+
+test("the page mounts the Close lane confirmation only while one lane is being confirmed, with its risks or its pending state", () => {
+  assert.doesNotMatch(draw(), /hui-factory-close-dialog/u, "no lane is being closed");
+  assert.doesNotMatch(draw(), /factory-close-dialog/u);
+
+  const asking = draw({ closeDialog: { laneId: "lane-1", title: "Ship the inbox" } });
+  assert.match(asking, /<hui-factory-close-dialog/u);
+  assert.match(asking, /\.title=Ship the inbox/u);
+  assert.match(asking, /\.pending= /u);
+
+  const guarded = draw({
+    closeDialog: { laneId: "lane-1", title: "Ship the inbox", riskLines: ["Uncommitted changes in 1 file: src/store.ts."], error: "The lane's worktree has uncommitted or unpushed work." },
+    closePending: false,
+  });
+  assert.match(guarded, /\.riskLines=Uncommitted changes in 1 file: src\/store\.ts\./u);
+  assert.match(guarded, /\.error=The lane's worktree has uncommitted or unpushed work\./u);
+
+  const closing = draw({ closeDialog: { laneId: "lane-1", title: "Ship the inbox" }, closePending: true });
+  assert.match(closing, /\.pending=true/u);
 });
 
 test("the leader prompt bar keeps the typed text when the gateway refused it and empties the box once it took it", async () => {
@@ -330,6 +658,7 @@ test("the leader prompt bar keeps the typed text when the gateway refused it and
     laneId: laneOne.id,
     decisions: [],
     artifacts: [],
+    workers: [],
     busyDecisionIds: new Set(),
     busyLaneIds: new Set(),
     loading: false,
@@ -337,7 +666,9 @@ test("the leader prompt bar keeps the typed text when the gateway refused it and
     handlers: {
       onBack: () => undefined,
       onSteerLane: async (id, text) => { steers.push({ id, text }); return taken; },
+      onTakeOver: () => undefined,
       onAnswerDecision: () => undefined,
+      onRequestCloseLane: () => undefined,
     },
   };
   const submit = (): Promise<void> => submitLeaderPrompt(detail, laneOne, form as unknown as HTMLFormElement);
@@ -384,6 +715,314 @@ test("the Chief of Staff floating bubble opens an elevated popover with the embe
   assert.match(open, /Chief of Staff/u);
   assert.match(open, /data-testid=chief-embedded-chat/u);
   assert.doesNotMatch(open, /factory-crew/u, "Agent Crew is removed from Chief widget");
+});
+
+/** One keydown press as a DOM-free test can hand it to a listener. */
+type Press = {
+  key: string;
+  isComposing: boolean;
+  defaultPrevented: boolean;
+  prevented: number;
+  stopped: number;
+  composedPath?: () => unknown[];
+  preventDefault: () => void;
+  stopPropagation: () => void;
+};
+
+/** A press whose path is the elements the browser would report, in the order the event travels them. */
+function press(overrides: { key?: string; isComposing?: boolean; defaultPrevented?: boolean; path?: unknown[]; withPath?: boolean } = {}): Press {
+  const path = overrides.path ?? [];
+  const event: Press = {
+    key: overrides.key ?? "Escape",
+    isComposing: overrides.isComposing ?? false,
+    defaultPrevented: overrides.defaultPrevented ?? false,
+    prevented: 0,
+    stopped: 0,
+    preventDefault() {
+      event.prevented += 1;
+      event.defaultPrevented = true;
+    },
+    stopPropagation() {
+      event.stopped += 1;
+    },
+  };
+  if (overrides.withPath !== false) event.composedPath = () => path;
+  return event;
+}
+
+/** A window-shaped target that records the keydown listeners it holds, capture and bubble apart. */
+function windowTarget() {
+  const capture: unknown[] = [];
+  const bubble: unknown[] = [];
+  const flag = (options?: boolean | AddEventListenerOptions) => typeof options === "boolean" ? options : options?.capture === true;
+  const target = {
+    addEventListener: (type: string, listener: unknown, options?: boolean | AddEventListenerOptions) => {
+      if (type !== "keydown") return;
+      const listeners = flag(options) ? capture : bubble;
+      assert.equal(listeners.includes(listener), false, "a keydown listener is registered once");
+      listeners.push(listener);
+    },
+    removeEventListener: (type: string, listener: unknown, options?: boolean | EventListenerOptions) => {
+      if (type !== "keydown") return;
+      const listeners = flag(options) ? capture : bubble;
+      const at = listeners.indexOf(listener);
+      assert.notEqual(at, -1, "a listener is removed with the same capture flag it was added with");
+      listeners.splice(at, 1);
+    },
+  };
+  return { target: target as unknown as Pick<Window, "addEventListener" | "removeEventListener">, capture, bubble };
+}
+type WindowTarget = ReturnType<typeof windowTarget>;
+
+/**
+ * One press travelling the browser's own order: the window in capture, then whatever inside the page asks for it, then
+ * the window in bubble — which a stopped press never reaches. Returns how many times each phase marked it handled.
+ */
+function pressThrough(window: WindowTarget, event: Press, inner?: (event: Press) => void) {
+  const fired = event as unknown as KeyboardEvent;
+  for (const listener of [...window.capture]) (listener as (event: KeyboardEvent) => void)(fired);
+  const capture = event.prevented;
+  if (event.stopped === 0) inner?.(event);
+  const innerHandled = event.prevented - capture;
+  if (event.stopped === 0) for (const listener of [...window.bubble]) (listener as (event: KeyboardEvent) => void)(fired);
+  return { capture, inner: innerHandled, bubble: event.prevented - capture - innerHandled, prevented: event.prevented };
+}
+
+/** The page's document as far as the Escape guards read it: an active element, a dialog and the open WA popovers. */
+function fakeDocument(facts: { activeElement?: unknown; dialogOpen?: boolean; openPopovers?: number } = {}): Document {
+  return {
+    activeElement: facts.activeElement ?? null,
+    querySelector: (selector: string) => (selector === "dialog[open]" && facts.dialogOpen ? { localName: "dialog", open: true } : null),
+    querySelectorAll: (selector: string) =>
+      selector === "wa-popover" ? Array.from({ length: facts.openPopovers ?? 0 }, () => ({ open: true })) : [],
+  } as unknown as Document;
+}
+
+test("an open Chief popover holds one window capture and one window bubble Escape listener, and closing it leaves none", () => {
+  const window = windowTarget();
+  let closed = 0;
+  const teardown = bindChiefEscape(() => true, () => { closed += 1; }, window.target, fakeDocument());
+  assert.equal(window.capture.length, 1, "one listener sees the press before the page does");
+  assert.equal(window.bubble.length, 1, "and one decides once every inner handler has had it");
+
+  teardown();
+  assert.equal(window.capture.length, 0, "a closed popover leaves no capture listener behind");
+  assert.equal(window.bubble.length, 0, "and no bubble listener either");
+  assert.equal(closed, 0, "neither listener ran");
+
+  // Without a window there is nothing to bind, and the teardown it hands back is still safe to call.
+  const domFree = bindChiefEscape(() => true, () => { closed += 1; }, undefined, fakeDocument());
+  domFree();
+  assert.equal(closed, 0, "a DOM-free call binds nothing and closes nothing");
+});
+
+test("one Escape closes the open Chief popover with focus outside its subtree, at the window's bubble phase", () => {
+  const window = windowTarget();
+  // Focus on the page body, as it is after any click outside the widget: the widget's own subtree never hears this.
+  let closed = 0;
+  bindChiefEscape(() => true, () => { closed += 1; }, window.target, fakeDocument({ activeElement: { localName: "body" } }));
+
+  const event = press({ path: [{ localName: "body" }] });
+  const ran = pressThrough(window, event);
+  assert.equal(closed, 1, "the binding does not ask where focus sits");
+  assert.equal(ran.capture, 0, "capture only watches: it leaves the press to the page");
+  assert.equal(ran.bubble, 1, "and the window's bubble phase is what marks it handled");
+  assert.equal(event.stopped, 0, "a press nobody else wants is never stopped");
+
+  // Not every press a test or a browser hands over carries `composedPath`.
+  const bare = press({ withPath: false });
+  pressThrough(window, bare);
+  assert.equal(closed, 2, "a press without a composedPath still closes the popover");
+  assert.equal(bare.prevented, 1, "and is marked handled");
+  assert.equal(bare.stopped, 0, "never stopped: marking it handled is the whole of it");
+});
+
+test("an inner Escape consumer keeps the first press, whether it stops it or only handles it", () => {
+  const window = windowTarget();
+  let closed = 0;
+  bindChiefEscape(() => true, () => { closed += 1; }, window.target, fakeDocument());
+
+  // Dictation cancel, the composer's picker, a reasoning fold: an inner owner that stops the press where it stands.
+  const stopped = press();
+  pressThrough(window, stopped, (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  assert.equal(closed, 0, "the popover stays open for the next Escape");
+  assert.equal(stopped.stopped, 1, "the inner handler stopped the press and our binding did not");
+
+  // An inner handler that only marks the press handled: the bubble phase reads that and leaves it alone.
+  const handled = press();
+  const ran = pressThrough(window, handled, (event) => { event.preventDefault(); });
+  assert.equal(ran.bubble, 0, "the window's bubble phase does not handle a press twice");
+  assert.equal(closed, 0, "and the popover is still open");
+
+  // The next Escape, with nobody else asking for it, is the popover's.
+  assert.equal(pressThrough(window, press()).bubble, 1);
+  assert.equal(closed, 1);
+});
+
+test("a hover card that consumes Escape in document capture still closes the Chief popover on that same press", () => {
+  const window = windowTarget();
+  let cardOpen = true;
+  let cardSaw = 0;
+  // `BadgeHovercardController.#keyDown`, installed on the document in capture (src/components/badge-hovercard.ts).
+  const cardListener = (event: Press) => {
+    if (event.key !== "Escape" || !cardOpen) return;
+    cardSaw += 1;
+    event.preventDefault();
+    event.stopPropagation();
+    cardOpen = false;
+  };
+  let closed = 0;
+  bindChiefEscape(() => true, () => { closed += 1; }, window.target, fakeDocument(), () => cardOpen);
+
+  // The card's document-capture listener is an inner consumer of that press, and it takes it by stopping it.
+  const event = press();
+  pressThrough(window, event, cardListener);
+  assert.equal(cardSaw, 1, "the card's own listener still received that first press");
+  assert.equal(cardOpen, false, "so the tooltip closed");
+  assert.equal(closed, 1, "and the popover closed with it, exactly once, on the first Escape");
+  assert.equal(event.prevented, 2, "the popover marks it handled and the card that consumed it does too");
+  assert.equal(event.stopped, 1, "and it was the card, not the popover, that stopped it");
+});
+
+test("an open dialog or Web Awesome popup keeps the first Escape, and an open transcript fold does not", () => {
+  let closed = 0;
+  const through = (fakes: Parameters<typeof fakeDocument>[0], event: Press) => {
+    const window = windowTarget();
+    const teardown = bindChiefEscape(() => true, () => { closed += 1; }, window.target, fakeDocument(fakes));
+    const ran = pressThrough(window, event);
+    teardown();
+    return ran;
+  };
+
+  const overlays: Array<[string, Press, Parameters<typeof fakeDocument>[0]]> = [
+    ["an open native dialog in the press's path", press({ path: [{ localName: "dialog", open: true }] }), {}],
+    ["an open native dialog elsewhere in the page", press(), { dialogOpen: true }],
+    ["an open Web Awesome dropdown in the press's path", press({ path: [{ localName: "wa-dropdown", open: true }] }), {}],
+    ["an open Web Awesome popover in the page", press(), { openPopovers: 1 }],
+  ];
+  for (const [label, event, fakes] of overlays) {
+    const ran = through(fakes, event);
+    assert.equal(closed, 0, `${label} keeps the first Escape`);
+    assert.equal(ran.prevented, 0, `${label} leaves the press to that layer`);
+    assert.equal(event.stopped, 0);
+  }
+
+  // The same layers closed: the press is the popover's again.
+  const open = through({ dialogOpen: false, openPopovers: 0 },
+    press({ path: [{ localName: "dialog", open: false }, { localName: "hui-menu", open: false }] }));
+  assert.equal(closed, 1, "a closed dialog and a closed menu hold nothing");
+  assert.equal(open.bubble, 1);
+
+  // A transcript `<details>` fold owns no Escape, so it is no dead zone for the popover's.
+  const fold = through({}, press({ path: [{ localName: "details", open: true }] }));
+  assert.equal(closed, 2, "Escape still closes the popover while a fold is open");
+  assert.equal(fold.bubble, 1, "at the window's bubble phase, where no inner handler claimed it");
+});
+
+test("Escape does nothing while the Chief popover is closed, composing, already handled or another key", () => {
+  const window = windowTarget();
+  let open = false;
+  let closed = 0;
+  bindChiefEscape(() => open, () => { closed += 1; }, window.target, fakeDocument());
+
+  const closedPress = press();
+  pressThrough(window, closedPress);
+  assert.equal(closed, 0, "a closed popover has no Escape to take");
+  assert.equal(closedPress.prevented, 0, "and leaves the press to whoever else wants it");
+  assert.equal(closedPress.stopped, 0);
+
+  open = true;
+  assert.equal(pressThrough(window, press({ key: "a" })).prevented, 0, "only Escape closes the popover");
+  assert.equal(pressThrough(window, press({ isComposing: true })).prevented, 0, "an IME's Escape is the input's");
+  assert.equal(pressThrough(window, press({ defaultPrevented: true })).prevented, 0, "a press another layer already handled is not handled again");
+  assert.equal(closed, 0, "no handler ran for any of those presses");
+});
+
+test("the Chief Escape binding binds once while the widget stays open, and never while it is disconnected", () => {
+  const calls: string[] = [];
+  const handlers: FactoryChiefPopoverHandlers = {
+    onToggleOpen: () => { calls.push("open"); },
+    onToggleFullscreen: () => { calls.push("fullscreen"); },
+    onOpenChief: () => undefined,
+    onOpenSession: () => undefined,
+  };
+  const options = (overrides: Partial<ChiefEscapeOptions> = {}): ChiefEscapeOptions => ({ open: true, fullscreen: false, handlers, ...overrides });
+
+  const binds: Array<{ teardowns: number; press: () => void; isOpen: () => boolean }> = [];
+  const binding = new ChiefEscapeBinding((isOpen, onEscape) => {
+    const record = { teardowns: 0, press: onEscape, isOpen };
+    binds.push(record);
+    return () => { record.teardowns += 1; };
+  });
+
+  // Mounted but closed: nothing listens.
+  binding.update(options({ open: false }), true);
+  assert.equal(binds.length, 0, "a closed popover puts no listener on the window");
+
+  // Open: one listener. A rerender moves the options and handlers under it, never a second binding.
+  binding.update(options({ open: true, handlers: { ...handlers, onToggleOpen: () => { calls.push("first close"); } } }), true);
+  assert.equal(binds.length, 1, "an open popover binds exactly one listener");
+  assert.equal(binds[0]!.isOpen(), true, "and asks the widget whether it is still open");
+
+  binding.update(options({ open: true, fullscreen: true, handlers: { ...handlers, onToggleFullscreen: () => { calls.push("second fullscreen"); } } }), true);
+  assert.equal(binds.length, 1, "a rerender does not bind a second listener");
+  binds[0]!.press();
+  assert.deepEqual(calls, ["second fullscreen"], "Escape calls the handlers the widget last rendered with");
+
+  // Closing unbinds, exactly once.
+  binding.update(options({ open: false }), true);
+  assert.equal(binds[0]!.isOpen(), false, "the binding reads the closed state");
+  assert.equal(binds[0]!.teardowns, 1, "a closed popover takes its listener off the window once");
+
+  // A disconnect unbinds, and an update lit delivers while disconnected never binds.
+  binding.update(options({ open: true }), true);
+  assert.equal(binds.length, 2, "reopening binds again");
+  binding.disconnected();
+  assert.equal(binds[1]!.teardowns, 1, "the listener goes when the widget leaves the page");
+  binding.update(options({ open: true }), false);
+  assert.equal(binds.length, 2, "an update that arrives while disconnected binds nothing");
+  binding.disconnected();
+  assert.equal(binds[1]!.teardowns, 1, "a second disconnect does not tear the same binding down twice");
+
+  // Reconnecting re-syncs the listener the widget needs.
+  binding.reconnected();
+  assert.equal(binds.length, 3, "the open popover binds again once the widget is back on the page");
+  binding.update(options({ open: false }), true);
+  assert.equal(binds[2]!.teardowns, 1, "and closing it after that tears that one down once");
+});
+
+test("Escape leaves the Chief popover's fullscreen before it closes it, and the widget binds that on the window", () => {
+  const calls: string[] = [];
+  const handlers: FactoryChiefPopoverHandlers = {
+    onToggleOpen: () => { calls.push("open"); },
+    onToggleFullscreen: () => { calls.push("fullscreen"); },
+    onOpenChief: () => undefined,
+    onOpenSession: () => undefined,
+  };
+  dismissChiefPopover({ fullscreen: true, handlers });
+  assert.deepEqual(calls, ["fullscreen"], "fullscreen is left first");
+  dismissChiefPopover({ fullscreen: false, handlers });
+  assert.deepEqual(calls, ["fullscreen", "open"], "and the next Escape closes the popover");
+
+  const widget: FactoryChiefPopoverProps = {
+    open: true,
+    fullscreen: true,
+    chief: undefined,
+    chiefLoading: false,
+    chiefError: "",
+    chiefChat: litHtml`<div data-testid="chief-embedded-chat">Live Chief chat</div>`,
+    handlers,
+  };
+  const drawn = markup(renderFactoryChiefWidget(widget)).replace(/\s+/gu, " ").replaceAll('"', "");
+  assert.doesNotMatch(drawn, /@keydown/u, "the widget no longer handles Escape on its own subtree");
+  const bound = chiefEscapeOptions(renderFactoryChiefWidget(widget));
+  assert.equal(bound.open, true, "the binding carries the open state a rerender moves");
+  assert.equal(bound.fullscreen, true, "and the fullscreen state that picks which dismissal Escape asks for");
+  assert.equal(bound.handlers.onToggleOpen, handlers.onToggleOpen, "the close handler");
+  assert.equal(bound.handlers.onToggleFullscreen, handlers.onToggleFullscreen, "the fullscreen handler");
 });
 
 test("the Factory stylesheet uses the theme tokens, blurs nothing behind a card, and stays mobile-safe", () => {

@@ -131,6 +131,7 @@ import { FactoryNotFoundError } from "./factory/state-machine.ts";
 import { DEFAULT_ARENA_RUBRIC, createFactoryArena } from "./factory/arena.ts";
 import type { ArenaCandidateBrief, ArenaCandidateReport, ArenaGitPort } from "./factory/arena.ts";
 import { ensureShepherdWatcher, laneWithPullRequest, onPullRequestClosed, onPullRequestMerged, shepherdSettleOutcome, type ShepherdWatcherPort } from "./factory/shepherd.ts";
+import { createGitHubPullRequestActions } from "./factory/github-actions.ts";
 import { collectFollowups } from "./factory/followups.ts";
 import type { Watcher } from "./api/watchers.ts";
 import { runGit } from "./git/worktrees.ts";
@@ -199,6 +200,7 @@ import { createSessionLifecycle, defaultSessionTool, SESSION_TITLE_MAX } from ".
 import { groupNamed, groupSessionDefaults, type RequestedWorker } from "./sessions/group-session-defaults.ts";
 import { claimGoalContinuation, recordGoalAttempt, updateGoalFromAgent } from "./sessions/goals.ts";
 import { SessionProgress } from "./sessions/session-progress.ts";
+import { sessionTreeIds } from "./sessions/session-tree.ts";
 import { createSessionViews } from "./sessions/views.ts";
 
 const piMutations = new PiMutationService();
@@ -269,9 +271,12 @@ const sessionViews = createSessionViews({
   pullRequestStatuses: () => pullRequestStatuses,
   jiraIssues: sessionJiraIssues,
   watchers: () => watchers,
+  // General Chief's conversation is a session record like any other, so the list marks its id: the browser keeps it
+  // out of the ordinary session lists beside the lanes it answers for.
+  factoryChiefSessionId: async () => (await factoryChief.record())?.sessionId,
 });
 const { toView, listSessionViews } = sessionViews;
-const { createSession, forkRequest, forkFromSession, startWorktreeSession, waitForSessionReady, deleteSession, updateSession } = createSessionLifecycle({  views: sessionViews,
+const { createSession, forkRequest, forkFromSession, startWorktreeSession, sendInitialPrompt, waitForSessionReady, deleteSession, updateSession } = createSessionLifecycle({  views: sessionViews,
   readAttachments,
   subagents: () => subagents,
   taskSuggestions: () => taskSuggestions,
@@ -772,8 +777,8 @@ async function readFactoryWorkerStats(): Promise<{ workers: FactoryWorkerView[] 
   };
 }
 /** The Software Factory's engine: a leader session created through HUI's session path, a real git commit at each
- * settle, the factory's own worktrees, and the leader prompt section wired into the Durable host's per-request
- * prompt. */
+ * settle, the factory's own worktrees, the lane leader conversation archived in the registry when its lane closes,
+ * and the leader prompt section wired into the Durable host's per-request prompt. */
 const factorySessions: FactorySessionPort = {
   createLeader: async ({ laneId, title, cwd, group }) => {
     const record = await createSession({ cwd, group, title }, liveSessions, updateRegistry);
@@ -803,6 +808,19 @@ const factorySessions: FactorySessionPort = {
     return status === "running" || status === "starting";
   },
   exists: async (sessionId) => (await readRegistry()).some((record) => record.id === sessionId),
+  // Closing a lane archives its leader conversation: the conversation and every descendant of it in the registry (its
+  // tree) are marked `archived: true`, the way the session PATCH route archives a tree, so the session sidebar stops
+  // listing them while each conversation stays readable at its own session address — never deleted. A session id the
+  // registry does not hold is a no-op: there is nothing to hide.
+  archive: async (sessionId) => {
+    const records = await readRegistry();
+    if (!records.some((record) => record.id === sessionId)) return;
+    const tree = sessionTreeIds(records, sessionId);
+    const written = await updateRegistry((current) => current.map((record) => (
+      tree.has(record.id) ? { ...record, archived: true } : record
+    )));
+    for (const record of written) if (tree.has(record.id)) liveSessions.follow(record);
+  },
   // The registry record of one session: who spawned it and when, so a node subagent of a lane is scoped to the attempt
   // in hand and a stale attempt's subagent is refused.
   sessionOf: async (sessionId) => {
@@ -1066,6 +1084,10 @@ export const factoryEngine: FactoryEngine = createFactoryEngine({
   run: runPiUtilityPrompt,
   arena: factoryArena,
   shepherd: factoryShepherd,
+  // The GitHub writes an answered card's option can run (mark the lane's draft ready, merge it) through the operator's
+  // GitHub CLI: the same executable the rest of HUI's GitHub integration runs, with `HUI_GITHUB_CLI` pointing tests
+  // and the E2E gateway at a fake.
+  github: createGitHubPullRequestActions({ command: process.env["HUI_GITHUB_CLI"] || "gh" }),
   // Follow-ups the lanes raise (their nodes' `state.yaml` `followups` and their conversations' `suggest_task` cards)
   // reach the ledger through this collector, so the Follow-ups list and its actions have something to act on.
   followups: {
@@ -1940,7 +1962,7 @@ function sessionJiraIssues(record: SessionRecord, transcript: readonly Transcrip
 export const sessionList = createSessionListHub(listSessionViews, 1_000, sessionViews.listSessionViewsStale);
 export const sessionRoutes = createSessionRoutes({
   sessionList,
-  lifecycle: { createSession, startWorktreeSession, deleteSession, updateSession },
+  lifecycle: { createSession, sendInitialPrompt, startWorktreeSession, deleteSession, updateSession },
   views: sessionViews,
   bots,
   workers,

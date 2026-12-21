@@ -83,6 +83,27 @@ test("HTTP refusals keep their status and cannot be mistaken for an offline gate
   }
 });
 
+test("a refusal carries the parsed JSON body the gateway answered, and none when it answered no JSON", async () => {
+  const refused = { error: "The lane's worktree has uncommitted or unpushed work.", code: "worktree-risk", risks: ["uncommitted changes: src/store.ts", "2 unpushed commits"] };
+  vi.stubGlobal("fetch", async () => Response.json(refused, { status: 409 }));
+  await assert.rejects(fetchJson("/__hui/factory/lanes/l1"), (error: unknown) => {
+    assert.ok(error instanceof GatewayHttpError);
+    assert.equal(error.status, 409);
+    assert.equal(error.message, refused.error);
+    assert.deepEqual(error.body, refused, "the body a caller reads the refusal's code and details off");
+    return true;
+  });
+
+  vi.stubGlobal("fetch", async () => new Response("<html>gone</html>", { status: 404 }));
+  await assert.rejects(fetchJson("/__hui/sessions"), (error: unknown) => {
+    assert.ok(error instanceof GatewayHttpError);
+    assert.equal(error.status, 404);
+    assert.equal(error.body, undefined, "a refusal that answered no JSON carries no body to read");
+    assert.equal(error.message, "/__hui/sessions returned HTTP 404");
+    return true;
+  });
+});
+
 test("a JSON response that stops delivering bytes fails instead of leaving its chat loading forever", async (t) => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   let body!: ReadableStreamDefaultController<Uint8Array>;

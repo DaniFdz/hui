@@ -1485,6 +1485,8 @@ type SessionView = {
   bot?: { id: string; handle: string; name: string }; // the bot whose forever chat this is; see Bots
   createdBy?: { id: string; handle: string; name: string }; // the bot that started this session with
                         // create_session; absent on a bot's own chat and on sessions created before it was recorded
+  factoryLane?: string; // the Software Factory lane this session leads; its worker subagents name it through parentId
+  factoryChief?: true;  // General Chief's one Factory conversation; see Software Factory
   pullRequests?: SessionPullRequest[]; // oldest first, at most 20
   jiraIssues?: SessionJiraIssue[];     // oldest first, at most 20
   goal?: SessionGoal;                  // the objective this conversation pursues, if any
@@ -2009,10 +2011,13 @@ the one in hand) and the manifest's shape, never whether an artifact happens to 
 (headline and detail), bounded evidence, its options, whether it takes free text, and its status (`open`, `answered` or
 `dismissed`). An option may carry its own visual proof for a tier 2 choice: `previewHtml` (at most 4096 characters),
 `metrics` (at most 12 name/value pairs, each value a string or a number), `diffSize`, `openRisk` and `artifactIds` (at
-most 20), so the operator compares two rendered options instead of two paragraphs. A metric name that would reach an
+most 20), so the operator compares two rendered options instead of two paragraphs. An option may also carry
+`action: "mark-ready" | "merge"`: answering it makes the gateway do that write on the lane's pull request (see
+`POST /__hui/factory/decisions/:id/answer`). A metric name that would reach an
 object's prototype instead of becoming an entry of its own (`__proto__`, `constructor`, `prototype`) is refused rather
 than dropped, so the numbers the card draws are never silently short. A lane waiting on a card is
-`waiting_decision`; answering the card the lane waits on puts both back to work. An escalation's `abort` option closes
+`waiting_decision`; a card answered mid-attempt re-arms its waiting stage run, while a card raised after its pass
+settled (a spent loop budget) starts the stage's next attempt. An escalation's `abort` option closes
 the lane instead of resuming it, through the same worktree guard the close route runs, dismissing the cards it left
 open: a dirty or unpushed checkout refuses it with 409 and leaves the lane open, while a safe abort removes the checkout
 and keeps the branch of a lane that opened no pull request. The queue order is every open card first by priority
@@ -2034,12 +2039,12 @@ stays, because it now belongs to whatever it became.
 button's `POST /__hui/factory/draft-spec`. A draft carries its `id`, `title`, `spec`, `group` and optional `pipeline`
 and `pool`, the `sourceSessionId` it was written from, and a `status` of `pending`, `claimed` (a launch took it) or
 `dismissed`, with `createdAt`, `updatedAt` and the stamp that settled it. A draft is never a lane: it holds no stage
-run, no worker and no checkout, and nothing starts until the operator confirms one. Confirming it is
-`POST /__hui/factory/lanes` with `draftId`, which fills the lane from the draft and claims it once the lane exists.
-Reading a draft with `GET /__hui/factory/drafts/:id` claims and dismisses nothing. The document keeps the newest 100
-pending drafts and the newest 100 settled ones beside them. The store can dismiss a draft (`dismissDraft`, which drops
-one the operator does not want and refuses one already claimed), but no route exposes dismissal yet: a draft is settled
-through the ledger's own store until the confirmation dialog that dismisses one lands with the Factory UI.
+run, no worker and no checkout, and nothing starts until the operator confirms one. `GET /__hui/factory/state` lists
+pending drafts newest first with a whitespace-collapsed, 240-character clipped `preview` (never the full 16 KB `spec`)
+so the Control Room can draw them; `GET /__hui/factory/drafts/:id` reads one draft in full without claiming or
+dismissing it; confirming it is `POST /__hui/factory/lanes` with `draftId`, which fills the lane from the draft and
+claims it once the lane exists; and `POST /__hui/factory/drafts/:id/dismiss` drops a pending draft the operator does
+not want. The document keeps the newest 100 pending drafts and the newest 100 settled ones beside them.
 
 **A paused lane, and who leads it.** A lane's status is `queued`, `running`, `waiting_decision`, `blocked`, `paused`,
 `completed`, `failed` or `closed`. Pausing a `running` or `waiting_decision` lane sets `paused` and `pausedAt` and
@@ -2047,9 +2052,16 @@ keeps its stage run and the card it waits on; resuming clears `pausedAt` and put
 while that card is still open and to `running` otherwise, re-entering its leader from the ledger with a fresh stage
 brief: the brief runs now when the leader conversation is idle and queues behind the run in flight when it is busy, and
 a brief no conversation would take is recorded as a `Stage brief not delivered` lane note while the resumed lane stays
-running. Every lane records `leaderSessionId`, the Pi Durable conversation that leads it: it is the caller the validated
-tools compare against, the conversation a steer and a stage brief are delivered into and the session a takeover opens.
-Steering writes no lane state at all.
+running; resuming a lane back to `running` whose pass already settled starts the stage's next attempt, a new `stageRuns`
+row with `stageVisits` one higher and `currentStageStartedAt` moved to it. Every lane records `leaderSessionId`, the Pi
+Durable conversation that leads it: it is the caller the validated tools compare against, the conversation a steer and
+a stage brief are delivered into and the session a takeover opens. Steering writes no lane state at all.
+
+**The Factory's own sessions.** A lane's leader session (its record carries `factoryLane`), the worker subagents below
+it and General Chief's conversation (the one session record `factoryChief` marks) are the Factory page's: the session
+list carries the markers so the browser keeps them out of every ordinary session list, the way a bot's chat is kept
+out, while the registry still holds them for the embedded Chief chat and for takeover. A conversation a takeover opens
+draws its sidebar row while it is the conversation in front.
 
 **Progress a detail view draws.** A lane keeps aggregates instead of requiring a replay of its history: `stageVisits`
 (how many times each stage was attempted, retries and loop-backs included), `stageTimeMs` (the added time of each
@@ -2057,7 +2069,8 @@ stage's settled attempts), `transitions` (each edge the lane took, aggregated by
 detail) and `currentStageStartedAt`. A transition's label is `advance`, `complete`, `loop-back`, `retry`, `escalate`,
 `resume`, `abort`, `fail` or `close`; the same edge counts up rather than adding rows, and the list is capped at 100. A
 stage run also carries `durationMs`, measured from its start to the end that settled it, so an attempt that waited on a
-card and resumed is counted once.
+card and resumed is counted once. A pass whose loop budget is refused is settled and timed at the refusal, so the card's
+wait is not counted in its `durationMs`, and its retry enters the stage's next attempt.
 
 **Worktrees.** A lane whose pipeline has `worktree: true` gets its own git checkout on a `factory/` branch off the
 requested repository, created with the same rollback contract a new session's worktree has: the rollback removes the
@@ -2076,11 +2089,14 @@ only when a page asks for it.
 
 ### `GET /__hui/factory/state`
 
-The whole factory as a list draws it: `{ revision, lanes, decisions, followups, counts }`. `lanes` holds the summaries
-(never a lane's prompt or stage runs), `decisions` is the queue in its order, `followups` is every open follow-up first
-and newest first, then the settled ones, and `counts` holds `lanes`, `running`, `waitingDecision`, `paused`,
-`openDecisions`, `completed`, `failed` and `closed`. `revision` is the store's write counter, so a client that holds a
-snapshot knows when it is stale. Other methods return 405.
+The whole factory as a list draws it: `{ revision, lanes, decisions, followups, drafts, counts }`. `lanes` holds the
+summaries (never a lane's prompt or stage runs), `decisions` is the queue in its order, `followups` is every open
+follow-up first and newest first, then the settled ones, `drafts` is every pending draft newest first (`createdAt`
+descending, then `id` descending) carrying `{ id, title, preview, group, pipeline?, pool?, sourceSessionId?, createdAt }`
+with `preview` clipped to 240 characters of whitespace-collapsed text and never the full `spec` (claimed and dismissed
+drafts are never listed), and `counts` holds `lanes`, `running`, `waitingDecision`, `paused`, `openDecisions`,
+`completed`, `failed` and `closed`. `revision` is the store's write counter, so a client that holds a snapshot knows
+when it is stale. Other methods return 405.
 
 ### `GET /__hui/factory/lanes`
 
@@ -2121,7 +2137,14 @@ carrying the record as the ledger now reads it, still `pending` (or `dismissed` 
 
 The pipeline resolves from the built-in, user files and the repository's `.hui/factory.yaml`, a worker is selected
 from the pool (or validated when the request names one, which still requires the named pool to exist), and a
-`worktree: true` pipeline checks out a worktree unless `worktree: false` is sent. Answers `{ lane, decisions: [],
+`worktree: true` pipeline checks out a worktree unless `worktree: false` is sent. That checkout is cut from the
+request's `baseRef` when it names one, else from the group's stored `baseRef` when the group stored one and the lane
+is cut from the group's own directory (a group's Git choices describe its own directory, as `groupSessionDefaults`
+applies them), else from the repository's remote default branch — `origin/<default>` for the branch
+`refs/remotes/origin/HEAD` advertises while that ref resolves, which keeps the lane off the shared checkout's
+possibly stale local `main`; a repository that advertises no remote default, or advertises one that no longer
+resolves (a remote default branch deleted or renamed and pruned), falls back to a local `main`/`master`, the current
+branch or `HEAD`. Answers `{ lane, decisions: [],
 artifacts: [], draft? }` with the lane's full detail, and `draft` only when the request named one. 400 for a refused
 body (including a non-string or blank `cwd` or `prompt`, and a `draftId` over 200 characters), an invalid pipeline
 name, an unreadable repository or a worktree that cannot be made; 404 for an unknown draft; 409 for a draft that is not
@@ -2140,8 +2163,9 @@ Resume a paused lane: an empty body, or `{}`. It goes back to `waiting_decision`
 on and to `running` otherwise, `pausedAt` is cleared, and a lane back at `running` re-enters its leader from the ledger:
 the fresh stage brief runs now when the leader conversation is idle and queues behind the run in flight when it is busy,
 and a brief no conversation would take is recorded as a `Stage brief not delivered` lane note rather than failing the
-resume. Answers `{ lane, decisions, artifacts }`. 404 for an unknown lane; 409 when the lane is not paused, so a resume
-never restarts a lane that is already at work or finished.
+resume. A lane resumed back to `running` whose pass already settled starts the stage's next attempt, so the brief names
+that attempt and its own output directory. Answers `{ lane, decisions, artifacts }`. 404 for an unknown lane; 409 when
+the lane is not paused, so a resume never restarts a lane that is already at work or finished.
 
 ### `POST /__hui/factory/lanes/:id/steer`
 
@@ -2157,19 +2181,37 @@ forced steer) — and a 409 keeps the operator's text in the lane's Leader Promp
 
 ### `POST /__hui/factory/lanes/:id/takeover`
 
-Take over a lane's leader conversation: an empty body, or `{}`. The lane is paused when it is `running` or
-`waiting_decision`, and the answer is `{ lane, sessionId, target }`, where `sessionId` is the lane's `leaderSessionId`
-and `target` is `{ kind: "session", id: sessionId }`: the navigation target that opens the leader's conversation as an
-ordinary session. 404 for an unknown lane; 409 for a lane with no leader session yet.
+Take over one of a lane's conversations: `{ sessionId? }`. An empty body, or `{}`, takes over the lane's leader
+conversation; a `sessionId` names one of the lane's worker sessions — a node subagent whose `parentId` chain reaches
+`leaderSessionId` — and is refused for any session the lane never held. The lane is paused when it is `running` or
+`waiting_decision`, and the answer is `{ lane, sessionId, target }`, where `sessionId` is the conversation taken over
+and `target` is `{ kind: "session", id: sessionId }`: the navigation target that opens it as an ordinary session. 404
+for an unknown lane; 409 for a lane with no leader session yet, and for a `sessionId` that is not a worker on the lane.
+
+### `GET /__hui/factory/lanes/:id/workers`
+
+The worker sessions a lane still has at work, as the Task View's takeover controls name them: `{ workers }`, each
+`{ id, title, status, updatedAt? }` with `title` clipped to 120 characters. They are the node subagents below the
+lane's `leaderSessionId`, newest first and capped at 16, and a worker that settled its attempt (its session reads
+`idle`) is not carried: the lane's history is its stage runs, not dead chats. A row is the session's card — its id, its
+clipped title and its live status — never its task or its transcript. A lane with no leader session answers
+`{ "workers": [] }`; 404 for an unknown lane; other methods return 405.
 
 ### `POST /__hui/factory/lanes/:id/close`
 
 Close a lane: `{ force? }`. The worktree is inspected first and nothing is written or deleted while its checkout carries
 uncommitted (`dirty`) or unpushed (`unpushed`) work — or its missing directory's branch does — unless `force` is `true`:
 that answer is 409 with `{ error, code: "worktree-risk", risks, worktree }` and the lane stays open with its worktree
-untouched. Otherwise the close is committed first and the cleanup runs after it, so a store that refuses a close leaves
-the checkout and its branch exactly as they were and a retry loses nothing. The answer is `{ lane, cleanup? }`, where
-`cleanup` says whether the worktree was removed (a missing directory prunes its stale worktree metadata and deletes its
+untouched, raising the `Lane worktree has work to lose` tier-3 card when the lane is in hand, which is what the
+operator can still act on. A lane that already finished (`completed` or `failed`) raises no card: the refusal is that
+409 alone and the lane stays in the status it finished in with no `closedAt`, so the Close lane dialog holds the
+refusal and offers `{ force: true }`. Otherwise the close is committed first, then the lane's leader conversation is
+archived in the session registry (the conversation and its descendants are marked archived, so the session sidebar
+stops listing them, while each conversation stays readable at its session address — never deleted), then the cleanup
+runs after it, so a store that refuses a close leaves the checkout and its branch exactly as they were and a retry
+loses nothing. A lane with no `leaderSessionId` archives nothing, and an archive that throws records a `Leader session
+left unarchived` lane note naming the conversation and the error rather than failing a close that already committed.
+The answer is `{ lane, cleanup? }`, where `cleanup` says whether the worktree was removed (a missing directory prunes its stale worktree metadata and deletes its
 branch), what was risked and what the inspection found. A cleanup that fails after the close committed still answers 200
 with the closed lane and a `cleanup` of `removed: false` carrying the risks, the inspection and the error, so nothing
 half-done is silent: closing again with `force: true` retries the cleanup. Closing an already closed lane commits
@@ -2193,12 +2235,24 @@ whose choice was delivered as one `[hui: factory decision <id>] <choice>` messag
 answer that starts nothing (a closing lane, a paused one, a card answered again) carries no `delivery`.
 An `abort` closes the lane through the same worktree guard as the close route: a dirty or unpushed checkout answers 409
 `{ error, code: "worktree-risk", risks, worktree }` with the lane left open and its tier-3 card raised, and a safe
-close removes the checkout, keeping the branch of a lane that opened no pull request. The answer carries `{ decision,
-lane }` only, not the close route's `cleanup`, so a cleanup that fails after the close committed is recorded as a
+close removes the checkout, keeping the branch of a lane that opened no pull request. Like the close route it archives
+the lane's leader conversation in the session registry once the close committed — hidden from the session sidebar,
+still readable at its session address, never deleted — and an archive that throws is recorded as a `Leader session
+left unarchived` lane note. The answer carries `{ decision, lane }` only, not the close route's `cleanup`, so a
+cleanup that fails after the close committed is recorded as a
 `Lane worktree left behind` lane note naming the checkout and the reason. A resend of the same `requestId`
 or the same choice returns the recorded answer unchanged; a different answer to an already answered card is 409 and an
 unknown decision is 404. A body with neither field, or one naming an option the card does not offer, is 400, and
 answering a dismissed card is 409.
+
+An option of the card may carry `action: "mark-ready" | "merge"`. Answering that option runs the write on the lane's
+pull request after the answer is recorded — `gh pr view`, `gh pr ready` when the pull request is a draft, and for
+`merge` `gh pr merge --squash --delete-branch`, then `gh pr view` again, where only `MERGED` counts as merged — and the
+answer carries `action`: `{ action, ok, prUrl?, pullRequest?, state?, draft?, merged?, error? }`. The answer is recorded
+whether or not GitHub took the write: a refusal is `ok: false` with `error`, a lane with no pull request recorded or a
+gateway with no GitHub port is `ok: false` with the reason, and a pull request GitHub merged sends no `delivery`
+because the lane closes when its shepherd watcher reports the merge. A resend of an already-recorded answer runs
+nothing twice.
 
 ### `GET /__hui/factory/pipelines`
 
@@ -2243,8 +2297,15 @@ worker, no utility model configured, a timeout after 45 seconds, a provider erro
 ### `GET /__hui/factory/drafts/:id`
 
 One pending draft written by `factory_dispatch` or `POST /__hui/factory/draft-spec`: `{ draft }`. Reading it claims,
-dismisses and counts nothing; the draft keeps its `status` until a launch claims it. 404 for an unknown draft id.
-Other methods return 405.
+dismisses and counts nothing; the draft keeps its `status` until a launch claims it or a dismiss drops it. 404 for an
+unknown draft id. Other methods return 405.
+
+### `POST /__hui/factory/drafts/:id/dismiss`
+
+Dismiss one pending draft the operator does not want: an empty body, or `{}`. Answers 200 `{ draft }` with
+`status: "dismissed"` and `dismissedAt`, removing it from `GET /__hui/factory/state`'s `drafts`. Dismissing a draft
+that is already dismissed answers 200 with the recorded draft unchanged (keeping the original `dismissedAt`). 404 for
+an unknown draft id; 409 for a draft that was already `claimed`; other methods return 405.
 
 ### `GET /__hui/factory/followups`
 
@@ -2297,13 +2358,14 @@ result carrying the code and the message.
 | `factory_advance` | `{ lane, stage, reason }` | Records the lane leader's `advance` verdict — that the current node's attempt passed — and commits the node's work, so `HEAD` is a known commit. Verifies that the caller leads the lane, that `stage` is the lane's current running stage and that the graph allows an advance from it, and validates the attempt's `state.yaml` against the manifest schema; it never re-judges the evidence the leader read and never refuses an advance for a missing artifact. The verdict and the stage's completion commit in one store write. Answers `{ laneId, stageId, verdict, commit, nextStage?, nextAttempt?, nextBrief?, laneStatus }`, where `nextBrief` is `{ delivered, delivery?, error? }` for the next stage's brief: `delivered` says whether the leader took it, `delivery` is `sent` when the conversation ran it at once and `queued` when it went behind the leader's own streaming turn, and `error` says why a brief nothing could take was noted in the lane instead |
 | `factory_loop_back` | `{ lane, stage, reason }` | Records the `loop_back` verdict: verifies the stage's `loop_to` arc and its budget, counts the arc in the ledger and opens a fresh attempt at the target stage from the commit the last settle left, all in one store write with the verdict. At `max_retries` it is refused with `budget_spent` and the gateway raises a Decision Inbox card straight away, recording no verdict for the arc that was never taken, with no extra attempt and no Arena. Answers `{ laneId, from, to, attempt, verdict, loop: { count, max }, nextBrief }` with the target brief's `{ delivered, delivery?, error? }` as `factory_advance` reports it |
 | `factory_record_artifact` | `{ lane, stage, kind, label, path?, href?, text? }` — `kind` is one of `spec`, `diff`, `log`, `screenshot`, `note` or `pr` | Records an artifact the leader itself produced or measured against the lane's current attempt, such as an Arena comparison: copies or measures it, records it against that attempt, and refuses a `path` that does not sit inside the lane's checkout (its worktree, or the group's directory when `worktree: false`) with `artifact_outside_checkout`. A tier-1 decision is recorded as a `note`. A `screenshot` artifact recorded from a local `path` with no `href` is staged once into HUI's presented-media store and its `/__hui/media/…` URL recorded as the `href` (a staging failure keeps the path alone), and the leader-conversation mirror reuses that staged item by its URL instead of staging a second copy — a ledger screenshot with no staged `href` still mirrors by staging its path. Answers `{ laneId, artifactId, kind, path?, shepherd? }`, and a `pr` artifact whose `href` is a GitHub pull request URL also makes sure the lane has its detached shepherd watcher. A recorded artifact is mirrored best-effort into the lane leader conversation's ArtifactStore under id `factory-<artifact id>` while `labs.factory` is on, once the lane has a `leaderSessionId`, and only while that conversation is under its 30-artifact cap — a later record is skipped rather than a failed call; the factory ledger stays the source of truth, and the mirror adds no field to any payload |
-| `factory_escalate` | `{ lane, stage, tier, title, question, options, recommendation, evidence? }` — `tier` is `2` or `3`; `options` is a non-empty array of `{ id, label, detail?, recommended?, proof? }` with exactly one option carrying `recommended: true`; `evidence` is a list of `{ kind, label, summary?, href?, path?, optionId?, recommended? }` over `diff`, `screenshot`, `arena-option` and `preview` | Callable by the lane's leader **and** by a node subagent of the lane's current attempt: a subagent's call bubbles to the leader, which resolves it or forwards it. A tier-2 call runs an Arena (`server/factory/arena.ts`): a clear winner is applied to the lane's checkout and recorded as a note, a split raises a tier-3 card whose options carry the candidates' own proof, and an Arena that cannot run falls back to the same card. A tier-3 call raises a Decision Inbox card and moves the lane to `waiting_decision`. Answers `{ tier, winner?, artifactId?, decisionId?, laneStatus }`, with the tier-2 winner's re-entry brief reported as `nextBrief: { delivered, delivery?, error? }` |
-| `factory_dispatch` | `{ title, spec, group?, pipeline?, pool? }` — `title` at most 200 characters, `spec` at most 16000 | Writes one pending draft through the store and answers `{ ok, draftId, title, group, pipeline?, pool?, status: "pending", message }` telling the model nothing has started. It never starts a lane, a worktree or a worker; the operator confirms the draft with `POST /__hui/factory/lanes`. Refused with `factory_disabled` while Settings → Labs holds `labs.factory` off, and refused with `invalid_request` for an empty field or one over its bound |
+| `factory_escalate` | `{ lane, stage, tier, title, question, options, recommendation, evidence? }` — `tier` is `2` or `3`; `options` is a non-empty array of `{ id, label, detail?, recommended?, proof?, action? }` with exactly one option carrying `recommended: true` and `action` one of `mark-ready` or `merge`, the GitHub write answering that option performs; `evidence` is a list of `{ kind, label, summary?, href?, path?, optionId?, recommended? }` over `diff`, `screenshot`, `arena-option` and `preview` | Callable by the lane's leader **and** by a node subagent of the lane's current attempt: a subagent's call bubbles to the leader, which resolves it or forwards it. A tier-2 call runs an Arena (`server/factory/arena.ts`): a clear winner is applied to the lane's checkout and recorded as a note, a split raises a tier-3 card whose options carry the candidates' own proof, and an Arena that cannot run falls back to the same card. A tier-3 call raises a Decision Inbox card and moves the lane to `waiting_decision`. Answers `{ tier, winner?, artifactId?, decisionId?, laneStatus }`, with the tier-2 winner's re-entry brief reported as `nextBrief: { delivered, delivery?, error? }` |
+| `factory_dispatch` | `{ title, spec, group?, pipeline?, pool? }` — `title` at most 200 characters, `spec` at most 16000 | Writes one pending draft through the store and answers `{ ok, draftId, title, group, pipeline?, pool?, status: "pending", message }` telling the model nothing has started. It never starts a lane, a worktree or a worker; the draft appears in the Control Room's Pending drafts list (`GET /__hui/factory/state`), where the operator can review and confirm it with `POST /__hui/factory/lanes` or drop it with `POST /__hui/factory/drafts/:id/dismiss`. Refused with `factory_disabled` while Settings → Labs holds `labs.factory` off, and refused with `invalid_request` for an empty field or one over its bound |
 
 The refusal codes, each of which is a settled result the model reads as `code: message`: `unknown_lane` (no lane has
 that id), `wrong_caller` (the calling conversation is not the lane's leader, or, for `factory_escalate`, neither its
 leader nor a node subagent of its current attempt), `stale_stage` (the named stage is not the lane's current one),
-`invalid_manifest` (the attempt's `state.yaml` matches no valid manifest), `verdict_not_allowed` (the graph does not
+`invalid_manifest` (the attempt's `state.yaml` matches no valid manifest; the refusal names that file, and one whose
+YAML does not parse adds that a plain scalar may need quoting), `verdict_not_allowed` (the graph does not
 allow that transition from the stage), `budget_spent` (the loop arc's retries are used up), `artifact_outside_checkout`
 (a `path` outside the lane's checkout), `tier_not_allowed` (an escalation tier other than 2 or 3) and `factory_disabled`
 (`factory_dispatch` while `labs.factory` is off, naming `labs.factory`). A malformed call answers `invalid_request`
@@ -4842,11 +4904,8 @@ completed?, total? }`. The gateway keeps that session in memory, lists it in
 phase-local values reported by Git, and the other phases stay indeterminate.
 Creation allows up to 30 minutes for large repositories and checkout filters.
 When the worktree exists, the record is persisted under the same id, a status
-frame without `creating` follows and the runtime starts; the gateway then sends
-`initialPrompt` itself once the runtime is idle, so closing or reloading the
-browser loses nothing. An optional `initialAttachments` list (same shape and
-limits as the prompt route's `attachments`, request body up to 24 MB) goes with
-that prompt. If creation fails, the session reports status `error`
+frame without `creating` follows and the runtime starts. If creation fails, the
+session reports status `error`
 and carries its `initialPrompt`; `open`, `prompt` and other session actions
 answer 409 with the Git error, `PATCH` answers 409, and `DELETE` dismisses it
 (the browser then returns the prompt, but not its attachments, to the New
@@ -4855,6 +4914,15 @@ the same routes, `DELETE` included, answer 409. Attachment, Jira, suggestion
 and change routes answer 404 until the record exists. A gateway restart forgets
 unfinished sessions. Parallel creations that pick the same branch name take the
 next free suffix.
+
+For every new session, worktree or not, the gateway sends `initialPrompt`
+itself once the runtime is idle. An optional `initialAttachments` list travels
+with it in both modes (the create body allows up to 24 MB): the prompt route's
+rules for `attachments` validate that list when the gateway sends the prompt,
+not when the session is created. If the prompt cannot be sent, including when
+that validation refuses its attachments, the failure is only logged as a
+diagnostic event: the session exists and the create request has already
+answered.
 
 ### `GET /__hui/sessions/search`
 

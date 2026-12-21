@@ -2,7 +2,7 @@
  * short token/duration formatting, and step-linked artifact tiles. */
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import type { FactoryArtifact, FactoryLane } from "../../api/schema/factory.ts";
+import type { FactoryArtifact, FactoryDecision, FactoryLane } from "../../api/schema/factory.ts";
 import { buildAgentLoop, formatLoopDuration, formatShortTokens } from "./agent-loop.ts";
 
 const NOW = Date.UTC(2026, 11, 17, 10, 30, 0);
@@ -70,10 +70,287 @@ test("buildAgentLoop computes steps, counted loop-back arcs with reasons, iterat
   assert.equal(model.artifacts[1]?.status, "pass");
 });
 
+test("artifact tile badges read a verdict from the label or the log, never a keyword in prose", () => {
+  const observedLog = [
+    "## Verify report",
+    "",
+    "- npm test: Tests 9 passed (9), exit 0",
+    "- typecheck: 0 errors reported by tsc --noEmit",
+    "- Type probe: tsc --noEmit --strict on a consumer.ts consumed all three @ts-expect-error directives, exit 0",
+  ].join("\n");
+  const artifacts: FactoryArtifact[] = [
+    {
+      id: "pass-log",
+      laneId: "lane-1",
+      stageId: "verify",
+      kind: "test-report",
+      label: "verify/1 log: npm test 26 passed, typecheck 0, independent compiled-consumer probe 7 groups PASS",
+      content: observedLog,
+      createdAt: ago(6),
+    },
+    {
+      id: "pass-prose",
+      laneId: "lane-1",
+      stageId: "verify",
+      kind: "note",
+      label: "Verifier note",
+      content: "The error message quoted in a note is TypeError from errors.ts; error_message stays as it is, no failed tests and 0 failed. The reviewer wrote \"the stage failed last attempt\" in a note.",
+      createdAt: ago(6),
+    },
+    {
+      id: "pass-prose-quiet",
+      laneId: "lane-1",
+      stageId: "review",
+      kind: "note",
+      label: "Reviewer note",
+      content: "No blocking findings in the diff. The run did not fail, and the reviewer wrote \"the stage failed last attempt\" once.",
+      createdAt: ago(6),
+    },
+    {
+      id: "pass-tap-ok",
+      laneId: "lane-1",
+      stageId: "verify",
+      kind: "test-report",
+      label: "verify/5 log",
+      content: "ok 1 - verify step",
+      createdAt: ago(6),
+    },
+    {
+      id: "fail-log",
+      laneId: "lane-1",
+      stageId: "verify",
+      kind: "test-report",
+      label: "verify/2 log",
+      content: ["## Verify report", "", "FAIL  src/x.test.ts", " Test Files  1 failed (1)", "      Tests  1 failed (1)", "  1 failing"].join("\n"),
+      createdAt: ago(6),
+    },
+    {
+      id: "fail-summary",
+      laneId: "lane-1",
+      stageId: "verify",
+      kind: "test-report",
+      label: "Verify summary",
+      content: "Summary: 3 errors, 1 failed | 2 passed",
+      createdAt: ago(6),
+    },
+    { id: "fail-stage", laneId: "lane-1", stageId: "verify", kind: "note", label: "Stage failed", createdAt: ago(6) },
+    { id: "fail-blocked-subject", laneId: "lane-1", stageId: "verify", kind: "note", label: 'stage "verify" blocked', createdAt: ago(6) },
+    { id: "fail-blocked-line", laneId: "lane-1", stageId: "verify", kind: "note", label: "Review note", content: "Blocked: the worktree holds uncommitted work", createdAt: ago(6) },
+    { id: "fail-exit", laneId: "lane-1", stageId: "verify", kind: "test-report", label: "verify/3 log", content: "npm test ran to the end, exit code 1", createdAt: ago(6) },
+    { id: "fail-verify-verb", laneId: "lane-1", stageId: "verify", kind: "note", label: "verify failed", createdAt: ago(6) },
+    { id: "fail-status-marker", laneId: "lane-1", stageId: "verify", kind: "note", label: "Verify summary", content: '{"status": "failed", "tests": 26}', createdAt: ago(6) },
+    { id: "fail-stage-period", laneId: "lane-1", stageId: "verify", kind: "note", label: "Stage failed.", createdAt: ago(6) },
+    { id: "fail-verify-period", laneId: "lane-1", stageId: "verify", kind: "note", label: "verify failed.", createdAt: ago(6) },
+    { id: "fail-verify-step-period", laneId: "lane-1", stageId: "verify", kind: "note", label: "The verify step failed.", createdAt: ago(6) },
+    { id: "fail-errors-period", laneId: "lane-1", stageId: "verify", kind: "test-report", label: "Verify summary", content: "3 errors.", createdAt: ago(6) },
+    { id: "fail-blocked-period", laneId: "lane-1", stageId: "verify", kind: "note", label: "Review note", content: "Blocked.", createdAt: ago(6) },
+    { id: "fail-lane-blocked-period", laneId: "lane-1", stageId: "verify", kind: "note", label: "Review note", content: "The lane is blocked.", createdAt: ago(6) },
+    { id: "fail-npm-err", laneId: "lane-1", stageId: "verify", kind: "test-report", label: "verify/4 log", content: "npm ERR! Test failed. See above.", createdAt: ago(6) },
+    { id: "fail-tap-not-ok", laneId: "lane-1", stageId: "verify", kind: "test-report", label: "verify/6 log", content: "not ok 1 - verify step", createdAt: ago(6) },
+    { id: "fail-apostrophe", laneId: "lane-1", stageId: "verify", kind: "note", label: "Verifier note", content: "It's broken: 3 errors remain, per the author's report", createdAt: ago(6) },
+    { id: "fail-tsc-diagnostic", laneId: "lane-1", stageId: "verify", kind: "test-report", label: "verify/7 log", content: "src/x.ts(3,7): error TS2322: Type 'number' is not assignable to type 'string'.", createdAt: ago(6) },
+    { id: "fail-exit-status", laneId: "lane-1", stageId: "verify", kind: "test-report", label: "verify/8 log", content: "npm test ran to the end, exit status 1", createdAt: ago(6) },
+    { id: "fail-subject-colon", laneId: "lane-1", stageId: "verify", kind: "note", label: "Verify: failed", createdAt: ago(6) },
+    { id: "fail-subject-colon-shout", laneId: "lane-1", stageId: "verify", kind: "note", label: "Verify: FAIL", createdAt: ago(6) },
+    { id: "fail-subject-dash", laneId: "lane-1", stageId: "verify", kind: "note", label: "Verify - failed", createdAt: ago(6) },
+    { id: "fail-emphasis-bold", laneId: "lane-1", stageId: "verify", kind: "note", label: "Review note", content: "**Failed**", createdAt: ago(6) },
+    { id: "fail-emphasis-bullet", laneId: "lane-1", stageId: "verify", kind: "note", label: "Review note", content: "- **Blocked**: no browser", createdAt: ago(6) },
+    { id: "fail-emphasis-italic", laneId: "lane-1", stageId: "verify", kind: "note", label: "Review note", content: "*error*: timeout", createdAt: ago(6) },
+    { id: "pass-label", laneId: "lane-1", stageId: "implement", kind: "test-report", label: "Build passed", content: "built in 3.8s", createdAt: ago(6) },
+    { id: "pass-pr", laneId: "lane-1", stageId: "pr", kind: "pr", label: "Pull request", href: "https://github.com/owner/repo/pull/42", createdAt: ago(6) },
+    { id: "info-shot", laneId: "lane-1", stageId: "verify", kind: "screenshot", label: "Inbox after merge", href: "/__hui/media/m1/shot.png", createdAt: ago(6) },
+  ];
+  const model = buildAgentLoop(makeLane(), [], artifacts, NOW);
+  const statusOf = (id: string) => model.artifacts.find((tile) => tile.id === id)?.status;
+
+  assert.equal(statusOf("pass-log"), "pass", "a green verify log that only mentions @ts-expect-error in prose reads pass");
+  assert.equal(statusOf("pass-prose"), "info", "prose that names an error message carries no verdict");
+  assert.equal(statusOf("pass-prose-quiet"), "info", "ordinary prose about a finding or a failure that did not happen carries no verdict");
+  assert.equal(statusOf("pass-tap-ok"), "pass", "a passing TAP line stays green");
+  for (const id of [
+    "fail-log", "fail-summary", "fail-stage", "fail-blocked-subject", "fail-blocked-line", "fail-exit",
+    "fail-verify-verb", "fail-status-marker", "fail-stage-period", "fail-verify-period", "fail-verify-step-period",
+    "fail-errors-period", "fail-blocked-period", "fail-lane-blocked-period", "fail-npm-err", "fail-tap-not-ok",
+    "fail-apostrophe", "fail-tsc-diagnostic", "fail-exit-status", "fail-subject-colon", "fail-subject-colon-shout",
+    "fail-subject-dash", "fail-emphasis-bold", "fail-emphasis-bullet", "fail-emphasis-italic",
+  ]) {
+    assert.equal(statusOf(id), "fail", `${id} states a failure verdict`);
+  }
+  assert.equal(statusOf("pass-label"), "pass");
+  assert.equal(statusOf("pass-pr"), "pass");
+  assert.equal(statusOf("info-shot"), "info");
+});
+
+test("artifact tile badges keep fenced logs, pull request titles, exit phrasings and zero counts on the right side", () => {
+  const tile = (id: string, label: string, content?: string, kind: FactoryArtifact["kind"] = "test-report"): FactoryArtifact => ({
+    id,
+    laneId: "lane-1",
+    stageId: "verify",
+    kind,
+    label,
+    ...(content === undefined ? {} : { content }),
+    createdAt: ago(6),
+  });
+  const artifacts: FactoryArtifact[] = [
+    // A Markdown fence is not inline code: its log keeps the verdict it reports.
+    tile(
+      "fail-fenced",
+      "verify/9 log",
+      "## Verify report\n\n```\nTests 5 passed (5)\nTests 1 failed (1)\nexit code 1\n```",
+    ),
+    tile(
+      "pass-fenced-green",
+      "verify/10 log",
+      "## Verify report\n\n```\nTests 5 passed (5)\nType probe: tsc --noEmit consumed all three @ts-expect-error directives, exit 0\n```",
+    ),
+    // A pull request title is a change, never a verdict.
+    tile("pass-pr-fix", "Fix 2 failing tests", undefined, "pr"),
+    // Every nonzero exit phrasing a runner prints, and npm's own failure line.
+    tile("fail-exited-with-code", "verify/11 log", "Tests 5 passed (5)\nProcess exited with code 1"),
+    tile("fail-exited-with-status", "verify/12 log", "Process exited with status 1"),
+    tile("fail-exit-code-colon", "verify/13 log", "verify: exit code: 1"),
+    tile("fail-exit-bare", "verify/14 log", "exit 1"),
+    tile("fail-npm-err-code", "verify/15 log", "npm ERR! code 1"),
+    // Plain failure statements on a line of their own.
+    tile("fail-phrase-to", "verify/16 log", "Failed to apply patch"),
+    tile("fail-phrase-by", "verify/17 log", "Blocked by missing token"),
+    tile("fail-phrase-while", "verify/18 log", "Error while parsing config"),
+    tile("fail-summary-label", "Follow-up collection failed"),
+    tile("fail-summary-period-label", "Install failed."),
+    tile("quiet-summary-negated-label", "No tests failed"),
+    tile("quiet-summary-did-not", "Reviewer note", "The run did not fail"),
+    // A subject with a failure noun, but not a prose noun after it.
+    tile("fail-subject-noun-colon", "Stage failure: tests red"),
+    tile("fail-subject-noun", "Verify failure"),
+    tile("quiet-failure-modes", "Reviewer note", "Found 2 failure modes in the retry logic; tests passed."),
+    // A verdict marker reads as one only where the text states it, not where it quotes it.
+    tile("fail-marker-status", "Verify summary", "status: failed"),
+    tile("fail-marker-equals", "Verify summary", "result=failure"),
+    tile("fail-marker-failing", "Verify summary", "status: failing"),
+    tile("fail-marker-json", "Verify summary", "{\"status\": \"failing\"}"),
+    tile("fail-marker-result-noun", "Verify summary", "Result: failure"),
+    tile(
+      "quiet-marker-quoted-prose",
+      "Reviewer note",
+      'The schema uses "status: failed" only for rejected runs; all tests passed.',
+    ),
+    tile("quiet-marker-inline-code", "Reviewer note", "Verifier note: the table documents `status: failed` for rejected runs"),
+    tile("quiet-marker-error-count", "Verify summary", "Result: error count 0"),
+    // A separator that introduces nothing to report states no failure.
+    tile("quiet-errors-zero", "Verify summary", "errors: 0"),
+    tile("quiet-error-none", "Verify summary", "error: none"),
+    tile("quiet-bullet-error-none", "Reviewer note", "- Error: none observed"),
+    tile("quiet-zero-exit-zero-failed", "verify/21 log", "Tests 0 passed, 0 failed, exit 0"),
+    tile("pass-status-ok", "Verify summary", "status: ok"),
+    tile("fail-blocked-no-browser", "Reviewer note", "Blocked: no browser"),
+    // A tsc diagnostic line, not a sentence that names a code.
+    tile(
+      "fail-ts-diagnostic-colon",
+      "verify/19 log",
+      "src/x.ts:3:7 - error TS2322: Type 'number' is not assignable to type 'string'.",
+    ),
+    tile("quiet-ts-code-prose", "Reviewer note", "Fixed error TS2322 by widening the type; tests passed."),
+    // A subject broken into parts is not a broken build.
+    tile("quiet-broken-into", "Reviewer note", "The build is broken into modules; tests passed."),
+    // Markdown furniture ahead of a verdict still reads as one.
+    tile("fail-heading", "Reviewer note", "## FAILED"),
+    tile("fail-long-lead", "verify/20 log", `${' '.repeat(8000)}**Failed**`),
+  ];
+  const model = buildAgentLoop(makeLane(), [], artifacts, NOW);
+  const statusOf = (id: string) => model.artifacts.find((tile) => tile.id === id)?.status;
+
+  assert.equal(statusOf("pass-fenced-green"), "pass", "a fenced green log that names a directive still reads pass");
+  assert.equal(statusOf("pass-status-ok"), "pass", "an `ok` status keeps the pass token it had");
+  assert.equal(statusOf("pass-pr-fix"), "pass", "a pull request tile reads pass whatever its title says");
+  assert.equal(statusOf("quiet-failure-modes"), "pass", "a count of failure modes is prose, not a failing count");
+  assert.equal(statusOf("quiet-ts-code-prose"), "pass", "a sentence naming a TypeScript code is prose");
+  assert.equal(statusOf("quiet-broken-into"), "pass", "a build broken into modules did not fail");
+  assert.equal(statusOf("quiet-marker-quoted-prose"), "pass", "a quoted marker in prose is someone's words");
+  for (const id of [
+    "quiet-summary-negated-label", "quiet-summary-did-not", "quiet-marker-inline-code", "quiet-marker-error-count",
+    "quiet-errors-zero", "quiet-error-none", "quiet-bullet-error-none", "quiet-zero-exit-zero-failed",
+  ]) {
+    assert.notEqual(statusOf(id), "fail", `${id} states no failure verdict`);
+  }
+  for (const id of [
+    "fail-fenced", "fail-exited-with-code", "fail-exited-with-status", "fail-exit-code-colon", "fail-exit-bare",
+    "fail-npm-err-code", "fail-phrase-to", "fail-phrase-by", "fail-phrase-while", "fail-summary-label",
+    "fail-summary-period-label", "fail-subject-noun-colon", "fail-subject-noun", "fail-marker-status",
+    "fail-marker-equals", "fail-marker-failing", "fail-marker-json", "fail-marker-result-noun",
+    "fail-blocked-no-browser", "fail-ts-diagnostic-colon", "fail-heading", "fail-long-lead",
+  ]) {
+    assert.equal(statusOf(id), "fail", `${id} states a failure verdict`);
+  }
+});
+
 test("formatShortTokens and formatLoopDuration produce compact AffectUI labels", () => {
   assert.equal(formatShortTokens(4_800), "4.8K");
   assert.equal(formatShortTokens(130_000), "130K");
   assert.equal(formatShortTokens(1_250_000), "1.3M");
   assert.equal(formatLoopDuration(12_000), "12s");
   assert.equal(formatLoopDuration(125_000), "2m 05s");
+});
+
+test("a spent loop budget keeps the settled pass's time and draws the retry as the next attempt, with no loop arc", () => {
+  const card: FactoryDecision = {
+    id: "d-budget",
+    laneId: "lane-1",
+    stageId: "verify",
+    loop: 1,
+    kind: "escalation",
+    priority: 10,
+    header: { project: "shop", lane: "Add coupon checkout", stage: "verify", loop: 1 },
+    impact: { headline: 'Stage "verify" needs a decision', detail: 'Stage "verify" used all 0 loop(s) back to "implement".' },
+    evidence: [],
+    options: [{ id: "retry", label: "Retry the stage", recommended: true }, { id: "abort", label: "Close the lane" }],
+    status: "open",
+    createdAt: ago(4),
+  };
+  const waitingLane: FactoryLane = {
+    ...makeLane(),
+    status: "waiting_decision",
+    currentStageId: "verify",
+    waitingDecisionId: "d-budget",
+    stageRuns: [
+      { id: "r1", laneId: "lane-1", stageId: "plan", skill: "factory-plan", role: "Planner", attempt: 1, status: "passed", startedAt: ago(20), endedAt: ago(19), durationMs: 60_000 },
+      { id: "r2", laneId: "lane-1", stageId: "implement", skill: "factory-implement", role: "Worker", attempt: 1, status: "passed", startedAt: ago(19), endedAt: ago(9), durationMs: 605_000 },
+      { id: "r3", laneId: "lane-1", stageId: "verify", skill: "factory-verify", role: "Verifier", attempt: 1, status: "failed", startedAt: ago(9), endedAt: ago(4.28), durationMs: 283_000, failure: "verify failed at contract.test.ts" },
+    ],
+    loopEvents: [],
+    loopCounts: {},
+    stageVisits: { plan: 1, implement: 1, verify: 1 },
+    stageTimeMs: { plan: 60_000, implement: 605_000, verify: 283_000 },
+    transitions: [
+      { id: "t1", from: "plan", to: "implement", label: "advance", count: 1 },
+      { id: "t2", from: "implement", to: "verify", label: "advance", count: 1 },
+      { id: "t3", from: "waiting", to: "verify", label: "resume", count: 1, lastDetail: "retry" },
+    ],
+  };
+
+  const waiting = buildAgentLoop(waitingLane, [card], [], NOW);
+  const waitingStep = waiting.steps.find((step) => step.id === "verify")!;
+  assert.equal(waitingStep.status, "waiting", "the lane waits on the card at verify");
+  assert.equal(waitingStep.visits, 1);
+  assert.equal(waitingStep.timeMs, 283_000, "the settled pass's time counts and is never 0ms");
+  assert.equal(waitingStep.attempts.length, 1);
+  assert.equal(waitingStep.summary, card.impact.headline);
+  assert.deepEqual(waiting.loops, [], "a refused loop draws no loop-back arc");
+
+  const retried: FactoryLane = {
+    ...waitingLane,
+    status: "running",
+    waitingDecisionId: undefined,
+    stageRuns: [
+      ...waitingLane.stageRuns,
+      { id: "r4", laneId: "lane-1", stageId: "verify", skill: "factory-verify", role: "Verifier", attempt: 2, status: "running", startedAt: ago(2) },
+    ],
+    stageVisits: { plan: 1, implement: 1, verify: 2 },
+  };
+  const running = buildAgentLoop(retried, [card], [], NOW);
+  const retryStep = running.steps.find((step) => step.id === "verify")!;
+  assert.equal(retryStep.status, "running");
+  assert.equal(retryStep.visits, 2, "the retry is the stage's second attempt");
+  assert.equal(retryStep.timeMs, 283_000 + 120_000, "the settled pass's time is kept and the new attempt adds its own");
+  assert.deepEqual(retryStep.attempts.map((run) => [run.attempt, run.status]), [[1, "failed"], [2, "running"]]);
+  assert.deepEqual(running.loops, [], "answering the card starts the stage again, not a loop arc");
 });

@@ -1,9 +1,11 @@
 /**
- * The reworked Software Factory page: full-width Control Room with three sections — Decisions (Review Center),
- * Agent Lanes (live 30m task timeline with "+ New Agent Lane" inside its header and total spend per lane), and
- * Follow-ups (always-expanded arrow-navigated card) — plus a bottom-right floating Chief of Staff chat bubble/popover,
- * a New Session-style "New Agent Lane" prompt modal (with dictation & file/screenshot attachments), and the reworked
- * Task View (`/factory?lane=<id>`).
+ * The reworked Software Factory page: full-width Control Room with Pending drafts above five sections — Decisions
+ * (Review Center), Agent Lanes (the lanes in hand on a live 30m task timeline with "+ New Agent Lane" inside its header
+ * and total spend per lane), Finished (the lanes that ended and await a close) and Follow-ups (always-expanded
+ * arrow-navigated card), then the Archive of the lanes already closed, searched by title, group and pipeline — plus a
+ * bottom-right floating Chief of Staff chat bubble/popover, a New Session-style "New Agent Lane" prompt modal (with
+ * dictation & file/screenshot attachments), the one Close lane confirmation, and the reworked Task View
+ * (`/factory?lane=<id>`).
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type {
@@ -11,21 +13,26 @@ import type {
   FactoryChiefResponse,
   FactoryCreateLaneRequest,
   FactoryDecision,
+  FactoryDraftSummary,
   FactoryFollowup,
   FactoryLane,
   FactoryLaneSummary,
+  FactoryLaneWorker,
 } from "../api/schema/factory.ts";
 import type { PickerOption } from "../lib/picker-options.ts";
-import { filterFactoryDecisions, filterFactoryFollowups, filterFactoryLanes, factoryGroupPills } from "../lib/factory/control-room.ts";
+import { archivedLanes, filterFactoryDecisions, filterFactoryDrafts, filterFactoryFinishedLanes, filterFactoryFollowups, filterFactoryLanes, factoryGroupPills } from "../lib/factory/control-room.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 import type { DictationProps } from "./home.ts";
 import type { ExpandedFollowupItem } from "./chat/task-suggestion-card.ts";
+import { renderPendingDrafts } from "./factory-drafts.ts";
 import { renderFactoryInbox } from "./factory-inbox.ts";
-import { renderFactoryFollowups, renderFactoryLanes } from "./factory-lanes.ts";
+import { renderFactoryArchive, renderFactoryFinished, renderFactoryFollowups, renderFactoryLanes } from "./factory-lanes.ts";
 import { renderFactoryLaneDetail } from "./factory-detail.ts";
 import { renderFactoryChiefWidget } from "./factory-sidebar.ts";
 import type { NewLaneGroupInfo, NewLanePrefill } from "../components/factory-new-lane-dialog.ts";
+import type { FactoryCloseDialogState } from "../components/factory-close-dialog.ts";
 import "../components/factory-new-lane-dialog.ts";
+import "../components/factory-close-dialog.ts";
 
 loadViewAssets(() => import("../styles/factory.css"));
 
@@ -42,13 +49,18 @@ export type FactoryProps = {
   followupIndex: number;
   followupCopiedId: string;
   jiraConfigured: boolean;
+  drafts: readonly FactoryDraftSummary[];
   stateLoaded: boolean;
   stateError: string;
   groupFilter: string;
+  /** What the operator typed into the Archive's search box, narrowing the closed lanes. */
+  archiveQuery: string;
   selectedLaneId: string | null;
   lane: FactoryLane | undefined;
   laneDecisions: readonly FactoryDecision[];
   laneArtifacts: readonly FactoryArtifact[];
+  /** The worker sessions the lane in front still has at work, for its takeover controls. */
+  laneWorkers: readonly FactoryLaneWorker[];
   laneLoading: boolean;
   laneError: string;
   chiefOpen: boolean;
@@ -70,13 +82,22 @@ export type FactoryProps = {
   busyLaneIds: ReadonlySet<string>;
   busyDecisionIds: ReadonlySet<string>;
   busyFollowupIds: ReadonlySet<string>;
+  busyDraftIds: ReadonlySet<string>;
   actionError: string;
   actionNotice: string;
+  /** The lane the Close lane confirmation names, and what the worktree guard refused it for, or nothing when closed. */
+  closeDialog: FactoryCloseDialogState | undefined;
+  /** A close is in flight: the confirmation's actions rest and a dismiss is ignored. */
+  closePending: boolean;
   onSelectGroup: (group: string) => void;
+  /** The Archive search changed: the query the Control Room holds. */
+  onArchiveQuery: (query: string) => void;
   onRefresh: () => void;
   onOpenLane: (id: string | null) => void;
   onAnswerDecision: (id: string, answer: FactoryAnswer) => void;
   onSteerLane: (id: string, text: string) => Promise<boolean>;
+  /** Takes one of a lane's conversations over: its leader's, or the worker session the id names. */
+  onTakeOver: (id: string, sessionId?: string) => void;
   onFollowupIndex: (index: number) => void;
   onStartFactoryFromFollowup: (item: ExpandedFollowupItem) => void;
   onCreateJiraFromFollowup?: (item: ExpandedFollowupItem) => void;
@@ -84,6 +105,8 @@ export type FactoryProps = {
   onDismissFollowup: (id: string) => void;
   onToggleChief: () => void;
   onToggleChiefFullscreen: () => void;
+  onReviewDraft: (id: string) => void;
+  onDismissDraft: (id: string) => void;
   onOpenChief: () => void;
   onOpenSession: (sessionId: string) => void;
   onOpenNewLane: () => void;
@@ -92,6 +115,11 @@ export type FactoryProps = {
   onDirectoryInput: (value: string, worker?: string) => void;
   onCreateLane: (request: FactoryCreateLaneRequest) => void;
   onDismissActionError: () => void;
+  /** Opens the one Close lane confirmation for a lane the Control Room's Finished list or the Task View named. */
+  onRequestCloseLane: (id: string) => void;
+  /** Answers that confirmation: `false` closes the lane, `true` closes it discarding the worktree. */
+  onConfirmCloseLane: (force: boolean) => void;
+  onDismissCloseDialog: () => void;
 };
 
 /** Top page header: title, Preview badge, and Refresh. */
@@ -139,16 +167,29 @@ function renderActionStatus(props: FactoryProps): TemplateResult | typeof nothin
 
 function renderControlRoom(props: FactoryProps): TemplateResult {
   const lanes = filterFactoryLanes(props.lanes, props.groupFilter);
+  const finished = filterFactoryFinishedLanes(props.lanes, props.groupFilter);
+  // The Archive is the way back to a lane that is gone from every other section, so it lists every closed lane the
+  // ledger holds whatever project pill is pressed; its own search narrows them by title, group and pipeline.
+  const archived = archivedLanes(props.lanes);
   const decisions = filterFactoryDecisions(props.decisions, props.groupFilter, props.lanes);
   const followups = filterFactoryFollowups(props.followups, props.groupFilter);
   const openDecisions = decisions.filter((decision) => decision.status === "open");
   const settledDecisions = decisions.filter((decision) => decision.status !== "open");
 
+  const drafts = filterFactoryDrafts(props.drafts, props.groupFilter);
   return html`<main class="factory-main" data-testid="factory-control-room" data-group-filter=${props.groupFilter}>
     ${renderGroupPills(props)}
     ${renderActionStatus(props)}
     ${!props.stateLoaded && !props.stateError ? html`<p class="factory-empty" role="status" data-testid="factory-loading">Reading the factory…</p>` : nothing}
     ${props.stateError ? html`<p class="factory-error" role="alert" data-testid="factory-error">${props.stateError}</p>` : nothing}
+    ${renderPendingDrafts({
+      drafts,
+      busyDraftIds: props.busyDraftIds,
+      handlers: {
+        onReviewDraft: props.onReviewDraft,
+        onDismissDraft: props.onDismissDraft,
+      },
+    })}
     ${renderFactoryInbox({
       decisions: openDecisions,
       settled: settledDecisions,
@@ -162,6 +203,12 @@ function renderControlRoom(props: FactoryProps): TemplateResult {
       onOpenLane: (id) => props.onOpenLane(id),
       onOpenNewLane: props.onOpenNewLane,
       onAnswerDecision: props.onAnswerDecision,
+    })}
+    ${renderFactoryFinished({
+      lanes: finished,
+      busyLaneIds: props.busyLaneIds,
+      onOpenLane: (id) => props.onOpenLane(id),
+      onRequestCloseLane: (id) => props.onRequestCloseLane(id),
     })}
     ${renderFactoryFollowups({
       followups,
@@ -178,6 +225,13 @@ function renderControlRoom(props: FactoryProps): TemplateResult {
         onDismiss: props.onDismissFollowup,
         onOpenLane: (id) => props.onOpenLane(id),
       },
+    })}
+    ${renderFactoryArchive({
+      lanes: archived,
+      query: props.archiveQuery,
+      onQuery: (query) => props.onArchiveQuery(query),
+      onOpenLane: (id) => props.onOpenLane(id),
+      onOpenSession: (sessionId) => props.onOpenSession(sessionId),
     })}
   </main>`;
 }
@@ -196,6 +250,7 @@ export function renderFactoryPage(props: FactoryProps): TemplateResult {
             laneId: props.selectedLaneId ?? "",
             decisions: props.laneDecisions,
             artifacts: props.laneArtifacts,
+            workers: props.laneWorkers,
             busyDecisionIds: props.busyDecisionIds,
             busyLaneIds: props.busyLaneIds,
             loading: props.laneLoading,
@@ -203,7 +258,9 @@ export function renderFactoryPage(props: FactoryProps): TemplateResult {
             handlers: {
               onBack: () => props.onOpenLane(null),
               onSteerLane: props.onSteerLane,
+              onTakeOver: props.onTakeOver,
               onAnswerDecision: props.onAnswerDecision,
+              onRequestCloseLane: (id) => props.onRequestCloseLane(id),
             },
           })}
         </main>`
@@ -236,6 +293,16 @@ export function renderFactoryPage(props: FactoryProps): TemplateResult {
       .onSubmitLane=${props.onCreateLane}
       .onClose=${props.onCloseNewLane}
     ></hui-factory-new-lane-dialog>
+    ${props.closeDialog
+      ? html`<hui-factory-close-dialog
+          .title=${props.closeDialog.title}
+          .riskLines=${props.closeDialog.riskLines}
+          .error=${props.closeDialog.error ?? ""}
+          .pending=${props.closePending}
+          .onConfirm=${(force: boolean) => props.onConfirmCloseLane(force)}
+          .onDismiss=${props.onDismissCloseDialog}
+        ></hui-factory-close-dialog>`
+      : nothing}
   </div>`;
 }
 

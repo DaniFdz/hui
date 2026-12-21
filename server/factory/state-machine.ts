@@ -5,7 +5,9 @@
  * A lane walks its pipeline's stages. A stage passes, fails, or loops back to an earlier stage within its own retry
  * budget; when the budget is spent the lane stops and asks the operator instead of looping forever. Every decision
  * the operator must make is a card in the same state document, and answering the card a lane waits on puts the lane
- * back to work. Nothing here touches disk or the clock: `now` and `uuid` arrive in the context, so a transition is
+ * back to work. An option of a card may name the GitHub action answering it runs (`mark-ready` or `merge` on the
+ * lane's pull request): the option only records the operator's go-ahead, and the engine performs the write. Nothing
+ * here touches disk or the clock: `now` and `uuid` arrive in the context, so a transition is
  * deterministic and `store.ts` owns persistence, ordering and subscribers. Strings are clipped to their caps rather
  * than refused, so a long summary never loses a transition. A name that would reach an object's prototype instead of
  * becoming one of its own entries (`__proto__`, `constructor`, `prototype`) is refused rather than dropped: a metric
@@ -54,6 +56,8 @@ export const FACTORY_LEADER_SESSION_ID_LIMIT = 200;
  * from. */
 export const FACTORY_DRAFT_TITLE_LIMIT = FACTORY_TITLE_LIMIT;
 export const FACTORY_DRAFT_SPEC_LIMIT = FACTORY_PROMPT_LIMIT;
+/** The longest preview of a draft's spec carried by the Control Room's state snapshot. */
+export const FACTORY_DRAFT_PREVIEW_LIMIT = 240;
 export const FACTORY_DRAFT_FIELD_LIMIT = 100;
 export const FACTORY_DRAFT_SOURCE_SESSION_LIMIT = 200;
 /** How many pending drafts stay in the document, and how many settled (claimed or dismissed) ones stay beside them. */
@@ -295,6 +299,15 @@ export type FactoryDecisionEvidence = {
   recommended?: boolean;
 };
 
+/**
+ * The GitHub action an option performs when the operator answers the card with it: the gateway marks the lane's draft
+ * pull request ready for review (`mark-ready`) or marks it ready and then merges it (`merge`), so the operator's one
+ * click in the Decision Inbox is the whole GitHub step. Both are writes to GitHub and run only from this answer — the
+ * lane itself never marks a pull request ready or merges it. The pull request is the lane's own `pr` artifact.
+ */
+export type FactoryDecisionOptionAction = "mark-ready" | "merge";
+export const FACTORY_DECISION_OPTION_ACTIONS: readonly FactoryDecisionOptionAction[] = ["mark-ready", "merge"];
+
 /** One answer the operator may give a decision. */
 export type FactoryDecisionOption = {
   id: string;
@@ -302,6 +315,8 @@ export type FactoryDecisionOption = {
   description?: string;
   consequence?: string;
   recommended?: boolean;
+  /** The GitHub action answering this option runs, when the answer is the operator's go-ahead for one. */
+  action?: FactoryDecisionOptionAction;
   /** A tier 2 option's own rendered proof: a self-contained HTML fragment the card may draw beside it. */
   previewHtml?: string;
   /** The numbers that differ between this option and its siblings, such as load time or bundle size. */
@@ -1107,7 +1122,7 @@ function nextAttempt(lane: FactoryLane, stageId: string): number {
 /**
  * The loop back from `fromStage` to `target`: spends one of the stage's `maxRetries`, records a loop event, closes the
  * run being left and starts the target's next attempt. Returns `"exhausted"` without touching the lane when the
- * budget is spent, so the caller can escalate instead of looping.
+ * budget is spent, so the caller settles the pass it was refused for and escalates instead of looping.
  */
 function applyLoop(
   lane: FactoryLane,
@@ -1314,9 +1329,11 @@ export function completeStage(state: FactoryState, input: CompleteStageInput, ct
 /**
  * Loop the lane's current stage back to an earlier one without finishing it first. The target defaults to the
  * stage's declared `loopTo`, must not be a later stage, and must be the declared target when the stage declares one.
- * A target whose budget is spent escalates to the operator instead: the lane moves to `waiting_decision` with an open
- * escalation decision and stops looping, and the result is that decision's lane. Only a `running` lane can loop, so a
- * paused one is refused rather than moved.
+ * A target whose budget is spent escalates to the operator instead: the pass being left is settled as a failed
+ * attempt, exactly as a looped one is, so its time counts toward its stage, and the lane moves to `waiting_decision`
+ * with an open escalation decision and stops looping; the result is that decision's lane, and answering the card's
+ * `retry` enters the stage again as its next attempt. Only a `running` lane can loop, so a paused one is refused
+ * rather than moved.
  */
 export function loopTo(state: FactoryState, input: LoopToInput, ctx: FactoryContext): FactoryResult<FactoryLane> {
   const lane = findLane(state, input.laneId);
@@ -1338,6 +1355,14 @@ export function loopTo(state: FactoryState, input: LoopToInput, ctx: FactoryCont
   const reason = optionalClip(input.reason, "reason", FACTORY_LOOP_REASON_LIMIT) ?? `Looped back to "${target.id}".`;
   const events: FactoryEvent[] = [];
   if (applyLoop(lane, stage, target, reason, reason, ctx, events) === "looped") return { value: lane, events };
+  // A refused arc settles the pass it was refused for, so the time it took counts toward its stage and the card's
+  // `retry` starts the stage's next attempt instead of re-arming a pass that is already over.
+  const at = ctx.now().toISOString();
+  const leaving = currentRun(lane, stage.id);
+  if (leaving) {
+    endStageRun(lane, leaving, "failed", at);
+    leaving.failure ??= clip(reason, FACTORY_SUMMARY_LIMIT);
+  }
   runEscalate(state, {
     laneId: lane.id,
     reason: `Stage "${stage.id}" used all ${stage.maxRetries} loop(s) back to "${target.id}". ${reason}`,
@@ -1437,6 +1462,12 @@ function runRaiseDecision(
       }
       entry.artifactIds = option.artifactIds.map((artifactId, at) =>
         clip(requiredText(artifactId, `${where}.artifactIds[${at}]`), FACTORY_DECISION_OPTION_ARTIFACT_ID_LIMIT));
+    }
+    if (option.action !== undefined) {
+      if (!FACTORY_DECISION_OPTION_ACTIONS.includes(option.action)) {
+        throw new FactoryValidationError(`${where}.action must be one of ${FACTORY_DECISION_OPTION_ACTIONS.join(", ")}`);
+      }
+      entry.action = option.action;
     }
     if (option.recommended !== undefined) {
       if (typeof option.recommended !== "boolean") throw new FactoryValidationError(`${where}.recommended must be a boolean`);
@@ -1818,7 +1849,9 @@ export function pauseLane(state: FactoryState, input: PauseLaneInput, ctx: Facto
 
 /**
  * Resume a paused lane: back to `waiting_decision` while it still holds a card it waits on, and back to `running`
- * otherwise. A lane that is not paused conflicts, so a resume can never restart a lane that is already at work or
+ * otherwise. A lane that goes back to work with no live attempt at its current stage — its pass was settled and the
+ * card answered while it was paused — starts that stage's next attempt, so a running lane always has an attempt in
+ * hand. A lane that is not paused conflicts, so a resume can never restart a lane that is already at work or
  * finished; the caller that resumes re-enters the leader from the ledger.
  */
 export function resumeLane(state: FactoryState, input: ResumeLaneInput, ctx: FactoryContext): FactoryResult<FactoryLane> {
@@ -1828,6 +1861,11 @@ export function resumeLane(state: FactoryState, input: ResumeLaneInput, ctx: Fac
   delete lane.pausedAt;
   const status: "running" | "waiting_decision" = lane.waitingDecisionId !== undefined ? "waiting_decision" : "running";
   lane.status = status;
+  if (status === "running") {
+    const stageId = lane.currentStageId;
+    const stage = stageId === undefined ? undefined : lane.pipeline.stages.find((each) => each.id === stageId);
+    if (stageId !== undefined && stage !== undefined && !currentRun(lane, stageId)) beginStageRun(lane, stage, at, ctx);
+  }
   lane.updatedAt = at;
   return { value: lane, events: [{ type: "lane.resumed", at, laneId: lane.id, status }] };
 }
@@ -2040,6 +2078,17 @@ export function assignFollowup(state: FactoryState, input: AssignFollowupInput, 
     value: followup,
     events: [{ type: "followup.assigned", at, laneId: followup.laneId, followupId: followup.id, assignedTo: lane.id }],
   };
+}
+
+/**
+ * One-line preview of a draft's spec for the Control Room's state snapshot: collapses every whitespace run to a single
+ * space, trims, and clips past `FACTORY_DRAFT_PREVIEW_LIMIT` with a trailing ellipsis so a polled snapshot never
+ * carries a full 16 KB spec.
+ */
+export function draftPreview(spec: string): string {
+  const collapsed = spec.replace(/\s+/gu, " ").trim();
+  if (collapsed.length <= FACTORY_DRAFT_PREVIEW_LIMIT) return collapsed;
+  return `${collapsed.slice(0, FACTORY_DRAFT_PREVIEW_LIMIT).trimEnd()}…`;
 }
 
 /**

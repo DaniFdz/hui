@@ -187,10 +187,174 @@ function deriveRunSummary(
   }
 }
 
+/** A green verdict in plain text; a negated pass (`not passed`, `0 passed`) states no pass. `not ok 1` is a TAP
+ * failure caught before this runs. */
+const PASS_TOKEN = /\b(pass|passed|ok|green|approved|merged|built)\b/giu;
+const NEGATED_PASS = /(?<![\w@./-])(?:not|no|never|none|zero|0)[ \t]+$/iu;
+
+/** Identifier-safe boundaries: a verdict word never matches inside an identifier, flag, path or quoted message
+ * (`@ts-expect-error`, `TypeError`, `errors.ts`, `error_message`). A period ends a sentence (`verify failed.`,
+ * `3 errors.`), so only a period that introduces a word keeps reading as a file extension. */
+const VERDICT_START = String.raw`(?<![\w@./-])`;
+const VERDICT_END = String.raw`(?![\w@/-]|\.\w)`;
+/** The Markdown furniture a verdict line may lead with: bullets, heading marks, bold or italic. One character class,
+ * so a long run of spaces is scanned once instead of backtracking through `(?:[-*+>#]\s*)*`. */
+const VERDICT_LEAD = String.raw`^[\s>*#+_-]*`;
+/** The closing emphasis a verdict line may end its failure word with: `**Failed**`, `- **Blocked**: no browser`. */
+const EMPHASIS_CLOSE = String.raw`(?:\*\*|__|\*|_)?`;
+
+/** A line that leads with an uppercase verdict word: `FAIL src/x.test.ts`, `ERROR: …`, `**BLOCKED**`. Kept
+ * case-sensitive so a sentence that merely opens with the word stays prose. */
+const LINE_UPPERCASE_VERDICT = new RegExp(
+  `${VERDICT_LEAD}(?:FAIL|FAILED|ERROR|ERRORS|BROKEN|BLOCKED)${VERDICT_END}${EMPHASIS_CLOSE}`,
+  "u",
+);
+
+/** A separator that introduces a zero or negated value (`errors: 0`, `error: none`, `- Error: none observed`) states no
+ * failure; `Blocked: no browser` still does. */
+const ZERO_OR_NEGATED_VALUE = String.raw`(?![ \t]*(?:0(?!\w)|none(?!\w)|zero(?!\w)|false(?!\w)|off(?!\w)|null(?!\w)))`;
+
+/** A line that leads with a failure word followed by a separator, a count, a sentence period or nothing:
+ * `Blocked: …`, `Blocked.`, `fail - why`, `error: 2 files`, `**Failed**`. */
+const LINE_SEPARATED_VERDICT = new RegExp(
+  `${VERDICT_LEAD}(?:fail|failed|failing|failure|failures|error|errors|broken|blocked)${VERDICT_END}${EMPHASIS_CLOSE}` +
+    String.raw`\.?[ \t]*(?::|—|–|-(?=[ \t]|\d|$)|[1-9]|$)` + ZERO_OR_NEGATED_VALUE,
+  "iu",
+);
+
+/** A line that leads with a plain failure statement: `Failed to apply patch`, `Blocked by missing token`,
+ * `Error while parsing config`. `message` is a line a tool printed, not a verdict of its own
+ * (`Error message quoted in a note`), so it is not in the list. */
+const LINE_FAILURE_PHRASE = new RegExp(
+  `${VERDICT_LEAD}(?:fail(?:ed|ing|s)?|blocked|broken|errors?)[ \\t]+(?:to|because|while|when|by|during|at)${VERDICT_END}`,
+  "iu",
+);
+
+/** A short line that ends on `failed`: `Follow-up collection failed`, `Install failed.`, `**Failed**`. */
+const LINE_ENDING_FAILED = /^(.{0,80}?)(?<![\w@./-])failed(?:\*\*|__|\*|_)?\.?[ \t]*$/iu;
+/** A negation before the failure word says the failure did not happen: `No tests failed`, `0 failed`. */
+const NEGATED_SUBJECT = /(?<![\w@./-])(?:not|no|never|none|zero|0)(?![\w@/-])/iu;
+/** The same negation, immediately before a subject: `No tests failed`. */
+const NEGATED_BEFORE = /(?<![\w@./-])(?:not|no|never|none|zero|0)[ \t]+$/iu;
+
+/** A TAP line reports a failing test: `not ok 1 - verify step` fails where `ok 1 - verify step` passes. */
+const TAP_NOT_OK = /^\s*not ok\b/imu;
+
+/** Explicit failure output that is not mnemonic prose: a tool's own `error: …` line (`error: none` reports no
+ * error) or a bare `FAIL` line. */
+const KNOWN_TOOL_ERROR = new RegExp(String.raw`^[ \t]*error:` + ZERO_OR_NEGATED_VALUE, "mu");
+const TRAILING_FAIL_VERDICT = /^[ \t]*(?:FAIL|FAILED)[ \t]*\.?[ \t]*$/mu;
+
+/** A verdict marker in plain text: `Result: fail`, `status=failed`, `status: failing`. Tested on the quote-stripped
+ * text, so a quoted `"status: failed"` in prose and an inline-code `` `status: failed` `` read as someone's words. */
+const VERDICT_MARKER = new RegExp(
+  String.raw`\b(?:verdict|result|status)[ \t]*[:=][ \t]*(?:fail(?:ed|ing|ure)?|blocked|broken|errors?)` +
+    VERDICT_END + String.raw`(?![ \t]+counts?\b)`,
+  "iu",
+);
+
+/** The JSON pair `"status": "failed"`, whose colon sits outside the quoted key: read on the raw text, because the
+ * quote stripper removes both halves of it. */
+const VERDICT_MARKER_JSON = new RegExp(
+  String.raw`["'](?:verdict|result|status)["'][ \t]*:[ \t]*["']?(?:fail(?:ed|ing|ure)?|blocked|broken|errors?)` + VERDICT_END,
+  "iu",
+);
+
+/** A quoted span reports someone's words, not a verdict of its own: `the reviewer wrote "the stage failed"`. A
+ * single quote only opens a span where a word ends, so an apostrophe (`It's broken`, `the author's report`) never
+ * opens one and never deletes the verdict between two of them. Inline code is stripped only when it is one line and
+ * not part of a fence, so a ```-fenced log keeps the verdict it reports. */
+const QUOTED_SPAN = /(?<!`)`[^`\n]*`(?!`)|"[^"\\\n]*(?:\\.[^"\\\n]*)*"|(?<![\p{L}\p{N}])'[^'\\\n]*(?:\\.[^'\\\n]*)*'(?![\p{L}\p{N}])/gu;
+
+/** A positive failure count (`1 failed`, `Tests  1 failed (1)`, `3 errors`); `0 failed` is not one, and a count of
+ * failure modes (`2 failure modes`) counts prose, not tests. */
+const FAILURE_COUNT = new RegExp(
+  `${VERDICT_START}[1-9]\\d*\\s+(?:tests?\\s+)?(?:failed|failing|errors?)${VERDICT_END}`,
+  "iu",
+);
+
+/** What a failing subject may be called: `Stage failed`, `verify step failed`, `lane is blocked`. */
+const FAILURE_SUBJECT = String.raw`(?:stages?|steps?|verify|verification|tests?|checks?|build|typecheck|lint|ci|attempt|lane|suite|run)`;
+/** The failure verbs a subject carries, with or without a separator before them: `Verify: failed`, `Verify - failed`,
+ * `Stage failure`. */
+const FAILURE_VERB = String.raw`(?:fail|fails|failed|failing|failures?|blocked|broke|broken|errored?)`;
+/** A subject's failure noun names prose when a common noun follows it: `2 failure modes`, `failure handling`,
+ * `broken into modules`. */
+const PROSE_AFTER_FAILURE = String.raw`(?![ \t]+(?:modes?|handling|recovery|rates?|paths?|cases?|into|down|apart)\b)`;
+
+/** A failing subject and its verb: `Stage failed`, `verify failed`, `stage "verify" blocked`, `checks are broken`,
+ * `Verify: failed`, `Verify: FAIL`, `Verify - failed`, `Stage failure`, `Verify failure`. */
+const FAILURE_SUBJECT_VERB = new RegExp(
+  `${VERDICT_START}["']?${FAILURE_SUBJECT}(?:\\s+${FAILURE_SUBJECT})?["']?` +
+    String.raw`(?:\s+(?:is|was|were|has|have|had|got|still|now))*` +
+    String.raw`(?:\s*(?::|=|—|–|-)\s*|\s+)` +
+    `${FAILURE_VERB}${VERDICT_END}${PROSE_AFTER_FAILURE}`,
+  "giu",
+);
+
+/** A TypeScript diagnostic line, anchored on the shape tsc prints: `src/x.ts(3,7): error TS2322: …` or
+ * `src/x.ts:3:7 - error TS2322: …`. A sentence that names a code (`Fixed error TS2322 by widening the type`) is
+ * prose, not a diagnostic. */
+const TS_DIAGNOSTIC = /^[ \t]*\S+\.\w+(?:\(\d+,\d+\)|:\d+:\d+)[ \t]*(?::|-|–)?[ \t]*error[ \t]+TS\d+\b/imu;
+
+/** An `npm` failure line: `npm ERR! code 1`. */
+const NPM_ERR = /^[ \t]*npm ERR!/mu;
+
+/** A non-zero exit status (`exit 1`, `exit code 1`, `exit code: 1`, `exit status 1`, `exited 1`, `exited with code 1`,
+ * `exited with status 1`); `exit 0` and `exit code 0` state no failure. */
+const NONZERO_EXIT = new RegExp(
+  `${VERDICT_START}exit(?:ed)?(?:[ \\t]+with)?(?:[ \\t]+(?:code|status))?[ \\t]*:?[ \\t]*[1-9]`,
+  "iu",
+);
+
+/** Whether a line is a short failure summary: `Verify failed`, `Install failed.` */
+function endsWithFailureSummary(line: string): boolean {
+  const lead = LINE_ENDING_FAILED.exec(line);
+  return lead !== null && !NEGATED_SUBJECT.test(lead[1] ?? "");
+}
+
+/** Whether the text states that a subject failed, ignoring a negated subject (`No tests failed`). */
+function statesSubjectVerbFailure(text: string): boolean {
+  for (const match of text.matchAll(FAILURE_SUBJECT_VERB)) {
+    const start = match.index ?? 0;
+    if (!NEGATED_BEFORE.test(text.slice(Math.max(0, start - 12), start))) return true;
+  }
+  return false;
+}
+
+/** Whether one text states a failure verdict. Prose that merely names a keyword (a directive, an error message, a
+ * file name) carries none of these verdict shapes, so a green log that names one still reads as green. A quoted span
+ * is someone's words and is stripped before the verdict shapes run, except the JSON pair `"status": "failed"`, whose
+ * colon sits outside the quoted key: that one is read on the raw text. */
+function statesFailure(text: string): boolean {
+  if (VERDICT_MARKER_JSON.test(text)) return true;
+  const bare = text.replace(QUOTED_SPAN, " ");
+  if (
+    VERDICT_MARKER.test(bare) || TAP_NOT_OK.test(bare) || TS_DIAGNOSTIC.test(bare) || NPM_ERR.test(bare) ||
+    KNOWN_TOOL_ERROR.test(bare) || TRAILING_FAIL_VERDICT.test(bare)
+  ) return true;
+  const lineVerdict = bare.split(/\r?\n/u).some((line) =>
+    LINE_UPPERCASE_VERDICT.test(line) ||
+    LINE_SEPARATED_VERDICT.test(line) ||
+    LINE_FAILURE_PHRASE.test(line) ||
+    endsWithFailureSummary(line));
+  return lineVerdict || FAILURE_COUNT.test(bare) || statesSubjectVerbFailure(bare) || NONZERO_EXIT.test(bare);
+}
+
+/** Badge for one artifact tile. A pull request always reads `pass` (its title is a change, not a verdict); otherwise
+ * label and content are judged separately so the content's first line stays a line start, a failure verdict wins over
+ * pass tokens, a pass token reads `pass`, and anything else is plain info. */
 function deriveArtifactStatus(artifact: FactoryArtifact): "pass" | "fail" | "info" {
-  const text = `${artifact.label} ${artifact.content ?? ""}`.toLowerCase();
-  if (/\b(fail|failed|error|broken|blocked)\b/u.test(text)) return "fail";
-  if (/\b(pass|passed|ok|green|approved|merged|built)\b/u.test(text) || artifact.kind === "pr") return "pass";
+  if (artifact.kind === "pr") return "pass";
+  const content = artifact.content ?? "";
+  if (statesFailure(artifact.label) || statesFailure(content)) return "fail";
+  const text = `${artifact.label}\n${content}`;
+  for (const line of text.split(/\r?\n/u)) {
+    for (const match of line.matchAll(PASS_TOKEN)) {
+      const before = line.slice(Math.max(0, (match.index ?? 0) - 12), match.index ?? 0);
+      if (!NEGATED_PASS.test(before)) return "pass";
+    }
+  }
   return "info";
 }
 

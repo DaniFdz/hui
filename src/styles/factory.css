@@ -319,8 +319,115 @@
 
 /* ── Agent Lanes ───────────────────────────────────────────────────────── */
 
+.factory-drafts__list,
 .factory-lanes__list,
+.factory-finished__list,
+.factory-archive__list,
 .factory-followups__list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+
+/* ── Finished lanes (the Control Room's to-close list) ─────────────────── */
+
+.factory-finished { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+
+.factory-finished__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface, var(--card, var(--bg)));
+}
+
+.factory-finished__open {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.factory-finished__title { flex: 1 1 160px; min-width: 0; color: var(--text-strong); font-size: var(--control-ui-text-sm, 13px); font-weight: 650; overflow-wrap: anywhere; }
+.factory-finished__meta { min-width: 0; color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); overflow-wrap: anywhere; }
+.factory-finished__cost { color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); font-variant-numeric: tabular-nums; }
+
+/* ── Archive (the closed lanes, searched) ─────────────────────────────── */
+
+.factory-archive { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.factory-archive__search { width: 100%; max-width: 360px; box-sizing: border-box; min-width: 0; }
+.factory-archive__empty { margin: 0; color: var(--muted); font-size: var(--control-ui-text-sm, 13px); overflow-wrap: anywhere; }
+
+.factory-archive__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface, var(--card, var(--bg)));
+}
+
+.factory-archive__open {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.factory-archive__title { flex: 1 1 160px; min-width: 0; color: var(--text-strong); font-size: var(--control-ui-text-sm, 13px); font-weight: 650; overflow-wrap: anywhere; }
+.factory-archive__meta { min-width: 0; color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); overflow-wrap: anywhere; }
+.factory-archive__date { color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); font-variant-numeric: tabular-nums; }
+.factory-archive__cost { color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); font-variant-numeric: tabular-nums; }
+
+/* ── Pending drafts ────────────────────────────────────────────────────── */
+
+.factory-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface, var(--card, var(--bg)));
+}
+
+.factory-draft__main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.factory-draft__title { margin: 0; flex: 1 1 180px; color: var(--text-strong); font-size: var(--control-ui-text-sm, 13px); font-weight: 650; overflow-wrap: anywhere; }
+.factory-draft__meta { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); min-width: 0; overflow-wrap: anywhere; }
+.factory-draft__spec {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--muted);
+  font-size: var(--control-ui-text-sm, 13px);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.factory-draft__actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .factory-lane {
   display: flex;
@@ -686,6 +793,7 @@
   .factory-decision__option { flex-basis: 100%; }
   .factory-decision__steer-label { flex-basis: 100%; }
   .factory-detail__steer-label { flex-basis: 100%; }
+  .factory-draft__actions .btn { flex: 1 1 auto; }
   .factory-lane__actions .btn { flex: 1 1 auto; }
   .factory-state-machine__state { padding: 6px 8px; }
   .factory-state-machine__meta { font-size: 10px; }
@@ -729,6 +837,27 @@
 .factory-send-dialog__spec { min-height: 200px; max-height: 42vh; resize: vertical; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
 .factory-send-dialog__choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; min-width: 0; }
 .factory-send-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+/* ── Close lane confirmation ───────────────────────────────────────────── */
+
+.factory-close-dialog__body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.factory-close-dialog__title { margin: 0; }
+.factory-close-dialog__copy { margin: 0; overflow-wrap: anywhere; }
+.factory-close-dialog__alert {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+}
+.factory-close-dialog__error { margin: 0; color: var(--text-strong); font-size: var(--control-ui-text-sm, 13px); overflow-wrap: anywhere; }
+.factory-close-dialog__risks { display: flex; flex-direction: column; gap: 4px; margin: 0; padding-inline-start: 18px; color: var(--text); font-size: var(--control-ui-text-sm, 13px); }
+.factory-close-dialog__risk { overflow-wrap: anywhere; }
+.factory-close-dialog__warn { margin: 0; color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); }
+.factory-close-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 
 
 /* ── the Agent Lanes timeline (affectUI's lanes, in HUI tokens) ─────────── */
@@ -1084,6 +1213,9 @@
 .factory-rc__workspace {
   display: grid;
   grid-template-columns: minmax(210px, 256px) minmax(0, 1fr);
+  /* One bounded row: an implicit auto row would grow past max-height and spill out of the clipped card,
+   * leaving the detail column unable to scroll and its Approve/Reject footer behind the card's edge. */
+  grid-template-rows: minmax(0, 1fr);
   min-height: 310px;
   max-height: 430px;
 }
@@ -1718,7 +1850,10 @@
 
 @container (max-width: 640px) {
   .factory-rc__workspace {
-    grid-template-columns: 1fr;
+    /* A stacked queue and detail: no capped row to share, so the card grows to the whole decision instead of
+     * clipping a track wider than itself. */
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
     max-height: none;
   }
   .factory-rc__queue {
@@ -2651,6 +2786,59 @@
   overflow-x: auto;
 }
 
+/* Takeover bar: the lane's own conversation and the worker sessions it has at work */
+.factory-task__takeover {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card, var(--surface, var(--bg)));
+}
+.factory-task__takeover-label {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.factory-task__worker {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px 4px 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--bg-hover);
+}
+.factory-task__worker-title {
+  overflow: hidden;
+  max-width: 32ch;
+  color: var(--text-strong);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.factory-task__worker-status {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.factory-task__worker[data-status="running"] .factory-task__worker-status,
+.factory-task__worker[data-status="starting"] .factory-task__worker-status {
+  color: var(--info, var(--accent));
+}
+.factory-task__worker[data-status="waiting"] .factory-task__worker-status {
+  color: var(--warn);
+}
+.factory-task__worker[data-status="error"] .factory-task__worker-status {
+  color: var(--danger);
+}
+
 /* Inline Leader Prompt Bar in Task View */
 .factory-task__composer {
   display: flex;
@@ -3426,6 +3614,7 @@
 /* Single-decision Review Center mode (Task View when only 1 decision is open) */
 .factory-rc__workspace--single {
   grid-template-columns: 1fr;
+  grid-template-rows: none;
   min-height: 0;
   max-height: none;
 }

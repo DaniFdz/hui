@@ -7,16 +7,18 @@ proportional mini step bar and facts — above the Steps list that opens each st
 body. No card chrome behind the trail, every kind colored by its own palette variable, no blur behind anything, and
 reduced motion turns every shimmer and transition off. */
 .chat-activity-trail {
-  --rs-kind-reasoning: #a78bfa;
-  --rs-kind-read: #60a5fa;
-  --rs-kind-edit: #f59e0b;
-  --rs-kind-write: #f46d43;
-  --rs-kind-search: #22d3ee;
-  --rs-kind-run: #34d399;
-  --rs-kind-fetch: #38bdf8;
-  --rs-kind-browser: #818cf8;
-  --rs-kind-other: #94a3b8;
-  --rs-kind-error: var(--danger);
+  /* The palette lives in tokens.css so the Run status helpers' strip paints the same colours; the trail keeps its own
+     names for the rules below. */
+  --rs-kind-reasoning: var(--activity-kind-reasoning);
+  --rs-kind-read: var(--activity-kind-read);
+  --rs-kind-edit: var(--activity-kind-edit);
+  --rs-kind-write: var(--activity-kind-write);
+  --rs-kind-search: var(--activity-kind-search);
+  --rs-kind-run: var(--activity-kind-run);
+  --rs-kind-fetch: var(--activity-kind-fetch);
+  --rs-kind-browser: var(--activity-kind-browser);
+  --rs-kind-other: var(--activity-kind-other);
+  --rs-kind-error: var(--activity-kind-error);
   container-type: inline-size;
   container-name: chat-activity-trail;
   position: relative;

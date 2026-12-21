@@ -3,9 +3,9 @@
  * per session through `lib/composer/drafts.ts`, with the sessions that hold a draft (the sidebar's pencil); the slash
  * command menu and the commands it lists; local path and bot mention completion; sending a prompt, a steer, a
  * follow-up or a composer command (`/clear`, `/reload`, `/compact`, `/btw` with its side chat view), with the first prompt
- * of a launched session held until it is idle; stopping a turn, compacting, rewinding to a message, the Fork dialog's
- * target, answering a question and holding the answered questionnaire on screen for its fold, and requesting a fresh
- * progress card; the rewrite of the draft through the gateway's
+ * of a launched session held only so a session that cannot start gives it back to the draft; stopping a turn,
+ * compacting, rewinding to a message, the Fork dialog's target, answering a question and holding the answered
+ * questionnaire on screen for its fold, and requesting a fresh progress card; the rewrite of the draft through the gateway's
  * utility model, with the Undo that puts its exact bytes back; and the session's message queue, with the edit of one queued message and the
  * requests that edit, remove, move and steer queued messages, or send the steered ones now. The shell reads its
  * props, hands it the queue from the conversation's snapshots and events, and points it at the mounted rich editor
@@ -88,9 +88,9 @@ export class ComposerController {
   rewindPending = false;
   /** The Fork from here dialog: the session and reply it forks from. While it is open, the chat's fork buttons rest. */
   forkTarget: ForkTarget | undefined;
-  /** First prompt composed on New Session, released only after PI reports idle. */
-  pendingLaunchPrompt = "";
-  pendingLaunchAttachments: readonly Attachment[] = [];
+  /** A launched session's first prompt, kept only while the gateway sends it: a session that cannot start gives the
+   * prompt and its files back to the draft, and a session that reaches idle leaves nothing to restore. */
+  launchRestore: { prompt: string; attachments: readonly Attachment[] } | undefined;
   /** A `/goal` objective composed on New Session: the goal starts once the session it started is idle. */
   pendingLaunchGoal = "";
   readonly #host: ComposerHost;
@@ -594,14 +594,16 @@ export class ComposerController {
 
   followStatus(status: SessionStatus): void {
     if (status === "idle") {
-      this.flushLaunchPrompt();
+      // The gateway sends a launched session's first prompt as its runtime goes idle, so nothing is left to restore.
+      this.launchRestore = undefined;
       this.flushLaunchGoal();
-    } else if ((status === "error" || status === "reconnecting" || status === "disconnected") && this.pendingLaunchPrompt) {
+    } else if (status === "error" || status === "reconnecting" || status === "disconnected") {
+      const restore = this.launchRestore;
+      if (!restore) return;
+      this.launchRestore = undefined;
       this.draftEdit += 1;
-      this.setDraft(this.pendingLaunchPrompt);
-      this.attachments = this.pendingLaunchAttachments;
-      this.pendingLaunchPrompt = "";
-      this.pendingLaunchAttachments = [];
+      this.setDraft(restore.prompt);
+      this.attachments = restore.attachments;
       void this.persistDraft();
     }
   }
@@ -618,8 +620,7 @@ export class ComposerController {
 
   clearSession(): void {
     this.switchDraft(NEW_SESSION_DRAFT_KEY);
-    this.pendingLaunchPrompt = "";
-    this.pendingLaunchAttachments = [];
+    this.launchRestore = undefined;
     this.pendingLaunchGoal = "";
     this.rewindPending = false;
     this.#host.requestUpdate();
@@ -628,17 +629,6 @@ export class ComposerController {
   closeFork(): void {
     this.forkTarget = undefined;
     this.#host.requestUpdate();
-  }
-
-  flushLaunchPrompt(): void {
-    const prompt = this.pendingLaunchPrompt;
-    if (!shouldFlushLaunchPrompt(prompt, this.#conversation.selected?.status, this.#conversation.connection, this.#conversation.opening)) {
-      return;
-    }
-    const attachments = this.pendingLaunchAttachments;
-    this.pendingLaunchPrompt = "";
-    this.pendingLaunchAttachments = [];
-    this.send(prompt, attachments);
   }
 
   /** A goal given on New Session starts once its session is idle, where `/goal` needs one. */

@@ -1,6 +1,6 @@
 ---
 name: factory-shepherd
-description: "Carry a Software Factory lane's draft pull request to merged with one detached watcher, doing the mechanical work yourself and handing every judgment to the Leader. Use for a lane's shepherd stage: keep the watcher armed, rebase and retry without asking, answer and resolve the threads whose fix is pushed, and take the merge only after the operator has approved the pull request and marked it ready."
+description: "Carry a Software Factory lane's draft pull request to merged with one detached watcher, doing the mechanical work yourself and handing every judgment to the Leader. Use for a lane's shepherd stage: keep the watcher armed, rebase and retry without asking, answer and resolve the threads whose fix is pushed, and ask for the merge only after the operator has approved the pull request through the card that carries the merge action."
 ---
 
 # Factory shepherd
@@ -29,6 +29,7 @@ You finish by writing two files in your run directory:
   which is one line of text naming what blocked you, written ONLY when
   `status: blocked` and omitted otherwise (never `[]`, `""` or an empty key).
   Write `[]` for a list you have nothing for.
+  A plain scalar holding `: `, ` #` or starting with a YAML indicator such as `[`, `{`, `*`, `&`, `!`, `|`, `>`, `%`, `@`, `-` or `` ` `` should be double-quoted, for example `ref: "vitest: command not found"`.
 
 The verdict is the Leader's, in the lane ledger. Never write one into
 `state.yaml`.
@@ -91,10 +92,16 @@ Everything that reads as a decision:
 
 - **The merge.** Only after the operator has explicitly approved this pull request
   and its checks are green. Approval, and marking a draft ready for review, are
-  theirs: the lane never flips the draft and never merges on its own. Once the
-  approval is there, the merge is mechanical — confirm the head is mergeable,
-  `gh pr merge <number> --squash --delete-branch`, then read it back and treat
-  only `MERGED` as merged.
+  the operator's decisions: ask for them with one card whose approving option
+  carries the GitHub action — `action: "merge"` on the option that marks the
+  draft ready and merges it, `action: "mark-ready"` on one that only marks it
+  ready — and never ask the operator to click **Mark ready** or **Merge** on
+  GitHub, because answering that option is the click: the gateway runs
+  `gh pr ready` and `gh pr merge --squash --delete-branch` on the lane's pull
+  request and reports what GitHub answered. Never run either command yourself,
+  and never flip the draft to move things along. Once the gateway reports the
+  merge, read it back with `gh pr view` and treat only `MERGED` as merged; the
+  lane closes when its watcher reports the merge.
 - pushback on a design the operator asked for;
 - a failure that repeated past the Leader's judgment, a history rewrite someone
   else's review depends on, or anything only a person can supply.

@@ -384,6 +384,9 @@ export const FactoryDecisionOption = Type.Object({
   description: Type.Optional(Type.String()),
   consequence: Type.Optional(Type.String()),
   recommended: Type.Optional(Type.Boolean()),
+  /** The GitHub action answering this option runs on the lane's pull request: mark it ready for review, or mark it
+   * ready and merge it. */
+  action: Type.Optional(Type.Union([Type.Literal("mark-ready"), Type.Literal("merge")])),
   /** A tier 2 option's own rendered proof, as a self-contained HTML fragment. */
   previewHtml: Type.Optional(Type.String()),
   /** The numbers that tell this option apart from its siblings. */
@@ -589,14 +592,30 @@ export const FactoryDraft = Type.Object({
 }, { $id: "FactoryDraft" });
 export type FactoryDraft = Static<typeof FactoryDraft>;
 
-/** The whole factory as a list draws it: lanes as summaries, the decision queue and the counts. `revision` is the
- * store's write counter, so a page that holds a snapshot asks again when it moved. */
+/** One pending draft as the Control Room draws it: the full `spec` is read from `GET /__hui/factory/drafts/:id` when
+ * the operator reviews one, so a polled snapshot never carries a 16 KB spec. */
+export const FactoryDraftSummary = Type.Object({
+  id: Type.String(),
+  title: Type.String(),
+  preview: Type.String(),
+  group: Type.String(),
+  pipeline: Type.Optional(Type.String()),
+  pool: Type.Optional(Type.String()),
+  sourceSessionId: Type.Optional(Type.String()),
+  createdAt: Type.String(),
+}, { $id: "FactoryDraftSummary" });
+export type FactoryDraftSummary = Static<typeof FactoryDraftSummary>;
+
+/** The whole factory as a list draws it: lanes as summaries, the decision queue, pending drafts and the counts.
+ * `revision` is the store's write counter, so a page that holds a snapshot asks again when it moved. */
 export const FactoryStateResponse = Type.Object({
   revision: Type.Number(),
   lanes: Type.Array(FactoryLaneSummary),
   decisions: Type.Array(FactoryDecision),
   /** Every open follow-up first, newest first, then the settled ones. */
   followups: Type.Array(FactoryFollowup),
+  /** Pending drafts newest first; claimed and dismissed drafts are never listed. */
+  drafts: Type.Array(FactoryDraftSummary),
   counts: FactoryCounts,
 }, { $id: "FactoryStateResponse" });
 export type FactoryStateResponse = Static<typeof FactoryStateResponse>;
@@ -696,12 +715,34 @@ export const FactoryDecisionAnswerDelivery = Type.Object({
 }, { $id: "FactoryDecisionAnswerDelivery" });
 export type FactoryDecisionAnswerDelivery = Static<typeof FactoryDecisionAnswerDelivery>;
 
+/** What the GitHub action an answered option named did on the lane's pull request: which action ran, whether GitHub
+ * took it, what GitHub reports now, and why not when it refused. The answer itself is recorded either way. */
+export const FactoryDecisionActionOutcome = Type.Object({
+  action: Type.Union([Type.Literal("mark-ready"), Type.Literal("merge")]),
+  ok: Type.Boolean(),
+  /** The pull request the action ran on, when the lane has one recorded. */
+  prUrl: Type.Optional(Type.String()),
+  /** The pull request as `owner/repo#number`. */
+  pullRequest: Type.Optional(Type.String()),
+  /** GitHub's state for the pull request after the write, such as `OPEN`, `MERGED` or `CLOSED`. */
+  state: Type.Optional(Type.String()),
+  /** Whether the pull request is still a draft. */
+  draft: Type.Optional(Type.Boolean()),
+  /** Whether GitHub reports the pull request merged. */
+  merged: Type.Optional(Type.Boolean()),
+  /** Why the action did not go through. */
+  error: Type.Optional(Type.String()),
+}, { $id: "FactoryDecisionActionOutcome" });
+export type FactoryDecisionActionOutcome = Static<typeof FactoryDecisionActionOutcome>;
+
 export const FactoryAnswerDecisionResponse = Type.Object({
   decision: FactoryDecision,
   lane: FactoryLane,
   /** What carrying the answer to the lane's leader conversation did, when the answer carried one: a card the lane
    * waited on re-enters the leader with a fresh stage brief, and any other card's choice is delivered as a message. */
   delivery: Type.Optional(FactoryDecisionAnswerDelivery),
+  /** What the GitHub action the answered option named did, when the option named one. */
+  action: Type.Optional(FactoryDecisionActionOutcome),
 }, { $id: "FactoryAnswerDecisionResponse" });
 export type FactoryAnswerDecisionResponse = Static<typeof FactoryAnswerDecisionResponse>;
 
@@ -741,12 +782,19 @@ export const FactoryLaneSteerResponse = Type.Object({
 }, { $id: "FactoryLaneSteerResponse" });
 export type FactoryLaneSteerResponse = Static<typeof FactoryLaneSteerResponse>;
 
-/** Where takeover navigates: the lane leader's own conversation. */
+/** Where takeover navigates: the lane's leader conversation, or a worker session of the lane. */
 export const FactorySessionTarget = Type.Object({
   kind: Type.Literal("session"),
   id: Type.String(),
 }, { $id: "FactorySessionTarget" });
 export type FactorySessionTarget = Static<typeof FactorySessionTarget>;
+
+/** What `POST /__hui/factory/lanes/:id/takeover` may name: no `sessionId` takes over the lane's leader conversation,
+ * one names a worker session of the lane to open instead. */
+export const FactoryLaneTakeoverRequest = Type.Object({
+  sessionId: Type.Optional(Type.String()),
+}, { $id: "FactoryLaneTakeoverRequest" });
+export type FactoryLaneTakeoverRequest = Static<typeof FactoryLaneTakeoverRequest>;
 
 /** Taking a lane over pauses it and answers the conversation the operator opens. */
 export const FactoryLaneTakeoverResponse = Type.Object({
@@ -755,6 +803,22 @@ export const FactoryLaneTakeoverResponse = Type.Object({
   target: FactorySessionTarget,
 }, { $id: "FactoryLaneTakeoverResponse" });
 export type FactoryLaneTakeoverResponse = Static<typeof FactoryLaneTakeoverResponse>;
+
+/** One worker session the lane still has at work: a node subagent the leader spawned, as a takeover control names it.
+ * Only its card rides — its id, its clipped title and its live status — never its task or its transcript. */
+export const FactoryLaneWorker = Type.Object({
+  id: Type.String(),
+  title: Type.String(),
+  status: Type.String(),
+  updatedAt: Type.Optional(Type.String()),
+}, { $id: "FactoryLaneWorker" });
+export type FactoryLaneWorker = Static<typeof FactoryLaneWorker>;
+
+/** The worker sessions one lane has at work, for the takeover controls beside its leader conversation. */
+export const FactoryLaneWorkersResponse = Type.Object({
+  workers: Type.Array(FactoryLaneWorker),
+}, { $id: "FactoryLaneWorkersResponse" });
+export type FactoryLaneWorkersResponse = Static<typeof FactoryLaneWorkersResponse>;
 
 /** What `POST /__hui/factory/draft-spec` reads: one session's transcript. */
 export const FactoryDraftSpecRequest = Type.Object({
@@ -952,11 +1016,13 @@ export const routeSchemas = [
   { method: "POST", path: "/__hui/factory/lanes/:id/pause", response: FactoryLaneResponse },
   { method: "POST", path: "/__hui/factory/lanes/:id/resume", response: FactoryLaneResponse },
   { method: "POST", path: "/__hui/factory/lanes/:id/steer", request: FactorySteerLaneRequest, response: FactoryLaneSteerResponse },
-  { method: "POST", path: "/__hui/factory/lanes/:id/takeover", response: FactoryLaneTakeoverResponse },
+  { method: "POST", path: "/__hui/factory/lanes/:id/takeover", request: FactoryLaneTakeoverRequest, response: FactoryLaneTakeoverResponse },
+  { method: "GET", path: "/__hui/factory/lanes/:id/workers", response: FactoryLaneWorkersResponse },
   { method: "GET", path: "/__hui/factory/decisions", response: FactoryDecisionListResponse },
   { method: "POST", path: "/__hui/factory/decisions/:id/answer", request: FactoryAnswerDecisionRequest, response: FactoryAnswerDecisionResponse },
   { method: "POST", path: "/__hui/factory/draft-spec", request: FactoryDraftSpecRequest, response: FactoryDraftSpecResponse },
   { method: "GET", path: "/__hui/factory/drafts/:id", response: FactoryDraftResponse },
+  { method: "POST", path: "/__hui/factory/drafts/:id/dismiss", response: FactoryDraftResponse },
   { method: "GET", path: "/__hui/factory/followups", response: FactoryFollowupListResponse },
   { method: "POST", path: "/__hui/factory/followups/:id/promote", response: FactoryFollowupResponse },
   { method: "POST", path: "/__hui/factory/followups/:id/dismiss", response: FactoryFollowupResponse },

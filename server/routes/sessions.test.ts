@@ -8,6 +8,9 @@ import { tmpdir } from "node:os";
 import { waitFor } from "../test-support/wait-for.ts";
 import { expectSchema } from "../test-support/api-schema.ts";
 import { SessionError, SessionList, SessionOk, SessionResponse } from "../api/sessions.ts";
+import type { SessionSnapshot } from "../sessions/live-sessions.ts";
+import type { SessionRecord } from "../sessions/sessions.ts";
+import type { RouteRequest } from "../http/route.ts";
 
 test("a failed worktree launch stays listed with its prompt until dismissed", { timeout: 20_000 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "hui-worktree-routes-"));
@@ -68,4 +71,96 @@ test("a failed worktree launch stays listed with its prompt until dismissed", { 
   assert.equal(dismissed.status, 200);
   expectSchema(SessionOk, dismissed.body);
   assert.deepEqual(await listed(), []);
+});
+
+test("a plain create delivers its first prompt through the lifecycle, and one without a prompt delivers nothing", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "hui-plain-create-routes-"));
+  process.env["XDG_CONFIG_HOME"] = dir;
+  t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  const { createSessionLifecycle } = await import("../sessions/lifecycle.ts");
+  const { createSessionRoutes } = await import("./sessions.ts");
+
+  const delivered: string[] = [];
+  const watched: string[] = [];
+  const read: string[] = [];
+  // The route's own delivery, against a runtime that reports idle at once.
+  const lifecycle = createSessionLifecycle({
+    views: {} as never,
+    readAttachments: async (sessionId, raw) => {
+      const listed = Array.isArray(raw) ? raw : [];
+      read.push(`${sessionId} ${listed.length}`);
+      return {
+        attachments: listed.map((attachment: { name: string; mimeType: string; dataBase64: string }) => ({
+          kind: "image" as const, name: attachment.name, mimeType: attachment.mimeType, dataBase64: attachment.dataBase64,
+        })),
+        cleanupRejected: async () => undefined,
+      };
+    },
+    subagents: () => ({ forgetSessions: () => undefined }),
+    taskSuggestions: () => ({ forget: () => undefined }),
+    watchers: () => ({ forget: async () => undefined }),
+    managedBrowser: () => ({ closeOwner: () => undefined }),
+  });
+  const created = {
+    id: "plain-1", title: "Plain", group: "", cwd: "/repo", tool: "durable",
+    createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+  } as SessionRecord;
+  const routes = createSessionRoutes({
+    sessionList: {
+      refresh: async () => ({ revision: 1, groups: [] }),
+      snapshot: async () => ({ revision: 1, groups: [] }),
+    },
+    lifecycle: {
+      createSession: async () => created,
+      sendInitialPrompt: (record, body) => lifecycle.sendInitialPrompt(record, body, {
+        watch: (id) => {
+          watched.push(id);
+          return { snapshot: { status: "idle" } as SessionSnapshot, unsubscribe: () => undefined };
+        },
+        prompt: async (id, text, attachments) => {
+          delivered.push(`${id} ${text} ${attachments?.map(({ name }) => name).join()}`);
+        },
+      }),
+      startWorktreeSession: () => { throw new Error("a plain create never starts a worktree"); },
+      deleteSession: async () => undefined,
+      updateSession: async () => created,
+    },
+    views: {
+      toView: (record) => ({
+        id: record.id, title: record.title, group: record.group, cwd: record.cwd, displayCwd: record.cwd,
+        tool: record.tool, status: "idle", createdAt: record.createdAt, updatedAt: record.updatedAt,
+      }),
+    },
+    bots: { botForSession: async () => undefined },
+    workers: { list: async () => [] },
+  });
+  const post = (body: unknown) => routes.handle({
+    method: "POST",
+    path: "/__hui/sessions",
+    query: new URLSearchParams(),
+    headers: {},
+    json: async () => body,
+    bytes: async () => Buffer.alloc(0),
+    stream: () => (async function* () {})() as AsyncIterable<Buffer>,
+    signal: new AbortController().signal,
+  } satisfies RouteRequest);
+
+  const answered = await post({
+    cwd: "/repo",
+    initialPrompt: " first turn ",
+    initialAttachments: [{ kind: "image", name: "shot.png", mimeType: "image/png", dataBase64: "iVBORw0K" }],
+  });
+  assert.equal(answered?.status, 200);
+  assert.equal((answered?.body as { session?: { id: string } }).session?.id, created.id);
+  await waitFor("the first prompt", () => delivered.length >= 1, { state: () => delivered });
+  assert.deepEqual(delivered, ["plain-1 first turn shot.png"], "the create answers and the gateway sends the trimmed prompt with its attachment");
+  assert.deepEqual(watched, [created.id], "the runtime is watched for idle once");
+
+  // Without an initial prompt nothing is read, watched or sent.
+  delivered.length = 0;
+  watched.length = 0;
+  read.length = 0;
+  const silent = await post({ cwd: "/repo" });
+  assert.equal(silent?.status, 200);
+  assert.deepEqual([delivered, watched, read], [[], [], []], "a create without a prompt asks the runtime for nothing");
 });

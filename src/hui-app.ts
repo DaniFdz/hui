@@ -53,8 +53,10 @@ import {
 import { sessionCopiedNotice, sessionGroupLabel, transcriptAsMarkdown } from "./lib/session/sessions.ts";
 import { resolveLaunchModel } from "./lib/model-selection.ts";
 import { draftSendAction, parseUpdateCommand, skillCommands } from "./lib/composer/slash-commands.ts";
+import { attachmentRefusal } from "./lib/attachments.ts";
 import { isListFilterShortcut } from "./components/list-filter.ts";
 import { withLiveChats, withoutBotSessions, type BotView } from "./lib/bots/bots.ts";
+import { withSelectedFactorySession, withoutFactorySessions } from "./lib/factory/sessions.ts";
 import { createStaffChief } from "./api/staff.ts";
 import { isBotSettingsShortcut, type BotPanelView, type SidebarTab } from "./lib/bots/roster.ts";
 import { JiraDialogsController } from "./controllers/jira-dialogs-controller.ts";
@@ -150,6 +152,7 @@ import type { FactoryProps } from "./views/factory.ts";
 import type { FactorySettingsProps } from "./views/settings-factory.ts";
 import type { FactorySendProps } from "./views/home.ts";
 import { groupOptions, pipelineOptions, poolOptions } from "./lib/factory/sidebar.ts";
+import { pipelineQueriesForGroups, repositoryOfGroup, type FactoryPipelineQuery } from "./lib/factory/pipeline-query.ts";
 import "./components/factory-send-dialog.ts";
 import "./components/factory-new-lane-dialog.ts";
 import { activeSessionPane, closeSessionPane, isChatPane, parseSessionLayout, resizeSessionLayout, SESSION_LAYOUT_KEY, sessionPanes, showSessionLayout, visibleSessionPanes, singleSessionLayout, splitSessionPane, type DropZone, type SessionPane } from "./lib/session/multiplexer.ts";
@@ -277,7 +280,6 @@ export class HuiApp extends HuiElement {
     },
     adoptEvent: (event) => this.adoptRunEvent(event),
     statusChanged: (id, status, interrupted) => this.followConversationStatus(id, status, interrupted),
-    flushLaunchPrompt: () => this.composer.flushLaunchPrompt(),
   });
   private readonly composer = new ComposerController(this, {
     conversation: this.conversation,
@@ -922,6 +924,9 @@ export class HuiApp extends HuiElement {
   }
 
   override willUpdate(changed: PropertyValues) {
+    // The pipeline layers a Factory screen names come from the groups the shell holds, and a fresh load of one reaches
+    // this element before the session registry does: when the repositories its queries name change, they are read again.
+    this.readFactoryPipelines();
     // A pane's note follows the pane the operator sees: hidden, the notice leaves the shell's slot and the words wait;
     // visible again, the kept note returns as a new note and replaces whatever the slot shows, except an archive with an
     // undo, which it waits behind.
@@ -1232,7 +1237,7 @@ export class HuiApp extends HuiElement {
       else this.automation.stopPolling();
       if (target.page === "factory") {
         this.factory.start();
-        void this.factory.loadPipelines();
+        this.readFactoryPipelines(true);
         void this.factory.loadPools();
       } else {
         this.factory.stop();
@@ -1316,7 +1321,7 @@ export class HuiApp extends HuiElement {
         this.factory.start();
         this.factoryLane = factoryLaneFromSearch(window.location.search);
         this.factory.selectLane(this.factoryLane ?? null);
-        void this.factory.loadPipelines();
+        this.readFactoryPipelines(true);
         void this.factory.loadPools();
         void this.ensureFactoryChiefChat();
         this.launcher.loadWorkers();
@@ -2035,6 +2040,45 @@ export class HuiApp extends HuiElement {
     this.updates.review(document.activeElement instanceof HTMLElement ? document.activeElement : null, false, () => this.openUpdateSession("update"));
   };
 
+  /**
+   * The pipeline reads the Factory screens make: the global layers, then the repository each session group names, so a
+   * repository's own `.hui/factory.yaml` is listed and a broken one refuses instead of drawing an empty list.
+   * Settings → Factory lists and binds them; the Factory page carries the same list for the New Agent Lane and Send to
+   * Factory pickers it serves, neither of which names a group's repository of its own.
+   */
+  private factoryPipelineQueries(): readonly FactoryPipelineQuery[] {
+    return pipelineQueriesForGroups(this.listedGroups);
+  }
+
+  /**
+   * Reads the pipelines the Factory screen in front names. The queries it last read are remembered, so a render of a
+   * steady page reads nothing twice while the session registry arriving after a fresh load — a screen entered before the
+   * groups it names were known — reads the repositories again. `force` is the operator's own reason to read: entering
+   * the page, Refresh and a saved group's Factory defaults.
+   */
+  private readFactoryPipelines(force = false): void {
+    // Only a live screen reads: `labs.factory` on, and the same screen test the controller's own `active` makes, so a
+    // key is never recorded for a read that was not issued.
+    if (this.control.settings.labs.factory !== true) return;
+    const settings = this.settingsOpen && this.settingsPage === "factory";
+    const page = !this.settingsOpen && this.view === "surface" && this.activePage?.id === "factory";
+    if (!settings && !page) return;
+    const queries = this.factoryPipelineQueries();
+    const key = JSON.stringify(queries);
+    if (!force && key === this.factoryPipelinesRead) return;
+    this.factoryPipelinesRead = key;
+    void this.factory.loadPipelinesFor(queries);
+  }
+
+  /** The pipeline names each group resolves: the global layers, or its own repository's read when one answered. */
+  private factoryGroupPipelines(): Readonly<Record<string, readonly string[]>> {
+    const layers = this.factory.pipelineLayers;
+    return Object.fromEntries(this.listedGroups.map((group) => [
+      group.label,
+      layers[repositoryOfGroup(group)] ?? layers[""] ?? [],
+    ]));
+  }
+
   /** Settings → Factory: the pools, pipelines, node routes and group defaults the page draws, and its writes. */
   private factorySettingsProps(): FactorySettingsProps {
     const factory = this.factory;
@@ -2046,6 +2090,7 @@ export class HuiApp extends HuiElement {
       poolsNotice: factory.poolsNotice,
       pipelines: factory.pipelines,
       pipelinesError: factory.pipelinesError,
+      pipelineErrors: factory.pipelineErrors,
       selection: factory.selectionCheck,
       selectionError: factory.selectionError,
       settings: this.control.settings,
@@ -2053,9 +2098,10 @@ export class HuiApp extends HuiElement {
       groupPending: this.factoryGroupPending,
       groupError: this.factoryGroupError,
       groupNotice: this.factoryGroupNotice,
+      groupPipelines: this.factoryGroupPipelines(),
       onSavePools: (pools) => void factory.savePools(pools),
       onRefreshPools: () => void factory.loadPools(),
-      onRefreshPipelines: () => void factory.loadPipelines(),
+      onRefreshPipelines: () => this.readFactoryPipelines(true),
       onCheckSelection: (request) => void factory.checkSelection(request),
       onChangeNodeRoute: (node, route) => {
         const nodeRoutes = { ...this.control.settings.factory.nodeRoutes };
@@ -2072,6 +2118,8 @@ export class HuiApp extends HuiElement {
           .then(({ revision, groups }) => {
             this.sessions.receive(revision, groups);
             this.factoryGroupNotice = `Saved ${group}'s Factory defaults.`;
+            // A repository typed here may bring its own .hui/factory.yaml, so the pipelines are read again at once.
+            this.readFactoryPipelines(true);
           })
           .catch((error: unknown) => {
             this.factoryGroupError = error instanceof Error ? error.message : "Could not save that group.";
@@ -2540,18 +2588,29 @@ export class HuiApp extends HuiElement {
       this.reloadLaunchResources(input.cwd);
       return;
     }
+    // The gateway sends the first prompt itself once the session's runtime is idle, so the prompt and its files
+    // travel on the create request. A `/goal` is not a first prompt: the browser starts it once the session is idle.
+    const gatewayPrompt = Boolean(prompt && draft?.kind !== "goal");
+    const launchAttachments = this.composer.attachments;
+    // The gateway checks the attachment list only when it sends the prompt, once the session exists, so a set the
+    // prompt route would refuse is refused here: nothing is created and the form keeps its draft and its files.
+    if (gatewayPrompt && launchAttachments.length) {
+      const refusal = attachmentRefusal(launchAttachments, { filesPane: !input.worker });
+      if (refusal) {
+        this.showLaunchNote(refusal, "error");
+        return;
+      }
+    }
     this.dictation.cancel();
     this.launching = true;
     this.showNote("");
     this.showLaunchNote("");
-    this.composer.pendingLaunchPrompt = draft?.kind === "goal" ? "" : prompt;
     this.composer.pendingLaunchGoal = draft?.kind === "goal" ? draft.objective : "";
-    const launchAttachments = this.composer.attachments;
     void createSession({
       ...sessionInput,
-      ...(prompt && draft?.kind !== "goal" ? { initialPrompt: prompt } : {}),
-      // The gateway sends a worktree session's first prompt, so it needs these too.
-      ...(input.worktree && prompt && draft?.kind !== "goal" && launchAttachments.length ? { initialAttachments: launchAttachments } : {}),
+      ...(gatewayPrompt ? { initialPrompt: prompt } : {}),
+      // The gateway sends the session's first prompt itself, so it needs the attachments too.
+      ...(gatewayPrompt && launchAttachments.length ? { initialAttachments: launchAttachments } : {}),
     })
       .then(async (session) => {
         await deleteComposerDraft(NEW_SESSION_DRAFT_KEY);
@@ -2570,18 +2629,17 @@ export class HuiApp extends HuiElement {
         if (!session.creating) this.conversation.select(session);
         await this.refreshSessions();
         if (!session.creating) this.navigate({ kind: "session", id: session.id });
-        // The gateway sends a worktree session's prompt once its checkout exists.
-        const pendingPrompt = session.creating ? "" : this.composer.pendingLaunchPrompt;
+        // The gateway sends the first prompt itself once the runtime is idle, worktree or not, so only a goal is
+        // left for the browser to start. A plain launch keeps a copy of its prompt only to put it back in the draft
+        // when its session cannot start; a worktree launch reports its own failure through the failed checkout.
         const pendingGoal = session.creating ? "" : this.composer.pendingLaunchGoal;
-        this.composer.pendingLaunchPrompt = "";
+        const restorePrompt = gatewayPrompt && !session.creating ? prompt : "";
         this.composer.pendingLaunchGoal = "";
         const openPane = (app: HuiApp) => {
-          app.composer.pendingLaunchPrompt = pendingPrompt;
+          app.composer.launchRestore = restorePrompt ? { prompt: restorePrompt, attachments: launchAttachments } : undefined;
           app.composer.pendingLaunchGoal = pendingGoal;
-          app.composer.pendingLaunchAttachments = pendingPrompt ? launchAttachments : [];
           app.composer.pendingCommandBrowse = commandDraft !== undefined;
           if (commandDraft !== undefined) app.composer.updateDraft(commandDraft);
-          app.composer.flushLaunchPrompt();
           app.composer.flushLaunchGoal();
         };
         if (session.creating) {
@@ -2592,11 +2650,10 @@ export class HuiApp extends HuiElement {
         this.composer.setDraft("");
       })
       .catch((error: unknown) => {
-        const restore = this.composer.pendingLaunchPrompt || (this.composer.pendingLaunchGoal ? `/goal ${this.composer.pendingLaunchGoal}` : "");
+        const restore = gatewayPrompt ? prompt : this.composer.pendingLaunchGoal ? `/goal ${this.composer.pendingLaunchGoal}` : "";
         if (restore) {
           this.composer.draftEdit += 1;
           this.composer.setDraft(restore);
-          this.composer.pendingLaunchPrompt = "";
           this.composer.pendingLaunchGoal = "";
           void this.composer.persistDraft();
         }
@@ -2874,16 +2931,34 @@ export class HuiApp extends HuiElement {
     return runStatusIndicator(model) ?? (queue.counts.working ? "running" : undefined);
   }
 
-  /** Session lists never show bot chats; the Bots tab lists their bots. The
-   * unfiltered registry stays in `groups` so a bot pane can open its chat. */
+  /** Session lists never show bot chats or the Factory's own conversations (a lane leader, its worker subagents and
+   * General Chief); the Bots tab lists the bots and the Factory page lists the lanes. The unfiltered registry stays in
+   * `groups` so a bot pane can open its chat and a lane takeover can open its session. */
   private listedGroupsSource: readonly SessionGroup[] | undefined;
   private listedGroupsCache: readonly SessionGroup[] = [];
+  /** The sidebar's groups: the lists above with the Factory session in front kept as a row, so a taken-over
+   * conversation still shows where the operator is. Cached by the list and the selection it was built for. */
+  private sidebarGroupsSource: readonly SessionGroup[] | undefined;
+  private sidebarSelectedId = "";
+  private sidebarGroupsCache: readonly SessionGroup[] = [];
+  /** The queries the Factory screen in front last read its pipelines with, so a steady page asks for nothing twice. */
+  private factoryPipelinesRead = "";
   private get listedGroups(): readonly SessionGroup[] {
     if (this.listedGroupsSource !== this.sessions.groups) {
       this.listedGroupsSource = this.sessions.groups;
-      this.listedGroupsCache = withoutBotSessions(this.sessions.groups);
+      this.listedGroupsCache = withoutFactorySessions(withoutBotSessions(this.sessions.groups));
     }
     return this.listedGroupsCache;
+  }
+
+  private sidebarGroups(selectedId: string): readonly SessionGroup[] {
+    const listed = this.listedGroups;
+    if (this.sidebarGroupsSource !== listed || this.sidebarSelectedId !== selectedId) {
+      this.sidebarGroupsSource = listed;
+      this.sidebarSelectedId = selectedId;
+      this.sidebarGroupsCache = withSelectedFactorySession(listed, this.sessions.groups, selectedId);
+    }
+    return this.sidebarGroupsCache;
   }
 
   private activeBot(): BotView | undefined {
@@ -4511,13 +4586,16 @@ export class HuiApp extends HuiElement {
       followupIndex: factory.followupIndex,
       followupCopiedId: factory.followupCopiedId,
       jiraConfigured: this.suggestions.jiraConfigured === true,
+      drafts: factory.drafts,
       stateLoaded: factory.stateLoaded,
       stateError: factory.stateError,
       groupFilter: factory.groupFilter,
+      archiveQuery: factory.archiveQuery,
       selectedLaneId: factory.selectedLaneId,
       lane: factory.lane,
       laneDecisions: factory.laneDecisions,
       laneArtifacts: factory.laneArtifacts,
+      laneWorkers: factory.laneWorkers,
       laneLoading: factory.laneLoading,
       laneError: factory.laneError,
       chiefOpen: !factory.sidebarCollapsed,
@@ -4538,13 +4616,18 @@ export class HuiApp extends HuiElement {
       busyLaneIds: factory.busyLaneIds,
       busyDecisionIds: factory.busyDecisionIds,
       busyFollowupIds: factory.busyFollowupIds,
+      busyDraftIds: factory.busyDraftIds,
       actionError: factory.actionError,
       actionNotice: factory.actionNotice,
+      closeDialog: factory.closeDialog,
+      closePending: factory.closePending,
       onSelectGroup: factory.setGroupFilter,
+      onArchiveQuery: factory.setArchiveQuery,
       onRefresh: factory.refresh,
       onOpenLane: this.openFactoryLane,
       onAnswerDecision: (id, answer) => void factory.answerDecision(id, answer),
       onSteerLane: (id, text) => factory.steerLane(id, text),
+      onTakeOver: (id, sessionId) => void this.takeOverFactoryConversation(id, sessionId),
       onFollowupIndex: factory.setFollowupIndex,
       onStartFactoryFromFollowup: this.openFactoryNewLaneFromFollowup,
       onCreateJiraFromFollowup: (item) => {
@@ -4569,6 +4652,8 @@ export class HuiApp extends HuiElement {
         factory.markFollowupCopied(item.id);
       },
       onDismissFollowup: (id) => void factory.dismissFollowup(id),
+      onReviewDraft: (id) => void factory.reviewDraft(id),
+      onDismissDraft: (id) => void factory.dismissDraft(id),
       onToggleChief: () => {
         factory.toggleSidebar();
         if (!factory.sidebarCollapsed) void this.ensureFactoryChiefChat();
@@ -4584,6 +4669,9 @@ export class HuiApp extends HuiElement {
       onDirectoryInput: (value, worker) => this.launcher.loadDirectorySuggestions(value, worker),
       onCreateLane: (request) => void factory.createLane(request),
       onDismissActionError: factory.dismissActionError,
+      onRequestCloseLane: factory.requestCloseLane,
+      onConfirmCloseLane: (force: boolean) => void factory.confirmCloseLane(force),
+      onDismissCloseDialog: factory.dismissCloseDialog,
     };
   }
 
@@ -4600,6 +4688,15 @@ export class HuiApp extends HuiElement {
       window.history.pushState({ ...window.history.state, huiSessionLayout: this.work.layout }, "", path);
     }
     this.applyNavigation({ kind: "page", page });
+  };
+
+  /** Takes one of a lane's conversations over: the gateway pauses the lane and answers the session to open, which the
+   * app selects as an ordinary conversation. A refused takeover keeps the operator on the Factory page, where its
+   * action banner says why. */
+  private takeOverFactoryConversation = (laneId: string, sessionId?: string): void => {
+    void this.factory.takeoverLane(laneId, sessionId).then((response) => {
+      if (response) this.openSessionById(response.target.id);
+    });
   };
 
   private dedicatedPageProps(): DedicatedPageProps {
@@ -4750,6 +4847,9 @@ export class HuiApp extends HuiElement {
         }
       : undefined;
 
+    // A bot's chat is the Bots tab's and the Factory's conversations are the Factory page's: neither is selected here,
+    // and the one taken-over Factory conversation that is in front keeps its sidebar row.
+    const selectedSessionId = this.view === "bot" || this.view === "bots" ? "" : this.conversation.selected?.id ?? "";
     const props = {
       view: this.view,
       activePage: this.activePage,
@@ -4760,10 +4860,10 @@ export class HuiApp extends HuiElement {
       settingsOpen: this.settingsOpen,
       settingsSidebar: settingsProps ? renderSettingsSidebar(settingsProps) : undefined,
       settingsHref: navigationPath({ kind: "settings", page: this.settingsPage }),
-      selectedSessionId: this.view === "bot" || this.view === "bots" ? "" : this.conversation.selected?.id ?? "",
+      selectedSessionId,
       splitSessionId: "",
       openSessionIds: new Set(this.work.layout && sessionPanes(this.work.layout).length > 1 ? sessionPanes(this.work.layout).map(({ sessionId }) => sessionId) : []),
-      groups: this.listedGroups,
+      groups: this.sidebarGroups(selectedSessionId),
       dashboardNeedsCount: this.dashboard.needsYouCount,
       labsFactory: this.control.settings.labs.factory === true,
       bots: this.shellBotsProps(),

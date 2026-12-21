@@ -275,13 +275,15 @@ export function validateNodeManifest(input: unknown): NodeManifest {
   return manifest;
 }
 
-/** Parse a `state.yaml` document into a validated manifest. Bad YAML is refused like a bad field. */
+/** Parse a `state.yaml` document into a validated manifest. Bad YAML is refused like a bad field, and the refusal
+ * trims the parser's own multi-line detail and adds its own line saying a value may need quoting. */
 export function parseNodeManifest(source: string): NodeManifest {
   let raw: unknown;
   try {
     raw = parse(source);
   } catch (error) {
-    fail(`invalid YAML: ${error instanceof Error ? error.message : String(error)}`);
+    const detail = (error instanceof Error ? error.message : String(error)).trim();
+    fail(`invalid YAML: ${detail}\nA value may need quoting: a plain scalar holding ": " or " #", or starting with a YAML indicator ([ { * & ! | > % @ - \`), should be double-quoted, for example ref: "vitest: command not found"`);
   }
   return validateNodeManifest(raw);
 }

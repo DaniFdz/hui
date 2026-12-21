@@ -123,7 +123,7 @@ export async function fetchJson<T>(url: string, init?: RequestInit, cancellation
     }))).json();
     if (!response.ok) {
       const detail = (await json.catch(() => undefined)) as { error?: string } | undefined;
-      throw new GatewayHttpError(response.status, detail?.error ?? `${url} returned HTTP ${response.status}`);
+      throw new GatewayHttpError(response.status, detail?.error ?? `${url} returned HTTP ${response.status}`, detail);
     }
     return (await json) as T;
   } catch (error) {

@@ -6772,3 +6772,48 @@ the rest of both stands. The contract is [docs/api.md#routines](docs/api.md#rout
   it records none; a gateway that cannot name its own base knows only the hook's path and hands
   that over once, saying so, and a file it could not write hands the URL over once the same way. A bot's script routine
   reads the file with `tools.bash` and reports to the URL in it, which wakes the trigger.
+
+### Factory lanes keep their conversations out of ordinary session lists, and a lane hands over its workers too (2026-12-20)
+
+The operator asked for two corrections to the Software Factory preview: a lane's leader session, its worker
+subagents and General Chief's conversation were drawing rows in the ordinary Agents session list, and nothing let the
+operator take over a worker session on a lane. Both are corrections to
+[Software Factory (Preview)](#software-factory-preview-is-an-autonomous-spec-to-pr-workspace-2026-12-15); the rest
+of that decision stands.
+
+- **The Factory's sessions are its own.** A lane leader's session record carries `factoryLane`, its worker subagents
+  descend from it through `parentId`, and General Chief's conversation is the session record
+  `POST /__hui/factory/chief` records. The session list's views carry `factoryLane` and `factoryChief`, and the
+  browser's ordinary lists — the Agents sidebar, the session pickers and the command palette — draw no row for any of
+  them, the way a bot's chat stays out. They stay session records, so the embedded Chief chat and a takeover still
+  open them, and the conversation a takeover opens keeps its sidebar row while it is the one in front.
+- **Take over a worker session.** `POST /__hui/factory/lanes/:id/takeover` takes an optional `sessionId` naming a
+  worker session of the lane, and `GET /__hui/factory/lanes/:id/workers` lists the worker sessions the lane still has
+  at work (its id, clipped title and live status only). The Task View's takeover bar offers *Take over session* for
+  the leader's own conversation and one *Take over worker* per live worker; either pauses the lane and opens that
+  conversation as an ordinary session.
+
+Full contract: [docs/factory-spec.md](docs/factory-spec.md#the-lane-leader-and-takeover).
+
+### A Factory card's answer does the GitHub step, so the lane stops asking for clicks (2026-12-20)
+
+The operator answered four Software Factory cards whose recommended option was the approval to merge — `approve-merge`,
+`merge-on-github` twice, `merged-on-github` — and none of them produced GitHub activity: each re-run of the lane's
+shepherd found the pull request still a draft, asked the operator to click **Mark ready** and **Merge** on GitHub again,
+and the lane never ended. The lane's answer is the operator's click. This is a correction to
+[Software Factory (Preview)](#software-factory-preview-is-an-autonomous-spec-to-pr-workspace-2026-12-15); the rest of
+that decision stands.
+
+- **An option names the GitHub action it stands for.** A Decision Inbox option may carry `action: "mark-ready"` or
+  `action: "merge"` (any other value is refused). Answering that option makes the gateway run the write on the lane's
+  pull request — its newest `pr` artifact — through the operator's own GitHub CLI: `gh pr view` first, `gh pr ready` when
+  it is still a draft, then `gh pr merge --squash --delete-branch` for a merge, then `gh pr view` again, where only
+  `MERGED` counts as merged. The lane itself never runs either command, and a card never asks the operator to click on
+  GitHub: the approving option's answer is the click.
+- **The answer is recorded first, and reports what GitHub said.** The response carries `action` — which action ran on
+  which pull request, whether GitHub took it, and the state it reports or the reason it refused — the Control Room's
+  action banner says the pull request was marked ready, merged or why GitHub would not, and the lane keeps the outcome
+  as a note. A refused write leaves the answer recorded and the lane carrying on; a merge that went through sends no
+  stage brief, because the shepherd watcher closes the lane when it reports the merge.
+
+Full contract: [docs/factory-spec.md](docs/factory-spec.md#what-the-gateway-enforces).

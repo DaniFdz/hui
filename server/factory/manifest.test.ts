@@ -183,5 +183,26 @@ test("a hand-written state.yaml is read as a node writes it, and bad YAML is ref
   assert.deepEqual(manifest.findings[0]!.files, ["src/views/login.ts", "server/login.test.ts"]);
   assert.throws(() => parseNodeManifest("node: [unclosed"), (error: unknown) =>
     error instanceof ManifestValidationError && /invalid YAML/u.test(error.message));
+  // A plain scalar holding a colon-space (a failing check's ref) is refused with a hint to quote it, and quoting it parses.
+  const lines = (ref: string) => [
+    "node: verify",
+    "attempt: 1",
+    "status: failed",
+    "summary: x",
+    "artifacts: []",
+    "checks:",
+    "  - cmd: vitest",
+    "    exit: 127",
+    `    ref: ${ref}`,
+    "findings: []",
+    "escalations: []",
+    "followups: []",
+    "memory_notes: []",
+    "",
+  ].join("\n");
+  assert.throws(() => parseNodeManifest(lines("vitest: command not found")), (error: unknown) =>
+    error instanceof ManifestValidationError && /invalid YAML/u.test(error.message) && /may need quoting/u.test(error.message)
+    && /\nA value may need quoting: /u.test(error.message));
+  assert.equal(parseNodeManifest(lines('"vitest: command not found"')).checks[0]!.ref, "vitest: command not found");
   assert.throws(() => parseNodeManifest("just a string"), ManifestValidationError);
 });
