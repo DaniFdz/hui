@@ -58,6 +58,10 @@ export type FactoryProps = {
   /** What the operator typed into the Archive's search box, narrowing the closed lanes. */
   archiveQuery: string;
   selectedLaneId: string | null;
+  /** The decision card a Factory link named, focused once its lane is in front. */
+  focusedDecisionId: string | null;
+  /** The pending draft row a Factory link named, focused on the Control Room. */
+  focusedDraftId: string | null;
   lane: FactoryLane | undefined;
   laneDecisions: readonly FactoryDecision[];
   laneArtifacts: readonly FactoryArtifact[];
@@ -187,6 +191,7 @@ function renderControlRoom(props: FactoryProps): TemplateResult {
     ${renderPendingDrafts({
       drafts,
       busyDraftIds: props.busyDraftIds,
+      focusedDraftId: props.focusedDraftId,
       handlers: {
         onReviewDraft: props.onReviewDraft,
         onDismissDraft: props.onDismissDraft,
@@ -196,6 +201,7 @@ function renderControlRoom(props: FactoryProps): TemplateResult {
       decisions: openDecisions,
       settled: settledDecisions,
       busyDecisionIds: props.busyDecisionIds,
+      focusedDecisionId: props.focusedDecisionId,
       onAnswer: props.onAnswerDecision,
     })}
     ${renderFactoryLanes({
@@ -255,6 +261,7 @@ export function renderFactoryPage(props: FactoryProps): TemplateResult {
             artifacts: props.laneArtifacts,
             workers: props.laneWorkers,
             busyDecisionIds: props.busyDecisionIds,
+            focusedDecisionId: props.focusedDecisionId,
             busyLaneIds: props.busyLaneIds,
             loading: props.laneLoading,
             error: props.laneError,

@@ -165,6 +165,24 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+test("a Factory link focuses its decision card and draft row, and the same focus redraws nothing", () => {
+  const { controller, host, total } = harness();
+  controller.setDecisionFocus(" dec-1 ");
+  controller.setDraftFocus("draft-1");
+  assert.equal(controller.focusedDecisionId, "dec-1");
+  assert.equal(controller.focusedDraftId, "draft-1");
+  assert.equal(total(), 0, "focusing reads nothing from the gateway");
+  const updates = host.updates;
+  controller.setDecisionFocus("dec-1");
+  controller.setDraftFocus("draft-1");
+  assert.equal(host.updates, updates, "the same focus redraws nothing");
+  controller.setDecisionFocus(null);
+  controller.setDraftFocus("  ");
+  assert.equal(controller.focusedDecisionId, null);
+  assert.equal(controller.focusedDraftId, null);
+  assert.equal(host.updates, updates + 2);
+});
+
 test("a controller that is off or off-screen asks the gateway nothing and leaves no timer", async () => {
   vi.useFakeTimers();
   for (const gate of [{ shown: true, enabled: false }, { shown: false, enabled: false }]) {

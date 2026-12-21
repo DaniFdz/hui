@@ -665,7 +665,7 @@ const cases: UseCase[] = [
   {
     id: "AGENT-061",
     title: "Get HUI's own notifications about your chats",
-    behaviour: "With Settings → Notifications on, the HUI app on macOS shows a silent “Finished” or “Run failed” banner when a run you started ends, and a “Needs your input” banner with the first question's title when a chat starts waiting for you. Subagents, bot routines and triggers don't send finished banners, and the chat in front gets none.",
+    behaviour: "With Settings → Notifications on, the HUI app on macOS shows a silent “Finished” or “Run failed” banner when a run you started ends, and a “Needs your input” banner with the first question's title when a chat starts waiting for you; the same switch rings once for a Factory decision, a pending draft, a lane completed or a lane failed, opening that decision card, draft or lane. Subagents, bot routines and triggers don't send finished banners, and the chat in front gets none.",
     spec: ["SPEC.md#notification-settings"],
     surfaces: [],
     web: { excluded: "Native macOS Notification Center is outside the web runner; e2e/desktop-package.browser.md records the native proof.", decision: "SPEC.md#notification-settings" },

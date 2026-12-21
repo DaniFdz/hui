@@ -1,6 +1,6 @@
 /**
  * The roster says what each bot is doing: a bot with nothing running and nothing unread sleeps, one whose finished turn
- * nobody read reads done and marks the Bots rail item while Agents shows, one at work reads working with no badge, one waiting
+ * nobody read reads done and unread, one at work reads working with no badge, one waiting
  * for an answer reads waiting for your answer, one whose worker is gone reads unreachable, and the bot whose chat is open
  * stays awake with no badge, even when a list read arrives after its turn ended (BOT-009).
  *
@@ -66,18 +66,18 @@ test("the roster reads sleeping, done with the Bots tab marked, working, waiting
   await expect(screen.getByLabel("Asker, waiting for your answer")).toBeVisible();
   await expect(screen.getByLabel("Far, on Far box, unreachable")).toBeVisible();
 
-  // Released, the turn nobody read is done, and it marks the Bots rail item while Agents shows — which a bot whose
-  // chat is open never does. The mark is the rail item's own label: "Bots, unread".
+  // Released, the turn nobody read is done and its row is unread; the rail's Bots item carries the bots waiting on the
+  // operator instead — Asker's question — and keeps its own name, never "unread".
   await hui.provider.release();
   await expect.poll(async () => (await read(hui, busy)).unread).toBe(true);
   await hui.open("/");
   await hui.sessionList();
   const rail = screen.getByLabel("Primary navigation");
   await expect(rail.getByLabel(/^Agents$/u)).toHaveAttribute("aria-current", "page");
-  await expect(rail.getByLabel(/^Bots, unread$/u)).toBeVisible();
+  await expect(rail.getByLabel(/^Bots$/u)).toBeVisible();
+  await expect(screen.getByTestId("nav-bots-count")).toHaveText("1");
   await roster(screen, hui);
   await expect(screen.getByLabel("Busy, done, unread")).toBeVisible();
-  await expect(rail.getByLabel(/^Bots$/u)).toBeVisible();
 
   // The bot whose chat is open stays awake: its next turn ends while the chat reads it, and a list read that arrives
   // afterwards still finds it up and with no badge.

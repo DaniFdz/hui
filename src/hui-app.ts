@@ -105,6 +105,7 @@ import {
 import { closeModal, ensureModal } from "./lib/modal-dialog.ts";
 import { documentTitle } from "./lib/document-title.ts";
 import { DashboardController, GATEWAY_MACHINE } from "./controllers/dashboard-controller.ts";
+import { AttentionController } from "./controllers/attention-controller.ts";
 import { FactoryController } from "./controllers/factory-controller.ts";
 import { ConnectorsController } from "./controllers/connectors-controller.ts";
 import type { ConnectorInput, ConnectorLogin, ConnectorToolExposure, ConnectorView } from "./api/connectors.ts";
@@ -182,6 +183,8 @@ import "./components/browser-pane.ts";
 import { SessionMultiplexer, type PanePresentation } from "./components/session-multiplexer.ts";
 import {
   dashboardAskFromSearch,
+  factoryDecisionFromSearch,
+  factoryDraftFromSearch,
   factoryLaneFromSearch,
   isRoutablePage,
   navigationPath,
@@ -377,6 +380,8 @@ export class HuiApp extends HuiElement {
   private readonly launcher = new LaunchController(this);
   private readonly automation = new AutomationController(this);
   private readonly dashboard = new DashboardController(this, () => this.view === "surface" && this.activePage?.id === "dashboard" && !this.settingsOpen, () => this.listedGroups);
+  /** The rail counts: what needs the operator on the Dashboard total, Agents, Bots and the Factory. */
+  private readonly attention = new AttentionController(this);
   /** The Software Factory's Control Room, its Lane Detail, its sidebar and the Send to Factory flow of an ordinary
    * session. It polls only while the Factory page is in front and Labs holds `labs.factory` on. */
   private readonly factory = new FactoryController(
@@ -770,6 +775,7 @@ export class HuiApp extends HuiElement {
       this.sessions.start();
       this.bots.sync();
       this.updates.watch();
+      this.attention.start();
     }
   }
 
@@ -811,6 +817,7 @@ export class HuiApp extends HuiElement {
     this.followResize?.disconnect();
     this.followed = undefined;
     this.sessions.stop();
+    this.attention.stop();
   }
 
   private sessionProgressPoll?: number;
@@ -1128,6 +1135,9 @@ export class HuiApp extends HuiElement {
   private dashboardAsk: string | undefined;
   /** The lane a Factory address names, read before the route's canonicalising `replaceState` and applied with it. */
   private factoryLane: string | undefined;
+  /** The decision and the draft a Factory address names beside its lane: read the same way and consumed on opening. */
+  private factoryDecision: string | undefined;
+  private factoryDraft: string | undefined;
   /** Settings → Factory's group-defaults write: what is in flight, and what it said. */
   @state() private factoryGroupPending = false;
   @state() private factoryGroupError = "";
@@ -1146,6 +1156,8 @@ export class HuiApp extends HuiElement {
     }
     if (!this.embeddedPane && resolved.target.kind === "page" && resolved.target.page.id === "factory") {
       this.factoryLane = factoryLaneFromSearch(window.location.search);
+      this.factoryDecision = factoryDecisionFromSearch(window.location.search);
+      this.factoryDraft = factoryDraftFromSearch(window.location.search);
     }
     if (resolved.target.kind === "session") {
       let saved = parseSessionLayout(window.history.state?.huiSessionLayout);
@@ -1321,6 +1333,12 @@ export class HuiApp extends HuiElement {
         this.factory.start();
         this.factoryLane = factoryLaneFromSearch(window.location.search);
         this.factory.selectLane(this.factoryLane ?? null);
+        const decision = this.factoryDecision;
+        const draft = this.factoryDraft;
+        this.factoryDecision = undefined;
+        this.factoryDraft = undefined;
+        this.factory.setDecisionFocus(decision ?? null);
+        this.factory.setDraftFocus(draft ?? null);
         this.readFactoryPipelines(true);
         void this.factory.loadPools();
         void this.ensureFactoryChiefChat();
@@ -3030,7 +3048,6 @@ export class HuiApp extends HuiElement {
       onImport: this.botImports.openImport,
       onWorkersMenu: () => this.launcher.loadWorkers(),
       creating: this.bots.creating,
-      unread: this.bots.list.some((bot) => bot.unread && !bot.archived && !bot.hidden),
       roster: {
         bots: this.bots.list,
         loading: this.bots.loading || !this.bots.loaded,
@@ -4597,6 +4614,8 @@ export class HuiApp extends HuiElement {
       groupFilter: factory.groupFilter,
       archiveQuery: factory.archiveQuery,
       selectedLaneId: factory.selectedLaneId,
+      focusedDecisionId: factory.focusedDecisionId,
+      focusedDraftId: factory.focusedDraftId,
       lane: factory.lane,
       laneDecisions: factory.laneDecisions,
       laneArtifacts: factory.laneArtifacts,
@@ -4686,6 +4705,10 @@ export class HuiApp extends HuiElement {
     if (!page) return;
     const lane = id?.trim() ? id.trim() : undefined;
     this.factoryLane = lane;
+    this.factoryDecision = undefined;
+    this.factoryDraft = undefined;
+    this.factory.setDecisionFocus(null);
+    this.factory.setDraftFocus(null);
     this.factory.selectLane(lane ?? null);
     const path = lane ? `/factory?lane=${encodeURIComponent(lane)}` : "/factory";
     const current = `${window.location.pathname}${window.location.search}`;
@@ -4869,7 +4892,10 @@ export class HuiApp extends HuiElement {
       splitSessionId: "",
       openSessionIds: new Set(this.work.layout && sessionPanes(this.work.layout).length > 1 ? sessionPanes(this.work.layout).map(({ sessionId }) => sessionId) : []),
       groups: this.sidebarGroups(selectedSessionId),
-      dashboardNeedsCount: this.dashboard.needsYouCount,
+      dashboardNeedsCount: this.attention.counts.dashboard,
+      agentsNeedsCount: this.attention.counts.agents,
+      botsNeedsCount: this.attention.counts.bots,
+      factoryNeedsCount: this.attention.counts.factory,
       labsFactory: this.control.settings.labs.factory === true,
       bots: this.shellBotsProps(),
       draftSessionIds: this.composer.draftSessionIds,

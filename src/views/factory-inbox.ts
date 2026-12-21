@@ -17,6 +17,8 @@ export type FactoryInboxProps = {
   /** Settled decisions, used to seed the Review Center's reviewed progress counter. */
   settled: readonly FactoryDecision[];
   busyDecisionIds: ReadonlySet<string>;
+  /** The decision a Factory link named: its card is selected when the Review Center draws. */
+  focusedDecisionId?: string | null;
   onAnswer: FactoryInboxHandlers["onAnswer"];
 };
 
@@ -28,6 +30,7 @@ export function renderFactoryInbox(props: FactoryInboxProps): TemplateResult {
       .decisions=${props.decisions}
       .reviewed=${props.settled.length}
       .busyIds=${props.busyDecisionIds}
+      .focusId=${props.focusedDecisionId ?? ""}
       .onCommitAnswer=${props.onAnswer}
     ></hui-factory-review-center>
   </section>`;

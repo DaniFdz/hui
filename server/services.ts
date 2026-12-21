@@ -112,11 +112,14 @@ import { Questionnaires } from "./agent-tools/questionnaires.ts";
 import { createTaskSuggestionStart } from "./agent-tools/task-suggestion-start.ts";
 import { CoordinationStore } from "./coordination/store.ts";
 import { coordinationBriefSection } from "./coordination/brief.ts";
-import { liveAsk } from "./coordination/projection.ts";
+import { liveAsk, type CoordinationSessionFacts } from "./coordination/projection.ts";
 import { CoordinationTools, type ToolSession } from "./agent-tools/coordination.ts";
 import { dispatchFactoryTool } from "./agent-tools/factory.ts";
 import type { CoordinationSessionRow } from "./api/coordination.ts";
 import { createCoordinationRoutes } from "./routes/coordination.ts";
+import { createAttentionRoutes } from "./routes/attention.ts";
+import { attentionCounts } from "./attention/counts.ts";
+import { watchFactoryNotifications } from "./attention/factory-notifications.ts";
 import { FactoryStore } from "./factory/store.ts";
 import { subscribeFactoryArtifactMirror } from "./factory/artifacts.ts";
 import { createFactoryChief, FACTORY_CHIEF_TITLE } from "./factory/chief.ts";
@@ -1416,6 +1419,15 @@ watchSessionNotifications({
     if (await notificationDelivery.canDeliver()) await notificationDelivery.deliver(chat, notification);
   },
 });
+// The Factory's own items — a raised decision, a pending draft, a lane completed or failed — ring once under the same
+// "Needs your input" switch; a click opens the lane, the decision card or the draft it names.
+watchFactoryNotifications({
+  store: factoryStore,
+  settings: readHuiSettings,
+  deliver: async (chat, notification) => {
+    if (await notificationDelivery.canDeliver()) await notificationDelivery.deliver(chat, notification);
+  },
+});
 // A stopped turn must not leave its pages running in the headless browser.
 liveSessions.setAbortListener((id) => managedBrowser.closeOwner(id));
 
@@ -1963,6 +1975,38 @@ function sessionJiraIssues(record: SessionRecord, transcript: readonly Transcrip
 }
 
 export const sessionList = createSessionListHub(listSessionViews, 1_000, sessionViews.listSessionViewsStale);
+/** The rail counts: read from the session list the gateway already keeps (no second registry read), the board's asks,
+ * the Factory ledger and Settings, whenever the shell asks. */
+export const attentionRoutes = createAttentionRoutes({
+  read: async () => {
+    const [list, factory, settings] = await Promise.all([
+      sessionList.snapshot(),
+      factoryStore.read(),
+      readHuiSettings(),
+    ]);
+    const views = list.groups.flatMap((group) => group.sessions);
+    const facts: CoordinationSessionFacts[] = views.map((view) => ({
+      id: view.id, title: view.title, group: view.group,
+      ...(view.archived ? { archived: true } : {}),
+      ...(view.parentId ? { parentId: view.parentId } : {}),
+      ...(view.bot ? { bot: view.bot.id } : {}),
+    }));
+    const board = await coordinationRoutes.snapshot(facts);
+    return {
+      counts: attentionCounts({
+        asks: board.asks,
+        sessions: views.map((view) => ({
+          id: view.id,
+          status: view.status,
+          ...(view.archived ? { archived: true } : {}),
+          ...(view.parentId ? { parentId: view.parentId } : {}),
+          ...(view.bot ? { bot: view.bot.id } : {}),
+        })),
+        factory: { enabled: settings.labs.factory === true, decisions: factory.decisions, drafts: factory.drafts },
+      }),
+    };
+  },
+});
 export const sessionRoutes = createSessionRoutes({
   sessionList,
   lifecycle: { createSession, sendInitialPrompt, startWorktreeSession, deleteSession, updateSession },

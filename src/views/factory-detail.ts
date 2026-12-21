@@ -32,6 +32,8 @@ export type FactoryLaneDetailProps = {
   /** The worker sessions the lane still has at work, as its takeover controls name them. */
   workers: readonly FactoryLaneWorker[];
   busyDecisionIds: ReadonlySet<string>;
+  /** The decision a Factory link named: its card is selected and scrolled to when the lane draws. */
+  focusedDecisionId: string | null;
   busyLaneIds: ReadonlySet<string>;
   loading: boolean;
   error: string;
@@ -193,6 +195,7 @@ export function renderFactoryLaneDetail(props: FactoryLaneDetailProps): Template
             .decisions=${openDecisions}
             .reviewed=${settledCount}
             .busyIds=${props.busyDecisionIds}
+            .focusId=${props.focusedDecisionId ?? ""}
             .onCommitAnswer=${(decisionId: string, answer: { optionId?: string; text?: string }) =>
               props.handlers.onAnswerDecision(decisionId, answer)}
           ></hui-factory-review-center>

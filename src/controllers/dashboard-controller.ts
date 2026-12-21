@@ -217,15 +217,6 @@ export class DashboardController implements ReactiveController {
     return (this.board?.asks ?? []).filter(askNeedsOperator);
   }
 
-  /** What the sidebar's Dashboard entry counts: the decisions waiting on the operator. The board knows about a plan
-   * nobody's status shows, and the session list knows about a question the last board read has not seen yet, so the
-   * larger of the two is what HUI says, and neither can hide the other. */
-  get needsYouCount(): number {
-    const waiting = this.#groups().reduce((count, group) => count + group.sessions.filter((session) =>
-      !session.archived && !session.parentId && session.status === "waiting").length, 0);
-    return Math.max(this.board?.counts.needsYou ?? 0, waiting);
-  }
-
   setTab = (tab: DashboardTab): void => {
     if (tab === this.tab) return;
     this.tab = tab;

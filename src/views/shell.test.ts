@@ -116,7 +116,7 @@ test("the icon rail lists Agents, Bots, work destinations, the gateway picker an
   const nav = source.slice(navStart, source.indexOf("</nav>", navStart));
   assert.doesNotMatch(nav, /(?<![A-Z_])NAV\.map|icons\.home/u);
   assert.match(nav, /aria-label="Agents"/u);
-  assert.match(nav, /"Bots, unread" : "Bots"/u);
+  assert.match(nav, /aria-label="Bots"/u);
   assert.ok(nav.indexOf("nav-settings") > nav.indexOf("props.extensionPages.map"), "Settings follows the mapped destinations");
   assert.match(nav.slice(nav.indexOf("nav-settings")), /aria-label="Settings"[\s\S]*props\.onOpenSettings/u);
   assert.ok(nav.indexOf("renderGatewayPicker(props, true)") < nav.indexOf("nav-settings"), "the gateway picker sits above Settings");
@@ -137,7 +137,7 @@ test("each destination marks itself current, and Settings when it is open", () =
     collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "", importFailed: false, search: "",
     sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "", groupMenuFor: "", draggingSessionId: "", sessionDropTarget: "",
     sessionMovePendingId: "", draggingGroup: "", groupDropTarget: undefined, groupReorderPending: false,
-    bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
+    bots: { tab: "agents", search: "", workers: [], creating: false, roster: { bots: [] } },
     gateways: GATEWAYS,
   } as unknown as Parameters<typeof renderSidebar>[0]));
   const current = (path: string) => new RegExp("href=" + path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[\\s\\S]{0,220}?aria-current=page", "u");
@@ -150,7 +150,7 @@ test("each destination marks itself current, and Settings when it is open", () =
     collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "", importFailed: false, search: "",
     sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "", groupMenuFor: "", draggingSessionId: "", sessionDropTarget: "",
     sessionMovePendingId: "", draggingGroup: "", groupDropTarget: undefined, groupReorderPending: false,
-    bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
+    bots: { tab: "agents", search: "", workers: [], creating: false, roster: { bots: [] } },
     gateways: GATEWAYS, settingsOpen: true,
   } as unknown as Parameters<typeof renderSidebar>[0]));
   assert.match(settings, current("/settings/appearance"));
@@ -163,7 +163,7 @@ test("the Software Factory destination is a Labs-gated preview entry, drawn only
     draftSessionIds: new Set(), collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "",
     importFailed: false, search: "", sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "", groupMenuFor: "",
     draggingSessionId: "", sessionDropTarget: "", sessionMovePendingId: "", draggingGroup: "", groupDropTarget: undefined,
-    groupReorderPending: false, bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
+    groupReorderPending: false, bots: { tab: "agents", search: "", workers: [], creating: false, roster: { bots: [] } },
     gateways: GATEWAYS, ...(labsFactory === undefined ? {} : { labsFactory }),
   } as unknown as Parameters<typeof renderSidebar>[0]));
   const on = rendered(true);
@@ -193,33 +193,43 @@ test("the rail lists Dashboard with the other destinations", () => {
     draftSessionIds: new Set(), collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "",
     importFailed: false, search: "", sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "", groupMenuFor: "",
     draggingSessionId: "", sessionDropTarget: "", sessionMovePendingId: "", draggingGroup: "", groupDropTarget: undefined,
-    groupReorderPending: false, bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
+    groupReorderPending: false, bots: { tab: "agents", search: "", workers: [], creating: false, roster: { bots: [] } },
     gateways: GATEWAYS,
   } as unknown as Parameters<typeof renderSidebar>[0]));
   assert.match(rendered, /href=\/dashboard\b[\s\S]*?aria-label=Dashboard/u);
   assert.match(rendered, /href=\/usage\b/u, "the other destinations stay");
 });
 
-test("the Dashboard entry counts the decisions waiting on the operator, and draws no count when there are none", () => {
-  const view = (dashboardNeedsCount?: number) => markup(renderSidebar({
+test("the rail destinations count what waits on the operator, and draw no count when there is none", () => {
+  const view = (counts: { dashboardNeedsCount?: number; agentsNeedsCount?: number; botsNeedsCount?: number; factoryNeedsCount?: number } = {}) => markup(renderSidebar({
     view: "home", pages: HUI_PAGES, extensionPages: [], activeExtensionPageId: "", onOpenExtensionPage: () => undefined, selectedSessionId: "", splitSessionId: "", groups: [],
     draftSessionIds: new Set(), collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "",
     importFailed: false, search: "", sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "", groupMenuFor: "",
     draggingSessionId: "", sessionDropTarget: "", sessionMovePendingId: "", draggingGroup: "", groupDropTarget: undefined,
-    groupReorderPending: false, bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
-    gateways: GATEWAYS, ...(dashboardNeedsCount === undefined ? {} : { dashboardNeedsCount }),
+    groupReorderPending: false, bots: { tab: "agents", search: "", workers: [], creating: false, roster: { bots: [] } },
+    gateways: GATEWAYS, labsFactory: true, ...counts,
   } as unknown as Parameters<typeof renderSidebar>[0]));
-  const rendered = view(3);
-  const dashboard = rendered.slice(rendered.indexOf("href=/dashboard"), rendered.indexOf("href=/sessions"));
-  assert.match(dashboard, /<span class="rail-item__count" data-testid="nav-dashboard-count">3<\/span>/u,
-    "the count sits inside the Dashboard entry, where the operator sees the queue from anywhere");
+  const rendered = view({ dashboardNeedsCount: 6, agentsNeedsCount: 1, botsNeedsCount: 2, factoryNeedsCount: 3 });
+  const slice = (from: string, to: string) => rendered.slice(rendered.indexOf(from), rendered.indexOf(to));
+  const agents = slice('aria-label="Agents"', "href=/bots");
+  assert.match(agents, /<span class="rail-item__count" data-testid="nav-agents-count">1<\/span>/u,
+    "the Agents entry counts the sessions waiting on the operator");
+  assert.match(agents, /aria-describedby=nav-agents-count-desc/u, "and a screen reader hears the count too");
+  assert.match(agents, /1 waiting on you/u);
+  assert.match(slice("href=/bots", "href=/factory"), /<span class="rail-item__count" data-testid="nav-bots-count">2<\/span>/u,
+    "the Bots entry counts the bots waiting on a question, in place of the unread dot");
+  assert.match(slice("href=/factory", "href=/dashboard"), /<span class="rail-item__count" data-testid="nav-factory-count">3<\/span>/u,
+    "the Factory entry counts its open decisions and pending drafts");
+  const dashboard = slice("href=/dashboard", "href=/usage");
+  assert.match(dashboard, /<span class="rail-item__count" data-testid="nav-dashboard-count">6<\/span>/u,
+    "the Dashboard entry counts every item waiting on the operator");
   assert.match(dashboard, /aria-label=Dashboard/u, "and the entry keeps its own name");
-  assert.doesNotMatch(rendered.slice(rendered.indexOf("href=/usage")), /nav-dashboard-count/u, "no other destination counts it");
-  for (const count of [0, undefined]) {
-    assert.doesNotMatch(view(count), /nav-dashboard-count/u, `${count} decisions draw no badge`);
-  }
+  assert.doesNotMatch(rendered.slice(rendered.indexOf("href=/usage")), /rail-item__count/u, "no other destination counts it");
+  const zero = view({ dashboardNeedsCount: 0, agentsNeedsCount: 0, botsNeedsCount: 0, factoryNeedsCount: 0 });
+  assert.doesNotMatch(zero, /rail-item__count/u, "zero draws no badge anywhere");
+  assert.doesNotMatch(zero, /aria-describedby=nav-/u, "and nothing to describe");
+  assert.doesNotMatch(view(), /rail-item__count/u, "and an absent count draws none either");
 });
-
 test("both sidebar lists keep the same rail destinations and Settings", () => {
   for (const tab of ["agents", "bots"] as const) {
     const rendered = sidebar(1, "", tab);
@@ -240,7 +250,7 @@ test("the rail gateway picker lists the others with the current one marked", () 
     groups: [], draftSessionIds: new Set(), collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "",
     importFailed: false, search: "", sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "", groupMenuFor: "",
     draggingSessionId: "", sessionDropTarget: "", sessionMovePendingId: "", draggingGroup: "", groupDropTarget: undefined,
-    groupReorderPending: false, bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
+    groupReorderPending: false, bots: { tab: "agents", search: "", workers: [], creating: false, roster: { bots: [] } },
     gateways: GATEWAYS,
     onSwitchGateway: (url: string) => switched.push(url),
     onAddGateway: () => { openedAdd += 1; },
@@ -301,7 +311,7 @@ test("a gateway that stopped answering says so in the rail and keeps Retry conne
     groups: [], draftSessionIds: new Set(), collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "",
     importFailed: false, search: "", sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "", groupMenuFor: "",
     draggingSessionId: "", sessionDropTarget: "", sessionMovePendingId: "", draggingGroup: "", groupDropTarget: undefined,
-    groupReorderPending: false, bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
+    groupReorderPending: false, bots: { tab: "agents", search: "", workers: [], creating: false, roster: { bots: [] } },
     gateways: GATEWAYS,
     onSwitchGateway: (url: string) => switched.push(url),
     onAddGateway: () => undefined,
@@ -693,11 +703,14 @@ test("the icon rail replaces the sidebar tabs and marks Agents and Bots", () => 
   const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
   assert.doesNotMatch(source, /renderSidebarTabs|sidebar-tabs__tab|SIDEBAR_TABS/u);
   assert.match(source, /aria-label="Agents"/u);
-  assert.match(source, /"Bots, unread" : "Bots"/u);
+  assert.match(source, /aria-label="Bots"/u);
+  assert.match(source, /nav-agents-count/u, "Agents carries its own count");
+  assert.match(source, /nav-bots-count/u, "Bots carries the bots waiting on a question");
+  assert.doesNotMatch(source, /rail-item__dot/u, "the Bots rail shows the count, not the unread dot");
   assert.match(source, /const botsActive = !settingsActive && \(props\.view === "bot" \|\| props\.view === "bots"\);/u);
   const rail = sidebar(1).match(/<nav class="shell-rail"[\s\S]*?<\/nav>/u)?.[0] ?? "";
   assert.match(rail, /aria-label="Agents"/u);
-  assert.match(rail, /aria-label=Bots/u);
+  assert.match(rail, /aria-label="Bots"/u);
   assert.match(rail, /data-testid="nav-settings"/u);
 });
 
@@ -1217,7 +1230,7 @@ function sidebar(count: number, open = "", tab: "agents" | "bots" = "agents", lo
     importNote: "", importFailed: false, search: "", sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: open,
     groupMenuFor: "", draggingSessionId: "", sessionDropTarget: "", sessionMovePendingId: "", draggingGroup: "",
     groupDropTarget: undefined, groupReorderPending: false,
-    bots: { tab, search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
+    bots: { tab, search: "", workers: [], creating: false, roster: { bots: [] } },
     gateways: GATEWAYS,
   };
   return markup(renderSidebar(data as unknown as Parameters<typeof renderSidebar>[0]));
@@ -1232,7 +1245,7 @@ function sidebarView(sessions: SessionView[], bots: BotView[], onOpenBot?: (botI
     importNote: "", importFailed: false, search: "", sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "",
     groupMenuFor: "", draggingSessionId: "", sessionDropTarget: "", sessionMovePendingId: "", draggingGroup: "",
     groupDropTarget: undefined, groupReorderPending: false,
-    bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots } },
+    bots: { tab: "agents", search: "", workers: [], creating: false, roster: { bots } },
     gateways: GATEWAYS,
     ...(onOpenBot ? { onOpenBot } : {}),
   } as unknown as Parameters<typeof renderSidebar>[0]);
@@ -1250,7 +1263,7 @@ function clickHandler(value: unknown, marker: string): ((event: MouseEvent) => v
   return at >= 0 ? values[at] as (event: MouseEvent) => void : undefined;
 }
 
-const CHIEF = { id: "bot-ada", handle: "ada", name: "Ada", group: "Work", avatar: { emoji: "🦊" }, status: "idle", unread: false } as unknown as BotView;
+const CHIEF = { id: "bot-ada", handle: "ada", name: "Ada", group: "Work", avatar: { emoji: "🦊" }, status: "idle" } as unknown as BotView;
 const STARTED_BY_CHIEF = session("made", "Started by a chief", "Work", { createdBy: { id: "bot-ada", handle: "ada", name: "Ada" } });
 
 test("a session row draws its actions menu only once it opens, so a long list stays light", () => {
@@ -1350,7 +1363,7 @@ test("a parent opened on its own keeps its subagents folded until its disclosure
     importNote: "", importFailed: false, search: "", sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "",
     groupMenuFor: "", draggingSessionId: "", sessionDropTarget: "", sessionMovePendingId: "", draggingGroup: "",
     groupDropTarget: undefined, groupReorderPending: false,
-    bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
+    bots: { tab: "agents", search: "", workers: [], creating: false, roster: { bots: [] } },
     gateways: GATEWAYS,
   } as unknown as Parameters<typeof renderSidebar>[0]));
 
@@ -1385,7 +1398,7 @@ test("the session tree is the library's, nested by depth and folded by the proje
     importNote: "", importFailed: false, search: "", sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "",
     groupMenuFor: "", draggingSessionId: "", sessionDropTarget: "", sessionMovePendingId: "", draggingGroup: "",
     groupDropTarget: undefined, groupReorderPending: false,
-    bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
+    bots: { tab: "agents", search: "", workers: [], creating: false, roster: { bots: [] } },
     gateways: GATEWAYS,
   } as unknown as Parameters<typeof renderSidebar>[0]));
 
@@ -1414,7 +1427,7 @@ test("a right click on a session row asks for the actions menu its button opens"
     importNote: "", importFailed: false, search: "", sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "",
     groupMenuFor: "", draggingSessionId: "", sessionDropTarget: "", sessionMovePendingId: "", draggingGroup: "",
     groupDropTarget: undefined, groupReorderPending: false,
-    bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
+    bots: { tab: "agents", search: "", workers: [], creating: false, roster: { bots: [] } },
     gateways: GATEWAYS,
     onToggleMenu: (id: string) => menus.push(id),
     onSelectSession: (row: SessionView) => selected.push(row.id),
@@ -1437,7 +1450,7 @@ test("an enabled extension page is a primary destination with its own icon", () 
     importNote: "", importFailed: false, search: "", sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS,
     menuFor: "", groupMenuFor: "", draggingSessionId: "", sessionDropTarget: "", sessionMovePendingId: "",
     draggingGroup: "", groupDropTarget: undefined, groupReorderPending: false,
-    bots: { tab: "agents", search: "", workers: [], creating: false, unread: false, roster: { bots: [] } },
+    bots: { tab: "agents", search: "", workers: [], creating: false, roster: { bots: [] } },
     gateways: GATEWAYS,
   } as unknown as Parameters<typeof renderSidebar>[0]));
   assert.match(rendered, /href=\/ext\/hello\b/u);

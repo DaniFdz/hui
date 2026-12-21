@@ -205,6 +205,15 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "FACTORY-016",
+    title: "A Factory link opens the decision card or pending draft it names",
+    behaviour: "Opening \`/factory?lane=<id>&decision=<id>\` opens the lane's Task View and selects and scrolls to that decision card, whose detail carries \`data-focused=\"true\"\`; opening \`/factory?draft=<id>\` opens the Control Room with that pending draft row marked focused (\`data-focused=\"true\"\`) and every other draft row unfocused; a plain \`/factory\` visit marks nothing.",
+    spec: ["SPEC.md#what-needs-you-on-the-rail-2026-12-21"],
+    surfaces: ["page:factory"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;

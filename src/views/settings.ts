@@ -1231,7 +1231,7 @@ export function renderNotificationsPage(props: SettingsProps) {
       body: html`
       ${renderSettingsRow({ title: "A run finishes", description: "A run you started has ended and its chat is waiting for you. Subagents, bot routines and triggers don't count. Silent.", control: toggle("Run finished", "runFinished") })}
       ${renderSettingsRow({ title: "A run fails", description: "A run you started has stopped with an error. Silent.", control: toggle("Run failed", "runFailed") })}
-      ${renderSettingsRow({ title: "A chat needs your input", description: "Any chat is waiting for you to answer a question, give a secret, allow access or confirm something. Plays a sound.", control: toggle("Needs your input", "needsInput") })}
+      ${renderSettingsRow({ title: "A chat needs your input", description: "Any chat is waiting for you to answer a question, give a secret, allow access or confirm something — plus Factory decisions, drafts, and lanes that finish or fail. Plays a sound.", control: toggle("Needs your input", "needsInput") })}
     `,
     })}
     ${renderPushSection(props)}

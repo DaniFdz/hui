@@ -8,6 +8,7 @@ import {
   buildApproveAnswer,
   buildRejectAnswer,
   filterReviewItems,
+  focusedReviewSelection,
   formatWaitAge,
   parseUnifiedDiffLines,
   reviewSlaTone,
@@ -89,4 +90,11 @@ test("parseUnifiedDiffLines tracks line numbers across hunks, additions and dele
   assert.equal(lines[2]?.kind, "del");
   assert.equal(lines[3]?.kind, "add");
   assert.equal(lines[3]?.lineNo, 39);
+});
+
+test("a deep link's focused item is selected once it is visible, and never displaces the operator's own choice", () => {
+  const visible = [{ id: "dec-1" }, { id: "dec-2" }];
+  assert.equal(focusedReviewSelection(visible, " dec-2 ", "dec-1"), "dec-2");
+  assert.equal(focusedReviewSelection(visible, "dec-9", "dec-1"), "dec-1", "an item not visible leaves the selection alone");
+  assert.equal(focusedReviewSelection(visible, "  ", "dec-1"), "dec-1");
 });

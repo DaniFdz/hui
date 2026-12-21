@@ -124,8 +124,10 @@ export type CoordinationRouteDeps = {
 export function createCoordinationRoutes(deps: CoordinationRouteDeps) {
   const { store } = deps;
 
-  async function snapshot() {
-    const sessions = await deps.readSessions();
+  /** The board for the registry's sessions, or for the ones a caller already holds (the attention counts hand in the
+   * session list they read, so one poll does not parse a large registry twice). */
+  async function snapshot(given?: readonly CoordinationSessionFacts[]) {
+    const sessions = given ?? await deps.readSessions();
     const pending = new Map(sessions.map((session) => [session.id, deps.questions(session.id)]));
     return projectCoordination({ sessions, pendingQuestionsBySession: pending, stored: await store.read(), now: (deps.now ?? (() => new Date()))() });
   }

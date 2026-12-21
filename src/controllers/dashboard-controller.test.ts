@@ -884,23 +884,6 @@ test("the operator's answer goes under the question it came from, per question",
   assert.equal(askAnswers[1]!.body.optionId, "go");
 });
 
-test("the sidebar counts the decisions waiting on the operator, and never fewer than the sessions asking", async () => {
-  const { controller, boardReads, page } = setup();
-  page.groups = [{ label: "", sessions: [...running(2, "waiting"), ...running(3, "running")] }];
-  assert.equal(controller.needsYouCount, 2, "the session list knows about a question the board has not read yet");
-  controller.refresh();
-  boardReads[0]!.resolve(board(1, [durableAsk("a1"), durableAsk("a2"), durableAsk("a3")], 3));
-  await settle();
-  assert.equal(controller.needsYouCount, 3, "the board knows about a plan no session status shows");
-  boardReads.length = 0;
-  controller.refresh();
-  boardReads[0]!.resolve(board(2, [], 0));
-  await settle();
-  assert.equal(controller.needsYouCount, 2, "a board with nothing open leaves the sessions the list can see");
-  page.groups = [{ label: "", sessions: [] }];
-  assert.equal(controller.needsYouCount, 0);
-});
-
 test("a delivered card folds where it is before the board is read again, and every way out of that fold clears it", async () => {
   vi.useFakeTimers();
   const { controller, askAnswers, boardReads } = setup();

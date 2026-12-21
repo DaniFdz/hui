@@ -356,6 +356,27 @@ test('hui:// chat paths keep the id they name and nothing else', () => {
   for (const link of ['hui://sessions/a%2Fb', 'hui://sessions/a?b=1', 'hui://user@sessions/a', 'hui://sessions/a#b', 'hui://sessionsSC/a', 'hui://sessions/']) {
     assert.equal(policy.appChatPath(link), undefined, link);
   }
+  // A deep link a banner opens carries its query in the app link: the Factory card or draft, or the Dashboard ask.
+  assert.equal(policy.appChatPath('hui://factory?lane=lane-1&decision=dec-2'), '/factory?lane=lane-1&decision=dec-2');
+  assert.equal(policy.appChatPath('hui://factory?draft=draft-3'), '/factory?draft=draft-3');
+  assert.equal(policy.appChatPath('hui://dashboard?ask=ask-1'), '/dashboard?ask=ask-1');
+  for (const link of [
+    'hui://factory', 'hui://factory?next=https://example.test', 'hui://factory?lane=', 'hui://factory/lane?lane=a',
+    'hui://dashboard?ask=', 'hui://dashboard?lane=a', 'hui://factory?lane=a#x',
+  ]) {
+    assert.equal(policy.appChatPath(link), undefined, link);
+  }
+});
+
+test('a notification may open a Factory lane, decision card or draft, and nothing else on the Factory page', () => {
+  assert.equal(policy.chatUrl('http://127.0.0.1:5174/factory?lane=lane-1&decision=dec-2'), 'http://127.0.0.1:5174/factory?lane=lane-1&decision=dec-2');
+  assert.equal(policy.chatUrl('http://127.0.0.1:5174/factory?draft=draft-1'), 'http://127.0.0.1:5174/factory?draft=draft-1');
+  for (const link of [
+    'http://127.0.0.1:5174/factory?next=https://example.test',
+    'http://127.0.0.1:5174/factory?lane=',
+    'http://127.0.0.1:5174/factory#x',
+    'http://user:pass@127.0.0.1:5174/factory?lane=a',
+  ]) assert.equal(policy.chatUrl(link), undefined, link);
 });
 
 test('a gateway page is its own origin under the path it is served at', () => {
@@ -782,6 +803,27 @@ test('the chat in front gets no banner; another chat, or the same one behind ano
   alert('http://127.0.0.1:5174/sessions/a');
   assert.deepEqual(state.notificationReceipts, [`${receipt}in-view`, `${receipt}queued`, `${receipt}queued`]);
   assert.equal(state.notifications.length, 2);
+});
+
+test('a Factory banner opens its lane or draft, and the lane in front gets no banner for its own cards', async (t) => {
+  const state = await shell(t);
+  state.complete(null, JSON.stringify({ status: 'running', url: 'http://127.0.0.1:5174/' }));
+  await state.settle();
+  const alert = (url) => state.openUrl(notificationUrl({ title: 'Ready', url, replyTo: receipt }));
+  await state.windows[0].loadURL('http://127.0.0.1:5174/factory?lane=lane-1&decision=dec-2');
+  state.windows[0].focus();
+  alert('http://127.0.0.1:5174/factory?lane=lane-1&decision=dec-9');
+  alert('http://127.0.0.1:5174/factory?lane=lane-2&decision=dec-3');
+  alert('http://127.0.0.1:5174/factory?draft=draft-1');
+  assert.deepEqual(state.notificationReceipts, [`${receipt}in-view`, `${receipt}queued`, `${receipt}queued`]);
+  state.notifications[0].emit('click');
+  assert.equal(state.windows[0].url, 'http://127.0.0.1:5174/factory?lane=lane-2&decision=dec-3');
+  state.notifications[1].emit('click');
+  assert.equal(state.windows[0].url, 'http://127.0.0.1:5174/factory?draft=draft-1');
+  // A `hui://` link the ntfy "HUI on my desktop" choice builds opens the same Factory address in the window.
+  state.openUrl('hui://factory?lane=lane-3&decision=dec-4');
+  assert.equal(state.windows[0].url, 'http://127.0.0.1:5174/factory?lane=lane-3&decision=dec-4');
+  assert.deepEqual(state.errors, []);
 });
 
 test('priority picks the sound and the Dock bounce, and the subtitle and message show as written', async (t) => {

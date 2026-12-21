@@ -542,6 +542,51 @@
         }
       ]
     },
+    "AttentionCounts": {
+      "type": "object",
+      "required": [
+        "dashboard",
+        "agents",
+        "bots",
+        "factory"
+      ],
+      "properties": {
+        "dashboard": {
+          "type": "number"
+        },
+        "agents": {
+          "type": "number"
+        },
+        "bots": {
+          "type": "number"
+        },
+        "factory": {
+          "type": "number"
+        }
+      }
+    },
+    "AttentionError": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "AttentionResponse": {
+      "type": "object",
+      "required": [
+        "counts"
+      ],
+      "properties": {
+        "counts": {
+          "$ref": "#/$defs/AttentionCounts"
+        }
+      }
+    },
     "AutomationCancelResponse": {
       "type": "object",
       "required": [
@@ -21518,6 +21563,11 @@
       "FactoryWorktreeCleanup",
       "FactoryWorktreeInspection",
       "FactoryWorktreeRef"
+    ],
+    "attention": [
+      "AttentionCounts",
+      "AttentionError",
+      "AttentionResponse"
     ]
   },
   "x-hui-routes": [
@@ -21560,6 +21610,13 @@
       "path": "/__hui/asks/:id/dismiss",
       "response": {
         "$ref": "#/$defs/AskAnswerResponse"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/attention",
+      "response": {
+        "$ref": "#/$defs/AttentionResponse"
       }
     },
     {

@@ -75,7 +75,7 @@ const cases: UseCase[] = [
   {
     id: "BOT-009",
     title: "Tell what each bot is doing from the roster",
-    behaviour: "A bot with nothing running and nothing unread sleeps with closed eyes and a z; one that finished a turn nobody read shows a green dot and marks the Bots rail item while Agents shows; one at work has no badge. Waiting for an answer shows a hand and \"Waiting for your answer\", a failed or unreachable one a warning or a plug, and the bot whose chat is open stays awake with no badge, even when a list read arrives after its turn ended.",
+    behaviour: "A bot with nothing running and nothing unread sleeps with closed eyes and a z; one that finished a turn nobody read shows a green dot; one at work has no badge. The Bots rail item carries no unread dot: its number is the bots waiting on the operator (SHELL-060). Waiting for an answer shows a hand and \"Waiting for your answer\", a failed or unreachable one a warning or a plug, and the bot whose chat is open stays awake with no badge, even when a list read arrives after its turn ended.",
     spec: ["SPEC.md#bots", "SPEC.md#resting-bots-sleep-and-a-green-dot-means-done-2026-10-19", "SPEC.md#bots-have-animated-faces-2026-10-06"],
     surfaces: ["route:GET /__hui/bots/events"],
     journeys: ["bot-faces"],
