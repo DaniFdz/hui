@@ -2,9 +2,10 @@
  * The reworked Factory Task View (`/factory?lane=<id>`): a minimal header (Back button, task title, status pill, the
  * Close lane control of a finished lane, and group/branch subtitle), the Take over row of the lane's conversations —
  * its leader's and each worker session it still has at work — followed by Task Decisions (Review Center,
- * rendered only when open decisions exist for this task), the non-wrapping Agent Loop state machine (horizontal scroll
- * on landscape/desktop, vertical scroll on portrait/phone) with step-linked Artifacts + HUI rich artifact viewer
- * directly underneath, and an inline HUI-styled prompt bar to message the lane leader directly.
+ * rendered only when open decisions exist for this task), the non-wrapping Agent Loop state machine (labelled
+ * hand-off and loop-back transitions, horizontal scroll on landscape/desktop, vertical scroll on portrait/phone)
+ * with a full node/transition inspector and step-linked Artifacts + HUI rich artifact viewer directly underneath,
+ * and an inline HUI-styled prompt bar to message the lane leader directly.
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type { FactoryArtifact, FactoryDecision, FactoryLane, FactoryLaneWorker } from "../api/schema/factory.ts";
