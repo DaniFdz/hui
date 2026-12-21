@@ -7,6 +7,7 @@ import {
   filterSessionGroups,
   customGroupOrder,
   childSessionsByParent,
+  childStatusRank,
   mergeChildAndStartedSessions,
   moveGroupLabel,
   normalizeSidebarSessionOptions,
@@ -155,6 +156,16 @@ test("child session rows prioritize running, waiting, error, idle then other sta
   const children = childSessionsByParent(source).get("parent")!;
   assert.deepEqual(children.map(({ id }) => id), ["4", "7", "3", "9", "2", "1", "8", "0", "5", "6"]);
   assert.deepEqual(source[0]!.sessions.map(({ id }) => id), before, "projection never mutates registry order");
+});
+
+test("one ranking places every status: running, waiting, error, idle, starting, reconnecting, disconnected", () => {
+  // The Sessions table's Status column sorts by this same ranking, so it ranks the statuses a child list never met
+  // instead of inventing a second order. The relative order running, waiting, error, idle and the tail of
+  // starting/reconnecting/disconnected is unchanged from when the last three fell in one unranked bucket.
+  const order = ["running", "waiting", "error", "idle", "starting", "reconnecting", "disconnected"] as const;
+  assert.deepEqual(order.map((status) => childStatusRank(status)), [0, 1, 2, 3, 4, 5, 6]);
+  const source = [{ label: "Work", sessions: [...order].reverse().map((status) => session(status, { parentId: "parent", status })) }];
+  assert.deepEqual(childSessionsByParent(source).get("parent")?.map(({ id }) => id), [...order]);
 });
 
 test("sessions a bot started are indexed once for all bots, excluding archived, subagents and bot chats", () => {

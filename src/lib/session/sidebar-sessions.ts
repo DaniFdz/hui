@@ -49,14 +49,18 @@ export type SidebarSessionGroup = SessionGroup & {
   kind: SidebarSessionOptions["groupBy"];
 };
 
-const CHILD_STATUS_ORDER: Partial<Record<SessionStatus, number>> = { running: 0, waiting: 1, error: 2, idle: 3 };
+/** Urgency order, every status ranked so the Sessions table's Status column has one total order. */
+const CHILD_STATUS_ORDER: Record<SessionStatus, number> = {
+  running: 0, waiting: 1, error: 2, idle: 3, starting: 4, reconnecting: 5, disconnected: 6,
+};
 
 /** A child or started session's place in the parent index and its merge: running first, then waiting, error, idle,
- * everything else last. Shared by `childSessionsByParent`'s sibling sort, `startedSessionsByBot`'s,
- * `mergeChildAndStartedSessions`'s merge sort and the Dashboard row's own helper list, so there is one ranking.
- * Run status's own Sessions section re-sorts those rows into its lanes (`runStatusSessions`). */
+ * then starting, reconnecting and disconnected. Shared by `childSessionsByParent`'s sibling sort,
+ * `startedSessionsByBot`'s, `mergeChildAndStartedSessions`'s merge sort, the Dashboard row's own helper list and the
+ * Sessions table's Status column, so there is one ranking. Run status's own Sessions section re-sorts those rows into
+ * its lanes (`runStatusSessions`). */
 export function childStatusRank(status: SessionStatus): number {
-  return CHILD_STATUS_ORDER[status] ?? 4;
+  return CHILD_STATUS_ORDER[status] ?? 7;
 }
 
 /** Index ordinary, unarchived children once per registry projection, never once per parent or streamed frame.
