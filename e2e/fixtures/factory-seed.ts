@@ -1,7 +1,7 @@
 /**
  * Seeds the disposable gateway's Software Factory state before it starts: one ledger (`factory.json`) with the waiting
- * lane, the finished lane the Control Room offers to close, the two-candidate decision, its artifacts and its follow-up
- * the shared tests draw, and a `workers.yaml` naming this machine. The finished lane's checkout really exists: a git
+ * lane, the finished lane the Control Room offers to close, the two-candidate decision, its artifacts and the two
+ * follow-ups the shared tests draw, and a `workers.yaml` naming this machine. The finished lane's checkout really exists: a git
  * repository and its worktree under this run's workspace, holding one uncommitted file and one unpushed commit, so the
  * close route's worktree guard refuses it through the gateway's own inspection instead of a stubbed answer. The
  * launcher points `HUI_FACTORY_DIR` inside its own run directory, so nothing here reaches the operator's
@@ -10,7 +10,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { factoryArtifacts, factoryDecision, factoryFinishedLane, factoryFollowup, factoryLane, factorySeedDrafts } from "./factory-state.ts";
+import { factoryArtifacts, factoryDecision, factoryFinishedLane, factoryFollowup, factoryLane, factorySecondFollowup, factorySeedDrafts } from "./factory-state.ts";
 
 const dir = process.env["HUI_FACTORY_DIR"];
 if (!dir) throw new Error("HUI_FACTORY_DIR is required to seed the factory");
@@ -57,7 +57,7 @@ const state = {
   ],
   decisions: [factoryDecision()],
   artifacts: factoryArtifacts(),
-  followups: [factoryFollowup()],
+  followups: [factoryFollowup(), factorySecondFollowup()],
   drafts: factorySeedDrafts(),
   groupBindings: {},
 };

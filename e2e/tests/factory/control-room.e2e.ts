@@ -99,3 +99,64 @@ test("the Control Room draws Review Center decisions, 30m Agent Lanes, and expan
   await expect(followups.getByLabel("Next follow-up")).toBeVisible();
   await expect(followups.getByLabel("Dismiss follow-up")).toBeVisible();
 });
+
+test("dismissing a follow-up keeps its card in place, dimmed, instead of collapsing it", { tags: ["FACTORY-003"], platforms: ["web"] }, async ({ screen, hui }) => {
+  await enableFactory(hui);
+  await hui.open("/factory");
+
+  const followups = screen.getByTestId("factory-followups");
+  // The card walks the newer follow-up first; this test settles the older one, so the follow-up every other Factory
+  // test starts from stays open and where it was.
+  await expect(followups).toContainText("Drop the legacy reader");
+  await followups.getByLabel("Next follow-up").tap();
+  await expect(followups).toContainText("Tighten error retry");
+  const dismiss = followups.getByLabel("Dismiss follow-up");
+  await expect(followups.getByTestId("factory-followup-start-factory")).toBeVisible();
+  // The card is the Control Room's last section, so it is scrolled to before anything is measured: a press that scrolled
+  // would move the very boxes this proves never moved.
+  await hui.scrollTo(followups, dismiss);
+
+  const card = '[data-testid="factory-followup"]';
+  const finished = '[data-testid="factory-finished"]';
+  const box = async (selector: string) => {
+    const rect = await hui.rect(selector);
+    if (!rect) throw new Error(`no box for ${selector}`);
+    return rect;
+  };
+  const boxOf = (name: string, rect: { x: number; y: number; width: number; height: number }) => ({ name, ...rect });
+  const before = [boxOf("card", await box(card)), boxOf("finished", await box(finished))];
+
+  await dismiss.tap();
+
+  // The card is the same card, in the same box, with the same follow-up in it: it reads Dismissed and its controls rest.
+  await expect(followups.getByTestId("factory-followup")).toHaveAttribute("data-status", "dismissed");
+  await expect(followups.getByTestId("factory-followup")).toContainText("Tighten error retry");
+  // The eyebrow is typed `Dismissed` and painted in capitals, the case the page reads it in.
+  await expect(followups.getByTestId("factory-followup")).toContainText("DISMISSED");
+  await expect(followups.getByTestId("factory-followup")).not.toContainText("FOLLOW-UP");
+  await expect(followups.getByTestId("factory-followup-position")).toHaveText("2 / 2");
+  await expect(followups.getByTestId("factory-followups-count")).toHaveText("1 open");
+  await expect(followups.getByTestId("factory-followup-start-factory")).toBeDisabled();
+  await expect(dismiss).toBeDisabled();
+  await expect(screen.getByTestId("factory-action-notice")).toHaveCount(0);
+
+  // Nothing the operator was looking at moved: not the card, and not the section above it either.
+  await expect.poll(async () => [boxOf("card", await box(card)), boxOf("finished", await box(finished))], {
+    message: "dismissing a follow-up leaves the card and every section above it exactly where they were",
+  }).toEqual(before);
+
+  // The same held card on a phone: it still reads Dismissed with its controls resting and nothing scrolls sideways.
+  await hui.phoneScreen();
+  await expect(followups.getByTestId("factory-followup")).toContainText("DISMISSED");
+  await expect(followups.getByTestId("factory-followup")).toContainText("Tighten error retry");
+  await expect(followups.getByTestId("factory-followup-start-factory")).toBeDisabled();
+  await expect(followups.getByTestId("factory-followups-count")).toHaveText("1 open");
+  expect(await hui.overflowsSideways()).toBe(false);
+  await hui.wideScreen();
+
+  // A Refresh is the Control Room as it stands, so the dismissed follow-up leaves the card then, and only then.
+  await screen.getByTestId("factory-refresh").tap();
+  await expect(followups).toContainText("Drop the legacy reader");
+  await expect(followups.getByTestId("factory-followup-position")).toHaveText("1 / 1");
+  await expect(followups.getByTestId("factory-followups-count")).toHaveText("1 open");
+});

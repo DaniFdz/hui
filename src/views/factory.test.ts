@@ -236,6 +236,7 @@ function props(overrides: Partial<FactoryProps> = {}): FactoryProps {
     decisions: [decision(), decision({ id: "d-0", status: "answered", answer: { optionId: "approve", answeredAt: at(6) } })],
     followups: [followup(), followup({ id: "f-2", title: "Tighten error retry", problem: "Retries run too eagerly." })],
     followupIndex: 0,
+    followupDismissedId: "",
     followupCopiedId: "",
     jiraConfigured: true,
     drafts: [],
@@ -491,6 +492,35 @@ test("the Follow-ups section renders always expanded (non-collapsible) with arro
   assert.match(section, /data-testid=factory-followup-start-factory/u);
   assert.match(section, /Start Factory task/u);
   assert.match(section, /Create Jira task/u);
+});
+
+test("the Follow-ups card keeps the follow-up the operator just dismissed in its slot, dimmed, instead of collapsing", () => {
+  const open = draw();
+  const openSection = open.slice(open.indexOf("data-testid=factory-followups"));
+  assert.match(openSection, /data-testid=factory-followup data-followup-id=f-1 data-status=open/u);
+  assert.match(openSection, /chat-suggestion__label>Follow-up</u);
+  assert.match(openSection, /data-testid=factory-followups-count>2 open</u);
+
+  // The operator clicked Dismiss on f-1: the card draws the same follow-up, in the same place, dimmed by its status,
+  // with its mutating controls resting — and neither moves the rows the operator was looking at.
+  const held = draw({
+    followups: [followup({ id: "f-1", status: "dismissed" }), followup({ id: "f-2", title: "Tighten error retry", problem: "Retries run too eagerly." })],
+    followupDismissedId: "f-1",
+  });
+  const section = held.slice(held.indexOf("data-testid=factory-followups"));
+  assert.match(section, /data-testid=factory-followup data-followup-id=f-1 data-status=dismissed/u);
+  assert.match(section, /Drop the legacy reader/u, "the dismissed follow-up is still the one on the card");
+  assert.match(section, /chat-suggestion__label>Dismissed</u);
+  assert.match(section, /data-testid=factory-followups-count>1 open</u, "only the ones still open are counted");
+  assert.match(section, /data-testid=factory-followup-position>1 \/ 2</u);
+  assert.match(section, /factory-followup-card__start-btn data-testid=factory-followup-start-factory \?disabled=true/u);
+  assert.match(section, /data-testid=factory-followup-dismiss[^>]*\?disabled=true/u);
+  assert.doesNotMatch(section, /factory-followups-empty/u, "the card is not collapsed to its empty state");
+
+  // Once it leaves the card it is gone from it: nothing settled is ever walked again.
+  const gone = draw({ followups: [followup({ id: "f-1", status: "dismissed" })], followupDismissedId: "" });
+  assert.match(gone, /data-testid=factory-followups-empty/u);
+  assert.match(gone, /data-testid=factory-followups-count>0 open</u);
 });
 
 test("the shared session followup component adds Start Factory task when labs.factory is enabled", () => {

@@ -1,5 +1,6 @@
 /** The Software Factory records the shared tests and the fixture seed draw from: one lane waiting on a two-candidate
- * decision, one lane that finished and awaits a close, their artifacts, the follow-up and the crew the sidebar lists. */
+ * decision, one lane that finished and awaits a close, their artifacts, the two follow-ups and the crew the sidebar
+ * lists. */
 import type {
   FactoryArtifact,
   FactoryCrewResponse,
@@ -255,6 +256,23 @@ export function factoryFollowup(overrides: Partial<FactoryFollowup> = {}): Facto
   };
 }
 
+/** The id of the second seeded follow-up, the one the dismissal test settles: the Control Room's card walks the older
+ * one second, so the first follow-up every other Factory test starts from stays open and untouched. */
+export const SECOND_FOLLOWUP_ID = "followup-e2e-dismiss";
+
+/** The lane's second follow-up, older than `factoryFollowup` so it is the card's second slot. */
+export function factorySecondFollowup(overrides: Partial<FactoryFollowup> = {}): FactoryFollowup {
+  return factoryFollowup({
+    id: SECOND_FOLLOWUP_ID,
+    title: "Tighten error retry",
+    problem: "Retries run too eagerly.",
+    severity: "suggestion",
+    files: ["src/retry.ts"],
+    createdAt: ago(45),
+    ...overrides,
+  });
+}
+
 /** The lane's artifacts: a pull request, a screenshot the gateway staged, a Markdown verify report and a diff. */
 export function factoryArtifacts(): FactoryArtifact[] {
   return [
@@ -324,7 +342,7 @@ export function factoryState(overrides: Partial<FactoryStateResponse> = {}): Fac
     revision: 7,
     lanes: [factoryLaneSummary(), factoryFinishedLaneSummary()],
     decisions: [factoryDecision()],
-    followups: [factoryFollowup()],
+    followups: [factoryFollowup(), factorySecondFollowup()],
     drafts: [],
     counts: { lanes: 2, running: 0, waitingDecision: 1, paused: 0, openDecisions: 1, completed: 1, failed: 0, closed: 0 },
     ...overrides,

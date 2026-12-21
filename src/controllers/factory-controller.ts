@@ -26,6 +26,11 @@
  * (`quickTaskError`) and its in-flight flag (`quickTaskPending`), so a lane that could not start says why once, in the
  * form, and the page's action banner never repeats it. Every write the gateway answers with lane or card records is
  * merged into the lists the poll fills, so the page never shows a stale lane while waiting for the next read.
+ *
+ * Dismissing a follow-up keeps it on the Follow-ups card (`followupDismissedId`) dimmed in the slot it was dismissed
+ * from, until the operator moves to another follow-up or reads the Control Room again: the card draws one follow-up at
+ * a time, so dropping it at once collapsed the card under the cursor and shifted every section under it. The card's own
+ * dimmed state is that action's answer, so discarding it raises no banner of its own.
  */
 import type { ReactiveController, ReactiveControllerHost } from "lit";
 import {
@@ -129,6 +134,10 @@ export class FactoryController implements ReactiveController {
   followups: readonly FactoryFollowup[] = [];
   followupIndex = 0;
   followupCopiedId = "";
+  /** The follow-up the operator just dismissed, which the Follow-ups card keeps in its slot (dimmed) until the operator
+   * moves to another follow-up or reads the Control Room again: dropping it at once collapsed the card under their
+   * cursor and shifted every section below it. */
+  followupDismissedId = "";
   drafts: readonly FactoryDraftSummary[] = [];
   counts: FactoryCounts | undefined;
   stateLoaded = false;
@@ -284,11 +293,14 @@ export class FactoryController implements ReactiveController {
 
   /** Reads the snapshot now; the poll's next timer still waits for this read to settle. */
   refresh = (): void => {
+    // A read the operator asked for is the Control Room as it stands: a dismissed follow-up leaves the card now.
+    this.followupDismissedId = "";
     void this.#readState();
   };
 
   stop(): void {
     this.#started = false;
+    this.followupDismissedId = "";
     this.#clearTimer();
     this.#abort.abort();
     this.#abort = new AbortController();
@@ -302,6 +314,7 @@ export class FactoryController implements ReactiveController {
   setGroupFilter = (group: string): void => {
     if (group === this.groupFilter) return;
     this.groupFilter = group;
+    this.followupDismissedId = "";
     this.#host.requestUpdate();
   };
 
@@ -316,6 +329,7 @@ export class FactoryController implements ReactiveController {
   selectLane = (id: string | null): void => {
     const next = id?.trim() ? id.trim() : null;
     this.selectedLaneId = next;
+    this.followupDismissedId = "";
     this.#laneAbort?.abort();
     this.#laneAbort = undefined;
     this.lane = undefined;
@@ -547,6 +561,8 @@ export class FactoryController implements ReactiveController {
     const next = Math.max(0, Math.trunc(index));
     if (next === this.followupIndex) return;
     this.followupIndex = next;
+    // Moving to another follow-up lets the dismissed one leave the card.
+    this.followupDismissedId = "";
     this.#host.requestUpdate();
   };
 
@@ -604,7 +620,9 @@ export class FactoryController implements ReactiveController {
     this.#followupAction(id, async () => {
       const response = await this.#deps.dismissFollowup(id);
       this.#mergeFollowup(response.followup);
-      this.actionNotice = "Follow-up dismissed.";
+      // The card keeps the dismissed follow-up in its slot, dimmed, so nothing the operator is looking at moves: it is
+      // its own answer, and a page-level notice would push every section down by its own height.
+      this.followupDismissedId = id;
     });
 
   /** Hands one follow-up to a lane, or starts one from it; the snapshot is read again for the new lane's counts. */

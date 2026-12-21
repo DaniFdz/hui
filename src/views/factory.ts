@@ -47,6 +47,8 @@ export type FactoryProps = {
   decisions: readonly FactoryDecision[];
   followups: readonly FactoryFollowup[];
   followupIndex: number;
+  /** The follow-up the operator just dismissed: the Follow-ups card keeps it in its slot, dimmed, instead of collapsing. */
+  followupDismissedId: string;
   followupCopiedId: string;
   jiraConfigured: boolean;
   drafts: readonly FactoryDraftSummary[];
@@ -214,6 +216,7 @@ function renderControlRoom(props: FactoryProps): TemplateResult {
       followups,
       lanes: props.lanes,
       index: props.followupIndex,
+      dismissedId: props.followupDismissedId,
       copiedId: props.followupCopiedId,
       jiraConfigured: props.jiraConfigured,
       busyFollowupIds: props.busyFollowupIds,

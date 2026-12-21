@@ -201,6 +201,26 @@ export function filterFactoryFollowups<T extends { group: string }>(followups: r
   return group ? followups.filter((followup) => followup.group === group) : followups;
 }
 
+/**
+ * The follow-ups the Control Room's Follow-ups card walks, in the order it walks them: every open one, with the
+ * follow-up the operator just dismissed (`heldId`) left in the slot it was dismissed from (`slot`, the card's own
+ * position when the operator clicked Dismiss). The card draws one follow-up at a time, so dropping a dismissed one
+ * would collapse the card and shove every section under it: holding it keeps the card the height it was, dimmed, until
+ * the operator moves to another follow-up or reads the Control Room again. A follow-up the list no longer holds, or one
+ * that is not dismissed, is left out.
+ */
+export function factoryFollowupCardItems<T extends { id: string; status: FactoryFollowup["status"] }>(
+  followups: readonly T[],
+  heldId: string,
+  slot: number,
+): readonly T[] {
+  const open = followups.filter((followup) => followup.status === "open");
+  const held = heldId ? followups.find((followup) => followup.id === heldId && followup.status === "dismissed") : undefined;
+  if (!held) return open;
+  const at = Math.max(0, Math.min(Math.trunc(slot), open.length));
+  return [...open.slice(0, at), held, ...open.slice(at)];
+}
+
 /** The pending drafts one project filter shows; each draft carries its own group. */
 export function filterFactoryDrafts<T extends { group: string }>(drafts: readonly T[], group: string): readonly T[] {
   return group ? drafts.filter((draft) => draft.group === group) : drafts;

@@ -2886,6 +2886,11 @@
   background: var(--card, var(--surface, var(--bg)));
   overflow: hidden;
 }
+/* A follow-up the operator just dismissed keeps its slot on the card so nothing moves: it dims instead, and its
+   eyebrow reads Dismissed. No blur behind it, as everywhere else in the Factory. */
+.factory-followup-card[data-status="dismissed"] {
+  opacity: 0.65;
+}
 .factory-followup-card--empty {
   padding: 16px;
 }

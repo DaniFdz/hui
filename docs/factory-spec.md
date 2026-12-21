@@ -1061,7 +1061,10 @@ pools:
 - **Follow-ups**, a section of its own: the follow-ups every visible lane raised, collected from the manifests'
   `followups` and the `suggest_task` cards raised inside a lane, with the leader's promoted ones first. It
   aggregates across lanes rather than drawing an inline chat card per suggestion, and it reads
-  `GET /__hui/factory/followups`; assigning one to a lane is `POST /__hui/factory/followups/:id/assign`.
+  `GET /__hui/factory/followups`; assigning one to a lane is `POST /__hui/factory/followups/:id/assign`. The card
+  walks one open follow-up at a time, so **Dismiss** keeps the follow-up it dismissed in its slot — dimmed, its eyebrow
+  reading `Dismissed`, its controls resting, the open count dropping — until the operator moves to another follow-up,
+  presses Refresh or filters by another project: the card keeps the height it had, and nothing above or below it moves.
 - **Archive**, last (drawn only while the ledger holds at least one closed lane): the lanes that were closed, newest
   first by `closedAt` (falling back to `updatedAt`), under the heading `Archive` with the count `<n> closed`. It lists
   every closed lane the ledger holds whatever project pill is pressed — it is the way back to a lane that is gone from
