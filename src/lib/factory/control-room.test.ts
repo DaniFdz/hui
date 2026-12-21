@@ -28,6 +28,7 @@ import {
   filterFactoryFinishedLanes,
   filterFactoryFollowups,
   filterFactoryLanes,
+  factoryFollowupCardItems,
   followupAssignmentLabel,
   followupOpen,
   followupSeverityLabel,
@@ -94,6 +95,24 @@ test("the filters narrow lanes, decisions and follow-ups by project, and an empt
   const drafts = [{ id: "dr1", group: "proj" }, { id: "dr2", group: "default" }];
   assert.deepEqual(filterFactoryDrafts(drafts, "proj").map((draft) => draft.id), ["dr1"]);
   assert.equal(filterFactoryDrafts(drafts, "").length, 2);
+});
+
+test("the follow-up card keeps a follow-up the operator just dismissed in the slot it was dismissed from", () => {
+  const entries = [
+    { id: "f1", status: "open" as const },
+    { id: "f2", status: "dismissed" as const },
+    { id: "f3", status: "open" as const },
+    { id: "f4", status: "promoted" as const },
+  ];
+  // Dismissed in the middle of three open ones: it stays exactly where the operator clicked, so the card keeps its height.
+  assert.deepEqual(factoryFollowupCardItems(entries, "f2", 1).map((entry) => entry.id), ["f1", "f2", "f3"]);
+  // The list is three long and the card was on the second: the slot is the card's own position, clamped to what is left.
+  assert.deepEqual(factoryFollowupCardItems(entries, "f2", 9).map((entry) => entry.id), ["f1", "f3", "f2"]);
+  // Nothing held: only the open ones the card walks, never a settled one.
+  assert.deepEqual(factoryFollowupCardItems(entries, "", 1).map((entry) => entry.id), ["f1", "f3"]);
+  // A hold the list no longer carries, and one that was not dismissed, drop instead of drawing a settled follow-up.
+  assert.deepEqual(factoryFollowupCardItems(entries, "gone", 1).map((entry) => entry.id), ["f1", "f3"]);
+  assert.deepEqual(factoryFollowupCardItems(entries, "f4", 0).map((entry) => entry.id), ["f1", "f3"]);
 });
 
 test("the Finished list holds the lanes that ended and await a close, newest first, narrowed by the project pill", () => {

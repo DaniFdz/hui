@@ -5,6 +5,7 @@
  * One request at a time: while one is in flight every row's mutating control is disabled, and Copy alone stays live. */
 import { html, nothing, type TemplateResult } from "lit";
 import { brandIcons } from "../../lib/brand-icons.ts";
+import { followupStatusLabel } from "../../lib/factory/control-room.ts";
 import { huiIcons, icons } from "../../lib/icons.ts";
 import { renderMarkdown } from "../../lib/markdown/markdown.ts";
 import type { TaskSuggestion, TaskSuggestionStartMode } from "../../lib/task-suggestions.ts";
@@ -145,6 +146,10 @@ export function renderTaskSuggestions(props: TaskSuggestionCardProps) {
 /**
  * Always-expanded, non-collapsible followup card with arrow navigation (`← 1 / N →`), sharing the session followup
  * visual anatomy (Problem, Proposed fix, Copy, Dismiss, optional Jira, and "Start Factory task").
+ *
+ * A follow-up the operator already settled (the one they just dismissed, kept in its slot by the Factory page) is drawn
+ * exactly as it was, dimmed by its `data-status`, its eyebrow reading `Dismissed` in place of `Follow-up`: only the
+ * mutating controls rest. The card keeps its height and its place, so dismissing it moves nothing the operator sees.
  */
 export function renderExpandedFollowupNavigator(props: ExpandedFollowupNavigatorProps): TemplateResult {
   const total = props.items.length;
@@ -157,6 +162,10 @@ export function renderExpandedFollowupNavigator(props: ExpandedFollowupNavigator
   const item = props.items[safeIndex]!;
   const held = props.pendingId !== "";
   const busy = props.pendingId === item.id;
+  /** A follow-up the card holds after the operator settled it (`dismissed`): it stays where it was, dimmed. */
+  const settled = item.status === "dismissed" ? item.status : undefined;
+  /** Moving a settled follow-up on is the operator's to do from the arrows or a fresh read, so its controls rest. */
+  const rested = held || settled !== undefined;
   const copied = props.copiedId === item.id;
   const hasPrev = total > 1;
   const hasNext = total > 1;
@@ -183,7 +192,7 @@ export function renderExpandedFollowupNavigator(props: ExpandedFollowupNavigator
     <header class="factory-followup-card__head">
       <div class="factory-followup-card__eyebrow">
         <span class="chat-suggestion__mark" aria-hidden="true">${huiIcons.flag}</span>
-        <span class="chat-suggestion__label">Follow-up</span>
+        <span class="chat-suggestion__label">${settled ? followupStatusLabel(settled) : "Follow-up"}</span>
         ${item.severity ? html`<span class="factory-followup-card__severity" data-severity=${item.severity}>${item.severity}</span>` : nothing}
         ${item.laneId && props.onOpenLane
           ? html`<button type="button" class="factory-followup-card__lane" @click=${() => props.onOpenLane?.(item.laneId!)}>${item.laneTitle ?? item.laneId}</button>`
@@ -200,7 +209,7 @@ export function renderExpandedFollowupNavigator(props: ExpandedFollowupNavigator
         <button type="button" class="task-suggestion__header-action" aria-label=${copied ? "Copied follow-up" : "Copy follow-up"}
           data-hui-tooltip=${copied ? "Copied" : "Copy problem and fix"} @click=${() => props.onCopy(item)}>${copied ? icons.check : icons.copy}</button>
         <button type="button" class="task-suggestion__header-action" data-testid="factory-followup-dismiss"
-          aria-label="Dismiss follow-up" data-hui-tooltip="Dismiss follow-up" ?disabled=${held}
+          aria-label="Dismiss follow-up" data-hui-tooltip="Dismiss follow-up" ?disabled=${rested}
           @click=${() => props.onDismiss(item)}>${icons.close}</button>
       </div>
     </header>
@@ -223,11 +232,11 @@ export function renderExpandedFollowupNavigator(props: ExpandedFollowupNavigator
           : html`<p class="task-suggestion__unknown">Not known yet.</p>`}
       </div>
       <div class="task-suggestion__actions">
-        ${props.jiraConfigured && props.onCreateJira ? html`<button type="button" class="task-suggestion__start task-suggestion__jira" ?disabled=${held} @click=${() => props.onCreateJira?.(item)}>
+        ${props.jiraConfigured && props.onCreateJira ? html`<button type="button" class="task-suggestion__start task-suggestion__jira" ?disabled=${rested} @click=${() => props.onCreateJira?.(item)}>
           <span class="task-suggestion__jira-icon" aria-hidden="true">${brandIcons.jira}</span>Create Jira task
         </button>` : nothing}
         <button type="button" class="btn btn--sm factory-followup-card__start-btn"
-          data-testid="factory-followup-start-factory" ?disabled=${held} @click=${() => props.onStartFactoryTask(item)}>
+          data-testid="factory-followup-start-factory" ?disabled=${rested} @click=${() => props.onStartFactoryTask(item)}>
           ${busy ? html`<span class="hui-orbit" aria-hidden="true"><i></i><i></i><i></i></span>Starting…` : html`<span class="task-suggestion__factory-icon" aria-hidden="true">${factoryLaneIcon}</span><span>Start Factory task</span>`}
         </button>
       </div>

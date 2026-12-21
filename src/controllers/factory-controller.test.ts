@@ -726,6 +726,43 @@ test("follow-ups promote, dismiss and assign in place, and an assignment reads t
   assert.equal(h.controller.busyFollowupIds.size, 0);
 });
 
+test("a dismissed follow-up keeps its slot on the card until the operator moves on or reads the Control Room again", async () => {
+  const h = harness();
+  h.controller.refresh();
+  const first = followup("f1");
+  const second = followup("f2");
+  h.state.calls[0]!.resolve(snapshot(1, { followups: [first, second] }));
+  await flush();
+
+  const dismissing = h.controller.dismissFollowup("f2");
+  h.dismiss.calls[0]!.resolve({ followup: { ...second, status: "dismissed" } });
+  await dismissing;
+  assert.equal(h.controller.followupDismissedId, "f2", "the card holds the dismissed follow-up in the slot it was dismissed from");
+  assert.equal(h.controller.actionNotice, "", "the card's own dimmed state is the answer, so no banner pushes the page down");
+  assert.equal(h.controller.followups.find((each) => each.id === "f2")!.status, "dismissed");
+
+  // Moving to another follow-up lets the dismissed one leave the card.
+  h.controller.setFollowupIndex(1);
+  assert.equal(h.controller.followupDismissedId, "");
+
+  // The operator's own Refresh is the Control Room as it stands, and a project pill is another list altogether.
+  const again = h.controller.dismissFollowup("f2");
+  h.dismiss.calls[1]!.resolve({ followup: { ...second, status: "dismissed" } });
+  await again;
+  assert.equal(h.controller.followupDismissedId, "f2");
+  h.controller.refresh();
+  assert.equal(h.controller.followupDismissedId, "", "a Refresh drops the hold");
+  h.state.calls[1]!.resolve(snapshot(2, { followups: [first, second] }));
+  await flush();
+
+  const third = h.controller.dismissFollowup("f1");
+  h.dismiss.calls[2]!.resolve({ followup: { ...first, status: "dismissed" } });
+  await third;
+  assert.equal(h.controller.followupDismissedId, "f1");
+  h.controller.setGroupFilter("default");
+  assert.equal(h.controller.followupDismissedId, "", "another project's list never carries the hold across");
+});
+
 test("creating a lane merges it, reads the snapshot again and answers the gateway's reply", async () => {
   const h = harness();
   const pending = h.controller.createLane({ prompt: "Do it", group: "proj" });

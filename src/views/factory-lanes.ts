@@ -2,14 +2,15 @@
  * The Control Room's sections: Agent Lanes (`<hui-factory-task-lanes>`, one row per lane in hand on a live 30m
  * rolling timeline with role hand-offs and inline waiting popovers), the Finished list (the lanes that ended and still
  * await a close, each row opening its Task View or asking to close it), Follow-ups (always-expanded, non-collapsible
- * shared followup card with `← 1 / N →` arrow navigation and "Start Factory task") and the Archive of the lanes
+ * shared followup card with `← 1 / N →` arrow navigation and "Start Factory task", where a follow-up the operator just
+ * dismissed keeps its slot, dimmed, until they move on) and the Archive of the lanes
  * already closed, searched by title, group and pipeline, with each row opening its Task View or its archived leader
  * conversation.
  */
 import { html, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 import type { FactoryDecision, FactoryFollowup, FactoryLaneSummary } from "../api/schema/factory.ts";
-import { decisionHeader, filterArchivedLanes, groupLabel, laneStatusLabel, laneStatusTone } from "../lib/factory/control-room.ts";
+import { decisionHeader, factoryFollowupCardItems, filterArchivedLanes, groupLabel, laneStatusLabel, laneStatusTone } from "../lib/factory/control-room.ts";
 import { formatUsd } from "../lib/factory/task-lanes.ts";
 import { renderExpandedFollowupNavigator, type ExpandedFollowupItem } from "./chat/task-suggestion-card.ts";
 import "../components/factory-task-lanes.ts";
@@ -143,17 +144,22 @@ export type FactoryFollowupsProps = {
   followups: readonly FactoryFollowup[];
   lanes: readonly FactoryLaneSummary[];
   index: number;
+  /** The follow-up the operator just dismissed: it keeps its slot on the card, dimmed, until they move on. */
+  dismissedId: string;
   copiedId: string;
   jiraConfigured: boolean;
   busyFollowupIds: ReadonlySet<string>;
   handlers: FactoryFollowupHandlers;
 };
 
-/** The Follow-ups section: always expanded, non-collapsible, navigated with left/right arrows. */
+/**
+ * The Follow-ups section: always expanded, non-collapsible, navigated with left/right arrows. The card draws one
+ * follow-up at a time, so the one the operator just dismissed stays in its slot, dimmed (`factoryFollowupCardItems`),
+ * rather than collapsing the card and shifting every section under it: the count reads only the ones still open.
+ */
 export function renderFactoryFollowups(props: FactoryFollowupsProps): TemplateResult {
   const laneById = new Map(props.lanes.map((lane) => [lane.id, lane] as const));
-  const openItems: ExpandedFollowupItem[] = props.followups
-    .filter((followup) => followup.status === "open")
+  const items: ExpandedFollowupItem[] = factoryFollowupCardItems(props.followups, props.dismissedId, props.index)
     .map((followup) => {
       const lane = laneById.get(followup.laneId);
       return {
@@ -170,14 +176,15 @@ export function renderFactoryFollowups(props: FactoryFollowupsProps): TemplateRe
         status: followup.status,
       };
     });
+  const openCount = items.filter((item) => item.status === "open").length;
   const pendingId = [...props.busyFollowupIds][0] ?? "";
   return html`<section class="factory-followups" data-testid="factory-followups">
     <header class="factory-section__head">
       <h2 class="factory-section__title">Follow-ups</h2>
-      <span class="factory-section__count" data-testid="factory-followups-count">${openItems.length} open</span>
+      <span class="factory-section__count" data-testid="factory-followups-count">${openCount} open</span>
     </header>
     ${renderExpandedFollowupNavigator({
-      items: openItems,
+      items,
       index: props.index,
       pendingId,
       copiedId: props.copiedId,
