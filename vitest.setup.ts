@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll } from "vitest";
 
-// Runs in each Vitest worker before its tests. CI preloads Datadog's tracer through NODE_OPTIONS (see test.yml);
-// the worker has loaded it by now, so drop it here: the gateways, workers and CLIs the tests spawn are code under
-// test, not test runners, and must start as they do for users.
+// Runs in each Vitest worker before its tests. CI reports through Datadog's tracer in Vitest's main process only
+// (no-worker-init mode, see test.yml), so a worker never loads it; drop NODE_OPTIONS anyway so the gateways, workers and
+// CLIs the tests spawn are code under test, not test runners, and start as they do for users.
 delete process.env["NODE_OPTIONS"];
 
 // server/paths.ts fixes HUI's folder when it is first imported, often before a test points HOME elsewhere: start every

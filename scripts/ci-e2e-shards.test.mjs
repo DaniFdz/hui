@@ -59,10 +59,3 @@ test("nightly publish runs in its own non-cancellable workflow and release-packa
   assert.doesNotMatch(release, /^  package:\n/mu, "release.yml does not reuse Nix's required `package` check context");
   assert.match(release, /^  release-package:\n/mu);
 });
-
-test("test.yml runs plain npm test without preloading dd-trace", () => {
-  const source = workflow("test.yml");
-  const codeLines = source.split("\n").filter((line) => !line.trimStart().startsWith("#")).join("\n");
-  assert.doesNotMatch(codeLines, /NODE_OPTIONS|dd-trace/u);
-  assert.match(codeLines, /^ {6}- run: npm test$/mu);
-});
