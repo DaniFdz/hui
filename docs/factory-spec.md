@@ -1100,26 +1100,32 @@ shows `Closed <title>.`, the lane's row leaves Finished and it takes its place u
   `docs/map.md` keeps custom-element registration in `src/components/` and `src/hui-app.ts`). The pure geometry
   and state model lives in `src/lib/factory/`, and the diagram itself is a component in `src/components/` that
   `src/views/factory*.ts` renders.
-  - **States.** One card per pipeline node plus the control and terminal states. Each state carries `id`,
-    `label`, `kind` (`"normal" | "waiting" | "error" | "final"`), `description?`, `color?`, `tools[]`,
-    `visits`, `timeMs`, `col?` and `row?`. A `waiting` state is amber and, when the lane is escalated to the
-    Decision Inbox, opens a card carrying inline **Approve** and **Reject** inside the opened state card. An
-    `error` state is red on a failed or stalled stage. A `final` state is a green bullseye once the PR is
-    merged or the lane is completed.
-  - **Transitions.** Directed edges `{ id, from, to, label, count, detail? }`: forward transitions flow left
-    to right, loop-backs arc over or under with a counted badge showing `count`, and a same-state retry
-    (`from === to`) renders as a self-loop. The active state glows, and the glow pulses along the edge while a
-    transition is in flight — `prefersReducedMotion` (`src/lib/motion.ts`) is read before anything animates, as
-    the views already do.
-  - **Interaction and accessibility.** Clicking a state card, or a transition's count, opens an inline detail
-    card: artifacts, checks, the verdict reason, or the inline Approve/Reject for a `waiting` state. Full
-    keyboard navigation, with `aria-expanded` on the opened card, Enter or Space to open it and Esc to close.
-  - **Layout and responsiveness.** A multi-row layout driven by each state's `col` and `row`, scaling to the
-    container width with zero horizontal scrolling on desktop and phone, drawn with the tokens in
-    `src/styles/tokens.css` so dark and light themes both hold, with no `backdrop-filter` on the diagram cards.
-  - **Payload.** The lane payload exposes per-stage `visits` and cumulative `timeMs` and the counted
-    `transitions` (`from`, `to`, `label`, `count`, `detail?`), so nothing is inferred in the browser. Both the
-    per-lane fields and `GET /__hui/factory/state` are PR 2's; PR 5 consumes them in the diagram.
+  - **States.** One card per pipeline node, showing its stage label, status mark, summary (or model pill), cost,
+    tokens and `% ctx`. A running card glows blue, a waiting card amber, a failed card red, and a queued card rests
+    muted. The card's `% ctx` opens the AffectUI Context Window cell-field popover with its cost breakdown.
+  - **Transitions.** Every forward hand-off between adjacent nodes is a labelled transition (built-in pipelines:
+    *plan ready*, *change ready*, *verified*, *reviewed*, *PR open*, *handed off*; custom stages: *advance*) with the
+    number of times it was taken and its last recorded detail. Loop-backs and same-stage retries are counted arcs
+    (`checks failed`, `changes requested`, `looped back`, `retried`), with a retry drawn as a self-loop; their budget
+    and last reason ride in the loop event and Leader verdict the lane ledger records. The current state glows, the
+    transition that brought the lane to it carries a moving light, and each transition shows its last detail in a
+    HUI tooltip (`data-hui-tooltip`).
+  - **Interaction and accessibility.** Clicking a state opens its full inspector: skill, route, expected artifacts,
+    reads and loop budget; the open or answered decision; the Leader's verdicts with their reasons and timestamps;
+    every attempt's `state.yaml` manifest (checks with command, exit code and ref, findings, escalations, follow-ups,
+    memory notes and reported artifacts), timestamps, summary and failure; its hand-offs; and buttons that open its
+    artifacts in the shared viewer below. Clicking any transition (forward hand-off, loop-back or retry) opens its
+    hand-off card: what passed or why it looped back, the count and budget, the recorded loop reasons and the Leader's
+    verdicts. Every control is a button with `aria-expanded`, and Esc closes the open card from anywhere in the
+    diagram.
+  - **Layout and responsiveness.** A non-wrapping single row on desktop and landscape scrolls horizontally, with the
+    arc stack underneath; on a portrait phone it stacks vertically with the arcs on the right and a wrapped loop list
+    below. The viewport carries padding around the cards so their hover lift, focus ring and running glow are never
+    clipped, the whole diagram is drawn with the tokens in `src/styles/tokens.css`, and no diagram card uses
+    `backdrop-filter`.
+  - **Payload.** The lane payload exposes per-stage `visits` and cumulative `timeMs`, the attempt `manifest` and
+    Leader `verdicts`, the counted `transitions` (`from`, `to`, `label`, `count`, `lastDetail?`, `lastAt?`) and
+    `loopCounts`, so nothing is inferred in the browser.
 - **Artifacts:** screenshots, diffs, logs and the pull request link for the selected attempt — the same
   evidence the Decision Inbox shows, browsable, drawn through the shared Artifacts presentation
   (`src/components/artifact-content.ts`, `renderArtifactBody`): a staged screenshot opens in the media viewer, a

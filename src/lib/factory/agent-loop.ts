@@ -9,6 +9,7 @@ import type {
   FactoryDecision,
   FactoryLane,
   FactoryStageRun,
+  FactoryVerdict,
 } from "../../api/schema/factory.ts";
 import { groupLabel, laneStageLabel, laneWorktreeLabel, stageRunRoleLabel } from "./control-room.ts";
 
@@ -21,11 +22,24 @@ export type AgentLoopContextPart = {
   tone: "system" | "tools" | "files" | "conversation";
 };
 
+export type AgentLoopLoopBudget = {
+  to: string;
+  toLabel: string;
+  used: number;
+  max: number;
+};
+
 export type AgentLoopStep = {
   id: string;
   index: number;
   label: string;
   role: string;
+  skill: string;
+  route: string;
+  routes: readonly string[];
+  reads: readonly string[];
+  expectedArtifacts: readonly string[];
+  loopTo: AgentLoopLoopBudget | undefined;
   status: AgentLoopStepStatus;
   model: string;
   summary: string;
@@ -38,21 +52,39 @@ export type AgentLoopStep = {
   contextParts: readonly AgentLoopContextPart[];
   visits: number;
   tools: readonly string[];
+  verdicts: readonly FactoryVerdict[];
+  decision: FactoryDecision | undefined;
   colorKey: "indigo" | "emerald" | "amber" | "sky" | "violet" | "rose";
   attempts: readonly FactoryStageRun[];
   artifactCount: number;
 };
 
-export type AgentLoopBack = {
+export type AgentLoopEdgeKind = "advance" | "loop-back" | "retry";
+
+/** One transition drawn between two nodes: a forward hand-off or a recorded loop-back/retry, with its count and the
+ * last piece of information that travelled along it. */
+export type AgentLoopEdge = {
   id: string;
   from: string;
   to: string;
+  fromLabel: string;
+  toLabel: string;
   fromIndex: number;
   toIndex: number;
+  kind: AgentLoopEdgeKind;
   label: string;
   count: number;
+  planned: boolean;
+  lastDetail?: string;
+  lastAt?: string;
   reasons: readonly string[];
+  verdicts: readonly FactoryVerdict[];
+  maxRetries?: number;
+  active: boolean;
+  live: boolean;
 };
+
+export type AgentLoopBack = AgentLoopEdge;
 
 export type AgentLoopArtifactTile = {
   id: string;
@@ -77,6 +109,7 @@ export type AgentLoopModel = {
   statusLabel: string;
   statusTone: "accent" | "warn" | "ok" | "danger" | "muted";
   steps: readonly AgentLoopStep[];
+  edges: readonly AgentLoopEdge[];
   loops: readonly AgentLoopBack[];
   artifacts: readonly AgentLoopArtifactTile[];
 };
@@ -134,6 +167,19 @@ export function formatLoopDuration(ms: number | undefined): string {
   return `${hours}h ${String(remMin).padStart(2, "0")}m`;
 }
 
+/** What a forward hand-off from this stage communicates, in the built-in pipeline's own words; a custom stage keeps
+ * the engine's plain `advance` label. */
+function forwardEdgeLabel(stageId: string): string {
+  const token = stageId.toLowerCase();
+  if (token === "plan" || token.includes("plan")) return "plan ready";
+  if (token === "implement" || token === "impl" || token.includes("implement")) return "change ready";
+  if (token === "verify" || token === "qa" || token.includes("verify")) return "verified";
+  if (token === "review" || token.includes("review")) return "reviewed";
+  if (token === "pr") return "PR open";
+  if (token === "shepherd") return "handed off";
+  return "advance";
+}
+
 function stageTools(stageId: string, skill: string): readonly string[] {
   const token = `${stageId} ${skill}`.toLowerCase();
   if (token.includes("plan")) return ["spec", "git"];
@@ -167,6 +213,29 @@ function deriveStepStatus(
   }
   if (lane.status === "completed" || (currentIndex >= 0 && stageIndex < currentIndex)) return "done";
   return "queued";
+}
+
+/** The decision that belongs to one stage: the run's own waiting card first, then the lane's waiting card when it
+ * names this stage, then an open card for the stage, then its newest card. */
+function decisionForStage(
+  decisions: readonly FactoryDecision[],
+  lane: FactoryLane,
+  stageId: string,
+  runs: readonly FactoryStageRun[],
+): FactoryDecision | undefined {
+  const latest = runs[runs.length - 1];
+  if (latest?.decisionId) {
+    const byRun = decisions.find((decision) => decision.id === latest.decisionId);
+    if (byRun) return byRun;
+  }
+  if (lane.waitingDecisionId) {
+    const waiting = decisions.find((decision) => decision.id === lane.waitingDecisionId);
+    if (waiting && waiting.stageId === stageId) return waiting;
+  }
+  const forStage = decisions.filter((decision) => decision.stageId === stageId);
+  const open = forStage.find((decision) => decision.status === "open");
+  if (open) return open;
+  return [...forStage].sort((one, other) => one.createdAt.localeCompare(other.createdAt)).at(-1);
 }
 
 function deriveRunSummary(
@@ -378,6 +447,21 @@ export function buildAgentLoop(
     runsByStage.set(run.stageId, list);
   }
 
+  const verdictsByStage = new Map<string, FactoryVerdict[]>();
+  for (const verdict of lane.verdicts) {
+    const list = verdictsByStage.get(verdict.stageId) ?? [];
+    list.push(verdict);
+    verdictsByStage.set(verdict.stageId, list);
+  }
+
+  const loopUsed = (stageId: string, toId: string): number => {
+    const recorded = lane.loopCounts[`${stageId}->${toId}`];
+    if (typeof recorded === "number" && Number.isFinite(recorded) && recorded >= 0) return recorded;
+    const transition = lane.transitions.find((each) => each.from === stageId && each.to === toId &&
+      (each.label === "loop-back" || each.label === "retry"));
+    return transition?.count ?? 0;
+  };
+
   const artifactsByStage = new Map<string, number>();
   for (const artifact of artifacts) {
     if (!artifact.stageId) continue;
@@ -448,12 +532,28 @@ export function buildAgentLoop(
       ...(latest?.route ? { route: latest.route } : stage.route ? { route: stage.route } : {}),
     });
     const model = latest?.model?.trim() || "";
+    const route = latest?.route ?? stage.route ?? stage.routes?.[0] ?? "";
+    const routes = stage.routes ?? (stage.route ? [stage.route] : []);
+    const loopTo = stage.loopTo
+      ? {
+          to: stage.loopTo,
+          toLabel: laneStageLabel(stage.loopTo),
+          used: loopUsed(stage.id, stage.loopTo),
+          max: stage.maxRetries,
+        }
+      : undefined;
 
     return {
       id: stage.id,
       index,
       label: laneStageLabel(stage.id),
       role,
+      skill: latest?.skill ?? stage.skill,
+      route,
+      routes,
+      reads: stage.reads ?? [],
+      expectedArtifacts: stage.artifacts ?? [],
+      loopTo,
       status,
       model,
       summary: deriveRunSummary(status, latest, openDecision),
@@ -466,6 +566,8 @@ export function buildAgentLoop(
       contextParts,
       visits: lane.stageVisits[stage.id] ?? runs.length,
       tools: stageTools(stage.id, stage.skill),
+      verdicts: verdictsByStage.get(stage.id) ?? [],
+      decision: decisionForStage(decisions, lane, stage.id, runs),
       colorKey: STEP_COLORS[index % STEP_COLORS.length]!,
       attempts: runs,
       artifactCount: artifactsByStage.get(stage.id) ?? 0,
@@ -491,7 +593,9 @@ export function buildAgentLoop(
     const key = `${transition.from}->${transition.to}`;
     if (seenLoopPairs.has(key)) continue;
     seenLoopPairs.add(key);
-    const reasons = reasonsByPair.get(key) ?? (transition.lastDetail ? [transition.lastDetail] : []);
+    const reasons = reasonsByPair.get(key) ?? [];
+    const verdicts = (verdictsByStage.get(transition.from) ?? []).filter((verdict) => verdict.decision === "loop_back");
+    const lastDetail = transition.lastDetail ?? reasons[reasons.length - 1] ?? verdicts[verdicts.length - 1]?.reason;
     const shortLabel = transition.from === transition.to
       ? "retried"
       : transition.from === "verify" || transition.from === "qa"
@@ -499,16 +603,81 @@ export function buildAgentLoop(
         : transition.from === "review"
           ? "changes requested"
           : "looped back";
+    const fromStage = stages[fromIndex];
     loops.push({
       id: transition.id,
       from: transition.from,
       to: transition.to,
+      fromLabel: laneStageLabel(transition.from),
+      toLabel: laneStageLabel(transition.to),
       fromIndex,
       toIndex,
+      kind: transition.label === "retry" ? "retry" : "loop-back",
       label: shortLabel,
       count: Math.max(1, transition.count),
+      planned: fromStage?.loopTo === transition.to,
+      ...(lastDetail ? { lastDetail } : {}),
+      ...(transition.lastAt ? { lastAt: transition.lastAt } : {}),
       reasons,
+      verdicts,
+      ...(fromStage ? { maxRetries: fromStage.maxRetries } : {}),
+      active: true,
+      live: false,
     });
+  }
+
+  // Every forward stage hand-off is a drawn transition, labelled `advance` with the times it was taken, even before
+  // the lane reaches it; once taken, its last detail is the reason the Leader recorded.
+  const forwardEdges: AgentLoopEdge[] = stages.slice(0, -1).map((fromStage, index) => {
+    const toStage = stages[index + 1]!;
+    const transition = lane.transitions.find((each) =>
+      each.from === fromStage.id && each.to === toStage.id && each.label === "advance");
+    const verdicts = (verdictsByStage.get(fromStage.id) ?? []).filter((verdict) => verdict.decision === "advance");
+    const latestVerdict = verdicts[verdicts.length - 1];
+    const count = transition?.count ?? 0;
+    const lastDetail = transition?.lastDetail ?? (count > 0 ? latestVerdict?.reason : undefined);
+    const lastAt = transition?.lastAt ?? (count > 0 ? latestVerdict?.at : undefined);
+    return {
+      id: transition?.id ?? `forward:${fromStage.id}->${toStage.id}`,
+      from: fromStage.id,
+      to: toStage.id,
+      fromLabel: laneStageLabel(fromStage.id),
+      toLabel: laneStageLabel(toStage.id),
+      fromIndex: index,
+      toIndex: index + 1,
+      kind: "advance",
+      label: forwardEdgeLabel(fromStage.id),
+      count,
+      planned: true,
+      ...(lastDetail ? { lastDetail } : {}),
+      ...(lastAt ? { lastAt } : {}),
+      reasons: [],
+      verdicts,
+      active: count > 0,
+      live: false,
+    };
+  });
+
+  const allEdges: AgentLoopEdge[] = [...forwardEdges, ...loops];
+  const currentStageId = lane.currentStageId;
+  const stageInFlight = lane.status === "running" || lane.status === "waiting_decision" || lane.status === "blocked";
+  const liveCandidates = currentStageId && stageInFlight
+    ? allEdges.filter((edge) => edge.to === currentStageId && edge.count > 0)
+    : [];
+  liveCandidates.sort((one, other) => {
+    const oneAt = one.lastAt ? Date.parse(one.lastAt) : NaN;
+    const otherAt = other.lastAt ? Date.parse(other.lastAt) : NaN;
+    if (Number.isFinite(oneAt) && Number.isFinite(otherAt) && oneAt !== otherAt) return otherAt - oneAt;
+    if (Number.isFinite(oneAt) !== Number.isFinite(otherAt)) return Number.isFinite(otherAt) ? 1 : -1;
+    if (one.kind === "advance" && other.kind !== "advance") return -1;
+    if (other.kind === "advance" && one.kind !== "advance") return 1;
+    return 0;
+  });
+  const liveEdgeId = liveCandidates[0]?.id;
+  if (liveEdgeId) {
+    for (const edge of allEdges) {
+      if (edge.id === liveEdgeId) edge.live = true;
+    }
   }
 
   const totalLoopBacks = loops.reduce((sum, loop) => sum + loop.count, 0);
@@ -581,6 +750,7 @@ export function buildAgentLoop(
     statusLabel: statusInfo.label,
     statusTone: statusInfo.tone,
     steps,
+    edges: forwardEdges,
     loops,
     artifacts: artifactTiles,
   };

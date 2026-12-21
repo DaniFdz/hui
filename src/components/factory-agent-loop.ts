@@ -1,14 +1,23 @@
 /**
- * `<hui-factory-agent-loop>`: Compact, animated Lit-native port of AffectUI's Agent Loop for the Factory Task View.
+ * `<hui-factory-agent-loop>`: Lit-native port of AffectUI's Agent State Machine for the Factory Task View.
  * Renders a non-wrapping state machine across pipeline steps — scrolling horizontally on landscape/desktop (counted
- * animated loop-back arcs underneath) and stacking vertically on portrait/phone (arcs along the right side). Each node
- * displays its stage name, exact model name, status mark, USD cost, and context/token usage — hovering cost/context
- * reveals an AffectUI Context Window cell-field + cost breakdown popover. Directly below sits the step-linked Artifacts
- * grid opening HUI's shared rich artifact viewer (`components/artifact-content.ts`).
+ * labelled loop-back arcs underneath) and stacking vertically on portrait/phone (arcs along the right side with a
+ * readable loop list). Every forward hand-off and loop-back is a labelled transition with its count and last detail,
+ * and the current transition carries a moving light. Selecting a node opens a full inspector: stage config and loop
+ * budget, its open/settled decision, the Leader's verdicts, every attempt's `state.yaml` manifest (checks, findings,
+ * escalations, follow-ups, memory notes, reported artifacts), its hand-offs and step-linked artifacts. Directly below
+ * sits the step-linked Artifacts grid opening HUI's shared rich artifact viewer (`components/artifact-content.ts`).
  */
 import { html, nothing, svg, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
-import type { FactoryArtifact, FactoryDecision, FactoryLane } from "../api/schema/factory.ts";
+import type {
+  FactoryArtifact,
+  FactoryDecision,
+  FactoryLane,
+  FactoryNodeManifest,
+  FactoryStageRun,
+  FactoryVerdict,
+} from "../api/schema/factory.ts";
 import { HuiElement } from "../lit/hui-element.ts";
 import {
   buildAgentLoop,
@@ -17,16 +26,45 @@ import {
   formatShortTokens,
   type AgentLoopArtifactTile,
   type AgentLoopBack,
+  type AgentLoopEdge,
+  type AgentLoopModel,
   type AgentLoopStep,
 } from "../lib/factory/agent-loop.ts";
 import { formatUsd } from "../lib/factory/task-lanes.ts";
 import { factoryArtifactBody, safeLinkHref } from "../lib/factory/artifacts.ts";
 import { renderArtifactBody } from "./artifact-content.ts";
 
+/** Card size and the room each labelled transition gets between two cards; the arc geometry below matches the CSS. */
 const STEP_WIDTH_PX = 172;
-const STEP_GAP_PX = 26;
+const STEP_GAP_PX = 92;
 const STEP_HEIGHT_PX = 88;
-const VERTICAL_GAP_PX = 22;
+const VERTICAL_GAP_PX = 46;
+
+/** A short local timestamp for a verdict, transition or attempt (`Dec 17, 10:30`). */
+function formatStamp(iso: string | undefined): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function attemptStatusLabel(status: FactoryStageRun["status"]): string {
+  switch (status) {
+    case "pending": return "pending";
+    case "running": return "running";
+    case "waiting_decision": return "waiting for decision";
+    case "passed": return "passed";
+    case "failed": return "failed";
+  }
+}
+
+function verdictDecisionLabel(decision: FactoryVerdict["decision"]): string {
+  switch (decision) {
+    case "advance": return "advance";
+    case "loop_back": return "loop back";
+    case "escalate": return "escalate";
+  }
+}
 
 const checkCircleIcon = html`<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="10" opacity="0.16"/><path d="M9 12.5 11 14.5 15.5 9.5" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const failCircleIcon = html`<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="10" opacity="0.16"/><path d="m15 9-6 6m0-6 6 6" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/></svg>`;
@@ -63,7 +101,7 @@ export class FactoryAgentLoopElement extends HuiElement {
   @property({ attribute: false }) now: number | undefined = undefined;
 
   @state() private selectedStepId = "";
-  @state() private selectedLoopId = "";
+  @state() private selectedEdgeId = "";
   @state() private selectedArtifactId = "";
   @state() private hoveredContextStepId = "";
   @state() private contextAnchor: { left: number; top: number; above: boolean } | undefined = undefined;
@@ -144,17 +182,25 @@ export class FactoryAgentLoopElement extends HuiElement {
   }
 
   #toggleStep(id: string): void {
-    this.selectedLoopId = "";
+    this.selectedEdgeId = "";
     this.selectedStepId = this.selectedStepId === id ? "" : id;
   }
 
-  #toggleLoop(id: string): void {
+  #toggleEdge(id: string): void {
     this.selectedStepId = "";
-    this.selectedLoopId = this.selectedLoopId === id ? "" : id;
+    this.selectedEdgeId = this.selectedEdgeId === id ? "" : id;
   }
 
   #toggleArtifact(id: string): void {
     this.selectedArtifactId = this.selectedArtifactId === id ? "" : id;
+  }
+
+  /** Opens a step's artifact in the viewer below the state machine, scrolling the viewer into view once it rendered. */
+  #openArtifact(id: string): void {
+    this.selectedArtifactId = id;
+    void this.updateComplete.then(() => {
+      this.querySelector<HTMLElement>('[data-testid="factory-al-artifact-viewer"]')?.scrollIntoView({ block: "nearest" });
+    });
   }
 
   #onStepKeydown(event: KeyboardEvent, steps: readonly AgentLoopStep[], index: number): void {
@@ -167,7 +213,7 @@ export class FactoryAgentLoopElement extends HuiElement {
     else if (event.key === "End") targetIndex = steps.length - 1;
     else if (event.key === "Escape") {
       this.selectedStepId = "";
-      this.selectedLoopId = "";
+      this.selectedEdgeId = "";
       this.selectedArtifactId = "";
       this.hoveredContextStepId = "";
       return;
@@ -270,23 +316,49 @@ export class FactoryAgentLoopElement extends HuiElement {
     </div>`;
   }
 
-  #renderConnector(fromStep: AgentLoopStep, toStep: AgentLoopStep, vertical: boolean): TemplateResult {
-    const active = fromStep.status === "done" && (toStep.status === "running" || toStep.status === "waiting" || toStep.status === "done");
-    const live = toStep.status === "running" || fromStep.status === "running";
-    if (vertical) {
-      return html`<span class="factory-al__conn factory-al__conn--v ${active ? "factory-al__conn--active" : ""} ${live ? "factory-al__conn--live" : ""}" aria-hidden="true">
-        <svg viewBox="0 0 12 22" width="12" height="22">
-          <line class="factory-al__conn-line" x1="6" y1="0" x2="6" y2="17" />
-          <path class="factory-al__conn-arrow" d="M3 14 L6 19 L9 14" />
-        </svg>
-      </span>`;
-    }
-    return html`<span class="factory-al__conn factory-al__conn--h ${active ? "factory-al__conn--active" : ""} ${live ? "factory-al__conn--live" : ""}" aria-hidden="true">
-      <svg viewBox="0 0 26 12" width="26" height="12">
-        <line class="factory-al__conn-line" x1="0" y1="6" x2="21" y2="6" />
-        <path class="factory-al__conn-arrow" d="M17 3 L22 6 L17 9" />
-      </svg>
-    </span>`;
+  /** One labelled transition between two cards: line, arrow, label + count pill, and a moving light while live. */
+  #renderEdgeButton(edge: AgentLoopEdge, vertical: boolean): TemplateResult {
+    const taken = edge.count > 0;
+    const expanded = this.selectedEdgeId === edge.id;
+    const classes = [
+      "factory-al__edge",
+      vertical ? "factory-al__edge--v" : "factory-al__edge--h",
+      taken ? "factory-al__edge--taken" : "factory-al__edge--planned",
+      edge.active ? "factory-al__edge--active" : "",
+      edge.live ? "factory-al__edge--live" : "",
+      expanded ? "factory-al__edge--selected" : "",
+    ].filter(Boolean).join(" ");
+    const countText = taken ? `${edge.count} ${edge.count === 1 ? "time" : "times"}` : "not taken yet";
+    const ariaLabel = `${edge.label}: ${edge.fromLabel} to ${edge.toLabel}, ${countText}${edge.lastDetail ? `, ${edge.lastDetail}` : ""}`;
+    const tooltip = taken
+      ? `${edge.label} · ${edge.count}×${edge.lastDetail ? ` · ${edge.lastDetail}` : ""}`
+      : `${edge.label} · not taken yet`;
+    const line = vertical
+      ? html`<svg class="factory-al__edge-svg" viewBox="0 0 12 46" width="12" height="46" aria-hidden="true">
+          <line class="factory-al__edge-line" x1="6" y1="0" x2="6" y2="38" />
+          <path class="factory-al__edge-arrow" d="M2 34 L6 40 L10 34" />
+          <line class="factory-al__edge-flow" x1="6" y1="0" x2="6" y2="38" />
+        </svg>`
+      : html`<svg class="factory-al__edge-svg" viewBox="0 0 92 88" width="92" height="88" aria-hidden="true">
+          <line class="factory-al__edge-line" x1="0" y1="44" x2="84" y2="44" />
+          <path class="factory-al__edge-arrow" d="M79 39 L86 44 L79 49" />
+          <line class="factory-al__edge-flow" x1="0" y1="44" x2="84" y2="44" />
+        </svg>`;
+    return html`<button type="button" class=${classes}
+      data-testid="factory-al-edge"
+      data-edge-id=${edge.id}
+      data-edge-kind=${edge.kind}
+      data-count=${edge.count}
+      data-hui-tooltip=${tooltip}
+      aria-expanded=${String(expanded)}
+      aria-label=${ariaLabel}
+      @click=${() => this.#toggleEdge(edge.id)}>
+      ${line}
+      <span class="factory-al__edge-pill">
+        <span class="factory-al__edge-label">${edge.label}</span>
+        ${taken ? html`<strong>${edge.count}×</strong>` : nothing}
+      </span>
+    </button>`;
   }
 
   #renderHorizontalArcs(steps: readonly AgentLoopStep[], loops: readonly AgentLoopBack[]): TemplateResult | typeof nothing {
@@ -310,10 +382,10 @@ export class FactoryAgentLoopElement extends HuiElement {
           const r = 10;
           const dir = x2 < x1 ? -1 : 1;
           const d = `M ${x1} 0 L ${x1} ${y - r} Q ${x1} ${y} ${x1 + dir * r} ${y} L ${x2 - dir * r} ${y} Q ${x2} ${y} ${x2} ${y - r} L ${x2} 4`;
-          const active = this.selectedLoopId === loop.id;
+          const selected = this.selectedEdgeId === loop.id;
           return svg`
-            <path class="factory-al__arc-path ${active ? "factory-al__arc-path--active" : ""}" d=${d} marker-end="url(#al-arrow-up)" />
-            <path class="factory-al__arc-flow" d=${d} />
+            <path class="factory-al__arc-path ${selected ? "factory-al__arc-path--active" : ""}" d=${d} marker-end="url(#al-arrow-up)" />
+            <path class="factory-al__arc-flow ${loop.live ? "factory-al__arc-flow--live" : ""}" d=${d} />
           `;
         })}
       </svg>
@@ -322,13 +394,15 @@ export class FactoryAgentLoopElement extends HuiElement {
         const x1 = centerX(loop.fromIndex);
         const x2 = loop.fromIndex === loop.toIndex ? x1 - 24 : centerX(loop.toIndex);
         const midX = (x1 + x2) / 2;
-        const expanded = this.selectedLoopId === loop.id;
+        const expanded = this.selectedEdgeId === loop.id;
         return html`<button type="button" class="factory-al__arc-pill ${expanded ? "factory-al__arc-pill--active" : ""}"
           data-testid="factory-al-loop-pill"
+          data-edge-id=${loop.id}
+          data-hui-tooltip=${loop.lastDetail ? `${loop.label} · ${loop.count}× · ${loop.lastDetail}` : `${loop.label} · ${loop.count}×`}
           style=${`left:${midX}px;top:${y}px`}
           aria-expanded=${String(expanded)}
-          aria-label=${`${loop.label}: ${loop.from} back to ${loop.to}, ${loop.count} times`}
-          @click=${() => this.#toggleLoop(loop.id)}>
+          aria-label=${`${loop.label}: ${loop.fromLabel} back to ${loop.toLabel}, ${loop.count} ${loop.count === 1 ? "time" : "times"}`}
+          @click=${() => this.#toggleEdge(loop.id)}>
           <span>${loop.label}</span> <strong>${loop.count}×</strong>
         </button>`;
       })}
@@ -338,8 +412,8 @@ export class FactoryAgentLoopElement extends HuiElement {
   #renderVerticalArcs(steps: readonly AgentLoopStep[], loops: readonly AgentLoopBack[]): TemplateResult | typeof nothing {
     if (loops.length === 0) return nothing;
     const totalHeight = steps.length * STEP_HEIGHT_PX + Math.max(0, steps.length - 1) * VERTICAL_GAP_PX;
-    const laneWidth = 34;
-    const svgWidth = loops.length * laneWidth + 52;
+    const laneWidth = 28;
+    const svgWidth = loops.length * laneWidth + 36;
     const centerY = (idx: number) => idx * (STEP_HEIGHT_PX + VERTICAL_GAP_PX) + STEP_HEIGHT_PX / 2;
 
     return html`<div class="factory-al__arcs-v" style=${`width:${svgWidth}px;height:${totalHeight}px`}>
@@ -350,73 +424,263 @@ export class FactoryAgentLoopElement extends HuiElement {
           </marker>
         </defs>
         ${loops.map((loop, idx) => {
-          const x = 22 + idx * laneWidth;
+          const x = 20 + idx * laneWidth;
           const y1 = centerY(loop.fromIndex);
           const y2 = loop.fromIndex === loop.toIndex ? y1 - 24 : centerY(loop.toIndex);
           const r = 10;
           const dir = y2 < y1 ? -1 : 1;
           const d = `M 0 ${y1} L ${x - r} ${y1} Q ${x} ${y1} ${x} ${y1 + dir * r} L ${x} ${y2 - dir * r} Q ${x} ${y2} ${x - r} ${y2} L 4 ${y2}`;
-          const active = this.selectedLoopId === loop.id;
+          const selected = this.selectedEdgeId === loop.id;
           return svg`
-            <path class="factory-al__arc-path ${active ? "factory-al__arc-path--active" : ""}" d=${d} marker-end="url(#al-arrow-left)" />
-            <path class="factory-al__arc-flow" d=${d} />
+            <path class="factory-al__arc-path ${selected ? "factory-al__arc-path--active" : ""}" d=${d} marker-end="url(#al-arrow-left)" />
+            <path class="factory-al__arc-flow ${loop.live ? "factory-al__arc-flow--live" : ""}" d=${d} />
           `;
         })}
       </svg>
-      ${loops.map((loop, idx) => {
-        const x = 22 + idx * laneWidth;
-        const y1 = centerY(loop.fromIndex);
-        const y2 = loop.fromIndex === loop.toIndex ? y1 - 24 : centerY(loop.toIndex);
-        const midY = (y1 + y2) / 2;
-        const expanded = this.selectedLoopId === loop.id;
+    </div>`;
+  }
+
+  /** On a phone the arcs stay on the right; their labels live in this wrapped row so they stay readable. */
+  #renderLoopChips(loops: readonly AgentLoopBack[]): TemplateResult | typeof nothing {
+    if (loops.length === 0) return nothing;
+    return html`<div class="factory-al__loop-chips" role="group" aria-label=${`Loop-backs for ${loops.length} edge${loops.length === 1 ? "" : "s"}`}>
+      ${loops.map((loop) => {
+        const expanded = this.selectedEdgeId === loop.id;
         return html`<button type="button" class="factory-al__arc-pill factory-al__arc-pill--v ${expanded ? "factory-al__arc-pill--active" : ""}"
           data-testid="factory-al-loop-pill"
-          style=${`left:${x}px;top:${midY}px`}
+          data-edge-id=${loop.id}
+          data-hui-tooltip=${loop.lastDetail ? `${loop.label} · ${loop.count}× · ${loop.lastDetail}` : `${loop.label} · ${loop.count}×`}
           aria-expanded=${String(expanded)}
-          aria-label=${`${loop.label}: ${loop.from} back to ${loop.to}, ${loop.count} times`}
-          @click=${() => this.#toggleLoop(loop.id)}>
-          <strong>${loop.count}×</strong>
+          aria-label=${`${loop.label}: ${loop.fromLabel} back to ${loop.toLabel}, ${loop.count} ${loop.count === 1 ? "time" : "times"}`}
+          @click=${() => this.#toggleEdge(loop.id)}>
+          <span>${loop.label}</span> <strong>${loop.count}×</strong>
         </button>`;
       })}
     </div>`;
   }
 
-  #renderStepDetail(step: AgentLoopStep): TemplateResult {
+  #renderVerdictList(verdicts: readonly FactoryVerdict[]): TemplateResult {
+    return html`<ul class="factory-al__verdicts">
+      ${[...verdicts].reverse().slice(0, 8).map((verdict) => html`<li class="factory-al__verdict" data-decision=${verdict.decision}>
+        <span class="factory-al__verdict-decision" data-decision=${verdict.decision}>${verdictDecisionLabel(verdict.decision)}</span>
+        <p class="factory-al__verdict-reason">${verdict.reason}</p>
+        ${verdict.at ? html`<time class="factory-al__verdict-time" datetime=${verdict.at}>${formatStamp(verdict.at)}</time>` : nothing}
+      </li>`)}
+    </ul>`;
+  }
+
+  #renderManifest(manifest: FactoryNodeManifest): TemplateResult {
+    const checks = manifest.checks ?? [];
+    const findings = manifest.findings ?? [];
+    const escalations = manifest.escalations ?? [];
+    const followups = manifest.followups ?? [];
+    const memoryNotes = manifest.memory_notes ?? [];
+    const reportedArtifacts = manifest.artifacts ?? [];
+    const hasDetails = checks.length + findings.length + escalations.length + followups.length + memoryNotes.length + reportedArtifacts.length > 0;
+    return html`<div class="factory-al__manifest" data-testid="factory-al-attempt-manifest" data-status=${manifest.status}>
+      <div class="factory-al__manifest-head">
+        <span class="factory-al__manifest-badge" data-status=${manifest.status}>state.yaml · ${manifest.status}</span>
+        ${manifest.blocked_by ? html`<span class="factory-al__manifest-blocked"><strong>Blocked by</strong> ${manifest.blocked_by}</span>` : nothing}
+      </div>
+      ${manifest.summary?.trim() ? html`<p class="factory-al__manifest-summary">${manifest.summary}</p>` : nothing}
+      ${checks.length > 0 ? html`<div class="factory-al__manifest-group">
+        <h6>Checks <span>${checks.length}</span></h6>
+        <ul class="factory-al__checks">
+          ${checks.map((check) => html`<li class="factory-al__check" data-result=${check.exit === 0 ? "pass" : "fail"}>
+            <span class="factory-al__check-exit">${check.exit === 0 ? "✓ exit 0" : `✗ exit ${check.exit}`}</span>
+            <code class="factory-al__check-cmd">${check.cmd}</code>
+            ${check.ref ? html`<span class="factory-al__check-ref">${check.ref}</span>` : nothing}
+          </li>`)}
+        </ul>
+      </div>` : nothing}
+      ${findings.length > 0 ? html`<div class="factory-al__manifest-group">
+        <h6>Findings <span>${findings.length}</span></h6>
+        <ul class="factory-al__findings">
+          ${findings.map((finding) => html`<li class="factory-al__finding" data-severity=${finding.severity}>
+            <span class="factory-al__finding-severity" data-severity=${finding.severity}>${finding.severity}</span>
+            <span class="factory-al__finding-title">${finding.title}</span>
+            ${finding.files.length > 0 ? html`<span class="factory-al__finding-files">${finding.files.join(", ")}</span>` : nothing}
+          </li>`)}
+        </ul>
+      </div>` : nothing}
+      ${escalations.length > 0 ? html`<div class="factory-al__manifest-group">
+        <h6>Escalations <span>${escalations.length}</span></h6>
+        <ul class="factory-al__escalations">
+          ${escalations.map((escalation) => html`<li class="factory-al__escalation">
+            <span class="factory-al__escalation-tier">Tier ${escalation.tier}</span>
+            <span class="factory-al__escalation-reason">${escalation.reason}</span>
+            ${escalation.proposed_resolution ? html`<span class="factory-al__escalation-resolution">Proposed: ${escalation.proposed_resolution}</span>` : nothing}
+          </li>`)}
+        </ul>
+      </div>` : nothing}
+      ${followups.length > 0 ? html`<div class="factory-al__manifest-group">
+        <h6>Follow-ups <span>${followups.length}</span></h6>
+        <ul class="factory-al__manifest-followups">
+          ${followups.map((followup) => html`<li class="factory-al__manifest-followup">
+            <span class="factory-al__finding-severity" data-severity=${followup.severity}>${followup.severity}</span>
+            <span class="factory-al__finding-title">${followup.title}</span>
+            <span class="factory-al__finding-files">${followup.problem}${followup.files.length > 0 ? ` · ${followup.files.join(", ")}` : ""}</span>
+          </li>`)}
+        </ul>
+      </div>` : nothing}
+      ${memoryNotes.length > 0 ? html`<div class="factory-al__manifest-group">
+        <h6>Memory notes <span>${memoryNotes.length}</span></h6>
+        <ul class="factory-al__memory-notes">${memoryNotes.map((note) => html`<li>${note}</li>`)}</ul>
+      </div>` : nothing}
+      ${reportedArtifacts.length > 0 ? html`<div class="factory-al__manifest-group">
+        <h6>Reported artifacts <span>${reportedArtifacts.length}</span></h6>
+        <ul class="factory-al__manifest-artifacts">${reportedArtifacts.map((artifact) => html`<li><code>${artifact}</code></li>`)}</ul>
+      </div>` : nothing}
+      ${!hasDetails && !manifest.summary?.trim() && !manifest.blocked_by ? html`<p class="factory-al__attempt-empty">No checks, findings or follow-ups recorded in state.yaml.</p>` : nothing}
+    </div>`;
+  }
+
+  #renderAttempt(run: FactoryStageRun, now: number, decisions: readonly FactoryDecision[]): TemplateResult {
+    const running = run.status === "running" || run.status === "waiting_decision";
+    const liveDuration = run.durationMs ?? (running && run.startedAt ? Math.max(0, now - Date.parse(run.startedAt)) : undefined);
+    const duration = formatLoopDuration(liveDuration);
+    const cost = formatUsd(run.costUsd);
+    const tokens = formatShortTokens(run.tokens);
+    const meta = [duration, cost, tokens ? `${tokens} tok` : ""].filter(Boolean).join(" · ");
+    const modelBits = [run.role, run.model ?? run.route].filter(Boolean).join(" · ");
+    const manifest = run.manifest;
+    const manifestSummary = manifest?.summary?.trim();
+    const summary = run.summary?.trim();
+    const decision = run.decisionId ? decisions.find((each) => each.id === run.decisionId) : undefined;
+    return html`<li class="factory-al__attempt" data-status=${run.status} data-testid="factory-al-attempt" data-attempt=${run.attempt}>
+      <div class="factory-al__attempt-head">
+        <span class="factory-al__attempt-title">Attempt ${run.attempt}</span>
+        <span class="factory-al__attempt-status" data-status=${run.status}>${attemptStatusLabel(run.status)}</span>
+        ${meta ? html`<span class="factory-al__attempt-meta">${meta}</span>` : nothing}
+      </div>
+      ${modelBits ? html`<p class="factory-al__attempt-model">${modelBits}</p>` : nothing}
+      ${decision ? html`<p class="factory-al__attempt-decision"><strong>Decision</strong> ${decision.status === "open" ? "open" : decision.status}: ${decision.impact.headline}</p>` : nothing}
+      ${summary && summary !== manifestSummary ? html`<p class="factory-al__attempt-text">${summary}</p>` : nothing}
+      ${run.failure ? html`<p class="factory-al__attempt-fail">${run.failure}</p>` : nothing}
+      ${manifest ? this.#renderManifest(manifest) : (run.status === "passed" || run.status === "failed") ? html`<p class="factory-al__attempt-empty">No state.yaml recorded for this attempt.</p>` : nothing}
+      ${run.startedAt ? html`<p class="factory-al__attempt-times">Started ${formatStamp(run.startedAt)}${run.endedAt ? ` · ended ${formatStamp(run.endedAt)}` : ""}</p>` : nothing}
+    </li>`;
+  }
+
+  #renderStepDetail(step: AgentLoopStep, model: AgentLoopModel): TemplateResult {
     const costLabel = formatUsd(step.costUsd);
-    return html`<div class="factory-al__detail" data-testid="factory-al-step-detail">
+    const tokensLabel = formatShortTokens(step.tokens);
+    const now = this.now ?? this.clock;
+    const facts = [
+      step.skill ? { label: "Skill", value: step.skill } : undefined,
+      step.route ? { label: step.routes.length > 1 ? "Routes" : "Route", value: step.routes.length > 1 ? step.routes.join(", ") : step.route } : undefined,
+      step.expectedArtifacts.length > 0 ? { label: "Expects", value: step.expectedArtifacts.join(", ") } : undefined,
+      step.reads.length > 0 ? { label: "Reads", value: step.reads.join(", ") } : undefined,
+      step.loopTo ? { label: "Loops back", value: `${step.loopTo.toLabel} · ${step.loopTo.used} / ${step.loopTo.max} used` } : undefined,
+    ].filter((fact): fact is { label: string; value: string } => fact !== undefined);
+    const relatedEdges = [...model.edges, ...model.loops].filter((edge) => edge.from === step.id || edge.to === step.id);
+    const relatedArtifacts = model.artifacts.filter((tile) => tile.stepId === step.id);
+    return html`<div class="factory-al__detail" data-testid="factory-al-step-detail" data-step-id=${step.id}>
       <div class="factory-al__detail-head">
         <div>
-          <h4>${step.label}${step.model ? ` · ${step.model}` : ""}</h4>
+          <div class="factory-al__detail-title-row">
+            <h4>${step.label}</h4>
+            <span class="factory-al__detail-status" data-status=${step.status}>${step.status === "done" ? "passed" : step.status}</span>
+            <span class="factory-al__detail-role">${step.role}</span>
+            ${step.model ? html`<span class="factory-al__model-pill" data-brand=${modelBrandTone(step.model)}><i></i><span>${step.model}</span></span>` : nothing}
+          </div>
           <p class="factory-al__detail-sub">
             <span>${step.visits} ${step.visits === 1 ? "attempt" : "attempts"}</span>
             ${step.timeMs > 0 ? html` · <span>${formatLoopDuration(step.timeMs)}</span>` : nothing}
             ${costLabel ? html` · <strong>${costLabel}</strong>` : nothing}
+            ${tokensLabel ? html` · <span>${tokensLabel} tokens</span>` : nothing}
             ${step.contextPercent !== undefined ? html` · <span>${step.contextPercent}% context</span>` : nothing}
           </p>
         </div>
         <button type="button" class="btn btn--sm btn--ghost" @click=${() => { this.selectedStepId = ""; }}>Close</button>
       </div>
+      ${facts.length > 0 ? html`<dl class="factory-al__facts">
+        ${facts.map((fact) => html`<div><dt>${fact.label}</dt><dd>${fact.value}</dd></div>`)}
+      </dl>` : nothing}
       <p class="factory-al__detail-summary">${step.summary}</p>
-      ${step.attempts.length > 0 ? html`<ol class="factory-al__attempts">
-        ${[...step.attempts].reverse().slice(0, 10).map((run) => html`<li class="factory-al__attempt" data-status=${run.status}>
-          <span class="factory-al__attempt-title">Attempt ${run.attempt}${run.model ? ` · ${run.model}` : ""}</span>
-          <span class="factory-al__attempt-meta">${run.status}${run.durationMs !== undefined ? ` · ${formatLoopDuration(run.durationMs)}` : ""}${run.costUsd !== undefined ? ` · ${formatUsd(run.costUsd)}` : ""}</span>
-          ${run.summary ? html`<p class="factory-al__attempt-text">${run.summary}</p>` : nothing}
-          ${run.failure ? html`<p class="factory-al__attempt-fail">${run.failure}</p>` : nothing}
-        </li>`)}
-      </ol>` : html`<p class="factory-empty">No attempt recorded for this step yet.</p>`}
+      ${step.decision ? this.#renderStepDecision(step.decision) : nothing}
+      ${step.verdicts.length > 0 ? html`<section class="factory-al__detail-section" data-testid="factory-al-step-verdicts">
+        <h5 class="factory-al__detail-heading">Leader verdicts <span>${step.verdicts.length}</span></h5>
+        ${this.#renderVerdictList(step.verdicts)}
+      </section>` : nothing}
+      <section class="factory-al__detail-section" data-testid="factory-al-step-attempts">
+        <h5 class="factory-al__detail-heading">Attempts <span>${step.attempts.length}</span></h5>
+        ${step.attempts.length > 0
+          ? html`<ol class="factory-al__attempts">
+              ${[...step.attempts].reverse().slice(0, 10).map((run) => this.#renderAttempt(run, now, this.decisions))}
+            </ol>`
+          : html`<p class="factory-al__attempt-empty">No attempt recorded for this step yet.</p>`}
+      </section>
+      ${relatedEdges.length > 0 ? html`<section class="factory-al__detail-section" data-testid="factory-al-step-handoffs">
+        <h5 class="factory-al__detail-heading">Hand-offs <span>${relatedEdges.length}</span></h5>
+        <ul class="factory-al__handoffs">
+          ${relatedEdges.map((edge) => html`<li>
+            <button type="button" class="factory-al__handoff" data-edge-id=${edge.id}
+              @click=${() => { this.selectedStepId = ""; this.selectedEdgeId = edge.id; }}>
+              <span class="factory-al__handoff-route">${edge.fromLabel} → ${edge.toLabel}</span>
+              <span class="factory-al__handoff-label">${edge.label}</span>
+              <strong>${edge.count > 0 ? `${edge.count}×` : "not taken"}</strong>
+              ${edge.lastDetail ? html`<span class="factory-al__handoff-detail">${edge.lastDetail}</span>` : nothing}
+            </button>
+          </li>`)}
+        </ul>
+      </section>` : nothing}
+      ${relatedArtifacts.length > 0 ? html`<section class="factory-al__detail-section" data-testid="factory-al-step-artifacts">
+        <h5 class="factory-al__detail-heading">Artifacts <span>${relatedArtifacts.length}</span></h5>
+        <div class="factory-al__detail-artifacts">
+          ${relatedArtifacts.map((tile) => html`<button type="button" class="btn btn--sm" data-artifact-id=${tile.id}
+            @click=${() => this.#openArtifact(tile.id)}>${tile.title}</button>`)}
+        </div>
+      </section>` : nothing}
     </div>`;
   }
 
-  #renderLoopDetail(loop: AgentLoopBack): TemplateResult {
-    return html`<div class="factory-al__detail" data-testid="factory-al-loop-detail">
+  #renderStepDecision(decision: FactoryDecision): TemplateResult {
+    const open = decision.status === "open";
+    const answer = decision.answer;
+    const answerOption = answer?.optionId ? decision.options.find((option) => option.id === answer.optionId) : undefined;
+    const answerText = answerOption?.label ?? answer?.optionId ?? answer?.text;
+    return html`<section class="factory-al__detail-section factory-al__step-decision" data-testid="factory-al-step-decision" data-status=${decision.status}>
+      <h5 class="factory-al__detail-heading">${open ? "Decision needed" : "Decision answered"} <span>${decision.kind}</span></h5>
+      <p class="factory-al__decision-headline">${decision.impact.headline}</p>
+      ${decision.impact.detail ? html`<p class="factory-al__decision-detail">${decision.impact.detail}</p>` : nothing}
+      ${decision.recommendation ? html`<p class="factory-al__decision-reco"><strong>Recommended</strong> ${decision.recommendation}</p>` : nothing}
+      ${answer ? html`<p class="factory-al__decision-answer"><strong>Answer</strong> ${answerText ?? "—"}${answer.text && answerOption ? ` — ${answer.text}` : ""}</p>` : nothing}
+    </section>`;
+  }
+
+  #renderEdgeDetail(edge: AgentLoopEdge): TemplateResult {
+    const taken = edge.count > 0;
+    const detailTitle = edge.kind === "advance" ? "What passed" : edge.kind === "retry" ? "Why it retried" : "Why it looped back";
+    const emptyText = edge.kind === "advance"
+      ? `Not taken yet. The Leader advances from ${edge.fromLabel} to ${edge.toLabel} when ${edge.fromLabel}'s evidence passes.`
+      : `No loop-back recorded on this edge yet.${edge.maxRetries !== undefined ? ` Budget: ${edge.maxRetries}.` : ""}`;
+    return html`<div class="factory-al__detail factory-al__transition-detail" data-testid="factory-al-transition-detail"
+      data-edge-kind=${edge.kind} data-edge-id=${edge.id} data-edge-count=${edge.count}>
       <div class="factory-al__detail-head">
-        <div><h4>${loop.label} · ${loop.count}× (${loop.from} → ${loop.to})</h4></div>
-        <button type="button" class="btn btn--sm btn--ghost" @click=${() => { this.selectedLoopId = ""; }}>Close</button>
+        <div>
+          <h4>${edge.fromLabel} → ${edge.toLabel} <span class="factory-al__edge-kind">${edge.label}</span></h4>
+          <p class="factory-al__detail-sub">
+            <span>${edge.kind === "advance" ? "Forward hand-off · advance" : edge.kind === "retry" ? "Self retry" : "Loop back"}</span>
+            · <strong>${taken ? `taken ${edge.count}×` : "not taken yet"}</strong>
+            ${edge.maxRetries !== undefined ? html` · <span>budget ${Math.min(edge.count, edge.maxRetries)} / ${edge.maxRetries}</span>` : nothing}
+            ${edge.lastAt ? html` · <span>last ${formatStamp(edge.lastAt)}</span>` : nothing}
+          </p>
+        </div>
+        <button type="button" class="btn btn--sm btn--ghost" @click=${() => { this.selectedEdgeId = ""; }}>Close</button>
       </div>
-      ${loop.reasons.length > 0
-        ? html`<ul class="factory-al__reasons">${loop.reasons.map((reason) => html`<li>${reason}</li>`)}</ul>`
-        : html`<p class="factory-empty">No specific reason text recorded.</p>`}
+      ${edge.lastDetail ? html`<div class="factory-al__handoff-detail">
+        <h5 class="factory-al__detail-heading">${detailTitle}</h5>
+        <p>${edge.lastDetail}</p>
+      </div>` : taken ? nothing : html`<p class="factory-al__attempt-empty">${emptyText}</p>`}
+      ${edge.reasons.length > 0 ? html`<section class="factory-al__detail-section">
+        <h5 class="factory-al__detail-heading">Recorded reasons <span>${edge.reasons.length}</span></h5>
+        <ul class="factory-al__reasons">${edge.reasons.map((reason) => html`<li>${reason}</li>`)}</ul>
+      </section>` : nothing}
+      ${edge.verdicts.length > 0 ? html`<section class="factory-al__detail-section">
+        <h5 class="factory-al__detail-heading">Leader verdicts <span>${edge.verdicts.length}</span></h5>
+        ${this.#renderVerdictList(edge.verdicts)}
+      </section>` : nothing}
     </div>`;
   }
 
@@ -452,7 +716,7 @@ export class FactoryAgentLoopElement extends HuiElement {
     if (!this.lane) return html``;
     const model = buildAgentLoop(this.lane, this.decisions, this.artifacts, this.now ?? this.clock);
     const selectedStep = model.steps.find((step) => step.id === this.selectedStepId);
-    const selectedLoop = model.loops.find((loop) => loop.id === this.selectedLoopId);
+    const selectedEdge = [...model.edges, ...model.loops].find((edge) => edge.id === this.selectedEdgeId);
     const hoveredContextStep = model.steps.find((step) => step.id === this.hoveredContextStepId);
     const filteredArtifacts = selectedStep
       ? model.artifacts.filter((tile) => tile.stepId === selectedStep.id)
@@ -462,7 +726,17 @@ export class FactoryAgentLoopElement extends HuiElement {
     const totalTokens = formatShortTokens(model.totalTokens);
     const totalCost = formatUsd(model.totalCostUsd);
 
-    return html`<section class="factory-al" data-testid="factory-agent-loop" data-orientation=${this.vertical ? "vertical" : "horizontal"}>
+    return html`<section class="factory-al" data-testid="factory-agent-loop" data-orientation=${this.vertical ? "vertical" : "horizontal"}
+      @keydown=${(event: KeyboardEvent) => {
+        if (event.key !== "Escape") return;
+        if (!this.selectedStepId && !this.selectedEdgeId && !this.selectedArtifactId && !this.hoveredContextStepId) return;
+        event.preventDefault();
+        this.selectedStepId = "";
+        this.selectedEdgeId = "";
+        this.selectedArtifactId = "";
+        this.hoveredContextStepId = "";
+        this.contextAnchor = undefined;
+      }}>
       <header class="factory-al__head">
         <div class="factory-al__head-left">
           <h3 class="factory-al__title">${model.title}</h3>
@@ -502,16 +776,21 @@ export class FactoryAgentLoopElement extends HuiElement {
               <div class="factory-al__column">
                 ${model.steps.map((step, index) => html`
                   ${this.#renderStepCard(step, model.steps)}
-                  ${index < model.steps.length - 1 ? this.#renderConnector(step, model.steps[index + 1]!, true) : nothing}
+                  ${index < model.steps.length - 1 && model.edges[index]
+                    ? this.#renderEdgeButton(model.edges[index]!, true)
+                    : nothing}
                 `)}
               </div>
               ${this.#renderVerticalArcs(model.steps, model.loops)}
-            </div>`
+            </div>
+            ${this.#renderLoopChips(model.loops)}`
           : html`<div class="factory-al__horizontal-inner">
               <div class="factory-al__row">
                 ${model.steps.map((step, index) => html`
                   ${this.#renderStepCard(step, model.steps)}
-                  ${index < model.steps.length - 1 ? this.#renderConnector(step, model.steps[index + 1]!, false) : nothing}
+                  ${index < model.steps.length - 1 && model.edges[index]
+                    ? this.#renderEdgeButton(model.edges[index]!, false)
+                    : nothing}
                 `)}
               </div>
               ${this.#renderHorizontalArcs(model.steps, model.loops)}
@@ -519,8 +798,8 @@ export class FactoryAgentLoopElement extends HuiElement {
       </div>
 
       ${hoveredContextStep ? this.#renderContextPopover(hoveredContextStep) : nothing}
-      ${selectedStep ? this.#renderStepDetail(selectedStep) : nothing}
-      ${selectedLoop ? this.#renderLoopDetail(selectedLoop) : nothing}
+      ${selectedStep ? this.#renderStepDetail(selectedStep, model) : nothing}
+      ${selectedEdge ? this.#renderEdgeDetail(selectedEdge) : nothing}
 
       <section class="factory-al__artifacts" data-testid="factory-lane-artifacts">
         <header class="factory-al__artifacts-head">

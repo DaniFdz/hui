@@ -291,6 +291,99 @@ test("formatShortTokens and formatLoopDuration produce compact AffectUI labels",
   assert.equal(formatLoopDuration(125_000), "2m 05s");
 });
 
+test("buildAgentLoop draws every forward hand-off as a labelled transition with its count, detail, verdict and budget", () => {
+  const card: FactoryDecision = {
+    id: "d-verify",
+    laneId: "lane-1",
+    stageId: "verify",
+    loop: 2,
+    kind: "escalation",
+    priority: 10,
+    header: { project: "shop", lane: "Add coupon checkout", stage: "verify", loop: 2 },
+    impact: { headline: "Two checks are still red", detail: "Fix the total before review." },
+    evidence: [],
+    recommendation: "Retry with the latest totals.",
+    options: [{ id: "retry", label: "Retry the stage", recommended: true }, { id: "abort", label: "Close the lane" }],
+    status: "open",
+    createdAt: ago(4),
+  };
+  const lane: FactoryLane = {
+    ...makeLane(),
+    status: "waiting_decision",
+    currentStageId: "verify",
+    waitingDecisionId: "d-verify",
+    pipeline: {
+      ...makeLane().pipeline,
+      stages: [
+        { id: "plan", skill: "factory-plan", route: "planner", maxRetries: 1, artifacts: ["spec"] },
+        { id: "implement", skill: "factory-implement", route: "worker", maxRetries: 3, reads: ["spec"], artifacts: ["diff"] },
+        { id: "verify", skill: "factory-verify", route: "verifier", loopTo: "implement", maxRetries: 3, reads: ["diff"], artifacts: ["log", "screenshot"] },
+        { id: "review", skill: "factory-review", route: "reviewer", loopTo: "implement", maxRetries: 2 },
+      ],
+    },
+    stageRuns: [
+      { id: "r-plan", laneId: "lane-1", stageId: "plan", skill: "factory-plan", role: "Planner", route: "planner", attempt: 1, status: "passed", summary: "Wrote the spec" },
+      { id: "r-impl", laneId: "lane-1", stageId: "implement", skill: "factory-implement", role: "Worker", route: "worker", attempt: 1, status: "passed", summary: "Rewrote the store" },
+      { id: "r-verify", laneId: "lane-1", stageId: "verify", skill: "factory-verify", role: "Verifier", route: "verifier", attempt: 1, status: "waiting_decision", decisionId: "d-verify" },
+    ],
+    verdicts: [
+      { id: "v-plan", stageId: "plan", decision: "advance", reason: "Plan names the change.", at: ago(19) },
+      { id: "v-impl", stageId: "implement", decision: "advance", reason: "Change matches the plan.", at: ago(6) },
+      { id: "v-verify", stageId: "verify", decision: "loop_back", reason: "The total is off by one cent.", at: ago(9) },
+    ],
+    stageVisits: { plan: 1, implement: 2, verify: 3, review: 1 },
+    transitions: [
+      { id: "t-plan", from: "plan", to: "implement", label: "advance", count: 1, lastDetail: "Plan ready", lastAt: ago(19) },
+      { id: "t-impl", from: "implement", to: "verify", label: "advance", count: 2, lastAt: ago(6) },
+      { id: "t-loop", from: "verify", to: "implement", label: "loop-back", count: 2, lastDetail: "Total off by one cent", lastAt: ago(9) },
+      { id: "t-retry", from: "verify", to: "verify", label: "retry", count: 1, lastDetail: "Tried again", lastAt: ago(8) },
+    ],
+  };
+
+  const model = buildAgentLoop(lane, [card], [], NOW);
+  assert.equal(model.edges.length, 3, "one forward hand-off per adjacent pair of stages");
+  const [planEdge, implementEdge, reviewEdge] = model.edges;
+  assert.equal(planEdge?.label, "plan ready");
+  assert.equal(planEdge?.kind, "advance");
+  assert.equal(planEdge?.count, 1);
+  assert.equal(planEdge?.lastDetail, "Plan ready");
+  assert.equal(planEdge?.active, true);
+  assert.equal(planEdge?.live, false, "the live light is on the hand-off into the stage in hand");
+  assert.equal(implementEdge?.label, "change ready");
+  assert.equal(implementEdge?.count, 2);
+  assert.equal(implementEdge?.lastDetail, "Change matches the plan.", "the verdict reason fills the hand-off detail when the transition has none");
+  assert.equal(implementEdge?.live, true, "the newest hand-off into Verify carries the moving light");
+  assert.equal(implementEdge?.verdicts[0]?.reason, "Change matches the plan.");
+  assert.equal(reviewEdge?.count, 0, "an untaken forward hand-off is still drawn, with no count");
+  assert.equal(reviewEdge?.active, false);
+  assert.equal(model.loops[0]?.count, 2);
+  assert.equal(model.loops[0]?.live, false);
+  assert.equal(model.loops[0]?.maxRetries, 3);
+  assert.equal(model.loops[0]?.verdicts[0]?.reason, "The total is off by one cent.");
+  assert.equal(model.loops[0]?.fromLabel, "Verify");
+  assert.equal(model.loops[0]?.toLabel, "Impl");
+
+  const verifyStep = model.steps.find((step) => step.id === "verify")!;
+  assert.equal(verifyStep.skill, "factory-verify");
+  assert.equal(verifyStep.route, "verifier");
+  assert.deepEqual(verifyStep.reads, ["diff"]);
+  assert.deepEqual(verifyStep.expectedArtifacts, ["log", "screenshot"]);
+  assert.deepEqual(verifyStep.loopTo, { to: "implement", toLabel: "Impl", used: 2, max: 3 });
+  assert.deepEqual(verifyStep.verdicts.map((verdict) => verdict.decision), ["loop_back"]);
+  assert.equal(verifyStep.decision?.id, "d-verify");
+
+  const loopedThen = buildAgentLoop({
+    ...lane,
+    status: "running",
+    currentStageId: "implement",
+    waitingDecisionId: undefined,
+    transitions: lane.transitions.map((transition) =>
+      transition.id === "t-loop" ? { ...transition, lastAt: ago(1) } : transition),
+  }, [card], [], NOW);
+  assert.equal(loopedThen.edges[0]?.live, false, "the old advance into Implement is no longer the live hand-off");
+  assert.equal(loopedThen.loops[0]?.live, true, "the newly taken loop-back into Implement carries the moving light");
+});
+
 test("a spent loop budget keeps the settled pass's time and draws the retry as the next attempt, with no loop arc", () => {
   const card: FactoryDecision = {
     id: "d-budget",
