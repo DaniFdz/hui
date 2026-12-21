@@ -30,15 +30,51 @@ test("the Task View renders minimal header, Task Decisions, Agent Loop, step-lin
   // Task Decisions uses Review Center when open decisions exist.
   await expect(screen.getByTestId("factory-task-decisions")).toBeVisible();
 
-  // Agent Loop state machine renders steps + counted loop-back arcs + artifacts below.
+  // Agent Loop state machine renders nodes, labelled hand-off transitions, counted loop-back arcs + artifacts below.
   const loop = screen.getByTestId("factory-agent-loop");
   await expect(loop).toBeVisible();
   await expect(loop.getByTestId("factory-al-step")).toHaveCount(6);
+  const handOffs = loop.getByTestId("factory-al-edge");
+  await expect(handOffs).toHaveCount(5);
+  await expect(handOffs.first()).toContainText("plan ready");
+  await expect(handOffs.first()).toContainText("1×");
   await expect(loop.getByTestId("factory-al-loop-pill").first()).toBeVisible();
 
-  // Clicking a step opens its detail card; clicking an artifact tile opens HUI's rich artifact viewer.
+  // Selecting a transition opens its hand-off card: what passed, how often it was taken and the recorded reasons.
+  await handOffs.first().tap();
+  const transitionDetail = screen.getByTestId("factory-al-transition-detail");
+  await expect(transitionDetail).toBeVisible();
+  await expect(transitionDetail).toContainText("Plan → Impl");
+  await expect(transitionDetail).toContainText("plan ready");
+  await expect(transitionDetail).toContainText("What passed");
+  await expect(transitionDetail).toContainText("Wrote the spec");
+  await expect(transitionDetail).toContainText("taken 1×");
+
+  // Clicking a node opens a full inspector: stage config, decision, Leader verdicts, its attempts and state.yaml
+  // manifest (checks, findings, memory notes), its hand-offs and its artifacts.
   await loop.getByTestId("factory-al-step").nth(2).tap();
-  await expect(screen.getByTestId("factory-al-step-detail")).toBeVisible();
+  const stepDetail = screen.getByTestId("factory-al-step-detail");
+  await expect(stepDetail).toBeVisible();
+  await expect(stepDetail).toContainText("factory-verify");
+  await expect(stepDetail).toContainText("Verifier");
+  await expect(stepDetail).toContainText("2 / 3 used");
+  await expect(screen.getByTestId("factory-al-step-decision")).toContainText("Both candidates pass");
+  await expect(screen.getByTestId("factory-al-step-verdicts")).toContainText("Two checks red: the retry test and the reader swap.");
+  const manifest = screen.getByTestId("factory-al-attempt-manifest").first();
+  await expect(manifest).toBeVisible();
+  await expect(manifest).toContainText("Two checks red in the verify suite.");
+  await expect(manifest).toContainText("npm test -- src/store.test.ts");
+  await expect(manifest).toContainText("Retry test fails after the store swap");
+  await expect(manifest).toContainText("Reader order changed with the store swap.");
+  await expect(screen.getByTestId("factory-al-step-handoffs")).toContainText("checks failed");
+  await expect(screen.getByTestId("factory-al-step-artifacts")).toBeVisible();
+  // Clicking an artifact inside the node inspector opens HUI's rich artifact viewer below.
+  await screen.getByTestId("factory-al-step-artifacts").getByRole("button", { name: "Verify report" }).tap();
+  const viewer = screen.getByTestId("factory-al-artifact-viewer");
+  await expect(viewer).toBeVisible();
+  await expect(viewer).toContainText("Verify report");
+  await viewer.getByRole("button", { name: "Close" }).tap();
+  await expect(viewer).toBeHidden();
 
   const artifacts = screen.getByTestId("factory-lane-artifacts");
   await expect(artifacts).toBeVisible();
@@ -94,7 +130,10 @@ test("the Task View stacks Agent Loop vertically on a phone without sideways pag
   await hui.phoneScreen();
   await openLane(hui);
   expect(await hui.overflowsSideways()).toBe(false);
-  await expect(screen.getByTestId("factory-agent-loop")).toHaveAttribute("data-orientation", "vertical");
+  const loop = screen.getByTestId("factory-agent-loop");
+  await expect(loop).toHaveAttribute("data-orientation", "vertical");
+  await expect(loop.getByTestId("factory-al-edge").first()).toBeVisible();
+  await expect(loop.getByTestId("factory-al-loop-pill").first()).toBeVisible();
   await screen.getByTestId("factory-lane-back").tap();
   await expect(screen.getByTestId("factory-control-room")).toBeVisible();
   expect(await hui.url()).toMatch(/\/factory$/u);
