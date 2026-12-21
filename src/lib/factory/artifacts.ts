@@ -1,9 +1,8 @@
 /**
  * The Software Factory's adapter onto the shared Artifacts renderer: a lane's artifact (a pull request, a staged
- * screenshot, a diff, a rendered plan, report, review or note) and a Decision Inbox evidence item (a screenshot, a
- * diff or a preview link) expressed as the `Artifact` payload `components/artifact-content.ts` draws. A Factory card
- * therefore shows the same GitHub embed, Markdown body, link card and zoomable media viewer as the Artifacts Work
- * view, without a second set of drawing code.
+ * screenshot, a diff, a rendered plan, report, review or note) expressed as the `Artifact` payload
+ * `components/artifact-content.ts` draws. A Factory card therefore shows the same GitHub embed, Markdown body, link
+ * card and zoomable media viewer as the Artifacts Work view, without a second set of drawing code.
  *
  * Pure: no filesystem or network access and no markup. An item the shared renderer has nothing to draw for — a bare
  * path, a report with no body — adapts to `undefined` and its view keeps its own plain fallback.
@@ -13,7 +12,7 @@
  * already holds (and an already fenced diff is left as it arrived), and a plain anchor goes through `safeLinkHref`.
  */
 import type { Artifact } from "../../api/artifacts.ts";
-import type { FactoryArtifact, FactoryDecisionEvidence } from "../../api/schema/factory.ts";
+import type { FactoryArtifact } from "../../api/schema/factory.ts";
 
 /** Factory payloads are synthesized per render and never revised in place, so every one is version 1. */
 const VERSION = 1;
@@ -102,24 +101,4 @@ export function factoryArtifactBody(artifact: FactoryArtifact): Artifact | undef
   const content = artifact.content ?? "";
   if (content.trim() === "") return undefined;
   return { ...stamp, kind: "markdown", title: artifact.label, content: artifact.kind === "diff" ? fencedDiff(content) : content };
-}
-
-/**
- * One Decision Inbox evidence item as the shared renderer's payload: a staged screenshot becomes zoomable media and a
- * diff or preview link a link card (or a GitHub embed, for a GitHub URL). Evidence carries no id and no timestamp of
- * its own — its kind and link (or label) name it, and its card owns the time — and its summary stays the view's own
- * Markdown, so evidence the renderer has nothing to draw for returns `undefined`.
- */
-export function factoryEvidenceBody(item: FactoryDecisionEvidence): Artifact | undefined {
-  const href = item.href?.trim();
-  const stamp: Stamp = {
-    id: `evidence-${item.kind}-${href ?? item.label}`.replace(/[^A-Za-z0-9._-]+/gu, "-").slice(0, 96),
-    version: VERSION,
-    createdAt: "",
-    updatedAt: "",
-  };
-
-  if (item.kind === "screenshot" && isImageUrl(href)) return imageArtifact(stamp, item.label, href);
-  if ((item.kind === "diff" || item.kind === "preview") && isHttpUrl(href)) return { ...stamp, kind: "link", title: item.label, url: href };
-  return undefined;
 }

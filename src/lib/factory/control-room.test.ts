@@ -1,12 +1,11 @@
 /** The Control Room's pure projections: the project pills and filters (including the Finished list of lanes to close), a
  * lane's labels and tones, the readable lines a refused close draws from the guard's risks, and the Decision Inbox's
- * header, impact, evidence, option order and answer payload. */
+ * header, impact lines, option order and structured answer payload. */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type {
   FactoryArtifact,
   FactoryDecision,
-  FactoryDecisionEvidence,
   FactoryDecisionOption,
   FactoryLane,
   FactoryLaneStatus,
@@ -16,7 +15,6 @@ import type {
 import {
   answerDecisionPayload,
   archivedLanes,
-  decisionEvidence,
   decisionHeader,
   decisionImpactLines,
   decisionOptions,
@@ -59,7 +57,9 @@ function decision(id: string, laneId: string, patch: Partial<FactoryDecision> = 
     id, laneId, stageId: "verify", loop: 2, kind: "approval", priority: 10,
     header: { project: "hui", lane: "Lane 4", stage: "verify", loop: 2 },
     impact: { headline: "  Merges the branch  ", detail: " Ships the change to main " },
-    evidence: [], options: [], status: "open", createdAt: "2026-11-04T10:00:00Z", ...patch,
+    whatChanged: "Merged the branch.", whyBlocked: "Ships the change to main.", recommendation: "Merge it.",
+    questions: [{ header: "Decision", question: "Which way?", multiSelect: false, input: "options", options: [{ label: "Merge" }] }],
+    options: [], status: "open", createdAt: "2026-11-04T10:00:00Z", ...patch,
   };
 }
 
@@ -245,14 +245,10 @@ test("a whole lane projects to the summary the Control Room list holds", () => {
   });
 });
 
-test("a decision card's header, impact lines and evidence draw what the gateway wrote", () => {
-  const card = decision("d1", "l1", {
-    evidence: [{ kind: "diff", label: "  " }, { kind: "preview", label: " Preview ", summary: "400 kB" }],
-  });
+test("a decision card's header and impact lines draw what the gateway wrote", () => {
+  const card = decision("d1", "l1");
   assert.equal(decisionHeader(card), "hui · Lane 4 · verify · loop 2");
   assert.deepEqual(decisionImpactLines(card), ["Merges the branch", "Ships the change to main"]);
-  const evidence: readonly FactoryDecisionEvidence[] = decisionEvidence(card);
-  assert.deepEqual(evidence.map((item) => item.label), ["diff", "Preview"], "a badge with no label falls back to its kind");
 });
 
 test("the recommended option leads, both halves keeping the gateway's order", () => {
@@ -328,12 +324,17 @@ test("a refused close says what it would lose, composed from the guard's codes a
   );
 });
 
-test("an answer trims both fields, sends only what was given, and needs at least one", () => {
+test("an answer trims its fields, carries structured answers and needs at least one", () => {
   assert.equal(answerDecisionPayload(undefined, undefined), undefined);
   assert.equal(answerDecisionPayload("  ", "   "), undefined);
+  assert.equal(answerDecisionPayload(undefined, undefined, [{ header: " ", selected: [] }]), undefined);
   assert.deepEqual(answerDecisionPayload(" approve ", "  "), { optionId: "approve" });
   assert.deepEqual(answerDecisionPayload(undefined, " do this instead "), { text: "do this instead" });
   assert.deepEqual(answerDecisionPayload("approve", " and this"), { optionId: "approve", text: "and this" });
+  assert.deepEqual(
+    answerDecisionPayload(undefined, undefined, [{ header: " Question ", selected: [" A ", ""], custom: " note " }, { header: "Blank", selected: [], custom: " " }]),
+    { answers: [{ header: "Question", selected: ["A"], custom: "note" }] },
+  );
 });
 
 test("a card's priority reads as high, normal or low on the gateway's scale", () => {

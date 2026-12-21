@@ -52,6 +52,7 @@ import {
   escalate,
   isReservedStateKey,
   loopTo,
+  normalizeDecision,
   pauseLane,
   promoteFollowup,
   raiseDecision,
@@ -235,7 +236,10 @@ function decisionValue(value: unknown): FactoryDecision | undefined {
   if (!isRecord(value)) return undefined;
   if (typeof value["id"] !== "string" || typeof value["laneId"] !== "string" || typeof value["status"] !== "string") return undefined;
   if (!Array.isArray(value["options"]) || value["options"].length === 0) return undefined;
-  return value as unknown as FactoryDecision;
+  // Old decisions are normalized on read into the three-part brief, derived question and preview fields; the stored
+  // ledger is never rewritten, so a rollback still reads what it wrote.
+  const decision = normalizeDecision(value);
+  return decision.id !== "" && decision.laneId !== "" ? decision : undefined;
 }
 
 function artifactValue(value: unknown): FactoryArtifact | undefined {

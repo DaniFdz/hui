@@ -1,6 +1,6 @@
-/** The reworked Task View: minimal header, Task Decisions (Review Center), non-wrapping Agent Loop (horizontal scroll
- * on desktop, vertical scroll on phone), step-linked Artifacts with HUI rich viewer, and inline Leader Prompt
- * (FACTORY-004). */
+/** The reworked Task View: minimal header, Task Decisions (the questionnaire-backed Decisions card in its single
+ * mode), non-wrapping Agent Loop (horizontal scroll on desktop, vertical scroll on phone), step-linked Artifacts with
+ * HUI rich viewer, and inline Leader Prompt (FACTORY-004). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 import { factoryLane } from "./fixtures.ts";
@@ -27,8 +27,11 @@ test("the Task View renders minimal header, Task Decisions, Agent Loop, step-lin
   await expect(detail).toContainText("E2E Factory");
   await expect(detail).toContainText("factory/ship-the-inbox");
 
-  // Task Decisions uses Review Center when open decisions exist.
+  // Task Decisions uses the Decisions card in single mode when open decisions exist: no stepper, same brief.
   await expect(screen.getByTestId("factory-task-decisions")).toBeVisible();
+  await expect(screen.getByTestId("factory-decision-brief")).toContainText("Take B");
+  await expect(screen.getByTestId("question-card")).toBeVisible();
+  await expect(screen.getByTestId("factory-decision-stepper")).toHaveCount(0);
 
   // Agent Loop state machine renders steps + counted loop-back arcs + artifacts below.
   const loop = screen.getByTestId("factory-agent-loop");

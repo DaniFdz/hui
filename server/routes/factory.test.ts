@@ -303,6 +303,9 @@ test("the state snapshot draws lanes as summaries with the decision queue and co
   const second = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Second lane", prompt: "Do the second thing.", cwd: repo, worktree: false, group: "ops" })));
   const low = await store.escalate({ laneId: first.id, reason: "The plan needs a call." });
   const high = await store.raiseDecision({
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: second.id,
     kind: "question",
     priority: 20,
@@ -1128,6 +1131,9 @@ test("answering a decision card puts its lane back to work, idempotently and wit
   // A card that takes typed words is answered with them.
   const other = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Question lane", prompt: "Ask something.", cwd: repo, worktree: false })));
   const question = await store.raiseDecision({
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: other.id,
     kind: "question",
     freeText: true,
@@ -1151,6 +1157,45 @@ test("answering a decision card puts its lane back to work, idempotently and wit
   assert.equal((await store.closeLane({ laneId: closing.id })).status, "closed");
   refused(await handle(request("POST", `/__hui/factory/decisions/${dismissed.id}/answer`, { optionId: "retry" })), 409, "conflict");
   assert.equal((await handle(request("GET", `/__hui/factory/decisions/${dismissed.id}/answer`)))?.status, 405);
+});
+
+test("answering a card with structured questions stores the answers and maps a single-question label onto its option id", async () => {
+  const { handle, store } = harness();
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Structured answers", prompt: "Pick one.", cwd: repo, worktree: false })));
+  const card = await store.raiseDecision({
+    laneId: lane.id,
+    kind: "escalation",
+    priority: 10,
+    header: { project: "hui", lane: lane.title, stage: "plan" },
+    impact: { headline: "Which candidate?", detail: "Pick one." },
+    whatChanged: "Built both candidates.",
+    whyBlocked: "Both pass; the operator picks which ships.",
+    recommendation: "Take Candidate B.",
+    questions: [{
+      header: "Candidate", question: "Which candidate?", multiSelect: false, input: "options",
+      options: [{ label: "Candidate B", description: "Keeps both readers" }, { label: "Candidate A" }],
+    }],
+    options: [{ id: "b", label: "Candidate B", recommended: true }, { id: "a", label: "Candidate A" }],
+  });
+  const response = await handle(request("POST", `/__hui/factory/decisions/${card.id}/answer`, {
+    answers: [{ header: "Candidate", selected: ["Candidate B"], custom: "Ship carefully." }],
+    requestId: "structured-1",
+  }));
+  assert.equal(response?.status, 200);
+  expectSchema(FactoryAnswerDecisionResponse, response?.body);
+  const answered = response!.body as FactoryAnswerDecisionResponse;
+  assert.deepEqual(answered.decision.answer?.answers, [{ header: "Candidate", selected: ["Candidate B"], custom: "Ship carefully." }]);
+  assert.equal(answered.decision.answer?.optionId, "b", "a single-question options label resolves its option id");
+  assert.equal(answered.decision.answer?.requestId, "structured-1");
+  const resent = await handle(request("POST", `/__hui/factory/decisions/${card.id}/answer`, {
+    answers: [{ header: "Candidate", selected: ["Candidate B"], custom: "Ship carefully." }],
+    requestId: "structured-1",
+  }));
+  assert.equal(resent?.status, 200);
+  const replayed = resent!.body as FactoryAnswerDecisionResponse;
+  assert.equal(replayed.decision.answer?.optionId, "b", "the resend replays the same answer");
+  assert.deepEqual(replayed.decision.answer?.answers, answered.decision.answer?.answers);
+  refused(await handle(request("POST", `/__hui/factory/decisions/${card.id}/answer`, { answers: [] })), 400, "invalid-request");
 });
 
 test("answering an escalation card with abort refuses a risky worktree with the close route's 409 and writes nothing", async () => {
@@ -1190,6 +1235,9 @@ test("a safe abort closes the lane, removes its checkout keeping the branch, and
   await store.recordArtifact({ laneId: lane.id, stageId: "plan", kind: "pr", label: "Draft PR", href: "https://example.invalid/pr/2" });
   const card = await store.escalate({ laneId: lane.id, reason: "The retry budget is spent." });
   const other = await store.raiseDecision({
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: lane.id,
     kind: "question",
     impact: { headline: "Another card", detail: "Left open by the close." },
@@ -1646,6 +1694,9 @@ test("the lane list and the decision queue answer what the state snapshot draws"
   const second = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Second", prompt: "Second thing.", cwd: repo, worktree: false, group: "ops" })));
   const low = await store.escalate({ laneId: first.id, reason: "Needs a call." });
   const high = await store.raiseDecision({
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: second.id,
     kind: "question",
     priority: 20,
@@ -2247,6 +2298,9 @@ test("answering a card whose option names a GitHub action runs it and reports it
   const prUrl = "https://github.com/acme/widgets/pull/42";
   await store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: prUrl });
   const card = await store.raiseDecision({
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: lane.id,
     kind: "escalation",
     impact: { headline: "Merge the pull request?", detail: "Green and approved." },
@@ -2271,6 +2325,9 @@ test("answering a card whose option names a GitHub action runs it and reports it
   const second = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Refused merge", prompt: "Ship it too.", cwd: repo, worktree: false })));
   await store.recordArtifact({ laneId: second.id, kind: "pr", label: "Pull request", href: prUrl });
   const refusedCard = await store.raiseDecision({
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: second.id,
     kind: "escalation",
     impact: { headline: "Merge it?", detail: "Green." },

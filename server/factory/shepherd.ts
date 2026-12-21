@@ -274,6 +274,8 @@ export function mergedCleanupCard(input: {
       headline: "Merged lane worktree has work to lose",
       detail: clip(`${decision.reason} Nothing was removed and the lane stays as it is.`, 2_000),
     },
+    whatChanged: `Pull request merged, but lane "${lane.id}"'s checkout still holds work that the merged cleanup did not remove.`,
+    whyBlocked: clip(`${decision.reason} Nothing was removed and the lane stays as it is.`, 2_000),
     options: [
       {
         id: "keep",

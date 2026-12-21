@@ -47,14 +47,20 @@ test("a folded card counts the questions that already have an answer", () => {
   assert.equal(answeredCount([slider, text], [draft([]), draft([], "", false)]), 1, "a slider always has an answer");
 });
 
-test("an option previews its Markdown, or else its HTML mockup, never the two", () => {
+test("an option previews its richest proof: image, video, Mermaid, HTML or Markdown", () => {
   const option = { label: "Sidebar", description: "Sections in a left column." };
   assert.equal(optionPreview(undefined), undefined);
   assert.equal(optionPreview(option), undefined);
   assert.deepEqual(optionPreview({ ...option, preview: "**Sidebar**" }), { kind: "markdown", value: "**Sidebar**" });
   assert.deepEqual(optionPreview({ ...option, previewHtml: "<p>Sidebar</p>" }), { kind: "html", value: "<p>Sidebar</p>" });
-  // The gateway refuses both; a card from a future gateway still picks the mockup.
-  assert.deepEqual(optionPreview({ ...option, preview: "**Sidebar**", previewHtml: "<p>Sidebar</p>" }), { kind: "html", value: "<p>Sidebar</p>" });
+  assert.deepEqual(optionPreview({ ...option, previewMermaid: "flowchart LR\n A-->B" }), { kind: "mermaid", value: "flowchart LR\n A-->B" });
+  assert.deepEqual(optionPreview({ ...option, previewVideo: "data:video/mp4;base64,AAAA" }), { kind: "video", value: "data:video/mp4;base64,AAAA" });
+  assert.deepEqual(optionPreview({ ...option, previewImage: "data:image/png;base64,AAAA" }), { kind: "image", value: "data:image/png;base64,AAAA" });
+  // The gateway refuses more than one; a card from a future gateway still picks the richest proof it can draw.
+  assert.deepEqual(
+    optionPreview({ ...option, preview: "**Sidebar**", previewHtml: "<p>Sidebar</p>", previewMermaid: "graph TD", previewVideo: "v", previewImage: "i" }),
+    { kind: "image", value: "i" },
+  );
 });
 
 test("a slider answer is HUI's slider, with the card's own value reading beside it", () => {

@@ -2,8 +2,8 @@
  * Pure projections of the Factory Control Room: the project filter pills and the filters behind them (including the
  * Finished list of lanes still to close and the Archive of the lanes already closed with its search), a lane's status
  * label and tone, its loop total, its current stage, its worktree and pull-request links, the readable lines a refused
- * close draws from the worktree guard's risks, and the Decision Inbox's header, impact lines, evidence, option order and
- * answer payload, plus the follow-up labels.
+ * close draws from the worktree guard's risks, and the Decision Inbox's header, impact lines, option order and
+ * structured answer payload, plus the follow-up labels.
  *
  * Nothing here fetches: every function takes the payload the gateway published (`src/api/schema/factory.ts`) and hands
  * back what a view draws, so the same inputs always draw the same Control Room.
@@ -11,7 +11,7 @@
 import type {
   FactoryArtifact,
   FactoryDecision,
-  FactoryDecisionEvidence,
+  FactoryDecisionAnswerEntry,
   FactoryDecisionOption,
   FactoryFollowup,
   FactoryLane,
@@ -351,11 +351,6 @@ export function decisionImpactLines(decision: Pick<FactoryDecision, "impact">): 
   return [decision.impact.headline.trim(), decision.impact.detail.trim()];
 }
 
-/** The card's evidence bundle, each item with a label to draw (its kind when the label came blank). */
-export function decisionEvidence(decision: Pick<FactoryDecision, "evidence">): readonly FactoryDecisionEvidence[] {
-  return (decision.evidence ?? []).map((item) => ({ ...item, label: item.label?.trim() || item.kind }));
-}
-
 /** The card's options with the recommended one first, both halves keeping the order the gateway gave them. */
 export function decisionOptions(decision: Pick<FactoryDecision, "options">): readonly FactoryDecisionOption[] {
   const options = decision.options ?? [];
@@ -369,11 +364,23 @@ export function decisionOptions(decision: Pick<FactoryDecision, "options">): rea
 export function answerDecisionPayload(
   optionId: string | undefined,
   text: string | undefined,
-): { optionId?: string; text?: string } | undefined {
+  answers?: readonly FactoryDecisionAnswerEntry[],
+): { optionId?: string; text?: string; answers?: FactoryDecisionAnswerEntry[] } | undefined {
   const option = optionId?.trim() ?? "";
   const words = text?.trim() ?? "";
-  if (!option && !words) return undefined;
-  return { ...(option ? { optionId: option } : {}), ...(words ? { text: words } : {}) };
+  const structured = (answers ?? []).flatMap((entry) => {
+    const header = entry.header.trim();
+    const selected = entry.selected.map((label) => label.trim()).filter((label) => label !== "");
+    const custom = entry.custom?.trim() ?? "";
+    if (!header || (selected.length === 0 && custom === "")) return [];
+    return [{ header, selected, ...(custom !== "" ? { custom } : {}) }];
+  });
+  if (!option && !words && structured.length === 0) return undefined;
+  return {
+    ...(option ? { optionId: option } : {}),
+    ...(words ? { text: words } : {}),
+    ...(structured.length > 0 ? { answers: structured } : {}),
+  };
 }
 
 /**

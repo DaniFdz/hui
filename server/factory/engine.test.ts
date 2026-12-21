@@ -1214,7 +1214,7 @@ test("advanceStage, loopBack and recordArtifact refuse unknown lanes, wrong call
     () => h.engine.advanceStage(leader, { lane: "missing", stage: "plan", reason: "x" }),
     () => h.engine.loopBack(leader, { lane: "missing", stage: "plan", reason: "x" }),
     () => h.engine.recordArtifact(leader, { lane: "missing", stage: "plan", kind: "note", label: "x" }),
-    () => h.engine.escalate(leader, { lane: "missing", stage: "plan", tier: 3, title: "t", question: "q", recommendation: "r", options: [{ id: "a", label: "A", recommended: true }] }),
+    () => h.engine.escalate(leader, { whatChanged: "What changed.", whyBlocked: "Why blocked.", lane: "missing", stage: "plan", tier: 3, title: "t", question: "q", recommendation: "r", options: [{ id: "a", label: "A", recommended: true }] }),
   ]) {
     const refused = await call();
     assert.equal(refused.ok, false);
@@ -1675,6 +1675,8 @@ test("factory_escalate tier 3 raises a Decision Inbox card and moves the lane to
   const lane = await startLane(h, { worktree: false });
   const leader = leaderOf(lane);
   const tierOne = await h.engine.escalate(leader, {
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
     lane: lane.id, stage: "plan", tier: 1, title: "Small", question: "?", recommendation: "Decide it yourself.",
     options: [{ id: "a", label: "A", recommended: true }],
   });
@@ -1685,9 +1687,10 @@ test("factory_escalate tier 3 raises a Decision Inbox card and moves the lane to
     tier: 3,
     title: "Spec contradicts the code",
     question: "Which one wins?",
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
     recommendation: "Follow the code and note the spec gap.",
     options: [{ id: "spec", label: "Spec" }, { id: "code", label: "Code", recommended: true, detail: "Keep behaviour." }],
-    evidence: [{ kind: "diff", label: "The contradiction", path: "src/login.ts" }],
   });
   assert.equal(result.ok, true);
   assert.equal(result.tier, 3);
@@ -1701,11 +1704,16 @@ test("factory_escalate tier 3 raises a Decision Inbox card and moves the lane to
   assert.equal(card.impact.headline, "Spec contradicts the code");
   assert.equal(card.impact.detail, "Which one wins?");
   assert.equal(card.recommendation, "Follow the code and note the spec gap.");
+  assert.equal(card.whatChanged, "What changed.");
+  assert.equal(card.whyBlocked, "Why blocked.");
   assert.deepEqual(card.options.map((option) => [option.id, option.recommended]), [["spec", undefined], ["code", true]]);
-  assert.deepEqual(card.evidence, [{ kind: "diff", label: "The contradiction", path: "src/login.ts" }]);
+  assert.equal(card.questions.length, 1);
+  assert.deepEqual(card.questions[0]!.options.map((option) => option.label), ["Spec", "Code"]);
 
   // A second call on the lane that now waits on its card is stale, and a wrong tier is not allowed.
   const stale = await h.engine.escalate(leader, {
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
     lane: lane.id, stage: "plan", tier: 3, title: "Again", question: "Again?", recommendation: "No.",
     options: [{ id: "a", label: "A", recommended: true }],
   });
@@ -1722,6 +1730,8 @@ test("factory_escalate accepts the leader and a node subagent created for the cu
     tier: 3,
     title: "A node asks",
     question: "Which approach?",
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
     recommendation: "Approach A.",
     options: [{ id: "a", label: "A", recommended: true }, { id: "b", label: "B" }],
   };
@@ -1787,6 +1797,8 @@ test("factory_escalate tier 2 uses the Arena port for a winner, a split card, an
     tier: 2,
     title: "Two shapes",
     question: "Which shape?",
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
     recommendation: "Shape A is simpler.",
     options: [{ id: "a", label: "Shape A", recommended: true }, { id: "b", label: "Shape B" }],
   };
@@ -1847,6 +1859,8 @@ test("a tier-2 Arena winner re-enters a busy leader and reports its brief as que
     tier: 2,
     title: "Two shapes",
     question: "Which shape?",
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
     recommendation: "Shape A is simpler.",
     options: [{ id: "a", label: "Shape A", recommended: true }, { id: "b", label: "Shape B" }],
   });
@@ -1864,19 +1878,39 @@ test("a tier-2 Arena winner re-enters a busy leader and reports its brief as que
   assert.match(queued.text, /stage "plan", attempt 1/u);
 });
 
-test("factory_escalate refuses malformed options and evidence as invalid_request", async () => {
+test("factory_escalate refuses malformed options, questions and an action card with two questions as invalid_request", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: false });
   const leader = leaderOf(lane);
-  const base = { lane: lane.id, stage: "plan", tier: 3, title: "T", question: "Q", recommendation: "R" };
+  const base = { whatChanged: "What changed.", whyBlocked: "Why blocked.", lane: lane.id, stage: "plan", tier: 3, title: "T", question: "Q", recommendation: "R" };
   const noneRecommended = await h.engine.escalate(leader, { ...base, options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] });
   assert.equal(noneRecommended.code, "invalid_request");
   const twoRecommended = await h.engine.escalate(leader, { ...base, options: [{ id: "a", label: "A", recommended: true }, { id: "b", label: "B", recommended: true }] });
   assert.equal(twoRecommended.code, "invalid_request");
   const noOptions = await h.engine.escalate(leader, { ...base, options: [] });
   assert.equal(noOptions.code, "invalid_request");
-  const badEvidence = await h.engine.escalate(leader, { ...base, options: [{ id: "a", label: "A", recommended: true }], evidence: [{ kind: "video", label: "x" }] });
-  assert.equal(badEvidence.code, "invalid_request");
+  const tooManyQuestions = await h.engine.escalate(leader, {
+    ...base,
+    options: [{ id: "a", label: "A", recommended: true }],
+    questions: Array.from({ length: 9 }, (_, index) => ({ header: `Q${index}`, question: `Question ${index}?`, input: "text" })),
+  });
+  assert.equal(tooManyQuestions.code, "invalid_request");
+  const twoQuestions = [
+    { header: "First", question: "First?", input: "options", options: [{ label: "A" }, { label: "B" }] },
+    { header: "Second", question: "Second?", input: "text" },
+  ];
+  const actionWithTwo = await h.engine.escalate(leader, {
+    ...base,
+    options: [{ id: "a", label: "A", recommended: true, action: "merge" }, { id: "b", label: "B" }],
+    questions: twoQuestions,
+  });
+  assert.equal(actionWithTwo.code, "invalid_request");
+  const abortWithTwo = await h.engine.escalate(leader, {
+    ...base,
+    options: [{ id: "abort", label: "A", recommended: true }, { id: "b", label: "B" }],
+    questions: twoQuestions,
+  });
+  assert.equal(abortWithTwo.code, "invalid_request");
   assert.equal((await h.store.read()).decisions.length, 0);
 });
 
@@ -1900,6 +1934,8 @@ test("factory_escalate with no Arena port raises a tier-3 card carrying the esca
     now: h.now,
   });
   const result = await engine.escalate(leader, {
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
     lane: lane.id, stage: "plan", tier: 2, title: "A fork", question: "Which way?", recommendation: "Way A.",
     options: [{ id: "a", label: "Way A", recommended: true }, { id: "b", label: "Way B" }],
   });
@@ -2353,6 +2389,40 @@ test("answering the card a lane waits on resumes it, while a paused lane stays p
   assert.equal(h.prompts.length, promptsPaused);
 });
 
+test("answering a waiting card carries the structured answer into the leader's re-entry brief", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const card = await h.store.raiseDecision({
+    laneId: lane.id,
+    kind: "escalation",
+    impact: { headline: "Which scope?", detail: "Pick one." },
+    whatChanged: "Moved the retry loop behind a flag.",
+    whyBlocked: "The flag name changes the public config.",
+    recommendation: "Ship the flag as retry_enabled.",
+    questions: [
+      { header: "Scope", question: "Which scope?", multiSelect: true, input: "options", options: [{ label: "Api" }, { label: "Ui" }] },
+      { header: "Steer", question: "Anything else?", multiSelect: false, input: "text", options: [] },
+    ],
+    options: [{ id: "go", label: "Go", recommended: true }],
+  });
+  const promptsBefore = h.prompts.length;
+  const answered = await h.engine.answerDecision(card.id, {
+    answers: [
+      { header: "Scope", selected: ["Api", "Ui"] },
+      { header: "Steer", selected: [], custom: "Keep the flag name." },
+    ],
+  });
+  assert.equal(answered.lane.status, "running");
+  assert.equal(h.prompts.length, promptsBefore + 1, "the lane re-enters its leader with the answer");
+  const prompt = h.prompts[h.prompts.length - 1]!;
+  assert.match(prompt.text, /## Operator's answer to decision /u);
+  assert.match(prompt.text, /What changed: Moved the retry loop behind a flag\./u);
+  assert.match(prompt.text, /Why blocked: The flag name changes the public config\./u);
+  assert.match(prompt.text, /Recommended: Ship the flag as retry_enabled\./u);
+  assert.match(prompt.text, /Scope: selected Api, Ui/u);
+  assert.match(prompt.text, /Steer: typed "Keep the flag name\."/u);
+});
+
 test("answering the card a lane waits on reports a brief the port refused instead of swallowing it", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: false });
@@ -2677,6 +2747,8 @@ test("an escalation and recovery also collect the lane's follow-ups, and a faili
     tier: 3,
     title: "A question",
     question: "Which way?",
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
     recommendation: "Way A.",
     options: [{ id: "a", label: "Way A", recommended: true }, { id: "b", label: "Way B" }],
   });
@@ -2832,6 +2904,9 @@ async function raisePullRequestCard(
   action: "mark-ready" | "merge",
 ): Promise<{ id: string }> {
   return await h.store.raiseDecision({
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: lane.id,
     kind: "escalation",
     impact: { headline: "Merge the pull request?", detail: "The checks are green and the diff is the verified one." },
@@ -2935,6 +3010,9 @@ test("a card without a GitHub action runs nothing, and a lane with no pull reque
   const h = await setup();
   const lane = await startLane(h, { worktree: false });
   const plain = await h.store.raiseDecision({
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: lane.id,
     kind: "escalation",
     impact: { headline: "Use the helper?", detail: "Two shapes are defensible." },
@@ -2978,6 +3056,8 @@ test("factory_escalate carries an option's GitHub action onto the card and refus
     tier: 3,
     title: "Merge the pull request?",
     question: "The checks are green and the diff is the verified one. Merge it?",
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
     recommendation: "Answer the approving option: the gateway merges it on GitHub.",
   };
   const refused = await h.engine.escalate(leader, {

@@ -120,7 +120,9 @@ function card(id: string, laneId: string, patch: Partial<FactoryDecision> = {}):
     id, laneId, stageId: "verify", loop: 1, kind: "approval", priority: 10,
     header: { project: "hui", lane: `Lane ${laneId}`, stage: "verify", loop: 1 },
     impact: { headline: "Merges the branch", detail: "Ships the change" },
-    evidence: [], options: [{ id: "approve", label: "Approve", recommended: true }, { id: "reject", label: "Reject" }],
+    whatChanged: "Merged the branch.", whyBlocked: "Ships the change.", recommendation: "Merge it.",
+    questions: [{ header: "Decision", question: "Merge the branch?", multiSelect: false, input: "options", options: [{ label: "Approve" }, { label: "Reject" }] }],
+    options: [{ id: "approve", label: "Approve", recommended: true }, { id: "reject", label: "Reject" }],
     status: "open", createdAt: NOW, ...patch,
   };
 }
@@ -384,6 +386,31 @@ test("answering a card sends its payload once and merges the card and lane the g
   await h.controller.answerDecision("d1", { optionId: "  " });
   assert.equal(h.answer.calls.length, 1, "an answer with neither an option nor words sends nothing");
   assert.equal(h.controller.actionError, "Pick an option or type an answer.");
+});
+
+test("answering a card with structured questionnaire replies sends the answers payload", async () => {
+  const h = harness();
+  h.controller.refresh();
+  const open = card("d1", "l1");
+  h.state.calls[0]!.resolve(snapshot(1, { decisions: [open] }));
+  await flush();
+  const answering = h.controller.answerDecision("d1", {
+    answers: [
+      { header: " Scope ", selected: [" Api ", ""], custom: " note " },
+      { header: "Blank", selected: [], custom: " " },
+    ],
+  });
+  assert.equal(h.answer.calls.length, 1);
+  const request = arg<FactoryAnswerDecisionRequest>(h.answer.calls[0]!, 1);
+  assert.deepEqual(request.answers, [{ header: "Scope", selected: ["Api"], custom: "note" }]);
+  assert.equal(request.optionId, undefined);
+  assert.equal(request.text, undefined);
+  assert.match(String(request.requestId), /\S/u);
+  const answered: FactoryDecision = { ...open, status: "answered", answer: { answers: request.answers, answeredAt: NOW } };
+  h.answer.calls[0]!.resolve({ decision: answered, lane: lane("l1", { status: "running" }) });
+  await answering;
+  assert.equal(h.controller.decisions[0]!.status, "answered");
+  assert.deepEqual(h.controller.decisions[0]!.answer?.answers, [{ header: "Scope", selected: ["Api"], custom: "note" }]);
 });
 
 test("a resend of the same answer reuses its request id, a different answer gets its own, and a failure keeps its sentence", async () => {

@@ -181,6 +181,56 @@ test("corrupt JSON reads empty, and the next write preserves the file before wri
   }
 });
 
+test("a legacy decision reads normalized into the three-part brief, a derived question and preview fields without rewriting the ledger", async () => {
+  const legacy = {
+    id: "legacy-1",
+    laneId: "lane-1",
+    stageId: "verify",
+    loop: 2,
+    kind: "review",
+    priority: 10,
+    risk: "high",
+    confidence: 0.42,
+    fields: [{ label: "Amount", value: [{ text: "$10", note: "guess" }] }],
+    steps: [{ title: "Do the thing" }],
+    sources: ["somewhere"],
+    header: { project: "hui", lane: "Old lane", stage: "verify", loop: 2 },
+    impact: { headline: "Old headline", detail: "Old detail" },
+    evidence: [
+      { kind: "screenshot", label: "Inbox after merge", href: "data:image/png;base64,AAAA" },
+      { kind: "diff", label: "store.diff", summary: "+10 -2" },
+    ],
+    body: ["Plain ", { text: "flagged", note: "why" }],
+    files: [{ path: "src/a.ts", added: 2, flags: [{ line: 2, note: "why" }] }],
+    options: [
+      { id: "b", label: "Candidate B", description: "Keeps both readers", recommended: true, previewHtml: "<p>B</p>" },
+      { id: "a", label: "Candidate A", description: "Cuts over" },
+    ],
+    status: "answered",
+    answer: { optionId: "b", text: "Go with B", answeredAt: "2026-01-01T00:00:00.000Z", requestId: "r1" },
+    createdAt: "2026-01-01T00:00:00.000Z",
+  };
+  const raw = JSON.stringify({ version: FACTORY_STATE_VERSION, revision: 3, lanes: [], decisions: [legacy], artifacts: [], followups: [], drafts: [], groupBindings: {} });
+  const state = parseFactoryState(raw);
+  const decision = state.decisions[0]!;
+  assert.equal(decision.whatChanged, "Old headline");
+  assert.equal(decision.whyBlocked, "Old detail");
+  assert.equal(decision.recommendation, "Recommended: Candidate B", "a legacy recommendation falls back to the recommended option");
+  assert.equal(decision.questions.length, 1);
+  assert.equal(decision.questions[0]!.question, "Old headline");
+  assert.deepEqual(decision.questions[0]!.options.map((option) => option.label), ["Candidate B", "Candidate A"]);
+  assert.equal(decision.questions[0]!.options[0]!.previewHtml, "<p>B</p>");
+  assert.equal(decision.previewImage, "data:image/png;base64,AAAA", "a legacy screenshot becomes the shared image preview");
+  assert.match(decision.preview ?? "", /- \*\*store\.diff\*\*: \+10 -2/u, "legacy evidence summaries become shared Markdown proof");
+  assert.equal(decision.body, "Plain flagged", "legacy flagged segments flatten to text");
+  assert.deepEqual(decision.files, [{ path: "src/a.ts", added: 2 }], "retired file flags are dropped");
+  assert.deepEqual(decision.answer, { optionId: "b", text: "Go with B", answeredAt: "2026-01-01T00:00:00.000Z", requestId: "r1" });
+  for (const retired of ["confidence", "fields", "steps", "sources", "evidence"]) {
+    assert.equal(retired in decision, false, `${retired} is retired from the published card`);
+  }
+  assert.equal(raw.includes("confidence"), true, "the stored ledger text is untouched; normalization is read-path only");
+});
+
 test("a ledger written by another version is preserved on the next write too, and a missing file has none", async () => {
   const { dir, file, cleanup } = await workspace();
   try {
@@ -249,6 +299,9 @@ test("subscribers see the committed state and the transition's events, and unsub
     assert.equal(seen[0]!.state.lanes[0]!.id, lane.id);
 
     const decision = await store.raiseDecision({
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
       laneId: lane.id,
       impact: { headline: "Approve", detail: "Waiting for the operator." },
       options: [{ id: "go", label: "Go" }],
@@ -528,6 +581,9 @@ test("a transition that emitted nothing and changed nothing writes nothing and k
     const store = new FactoryStore({ file, ...clock() });
     const lane = await store.createLane(laneInput("Idempotent lane"));
     const decision = await store.raiseDecision({
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
       laneId: lane.id,
       impact: { headline: "Pick", detail: "Pick one." },
       options: [{ id: "go", label: "Go" }],
@@ -595,6 +651,9 @@ test("the store keeps the artifact and decision caps however many a caller recor
       const events = [];
       for (let index = 0; index < 210; index += 1) {
         const raised = raiseDecision(state, {
+          whatChanged: "What changed.",
+          whyBlocked: "Why blocked.",
+          recommendation: "Recommended.",
           laneId: lane.id,
           impact: { headline: `Card ${index}`, detail: "Answer me." },
           options: [{ id: "go", label: "Go" }],

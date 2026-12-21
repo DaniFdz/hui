@@ -1,34 +1,37 @@
 /**
- * The Control Room's Decisions section: wraps `<hui-factory-review-center>` (AffectUI Review Center port) with the
- * open and settled decision lists already filtered by the active project pill.
+ * The Control Room's Decisions section: hosts `<hui-factory-review-center>`, the questionnaire-backed Decisions card,
+ * over the open decisions already narrowed by the active project pill. Settled history lives in each lane's detail
+ * timeline, not here.
  */
 import { html, type TemplateResult } from "lit";
 import type { FactoryDecision } from "../api/schema/factory.ts";
+import type { ReviewCommitAnswer } from "../lib/factory/review-center.ts";
 import "../components/factory-review-center.ts";
 
 export type FactoryInboxHandlers = {
-  /** Commits an answered card to the gateway once the Review Center's undo window finishes. */
-  onAnswer: (decisionId: string, answer: { optionId?: string; text?: string }) => void;
+  /** Commits an answered card to the gateway once the Decisions card's 5-second undo window finishes. */
+  onAnswer: (decisionId: string, answer: ReviewCommitAnswer) => void;
+  /** Opens the lane a decision belongs to, from the card's header link. */
+  onOpenLane?: (laneId: string) => void;
 };
 
 export type FactoryInboxProps = {
   /** Open decisions, already narrowed by the project filter. */
   decisions: readonly FactoryDecision[];
-  /** Settled decisions, used to seed the Review Center's reviewed progress counter. */
-  settled: readonly FactoryDecision[];
   busyDecisionIds: ReadonlySet<string>;
   onAnswer: FactoryInboxHandlers["onAnswer"];
+  onOpenLane?: FactoryInboxHandlers["onOpenLane"];
 };
 
-/** The Decisions section rendered as AffectUI's Review Center. */
+/** The Decisions section: one open card at a time, answered through the shared questionnaire. */
 export function renderFactoryInbox(props: FactoryInboxProps): TemplateResult {
   return html`<section class="factory-inbox" data-testid="factory-inbox">
     <hui-factory-review-center
       .title=${"Decisions"}
       .decisions=${props.decisions}
-      .reviewed=${props.settled.length}
       .busyIds=${props.busyDecisionIds}
       .onCommitAnswer=${props.onAnswer}
+      .onOpenLane=${props.onOpenLane}
     ></hui-factory-review-center>
   </section>`;
 }

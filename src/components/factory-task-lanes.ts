@@ -8,10 +8,10 @@
  */
 import { html, nothing, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
-import type { FactoryDecision, FactoryLaneSummary } from "../api/schema/factory.ts";
+import type { FactoryDecision, FactoryDecisionAnswerEntry, FactoryLaneSummary } from "../api/schema/factory.ts";
 import { HuiElement } from "../lit/hui-element.ts";
 import { buildTaskLanes, formatUsd, type TaskLaneBlock, type TaskLaneRow } from "../lib/factory/task-lanes.ts";
-import { buildApproveAnswer, buildRejectAnswer } from "../lib/factory/review-center.ts";
+import { buildDecisionOptionAnswer, primaryApproveOption, primaryRejectOption } from "../lib/factory/review-center.ts";
 import { formatLoopDuration } from "../lib/factory/agent-loop.ts";
 import { prefersReducedMotion } from "../lib/motion.ts";
 
@@ -51,7 +51,7 @@ export class FactoryTaskLanesElement extends HuiElement {
   @property({ attribute: false }) now: number | undefined = undefined;
   @property({ attribute: false }) onOpenLane?: (laneId: string) => void;
   @property({ attribute: false }) onOpenNewLane?: () => void;
-  @property({ attribute: false }) onAnswerDecision?: (decisionId: string, answer: { optionId?: string; text?: string }) => void;
+  @property({ attribute: false }) onAnswerDecision?: (decisionId: string, answer: { optionId?: string; text?: string; answers?: FactoryDecisionAnswerEntry[] }) => void;
 
   @state() private clock = Date.now();
   @state() private openBlockId = "";
@@ -90,6 +90,8 @@ export class FactoryTaskLanesElement extends HuiElement {
     const duration = formatLoopDuration(block.durationMs);
 
     if (block.status === "waiting" && decision) {
+      const approve = primaryApproveOption(decision);
+      const reject = primaryRejectOption(decision);
       return html`<div class="factory-tl__popover factory-tl__popover--decision" role="dialog"
         aria-label=${`Decision for ${row.title}`} data-testid="factory-tl-decision-popover"
         @click=${(e: Event) => e.stopPropagation()}>
@@ -100,14 +102,16 @@ export class FactoryTaskLanesElement extends HuiElement {
         <p class="factory-tl__popover-title">${decision.impact.headline}</p>
         ${decision.impact.detail ? html`<p class="factory-tl__popover-summary">${decision.impact.detail}</p>` : nothing}
         <div class="factory-tl__popover-actions">
-          <button type="button" class="btn btn--sm primary" data-testid="factory-tl-approve" ?disabled=${busy}
+          <button type="button" class="btn btn--sm primary" data-testid="factory-tl-approve" ?disabled=${busy || !approve}
             @click=${() => {
-              this.onAnswerDecision?.(decision.id, buildApproveAnswer(decision));
+              const answer = approve ? buildDecisionOptionAnswer(decision, approve.id) : undefined;
+              if (answer) this.onAnswerDecision?.(decision.id, answer);
               this.openBlockId = "";
             }}>Approve</button>
-          <button type="button" class="btn btn--sm" data-testid="factory-tl-reject" ?disabled=${busy}
+          <button type="button" class="btn btn--sm" data-testid="factory-tl-reject" ?disabled=${busy || !reject}
             @click=${() => {
-              this.onAnswerDecision?.(decision.id, buildRejectAnswer(decision, "Needs rework"));
+              const answer = reject ? buildDecisionOptionAnswer(decision, reject.id) : undefined;
+              if (answer) this.onAnswerDecision?.(decision.id, answer);
               this.openBlockId = "";
             }}>Reject</button>
           <button type="button" class="btn btn--sm btn--ghost" @click=${() => {

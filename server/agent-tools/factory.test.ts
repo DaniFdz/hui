@@ -254,7 +254,9 @@ test("the extension declares the five Factory tools with their prompts and param
   const verdictSchema = tools.find((each) => each.name === "factory_advance")!.parameters as { required?: string[] };
   assert.ok(verdictSchema.required?.includes("reason"), "factory_advance requires reason");
   const escalateSchema = tools.find((each) => each.name === "factory_escalate")!.parameters as { required?: string[] };
-  for (const field of ["tier", "title", "question", "options", "recommendation"]) {
+  for (const field of ["tier", "title", "question", "options", "recommendation", "whatChanged", "whyBlocked"]) {
     assert.ok(escalateSchema.required?.includes(field), `factory_escalate requires ${field}`);
   }
+  const questionsSchema = (escalateSchema as { properties?: Record<string, { maxItems?: number }> }).properties?.["questions"];
+  assert.equal(questionsSchema?.maxItems, 8, "factory_escalate accepts at most 8 questions");
 });

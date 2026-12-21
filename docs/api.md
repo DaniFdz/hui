@@ -2007,23 +2007,34 @@ a one-line reason — lives only in the lane ledger (`verdicts`), never in the n
 the Leader decided are always distinguishable. The advance gate reads graph legality (the lane is running, the stage is
 the one in hand) and the manifest's shape, never whether an artifact happens to be there.
 
-**Decisions** are cards the operator answers. A card carries its header (project, lane, stage, loop), its impact
-(headline and detail), bounded evidence, its options, whether it takes free text, and its status (`open`, `answered` or
-`dismissed`). An option may carry its own visual proof for a tier 2 choice: `previewHtml` (at most 4096 characters),
-`metrics` (at most 12 name/value pairs, each value a string or a number), `diffSize`, `openRisk` and `artifactIds` (at
-most 20), so the operator compares two rendered options instead of two paragraphs. An option may also carry
-`action: "mark-ready" | "merge"`: answering it makes the gateway do that write on the lane's pull request (see
-`POST /__hui/factory/decisions/:id/answer`). A metric name that would reach an
-object's prototype instead of becoming an entry of its own (`__proto__`, `constructor`, `prototype`) is refused rather
-than dropped, so the numbers the card draws are never silently short. A lane waiting on a card is
-`waiting_decision`; a card answered mid-attempt re-arms its waiting stage run, while a card raised after its pass
-settled (a spent loop budget) starts the stage's next attempt. An escalation's `abort` option closes
-the lane instead of resuming it, through the same worktree guard the close route runs, dismissing the cards it left
-open: a dirty or unpushed checkout refuses it with 409 and leaves the lane open, while a safe abort removes the checkout
-and keeps the branch of a lane that opened no pull request. The queue order is every open card first by priority
-(highest first) then oldest first, followed by the settled ones newest first. An answer is `{ optionId?, text?,
-requestId? }`; a resend of the same `requestId` or the same choice is idempotent and a different answer to an already
-answered card is refused with 409. A caller that sends a `requestId` makes its retries safe through a lost response.
+**Decisions** are questionnaire-backed cards the operator answers. Each card carries its header (project, lane,
+stage, loop), its impact (headline and detail), a strict three-part brief — `whatChanged`, `whyBlocked` and
+`recommendation` (none clipped by a hard length cap) — 1–8 structured `questions` (`options` with optional
+`multiSelect`, `slider` over a numeric range, or long `text`), its answer `options`, optional decision-level shared
+proof, whether it takes free text, and its status (`open`, `answered` or `dismissed`). The shared
+`<hui-questionnaire-card>` draws the questions stepped one at a time and always keeps its free-text row enabled on an
+options question. An option (and a question option, or the decision's shared proof) may carry preview fields —
+`preview` Markdown, `previewHtml` sandboxed HTML, `previewImage` a screenshot, `previewVideo` an inline video, and
+`previewMermaid` diagram source — each at most 4096 characters; an option may also carry `metrics` (at most 12
+name/value pairs, each value a string or a number), `diffSize`, `openRisk` and `artifactIds` (at most 20), so the
+operator compares rendered options instead of paragraphs. The decision's shared proof shows by default and an active
+option's own preview replaces it on hover, focus or selection. An option may carry `action: "mark-ready" | "merge"`:
+answering it makes the gateway do that write on the lane's pull request (see
+`POST /__hui/factory/decisions/:id/answer`); a card whose options carry an action or `abort` takes exactly one
+question. A metric name that would reach an object's prototype instead of becoming an entry of its own (`__proto__`,
+`constructor`, `prototype`) is refused rather than dropped, so the numbers the card draws are never silently short. A
+lane waiting on a card is `waiting_decision`; a card answered mid-attempt re-arms its waiting stage run, while a card
+raised after its pass settled (a spent loop budget) starts the stage's next attempt. An escalation's `abort` option
+closes the lane instead of resuming it, through the same worktree guard the close route runs, dismissing the cards it
+left open: a dirty or unpushed checkout refuses it with 409 and leaves the lane open, while a safe abort removes the
+checkout and keeps the branch of a lane that opened no pull request. The queue order is every open card first by
+priority (highest first) then oldest first, followed by the settled ones newest first. An answer is `{ answers?,
+optionId?, text?, requestId? }`, where `answers` is the structured list of `{ header, selected, custom? }` entries
+from the questionnaire; a single-question options card also maps its selected label onto the matching `optionId`.
+A resend of the same `requestId` or the same choice is idempotent and a different answer to an already answered card
+is refused with 409. A caller that sends a `requestId` makes its retries safe through a lost response. An older
+stored decision is normalized on read into the three brief fields, a derived question and preview fields; the stored
+ledger itself is never rewritten.
 
 **Follow-ups** are work a node saw that belongs to a later lane: it records the title, the problem, a severity and the
 files, the follow-up inherits its lane's group, and nothing is done about it in this lane. Recording the same title on
@@ -2225,14 +2236,17 @@ Every decision card the ledger holds, in the queue's own order: `{ decisions }`,
 
 ### `POST /__hui/factory/decisions/:id/answer`
 
-Answer one decision card: `{ optionId?, text?, requestId? }`, with at least one of `optionId` or `text` (trimmed).
-Answers `{ decision, lane, delivery? }`: the answered card and its lane, back to `running` when the card was the one it
-waited on, or `closed` when an escalation was answered with its `abort` option, which also dismisses the lane's other
-open cards. `delivery` is `{ delivered, sessionId?, error? }` and says what carrying the answer into the lane's leader
-conversation did: a card the lane waited on re-enters the leader with a fresh stage brief (`sessionId` naming the leader
-conversation, `error` saying why a brief no conversation would take was noted in the lane instead), and any other card
-whose choice was delivered as one `[hui: factory decision <id>] <choice>` message reports that message's delivery. An
-answer that starts nothing (a closing lane, a paused one, a card answered again) carries no `delivery`.
+Answer one decision card: `{ answers?, optionId?, text?, requestId? }`, with at least one structured answer,
+`optionId` or `text`. `answers` carries the questionnaire replies as `{ header, selected, custom? }` entries; a
+single-question options reply also resolves its `optionId` from the matching option label. Answers
+`{ decision, lane, delivery? }`: the answered card and its lane, back to `running` when the card was the one it waited
+on, or `closed` when an escalation was answered with its `abort` option, which also dismisses the lane's other open
+cards. `delivery` is `{ delivered, sessionId?, error? }` and says what carrying the answer into the lane's leader
+conversation did: a card the lane waited on re-enters the leader with a fresh stage brief carrying the persisted
+structured answer (`sessionId` naming the leader conversation, `error` saying why a brief no conversation would take
+was noted in the lane instead), and any other card whose choice was delivered as one
+`[hui: factory decision <id>] <choice>` message reports that message's delivery. An answer that starts nothing (a
+closing lane, a paused one, a card answered again) carries no `delivery`.
 An `abort` closes the lane through the same worktree guard as the close route: a dirty or unpushed checkout answers 409
 `{ error, code: "worktree-risk", risks, worktree }` with the lane left open and its tier-3 card raised, and a safe
 close removes the checkout, keeping the branch of a lane that opened no pull request. Like the close route it archives
@@ -2242,7 +2256,7 @@ left unarchived` lane note. The answer carries `{ decision, lane }` only, not th
 cleanup that fails after the close committed is recorded as a
 `Lane worktree left behind` lane note naming the checkout and the reason. A resend of the same `requestId`
 or the same choice returns the recorded answer unchanged; a different answer to an already answered card is 409 and an
-unknown decision is 404. A body with neither field, or one naming an option the card does not offer, is 400, and
+unknown decision is 404. A body with no answer field, or one naming an option the card does not offer, is 400, and
 answering a dismissed card is 409.
 
 An option of the card may carry `action: "mark-ready" | "merge"`. Answering that option runs the write on the lane's
@@ -2358,7 +2372,7 @@ result carrying the code and the message.
 | `factory_advance` | `{ lane, stage, reason }` | Records the lane leader's `advance` verdict — that the current node's attempt passed — and commits the node's work, so `HEAD` is a known commit. Verifies that the caller leads the lane, that `stage` is the lane's current running stage and that the graph allows an advance from it, and validates the attempt's `state.yaml` against the manifest schema; it never re-judges the evidence the leader read and never refuses an advance for a missing artifact. The verdict and the stage's completion commit in one store write. Answers `{ laneId, stageId, verdict, commit, nextStage?, nextAttempt?, nextBrief?, laneStatus }`, where `nextBrief` is `{ delivered, delivery?, error? }` for the next stage's brief: `delivered` says whether the leader took it, `delivery` is `sent` when the conversation ran it at once and `queued` when it went behind the leader's own streaming turn, and `error` says why a brief nothing could take was noted in the lane instead |
 | `factory_loop_back` | `{ lane, stage, reason }` | Records the `loop_back` verdict: verifies the stage's `loop_to` arc and its budget, counts the arc in the ledger and opens a fresh attempt at the target stage from the commit the last settle left, all in one store write with the verdict. At `max_retries` it is refused with `budget_spent` and the gateway raises a Decision Inbox card straight away, recording no verdict for the arc that was never taken, with no extra attempt and no Arena. Answers `{ laneId, from, to, attempt, verdict, loop: { count, max }, nextBrief }` with the target brief's `{ delivered, delivery?, error? }` as `factory_advance` reports it |
 | `factory_record_artifact` | `{ lane, stage, kind, label, path?, href?, text? }` — `kind` is one of `spec`, `diff`, `log`, `screenshot`, `note` or `pr` | Records an artifact the leader itself produced or measured against the lane's current attempt, such as an Arena comparison: copies or measures it, records it against that attempt, and refuses a `path` that does not sit inside the lane's checkout (its worktree, or the group's directory when `worktree: false`) with `artifact_outside_checkout`. A tier-1 decision is recorded as a `note`. A `screenshot` artifact recorded from a local `path` with no `href` is staged once into HUI's presented-media store and its `/__hui/media/…` URL recorded as the `href` (a staging failure keeps the path alone), and the leader-conversation mirror reuses that staged item by its URL instead of staging a second copy — a ledger screenshot with no staged `href` still mirrors by staging its path. Answers `{ laneId, artifactId, kind, path?, shepherd? }`, and a `pr` artifact whose `href` is a GitHub pull request URL also makes sure the lane has its detached shepherd watcher. A recorded artifact is mirrored best-effort into the lane leader conversation's ArtifactStore under id `factory-<artifact id>` while `labs.factory` is on, once the lane has a `leaderSessionId`, and only while that conversation is under its 30-artifact cap — a later record is skipped rather than a failed call; the factory ledger stays the source of truth, and the mirror adds no field to any payload |
-| `factory_escalate` | `{ lane, stage, tier, title, question, options, recommendation, evidence? }` — `tier` is `2` or `3`; `options` is a non-empty array of `{ id, label, detail?, recommended?, proof?, action? }` with exactly one option carrying `recommended: true` and `action` one of `mark-ready` or `merge`, the GitHub write answering that option performs; `evidence` is a list of `{ kind, label, summary?, href?, path?, optionId?, recommended? }` over `diff`, `screenshot`, `arena-option` and `preview` | Callable by the lane's leader **and** by a node subagent of the lane's current attempt: a subagent's call bubbles to the leader, which resolves it or forwards it. A tier-2 call runs an Arena (`server/factory/arena.ts`): a clear winner is applied to the lane's checkout and recorded as a note, a split raises a tier-3 card whose options carry the candidates' own proof, and an Arena that cannot run falls back to the same card. A tier-3 call raises a Decision Inbox card and moves the lane to `waiting_decision`. Answers `{ tier, winner?, artifactId?, decisionId?, laneStatus }`, with the tier-2 winner's re-entry brief reported as `nextBrief: { delivered, delivery?, error? }` |
+| `factory_escalate` | `{ lane, stage, tier, title, question, whatChanged, whyBlocked, recommendation, questions?, options }` — `tier` is `2` or `3`; `whatChanged`, `whyBlocked` and `recommendation` are the required three-part brief with no hard length cap; `options` is a non-empty array of `{ id, label, description?, recommended?, preview?, previewHtml?, previewImage?, previewVideo?, previewMermaid?, action? }` with exactly one option carrying `recommended: true` and `action` one of `mark-ready` or `merge`, the GitHub write answering that option performs; `questions` is 1–8 stepped questions (`{ header, question, input, options?, multiSelect?, min?, max?, step?, unit?, placeholder? }`), kept as small as possible — ideally one. Any card whose options carry an action or `abort` takes exactly one question | Callable by the lane's leader **and** by a node subagent of the lane's current attempt: a subagent's call bubbles to the leader, which resolves it or forwards it. A tier-2 call runs an Arena (`server/factory/arena.ts`): a clear winner is applied to the lane's checkout and recorded as a note, a split raises a tier-3 card whose options carry the candidates' own proof, and an Arena that cannot run falls back to the same card. A tier-3 call raises a Decision Inbox card and moves the lane to `waiting_decision`. Answers `{ tier, winner?, artifactId?, decisionId?, laneStatus }`, with the tier-2 winner's re-entry brief reported as `nextBrief: { delivered, delivery?, error? }` |
 | `factory_dispatch` | `{ title, spec, group?, pipeline?, pool? }` — `title` at most 200 characters, `spec` at most 16000 | Writes one pending draft through the store and answers `{ ok, draftId, title, group, pipeline?, pool?, status: "pending", message }` telling the model nothing has started. It never starts a lane, a worktree or a worker; the draft appears in the Control Room's Pending drafts list (`GET /__hui/factory/state`), where the operator can review and confirm it with `POST /__hui/factory/lanes` or drop it with `POST /__hui/factory/drafts/:id/dismiss`. Refused with `factory_disabled` while Settings → Labs holds `labs.factory` off, and refused with `invalid_request` for an empty field or one over its bound |
 
 The refusal codes, each of which is a settled result the model reads as `code: message`: `unknown_lane` (no lane has

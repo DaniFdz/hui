@@ -258,7 +258,17 @@ export const SessionList = Type.Object({ revision: Type.Number(), groups: Type.A
 export type SessionList = Static<typeof SessionList>;
 
 export const QuestionnaireOption = Type.Object({
-  label: Type.String(), description: Type.String(), preview: Type.Optional(Type.String()), previewHtml: Type.Optional(Type.String()),
+  label: Type.String(), description: Type.String(),
+  /** Markdown proof shown beside the question. */
+  preview: Type.Optional(Type.String()),
+  /** A self-contained HTML fragment drawn in the widget sandbox. */
+  previewHtml: Type.Optional(Type.String()),
+  /** A screenshot or image, drawn zoomable. */
+  previewImage: Type.Optional(Type.String()),
+  /** A video, playable inline. */
+  previewVideo: Type.Optional(Type.String()),
+  /** Mermaid diagram source, drawn as a graph. */
+  previewMermaid: Type.Optional(Type.String()),
 }, { $id: "QuestionnaireOption" });
 export type QuestionnaireOption = Static<typeof QuestionnaireOption>;
 

@@ -1,6 +1,6 @@
 /**
  * HUI's `ask_user_question` card, the transcript's last row while a question
- * waits: up to four questions one at a time, stepped like ChatGPT's
+ * waits: one to eight questions one at a time, stepped like ChatGPT's
  * questionnaire (a segmented progress bar, "Step 1 of 4", Back and Next in a
  * sticky footer). A question takes options (radios, or checkboxes for a
  * multi-select question) with a free-text row and, when options carry one, a
@@ -28,6 +28,7 @@ import { markdownBlocks } from "../lib/markdown/blocks.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 import type { QuestionResponse, RuntimeQuestion } from "../api/sessions.ts";
 import type { QuestionnaireOption, QuestionnaireQuestion } from "../api/schema/sessions.ts";
+import { questionnairePreview, type QuestionnairePreview, type QuestionnairePreviewFields } from "../lib/questionnaire-preview.ts";
 import type { SliderChange } from "./ui-sdk/slider.ts";
 import "./widget-card.ts";
 // Registers `<hui-slider>`, HUI's slider: the SDK's where the browser supports it, HUI's own native range below it.
@@ -37,13 +38,11 @@ loadViewAssets(() => import("../styles/questionnaire-card.css"));
 
 type Draft = { selected: string[]; custom: string; customChosen: boolean; slider: number; text: string };
 
-type OptionPreview = { kind: "markdown" | "html"; value: string };
+type OptionPreview = QuestionnairePreview;
 
-/** The preview an option offers: its HTML mockup, else its Markdown. */
-export function optionPreview(option: QuestionnaireOption | undefined): OptionPreview | undefined {
-  if (option?.previewHtml) return { kind: "html", value: option.previewHtml };
-  if (option?.preview) return { kind: "markdown", value: option.preview };
-  return undefined;
+/** The preview an option offers: its richest proof field (image, video, Mermaid, sandboxed HTML or Markdown). */
+export function optionPreview(option: QuestionnaireOption | QuestionnairePreviewFields | undefined): OptionPreview | undefined {
+  return questionnairePreview(option);
 }
 
 const emptyDraft = (question: QuestionnaireQuestion | undefined): Draft => ({
@@ -53,6 +52,31 @@ const emptyDraft = (question: QuestionnaireQuestion | undefined): Draft => ({
   slider: question?.input === "slider" ? sliderStart(question) : 0,
   text: "",
 });
+
+/** An answer the card was handed to restore: the labels it had picked and any text it had typed. */
+export type QuestionnaireInitialAnswer = { selected: readonly string[]; custom?: string };
+
+/** A restored answer's draft for one question: picks back in their rows, typed text back in its field. */
+function restoredDraft(question: QuestionnaireQuestion, answer: QuestionnaireInitialAnswer | undefined): Draft {
+  const base = emptyDraft(question);
+  if (!answer) return base;
+  const custom = answer.custom ?? "";
+  if (question.input === "text") return { ...base, text: custom || answer.selected[0] || "" };
+  if (question.input === "slider") {
+    const value = Number(custom || answer.selected[0]);
+    return { ...base, slider: Number.isFinite(value) ? value : base.slider };
+  }
+  const labels = new Set(question.options.map((option) => option.label));
+  const known = answer.selected.filter((label) => labels.has(label));
+  const unknown = answer.selected.filter((label) => !labels.has(label)).join(", ");
+  const typed = custom || unknown;
+  return {
+    ...base,
+    selected: question.multiSelect ? known : known.slice(0, 1),
+    custom: typed,
+    customChosen: typed.trim() !== "",
+  };
+}
 
 /** Where a slider starts: the middle of its range, on a step, like a neutral default. */
 function sliderStart(question: QuestionnaireQuestion): number {
@@ -116,6 +140,8 @@ export class QuestionnaireCard extends HuiElement {
   static override properties = {
     prompt: { attribute: false },
     onAnswer: { attribute: false },
+    sharedPreview: { attribute: false },
+    initialAnswers: { attribute: false },
     idPrefix: {},
     step: { state: true },
     drafts: { state: true },
@@ -125,6 +151,10 @@ export class QuestionnaireCard extends HuiElement {
   };
   declare prompt: RuntimeQuestion;
   declare onAnswer: (answer: QuestionResponse) => void;
+  /** Decision-level shared proof shown when the active option carries no preview of its own. */
+  declare sharedPreview: QuestionnairePreviewFields | undefined;
+  /** Answers to restore when the card opens again after an undo. */
+  declare initialAnswers: readonly QuestionnaireInitialAnswer[] | undefined;
   /** The answer is sent: the card confirms it, then the stylesheet folds it away. */
   declare resolved: boolean;
   /** Unique within the page: two panes can show a card each. */
@@ -149,6 +179,8 @@ export class QuestionnaireCard extends HuiElement {
   constructor() {
     super();
     this.onAnswer = () => {};
+    this.sharedPreview = undefined;
+    this.initialAnswers = undefined;
     this.idPrefix = "questionnaire";
     this.step = 0;
     this.drafts = [];
@@ -179,8 +211,14 @@ export class QuestionnaireCard extends HuiElement {
     if (this.prompt.id === this.#promptId) return;
     this.#promptId = this.prompt.id;
     this.step = 0;
-    this.drafts = this.questions.map(emptyDraft);
-    this.previewed = this.questions.map((question) => Math.max(0, question.options.findIndex((option) => optionPreview(option))));
+    this.drafts = this.questions.map((question, index) => restoredDraft(question, this.initialAnswers?.[index]));
+    const hasShared = questionnairePreview(this.sharedPreview) !== undefined;
+    this.previewed = this.questions.map((question, index) => {
+      const selected = this.drafts[index]?.selected[0];
+      const picked = selected === undefined ? -1 : question.options.findIndex((option) => option.label === selected);
+      if (picked >= 0) return picked;
+      return hasShared ? -1 : Math.max(0, question.options.findIndex((option) => optionPreview(option)));
+    });
     // A new call's questions open in full: only this card's operator folds it.
     this.collapsed = false;
     this.#cancelled = false;
@@ -375,8 +413,13 @@ export class QuestionnaireCard extends HuiElement {
     const draft = this.drafts[this.step] ?? emptyDraft(question);
     const multi = question.multiSelect;
     const last = this.step === questions.length - 1;
-    const previewOption = question.input === "options" ? question.options[this.previewed[this.step] ?? 0] : undefined;
-    const preview = question.input === "options" ? optionPreview(previewOption) : undefined;
+    const previewIndex = this.previewed[this.step] ?? -1;
+    const previewOption = question.input === "options" && previewIndex >= 0 ? question.options[previewIndex] : undefined;
+    const optionOwn = question.input === "options" ? optionPreview(previewOption) : undefined;
+    const preview = optionOwn ?? questionnairePreview(this.sharedPreview);
+    const previewTitle = optionOwn && previewOption ? previewOption.label : question.header;
+    const previewNode = this.#renderPreview(preview, previewTitle);
+    const answerBody = question.input === "slider" ? this.#renderSlider(question, draft) : question.input === "text" ? this.#renderText(question, draft) : undefined;
     const focusIndex = Math.max(0, question.options.findIndex((option) => draft.selected.includes(option.label)));
     const customOn = draft.customChosen && draft.custom.trim() !== "";
     return html`<form class="session-question-card chat-question-panel questionnaire-card" data-testid="question-card" aria-labelledby=${titleId}
@@ -398,7 +441,7 @@ export class QuestionnaireCard extends HuiElement {
         <span id=${titleId} class="chat-question-panel__prompt">${question.question}</span>
       </div>
       ${multi ? html`<div class="questionnaire-card__hint">Choose all that apply.</div>` : nothing}
-      ${question.input === "slider" ? this.#renderSlider(question, draft) : question.input === "text" ? this.#renderText(question, draft) : html`
+      ${answerBody !== undefined ? (previewNode ? html`<div class="questionnaire-card__body questionnaire-card__body--preview">${answerBody}${previewNode}</div>` : answerBody) : html`
       <div class="questionnaire-card__body ${preview ? "questionnaire-card__body--preview" : ""}">
         <div class="chat-question-panel__options questionnaire-card__options" role=${multi ? "group" : "radiogroup"} aria-labelledby=${titleId}>
           ${question.options.map((option, index) => {
@@ -416,7 +459,7 @@ export class QuestionnaireCard extends HuiElement {
           })}
           <label data-row class="chat-question-panel__option chat-question-panel__option--other ${customOn ? "chat-question-panel__option--selected" : ""}">
             <span class="chat-question-panel__option-marker" aria-hidden="true">${customOn ? "✓" : ""}</span>
-            <input type="text" class="chat-question-panel__other" maxlength="4000" placeholder="Type something…" aria-label="Your own answer"
+            <input type="text" class="chat-question-panel__other" data-testid="question-free-text" maxlength="4000" placeholder="Type something…" aria-label="Your own answer"
               .value=${live(draft.custom)}
               @input=${(event: Event) => {
                 const value = (event.currentTarget as HTMLInputElement).value;
@@ -425,13 +468,7 @@ export class QuestionnaireCard extends HuiElement {
             <kbd>${question.options.length + 1}</kbd>
           </label>
         </div>
-        ${preview?.kind === "html"
-          ? html`<div class="questionnaire-card__preview questionnaire-card__preview--widget" aria-label="Preview" role="region">
-              <hui-widget-card compact .widgetTitle=${`${previewOption?.label ?? question.header} preview`} .code=${preview.value}></hui-widget-card>
-            </div>`
-          : preview
-            ? html`<div class="questionnaire-card__preview" aria-label="Preview" role="region"><div class="chat-text" ${markdownBlocks()}>${renderMarkdown(preview.value)}</div></div>`
-            : nothing}
+        ${previewNode}
       </div>`}
       <footer class="chat-question-panel__footer">
         ${this.step > 0 ? html`<button type="button" class="btn btn--sm chat-question-panel__back" @click=${() => this.#go(this.step - 1)}>Back</button>` : nothing}
@@ -439,6 +476,40 @@ export class QuestionnaireCard extends HuiElement {
         <button type="submit" class="btn btn--sm primary" ?disabled=${last && !this.drafts.some((draft, index) => answered(this.questions[index]!, draft))}>${last ? "Submit" : html`Next <span class="questionnaire-card__arrow" aria-hidden="true">→</span>`}</button>
       </footer>
     </form>`;
+  }
+
+  /** One proof pane preview: image (zoomable), video (inline), Mermaid, sandboxed HTML or Markdown. */
+  #renderPreview(preview: QuestionnairePreview | undefined, title: string) {
+    if (!preview) return nothing;
+    if (preview.kind === "html") {
+      return html`<div class="questionnaire-card__preview questionnaire-card__preview--widget" aria-label="Preview" role="region" data-testid="question-preview" data-preview-kind="html">
+        <hui-widget-card compact .widgetTitle=${`${title} preview`} .code=${preview.value}></hui-widget-card>
+      </div>`;
+    }
+    if (preview.kind === "image") {
+      return html`<div class="questionnaire-card__preview questionnaire-card__preview--image" aria-label="Preview" role="region" data-testid="question-preview" data-preview-kind="image">
+        <button type="button" class="questionnaire-card__preview-image-btn" data-hui-tooltip="Open image viewer"
+          @click=${(event: MouseEvent) => {
+            const trigger = event.currentTarget as HTMLElement;
+            void import("./media-viewer.ts").then(({ openMediaViewer }) => openMediaViewer({ kind: "image", src: preview.value, name: title }, trigger));
+          }}>
+          <img class="questionnaire-card__preview-image" data-testid="question-preview-image" src=${preview.value} alt=${title} loading="lazy" />
+        </button>
+      </div>`;
+    }
+    if (preview.kind === "video") {
+      return html`<div class="questionnaire-card__preview questionnaire-card__preview--video" aria-label="Preview" role="region" data-testid="question-preview" data-preview-kind="video">
+        <video class="questionnaire-card__preview-video" data-testid="question-preview-video" controls playsinline preload="none" src=${preview.value}></video>
+      </div>`;
+    }
+    if (preview.kind === "mermaid") {
+      return html`<div class="questionnaire-card__preview questionnaire-card__preview--mermaid" aria-label="Preview" role="region" data-testid="question-preview" data-preview-kind="mermaid">
+        <div class="chat-text" ${markdownBlocks()}>${renderMarkdown(`\`\`\`mermaid\n${preview.value}\n\`\`\``)}</div>
+      </div>`;
+    }
+    return html`<div class="questionnaire-card__preview" aria-label="Preview" role="region" data-testid="question-preview" data-preview-kind="markdown">
+      <div class="chat-text" ${markdownBlocks()}>${renderMarkdown(preview.value)}</div>
+    </div>`;
   }
 
   /**

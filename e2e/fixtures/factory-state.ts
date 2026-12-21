@@ -201,7 +201,7 @@ export function factoryFinishedLaneSummary(overrides: Partial<FactoryLaneSummary
   };
 }
 
-/** The open card in the Decision Inbox: two candidates of a tier-2 Arena, each with its own proof. */
+/** The open card in the Decision Inbox: a strict three-part brief, a two-question questionnaire and option-bound proof. */
 export function factoryDecision(overrides: Partial<FactoryDecision> = {}): FactoryDecision {
   return {
     id: "decision-e2e",
@@ -215,13 +215,50 @@ export function factoryDecision(overrides: Partial<FactoryDecision> = {}): Facto
       headline: "Both candidates pass, and B keeps the old reader one release longer.",
       detail: "A cuts over in one step; B leaves a compatibility read path for the release after this one.",
     },
-    evidence: [
-      { kind: "diff", label: "store.diff", summary: "+180 -60 across 4 files" },
-      { kind: "screenshot", label: "Inbox after merge", href: SCREENSHOT_SVG },
-      { kind: "arena-option", label: "Candidate A", optionId: "a" },
-      { kind: "arena-option", label: "Candidate B", optionId: "b" },
-    ],
+    whatChanged: "Added the new inbox reader behind the candidate switch and wired both routes through the store.",
+    whyBlocked: "Both candidates pass the suite; which one ships changes how long the old reader stays readable.",
     recommendation: "Take B: the old reader costs one release and one test.",
+    preview: "Shared proof: the full suite passes for both candidates.",
+    previewImage: SCREENSHOT_SVG,
+    questions: [
+      {
+        header: "Candidate",
+        question: "Which candidate should ship?",
+        multiSelect: false,
+        input: "options",
+        options: [
+          {
+            label: "Candidate B",
+            description: "Keeps both readers",
+            previewHtml: "<p>Candidate B keeps the old reader for one release.</p>",
+          },
+          {
+            label: "Candidate A",
+            description: "Cuts over at once",
+            previewMermaid: "flowchart LR\n  Old[Old reader] --> New[New reader]",
+          },
+        ],
+      },
+      {
+        header: "Proof",
+        question: "Which proof should the leader attach?",
+        multiSelect: false,
+        input: "options",
+        options: [
+          { label: "Screenshot", description: "The inbox after the merge.", previewImage: SCREENSHOT_SVG },
+          { label: "Video", description: "A short walkthrough clip.", previewVideo: "data:video/mp4;base64,AAAA" },
+          { label: "Markdown note", description: "A short written proof.", preview: "**Proof note:** both suites are green." },
+        ],
+      },
+      {
+        header: "Steer",
+        question: "Anything to steer the leader by?",
+        multiSelect: false,
+        input: "text",
+        options: [],
+        placeholder: "Optional note for the leader…",
+      },
+    ],
     options: [
       {
         id: "b", label: "Candidate B", description: "Keeps both readers", consequence: "One release of extra code", recommended: true,
@@ -229,7 +266,7 @@ export function factoryDecision(overrides: Partial<FactoryDecision> = {}): Facto
       },
       {
         id: "a", label: "Candidate A", description: "Cuts over at once", consequence: "One-way door", recommended: false,
-        previewHtml: "<p>Candidate A cuts over</p>", metrics: { "p95 ms": 39, "bundle kB": 196 }, diffSize: "+320 -210", openRisk: "High",
+        previewMermaid: "flowchart LR\n  Old[Old reader] --> New[New reader]", metrics: { "p95 ms": 39, "bundle kB": 196 }, diffSize: "+320 -210", openRisk: "High",
       },
     ],
     freeText: true,

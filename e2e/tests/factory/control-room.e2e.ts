@@ -1,5 +1,6 @@
-/** The reworked Control Room: Decisions (Review Center), Agent Lanes (30m task timeline), and expanded arrow-navigated
- * Follow-ups with "Start Factory task" (FACTORY-003). */
+/** The reworked Control Room: the questionnaire-backed Decisions card (three-part brief, stepper, option-bound proof
+ * previews, 5-second undo and structured answers), Agent Lanes (30m task timeline), and expanded arrow-navigated
+ * Follow-ups with "Start Factory task" (FACTORY-003, FACTORY-015). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 import { factoryDecision, factoryLane } from "./fixtures.ts";
@@ -10,79 +11,117 @@ async function enableFactory(hui: Hui): Promise<void> {
   await hui.api("PUT", "/__hui/settings", { ...settings, labs: { ...settings.labs, factory: true } });
 }
 
-test("the Control Room draws Review Center decisions, 30m Agent Lanes, and expanded Follow-ups", { tags: ["FACTORY-003"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("the Control Room draws the questionnaire Decisions card, 30m Agent Lanes, and expanded Follow-ups", { tags: ["FACTORY-003", "FACTORY-015"], platforms: ["web"] }, async ({ screen, hui }) => {
   await enableFactory(hui);
   await hui.open("/factory");
 
   const reviewCenter = screen.getByTestId("factory-review-center");
   await expect(reviewCenter).toBeVisible();
-  await expect(reviewCenter.getByLabel("Pending decisions")).toBeVisible();
-  await expect(reviewCenter.getByLabel("Filter decisions")).toBeVisible();
-  const detail = screen.getByTestId("factory-rc-detail");
-  await expect(detail).toContainText("Both candidates pass, and B keeps the old reader one release longer.");
-  await expect(detail).toContainText("Take B: the old reader costs one release and one test.");
-  await expect(detail.getByTestId("factory-decision-arena-option")).toHaveCount(2);
-  await expect(detail.getByTestId("factory-decision-arena-option").first()).toHaveAttribute("data-option-id", "b");
-  await expect(detail.getByRole("img", "Inbox after merge")).toBeAttached();
+  await expect(screen.getByTestId("factory-inbox")).toBeVisible();
   await expect(screen.getByLabel("Project filters")).toBeVisible();
+  await expect(screen.getByTestId("factory-decision-card")).toHaveCount(1);
 
-  // The card clips whatever leaves its box, and a clipped control still reads as visible to a role query, so the
-  // decision detail and its Approve/Reject footer are proven in place by their own geometry. A wide card caps the
-  // panel at 430px, so its detail column scrolls the decision rather than spilling past the card; a narrow card stacks
-  // the queue over the detail, grows to the whole decision, and has nothing left for that column to scroll. The page
-  // settles its scroll a frame after a viewport change, so the boxes are read until one layout answers with all of
-  // them.
-  const detailColumnInCard = (mode: "wide" | "narrow") =>
+  // The strict three-part brief sits above the questionnaire, with a header link to the lane.
+  const brief = screen.getByTestId("factory-decision-brief");
+  await expect(brief).toContainText("What changed");
+  await expect(brief).toContainText("Added the new inbox reader");
+  await expect(brief).toContainText("Why blocked");
+  await expect(brief).toContainText("Both candidates pass the suite");
+  await expect(brief).toContainText("Recommended");
+  await expect(brief).toContainText("Take B");
+  await expect(screen.getByTestId("factory-decision-open-lane")).toBeVisible();
+
+  // One card at a time with a compact stepper; a settled-only queue draws the empty state elsewhere.
+  await expect(screen.getByTestId("factory-decision-stepper")).toBeVisible();
+  await expect(screen.getByTestId("factory-decision-position")).toHaveText("1 of 1");
+  await expect(screen.getByTestId("factory-decision-prev")).toBeDisabled();
+  await expect(screen.getByTestId("factory-decision-next")).toBeDisabled();
+  await expect(screen.getByTestId("factory-decision-skip")).toBeDisabled();
+
+  // The card and its brief stay inside the Decisions card on desktop and phone, with nothing scrolling sideways.
+  const card = screen.getByTestId("factory-decision-card");
+  const cardFits = (mode: "wide" | "narrow") =>
     expect.poll(async () => {
-      const card = await hui.rect(`[data-testid="factory-review-center"]`);
-      const column = await hui.rect(`[data-testid="factory-rc-detail"]`);
-      const footer = await hui.rect(`[data-testid="factory-review-center"] .factory-rc__footer`);
-      const [scroll] = await hui.scrolls(`[data-testid="factory-review-center"] .factory-rc__detail-scroll`);
-      // A box the card has not laid out yet leaves nothing to measure, so the read is handed back as it stands: a
-      // thrown TypeError would only say the poll crashed, not which of the four boxes was missing.
-      if (!card || !column || !footer || !scroll) return { mode, card, column, footer, scroll };
-      const edge = 0.5;
+      const center = await hui.rect(`[data-testid="factory-review-center"]`);
+      const article = await hui.rect(`[data-testid="factory-decision-card"]`);
+      const briefRect = await hui.rect(`[data-testid="factory-decision-brief"]`);
+      const question = await hui.rect(`[data-testid="question-card"]`);
+      if (!center || !article || !briefRect || !question) return { mode, missing: true };
+      const edge = 1;
       return {
-        mode, card, column, footer, scroll,
-        // The card is the query container itself: its (max-width: 640px) rule reads the content box inside its 1px
-        // border, so a border box of 642 or less is the stacked, narrow card.
-        cardIsMode: mode === "wide" ? card.width > 642 : card.width <= 642,
-        detailInsideCard: column.x + column.width <= card.x + card.width + edge && column.y + column.height <= card.y + card.height + edge,
-        footerInsideCard: footer.y > card.y && footer.y + footer.height <= card.y + card.height + edge
-          && footer.x >= card.x - edge && footer.x + footer.width <= card.x + card.width + edge,
-        columnScrolls: mode === "wide" ? scroll.scroll > scroll.client : scroll.scroll <= scroll.client + 1,
+        mode,
+        missing: false,
+        cardInside: article.x >= center.x - edge && article.x + article.width <= center.x + center.width + edge
+          && article.y + article.height <= center.y + center.height + edge,
+        briefInside: briefRect.x >= article.x - edge && briefRect.x + briefRect.width <= article.x + article.width + edge,
+        questionInside: question.x >= article.x - edge && question.x + question.width <= article.x + article.width + edge,
       };
-    }, { message: `the decision and its Approve/Reject footer stay inside the ${mode} card, and the ${mode} card scrolls its detail column only where it is capped` })
-      .toMatchObject({ cardIsMode: true, detailInsideCard: true, footerInsideCard: true, columnScrolls: true });
-
-  // The card stacks in the shell's phone layout, which is a 900px width or a short landscape phone, and a phone target
-  // has no desktop width: hui.wideScreen() refuses there, so a run proves the layout its own viewport starts in and only
-  // widens from the desktop it began at.
+    }, { message: `the decision card, brief and questionnaire stay inside the ${mode} Decisions card` })
+      .toMatchObject({ missing: false, cardInside: true, briefInside: true, questionInside: true });
   const start = await hui.viewportSize();
-  const startMode = start.width <= 900 || (start.width <= 932 && start.height <= 500) ? "narrow" : "wide";
-  await detailColumnInCard(startMode);
-  if (startMode === "wide") {
-    // The phone's stacked layout draws the same card: proven at a phone's size even on the web target.
-    await hui.phoneScreen();
-    await detailColumnInCard("narrow");
-    // The rest of the journey keeps the desktop coverage it had before the phone-size check.
-    await hui.wideScreen(start.width, start.height);
-  }
+  await cardFits("wide");
+  await hui.phoneScreen();
+  expect(await hui.overflowsSideways()).toBe(false);
+  await cardFits("narrow");
+  await hui.wideScreen(start.width, start.height);
 
-  // Reject opens the Rejection reason picker, and Escape closes it cleanly.
-  await screen.getByTestId("factory-rc-reject").tap();
-  await expect(reviewCenter.getByLabel("Rejection reason")).toBeVisible();
-  await reviewCenter.getByRole("button", "Cancel").tap();
+  // The decision-level shared proof is the default, and an option's own preview takes over on selection.
+  await expect(screen.getByTestId("question-preview")).toHaveAttribute("data-preview-kind", "image");
+  await expect(screen.getByTestId("question-preview-image")).toBeAttached();
+  const questionnaire = screen.getByTestId("question-card");
+  await expect(questionnaire).toContainText("Which candidate should ship?");
+  const option = (label: string) => questionnaire.getByTestId("question-option").filter({ hasText: label });
+  await option("Candidate A").tap();
+  await expect(screen.getByTestId("question-preview")).toHaveAttribute("data-preview-kind", "mermaid");
+  await option("Candidate B").tap();
+  await expect(screen.getByTestId("question-preview")).toHaveAttribute("data-preview-kind", "html");
+  // The free-text row stays enabled on every options question.
+  await expect(screen.getByTestId("question-free-text")).toBeEnabled();
 
-  // Approving queues the 5 s undo banner and then commits through the gateway.
+  // Step through the multi-question card: proof kinds on the second question, then a text question.
+  await questionnaire.getByRole("button", { name: /Next/u }).tap();
+  await expect(questionnaire).toContainText("Which proof should the leader attach?");
+  await expect(screen.getByTestId("question-preview")).toHaveAttribute("data-preview-kind", "image");
+  await option("Video").tap();
+  await expect(screen.getByTestId("question-preview")).toHaveAttribute("data-preview-kind", "video");
+  await expect(screen.getByTestId("question-preview-video")).toBeAttached();
+  await option("Markdown note").tap();
+  await expect(screen.getByTestId("question-preview")).toHaveAttribute("data-preview-kind", "markdown");
+  await expect(screen.getByTestId("question-preview")).toContainText("both suites are green");
+  await questionnaire.getByRole("button", { name: /Next/u }).tap();
+  await expect(questionnaire).toContainText("Anything to steer the leader by?");
+  await questionnaire.getByRole("textbox").fill("Keep the rollout small.");
+
+  // Answering queues a 5-second undo before the POST; Undo restores the card with its draft answers intact.
   const answering = await hui.intercept("POST", /\/__hui\/factory\/decisions\/decision-e2e\/answer$/u);
-  await screen.getByTestId("factory-rc-approve").tap();
-  await expect(screen.getByTestId("factory-rc-undo")).toBeVisible();
+  await questionnaire.getByRole("button", { name: "Submit" }).tap();
+  await expect(screen.getByTestId("factory-decision-undo")).toBeVisible();
+  await expect(screen.getByTestId("factory-decision-undo")).toContainText("Answer queued");
+  expect(answering.count()).toBe(0);
+  await screen.getByTestId("factory-decision-undo-button").tap();
+  await expect(screen.getByTestId("factory-decision-card")).toBeVisible();
+  await expect(screen.getByTestId("factory-decision-undo")).toHaveCount(0);
+  const restored = screen.getByTestId("question-card");
+  await expect(restored.getByTestId("question-option").filter({ hasText: "Candidate B" })).toHaveAttribute("aria-checked", "true");
+  await restored.getByRole("button", { name: /Next/u }).tap();
+  await restored.getByRole("button", { name: /Next/u }).tap();
+  await expect(restored.getByRole("textbox")).toHaveValue("Keep the rollout small.");
+
+  // Submitting again commits after the undo window as the structured answer payload.
+  await restored.getByRole("button", { name: "Submit" }).tap();
+  await expect(screen.getByTestId("factory-decision-undo")).toBeVisible();
   await answering.arrived();
+  const body = JSON.parse(answering.request().body) as { answers?: { header: string; selected: string[]; custom?: string }[] };
+  expect(body.answers).toEqual([
+    { header: "Candidate", selected: ["Candidate B"] },
+    { header: "Proof", selected: ["Markdown note"] },
+    { header: "Steer", selected: [], custom: "Keep the rollout small." },
+  ]);
   await answering.answer(JSON.stringify({
-    decision: factoryDecision({ status: "answered", answer: { optionId: "b", answeredAt: "2026-12-17T10:05:00.000Z" } }),
+    decision: factoryDecision({ status: "answered", answer: { answers: body.answers, answeredAt: "2026-12-17T10:05:00.000Z" } }),
     lane: factoryLane(),
   }));
+  await expect(screen.getByTestId("factory-decision-card")).toHaveCount(0);
 
   const lanes = screen.getByTestId("factory-lanes");
   await expect(lanes).toBeVisible();
@@ -98,6 +137,18 @@ test("the Control Room draws Review Center decisions, 30m Agent Lanes, and expan
   await expect(followups.getByLabel("Previous follow-up")).toBeVisible();
   await expect(followups.getByLabel("Next follow-up")).toBeVisible();
   await expect(followups.getByLabel("Dismiss follow-up")).toBeVisible();
+  // The answered card leaves the open queue, leaving the all-clear state when nothing else waits.
+  await expect(card).toHaveCount(0);
+});
+
+test("the Decisions card's lane link opens the lane detail", { tags: ["FACTORY-015", "FACTORY-004"], platforms: ["web"] }, async ({ screen, hui }) => {
+  await enableFactory(hui);
+  await hui.open("/factory");
+  await screen.getByTestId("factory-decision-open-lane").tap();
+  await expect(screen.getByTestId("factory-lane-detail")).toBeVisible();
+  expect(await hui.url()).toMatch(/lane=lane-e2e/u);
+  await screen.getByTestId("factory-lane-back").tap();
+  await expect(screen.getByTestId("factory-control-room")).toBeVisible();
 });
 
 test("dismissing a follow-up keeps its card in place, dimmed, instead of collapsing it", { tags: ["FACTORY-003"], platforms: ["web"] }, async ({ screen, hui }) => {

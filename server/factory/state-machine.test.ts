@@ -449,14 +449,17 @@ test("a summary and failure are clipped to the cap", () => {
 test("raising a decision makes its lane wait, and answering puts the lane and its stage run back to work", () => {
   const h = harness();
   const raised = raiseDecision(h.state, {
+    whatChanged: "What the plan changes.",
+    whyBlocked: "The plan changes the login form and two tests.",
+    recommendation: "Approve it: the change is small and reversible.",
     laneId: h.lane.id,
     kind: "approval",
     impact: { headline: "Approve the plan", detail: "The plan changes the login form and two tests." },
-    evidence: [
-      { kind: "diff", label: "The plan", summary: "Three files", href: "https://example.test/pr/1", recommended: true },
-      { kind: "screenshot", label: "Login form", path: "/tmp/login.png" },
+    preview: { preview: "**The plan** touches three files." },
+    questions: [
+      { header: "Plan", question: "Approve the plan?", multiSelect: false, input: "options", options: [{ label: "Approve", description: "Start implementing." }, { label: "Ask for changes" }] },
+      { header: "Note", question: "Anything to add?", multiSelect: false, input: "text", options: [] },
     ],
-    recommendation: "Approve it: the change is small and reversible.",
     options: [
       { id: "approve", label: "Approve", recommended: true, description: "Start implementing." },
       { id: "revise", label: "Ask for changes", consequence: "The lane waits for a new plan." },
@@ -471,8 +474,12 @@ test("raising a decision makes its lane wait, and answering puts the lane and it
   assert.equal(decision.header.stage, "plan");
   assert.equal(decision.header.loop, 1);
   assert.equal(decision.freeText, true);
-  assert.equal(decision.evidence.length, 2);
-  assert.equal(decision.evidence[0]!.recommended, true);
+  assert.equal(decision.whatChanged, "What the plan changes.");
+  assert.equal(decision.whyBlocked, "The plan changes the login form and two tests.");
+  assert.equal(decision.recommendation, "Approve it: the change is small and reversible.");
+  assert.equal(decision.preview, "**The plan** touches three files.");
+  assert.equal(decision.questions.length, 2);
+  assert.deepEqual(decision.questions[0]!.options.map((option) => option.label), ["Approve", "Ask for changes"]);
   assert.deepEqual(raised.events.map((event) => event.type), ["decision.raised"]);
 
   assert.equal(h.lane.status, "waiting_decision");
@@ -499,6 +506,9 @@ test("raising a decision makes its lane wait, and answering puts the lane and it
 test("the same answer twice is idempotent; a different one conflicts; a dismissed card cannot be answered", () => {
   const h = harness();
   const decision = raiseDecision(h.state, {
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: h.lane.id,
     impact: { headline: "Pick a route", detail: "Two routes could run this stage." },
     options: [{ id: "fast", label: "Fast" }, { id: "cheap", label: "Cheap" }],
@@ -525,6 +535,9 @@ test("the same answer twice is idempotent; a different one conflicts; a dismisse
   );
 
   const second = raiseDecision(h.state, {
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: h.lane.id,
     kind: "question",
     impact: { headline: "Which branch?", detail: "The lane needs a base branch." },
@@ -539,50 +552,125 @@ test("the same answer twice is idempotent; a different one conflicts; a dismisse
   assert.throws(() => answerDecision(h.state, { decisionId: second.id, optionId: "main" }, h.ctx), FactoryConflictError);
 });
 
-test("a decision refuses more evidence or options than the caps allow, and duplicate option ids", () => {
+test("a decision refuses bad options, question counts and an action card with more than one question", () => {
   const h = harness();
   const options = [{ id: "go", label: "Go" }];
-  const evidence = Array.from({ length: 13 }, (_, index) => ({ kind: "diff" as const, label: `diff ${index}` }));
+  const base = { laneId: h.lane.id, whatChanged: "Changed.", whyBlocked: "Blocked.", recommendation: "Go." };
   assert.throws(() => raiseDecision(h.state, {
-    laneId: h.lane.id,
-    impact: { headline: "Too much", detail: "Thirteen evidence items." },
-    evidence,
-    options,
-  }, h.ctx), FactoryValidationError);
-  assert.throws(() => raiseDecision(h.state, {
-    laneId: h.lane.id,
+    ...base,
     impact: { headline: "No options", detail: "A decision needs one." },
     options: [],
   }, h.ctx), FactoryValidationError);
   assert.throws(() => raiseDecision(h.state, {
-    laneId: h.lane.id,
+    ...base,
     impact: { headline: "Too many options", detail: "Nine of them." },
     options: Array.from({ length: 9 }, (_, index) => ({ id: `o${index}`, label: `Option ${index}` })),
   }, h.ctx), FactoryValidationError);
   assert.throws(() => raiseDecision(h.state, {
-    laneId: h.lane.id,
+    ...base,
     impact: { headline: "Duplicate", detail: "The same option twice." },
     options: [{ id: "go", label: "Go" }, { id: "go", label: "Go again" }],
   }, h.ctx), FactoryValidationError);
   assert.throws(() => raiseDecision(h.state, {
+    ...base,
+    impact: { headline: "No questions", detail: "Questions are required." },
+    options,
+    questions: [],
+  }, h.ctx), FactoryValidationError);
+  const eightQuestions = Array.from({ length: 8 }, (_, index) => ({
+    header: `Q${index}`, question: `Question ${index}?`, multiSelect: false, input: "text" as const, options: [],
+  }));
+  const eight = raiseDecision(h.state, {
+    ...base,
+    impact: { headline: "Eight questions", detail: "The ceiling is allowed." },
+    options,
+    questions: eightQuestions,
+  }, h.ctx).value;
+  assert.equal(eight.questions.length, 8, "a decision accepts up to eight questions");
+  answerDecision(h.state, { decisionId: eight.id, answers: [{ header: "Q0", selected: [], custom: "Yes" }] }, h.ctx);
+  closeLane(h.state, { laneId: h.lane.id }, h.ctx);
+  const h2 = harness();
+  const base2 = { ...base, laneId: h2.lane.id };
+  const nineQuestions = Array.from({ length: 9 }, (_, index) => ({
+    header: `Q${index}`, question: `Question ${index}?`, multiSelect: false, input: "text" as const, options: [],
+  }));
+  assert.throws(() => raiseDecision(h2.state, {
+    ...base2,
+    impact: { headline: "Too many questions", detail: "Nine questions." },
+    options,
+    questions: nineQuestions,
+  }, h2.ctx), FactoryValidationError);
+  const twoQuestions = [
+    { header: "First", question: "First?", multiSelect: false, input: "options" as const, options: [{ label: "Go" }, { label: "Stop" }] },
+    { header: "Second", question: "Second?", multiSelect: false, input: "text" as const, options: [] },
+  ];
+  for (const actionOption of [{ id: "go", label: "Go", action: "merge" as const }, { id: "abort", label: "Close the lane" }]) {
+    assert.throws(() => raiseDecision(h2.state, {
+      ...base2,
+      impact: { headline: "Action card", detail: "An action card takes one question." },
+      options: [actionOption, { id: "keep", label: "Keep" }],
+      questions: twoQuestions,
+    }, h2.ctx), FactoryValidationError, "an action or abort card refuses more than one question");
+  }
+  assert.throws(() => raiseDecision(h2.state, {
+    ...base2,
     laneId: "ghost",
     impact: { headline: "Nowhere", detail: "No lane." },
     options,
-  }, h.ctx), FactoryNotFoundError);
-  assert.throws(() => escalate(h.state, { laneId: h.lane.id, reason: "  " }, h.ctx), FactoryValidationError);
+  }, h2.ctx), FactoryNotFoundError);
+  assert.throws(() => escalate(h2.state, { laneId: h2.lane.id, reason: "  " }, h2.ctx), FactoryValidationError);
 });
 
-test("long decision text is clipped to its cap", () => {
+test("structured answers are persisted and a resend of the same answers is idempotent", () => {
   const h = harness();
   const decision = raiseDecision(h.state, {
     laneId: h.lane.id,
-    impact: { headline: "h".repeat(400), detail: "d".repeat(4000) },
+    whatChanged: "Changed.",
+    whyBlocked: "Blocked.",
+    recommendation: "Go.",
+    impact: { headline: "Pick", detail: "Pick one." },
+    questions: [
+      { header: "Scope", question: "Which scope?", multiSelect: true, input: "options", options: [{ label: "Api" }, { label: "Ui" }] },
+      { header: "Hours", question: "How many hours?", multiSelect: false, input: "slider", options: [], min: 0, max: 10, step: 1, unit: "h" },
+      { header: "Steer", question: "Anything else?", multiSelect: false, input: "text", options: [] },
+    ],
+    options: [{ id: "go", label: "Go" }],
+  }, h.ctx).value;
+  const answers = [
+    { header: "Scope", selected: ["Api", "Ui"] },
+    { header: "Hours", selected: [], custom: "4" },
+    { header: "Steer", selected: [], custom: "  Prefer the flag  " },
+  ];
+  const answered = answerDecision(h.state, { decisionId: decision.id, answers }, h.ctx).value;
+  assert.deepEqual(answered.decision.answer?.answers, [
+    { header: "Scope", selected: ["Api", "Ui"] },
+    { header: "Hours", selected: [], custom: "4" },
+    { header: "Steer", selected: [], custom: "Prefer the flag" },
+  ]);
+  assert.equal(answered.decision.answer?.optionId, undefined);
+  const resend = answerDecision(h.state, { decisionId: decision.id, answers }, h.ctx);
+  assert.deepEqual(resend.events, [], "the same structured answers are idempotent");
+  assert.throws(
+    () => answerDecision(h.state, { decisionId: decision.id, answers: [{ header: "Scope", selected: ["Api"] }] }, h.ctx),
+    FactoryConflictError,
+  );
+});
+
+test("long decision text is clipped to its cap while the three brief fields carry no hard cap", () => {
+  const h = harness();
+  const decision = raiseDecision(h.state, {
+    whatChanged: "w".repeat(6000),
+    whyBlocked: "b".repeat(6000),
     recommendation: "r".repeat(4000),
+    laneId: h.lane.id,
+    impact: { headline: "h".repeat(400), detail: "d".repeat(4000) },
     options: [{ id: "go", label: "l".repeat(400), description: "x".repeat(4000) }],
   }, h.ctx).value;
   assert.equal(decision.impact.headline.length, 200);
   assert.equal(decision.impact.detail.length, 2000);
-  assert.equal(decision.recommendation!.length, 2000);
+  assert.equal(decision.whatChanged.length, 6000, "the brief fields are not clipped");
+  assert.equal(decision.whyBlocked.length, 6000);
+  assert.equal(decision.recommendation.length, 4000);
   assert.equal(decision.options[0]!.label.length, 200);
   assert.equal(decision.options[0]!.description!.length, 2000);
 });
@@ -590,6 +678,9 @@ test("long decision text is clipped to its cap", () => {
 test("the decision queue shows open cards first by priority and age, then the settled ones newest first", () => {
   const h = harness();
   const raise = (kind: "approval" | "review" | "escalation" | "question", priority: number | undefined) => raiseDecision(h.state, {
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: h.lane.id,
     kind,
     ...(priority !== undefined ? { priority } : {}),
@@ -606,6 +697,9 @@ test("the decision queue shows open cards first by priority and age, then the se
   // A decision dismissed by closing its own lane, so the open cards of the first lane stay open.
   const other = h.create();
   const dismissed = raiseDecision(h.state, {
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: other.id,
     kind: "question",
     priority: 99,
@@ -667,6 +761,9 @@ test("closing a lane is final and idempotent, and a worktree can be attached to 
   assert.deepEqual(attached.events, []);
 
   raiseDecision(h.state, {
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: h.lane.id,
     impact: { headline: "Still waiting", detail: "A card nobody answered." },
     options: [{ id: "go", label: "Go" }],
@@ -707,6 +804,9 @@ test("closing many lanes keeps every lane in hand and only the newest terminal o
     }, ctx).value;
     recordArtifact(state, { laneId: lane.id, kind: "note", label: `note ${index}` }, ctx);
     const card = raiseDecision(state, {
+      whatChanged: "What changed.",
+      whyBlocked: "Why blocked.",
+      recommendation: "Recommended.",
       laneId: lane.id,
       impact: { headline: "Sign off", detail: "One card to settle." },
       options: [{ id: "go", label: "Go" }],
@@ -793,6 +893,9 @@ test("answering an escalation with abort closes its lane, while retry puts it ba
   const h = harness();
   const escalation = escalate(h.state, { laneId: h.lane.id, reason: "The retry budget is spent." }, h.ctx).value;
   const other = raiseDecision(h.state, {
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: h.lane.id,
     kind: "question",
     impact: { headline: "Name it", detail: "A second card on the same lane." },
@@ -871,6 +974,9 @@ test("every transition reports the event types a consumer listens for", () => {
     collect(completeStage(state, { laneId: complete.id, outcome: "passed" }, ctx));
   }
   const raised = collect(raiseDecision(state, {
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: complete.id,
     impact: { headline: "Heads up", detail: "The review wants a look." },
     options: [{ id: "go", label: "Go" }],
@@ -1093,6 +1199,9 @@ test("closing many lanes drops the unpromoted follow-ups of pruned lanes and kee
 test("a decision option keeps its own visual proof, clipped to its caps, and refuses the wrong shape", () => {
   const h = harness();
   const decision = raiseDecision(h.state, {
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: h.lane.id,
     kind: "review",
     impact: { headline: "Two layouts work", detail: "Both pass the checks; the choice is the operator's." },
@@ -1121,6 +1230,9 @@ test("a decision option keeps its own visual proof, clipped to its caps, and ref
   assert.equal(list!.previewHtml, undefined, "an option with no proof carries none");
 
   const raise = (options: Parameters<typeof raiseDecision>[1]["options"]) => raiseDecision(h.state, {
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: h.lane.id,
     impact: { headline: "Whatever", detail: "Whatever." },
     options,
@@ -1261,7 +1373,10 @@ test("a retry budget that runs out settles the pass and escalates, with no extra
   assert.ok(h.lane.stageRuns.length > before);
   const decision = h.state.decisions.find((each) => each.id === h.lane.waitingDecisionId)!;
   assert.equal(decision.kind, "escalation");
-  assert.equal(decision.evidence.length, 0, "a spent budget escalates without an arena");
+  assert.equal(decision.whatChanged, 'Stage "verify" stopped at its loop budget.');
+  assert.match(decision.whyBlocked, /used all 3 loop\(s\) back to "implement"/u);
+  assert.equal(decision.recommendation, "Retry the stage or close the lane.");
+  assert.equal(decision.questions.length, 1);
   assert.deepEqual(decision.options.map((option) => option.id), ["retry", "abort"]);
 });
 
@@ -1329,6 +1444,9 @@ test("pausing a lane stops it where it is and resuming puts it back to work", ()
 
   // Paused while waiting on a card: the answer is folded in and the lane stays paused, and its resume waits on the card.
   const card = raiseDecision(h.state, {
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: h.lane.id,
     impact: { headline: "Pick", detail: "Pick one." },
     options: [{ id: "go", label: "Go" }],
@@ -1345,6 +1463,9 @@ test("pausing a lane stops it where it is and resuming puts it back to work", ()
 
   // Paused while waiting, with the card still open: the resume goes back to waiting on that card.
   const second = raiseDecision(h.state, {
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: h.lane.id,
     impact: { headline: "Pick again", detail: "Pick one." },
     options: [{ id: "go", label: "Go" }],
@@ -1358,6 +1479,9 @@ test("pausing a lane stops it where it is and resuming puts it back to work", ()
 
   // An escalation raised while paused records its card and leaves the lane paused, so the resume brings the card back.
   const third = raiseDecision(h.state, {
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: h.lane.id,
     impact: { headline: "Third", detail: "Third pick." },
     options: [{ id: "go", label: "Go" }],
@@ -1523,6 +1647,9 @@ test("drafts and follow-ups survive the decision and lane caps", () => {
   // Many settled decisions and many finished lanes: neither cap touches a draft or a follow-up of a lane still in hand.
   for (let index = 0; index < 210; index += 1) {
     const raised = raiseDecision(state, {
+      whatChanged: "What changed.",
+      whyBlocked: "Why blocked.",
+      recommendation: "Recommended.",
       laneId: lane.id,
       impact: { headline: `Card ${index}`, detail: "Answer me." },
       options: [{ id: "go", label: "Go" }],
@@ -1567,6 +1694,9 @@ test("draftPreview collapses whitespace, leaves short specs intact, and clips lo
 test("a card option may name the GitHub action it runs, and any other action is refused", () => {
   const h = harness();
   const card = raiseDecision(h.state, {
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
     laneId: h.lane.id,
     kind: "escalation",
     impact: { headline: "Merge the pull request?", detail: "The checks are green." },
@@ -1582,6 +1712,9 @@ test("a card option may name the GitHub action it runs, and any other action is 
 
   assert.throws(
     () => raiseDecision(h.state, {
+      whatChanged: "What changed.",
+      whyBlocked: "Why blocked.",
+      recommendation: "Recommended.",
       laneId: h.lane.id,
       impact: { headline: "Bad action", detail: "Not a GitHub action." },
       options: [{ id: "go", label: "Go", action: "delete-branch" as never }],

@@ -7,7 +7,7 @@
  * directly underneath, and an inline HUI-styled prompt bar to message the lane leader directly.
  */
 import { html, nothing, type TemplateResult } from "lit";
-import type { FactoryArtifact, FactoryDecision, FactoryLane, FactoryLaneWorker } from "../api/schema/factory.ts";
+import type { FactoryArtifact, FactoryDecision, FactoryDecisionAnswerEntry, FactoryLane, FactoryLaneWorker } from "../api/schema/factory.ts";
 import { groupLabel, laneFinished, laneStatusLabel, laneStatusTone, laneWorktreeLabel } from "../lib/factory/control-room.ts";
 import { formatUsd } from "../lib/factory/task-lanes.ts";
 import "../components/factory-review-center.ts";
@@ -18,7 +18,7 @@ export type FactoryLaneDetailHandlers = {
   onSteerLane: (id: string, text: string) => Promise<boolean>;
   /** Takes one of the lane's conversations over: its leader's when no `sessionId` is named, else that worker's. */
   onTakeOver: (id: string, sessionId?: string) => void;
-  onAnswerDecision: (decisionId: string, answer: { optionId?: string; text?: string }) => void;
+  onAnswerDecision: (decisionId: string, answer: { optionId?: string; text?: string; answers?: FactoryDecisionAnswerEntry[] }) => void;
   /** Asks to close the lane: the controller's one close dialog says what that does and holds the guard's answer. */
   onRequestCloseLane: (id: string) => void;
 };
@@ -178,7 +178,6 @@ export function renderFactoryLaneDetail(props: FactoryLaneDetailProps): Template
   }
 
   const openDecisions = props.decisions.filter((decision) => decision.status === "open");
-  const settledCount = props.decisions.length - openDecisions.length;
 
   return html`<div class="factory-detail factory-task" data-testid="factory-lane-page" data-lane-id=${lane.id}>
     ${renderMinimalHeader(props, lane)}
@@ -188,11 +187,10 @@ export function renderFactoryLaneDetail(props: FactoryLaneDetailProps): Template
       ? html`<section class="factory-task__decisions" data-testid="factory-task-decisions">
           <hui-factory-review-center
             .title=${openDecisions.length === 1 ? "Decision needed" : "Task decisions"}
-            .single=${openDecisions.length <= 1}
+            .single=${true}
             .decisions=${openDecisions}
-            .reviewed=${settledCount}
             .busyIds=${props.busyDecisionIds}
-            .onCommitAnswer=${(decisionId: string, answer: { optionId?: string; text?: string }) =>
+            .onCommitAnswer=${(decisionId: string, answer: { optionId?: string; text?: string; answers?: FactoryDecisionAnswerEntry[] }) =>
               props.handlers.onAnswerDecision(decisionId, answer)}
           ></hui-factory-review-center>
         </section>`

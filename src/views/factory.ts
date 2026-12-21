@@ -11,6 +11,7 @@ import { html, nothing, type TemplateResult } from "lit";
 import type {
   FactoryArtifact,
   FactoryChiefResponse,
+  FactoryDecisionAnswerEntry,
   FactoryCreateLaneRequest,
   FactoryDecision,
   FactoryDraftSummary,
@@ -37,7 +38,7 @@ import "../components/factory-close-dialog.ts";
 loadViewAssets(() => import("../styles/factory.css"));
 
 /** What answering one decision card submits. */
-export type FactoryAnswer = { optionId?: string; text?: string };
+export type FactoryAnswer = { optionId?: string; text?: string; answers?: FactoryDecisionAnswerEntry[] };
 
 /** Everything the Factory page draws, and every callback it reports up to `src/hui-app.ts`. */
 export type FactoryProps = {
@@ -176,7 +177,6 @@ function renderControlRoom(props: FactoryProps): TemplateResult {
   const decisions = filterFactoryDecisions(props.decisions, props.groupFilter, props.lanes);
   const followups = filterFactoryFollowups(props.followups, props.groupFilter);
   const openDecisions = decisions.filter((decision) => decision.status === "open");
-  const settledDecisions = decisions.filter((decision) => decision.status !== "open");
 
   const drafts = filterFactoryDrafts(props.drafts, props.groupFilter);
   return html`<main class="factory-main" data-testid="factory-control-room" data-group-filter=${props.groupFilter}>
@@ -194,9 +194,9 @@ function renderControlRoom(props: FactoryProps): TemplateResult {
     })}
     ${renderFactoryInbox({
       decisions: openDecisions,
-      settled: settledDecisions,
       busyDecisionIds: props.busyDecisionIds,
       onAnswer: props.onAnswerDecision,
+      onOpenLane: (id) => props.onOpenLane(id),
     })}
     ${renderFactoryLanes({
       lanes,

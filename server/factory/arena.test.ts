@@ -417,6 +417,7 @@ test("a split answers one option per candidate carrying the proof fields the sto
   assert.deepEqual(first.metrics, { correctness: 5, simplicity: 2, evidence: 4, risk: 3, total: 14 });
   assert.deepEqual(first.artifactIds, ["artifact-1", "artifact-c1"], "the comparison artifact and the candidate's own evidence");
   assert.match(first.previewHtml ?? "", /Candidate c1/u);
+  assert.match(first.preview ?? "", /Candidate c1/u, "the same proof is carried as Markdown preview too");
   assert.equal((first.previewHtml ?? "").includes("<script>"), false);
   const second = options[1]!;
   assert.equal(second.diffSize, "+400 −90");

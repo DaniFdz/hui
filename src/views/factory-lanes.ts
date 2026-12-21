@@ -9,7 +9,7 @@
  */
 import { html, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
-import type { FactoryDecision, FactoryFollowup, FactoryLaneSummary } from "../api/schema/factory.ts";
+import type { FactoryDecision, FactoryDecisionAnswerEntry, FactoryFollowup, FactoryLaneSummary } from "../api/schema/factory.ts";
 import { decisionHeader, factoryFollowupCardItems, filterArchivedLanes, groupLabel, laneStatusLabel, laneStatusTone } from "../lib/factory/control-room.ts";
 import { formatUsd } from "../lib/factory/task-lanes.ts";
 import { renderExpandedFollowupNavigator, type ExpandedFollowupItem } from "./chat/task-suggestion-card.ts";
@@ -21,7 +21,7 @@ export type FactoryLanesProps = {
   busyDecisionIds: ReadonlySet<string>;
   onOpenLane: (id: string) => void;
   onOpenNewLane: () => void;
-  onAnswerDecision: (decisionId: string, answer: { optionId?: string; text?: string }) => void;
+  onAnswerDecision: (decisionId: string, answer: { optionId?: string; text?: string; answers?: FactoryDecisionAnswerEntry[] }) => void;
 };
 
 /** The Agent Lanes section on the Factory main page. */

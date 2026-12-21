@@ -7317,6 +7317,12 @@
     "FactoryAnswerDecisionRequest": {
       "type": "object",
       "properties": {
+        "answers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryDecisionAnswerEntry"
+          }
+        },
         "optionId": {
           "type": "string"
         },
@@ -7982,7 +7988,10 @@
         "priority",
         "header",
         "impact",
-        "evidence",
+        "whatChanged",
+        "whyBlocked",
+        "recommendation",
+        "questions",
         "options",
         "status",
         "createdAt"
@@ -8026,9 +8035,6 @@
         "risk": {
           "$ref": "#/$defs/FactoryDecisionRisk"
         },
-        "confidence": {
-          "type": "number"
-        },
         "type": {
           "type": "string"
         },
@@ -8041,27 +8047,11 @@
         "reasoning": {
           "type": "string"
         },
-        "fields": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/FactoryReviewField"
-          }
-        },
         "bodyLabel": {
           "type": "string"
         },
         "body": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/FactoryReviewSegment"
-              }
-            }
-          ]
+          "type": "string"
         },
         "format": {
           "anyOf": [
@@ -8081,32 +8071,41 @@
             "$ref": "#/$defs/FactoryReviewFile"
           }
         },
-        "steps": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/FactoryReviewStep"
-          }
-        },
-        "sources": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
         "header": {
           "$ref": "#/$defs/FactoryDecisionHeader"
         },
         "impact": {
           "$ref": "#/$defs/FactoryDecisionImpact"
         },
-        "evidence": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/FactoryDecisionEvidence"
-          }
+        "whatChanged": {
+          "type": "string"
+        },
+        "whyBlocked": {
+          "type": "string"
         },
         "recommendation": {
           "type": "string"
+        },
+        "preview": {
+          "type": "string"
+        },
+        "previewHtml": {
+          "type": "string"
+        },
+        "previewImage": {
+          "type": "string"
+        },
+        "previewVideo": {
+          "type": "string"
+        },
+        "previewMermaid": {
+          "type": "string"
+        },
+        "questions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryDecisionQuestion"
+          }
         },
         "options": {
           "type": "array",
@@ -8192,6 +8191,12 @@
         "answeredAt"
       ],
       "properties": {
+        "answers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryDecisionAnswerEntry"
+          }
+        },
         "optionId": {
           "type": "string"
         },
@@ -8223,50 +8228,24 @@
         }
       }
     },
-    "FactoryDecisionEvidence": {
+    "FactoryDecisionAnswerEntry": {
       "type": "object",
       "required": [
-        "kind",
-        "label"
+        "header",
+        "selected"
       ],
       "properties": {
-        "kind": {
-          "anyOf": [
-            {
-              "type": "string",
-              "const": "diff"
-            },
-            {
-              "type": "string",
-              "const": "screenshot"
-            },
-            {
-              "type": "string",
-              "const": "arena-option"
-            },
-            {
-              "type": "string",
-              "const": "preview"
-            }
-          ]
-        },
-        "label": {
+        "header": {
           "type": "string"
         },
-        "summary": {
-          "type": "string"
+        "selected": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
-        "href": {
+        "custom": {
           "type": "string"
-        },
-        "path": {
-          "type": "string"
-        },
-        "optionId": {
-          "type": "string"
-        },
-        "recommended": {
-          "type": "boolean"
         }
       }
     },
@@ -8356,7 +8335,19 @@
             }
           ]
         },
+        "preview": {
+          "type": "string"
+        },
         "previewHtml": {
+          "type": "string"
+        },
+        "previewImage": {
+          "type": "string"
+        },
+        "previewVideo": {
+          "type": "string"
+        },
+        "previewMermaid": {
           "type": "string"
         },
         "metrics": {
@@ -8387,6 +8378,67 @@
           }
         }
       }
+    },
+    "FactoryDecisionQuestion": {
+      "type": "object",
+      "required": [
+        "header",
+        "question",
+        "multiSelect",
+        "options",
+        "input"
+      ],
+      "properties": {
+        "header": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "multiSelect": {
+          "type": "boolean"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryQuestionOption"
+          }
+        },
+        "input": {
+          "$ref": "#/$defs/FactoryDecisionQuestionInput"
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "step": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "placeholder": {
+          "type": "string"
+        }
+      }
+    },
+    "FactoryDecisionQuestionInput": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "options"
+        },
+        {
+          "type": "string",
+          "const": "slider"
+        },
+        {
+          "type": "string",
+          "const": "text"
+        }
+      ]
     },
     "FactoryDecisionRisk": {
       "anyOf": [
@@ -9606,28 +9658,32 @@
         }
       }
     },
-    "FactoryReviewField": {
+    "FactoryQuestionOption": {
       "type": "object",
       "required": [
-        "label",
-        "value"
+        "label"
       ],
       "properties": {
         "label": {
           "type": "string"
         },
-        "value": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/FactoryReviewSegment"
-              }
-            }
-          ]
+        "description": {
+          "type": "string"
+        },
+        "preview": {
+          "type": "string"
+        },
+        "previewHtml": {
+          "type": "string"
+        },
+        "previewImage": {
+          "type": "string"
+        },
+        "previewVideo": {
+          "type": "string"
+        },
+        "previewMermaid": {
+          "type": "string"
         }
       }
     },
@@ -9651,81 +9707,6 @@
         },
         "start": {
           "type": "number"
-        },
-        "flags": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/FactoryReviewFileFlag"
-          }
-        }
-      }
-    },
-    "FactoryReviewFileFlag": {
-      "type": "object",
-      "required": [
-        "line",
-        "note"
-      ],
-      "properties": {
-        "line": {
-          "type": "number"
-        },
-        "text": {
-          "type": "string"
-        },
-        "note": {
-          "type": "string"
-        },
-        "source": {
-          "type": "string"
-        }
-      }
-    },
-    "FactoryReviewFlag": {
-      "type": "object",
-      "required": [
-        "text",
-        "note"
-      ],
-      "properties": {
-        "text": {
-          "type": "string"
-        },
-        "note": {
-          "type": "string"
-        },
-        "source": {
-          "type": "string"
-        }
-      }
-    },
-    "FactoryReviewSegment": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "$ref": "#/$defs/FactoryReviewFlag"
-        }
-      ]
-    },
-    "FactoryReviewStep": {
-      "type": "object",
-      "required": [
-        "title"
-      ],
-      "properties": {
-        "title": {
-          "type": "string"
-        },
-        "tool": {
-          "type": "string"
-        },
-        "detail": {
-          "type": "string"
-        },
-        "flag": {
-          "$ref": "#/$defs/FactoryReviewFlag"
         }
       }
     },
@@ -13714,6 +13695,15 @@
           "type": "string"
         },
         "previewHtml": {
+          "type": "string"
+        },
+        "previewImage": {
+          "type": "string"
+        },
+        "previewVideo": {
+          "type": "string"
+        },
+        "previewMermaid": {
           "type": "string"
         }
       }
@@ -21439,11 +21429,13 @@
       "FactoryDecisionActionOutcome",
       "FactoryDecisionAnswer",
       "FactoryDecisionAnswerDelivery",
-      "FactoryDecisionEvidence",
+      "FactoryDecisionAnswerEntry",
       "FactoryDecisionHeader",
       "FactoryDecisionImpact",
       "FactoryDecisionListResponse",
       "FactoryDecisionOption",
+      "FactoryDecisionQuestion",
+      "FactoryDecisionQuestionInput",
       "FactoryDecisionRisk",
       "FactoryDraft",
       "FactoryDraftResponse",
@@ -21478,12 +21470,8 @@
       "FactoryPipelineInfo",
       "FactoryPipelineListResponse",
       "FactoryProjectMemoryResponse",
-      "FactoryReviewField",
+      "FactoryQuestionOption",
       "FactoryReviewFile",
-      "FactoryReviewFileFlag",
-      "FactoryReviewFlag",
-      "FactoryReviewSegment",
-      "FactoryReviewStep",
       "FactorySelectWorkerRequest",
       "FactorySessionTarget",
       "FactoryStage",
