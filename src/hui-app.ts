@@ -380,7 +380,7 @@ export class HuiApp extends HuiElement {
   private readonly launcher = new LaunchController(this);
   private readonly automation = new AutomationController(this);
   private readonly dashboard = new DashboardController(this, () => this.view === "surface" && this.activePage?.id === "dashboard" && !this.settingsOpen, () => this.listedGroups);
-  /** The rail counts: what needs the operator on the Dashboard total, Agents, Bots and the Factory. */
+  /** The rail counts: what needs the operator on Agents, Bots and the Factory. */
   private readonly attention = new AttentionController(this);
   /** The Software Factory's Control Room, its Lane Detail, its sidebar and the Send to Factory flow of an ordinary
    * session. It polls only while the Factory page is in front and Labs holds `labs.factory` on. */
@@ -4892,7 +4892,6 @@ export class HuiApp extends HuiElement {
       splitSessionId: "",
       openSessionIds: new Set(this.work.layout && sessionPanes(this.work.layout).length > 1 ? sessionPanes(this.work.layout).map(({ sessionId }) => sessionId) : []),
       groups: this.sidebarGroups(selectedSessionId),
-      dashboardNeedsCount: this.attention.counts.dashboard,
       agentsNeedsCount: this.attention.counts.agents,
       botsNeedsCount: this.attention.counts.bots,
       factoryNeedsCount: this.attention.counts.factory,

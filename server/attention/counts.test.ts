@@ -19,7 +19,7 @@ const counts = (input: Partial<AttentionInputs>) => attentionCounts({
 });
 
 test("nothing waiting counts zero on every rail", () => {
-  assert.deepEqual(counts({}), { dashboard: 0, agents: 0, bots: 0, factory: 0 });
+  assert.deepEqual(counts({}), { agents: 0, bots: 0, factory: 0 });
 });
 
 test("Agents counts each non-bot session waiting on the operator once, Factory leaders included, and leaves out the sessions the list hides", () => {
@@ -36,7 +36,6 @@ test("Agents counts each non-bot session waiting on the operator once, Factory l
   });
   assert.equal(result.agents, 3, "a Factory leader's own waiting session counts with the other sessions");
   assert.equal(result.bots, 1, "the bot chat is the Bots rail's, not Agents'");
-  assert.equal(result.dashboard, 4);
 });
 
 test("an ask that still wants the operator counts its session, once, beside a waiting status", () => {
@@ -79,7 +78,7 @@ test("Factory counts open decisions and pending drafts while labs.factory is on"
   assert.equal(counts({ factory: { enabled: false, decisions, drafts } }).factory, 0, "preview off counts nothing");
 });
 
-test("the Dashboard total is the sum of the three rails", () => {
+test("the three rails count independently: Agents, Bots and Factory each own their number", () => {
   const result = counts({
     sessions: [
       session("agent-wait", { status: "waiting" }),
@@ -87,5 +86,5 @@ test("the Dashboard total is the sum of the three rails", () => {
     ],
     factory: { enabled: true, decisions: [{ status: "open" }], drafts: [{ status: "pending" }, { status: "pending" }] },
   });
-  assert.deepEqual(result, { dashboard: 5, agents: 1, bots: 1, factory: 3 });
+  assert.deepEqual(result, { agents: 1, bots: 1, factory: 3 });
 });

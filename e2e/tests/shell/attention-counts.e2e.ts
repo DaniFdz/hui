@@ -3,7 +3,7 @@
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 
-type AttentionCountsView = { dashboard: number; agents: number; bots: number; factory: number };
+type AttentionCountsView = { agents: number; bots: number; factory: number };
 type FactoryStateView = {
   decisions: { id: string; laneId: string; status: string }[];
   drafts: { id: string; title: string }[];
@@ -57,16 +57,15 @@ const bots = (hui: Hui, body: Record<string, unknown>) =>
 test("the rail counts what waits on the operator, and draws no count at zero", { tags: ["SHELL-060"], platforms: ["web"] }, async ({ screen, hui }) => {
   // Nothing waits, and the Factory preview is off: the gateway counts zero on every rail and no badge is drawn.
   const idle = await hui.api<{ counts: AttentionCountsView }>("GET", "/__hui/attention");
-  expect(idle.counts).toEqual({ dashboard: 0, agents: 0, bots: 0, factory: 0 });
+  expect(idle.counts).toEqual({ agents: 0, bots: 0, factory: 0 });
   await hui.open("/");
   await hui.sessionList();
-  for (const id of ["nav-dashboard-count", "nav-agents-count", "nav-bots-count", "nav-factory-count"]) {
+  for (const id of ["nav-agents-count", "nav-bots-count", "nav-factory-count"]) {
     await expect(screen.getByTestId(id)).toHaveCount(0);
   }
 
-  // Factory on: the Factory count is the ledger's open decisions plus its pending drafts, and the Dashboard total is
-  // the same number while nothing else waits. The test writes a draft of its own so a shared run's earlier tests cannot
-  // decide the count it reads.
+  // Factory on: the Factory count is the ledger's open decisions plus its pending drafts. The test writes a draft of
+  // its own so a shared run's earlier tests cannot decide the count it reads.
   await enableFactory(hui);
   const baseline = factoryCount(await factoryState(hui));
   await createDraft(hui, "Rail attention draft");
@@ -74,7 +73,6 @@ test("the rail counts what waits on the operator, and draws no count at zero", {
   await hui.open("/");
   await hui.sessionList();
   await expect(screen.getByTestId("nav-factory-count")).toHaveText(String(expectedFactory));
-  await expect(screen.getByTestId("nav-dashboard-count")).toHaveText(String(expectedFactory));
   await expect(screen.getByTestId("nav-agents-count")).toHaveCount(0);
   await expect(screen.getByTestId("nav-bots-count")).toHaveCount(0);
 
@@ -86,7 +84,6 @@ test("the rail counts what waits on the operator, and draws no count at zero", {
   await hui.open("/");
   await hui.sessionList();
   await expect(screen.getByTestId("nav-agents-count")).toHaveText("1");
-  await expect(screen.getByTestId("nav-dashboard-count")).toHaveText(String(expectedFactory + 1));
   await expect(screen.getByTestId("nav-factory-count")).toHaveText(String(expectedFactory));
 
   // A bot waiting on permission counts once on Bots: the rail carries the number, never the old unread dot.
@@ -100,7 +97,6 @@ test("the rail counts what waits on the operator, and draws no count at zero", {
   await hui.open("/");
   await hui.sessionList();
   await expect(screen.getByTestId("nav-bots-count")).toHaveText("1");
-  await expect(screen.getByTestId("nav-dashboard-count")).toHaveText(String(expectedFactory + 2));
   await expect(screen.getByLabel("Bots", { exact: true })).toBeVisible();
 });
 

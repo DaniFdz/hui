@@ -1802,11 +1802,10 @@ refused with 409.
 
 ### `GET /__hui/attention`
 
-What waits on the operator, counted for the shell's rail destinations. `counts` holds `dashboard` (every item),
-`agents` (non-bot sessions that wait on a question or hold an ask that still wants the operator, once per session),
-`bots` (bots whose chat waits on the operator) and `factory` (open decisions plus pending drafts, while `labs.factory`
-is on). `dashboard` is the sum of the other three; a waiting session and its own live ask count once. Other methods
-return 405.
+What waits on the operator, counted for the shell's rail destinations. `counts` holds `agents` (non-bot sessions that
+wait on a question or hold an ask that still wants the operator, once per session), `bots` (bots whose chat waits on
+the operator) and `factory` (open decisions plus pending drafts, while `labs.factory` is on). A waiting session and
+its own live ask count once. There is no Dashboard count. Other methods return 405.
 
 ### `GET /__hui/coordination`
 

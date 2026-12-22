@@ -1,6 +1,6 @@
 /**
  * Browser client for the gateway's "needs you" counts (`GET /__hui/attention`): the numbers each rail of the shell
- * draws — the Dashboard total, the Agents sessions, the Bots and the Factory. The gateway computes them from the
+ * draws — the Agents sessions, the Bots and the Factory. The gateway computes them from the
  * status board, the live sessions and the Factory ledger; this module only reads them.
  */
 import type { AttentionResponse } from "./schema/attention.ts";

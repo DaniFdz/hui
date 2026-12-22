@@ -23,7 +23,7 @@ test("GET /__hui/attention publishes the counts the rails draw", async () => {
 });
 
 test("another method is refused, and another path is left to the next route", async () => {
-  const routes = createAttentionRoutes({ read: async () => ({ counts: { dashboard: 0, agents: 0, bots: 0, factory: 0 } }) });
+  const routes = createAttentionRoutes({ read: async () => ({ counts: { agents: 0, bots: 0, factory: 0 } }) });
   assert.equal((await routes.handle(request("POST", "/__hui/attention")))?.status, 405);
   assert.equal(await routes.handle(request("GET", "/__hui/attention/more")), undefined);
   assert.equal(await routes.handle(request("GET", "/__hui/sessions")), undefined);

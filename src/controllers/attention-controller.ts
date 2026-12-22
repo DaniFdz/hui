@@ -1,7 +1,7 @@
 /**
- * The shell's rail counts: what needs the operator on the Dashboard's total and on the Agents, Bots and Factory
- * destinations. One read of `GET /__hui/attention` is in flight at a time and the next is scheduled only once it
- * settled, so a slow gateway is never asked twice; the counts are assigned, and the shell redrawn, only when a number
+ * The shell's rail counts: what needs the operator on the Agents, Bots and Factory destinations. One read of
+ * `GET /__hui/attention` is in flight at a time and the next is scheduled only once it settled, so a slow gateway
+ * is never asked twice; the counts are assigned, and the shell redrawn, only when a number
  * changed. A hidden document asks nothing and tries on its next tick, a failed read keeps the counts that last
  * answered, and `stop()` cancels the read in flight. The gateway owns what each number means; this controller owns
  * only the reading.
@@ -16,11 +16,10 @@ export type AttentionControllerDeps = {
   fetchAttention: (signal?: AbortSignal) => Promise<{ counts: AttentionCounts }>;
 };
 
-const ZERO: AttentionCounts = { dashboard: 0, agents: 0, bots: 0, factory: 0 };
+const ZERO: AttentionCounts = { agents: 0, bots: 0, factory: 0 };
 
 const same = (left: AttentionCounts, right: AttentionCounts): boolean =>
-  left.dashboard === right.dashboard && left.agents === right.agents
-  && left.bots === right.bots && left.factory === right.factory;
+  left.agents === right.agents && left.bots === right.bots && left.factory === right.factory;
 
 /** What this controller needs of its host: request a redraw, and register as its controller. */
 export type AttentionHost = Pick<ReactiveControllerHost, "requestUpdate" | "addController">;

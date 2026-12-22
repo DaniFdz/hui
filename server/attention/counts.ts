@@ -7,7 +7,7 @@
  *   session. A Factory leader conversation is a session like any other here: a question it raises is the board's.
  * - Bots: bots whose own chat is waiting on the operator, counted once per bot.
  * - Factory: open decisions plus pending drafts, and only while `labs.factory` is on.
- * - Dashboard: the sum of the three, so the rail that holds every destination equals the parts it holds.
+ * There is no Dashboard total: that destination and its rail count are being retired.
  */
 import type { AttentionCounts } from "../api/attention.ts";
 import type { DurableAsk } from "../api/coordination.ts";
@@ -36,7 +36,7 @@ export type AttentionInputs = {
   };
 };
 
-/** The rail counts: `dashboard` is their sum, and each owner is counted once. */
+/** The rail counts: each owner is counted once, and Factory counts nothing while `labs.factory` is off. */
 export function attentionCounts(input: AttentionInputs): AttentionCounts {
   const visible = new Map<string, AttentionSession>();
   for (const session of input.sessions) {
@@ -64,10 +64,5 @@ export function attentionCounts(input: AttentionInputs): AttentionCounts {
       + input.factory.drafts.filter((draft) => draft.status === "pending").length
     : 0;
 
-  return {
-    dashboard: agents.size + bots.size + factory,
-    agents: agents.size,
-    bots: bots.size,
-    factory,
-  };
+  return { agents: agents.size, bots: bots.size, factory };
 }

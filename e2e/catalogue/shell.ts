@@ -625,7 +625,7 @@ const cases: UseCase[] = [
     id: "SHELL-060",
     title: "See what needs you on the rail",
     behaviour:
-      "Each rail destination carries a count of what waits on the operator: Agents counts non-bot sessions waiting on a question or holding an open ask, Bots counts bots whose chat waits on the operator, Factory counts its open decisions plus its pending drafts while \`labs.factory\` is on, and Dashboard counts all three added up. Counts appear only when above zero; the shell reads them from \`GET /__hui/attention\` when the app opens and re-reads them every five seconds, on any page. The Bots rail shows its waiting-bot count in place of the unread dot, and keeps the name Bots.",
+      "Each rail destination carries a count of what waits on the operator: Agents counts non-bot sessions waiting on a question or holding an open ask, Bots counts bots whose chat waits on the operator, Factory counts its open decisions plus its pending drafts while \`labs.factory\` is on. The Dashboard entry carries no count. Counts appear only when above zero; the shell reads them from \`GET /__hui/attention\` when the app opens and re-reads them every five seconds, on any page. The Bots rail shows its waiting-bot count in place of the unread dot, and keeps the name Bots.",
     spec: [BEHAVIOUR, "SPEC.md#what-needs-you-on-the-rail-2026-12-21", "docs/api.md#get-__huiattention"],
     surfaces: ["route:GET /__hui/attention"],
     journeys: ["shell-navigation"],

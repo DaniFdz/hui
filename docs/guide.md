@@ -286,8 +286,8 @@ too. A Factory banner opens the exact decision card, draft or lane it names.
 
 The rail also counts what waits on you from any page: Agents for waiting
 sessions, Bots for bots waiting on a question (its number replaces the old
-unread dot), Factory for open decisions and pending drafts, and Dashboard for
-the total. A count shows only when it is above zero.
+unread dot) and Factory for open decisions and pending drafts. A count shows
+only when it is above zero; the Dashboard entry carries none.
 
 Agents can send their own with the `notify_user` tool once **Settings → Tools →
 Notifications → Notification tool** is on; it is off by default and applies from

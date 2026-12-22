@@ -201,7 +201,7 @@ test("the rail lists Dashboard with the other destinations", () => {
 });
 
 test("the rail destinations count what waits on the operator, and draw no count when there is none", () => {
-  const view = (counts: { dashboardNeedsCount?: number; agentsNeedsCount?: number; botsNeedsCount?: number; factoryNeedsCount?: number } = {}) => markup(renderSidebar({
+  const view = (counts: { agentsNeedsCount?: number; botsNeedsCount?: number; factoryNeedsCount?: number } = {}) => markup(renderSidebar({
     view: "home", pages: HUI_PAGES, extensionPages: [], activeExtensionPageId: "", onOpenExtensionPage: () => undefined, selectedSessionId: "", splitSessionId: "", groups: [],
     draftSessionIds: new Set(), collapsed: new Set(), toggledSessionTrees: new Set(), loading: false, error: "", importNote: "",
     importFailed: false, search: "", sessionOptions: DEFAULT_SIDEBAR_SESSION_OPTIONS, menuFor: "", groupMenuFor: "",
@@ -209,7 +209,7 @@ test("the rail destinations count what waits on the operator, and draw no count 
     groupReorderPending: false, bots: { tab: "agents", search: "", workers: [], creating: false, roster: { bots: [] } },
     gateways: GATEWAYS, labsFactory: true, ...counts,
   } as unknown as Parameters<typeof renderSidebar>[0]));
-  const rendered = view({ dashboardNeedsCount: 6, agentsNeedsCount: 1, botsNeedsCount: 2, factoryNeedsCount: 3 });
+  const rendered = view({ agentsNeedsCount: 1, botsNeedsCount: 2, factoryNeedsCount: 3 });
   const slice = (from: string, to: string) => rendered.slice(rendered.indexOf(from), rendered.indexOf(to));
   const agents = slice('aria-label="Agents"', "href=/bots");
   assert.match(agents, /<span class="rail-item__count" data-testid="nav-agents-count">1<\/span>/u,
@@ -221,11 +221,10 @@ test("the rail destinations count what waits on the operator, and draw no count 
   assert.match(slice("href=/factory", "href=/dashboard"), /<span class="rail-item__count" data-testid="nav-factory-count">3<\/span>/u,
     "the Factory entry counts its open decisions and pending drafts");
   const dashboard = slice("href=/dashboard", "href=/usage");
-  assert.match(dashboard, /<span class="rail-item__count" data-testid="nav-dashboard-count">6<\/span>/u,
-    "the Dashboard entry counts every item waiting on the operator");
+  assert.doesNotMatch(dashboard, /rail-item__count/u, "the Dashboard entry carries no count: that destination is being retired");
   assert.match(dashboard, /aria-label=Dashboard/u, "and the entry keeps its own name");
   assert.doesNotMatch(rendered.slice(rendered.indexOf("href=/usage")), /rail-item__count/u, "no other destination counts it");
-  const zero = view({ dashboardNeedsCount: 0, agentsNeedsCount: 0, botsNeedsCount: 0, factoryNeedsCount: 0 });
+  const zero = view({ agentsNeedsCount: 0, botsNeedsCount: 0, factoryNeedsCount: 0 });
   assert.doesNotMatch(zero, /rail-item__count/u, "zero draws no badge anywhere");
   assert.doesNotMatch(zero, /aria-describedby=nav-/u, "and nothing to describe");
   assert.doesNotMatch(view(), /rail-item__count/u, "and an absent count draws none either");

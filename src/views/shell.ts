@@ -156,9 +156,8 @@ export type ShellProps = {
   splitSessionId: string;
   openSessionIds?: ReadonlySet<string>;
   groups: readonly SessionGroup[];
-  /** What waits on the operator, drawn as a count on its destination's rail icon: the Dashboard total, the Agents
-   * sessions, the Bots waiting on a question, and the Factory's open cards. Zero or absent draws nothing. */
-  dashboardNeedsCount?: number;
+  /** What waits on the operator, drawn as a count on its destination's rail icon: the Agents sessions, the Bots
+   * waiting on a question, and the Factory's open cards. Zero or absent draws nothing. */
   agentsNeedsCount?: number;
   botsNeedsCount?: number;
   factoryNeedsCount?: number;
@@ -1008,8 +1007,8 @@ function renderNavDestinations(
     // The Software Factory is a preview: its destination exists only while Settings → Labs holds `labs.factory` on.
     if (item.id === "factory" && props.labsFactory !== true) return nothing;
     const active = !settingsActive && props.view === "surface" && props.activePage?.id === page.id;
-    const count = item.id === "dashboard" ? props.dashboardNeedsCount : item.id === "factory" ? props.factoryNeedsCount : undefined;
-    const describedBy = (count ?? 0) > 0 ? (item.id === "dashboard" ? "nav-dashboard-count-desc" : "nav-factory-count-desc") : nothing;
+    const count = item.id === "factory" ? props.factoryNeedsCount : undefined;
+    const describedBy = (count ?? 0) > 0 ? "nav-factory-count-desc" : nothing;
     return html`<a
       href=${navigationPath({ kind: "page", page })}
       class="rail-item ${active ? "rail-item--active" : ""}"
@@ -1021,9 +1020,7 @@ function renderNavDestinations(
       draggable="false"
       @click=${(event: MouseEvent) => railLink(event, () => props.onOpenPage(page), railKeepsDrawer("page"))}
     >${item.icon}<span class="sr-only">${item.label}</span>${(count ?? 0) > 0
-      ? item.id === "dashboard"
-        ? html`<span class="rail-item__count" data-testid="nav-dashboard-count">${count}</span><span class="sr-only" id="nav-dashboard-count-desc">${count} waiting on you</span>`
-        : html`<span class="rail-item__count" data-testid="nav-factory-count">${count}</span><span class="sr-only" id="nav-factory-count-desc">${count} waiting on you</span>`
+      ? html`<span class="rail-item__count" data-testid="nav-factory-count">${count}</span><span class="sr-only" id="nav-factory-count-desc">${count} waiting on you</span>`
       : nothing}</a>`;
   });
 }

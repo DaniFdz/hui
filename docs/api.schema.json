@@ -545,15 +545,11 @@
     "AttentionCounts": {
       "type": "object",
       "required": [
-        "dashboard",
         "agents",
         "bots",
         "factory"
       ],
       "properties": {
-        "dashboard": {
-          "type": "number"
-        },
         "agents": {
           "type": "number"
         },

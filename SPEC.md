@@ -6839,8 +6839,9 @@ Factory page keep owning their cards.
   that wait on a question or hold an open ask (once per session; a Factory
   leader's own waiting question is one of them, as the board shows it); Bots
   counts the bots whose chat waits on the operator; Factory counts its open
-  decisions plus its pending drafts while `labs.factory` is on; Dashboard counts
-  all three added up. A count is drawn only when it is above zero. The Bots rail
+  decisions plus its pending drafts while `labs.factory` is on. The Dashboard
+  entry carries no rail count: that destination is being retired. A count is
+  drawn only when it is above zero. The Bots rail
   shows its waiting-bot count in place of the unread dot; unread replies keep
   their row dot inside Bots and in the bot chat. The counts come from
   `GET /__hui/attention` and refresh on their own, from any page.
@@ -6859,4 +6860,4 @@ Factory page keep owning their cards.
   phone shells split it — so a notification whose path has a query opens the
   gateway's own address on a phone instead, where the exact item survives.
 - **The attention contract is the board's.** `GET /__hui/attention` answers the
-  four counts; see [docs/api.md](docs/api.md#get-__huiattention).
+  three counts; see [docs/api.md](docs/api.md#get-__huiattention).
