@@ -56,6 +56,52 @@ test("Task View takes over the lane's leader session or a live worker session", 
   }
 });
 
+test("Task View shows Resume lane for a paused lane and a direct PR link when a PR artifact exists", { tags: ["FACTORY-011"], platforms: ["web"] }, async ({ screen, hui }) => {
+  await enableFactory(hui);
+  const pausedDetail = await hui.answerAll("GET", /\/__hui\/factory\/lanes\/lane-e2e$/u, JSON.stringify({
+    lane: paused(),
+    decisions: [],
+    artifacts: [{
+      id: "art-pr-782",
+      laneId: "lane-e2e",
+      stageId: "pr",
+      kind: "pr",
+      label: "DaniFdz/hui#782",
+      href: "https://github.com/DaniFdz/hui/pull/782",
+      createdAt: "2026-12-22T13:10:00.000Z",
+    }],
+  }));
+  try {
+    await hui.open("/factory?lane=lane-e2e");
+    const prLink = screen.getByTestId("factory-lane-pr");
+    await expect(prLink).toBeVisible();
+    await expect(prLink).toContainText("DaniFdz/hui#782");
+    const resumeButton = screen.getByTestId("factory-lane-resume");
+    await expect(resumeButton).toBeVisible();
+    const resuming = await hui.intercept("POST", /\/__hui\/factory\/lanes\/lane-e2e\/resume$/u);
+    await resumeButton.tap();
+    await resuming.arrived();
+    await pausedDetail.stop();
+    await resuming.answer(JSON.stringify({
+      lane: factoryLane({ status: "running", waitingDecisionId: undefined }),
+      decisions: [],
+      artifacts: [{
+        id: "art-pr-782",
+        laneId: "lane-e2e",
+        stageId: "pr",
+        kind: "pr",
+        label: "DaniFdz/hui#782",
+        href: "https://github.com/DaniFdz/hui/pull/782",
+        createdAt: "2026-12-22T13:10:00.000Z",
+      }],
+    }));
+    await expect(screen.getByTestId("factory-lane-detail")).toContainText(/Running/iu);
+    await expect(screen.getByTestId("factory-lane-resume")).toHaveCount(0);
+  } finally {
+    await pausedDetail.stop();
+  }
+});
+
 test("Factory lanes and General Chief draw no row in the ordinary session list, and a taken-over one keeps its row", { tags: ["FACTORY-012"], platforms: ["web"] }, async ({ screen, hui }) => {
   await enableFactory(hui);
   await hui.createSession({ title: "Ordinary chat" });
