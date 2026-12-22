@@ -28,7 +28,7 @@ import { markdownBlocks } from "../lib/markdown/blocks.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 import type { QuestionResponse, RuntimeQuestion } from "../api/sessions.ts";
 import type { QuestionnaireOption, QuestionnaireQuestion } from "../api/schema/sessions.ts";
-import { questionnairePreview, type QuestionnairePreview, type QuestionnairePreviewFields } from "../lib/questionnaire-preview.ts";
+import { isPreviewImageUrl, isPreviewVideoUrl, questionnairePreview, type QuestionnairePreview, type QuestionnairePreviewFields } from "../lib/questionnaire-preview.ts";
 import type { SliderChange } from "./ui-sdk/slider.ts";
 import "./widget-card.ts";
 // Registers `<hui-slider>`, HUI's slider: the SDK's where the browser supports it, HUI's own native range below it.
@@ -142,6 +142,7 @@ export class QuestionnaireCard extends HuiElement {
     onAnswer: { attribute: false },
     sharedPreview: { attribute: false },
     initialAnswers: { attribute: false },
+    allowCancel: { attribute: false },
     idPrefix: {},
     step: { state: true },
     drafts: { state: true },
@@ -155,6 +156,8 @@ export class QuestionnaireCard extends HuiElement {
   declare sharedPreview: QuestionnairePreviewFields | undefined;
   /** Answers to restore when the card opens again after an undo. */
   declare initialAnswers: readonly QuestionnaireInitialAnswer[] | undefined;
+  /** Whether this caller offers Cancel: Factory Decisions hides it, since cancelling a card closes nothing. */
+  declare allowCancel: boolean;
   /** The answer is sent: the card confirms it, then the stylesheet folds it away. */
   declare resolved: boolean;
   /** Unique within the page: two panes can show a card each. */
@@ -181,6 +184,7 @@ export class QuestionnaireCard extends HuiElement {
     this.onAnswer = () => {};
     this.sharedPreview = undefined;
     this.initialAnswers = undefined;
+    this.allowCancel = true;
     this.idPrefix = "questionnaire";
     this.step = 0;
     this.drafts = [];
@@ -249,8 +253,12 @@ export class QuestionnaireCard extends HuiElement {
    */
   #preview(index: number): void {
     const option = this.questions[this.step]?.options[index];
-    if (!optionPreview(option) || this.previewed[this.step] === index) return;
-    this.previewed = this.previewed.map((each, step) => step === this.step ? index : each);
+    if (!option) return;
+    // An option with no own preview falls back to the shared proof beside the question, instead of keeping the last
+    // hovered option's proof on screen.
+    const target = optionPreview(option) ? index : -1;
+    if (this.previewed[this.step] === target) return;
+    this.previewed = this.previewed.map((each, step) => step === this.step ? target : each);
   }
 
   /** Whether this device has a hover at all: without one, a tap's own hover must not swap the preview. */
@@ -289,8 +297,9 @@ export class QuestionnaireCard extends HuiElement {
     this.onAnswer({ answers: this.drafts.map((draft, index) => draftReply(this.questions[index]!, draft)) });
   }
 
-  /** Sends a cancel, which the confirmed row says in place of an answer. */
+  /** Sends a cancel, which the confirmed row says in place of an answer. A caller with no Cancel ignores it. */
   #cancel(): void {
+    if (!this.allowCancel) return;
     this.#cancelled = true;
     this.onAnswer({ cancelled: true });
   }
@@ -472,7 +481,9 @@ export class QuestionnaireCard extends HuiElement {
       </div>`}
       <footer class="chat-question-panel__footer">
         ${this.step > 0 ? html`<button type="button" class="btn btn--sm chat-question-panel__back" @click=${() => this.#go(this.step - 1)}>Back</button>` : nothing}
-        <button type="button" class="btn btn--sm chat-question-panel__skip" @click=${() => this.#cancel()}>Cancel</button>
+        ${this.allowCancel
+          ? html`<button type="button" class="btn btn--sm chat-question-panel__skip" @click=${() => this.#cancel()}>Cancel</button>`
+          : nothing}
         <button type="submit" class="btn btn--sm primary" ?disabled=${last && !this.drafts.some((draft, index) => answered(this.questions[index]!, draft))}>${last ? "Submit" : html`Next <span class="questionnaire-card__arrow" aria-hidden="true">→</span>`}</button>
       </footer>
     </form>`;
@@ -487,6 +498,7 @@ export class QuestionnaireCard extends HuiElement {
       </div>`;
     }
     if (preview.kind === "image") {
+      if (!isPreviewImageUrl(preview.value)) return nothing;
       return html`<div class="questionnaire-card__preview questionnaire-card__preview--image" aria-label="Preview" role="region" data-testid="question-preview" data-preview-kind="image">
         <button type="button" class="questionnaire-card__preview-image-btn" data-hui-tooltip="Open image viewer"
           @click=${(event: MouseEvent) => {
@@ -498,8 +510,9 @@ export class QuestionnaireCard extends HuiElement {
       </div>`;
     }
     if (preview.kind === "video") {
+      if (!isPreviewVideoUrl(preview.value)) return nothing;
       return html`<div class="questionnaire-card__preview questionnaire-card__preview--video" aria-label="Preview" role="region" data-testid="question-preview" data-preview-kind="video">
-        <video class="questionnaire-card__preview-video" data-testid="question-preview-video" controls playsinline preload="none" src=${preview.value}></video>
+        <video class="questionnaire-card__preview-video" data-testid="question-preview-video" controls playsinline preload="none" src=${preview.value} aria-label=${`${title} video`}></video>
       </div>`;
     }
     if (preview.kind === "mermaid") {

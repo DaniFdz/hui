@@ -2342,4 +2342,32 @@ test("answering a card whose option names a GitHub action runs it and reports it
   assert.equal(refusedAnswer.action?.ok, false);
   assert.match(refusedAnswer.action?.error ?? "", /not mergeable/u);
   assert.equal(refusedAnswer.delivery?.delivered, true, "a refused write leaves the lane resuming as usual");
+
+  // A structured answers payload resolves the same option by its selected label and runs the GitHub write too.
+  const third = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Ready the PR", prompt: "Ship it now.", cwd: repo, worktree: false })));
+  await store.recordArtifact({ laneId: third.id, kind: "pr", label: "Pull request", href: prUrl });
+  const structuredCard = await store.raiseDecision({
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
+    laneId: third.id,
+    kind: "escalation",
+    impact: { headline: "Mark the pull request ready?", detail: "Green and approved." },
+    options: [
+      { id: "approve-merge", label: "Approve and merge", recommended: true, action: "mark-ready" },
+      { id: "keep-waiting", label: "Keep waiting" },
+    ],
+  });
+  result = { ok: true, state: "OPEN", draft: false, merged: false };
+  const callsBeforeStructured = calls.length;
+  const structuredResponse = await handle(request("POST", `/__hui/factory/decisions/${structuredCard.id}/answer`, {
+    answers: [{ header: "Decision", selected: ["Approve and merge"] }],
+  }));
+  assert.equal(structuredResponse?.status, 200);
+  expectSchema(FactoryAnswerDecisionResponse, structuredResponse?.body);
+  const structuredBody = structuredResponse!.body as FactoryAnswerDecisionResponse;
+  assert.deepEqual(calls.slice(callsBeforeStructured), [{ action: "mark-ready", prUrl }]);
+  assert.equal(structuredBody.decision.answer?.optionId, "approve-merge");
+  assert.equal(structuredBody.action?.ok, true);
+  assert.equal(structuredBody.action?.merged, false);
 });

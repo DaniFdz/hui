@@ -11,7 +11,6 @@ import {
   primaryApproveOption,
   primaryRejectOption,
   queueDecisionItems,
-  resolveDecisionPreview,
   toReviewDecisionItem,
 } from "./review-center.ts";
 
@@ -70,7 +69,7 @@ test("a decision maps its brief, questions, options and shared preview onto the 
   assert.equal(item.whatChanged, "Migrated the token table.");
   assert.equal(item.whyBlocked, "Two migrations cannot run one after another.");
   assert.equal(item.recommendation, "Keep the old reader one release longer.");
-  assert.equal(item.preview?.kind, "image", "an image outranks Markdown as the shared preview");
+  assert.equal(item.previewFields.previewImage, "data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E", "the shared proof carries its image field");
   assert.equal(item.headerLabel, "hui · Refactor auth · implement · loop 1");
 
   const prompt = decisionQuestionnaire(item);
@@ -81,22 +80,47 @@ test("a decision maps its brief, questions, options and shared preview onto the 
   assert.equal(prompt.questions[0]!.options[1]!.description, "Do not merge yet");
 });
 
-test("an option's own proof overrides the shared default, and an option without one keeps the shared proof", () => {
+test("a question option carries its own proof or inherits its decision option's, while the shared proof stays on the item", () => {
   const item = toReviewDecisionItem(makeDecision({
     preview: "Shared **markdown** proof",
     previewVideo: "data:video/mp4;base64,AAAA",
+    options: [
+      { id: "approve", label: "Approve", recommended: true, previewVideo: "data:video/mp4;base64,BBBB" },
+      { id: "reject", label: "Reject", previewImage: "data:image/png;base64,AAAA" },
+    ],
+    questions: [{
+      header: "Decision",
+      question: "Which way?",
+      multiSelect: false,
+      input: "options",
+      options: [{ label: "Approve" }, { label: "Reject", preview: "**Reject proof**" }],
+    }],
   }));
-  const own = resolveDecisionPreview(item, "Approve");
-  assert.equal(own?.preview.kind, "html");
-  assert.equal(own?.label, "Approve");
-  assert.equal(own?.fromOption, true);
+  const prompt = decisionQuestionnaire(item);
+  const approve = prompt.questions[0]!.options.find((option) => option.label === "Approve")!;
+  assert.equal(approve.previewVideo, "data:video/mp4;base64,BBBB", "an option without its own preview inherits the decision option's");
+  const reject = prompt.questions[0]!.options.find((option) => option.label === "Reject")!;
+  assert.equal(reject.preview, "**Reject proof**", "an option's own preview is kept");
+  assert.equal(reject.previewImage, undefined, "the decision option's proof never overwrites an option's own fields");
+  assert.equal(item.previewFields.previewVideo, "data:video/mp4;base64,AAAA", "the shared proof stays on the item for the card");
+});
 
-  const shared = resolveDecisionPreview(item, "Reject");
-  assert.equal(shared?.preview.kind, "video");
-  assert.equal(shared?.fromOption, false);
-
-  const onlyShared = resolveDecisionPreview(item);
-  assert.equal(onlyShared?.preview.kind, "video");
+test("the recommended option leads its options question even when authored later", () => {
+  const item = toReviewDecisionItem(makeDecision({
+    options: [
+      { id: "reject", label: "Reject" },
+      { id: "approve", label: "Approve", recommended: true },
+    ],
+    questions: [{
+      header: "Decision",
+      question: "Which way?",
+      multiSelect: false,
+      input: "options",
+      options: [{ label: "Reject" }, { label: "Approve" }],
+    }],
+  }));
+  const prompt = decisionQuestionnaire(item);
+  assert.deepEqual(prompt.questions[0]!.options.map((option) => option.label), ["Approve", "Reject"]);
 });
 
 test("buildDecisionAnswer maps question replies into structured entries and picks the matching option id", () => {
@@ -111,6 +135,10 @@ test("buildDecisionAnswer maps question replies into structured entries and pick
   });
   assert.equal(optionIdForReplies(decision, [{ selected: ["Unknown"] }]), undefined);
   assert.equal(optionIdForReplies(makeDecision({ questions: [] }), [{ selected: ["Approve"] }]), undefined);
+  const multiSelect = makeDecision({
+    questions: [{ header: "Decision", question: "Pick any?", multiSelect: true, input: "options", options: [{ label: "Approve" }, { label: "Reject" }] }],
+  });
+  assert.equal(optionIdForReplies(multiSelect, [{ selected: ["Approve"] }]), undefined, "a multi-select question names no single option id");
 
   const optionAnswer = buildDecisionOptionAnswer(decision, "reject");
   assert.deepEqual(optionAnswer, { optionId: "reject", answers: [{ header: "Decision", selected: ["Reject"] }] });

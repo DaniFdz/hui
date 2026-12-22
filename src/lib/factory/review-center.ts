@@ -11,7 +11,7 @@ import type {
   FactoryDecisionQuestion,
 } from "../../api/schema/factory.ts";
 import type { QuestionnaireQuestion } from "../../api/schema/sessions.ts";
-import { questionnairePreview, type QuestionnairePreview, type QuestionnairePreviewFields } from "../questionnaire-preview.ts";
+import type { QuestionnairePreviewFields } from "../questionnaire-preview.ts";
 
 /** Client-side undo window before committing an answer to the gateway. */
 export const REVIEW_UNDO_MS = 5_000;
@@ -37,7 +37,6 @@ export type ReviewDecisionItem = {
   questions: readonly FactoryDecisionQuestion[];
   options: readonly FactoryDecisionOption[];
   /** The decision-level shared proof shown by default. */
-  preview: QuestionnairePreview | undefined;
   previewFields: QuestionnairePreviewFields;
   decision: FactoryDecision;
   createdAtMs: number;
@@ -89,7 +88,6 @@ export function toReviewDecisionItem(decision: FactoryDecision): ReviewDecisionI
     recommendation,
     questions,
     options: decision.options,
-    preview: questionnairePreview(previewFields),
     previewFields,
     decision,
     createdAtMs: Number.isFinite(createdAtMs) ? createdAtMs : 0,
@@ -122,26 +120,6 @@ export function optionPreviewFields(option: Pick<FactoryDecisionOption, "preview
   };
 }
 
-/**
- * The preview shown beside the questionnaire: the active option's own proof when it defines one, else the decision's
- * shared proof. Returns the label the pane names as well as the proof itself.
- */
-export function resolveDecisionPreview(
-  item: Pick<ReviewDecisionItem, "preview" | "previewFields" | "questions" | "options">,
-  activeOptionLabel?: string,
-): { preview: QuestionnairePreview; label: string; fromOption: boolean } | undefined {
-  if (activeOptionLabel !== undefined) {
-    const questionOption = item.questions
-      .flatMap((question) => question.options)
-      .find((option) => option.label === activeOptionLabel);
-    const optionOwn = questionnairePreview(optionPreviewFields(questionOption))
-      ?? questionnairePreview(optionPreviewFields(item.options.find((option) => option.label === activeOptionLabel)));
-    if (optionOwn) return { preview: optionOwn, label: activeOptionLabel, fromOption: true };
-  }
-  if (item.preview) return { preview: item.preview, label: "Shared proof", fromOption: false };
-  return undefined;
-}
-
 /** The questionnaire prompt the shared `<hui-questionnaire-card>` draws for one decision. */
 export function decisionQuestionnaire(item: Pick<ReviewDecisionItem, "id" | "title" | "questions" | "options">): {
   id: string;
@@ -149,12 +127,8 @@ export function decisionQuestionnaire(item: Pick<ReviewDecisionItem, "id" | "tit
   title: string;
   questions: QuestionnaireQuestion[];
 } {
-  const questions: QuestionnaireQuestion[] = item.questions.map((question) => ({
-    header: question.header,
-    question: question.question,
-    multiSelect: question.multiSelect,
-    input: question.input,
-    options: question.options.map((option) => {
+  const questions: QuestionnaireQuestion[] = item.questions.map((question) => {
+    const options = question.options.map((option) => {
       const decisionOption = item.options.find((each) => each.label === option.label);
       const own = optionPreviewFields(option);
       const inherited = optionPreviewFields(decisionOption);
@@ -164,13 +138,25 @@ export function decisionQuestionnaire(item: Pick<ReviewDecisionItem, "id" | "tit
         description: option.description ?? decisionOption?.description ?? decisionOption?.consequence ?? "",
         ...fields,
       };
-    }),
-    ...(question.min !== undefined ? { min: question.min } : {}),
-    ...(question.max !== undefined ? { max: question.max } : {}),
-    ...(question.step !== undefined ? { step: question.step } : {}),
-    ...(question.unit !== undefined ? { unit: question.unit } : {}),
-    ...(question.placeholder !== undefined ? { placeholder: question.placeholder } : {}),
-  }));
+    });
+    // The recommended option leads its options question, as the Decision Inbox contract says.
+    if (question.input === "options") {
+      const rank = (label: string) => item.options.find((option) => option.label === label)?.recommended === true ? 0 : 1;
+      options.sort((left, right) => rank(left.label) - rank(right.label));
+    }
+    return {
+      header: question.header,
+      question: question.question,
+      multiSelect: question.multiSelect,
+      input: question.input,
+      options,
+      ...(question.min !== undefined ? { min: question.min } : {}),
+      ...(question.max !== undefined ? { max: question.max } : {}),
+      ...(question.step !== undefined ? { step: question.step } : {}),
+      ...(question.unit !== undefined ? { unit: question.unit } : {}),
+      ...(question.placeholder !== undefined ? { placeholder: question.placeholder } : {}),
+    };
+  });
   return {
     id: `factory-decision-${item.id}`,
     method: "questionnaire",
@@ -186,7 +172,7 @@ export function optionIdForReplies(
 ): string | undefined {
   if (decision.questions.length !== 1) return undefined;
   const first = decision.questions[0]!;
-  if (first.input !== "options") return undefined;
+  if (first.input !== "options" || first.multiSelect) return undefined;
   const label = replies[0]?.selected.find((value) => value.trim() !== "");
   if (label === undefined) return undefined;
   return decision.options.find((option) => option.label === label)?.id;

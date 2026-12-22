@@ -1982,15 +1982,17 @@ hand (`queued`, `running`, `waiting_decision`, `blocked`) and only the newest 50
 follow-ups with it, and a transition that emitted nothing and changed nothing writes nothing.
 
 **State an upgrade leaves behind** is a `hui doctor` check (`cli/doctor-factory.ts`, registered in `doctorChecks`).
-It reads the same ledger and reports four things: a `factory.json` it cannot parse or does not know the version of
+It reads the same ledger and reports five things: a `factory.json` it cannot parse or does not know the version of
 (`--fix` moves that file aside as `factory.json.corrupt-<timestamp>`, the same rename the store makes, so nothing is
-deleted and the gateway starts on a fresh ledger); a lane still in hand (`queued`, `running`, `waiting_decision`,
-`blocked` or `paused`) whose recorded worktree checkout is gone from disk (blocked: the lane record is kept and
-closing the lane or restoring the checkout is the operator's call, and a finished or closed lane's cleaned-up
-checkout is never reported); a Decision Inbox card still open for a lane that is closed or no longer in the ledger
-(blocked: answering it can put nothing back to work, and nothing in the check deletes a card); and drafts nobody
-confirmed, which are a note only because they wait on the operator. `--fix` changes only what the report listed as an
-issue.
+deleted and the gateway starts on a fresh ledger); a decision still stored in the previous format rather than the
+current three-part brief and question shape (`--fix` copies the ledger aside as `factory.json.backup-<timestamp>`,
+then rewrites each legacy decision through `normalizeDecision` into the current shape, idempotently); a lane still in
+hand (`queued`, `running`, `waiting_decision`, `blocked` or `paused`) whose recorded worktree checkout is gone from
+disk (blocked: the lane record is kept and closing the lane or restoring the checkout is the operator's call, and a
+finished or closed lane's cleaned-up checkout is never reported); a Decision Inbox card still open for a lane that is
+closed or no longer in the ledger (blocked: answering it can put nothing back to work, and nothing in the check
+deletes a card); and drafts nobody confirmed, which are a note only because they wait on the operator. `--fix` changes
+only what the report listed as an issue.
 
 **What a node reports, and who decides.** A node writes its own `report.md` and `state.yaml`. The manifest's keys are
 `node`, `attempt`, `status` (`ok`, `failed` or `blocked`), `summary`, `artifacts` (a list of strings), `checks` (a
@@ -2015,13 +2017,16 @@ proof, whether it takes free text, and its status (`open`, `answered` or `dismis
 `<hui-questionnaire-card>` draws the questions stepped one at a time and always keeps its free-text row enabled on an
 options question. An option (and a question option, or the decision's shared proof) may carry preview fields —
 `preview` Markdown, `previewHtml` sandboxed HTML, `previewImage` a screenshot, `previewVideo` an inline video, and
-`previewMermaid` diagram source — each at most 4096 characters; an option may also carry `metrics` (at most 12
+`previewMermaid` diagram source — each at most 4096 characters, where `previewImage` must be a `/__hui/media/...` or
+`data:image/...` URL and `previewVideo` a `/__hui/media/...` or `data:video/...` URL so a card never fetches a
+third-party image or video; an option may also carry `metrics` (at most 12
 name/value pairs, each value a string or a number), `diffSize`, `openRisk` and `artifactIds` (at most 20), so the
 operator compares rendered options instead of paragraphs. The decision's shared proof shows by default and an active
 option's own preview replaces it on hover, focus or selection. An option may carry `action: "mark-ready" | "merge"`:
 answering it makes the gateway do that write on the lane's pull request (see
 `POST /__hui/factory/decisions/:id/answer`); a card whose options carry an action or `abort` takes exactly one
-question. A metric name that would reach an object's prototype instead of becoming an entry of its own (`__proto__`,
+question — an `options` question with no multi-select whose option labels match the card's options in order, so the
+answer resolves the option id. A metric name that would reach an object's prototype instead of becoming an entry of its own (`__proto__`,
 `constructor`, `prototype`) is refused rather than dropped, so the numbers the card draws are never silently short. A
 lane waiting on a card is `waiting_decision`; a card answered mid-attempt re-arms its waiting stage run, while a card
 raised after its pass settled (a spent loop budget) starts the stage's next attempt. An escalation's `abort` option
@@ -2034,7 +2039,8 @@ from the questionnaire; a single-question options card also maps its selected la
 A resend of the same `requestId` or the same choice is idempotent and a different answer to an already answered card
 is refused with 409. A caller that sends a `requestId` makes its retries safe through a lost response. An older
 stored decision is normalized on read into the three brief fields, a derived question and preview fields; the stored
-ledger itself is never rewritten.
+ledger itself is never rewritten by the gateway, and `hui doctor --fix` is the explicit rewrite that copies the
+ledger aside first.
 
 **Follow-ups** are work a node saw that belongs to a later lane: it records the title, the problem, a severity and the
 files, the follow-up inherits its lane's group, and nothing is done about it in this lane. Recording the same title on
@@ -2463,7 +2469,7 @@ while Settings → Labs holds `labs.factory` off, every `/__hui/factory/…` req
 | `~/.config/hui/datadog.json` | HUI | Datadog orgs for link previews: `{ version: 1, orgs: [{ name, site }] }`, mode 0600, atomic rename. Names and sites only; pup keeps the tokens. A file HUI cannot read, or with another `version`, is reported and never overwritten. See [Datadog orgs](#datadog-orgs). |
 | `~/.config/hui/usage-cache.json` | HUI | What the Usage report already counted, per time zone: `{ version: 1, store, zones: { [zone]: { writtenAt, sessions, readings, marks, claimed, recordedSpend, pullRequests, reportedCost, unplacedSpend, undatedRecords, unavailable, registeredSessions, readSessions } } }`, mode 0600, atomic rename, at most two zones. Counters, the registry snapshot they were counted from and created pull-request references; no transcript body. It is a cache: a file HUI cannot read, or one another store or another `version` wrote, is ignored and rebuilt. See [Usage reporting](#usage-reporting). |
 | `~/.config/hui/coordination.json` | HUI | The shared status board: `{ version: 1, revision, groups: { [label]: { revision, rows, revisions } }, asks }`, mode 0600. Serialized writes, atomic rename. Settled asks are capped at the newest 200 while every `open` and `answered` one is kept, so the file cannot grow with the gateway's history. The supervisor's counters sit in each session's row. See [Shared status board](#shared-status-board) and [The supervisor](#the-supervisor); `hui doctor` reports and, under `--fix`, expires asks whose session is gone or archived, drops a watch on a session that no longer exists and removes the `Heartbeat` routines a previous build gave chiefs. |
-| `~/.hui/factory/factory.json` | HUI | The Software Factory's lanes, decisions, artifacts, follow-ups, drafts and group bindings: `{ version: 1, revision, lanes, decisions, artifacts, followups, drafts, groupBindings }`, mode 0600. One transition at a time behind a queue, written through a temporary file and a rename, so an event a subscriber sees describes state already on disk. A missing file reads as empty, and an unparseable or other-version file reads as empty too but is preserved beside the fresh document the next write commits: the store renames it to `factory.json.corrupt-<timestamp>` (bounded and unique) before writing, so nothing it could not read is ever destroyed; a lane stored before visits, timing, transitions, verdicts or follow-ups existed reads with them empty. A lane keeps the `leaderSessionId` that leads it and, while its status is `paused`, the `pausedAt` the operator paused it at; a follow-up keeps the `assignedTo` and `assignedAt` of the lane it was handed to without that settling it, and a draft keeps its `pending`, `claimed` or `dismissed` status beside the newest 100 pending ones. `HUI_FACTORY_DIR` moves the whole state root. `hui doctor` reports a ledger it cannot parse or does not know the version of — and under `--fix` moves it aside the same way — a lane still in hand whose recorded worktree checkout is gone, and a Decision Inbox card still open for a lane that is closed or no longer stored. See [Software Factory](#software-factory). |
+| `~/.hui/factory/factory.json` | HUI | The Software Factory's lanes, decisions, artifacts, follow-ups, drafts and group bindings: `{ version: 1, revision, lanes, decisions, artifacts, followups, drafts, groupBindings }`, mode 0600. One transition at a time behind a queue, written through a temporary file and a rename, so an event a subscriber sees describes state already on disk. A missing file reads as empty, and an unparseable or other-version file reads as empty too but is preserved beside the fresh document the next write commits: the store renames it to `factory.json.corrupt-<timestamp>` (bounded and unique) before writing, so nothing it could not read is ever destroyed; a lane stored before visits, timing, transitions, verdicts or follow-ups existed reads with them empty. A lane keeps the `leaderSessionId` that leads it and, while its status is `paused`, the `pausedAt` the operator paused it at; a follow-up keeps the `assignedTo` and `assignedAt` of the lane it was handed to without that settling it, and a draft keeps its `pending`, `claimed` or `dismissed` status beside the newest 100 pending ones. `HUI_FACTORY_DIR` moves the whole state root. `hui doctor` reports a ledger it cannot parse or does not know the version of — and under `--fix` moves it aside the same way — a decision stored in the previous format (copied aside and rewritten into the current shape under `--fix`), a lane still in hand whose recorded worktree checkout is gone, and a Decision Inbox card still open for a lane that is closed or no longer stored. See [Software Factory](#software-factory). |
 | `~/.hui/factory/workers.yaml` | HUI | The factory's worker pools: `{ version: 1, pools: [{ name, workers, strategy, max_lanes_per_worker, fallback? }] }`, mode 0600, atomic rename. A missing file reads as the implicit `default` pool over `local` and the connected workers; a file that exists but does not validate is refused, never overwritten. See [Software Factory](#software-factory). |
 | `~/.hui/factory/pipelines/*.yaml` | HUI | The operator's pipeline files, read-only to the factory: each is one pipeline, snake_case on disk, overriding a built-in pipeline of the same name. A bad file is an error naming the file. Written by the operator, not by HUI. See [Software Factory](#software-factory). |
 | `~/.hui/factory/artifacts/`, `~/.hui/factory/memory/`, `~/.hui/factory/runs/` | HUI | A lane's own work data, one lane directory each: the logs, screenshots and diffs an artifact record points at, what a node learned that the next should inherit, and the Leader's brief beside each node's `report.md` and `state.yaml`. The state document keeps the artifact record, never its body. Under `HUI_FACTORY_DIR` when it is set. See [Software Factory](#software-factory). |

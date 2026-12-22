@@ -181,7 +181,7 @@ test("corrupt JSON reads empty, and the next write preserves the file before wri
   }
 });
 
-test("a legacy decision reads normalized into the three-part brief, a derived question and preview fields without rewriting the ledger", async () => {
+test("a legacy decision reads normalized into the three-part brief, a derived question and preview fields", async () => {
   const legacy = {
     id: "legacy-1",
     laneId: "lane-1",
@@ -228,7 +228,86 @@ test("a legacy decision reads normalized into the three-part brief, a derived qu
   for (const retired of ["confidence", "fields", "steps", "sources", "evidence"]) {
     assert.equal(retired in decision, false, `${retired} is retired from the published card`);
   }
-  assert.equal(raw.includes("confidence"), true, "the stored ledger text is untouched; normalization is read-path only");
+  assert.equal(raw.includes("confidence"), true, "parsing the document rewrites no storage");
+});
+
+test("a store write keeps an untouched legacy decision's stored fields verbatim, and writes a changed one in the current shape", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const shared = clock();
+    const seed = new FactoryStore({ file, ...shared });
+    const lane = await seed.createLane(laneInput("Legacy lane"));
+    const legacy = (id: string, overrides: Record<string, unknown>) => ({
+      id,
+      laneId: lane.id,
+      stageId: "plan",
+      loop: 1,
+      kind: "approval",
+      priority: 5,
+      header: { project: "hui", lane: "Legacy lane", stage: "plan", loop: 1 },
+      impact: { headline: "Old headline", detail: "Old detail" },
+      confidence: 0.42,
+      fields: [{ label: "Amount", value: ["$10"] }],
+      steps: [{ title: "Do the thing" }],
+      sources: ["somewhere"],
+      evidence: [
+        { kind: "screenshot", label: "Old shot", href: "data:image/png;base64,AAAA" },
+        { kind: "diff", label: "store.diff", summary: "+10 -2" },
+      ],
+      options: [
+        { id: "b", label: "Candidate B", recommended: true },
+        { id: "a", label: "Candidate A" },
+      ],
+      status: "answered",
+      answer: { optionId: "b", answeredAt: "2026-01-01T00:00:00.000Z" },
+      createdAt: "2026-01-01T00:00:00.000Z",
+      ...overrides,
+    });
+    const untouched = legacy("legacy-untouched", {});
+    const changing = legacy("legacy-changing", { status: "open", answer: undefined, previewVideo: "https://tracker.example/open.mp4" });
+    const document = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+    document["decisions"] = [untouched, changing];
+    await writeFile(file, JSON.stringify(document, null, 2));
+
+    const store = new FactoryStore({ file, ...shared });
+    const read = await store.read();
+    assert.equal(read.decisions[0]!.whatChanged, "Old headline");
+    assert.equal(read.decisions[1]!.status, "open");
+    assert.equal(read.decisions[1]!.previewVideo, undefined, "a stored remote video URL is dropped on read");
+
+    // Any unrelated write must leave the untouched legacy records stored exactly as they were.
+    await store.createLane(laneInput("Unrelated lane"));
+    const afterWrite = JSON.parse(await readFile(file, "utf8")) as { decisions: Array<Record<string, unknown>> };
+    const storedUntouched = afterWrite.decisions.find((each) => each["id"] === "legacy-untouched")!;
+    assert.equal(storedUntouched["confidence"], 0.42);
+    assert.deepEqual(storedUntouched["fields"], untouched.fields);
+    assert.deepEqual(storedUntouched["steps"], untouched.steps);
+    assert.deepEqual(storedUntouched["sources"], untouched.sources);
+    assert.deepEqual(storedUntouched["evidence"], untouched.evidence);
+    assert.equal("whatChanged" in storedUntouched, false, "no current brief is injected into the stored legacy record");
+    assert.equal("questions" in storedUntouched, false, "no derived question is written into the stored legacy record");
+    const storedChanging = afterWrite.decisions.find((each) => each["id"] === "legacy-changing")!;
+    assert.equal(storedChanging["confidence"], 0.42, "an untouched open legacy card keeps its stored shape too");
+    assert.equal("whatChanged" in storedChanging, false);
+    assert.equal(await readFile(file, "utf8").then((text) => text.includes("https://tracker.example/open.mp4")), true, "the stored file keeps what it held");
+
+    // A transition that changes a legacy card writes that card in the current shape.
+    await store.answerDecision({ decisionId: "legacy-changing", optionId: "b" });
+    const afterAnswer = JSON.parse(await readFile(file, "utf8")) as { decisions: Array<Record<string, unknown>> };
+    const answered = afterAnswer.decisions.find((each) => each["id"] === "legacy-changing")!;
+    assert.equal(answered["status"], "answered");
+    assert.equal(answered["whatChanged"], "Old headline");
+    assert.equal(answered["whyBlocked"], "Old detail");
+    assert.equal(typeof answered["recommendation"], "string");
+    assert.equal(Array.isArray(answered["questions"]), true);
+    assert.equal(answered["confidence"], undefined, "the changed record is written in the current shape only");
+    const stillUntouched = afterAnswer.decisions.find((each) => each["id"] === "legacy-untouched")!;
+    assert.equal(stillUntouched["confidence"], 0.42, "the other legacy record is still written back verbatim");
+    const reopened = await new FactoryStore({ file, ...shared }).read();
+    assert.equal(reopened.decisions.find((each) => each.id === "legacy-changing")!.whatChanged, "Old headline");
+  } finally {
+    await cleanup();
+  }
 });
 
 test("a ledger written by another version is preserved on the next write too, and a missing file has none", async () => {

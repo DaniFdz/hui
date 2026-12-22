@@ -1,22 +1,26 @@
 /**
  * `hui doctor`: the state the Software Factory leaves behind under `FACTORY_DIR` (`~/.hui/factory`, `HUI_FACTORY_DIR`
- * replaces it). Four things are reported: a `factory.json` ledger this build cannot parse or does not know the version
+ * replaces it). Five things are reported: a `factory.json` ledger this build cannot parse or does not know the version
  * of; a lane still in hand whose recorded worktree checkout is gone from disk; a Decision Inbox card still open for a
- * lane that is closed or no longer in the ledger; and drafts nobody confirmed yet, which are history waiting on the
+ * lane that is closed or no longer in the ledger; a decision still stored in the previous format rather than the
+ * current three-part brief and question shape; and drafts nobody confirmed yet, which are history waiting on the
  * operator rather than a problem and are a note only.
  *
- * `inspect` only reads, so a report is safe while a gateway runs. `--fix` does exactly one thing: it moves a ledger
- * this build cannot parse or does not know the version of aside as a sibling `factory.json.corrupt-<timestamp>` — a
- * rename, so nothing is deleted and the next gateway start writes a fresh document. Everything else is the operator's:
- * a lane whose checkout is gone and a card whose lane is closed or missing are reported as `blocked` with what can be
- * done about them, and this check never removes a lane record, a worktree or a card.
+ * `inspect` only reads, so a report is safe while a gateway runs. `--fix` does two things on a readable ledger: it
+ * moves a ledger this build cannot parse or does not know the version of aside as a sibling
+ * `factory.json.corrupt-<timestamp>` — a rename, so nothing is deleted and the next gateway start writes a fresh
+ * document — and it rewrites a decision stored in the previous format into the current shape through
+ * `normalizeDecision`, copying the ledger to a `factory.json.backup-<timestamp>` sibling first (idempotent: a second
+ * run leaves the ledger and writes no backup). Everything else is the operator's: a lane whose checkout is gone and a
+ * card whose lane is closed or missing are reported as `blocked` with what can be done about them, and this check
+ * never removes a lane record, a worktree or a card.
  */
-import { access, readFile, rename } from "node:fs/promises";
+import { access, copyFile, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 
 import { FACTORY_STATE_FILE } from "../server/paths.ts";
 import { classifyFactoryLedger, parseFactoryState } from "../server/factory/store.ts";
-import { FACTORY_STATE_VERSION } from "../server/factory/state-machine.ts";
+import { FACTORY_STATE_VERSION, normalizeDecision } from "../server/factory/state-machine.ts";
 import type { FactoryDecision, FactoryLane, FactoryLaneStatus, FactoryState } from "../server/factory/state-machine.ts";
 import type { DoctorCheck, DoctorItem, DoctorResult } from "./doctor-types.ts";
 
@@ -51,17 +55,60 @@ type Leftovers = {
   pendingDrafts: number;
 };
 
-async function readLedger(file: string): Promise<{ problem?: LedgerProblem; state?: FactoryState }> {
+/** One decision record stored in the previous format, and the item reporting it. */
+type LegacyDecision = { id: string; item: DoctorItem };
+
+/** Whether a stored decision record already carries the current brief and question shape. */
+function currentDecisionFormat(record: Record<string, unknown>): boolean {
+  return typeof record["whatChanged"] === "string"
+    && typeof record["whyBlocked"] === "string"
+    && typeof record["recommendation"] === "string"
+    && Array.isArray(record["questions"])
+    && record["questions"].length > 0;
+}
+
+/** A decision stored in the previous format: one the store normalizes on read and `--fix` rewrites into the current
+ * shape. Only a record the store itself keeps as a decision is reported, so a malformed entry is left alone. */
+function legacyDecisionRecord(value: unknown): LegacyDecision | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  if (typeof record["id"] !== "string" || record["id"] === "") return undefined;
+  if (typeof record["laneId"] !== "string" || typeof record["status"] !== "string") return undefined;
+  if (!Array.isArray(record["options"]) || record["options"].length === 0) return undefined;
+  if (currentDecisionFormat(record)) return undefined;
+  const id = record["id"];
+  const impact = typeof record["impact"] === "object" && record["impact"] !== null && !Array.isArray(record["impact"])
+    ? record["impact"] as Record<string, unknown>
+    : {};
+  const headline = typeof impact["headline"] === "string" && impact["headline"].trim() !== "" ? impact["headline"] : id;
+  return {
+    id,
+    item: {
+      id: `legacy-decision:${id}`,
+      label: `${headline} (${id})`,
+      status: "issue",
+      detail: "stored in the previous decision format: --fix rewrites it into the current brief, question and preview shape (the ledger is backed up first)",
+    },
+  };
+}
+
+type LedgerRead = {
+  problem?: LedgerProblem;
+  state?: FactoryState;
+  legacy: LegacyDecision[];
+};
+
+async function readLedger(file: string): Promise<LedgerRead> {
   let source: string;
   try {
     source = await readFile(file, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { legacy: [] };
     // An unreadable file is not one to rename aside: its permissions or ownership are the operator's to fix first.
-    return { problem: { status: "blocked", detail: `the ledger could not be read: ${message(error)}` } };
+    return { problem: { status: "blocked", detail: `the ledger could not be read: ${message(error)}` }, legacy: [] };
   }
   const reading = classifyFactoryLedger(source);
-  if (reading.kind === "unreadable") return { problem: { status: "issue", detail: `the ledger ${reading.reason}` } };
+  if (reading.kind === "unreadable") return { problem: { status: "issue", detail: `the ledger ${reading.reason}` }, legacy: [] };
   if (reading.kind === "unknown-version") {
     const written = reading.version === undefined ? "no version field" : `format version ${JSON.stringify(reading.version)}`;
     return {
@@ -69,9 +116,15 @@ async function readLedger(file: string): Promise<{ problem?: LedgerProblem; stat
         status: "issue",
         detail: `the ledger carries ${written}, and this HUI reads format version ${FACTORY_STATE_VERSION}`,
       },
+      legacy: [],
     };
   }
-  return { state: parseFactoryState(source) };
+  const raw = JSON.parse(source) as Record<string, unknown>;
+  const legacy = (Array.isArray(raw["decisions"]) ? raw["decisions"] : []).flatMap((value) => {
+    const found = legacyDecisionRecord(value);
+    return found ? [found] : [];
+  });
+  return { state: parseFactoryState(source), legacy };
 }
 
 async function leftovers(state: FactoryState): Promise<Leftovers> {
@@ -111,9 +164,9 @@ const cardItem = (entry: Leftovers["cards"][number]): DoctorItem => ({
 });
 
 /** The files a ledger problem leaves behind, in the order the one sentence a clean run states. */
-function summaryOf(ledger: boolean, found: Leftovers): string {
+function summaryOf(legacy: number, found: Leftovers): string {
   const parts = [
-    ledger ? "1 ledger this HUI cannot read" : "",
+    legacy ? `${plural(legacy, "decision")} stored in the previous format` : "",
     found.missing.length ? `${plural(found.missing.length, "lane")} whose worktree is gone` : "",
     found.cards.length ? `${plural(found.cards.length, "open card")} for a closed or missing lane` : "",
   ].filter(Boolean);
@@ -125,16 +178,18 @@ function draftNote(count: number): string[] {
   return [`${plural(count, "pending draft")} waiting for the operator to confirm ${count === 1 ? "it" : "them"} into a lane.`];
 }
 
-/** A backup name free on disk: `<file>.corrupt-<timestamp>`, and the next numeric suffix when that name is taken. */
-async function backupPath(file: string): Promise<string> {
+/** A backup name free on disk: `<file>.<kind>-<timestamp>`, and the next numeric suffix when that name is taken. */
+async function backupPath(file: string, kind: "corrupt" | "backup"): Promise<string> {
   const stamp = new Date().toISOString().replace(/[:.]/gu, "-");
   for (let attempt = 0; attempt < 100; attempt += 1) {
-    const target = attempt === 0 ? `${file}.corrupt-${stamp}` : `${file}.corrupt-${stamp}-${attempt}`;
+    const target = attempt === 0 ? `${file}.${kind}-${stamp}` : `${file}.${kind}-${stamp}-${attempt}`;
     const taken = await access(target).then(() => true, () => false);
     if (!taken) return target;
   }
   throw new Error(`every backup name beside ${file} was taken`);
 }
+
+type Inspection = { result: DoctorResult; problem?: LedgerProblem; legacy: LegacyDecision[] };
 
 export type FactoryDoctorOptions = {
   /** The ledger file to report on (`FACTORY_STATE_FILE`). */
@@ -144,29 +199,120 @@ export type FactoryDoctorOptions = {
 export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCheck {
   const file = options.file ?? FACTORY_STATE_FILE;
 
-  async function report(): Promise<DoctorResult> {
-    const { problem, state } = await readLedger(file);
+  async function inspectOnce(): Promise<Inspection> {
+    const { problem, state, legacy } = await readLedger(file);
     if (problem !== undefined) {
       return {
-        id: ID,
-        title: TITLE,
-        status: "issue",
-        summary: problem.status === "blocked" ? "the factory ledger could not be read" : "the factory ledger cannot be read by this HUI",
-        items: [{ id: "ledger", label: file, status: problem.status, detail: problem.detail }],
-        notes: [...NOTES],
+        problem,
+        legacy: [],
+        result: {
+          id: ID,
+          title: TITLE,
+          status: "issue",
+          summary: problem.status === "blocked" ? "the factory ledger could not be read" : "the factory ledger cannot be read by this HUI",
+          items: [{ id: "ledger", label: file, status: problem.status, detail: problem.detail }],
+          notes: [...NOTES],
+        },
       };
     }
     const found: Leftovers = state === undefined
       ? { missing: [], cards: [], pendingDrafts: 0 }
       : await leftovers(state);
-    const items = [...found.missing.map(missingItem), ...found.cards.map(cardItem)];
+    const items = [
+      ...legacy.map((each) => each.item),
+      ...found.missing.map(missingItem),
+      ...found.cards.map(cardItem),
+    ];
+    return {
+      legacy,
+      result: {
+        id: ID,
+        title: TITLE,
+        status: items.length ? "issue" : "ok",
+        summary: summaryOf(legacy.length, found),
+        items,
+        notes: [
+          ...(legacy.length
+            ? ["A decision written by the previous format is normalized on read; --fix rewrites each stored record into the current brief, question and preview shape after copying the ledger aside, while the gateway is stopped."]
+            : []),
+          ...(items.length ? NOTES : []),
+          ...draftNote(found.pendingDrafts),
+        ],
+      },
+    };
+  }
+
+  async function report(): Promise<DoctorResult> {
+    return (await inspectOnce()).result;
+  }
+
+  async function moveAside(problem: LedgerProblem): Promise<DoctorResult> {
+    let target: string;
+    try {
+      target = await backupPath(file, "corrupt");
+      await rename(file, target);
+    } catch (error) {
+      return {
+        id: ID,
+        title: TITLE,
+        status: "issue",
+        summary: "the factory ledger could not be moved aside",
+        items: [{ id: "ledger", label: file, status: "failed", detail: `${problem.detail}; moving it aside failed: ${message(error)}` }],
+        notes: [...NOTES],
+      };
+    }
     return {
       id: ID,
       title: TITLE,
-      status: items.length ? "issue" : "ok",
-      summary: summaryOf(false, found),
-      items,
-      notes: [...(items.length ? NOTES : []), ...draftNote(found.pendingDrafts)],
+      status: "fixed",
+      summary: "moved the unreadable factory ledger aside",
+      items: [{ id: "ledger", label: file, status: "fixed", detail: `${problem.detail}; kept as ${basename(target)}` }],
+      notes: [...NOTES],
+    };
+  }
+
+  async function rewriteLegacy(before: Inspection): Promise<DoctorResult> {
+    let backup = "";
+    const temporary = `${file}.${process.pid}-doctor.tmp`;
+    try {
+      backup = await backupPath(file, "backup");
+      await copyFile(file, backup);
+      const raw = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+      const decisions = (Array.isArray(raw["decisions"]) ? raw["decisions"] : []).map((value) =>
+        legacyDecisionRecord(value) === undefined ? value : normalizeDecision(value as Record<string, unknown>));
+      await writeFile(temporary, `${JSON.stringify({ ...raw, decisions }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+      await rename(temporary, file);
+    } catch (error) {
+      await rm(temporary, { force: true }).catch(() => undefined);
+      const detail = message(error);
+      return {
+        id: ID,
+        title: TITLE,
+        status: "issue",
+        summary: "the legacy decisions could not be rewritten",
+        items: before.legacy.map((each) => ({
+          ...each.item,
+          status: "failed",
+          detail: `${each.item.detail}; rewriting failed: ${detail}`,
+        })),
+        notes: [...NOTES],
+      };
+    }
+    const after = await inspectOnce();
+    const done: DoctorItem[] = before.legacy.map((each) => ({
+      ...each.item,
+      status: "fixed",
+      detail: `rewrote the decision into the current brief, question and preview shape; the previous ledger is kept as ${basename(backup)}`,
+    }));
+    return {
+      id: ID,
+      title: TITLE,
+      status: after.result.items.length > 0 ? "issue" : "fixed",
+      summary: after.result.items.length > 0
+        ? after.result.summary
+        : `rewrote ${plural(before.legacy.length, "legacy decision")} into the current shape`,
+      items: [...done, ...after.result.items],
+      notes: [...after.result.notes, `Ledger backup: ${backup}`],
     };
   }
 
@@ -175,32 +321,15 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
     title: TITLE,
     inspect: report,
     async fix() {
-      const { problem } = await readLedger(file);
-      // Only a ledger --fix may move aside is changed; a readable ledger's leftovers are the operator's decisions,
+      const before = await inspectOnce();
+      // Only a ledger --fix may move aside is renamed; a readable ledger's leftovers are the operator's decisions,
       // and a file that cannot be opened is the operator's to make readable.
-      if (problem?.status !== "issue") return report();
-      let target: string;
-      try {
-        target = await backupPath(file);
-        await rename(file, target);
-      } catch (error) {
-        return {
-          id: ID,
-          title: TITLE,
-          status: "issue",
-          summary: "the factory ledger could not be moved aside",
-          items: [{ id: "ledger", label: file, status: "failed", detail: `${problem.detail}; moving it aside failed: ${message(error)}` }],
-          notes: [...NOTES],
-        };
+      if (before.problem !== undefined) {
+        if (before.problem.status !== "issue") return before.result;
+        return moveAside(before.problem);
       }
-      return {
-        id: ID,
-        title: TITLE,
-        status: "fixed",
-        summary: "moved the unreadable factory ledger aside",
-        items: [{ id: "ledger", label: file, status: "fixed", detail: `${problem.detail}; kept as ${basename(target)}` }],
-        notes: [...NOTES],
-      };
+      if (before.legacy.length === 0) return before.result;
+      return rewriteLegacy(before);
     },
   };
 }

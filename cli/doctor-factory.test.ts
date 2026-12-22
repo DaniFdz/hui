@@ -59,10 +59,34 @@ const decision = (id: string, laneId: string, extra: Record<string, unknown> = {
   priority: 10,
   header: { project: "hui", lane: `Lane ${laneId}`, stage: "implement", loop: 0 },
   impact: { headline: `Card ${id}`, detail: "Which way?" },
+  whatChanged: "What changed.",
+  whyBlocked: "Why blocked.",
+  recommendation: "Recommended.",
+  questions: [{
+    header: "Decision",
+    question: "Which way?",
+    multiSelect: false,
+    input: "options",
+    options: [{ label: "Keep going" }],
+  }],
   options: [{ id: "keep", label: "Keep going", recommended: true }],
   createdAt: TIME,
   ...extra,
 });
+
+/** A record as the previous format stored it: no three-part brief and no questions, plus retired basics. */
+const legacyDecision = (id: string, laneId: string, extra: Record<string, unknown> = {}) => {
+  const { whatChanged: _whatChanged, whyBlocked: _whyBlocked, recommendation: _recommendation, questions: _questions, ...rest } = decision(id, laneId);
+  return {
+    ...rest,
+    confidence: 0.4,
+    fields: [{ label: "Amount", value: "10" }],
+    steps: [{ title: "Do the thing" }],
+    sources: ["somewhere"],
+    evidence: [{ kind: "diff", label: "store.diff", summary: "+10 -2" }],
+    ...extra,
+  };
+};
 
 const draft = (id: string, status: string) => ({ id, title: `Draft ${id}`, spec: "# Do it", group: "default", status, createdAt: TIME, updatedAt: TIME });
 
@@ -224,6 +248,52 @@ test("pending drafts are a note rather than a problem", async () => {
   assert.ok(report.checks[0]!.notes.some((note) => note.includes("2 pending drafts")), "the note counts the drafts still pending");
   assert.equal(existsSync(ledgerFile), true);
   assert.deepEqual(await backups(), []);
+});
+
+test("a decision stored in the previous format is reported and --fix rewrites it after backing the ledger up", async () => {
+  await reset();
+  await writeLedger({
+    version: 1,
+    revision: 6,
+    lanes: [lane("live", "waiting_decision")],
+    decisions: [legacyDecision("old-card", "live")],
+    artifacts: [],
+    followups: [],
+    drafts: [],
+    groupBindings: {},
+  });
+  const original = await readFile(ledgerFile, "utf8");
+
+  const report = await doctor();
+  assert.equal(report.ok, false);
+  assert.equal(report.checks[0]!.status, "issue");
+  assert.equal(report.checks[0]!.summary, "1 decision stored in the previous format");
+  assert.deepEqual(report.checks[0]!.items.map((item) => [item.id, item.status]), [["legacy-decision:old-card", "issue"]]);
+  assert.match(report.checks[0]!.items[0]!.detail ?? "", /previous decision format/u);
+  assert.ok(report.checks[0]!.notes.some((note) => note.includes("normalized on read")), "the note explains the read-path normalization");
+  assert.equal(await readFile(ledgerFile, "utf8"), original, "reporting writes nothing");
+
+  const fixed = await fix();
+  assert.equal(fixed.ok, true);
+  assert.equal(fixed.checks[0]!.status, "fixed");
+  assert.deepEqual(fixed.checks[0]!.items.map((item) => [item.id, item.status]), [["legacy-decision:old-card", "fixed"]]);
+  const rewritten = JSON.parse(await readFile(ledgerFile, "utf8")) as { decisions: Array<Record<string, unknown>> };
+  const stored = rewritten.decisions[0]!;
+  assert.equal(stored["whatChanged"], "Card old-card");
+  assert.equal(stored["whyBlocked"], "Which way?");
+  assert.equal(stored["recommendation"], "Recommended: Keep going");
+  assert.equal((stored["questions"] as unknown[]).length, 1);
+  for (const retired of ["confidence", "fields", "steps", "sources", "evidence"]) {
+    assert.equal(retired in stored, false, `${retired} is retired by the rewrite`);
+  }
+  const backups = (await readdir(ledgerDir)).filter((name) => name.startsWith("factory.json.backup-"));
+  assert.equal(backups.length, 1, "the previous ledger is copied aside before the rewrite");
+  assert.equal(await readFile(join(ledgerDir, backups[0]!), "utf8"), original, "the backup keeps the ledger verbatim");
+
+  // Idempotent: the rewritten record is in the current shape, so a second run reports nothing and writes no backup.
+  assert.equal((await doctor()).checks[0]!.status, "ok");
+  assert.equal((await fix()).checks[0]!.status, "ok");
+  assert.equal((await readdir(ledgerDir)).filter((name) => name.startsWith("factory.json.backup-")).length, 1);
 });
 
 test("a ledger that cannot be opened is blocked and --fix leaves it exactly where it is", async () => {

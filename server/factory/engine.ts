@@ -80,9 +80,12 @@ import {
   FACTORY_DECISION_DETAIL_LIMIT,
   FACTORY_DECISION_OPTION_ACTIONS,
   FACTORY_DECISION_QUESTION_MAX,
+  actionCardQuestionMatches,
   decisionOptionsNeedOneQuestion,
   decisionQuestionFromOptions,
   formatDecisionAnswer,
+  isImagePreviewUrl,
+  isVideoPreviewUrl,
   resolveDecisionOptionId,
   FACTORY_PROMPT_LIMIT,
   FactoryConflictError,
@@ -582,12 +585,20 @@ async function containedPath(root: string, candidate: string): Promise<string> {
   throw new FactoryToolRefusal("artifact_outside_checkout", `Artifact path is outside the lane's checkout (${realRoot}): ${candidate}`);
 }
 
-/** The preview fields a decision, option or question option may carry. */
+/** The preview fields a decision, option or question option may carry, refusing a remote image or video URL a card
+ * would make the browser fetch. */
 function previewOf(value: Record<string, unknown>): FactoryDecisionPreviewFields {
   const fields: FactoryDecisionPreviewFields = {};
   for (const key of ["preview", "previewHtml", "previewImage", "previewVideo", "previewMermaid"] as const) {
     const text = trimmed(value[key]);
-    if (text !== undefined) fields[key] = text;
+    if (text === undefined) continue;
+    if (key === "previewImage" && !isImagePreviewUrl(text)) {
+      throw new FactoryToolRefusal("invalid_request", "previewImage must be a /__hui/media/... or data:image/... URL.");
+    }
+    if (key === "previewVideo" && !isVideoPreviewUrl(text)) {
+      throw new FactoryToolRefusal("invalid_request", "previewVideo must be a /__hui/media/... or data:video/... URL.");
+    }
+    fields[key] = text;
   }
   if (fields.previewHtml === undefined) {
     const proof = trimmed(value["proof"]);
@@ -1748,10 +1759,19 @@ export class FactoryEngine {
       }
       const options = escalationOptions(params["options"]);
       const parsedQuestions = escalationQuestions(params["questions"]);
-      const questions = parsedQuestions ?? [decisionQuestionFromOptions(options, question)];
-      if (decisionOptionsNeedOneQuestion(options) && questions.length !== 1) {
-        throw new FactoryToolRefusal("invalid_request", "A decision whose options carry an action or abort takes exactly one question.");
-      }
+      const questionsFor = (offered: readonly FactoryDecisionOption[]) =>
+        parsedQuestions ?? [decisionQuestionFromOptions(offered, question)];
+      const requireActionQuestion = (offered: readonly FactoryDecisionOption[], asked: readonly FactoryDecisionQuestion[]) => {
+        if (!decisionOptionsNeedOneQuestion(offered)) return;
+        if (asked.length !== 1) {
+          throw new FactoryToolRefusal("invalid_request", "A decision whose options carry an action or abort takes exactly one question.");
+        }
+        if (!actionCardQuestionMatches(offered, asked[0]!)) {
+          throw new FactoryToolRefusal("invalid_request", "A decision whose options carry an action or abort takes one options question whose option labels match its options in order.");
+        }
+      };
+      const questions = questionsFor(options);
+      requireActionQuestion(options, questions);
       const preview = previewOf(params);
       const risk: "high" | "medium" | "low" | undefined = params["risk"] === "high" || params["risk"] === "medium" || params["risk"] === "low" ? params["risk"] : undefined;
       const format: "text" | "code" | undefined = params["format"] === "text" || params["format"] === "code" ? params["format"] : undefined;
@@ -1805,8 +1825,10 @@ export class FactoryEngine {
       if (outcome.kind === "split") {
         const overrides = new Map((outcome.options ?? []).map((entry) => [entry.id, entry]));
         const splitOptions = options.map((option) => ({ ...option, ...(overrides.get(option.id) ?? {}) }));
+        const splitQuestions = questionsFor(splitOptions);
+        requireActionQuestion(splitOptions, splitQuestions);
         const decision = await this.#raiseEscalationCard(lane, stageId, {
-          title, question, whatChanged, whyBlocked, recommendation, options: splitOptions, questions, ...reviewExtras,
+          title, question, whatChanged, whyBlocked, recommendation, options: splitOptions, questions: splitQuestions, ...reviewExtras,
         });
         return { ok: true, tier: 3, arena: "split", decisionId: decision.id, laneStatus: "waiting_decision" };
       }
@@ -2070,9 +2092,9 @@ export class FactoryEngine {
     input: { answers?: readonly FactoryDecisionAnswerEntry[]; optionId?: string; text?: string },
   ): Promise<FactoryDecisionAnswerDelivery> {
     const decisionId = decision.id;
-    const structured = input.answers !== undefined && input.answers.length > 0;
-    const legacyChoice = trimmed(input.optionId) ?? (typeof input.text === "string" ? input.text.trim() : "");
-    const choice = structured ? formatDecisionAnswer(decision, input) : (legacyChoice || formatDecisionAnswer(decision, input));
+    const choice = input.answers !== undefined && input.answers.length > 0
+      ? formatDecisionAnswer(decision, input)
+      : trimmed(input.optionId) ?? (typeof input.text === "string" ? input.text.trim() : "");
     const raw = `[hui: factory decision ${decisionId}] ${choice}`;
     const text = raw.length <= FACTORY_PROMPT_LIMIT ? raw : `${raw.slice(0, FACTORY_PROMPT_LIMIT - 1)}…`;
     const sessionId = lane.leaderSessionId;

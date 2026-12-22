@@ -187,7 +187,7 @@ export function renderFactoryLaneDetail(props: FactoryLaneDetailProps): Template
       ? html`<section class="factory-task__decisions" data-testid="factory-task-decisions">
           <hui-factory-review-center
             .title=${openDecisions.length === 1 ? "Decision needed" : "Task decisions"}
-            .single=${true}
+            .single=${openDecisions.length <= 1}
             .decisions=${openDecisions}
             .busyIds=${props.busyDecisionIds}
             .onCommitAnswer=${(decisionId: string, answer: { optionId?: string; text?: string; answers?: FactoryDecisionAnswerEntry[] }) =>

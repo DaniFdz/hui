@@ -1911,6 +1911,32 @@ test("factory_escalate refuses malformed options, questions and an action card w
     questions: twoQuestions,
   });
   assert.equal(abortWithTwo.code, "invalid_request");
+  const mismatchedLabels = await h.engine.escalate(leader, {
+    ...base,
+    options: [{ id: "approve-merge", label: "Approve and merge", recommended: true, action: "merge" }, { id: "keep", label: "Keep waiting" }],
+    questions: [{ header: "Decision", question: "Merge?", input: "options", options: [{ label: "Yes, merge" }, { label: "Not yet" }] }],
+  });
+  assert.equal(mismatchedLabels.code, "invalid_request");
+  const multiSelectQuestion = await h.engine.escalate(leader, {
+    ...base,
+    options: [{ id: "abort", label: "Close the lane", recommended: true }, { id: "keep", label: "Keep waiting" }],
+    questions: [{ header: "Decision", question: "Close?", input: "options", multiSelect: true, options: [{ label: "Close the lane" }, { label: "Keep waiting" }] }],
+  });
+  assert.equal(multiSelectQuestion.code, "invalid_request");
+  const remoteImage = await h.engine.escalate(leader, {
+    ...base,
+    options: [{ id: "a", label: "A", recommended: true, previewImage: "https://tracker.example/open.png" }],
+  });
+  assert.equal(remoteImage.ok, false);
+  assert.equal(remoteImage.code, "invalid_request");
+  assert.match(remoteImage.error ?? "", /previewImage must be/u);
+  const remoteVideo = await h.engine.escalate(leader, {
+    ...base,
+    options: [{ id: "a", label: "A", recommended: true }],
+    previewVideo: "https://tracker.example/clip.mp4",
+  });
+  assert.equal(remoteVideo.code, "invalid_request");
+  assert.equal((await h.store.read()).decisions.length, 0);
   assert.equal((await h.store.read()).decisions.length, 0);
 });
 
@@ -2990,6 +3016,37 @@ test("a GitHub port that throws is reported as a failed action, never a failed a
   assert.equal(answered.action?.ok, false);
   assert.equal(answered.action?.error, "gh is not installed");
   assert.equal(answered.delivery?.delivered, true);
+});
+
+test("a merge or mark-ready card answered through structured answers resolves its option and runs the GitHub action", async () => {
+  for (const action of ["merge", "mark-ready"] as const) {
+    const h = await setup();
+    const lane = await startLane(h, { worktree: false });
+    await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+    const card = await raisePullRequestCard(h, lane, action);
+    h.githubResult.value = action === "merge"
+      ? { ok: true, state: "MERGED", draft: false, merged: true }
+      : { ok: true, state: "OPEN", draft: false, merged: false };
+
+    const answered = await h.engine.answerDecision(card.id, {
+      answers: [{ header: "Decision", selected: ["Approve and merge"] }],
+    });
+    assert.deepEqual(h.githubCalls, [{ action, prUrl: PR_URL }], `a structured answer on a ${action} card runs the GitHub write`);
+    assert.equal(answered.decision.answer?.optionId, "approve-merge");
+    assert.equal(answered.decision.status, "answered");
+    assert.equal(answered.action?.ok, true);
+  }
+});
+
+test("an abort card answered through structured answers closes its lane", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const card = await h.store.escalate({ laneId: lane.id, reason: "The retry budget is spent." });
+  const answered = await h.engine.answerDecision(card.id, {
+    answers: [{ header: "Decision", selected: ["Close the lane"] }],
+  });
+  assert.equal(answered.decision.answer?.optionId, "abort");
+  assert.equal(answered.lane.status, "closed");
 });
 
 test("a resend of the same answer runs the GitHub action once", async () => {

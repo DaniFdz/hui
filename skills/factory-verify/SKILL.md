@@ -53,6 +53,10 @@ The verdict is the Leader's, in the lane ledger. Never write one into
    version wrote, a payload a client already reads, a performance rule the
    repository states as a test.
 
+## Asking the operator
+
+When you raise a Decision Inbox card with `factory_escalate`, always supply the strict three-part brief — `whatChanged`, `whyBlocked` and `recommendation` — and keep `questions` as small as possible, ideally 1, to spare the operator's attention. A card whose options carry a GitHub action (`action: "mark-ready"` or `"merge"`) or an `abort` option takes exactly one question: `input: "options"`, no multi-select, and its option labels matching the card's options in order.
+
 ## A red check goes back
 
 A failing check is not yours to patch and not yours to wave through:

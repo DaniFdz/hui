@@ -60,7 +60,7 @@ import {
   sortFollowups,
   updateLaneWorktree,
 } from "./state-machine.ts";
-import type { FactoryContext, FactoryDecision, FactoryEvent, FactoryLane, FactoryState } from "./state-machine.ts";
+import type { FactoryContext, FactoryDecision, FactoryDecisionQuestion, FactoryEvent, FactoryLane, FactoryState } from "./state-machine.ts";
 import type { FactoryPipeline } from "./pipelines.ts";
 
 /** A context whose clock and ids are deterministic: every call moves the clock a minute on. */
@@ -1721,4 +1721,97 @@ test("a card option may name the GitHub action it runs, and any other action is 
     }, h.ctx),
     (error: unknown) => error instanceof FactoryValidationError && /action must be one of mark-ready, merge/u.test(error.message),
   );
+});
+
+test("an action or abort card's question must mirror its options in order, single-select on options", () => {
+  const h = harness();
+  const base = {
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
+    impact: { headline: "Merge the pull request?", detail: "The checks are green." },
+  };
+  const options = [
+    { id: "approve-merge", label: "Approve and merge", recommended: true, action: "merge" as const },
+    { id: "keep-waiting", label: "Keep waiting" },
+  ];
+  const question = (overrides: Record<string, unknown> = {}): FactoryDecisionQuestion => ({
+    header: "Decision", question: "Merge?", multiSelect: false, input: "options",
+    options: [{ label: "Approve and merge" }, { label: "Keep waiting" }],
+    ...overrides,
+  } as FactoryDecisionQuestion);
+  const matched = raiseDecision(h.state, {
+    ...base, laneId: h.lane.id, options,
+    questions: [question()],
+  }, h.ctx).value;
+  assert.equal(matched.options[0]!.action, "merge");
+  answerDecision(h.state, { decisionId: matched.id, optionId: "approve-merge" }, h.ctx);
+
+  const refused: Array<[string, unknown, unknown]> = [
+    ["mismatched labels", options, [question({ options: [{ label: "Yes, merge" }, { label: "Not yet" }] })]],
+    ["labels reordered", options, [question({ options: [{ label: "Keep waiting" }, { label: "Approve and merge" }] })]],
+    ["multi-select", options, [question({ multiSelect: true })]],
+    ["non-options input", options, [question({ input: "text", options: [] })]],
+    ["abort card with mismatched labels", [{ id: "abort", label: "Close the lane", recommended: true }, { id: "retry", label: "Retry the stage" }],
+      [question({ options: [{ label: "Close it" }, { label: "Try again" }] })]],
+  ];
+  for (const [label, offered, questions] of refused) {
+    const other = harness();
+    assert.throws(
+      () => raiseDecision(other.state, {
+        ...base, laneId: other.lane.id,
+        options: offered as never,
+        questions: questions as never,
+      }, other.ctx),
+      FactoryValidationError,
+      `an action or abort card refuses a question with ${label}`,
+    );
+  }
+});
+
+test("a decision refuses a remote preview image or video URL while accepting gateway media and inline data URLs", () => {
+  const h = harness();
+  const base = {
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
+    laneId: h.lane.id,
+    impact: { headline: "Pick an option", detail: "Compare the proof." },
+  };
+  const accepted = raiseDecision(h.state, {
+    ...base,
+    preview: { previewImage: "/__hui/media/m1/shot.png", previewVideo: "data:video/mp4;base64,AAAA" },
+    options: [{ id: "go", label: "Go", previewImage: "data:image/png;base64,AAAA" }],
+  }, h.ctx).value;
+  assert.equal(accepted.previewImage, "/__hui/media/m1/shot.png");
+  assert.equal(accepted.previewVideo, "data:video/mp4;base64,AAAA");
+  assert.equal(accepted.options[0]!.previewImage, "data:image/png;base64,AAAA");
+
+  for (const bad of ["https://tracker.example/open.png", "javascript:alert(1)", "data:text/html,<p>x</p>", "/artifacts/lane/shot.png"]) {
+    const h2 = harness();
+    assert.throws(() => raiseDecision(h2.state, {
+      ...base, laneId: h2.lane.id,
+      preview: { previewImage: bad },
+      options: [{ id: "go", label: "Go" }],
+    }, h2.ctx), FactoryValidationError, `previewImage refuses ${bad}`);
+    const h3 = harness();
+    assert.throws(() => raiseDecision(h3.state, {
+      ...base, laneId: h3.lane.id,
+      options: [{ id: "go", label: "Go", previewImage: bad }],
+    }, h3.ctx), FactoryValidationError, `an option's previewImage refuses ${bad}`);
+  }
+  for (const bad of ["https://tracker.example/clip.mp4", "data:image/png;base64,AAAA", "javascript:alert(1)"]) {
+    const h2 = harness();
+    assert.throws(() => raiseDecision(h2.state, {
+      ...base, laneId: h2.lane.id,
+      preview: { previewVideo: bad },
+      options: [{ id: "go", label: "Go" }],
+    }, h2.ctx), FactoryValidationError, `previewVideo refuses ${bad}`);
+    const h3 = harness();
+    assert.throws(() => raiseDecision(h3.state, {
+      ...base, laneId: h3.lane.id,
+      options: [{ id: "go", label: "Go" }],
+      questions: [{ header: "Q", question: "Which?", multiSelect: false, input: "options", options: [{ label: "Go", previewVideo: bad }] }],
+    }, h3.ctx), FactoryValidationError, `a question option's previewVideo refuses ${bad}`);
+  }
 });

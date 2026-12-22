@@ -226,6 +226,7 @@ export class FactoryReviewCenterElement extends HuiElement {
         <hui-questionnaire-card
           .prompt=${decisionQuestionnaire(item)}
           .sharedPreview=${item.previewFields}
+          .allowCancel=${false}
           .initialAnswers=${this.#restoreFor(item.id)}
           .onAnswer=${(response: QuestionResponse) => this.#onAnswer(item, response)}
           .resolved=${false}

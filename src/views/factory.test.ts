@@ -572,6 +572,19 @@ test("the reworked Task View has a minimal header, optional Task Decisions, Agen
   assert.doesNotMatch(withoutDecision, /data-testid=factory-task-decisions/u, "Task Decisions hides when there are no open decisions");
 });
 
+test("the Task View uses single mode only when a lane has at most one open decision, so a second card stays reachable", () => {
+  const one = draw({ selectedLaneId: "lane-1", lane: lane(), laneDecisions: [decision()], laneArtifacts: [] });
+  assert.match(one, /\.single=true/u, "one open card draws the single Decision needed card");
+  const two = draw({
+    selectedLaneId: "lane-1",
+    lane: lane(),
+    laneDecisions: [decision(), decision({ id: "d-2" })],
+    laneArtifacts: [],
+  });
+  assert.doesNotMatch(two, /\.single=true/u, "two open cards keep the stepper so the second card is reachable");
+  assert.match(two, /factory-task-decisions/u);
+});
+
 test("the Task View takes over the lane's leader session and each worker session it has at work", () => {
   const taken: Array<[string, string | undefined]> = [];
   const view = renderFactoryLaneDetail({

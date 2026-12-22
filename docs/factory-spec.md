@@ -796,11 +796,14 @@ bundle: a card never needs the chat behind it, the terminal beside it or another
 - **A shared interactive questionnaire:** 1–8 stepped questions (options or multi-select, slider, long text) drawn by
   the same `<hui-questionnaire-card>` the chat uses, with its free-text row always enabled on options questions. Any
   card whose options carry an immediate action (`action: "mark-ready" | "merge"` or an `abort` option) is strictly
-  one question.
+  one question: `input: "options"`, no multi-select, with its option labels matching the card's options in order so
+  the answer resolves the option id.
 - **Option-bound rich proof:** the decision's shared proof shows by default beside the questionnaire and an active
   option's own preview overrides it on hover, focus or selection — screenshots zoom in the media viewer, videos play
-  inline, Mermaid graphs and sandboxed HTML render natively, and Markdown renders as transcript Markdown. Arena
-  candidates keep their metric table, diff size and open risk on the option.
+  inline, Mermaid graphs and sandboxed HTML render natively, and Markdown renders as transcript Markdown. A screenshot
+  or video URL is only ever `/__hui/media/...` or an inline `data:image/...` / `data:video/...` URL, so opening a card
+  never fetches a third-party image or video. Arena candidates keep their metric table, diff size and open risk on the
+  option.
 - **The recommended option**, first, with the one sentence why. An option that carries `action: "mark-ready"` or
   `action: "merge"` performs that write on the lane's pull request when it is answered; its own label and
   description say so.
@@ -1187,7 +1190,7 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | `server/agent-tools/factory.ts` | The five Factory tools' gateway dispatch: the `labs.factory` refusal before anything is touched, the argument checks, `factory_dispatch`'s pending draft through the store, and the forward of the four lane tools to the engine's handlers | 2 |
 | `server/api/factory.ts` | TypeBox payloads and `routeSchemas` for the Factory area, including `NodeStateManifest`, the Decision Inbox option's candidate proof and the draft-launching `POST /__hui/factory/lanes` request and answer | 2 |
 | `server/routes/factory.ts` | `createFactoryRoutes(deps)`: the `/__hui/factory/…` routes — state, the lane list and one lane, creating a lane (from a draft when `draftId` names one), pause, resume, steer, takeover and close, decisions and answering a card, pipelines, worker pools and the worker selector, draft-spec and one draft, and the follow-ups — all behind the `labs.factory` 409 gate | 2 |
-| `cli/doctor-factory.ts` | The `hui doctor` check for the state Factory leaves behind under `FACTORY_DIR`: a ledger it cannot parse or does not know the version of (moved aside under `--fix`), a lane still in hand whose worktree checkout is gone, an open card whose lane is closed or missing, and unconfirmed drafts as a note only | 2 |
+| `cli/doctor-factory.ts` | The `hui doctor` check for the state Factory leaves behind under `FACTORY_DIR`: a ledger it cannot parse or does not know the version of (moved aside under `--fix`), a decision stored in the previous format (copied aside and rewritten into the current shape under `--fix`), a lane still in hand whose worktree checkout is gone, an open card whose lane is closed or missing, and unconfirmed drafts as a note only | 2 |
 | `e2e/catalogue/factory.ts` | The `"FACTORY"` entry in `AREAS` (`e2e/catalogue/types.ts`) and its use cases — the `labs.factory` opt-in and its `setting:` surface — with `e2e/catalogue/not-ui.ts` entries wherever a surface has no screen | 2–3 |
 | `skills/factory-{plan,implement,verify,review,pr,shepherd}/SKILL.md` | The six bundled node playbooks, `verify` among them; `skills/factory-plan/references/` carries the bundled runbooks, `LICENSE` and `UPSTREAM.md` | 2 |
 | `src/api/factory.ts` *(new; PR 3)* | The browser's calls into `/__hui/factory/…`, using the generated types | 3 |
@@ -1285,14 +1288,15 @@ Every path below is relative to the state root `FACTORY_DIR` (`~/.hui/factory`, 
   Durable conversations that exist.
 - **State an upgrade leaves behind is a doctor check.** `cli/doctor-factory.ts`, registered in `doctorChecks`
   (`cli/doctor.ts`), reports what a build cannot read or reconcile: a `factory.json` it cannot parse or does not know
-  the version of, a lane still in hand (`queued`, `running`, `waiting_decision`, `blocked` or `paused`) whose recorded
-  worktree checkout is gone from disk, a Decision Inbox card still open for a lane that is closed or no longer in the
-  ledger, and — as a note only — drafts nobody confirmed. `inspect` only reads; `fix` changes only what `inspect`
-  reported as an issue, which here is one thing: it renames an unparseable or other-version ledger to
-  `factory.json.corrupt-<timestamp>` (the same preservation the store makes before its next write), so nothing is
-  deleted and the gateway starts on a fresh document. A missing checkout, an orphaned card and a ledger whose file
-  cannot be opened are reported as `blocked` with what the operator can do, and no lane record, worktree or card is ever
-  removed by the check.
+  the version of, a decision still stored in the previous format, a lane still in hand (`queued`, `running`,
+  `waiting_decision`, `blocked` or `paused`) whose recorded worktree checkout is gone from disk, a Decision Inbox card
+  still open for a lane that is closed or no longer in the ledger, and — as a note only — drafts nobody confirmed.
+  `inspect` only reads; `fix` changes only what `inspect` reported as an issue: it renames an unparseable or
+  other-version ledger to `factory.json.corrupt-<timestamp>` (the same preservation the store makes before its next
+  write), so nothing is deleted and the gateway starts on a fresh document, and it copies the ledger aside as
+  `factory.json.backup-<timestamp>` before rewriting each legacy decision through `normalizeDecision` into the current
+  shape (idempotently). A missing checkout, an orphaned card and a ledger whose file cannot be opened are reported as
+  `blocked` with what the operator can do, and no lane record, worktree or card is ever removed by the check.
 
 ## Delivery boundaries
 

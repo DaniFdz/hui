@@ -66,10 +66,6 @@ export const FACTORY_SETTLED_DRAFT_LIMIT = 100;
 /** A decision's headline and detail caps. */
 export const FACTORY_DECISION_HEADLINE_LIMIT = 200;
 export const FACTORY_DECISION_DETAIL_LIMIT = 2000;
-/** A decision's evidence summary and label caps. */
-export const FACTORY_EVIDENCE_SUMMARY_LIMIT = 500;
-/** How much evidence one decision may carry, and how many options. */
-export const FACTORY_DECISION_EVIDENCE_LIMIT = 12;
 export const FACTORY_DECISION_OPTION_MIN = 1;
 export const FACTORY_DECISION_OPTION_MAX = 8;
 /** A decision's questionnaire carries one to eight stepped questions. */
@@ -818,6 +814,15 @@ function optionMetrics(value: unknown, field: string): Record<string, string | n
   return metrics;
 }
 
+/** A screenshot or image URL a card may draw: the gateway's own media route or an inline data URL, never a remote
+ * URL a card would make the browser fetch. */
+export const isImagePreviewUrl = (value: string): boolean =>
+  value.startsWith("/__hui/media/") || /^data:image\//iu.test(value);
+
+/** A video URL a card may play inline: the gateway's own media route or an inline data URL. */
+export const isVideoPreviewUrl = (value: string): boolean =>
+  value.startsWith("/__hui/media/") || /^data:video\//iu.test(value);
+
 /** The proof fields a decision, option or question option may carry, validated. */
 function previewFieldsOf(value: Record<string, unknown>, where: string): FactoryDecisionPreviewFields {
   const fields: FactoryDecisionPreviewFields = {};
@@ -825,6 +830,12 @@ function previewFieldsOf(value: Record<string, unknown>, where: string): Factory
     const raw = value[key];
     if (raw === undefined) continue;
     if (typeof raw !== "string") throw new FactoryValidationError(`${where}.${key} must be a string`);
+    if (key === "previewImage" && !isImagePreviewUrl(raw)) {
+      throw new FactoryValidationError(`${where}.previewImage must be a /__hui/media/... or data:image/... URL`);
+    }
+    if (key === "previewVideo" && !isVideoPreviewUrl(raw)) {
+      throw new FactoryValidationError(`${where}.previewVideo must be a /__hui/media/... or data:video/... URL`);
+    }
     fields[key] = clip(raw, FACTORY_DECISION_OPTION_PREVIEW_LIMIT);
   }
   return fields;
@@ -902,6 +913,14 @@ export function decisionOptionsNeedOneQuestion(options: readonly FactoryDecision
   return options.some((option) => option.action !== undefined || option.id === "abort");
 }
 
+/** Whether an action/abort card's question mirrors its options exactly, so answering it resolves the matching option
+ * id and performs the action or abort. */
+export function actionCardQuestionMatches(options: readonly FactoryDecisionOption[], question: FactoryDecisionQuestion): boolean {
+  if (question.input !== "options" || question.multiSelect) return false;
+  if (question.options.length !== options.length) return false;
+  return question.options.every((option, index) => option.label === options[index]!.label);
+}
+
 /** One question derived from a decision's options, used when a caller names none. */
 export function decisionQuestionFromOptions(options: readonly FactoryDecisionOption[], question = "Choose an option"): FactoryDecisionQuestion {
   return {
@@ -931,6 +950,8 @@ export function resolveDecisionOptionId(
   const direct = input.optionId;
   if (direct !== undefined) return direct;
   if (!input.answers || input.answers.length === 0) return undefined;
+  const firstQuestion = decision.questions[0];
+  if (firstQuestion !== undefined && (firstQuestion.input !== "options" || firstQuestion.multiSelect)) return undefined;
   const first = input.answers.find((entry) => entry.selected.length > 0) ?? input.answers[0];
   const label = first?.selected[0]?.trim();
   if (!label) return undefined;
@@ -973,7 +994,11 @@ const legacyPreview = (record: Record<string, unknown>): FactoryDecisionPreviewF
   const fields: FactoryDecisionPreviewFields = {};
   for (const key of ["preview", "previewHtml", "previewImage", "previewVideo", "previewMermaid"] as const) {
     const raw = record[key];
-    if (typeof raw === "string") fields[key] = raw;
+    if (typeof raw !== "string") continue;
+    // A stored record written before the URL rule keeps no remote image or video that a card would fetch.
+    if (key === "previewImage" && !isImagePreviewUrl(raw)) continue;
+    if (key === "previewVideo" && !isVideoPreviewUrl(raw)) continue;
+    fields[key] = raw;
   }
   return fields;
 };
@@ -1102,7 +1127,7 @@ export function normalizeDecision(value: Record<string, unknown>): FactoryDecisi
       typeof item === "object" && item !== null && !Array.isArray(item));
     for (const item of evidence) {
       const href = legacyText(item["href"]);
-      if (item["kind"] === "screenshot" && href && (href.startsWith("/__hui/media/") || href.startsWith("data:image/"))) {
+      if (item["kind"] === "screenshot" && href && isImagePreviewUrl(href)) {
         preview.previewImage = href;
       }
     }
@@ -1908,8 +1933,13 @@ function runRaiseDecision(
   if (questions.length < FACTORY_DECISION_QUESTION_MIN || questions.length > FACTORY_DECISION_QUESTION_MAX) {
     throw new FactoryValidationError(`A decision carries ${FACTORY_DECISION_QUESTION_MIN} to ${FACTORY_DECISION_QUESTION_MAX} questions.`);
   }
-  if (decisionOptionsNeedOneQuestion(options) && questions.length !== 1) {
-    throw new FactoryValidationError("A decision whose options carry an action or abort takes exactly one question.");
+  if (decisionOptionsNeedOneQuestion(options)) {
+    if (questions.length !== 1) {
+      throw new FactoryValidationError("A decision whose options carry an action or abort takes exactly one question.");
+    }
+    if (!actionCardQuestionMatches(options, questions[0]!)) {
+      throw new FactoryValidationError("A decision whose options carry an action or abort takes one options question whose option labels match its options in order.");
+    }
   }
 
   const at = ctx.now().toISOString();
