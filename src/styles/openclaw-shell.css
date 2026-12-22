@@ -244,7 +244,7 @@ hui-attention-popover .attention-popover__message {
   overflow-wrap: anywhere;
 }
 hui-attention-popover .attention-popover__actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; }
-hui-attention-popover .attention-popover__go { cursor: pointer; }
+hui-attention-popover .attention-popover__open { cursor: pointer; }
 .app-shell .rail-gateway .sidebar-gateway__dot {
   position: absolute;
   top: 8px;

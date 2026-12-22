@@ -294,7 +294,7 @@ sessions, Bots for bots waiting on a question (its number replaces the old
 unread dot) and Factory for open decisions and pending drafts. A count shows
 only when it is above zero; the Dashboard entry carries none. A new needs-input
 item also opens a popover beside its destination's rail icon with a primary
-**Go** button and a **Dismiss** cross; **Go** (or the card) opens the chat,
+**Open** button and a **Dismiss** cross; **Open** (or the card) opens the chat,
 decision, draft or lane, and **Dismiss**, a click elsewhere or Escape closes it
 for good; a newer item replaces it, a reload keeps a dismissed one away, and an
 item whose page is already in front stays quiet.

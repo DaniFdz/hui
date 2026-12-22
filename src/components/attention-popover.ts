@@ -76,10 +76,10 @@ export class AttentionPopoverElement extends HuiElement {
       <div class="attention-popover__actions">
         <button
           type="button"
-          class="btn primary btn--sm attention-popover__go"
-          data-testid="attention-popover-go"
+          class="btn primary btn--sm attention-popover__open"
+          data-testid="attention-popover-open"
           @click=${(click: Event) => { click.stopPropagation(); this.onOpen?.(event); }}
-        >Go</button>
+        >Open</button>
       </div>
     </div>`;
   }

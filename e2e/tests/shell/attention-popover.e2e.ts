@@ -59,7 +59,7 @@ test("a new needs-you event opens a popover from its rail icon, replaces it, and
   await expect(popover).toHaveAttribute("data-section", "agents");
   await expect(popover).toContainText("Needs your input");
   await expect(popover).toContainText("Popover waiting chat");
-  await expect(popover.getByRole("button", "Go")).toBeVisible();
+  await expect(popover.getByRole("button", "Open")).toBeVisible();
   await expect(popover.getByRole("button", "Dismiss")).toBeVisible();
 
   // Beside its rail icon on a wide screen (under the top bar on a narrow one).
@@ -71,8 +71,8 @@ test("a new needs-you event opens a popover from its rail icon, replaces it, and
     expect(card && rail && card.y < rail.y + rail.height && rail.y < card.y + card.height, "and beside it vertically").toBe(true);
   }
 
-  // The primary Go button opens the chat where the question waits, and the popover is gone.
-  await popover.getByRole("button", "Go").tap();
+  // The primary Open button opens the chat where the question waits, and the popover is gone.
+  await popover.getByRole("button", "Open").tap();
   await expect.poll(() => hui.url()).toContain(`/sessions/${waiting.id}`);
   await expect(screen.getByTestId("question-card")).toBeVisible();
   await expect(screen.getByTestId("attention-popover")).toHaveCount(0);
@@ -85,7 +85,7 @@ test("a new needs-you event opens a popover from its rail icon, replaces it, and
   const draftId = await createDraft(hui, "Popover draft newer");
   await expect(popover).toContainText("Popover draft newer");
   await expect(popover).toHaveCount(1);
-  await popover.getByRole("button", "Go").tap();
+  await popover.getByRole("button", "Open").tap();
   await expect.poll(async () => new URL(await hui.url()).pathname).toBe("/factory");
   const focused = screen.getByTestId("factory-drafts").getByTestId("factory-draft").filter({ hasText: "Popover draft newer" });
   await expect(focused).toHaveAttribute("data-focused", "true");
