@@ -373,3 +373,21 @@ test("the returned unsubscribe stops mirroring", async () => {
   // The ledger still holds both: the mirror is a copy, never the record.
   assert.equal((await h.store.read()).artifacts.length, 2);
 });
+
+test("a mirrored record whose URL the conversation already shows is refused, and the ledger keeps the record", async () => {
+  const h = await mirrorHarness();
+  const leader = "leader-session-1";
+  await h.store.setLeaderSession({ laneId: h.lane.id, sessionId: leader });
+  // The conversation already publishes the pull request itself as `pr`.
+  await h.artifacts.upsert(leader, { id: "pr", kind: "pr", title: "PR #42", url: "https://github.com/acme/hui/pull/42" }, h.leaderCwd);
+  const pull = await h.store.recordArtifact({ laneId: h.lane.id, kind: "pr", label: "PR #42", href: "https://github.com/acme/hui/pull/42" });
+  await vi.waitFor(() => assert.equal(h.asked(), 1, "the mirror tried to copy the record"));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(h.mirrored, [], "the duplicate copy never lands in the conversation");
+  assert.deepEqual(h.artifacts.list(leader).map((each) => each.id), ["pr"]);
+  assert.equal(
+    (await h.store.read()).artifacts.some((each) => each.id === pull.id),
+    true,
+    "the Factory ledger still holds the record",
+  );
+});

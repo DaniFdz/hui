@@ -748,6 +748,7 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
       "In Markdown replies you can also refer to any current artifact as `artifact:<id>` (inline code or plain text); HUI renders it as a clickable chip showing its live title and version that opens the Artifacts side panel focused on it.",
       "For `html` artifacts, send an HTML or SVG fragment with optional <style> and <script> (up to 256 KiB, no full document or network calls), using HUI's theme variables (--surface, --card, --text, --muted, --border, --accent, etc.); inline scripts are syntax-checked.",
       "For `media` artifacts, pass a local `path` (relative to the workspace or absolute); HUI stages a fresh copy on every upsert. Call `action: \"list\"` to inspect current artifacts and `action: \"remove\"` to delete obsolete ones.",
+      "One id names one thing: its kind never changes after creation, a `pr` needs a GitHub pull-request URL (https://github.com/<owner>/<repo>/pull/<n>), a Mermaid diagram must start with a known diagram type (flowchart, sequenceDiagram, classDiagram, …), a new id may not repeat a URL another artifact shows or a file another artifact holds (create or update that one id instead), `factory-` ids belong to the Factory mirror, and an id the operator removed from the panel cannot be recreated — choose a new id.",
     ],
     parameters: Type.Object({
       action: Type.Union([Type.Literal("upsert"), Type.Literal("show"), Type.Literal("list"), Type.Literal("remove")]),

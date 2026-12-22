@@ -5,9 +5,10 @@
  * that store is ever served. A file that came from inside the session's working directory also reports its
  * root-relative `path`, so the chat can offer it in that conversation's Files view. An item already staged can
  * also be resolved back from its `/__hui/media/<id>/<name>` URL (`presentedMediaFromUrl`), so a second consumer
- * reuses that one copy instead of staging its own.
+ * reuses that one copy instead of staging its own, and the copy's SHA-256 can be read (`presentedMediaSha256`) so
+ * an artifact refuses a duplicate file by content.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { copyFile, mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -147,6 +148,22 @@ export async function presentedMediaFromUrl(url: string, root = PRESENTED_MEDIA_
   const match = MEDIA_URL.exec(url)!;
   const stored = await storedMedia(match[1]!, match[2]!, root);
   return stored ? publicMedia(stored) : undefined;
+}
+
+/** The SHA-256 of the copy a presented-media URL names, or undefined when the URL names no readable staged copy. */
+export async function presentedMediaSha256(url: string, root = PRESENTED_MEDIA_DIR): Promise<string | undefined> {
+  if (!isPresentedMediaUrl(url)) return undefined;
+  const match = MEDIA_URL.exec(url)!;
+  const content = join(root, match[1]!, "content");
+  try {
+    const info = await stat(content);
+    if (!info.isFile()) return undefined;
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(content)) hash.update(chunk as Buffer);
+    return hash.digest("hex");
+  } catch {
+    return undefined;
+  }
 }
 
 export async function presentMediaForSession(
