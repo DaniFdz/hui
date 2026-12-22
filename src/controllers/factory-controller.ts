@@ -42,9 +42,9 @@ import {
 } from "../api/factory.ts";
 import { GatewayHttpError } from "../api/gateway-error.ts";
 import type {
-  FactoryAnswerDecisionResponse, FactoryArtifact, FactoryAssignFollowupRequest, FactoryChiefResponse,
+  FactoryAnswerDecisionRequest, FactoryAnswerDecisionResponse, FactoryArtifact, FactoryAssignFollowupRequest, FactoryChiefResponse,
   FactoryCloseLaneResponse, FactoryCounts, FactoryCreateLaneRequest, FactoryCrewResponse,
-  FactoryDecision, FactoryDecisionActionOutcome, FactoryDraftResponse, FactoryDraftSummary, FactoryFollowup, FactoryFollowupAssignResponse,
+  FactoryDecision, FactoryDecisionActionOutcome, FactoryDecisionAnswerEntry, FactoryDraftResponse, FactoryDraftSummary, FactoryFollowup, FactoryFollowupAssignResponse,
   FactoryFollowupResponse, FactoryLane, FactoryLaneCreateResponse, FactoryLaneResponse, FactoryLaneSteerResponse,
   FactoryLaneSuggestion, FactoryLaneSummary, FactoryLaneTakeoverResponse, FactoryLaneWorker, FactoryPipelineInfo,
   FactoryProjectMemoryResponse,
@@ -64,8 +64,8 @@ export const FACTORY_POLL_MS = 5_000;
 /** The sidebar's two views: General Chief with Agent Crew, and 1-Prompt Quick Task. */
 export type FactorySidebarView = "chief" | "quick";
 
-/** What answering one card offers: the option picked, the operator's own words, or both. */
-export type DecisionAnswer = { optionId?: string; text?: string };
+/** What answering one card offers: the structured answers, the option picked, words, or any of them. */
+export type DecisionAnswer = { optionId?: string; text?: string; answers?: FactoryDecisionAnswerEntry[] };
 
 /** Every request the controller makes, injectable so a test drives the real state machine with no gateway. */
 export type FactoryControllerDeps = {
@@ -79,7 +79,7 @@ export type FactoryControllerDeps = {
   takeoverLane: (id: string, request?: { sessionId?: string }) => Promise<FactoryLaneTakeoverResponse>;
   /** The worker sessions a lane still has at work: the node subagents its leader spawned. */
   fetchLaneWorkers: (id: string, signal?: AbortSignal) => Promise<{ workers: FactoryLaneWorker[] }>;
-  answerDecision: (id: string, request: { optionId?: string; text?: string; requestId?: string }) => Promise<FactoryAnswerDecisionResponse>;
+  answerDecision: (id: string, request: FactoryAnswerDecisionRequest) => Promise<FactoryAnswerDecisionResponse>;
   compileDraftSpec: (request: { sessionId: string }) => Promise<{ title: string; spec: string; group?: string }>;
   fetchDraft: (id: string, signal?: AbortSignal) => Promise<FactoryDraftResponse>;
   dismissDraft: (id: string) => Promise<FactoryDraftResponse>;
@@ -402,7 +402,7 @@ export class FactoryController implements ReactiveController {
   /** Answers one card in place; the same answer resent reuses its request id, so a retry is the same decision. */
   answerDecision = async (id: string, answer: DecisionAnswer): Promise<void> => {
     if (!this.active || this.busyDecisionIds.has(id)) return;
-    const payload = answerDecisionPayload(answer.optionId, answer.text);
+    const payload = answerDecisionPayload(answer.optionId, answer.text, answer.answers);
     if (!payload) {
       this.actionError = "Pick an option or type an answer.";
       this.#host.requestUpdate();
@@ -1288,7 +1288,7 @@ export class FactoryController implements ReactiveController {
   }
 
   /** The request id for one card and one answer: the same answer resends the id it was given. */
-  #answerRequestId(id: string, payload: { optionId?: string; text?: string }): string {
+  #answerRequestId(id: string, payload: { optionId?: string; text?: string; answers?: FactoryDecisionAnswerEntry[] }): string {
     const key = JSON.stringify(payload);
     const known = this.#answerRequests.get(id);
     if (known?.key === key) return known.requestId;

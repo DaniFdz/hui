@@ -1,6 +1,6 @@
 /**
  * The reworked Software Factory page: full-width Control Room with Pending drafts above five sections — Decisions
- * (Review Center), Agent Lanes (the lanes in hand on a live 30m task timeline with "+ New Agent Lane" inside its header
+ * (the questionnaire-backed Decisions card), Agent Lanes (the lanes in hand on a live 30m task timeline with "+ New Agent Lane" inside its header
  * and total spend per lane), Finished (the lanes that ended and await a close) and Follow-ups (always-expanded
  * arrow-navigated card), then the Archive of the lanes already closed, searched by title, group and pipeline — plus a
  * bottom-right floating Chief of Staff chat bubble/popover, a New Session-style "New Agent Lane" prompt modal (with
@@ -11,6 +11,7 @@ import { html, nothing, type TemplateResult } from "lit";
 import type {
   FactoryArtifact,
   FactoryChiefResponse,
+  FactoryDecisionAnswerEntry,
   FactoryCreateLaneRequest,
   FactoryDecision,
   FactoryDraftSummary,
@@ -37,7 +38,7 @@ import "../components/factory-close-dialog.ts";
 loadViewAssets(() => import("../styles/factory.css"));
 
 /** What answering one decision card submits. */
-export type FactoryAnswer = { optionId?: string; text?: string };
+export type FactoryAnswer = { optionId?: string; text?: string; answers?: FactoryDecisionAnswerEntry[] };
 
 /** Everything the Factory page draws, and every callback it reports up to `src/hui-app.ts`. */
 export type FactoryProps = {
@@ -182,7 +183,6 @@ function renderControlRoom(props: FactoryProps): TemplateResult {
   const decisions = filterFactoryDecisions(props.decisions, props.groupFilter, props.lanes);
   const followups = filterFactoryFollowups(props.followups, props.groupFilter);
   const openDecisions = decisions.filter((decision) => decision.status === "open");
-  const settledDecisions = decisions.filter((decision) => decision.status !== "open");
 
   const drafts = filterFactoryDrafts(props.drafts, props.groupFilter);
   return html`<main class="factory-main" data-testid="factory-control-room" data-group-filter=${props.groupFilter}>
@@ -201,10 +201,10 @@ function renderControlRoom(props: FactoryProps): TemplateResult {
     })}
     ${renderFactoryInbox({
       decisions: openDecisions,
-      settled: settledDecisions,
       busyDecisionIds: props.busyDecisionIds,
       focusedDecisionId: props.focusedDecisionId,
       onAnswer: props.onAnswerDecision,
+      onOpenLane: (id) => props.onOpenLane(id),
     })}
     ${renderFactoryLanes({
       lanes,

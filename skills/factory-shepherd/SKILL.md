@@ -106,6 +106,10 @@ Everything that reads as a decision:
 - a failure that repeated past the Leader's judgment, a history rewrite someone
   else's review depends on, or anything only a person can supply.
 
+## Asking the operator
+
+When you raise a Decision Inbox card with `factory_escalate`, always supply the strict three-part brief — `whatChanged`, `whyBlocked` and `recommendation` — and keep `questions` as small as possible, ideally 1, to spare the operator's attention. A card whose options carry a GitHub action (`action: "mark-ready"` or `"merge"`) or an `abort` option takes exactly one question: `input: "options"`, no multi-select, and its option labels matching the card's options in order.
+
 ## A lane that closes instead of merging
 
 A `prototype` or a `documentation` lane ends when its pull request is merged **or

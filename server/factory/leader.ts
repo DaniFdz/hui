@@ -93,6 +93,14 @@ export type ComposeNodeBriefInput = {
    * leader's own model, so the brief tells the leader to spawn it with no `route` argument. */
   route?: string;
   loopBack?: FactoryLoopBackContext;
+  /** The decision answer that re-entered the lane, carried into the brief so the leader sees what the operator chose. */
+  decisionAnswer?: {
+    decisionId: string;
+    whatChanged: string;
+    whyBlocked: string;
+    recommendation: string;
+    answer: string;
+  };
 };
 
 /** The one-line loop-back note a node entered on an arc carries. */
@@ -108,7 +116,7 @@ export function loopBackLine(loopBack: FactoryLoopBackContext): string {
  * Pure: every value is named by the caller.
  */
 export function composeNodeBrief(input: ComposeNodeBriefInput): string {
-  const { lane, stage, attempt, skill, reads, route, loopBack } = input;
+  const { lane, stage, attempt, skill, reads, route, loopBack, decisionAnswer } = input;
   const namedRoute = route?.trim();
   const lines: string[] = [
     `# Node brief: ${stage.id} (${stage.skill}) — lane ${lane.id} "${lane.title}"`,
@@ -122,6 +130,16 @@ export function composeNodeBrief(input: ComposeNodeBriefInput): string {
     `Node skill: ${stage.skill} (${skill.path})`,
   ];
   if (loopBack) lines.push(loopBackLine(loopBack));
+  if (decisionAnswer) {
+    lines.push(
+      "",
+      `## Operator's answer to decision ${decisionAnswer.decisionId}`,
+      `What changed: ${decisionAnswer.whatChanged.trim()}`,
+      `Why blocked: ${decisionAnswer.whyBlocked.trim()}`,
+      `Recommended: ${decisionAnswer.recommendation.trim()}`,
+      `Operator's answer: ${decisionAnswer.answer.trim() || "(recorded)"}`,
+    );
+  }
   lines.push("", "## Node skill", skill.text.trim());
   if (reads.length > 0) {
     lines.push("", "## Read these artifacts first");

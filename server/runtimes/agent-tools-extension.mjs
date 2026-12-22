@@ -55,7 +55,6 @@ const QUESTIONNAIRE_WAIT_MS = 24 * 60 * 60_000;
 
 /** The six artifact kinds `factory_record_artifact` accepts (docs/factory-spec.md). */
 const FACTORY_ARTIFACT_KINDS = ["spec", "diff", "log", "screenshot", "note", "pr"];
-const FACTORY_EVIDENCE_KINDS = ["diff", "screenshot", "arena-option", "preview"];
 
 /** A settled Factory refusal reaches the model as a failed tool result; a success is its JSON payload. */
 function factoryResult(result) {
@@ -696,12 +695,16 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
   pi.registerTool({
     name: "factory_escalate",
     label: "Escalate a Factory decision",
-    description: "Escalate a Software Factory decision: for a node worker, records a lane note and routes the escalation to the Lane Leader (never directly to the operator); for a Lane Leader, tier 2 runs the Arena and tier 3 raises a Decision Inbox card and moves the lane to waiting_decision. Callable by a Factory lane leader or an engaged node worker of its current attempt; the gateway refuses every other caller with wrong_caller.",
+    description: "Escalate a Software Factory decision: for a node worker, records a lane note and routes the escalation to the Lane Leader (never directly to the operator); for a Lane Leader, tier 2 runs the Arena whose winner proceeds and whose split raises a Decision Inbox card, and tier 3 raises a Decision Inbox card and moves the lane to waiting_decision. The card asks the operator 1-8 stepped questions under a strict three-part brief (whatChanged, whyBlocked, recommendation). Callable by a Factory lane leader or an engaged node worker of its current attempt; the gateway refuses every other caller with wrong_caller.",
     promptSnippet: "Escalate a Factory decision as a tier-2 Arena or a tier-3 Decision Inbox card",
     promptGuidelines: [
       "For a Factory lane leader or a node subagent of its current attempt only: the gateway refuses any other conversation with wrong_caller.",
       "tier is 2 or 3; anything else is refused with tier_not_allowed.",
-      "options is a non-empty list of { id, label, detail?, recommended?, proof? } with exactly one option carrying recommended: true; recommendation is the one sentence saying why.",
+      "Always supply the strict three-part brief: whatChanged (what the attempt changed), whyBlocked (why the lane needs the operator) and recommendation (why the recommended option is the one to pick).",
+      "options is a non-empty list of { id, label, description?, recommended?, preview?, previewHtml?, previewImage?, previewVideo?, previewMermaid?, action? } with exactly one option carrying recommended: true; action is mark-ready or merge when answering the option performs that GitHub write.",
+      "questions is 1-8 stepped questions ({ header, question, input, options?, multiSelect?, min?, max?, step?, unit?, placeholder? }), each input options, slider or text. Keep the question count as small as possible — ideally 1; extra questions cost the operator attention.",
+      "Any card whose options carry an immediate action (action: mark-ready or merge, or an option id of abort) must have exactly one question, input options, multiSelect false, with its option labels matching the card's options in order; an answer resolves the matching option only that way, and multi-question cards only deliver structured answers to the lane leader.",
+      "previewImage must be a /__hui/media/... or data:image/... URL and previewVideo a /__hui/media/... or data:video/... URL; a remote URL is refused, so a card never fetches a third-party image or video.",
       "Escalate anything irreversible, any security or auth boundary, a spec contradiction, a spent loop budget or any merge rather than deciding it yourself.",
     ],
     parameters: Type.Object({
@@ -709,23 +712,52 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
       tier: Type.Union([Type.Literal(2), Type.Literal(3)]),
       title: Type.String({ minLength: 1, maxLength: 200 }),
       question: Type.String({ minLength: 1, maxLength: 2_000 }),
+      whatChanged: Type.String({ minLength: 1, description: "What the attempt changed: the first part of the brief above the questionnaire." }),
+      whyBlocked: Type.String({ minLength: 1, description: "Why the lane is blocked on the operator: the second part of the brief." }),
+      recommendation: Type.String({ minLength: 1, description: "The option the agent recommends and why: the third part of the brief." }),
+      preview: Type.Optional(Type.String({ maxLength: 4_096, description: "Decision-level shared Markdown proof shown by default beside the questionnaire." })),
+      previewHtml: Type.Optional(Type.String({ maxLength: 4_096, description: "Decision-level shared sandboxed HTML fragment." })),
+      previewImage: Type.Optional(Type.String({ maxLength: 4_096, description: "Decision-level shared screenshot or image, a /__hui/media/... or data:image/... URL, drawn zoomable." })),
+      previewVideo: Type.Optional(Type.String({ maxLength: 4_096, description: "Decision-level shared video, a /__hui/media/... or data:video/... URL, playable inline." })),
+      previewMermaid: Type.Optional(Type.String({ maxLength: 4_096, description: "Decision-level shared Mermaid diagram source." })),
       options: Type.Array(Type.Object({
         id: Type.String({ minLength: 1, maxLength: 100 }),
         label: Type.String({ minLength: 1, maxLength: 200 }),
         detail: Type.Optional(Type.String({ maxLength: 2_000 })),
+        description: Type.Optional(Type.String({ maxLength: 2_000 })),
+        consequence: Type.Optional(Type.String({ maxLength: 2_000 })),
         recommended: Type.Optional(Type.Boolean()),
-        proof: Type.Optional(Type.String({ maxLength: 4_096, description: "Visual proof shown with the option on the card." })),
+        preview: Type.Optional(Type.String({ maxLength: 4_096, description: "Markdown proof shown when this option is hovered, focused or selected." })),
+        previewHtml: Type.Optional(Type.String({ maxLength: 4_096, description: "Sandboxed HTML fragment shown when this option is active." })),
+        previewImage: Type.Optional(Type.String({ maxLength: 4_096, description: "Screenshot or image, a /__hui/media/... or data:image/... URL, shown when this option is active." })),
+        previewVideo: Type.Optional(Type.String({ maxLength: 4_096, description: "Video, a /__hui/media/... or data:video/... URL, played inline when this option is active." })),
+        previewMermaid: Type.Optional(Type.String({ maxLength: 4_096, description: "Mermaid diagram source shown when this option is active." })),
+        action: Type.Optional(Type.Union([Type.Literal("mark-ready"), Type.Literal("merge")], { description: "The GitHub action answering this option runs on the lane's pull request." })),
+        metrics: Type.Optional(Type.Record(Type.String(), Type.Union([Type.String(), Type.Number()]))),
+        diffSize: Type.Optional(Type.String({ maxLength: 100 })),
+        openRisk: Type.Optional(Type.String({ maxLength: 300 })),
+        artifactIds: Type.Optional(Type.Array(Type.String({ maxLength: 100 }), { maxItems: 20 })),
       }), { minItems: 1, maxItems: 8 }),
-      recommendation: Type.String({ minLength: 1, maxLength: 2_000 }),
-      evidence: Type.Optional(Type.Array(Type.Object({
-        kind: Type.Union(FACTORY_EVIDENCE_KINDS.map((kind) => Type.Literal(kind))),
-        label: Type.String({ minLength: 1, maxLength: 500 }),
-        summary: Type.Optional(Type.String({ maxLength: 500 })),
-        href: Type.Optional(Type.String({ maxLength: 500 })),
-        path: Type.Optional(Type.String({ maxLength: 500 })),
-        optionId: Type.Optional(Type.String({ maxLength: 100 })),
-        recommended: Type.Optional(Type.Boolean()),
-      }), { maxItems: 12 })),
+      questions: Type.Optional(Type.Array(Type.Object({
+        header: Type.String({ minLength: 1, maxLength: 200 }),
+        question: Type.String({ minLength: 1, maxLength: 2_000 }),
+        input: Type.Optional(Type.Union([Type.Literal("options"), Type.Literal("slider"), Type.Literal("text")])),
+        multiSelect: Type.Optional(Type.Boolean()),
+        options: Type.Optional(Type.Array(Type.Object({
+          label: Type.String({ minLength: 1, maxLength: 200 }),
+          description: Type.Optional(Type.String({ maxLength: 2_000 })),
+          preview: Type.Optional(Type.String({ maxLength: 4_096 })),
+          previewHtml: Type.Optional(Type.String({ maxLength: 4_096 })),
+          previewImage: Type.Optional(Type.String({ maxLength: 4_096 })),
+          previewVideo: Type.Optional(Type.String({ maxLength: 4_096 })),
+          previewMermaid: Type.Optional(Type.String({ maxLength: 4_096 })),
+        }), { minItems: 1, maxItems: 8 })),
+        min: Type.Optional(Type.Number()),
+        max: Type.Optional(Type.Number()),
+        step: Type.Optional(Type.Number()),
+        unit: Type.Optional(Type.String({ maxLength: 16 })),
+        placeholder: Type.Optional(Type.String({ maxLength: 200 })),
+      }), { minItems: 1, maxItems: 8, description: "1-8 stepped questions; keep the count minimal, ideally 1." })),
     }),
     async execute(_toolCallId, params) {
       return factoryResult(await invoke("factory_escalate", params));

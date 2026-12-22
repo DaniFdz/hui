@@ -79,6 +79,14 @@ import {
   FACTORY_ACTIVE_LANE_STATUSES,
   FACTORY_DECISION_DETAIL_LIMIT,
   FACTORY_DECISION_OPTION_ACTIONS,
+  FACTORY_DECISION_QUESTION_MAX,
+  actionCardQuestionMatches,
+  decisionOptionsNeedOneQuestion,
+  decisionQuestionFromOptions,
+  formatDecisionAnswer,
+  isImagePreviewUrl,
+  isVideoPreviewUrl,
+  resolveDecisionOptionId,
   FACTORY_PROMPT_LIMIT,
   FactoryConflictError,
   FactoryNotFoundError,
@@ -92,9 +100,11 @@ import type {
   FactoryArtifact,
   FactoryArtifactKind,
   FactoryDecision,
-  FactoryDecisionEvidence,
+  FactoryDecisionAnswerEntry,
   FactoryDecisionOption,
   FactoryDecisionOptionAction,
+  FactoryDecisionPreviewFields,
+  FactoryDecisionQuestion,
   FactoryLane,
   FactoryLaneWorktree,
   FactoryStageRun,
@@ -569,12 +579,35 @@ async function containedPath(root: string, candidate: string): Promise<string> {
   throw new FactoryToolRefusal("artifact_outside_checkout", `Artifact path is outside the lane's checkout (${realRoot}): ${candidate}`);
 }
 
+/** The preview fields a decision, option or question option may carry, refusing a remote image or video URL a card
+ * would make the browser fetch. */
+function previewOf(value: Record<string, unknown>): FactoryDecisionPreviewFields {
+  const fields: FactoryDecisionPreviewFields = {};
+  for (const key of ["preview", "previewHtml", "previewImage", "previewVideo", "previewMermaid"] as const) {
+    const text = trimmed(value[key]);
+    if (text === undefined) continue;
+    if (key === "previewImage" && !isImagePreviewUrl(text)) {
+      throw new FactoryToolRefusal("invalid_request", "previewImage must be a /__hui/media/... or data:image/... URL.");
+    }
+    if (key === "previewVideo" && !isVideoPreviewUrl(text)) {
+      throw new FactoryToolRefusal("invalid_request", "previewVideo must be a /__hui/media/... or data:video/... URL.");
+    }
+    fields[key] = text;
+  }
+  if (fields.previewHtml === undefined) {
+    const proof = trimmed(value["proof"]);
+    if (proof !== undefined) fields.previewHtml = proof;
+  }
+  return fields;
+}
+
 /** The decision options accepted by `factory_escalate`, normalized into the ledger's option shape. */
 function escalationOptions(raw: unknown): FactoryDecisionOption[] {
   if (!Array.isArray(raw) || raw.length === 0) {
     throw new FactoryToolRefusal("invalid_request", "options must be a non-empty list of { id, label, recommended? }.");
   }
   const seen = new Set<string>();
+  const seenLabels = new Set<string>();
   let recommended = 0;
   const options: FactoryDecisionOption[] = raw.map((entry, index) => {
     if (!isRecord(entry)) throw new FactoryToolRefusal("invalid_request", `options[${index}] must be an object.`);
@@ -583,14 +616,15 @@ function escalationOptions(raw: unknown): FactoryDecisionOption[] {
     if (!id || !label) throw new FactoryToolRefusal("invalid_request", `options[${index}] needs an id and a label.`);
     if (seen.has(id)) throw new FactoryToolRefusal("invalid_request", `options names "${id}" twice.`);
     seen.add(id);
+    if (seenLabels.has(label)) throw new FactoryToolRefusal("invalid_request", `options names label "${label}" twice.`);
+    seenLabels.add(label);
     const description = trimmed(entry["detail"]) ?? trimmed(entry["description"]) ?? trimmed(entry["consequence"]);
     const recommendedFlag = entry["recommended"] === true;
     if (recommendedFlag) recommended += 1;
-    const option: FactoryDecisionOption = { id, label };
+    const option: FactoryDecisionOption = { id, label, ...previewOf(entry) };
     if (description !== undefined) option.description = description;
+    if (trimmed(entry["consequence"]) !== undefined) option.consequence = trimmed(entry["consequence"]);
     if (recommendedFlag) option.recommended = true;
-    const previewHtml = trimmed(entry["previewHtml"]) ?? trimmed(entry["proof"]);
-    if (previewHtml !== undefined) option.previewHtml = previewHtml;
     if (isRecord(entry["metrics"])) {
       const metrics: Record<string, string | number> = {};
       for (const [key, value] of Object.entries(entry["metrics"])) {
@@ -621,30 +655,67 @@ function escalationOptions(raw: unknown): FactoryDecisionOption[] {
   return options;
 }
 
-/** The evidence list accepted by `factory_escalate`: the four published evidence kinds. */
-function escalationEvidence(raw: unknown): FactoryDecisionEvidence[] {
-  if (raw === undefined) return [];
-  if (!Array.isArray(raw)) throw new FactoryToolRefusal("invalid_request", "evidence must be a list.");
-  const kinds = ["diff", "screenshot", "arena-option", "preview"] as const;
+function escalationQuestionOption(raw: unknown, where: string): FactoryDecisionQuestion["options"][number] {
+  if (!isRecord(raw)) throw new FactoryToolRefusal("invalid_request", `${where} must be an object.`);
+  const label = trimmed(raw["label"]);
+  if (!label) throw new FactoryToolRefusal("invalid_request", `${where} needs a label.`);
+  const option: FactoryDecisionQuestion["options"][number] = { label, ...previewOf(raw) };
+  const description = trimmed(raw["description"]);
+  if (description !== undefined) option.description = description;
+  return option;
+}
+
+/** The 1-8 questions accepted by `factory_escalate`, or undefined to derive one from the options. */
+function escalationQuestions(raw: unknown): FactoryDecisionQuestion[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new FactoryToolRefusal("invalid_request", "questions must be a non-empty list.");
+  }
+  if (raw.length > FACTORY_DECISION_QUESTION_MAX) {
+    throw new FactoryToolRefusal("invalid_request", `questions carries at most ${FACTORY_DECISION_QUESTION_MAX} questions.`);
+  }
   return raw.map((entry, index) => {
-    if (!isRecord(entry)) throw new FactoryToolRefusal("invalid_request", `evidence[${index}] must be an object.`);
-    const kind = entry["kind"];
-    if (typeof kind !== "string" || !(kinds as readonly string[]).includes(kind)) {
-      throw new FactoryToolRefusal("invalid_request", `evidence[${index}].kind must be one of ${kinds.join(", ")}.`);
+    const where = `questions[${index}]`;
+    if (!isRecord(entry)) throw new FactoryToolRefusal("invalid_request", `${where} must be an object.`);
+    const header = trimmed(entry["header"]);
+    const question = trimmed(entry["question"]);
+    if (!header || !question) throw new FactoryToolRefusal("invalid_request", `${where} needs a header and a question.`);
+    const input = entry["input"] === undefined ? "options" : entry["input"];
+    if (input !== "options" && input !== "slider" && input !== "text") {
+      throw new FactoryToolRefusal("invalid_request", `${where}.input must be options, slider or text.`);
     }
-    const label = trimmed(entry["label"]);
-    if (!label) throw new FactoryToolRefusal("invalid_request", `evidence[${index}] needs a label.`);
-    const item: FactoryDecisionEvidence = { kind: kind as FactoryDecisionEvidence["kind"], label };
-    const summary = trimmed(entry["summary"]);
-    if (summary !== undefined) item.summary = summary;
-    const href = trimmed(entry["href"]);
-    if (href !== undefined) item.href = href;
-    const path = trimmed(entry["path"]);
-    if (path !== undefined) item.path = path;
-    const optionId = trimmed(entry["optionId"]);
-    if (optionId !== undefined) item.optionId = optionId;
-    if (typeof entry["recommended"] === "boolean") item.recommended = entry["recommended"];
-    return item;
+    if (entry["multiSelect"] !== undefined && typeof entry["multiSelect"] !== "boolean") {
+      throw new FactoryToolRefusal("invalid_request", `${where}.multiSelect must be a boolean.`);
+    }
+    if (input === "options") {
+      if (!Array.isArray(entry["options"]) || entry["options"].length === 0) {
+        throw new FactoryToolRefusal("invalid_request", `${where}.options must be a non-empty list.`);
+      }
+      return {
+        header, question, input,
+        multiSelect: entry["multiSelect"] === true,
+        options: entry["options"].map((option, at) => escalationQuestionOption(option, `${where}.options[${at}]`)),
+      };
+    }
+    if (Array.isArray(entry["options"]) && entry["options"].length > 0) {
+      throw new FactoryToolRefusal("invalid_request", `${where} is a ${input} question and takes no options.`);
+    }
+    if (input === "slider") {
+      const min = entry["min"];
+      const max = entry["max"];
+      if (typeof min !== "number" || !Number.isFinite(min) || typeof max !== "number" || !Number.isFinite(max)) {
+        throw new FactoryToolRefusal("invalid_request", `${where} needs a numeric min and max.`);
+      }
+      if (min >= max) throw new FactoryToolRefusal("invalid_request", `${where}.min must be below max.`);
+      const step = entry["step"] === undefined ? 1 : entry["step"];
+      if (typeof step !== "number" || !Number.isFinite(step) || step <= 0) {
+        throw new FactoryToolRefusal("invalid_request", `${where}.step must be above zero.`);
+      }
+      const unit = trimmed(entry["unit"]);
+      return { header, question, multiSelect: false, options: [], input, min, max, step, ...(unit ? { unit } : {}) };
+    }
+    const placeholder = trimmed(entry["placeholder"]);
+    return { header, question, multiSelect: false, options: [], input, ...(placeholder ? { placeholder } : {}) };
   });
 }
 
@@ -801,7 +872,14 @@ export class FactoryEngine {
   }
 
   /** Resolve the current stage's brief for one running lane, with the route it resolved the node runs on. */
-  async #composeBriefFor(lane: FactoryLane, state: FactoryState, stage: FactoryStage, attempt: number, loopBack?: FactoryLoopBackContext): Promise<{ brief: string; route?: string }> {
+  async #composeBriefFor(
+    lane: FactoryLane,
+    state: FactoryState,
+    stage: FactoryStage,
+    attempt: number,
+    loopBack?: FactoryLoopBackContext,
+    decisionAnswer?: { decisionId: string; whatChanged: string; whyBlocked: string; recommendation: string; answer: string },
+  ): Promise<{ brief: string; route?: string }> {
     const settings = await this.#deps.settings();
     const route = resolveNodeRoute(stage, settings.factory.nodeRoutes);
     const routeEntry = route
@@ -840,6 +918,7 @@ export class FactoryEngine {
       reads,
       ...(route !== undefined ? { route } : {}),
       ...(loopBack ? { loopBack } : {}),
+      ...(decisionAnswer !== undefined ? { decisionAnswer } : {}),
     });
     return { brief, ...(route !== undefined ? { route } : {}) };
   }
@@ -920,7 +999,7 @@ export class FactoryEngine {
    */
   async enterLane(
     laneId: string,
-    options: { reason?: "start" | "advance" | "resume" | "decision" | "loop_back" | "recovery" | "guard"; loopBack?: FactoryLoopBackContext } = {},
+    options: { reason?: "start" | "advance" | "resume" | "decision" | "loop_back" | "recovery" | "guard"; loopBack?: FactoryLoopBackContext; decisionId?: string } = {},
   ): Promise<FactoryLaneEntry> {
     let state: FactoryState;
     try {
@@ -947,7 +1026,17 @@ export class FactoryEngine {
     let brief: string;
     let text: string;
     try {
-      const composed = await this.#composeBriefFor(lane, state, stage, attempt, loopBack);
+      const answeredDecision = options.reason === "decision" && options.decisionId !== undefined
+        ? state.decisions.find((decision) => decision.id === options.decisionId && decision.answer !== undefined)
+        : undefined;
+      const decisionAnswer = answeredDecision?.answer === undefined ? undefined : {
+        decisionId: answeredDecision.id,
+        whatChanged: answeredDecision.whatChanged,
+        whyBlocked: answeredDecision.whyBlocked,
+        recommendation: answeredDecision.recommendation,
+        answer: formatDecisionAnswer(answeredDecision, answeredDecision.answer),
+      };
+      const composed = await this.#composeBriefFor(lane, state, stage, attempt, loopBack, decisionAnswer);
       brief = composed.brief;
       text = briefPrompt(lane, stage, attempt, composed);
     } catch (error) {
@@ -1620,22 +1709,21 @@ export class FactoryEngine {
     input: {
       title: string;
       question: string;
+      whatChanged: string;
+      whyBlocked: string;
       recommendation: string;
       options: FactoryDecisionOption[];
-      evidence: FactoryDecisionEvidence[];
+      questions?: FactoryDecisionQuestion[];
+      preview?: FactoryDecisionPreviewFields;
       risk?: "high" | "medium" | "low";
-      confidence?: number;
       type?: string;
       agent?: string;
       model?: string;
       reasoning?: string;
-      fields?: import("./state-machine.ts").FactoryReviewField[];
       bodyLabel?: string;
-      body?: string | import("./state-machine.ts").FactoryReviewSegment[];
+      body?: string;
       format?: "text" | "code";
       files?: import("./state-machine.ts").FactoryReviewFile[];
-      steps?: import("./state-machine.ts").FactoryReviewStep[];
-      sources?: string[];
     },
   ): Promise<FactoryDecision> {
     const activeRun = [...lane.stageRuns].reverse().find((run) => run.stageId === stageId);
@@ -1645,23 +1733,22 @@ export class FactoryEngine {
       kind: "escalation",
       priority: input.risk === "high" ? 10 : input.risk === "low" ? 3 : 10,
       ...(input.risk !== undefined ? { risk: input.risk } : {}),
-      ...(input.confidence !== undefined ? { confidence: input.confidence } : {}),
       ...(input.type !== undefined ? { type: input.type } : {}),
       ...(input.agent !== undefined ? { agent: input.agent } : activeRun?.role ? { agent: activeRun.role } : {}),
       ...(input.model !== undefined ? { model: input.model } : activeRun?.model ? { model: activeRun.model } : {}),
       ...(input.reasoning !== undefined ? { reasoning: input.reasoning } : {}),
-      ...(input.fields !== undefined ? { fields: input.fields } : {}),
       ...(input.bodyLabel !== undefined ? { bodyLabel: input.bodyLabel } : {}),
       ...(input.body !== undefined ? { body: input.body } : {}),
       ...(input.format !== undefined ? { format: input.format } : {}),
       ...(input.files !== undefined ? { files: input.files } : {}),
-      ...(input.steps !== undefined ? { steps: input.steps } : {}),
-      ...(input.sources !== undefined ? { sources: input.sources } : {}),
       header: { project: basename(lane.repoDir), lane: lane.title, stage: stageId },
       impact: { headline: input.title, detail: input.question },
+      whatChanged: input.whatChanged,
+      whyBlocked: input.whyBlocked,
       recommendation: input.recommendation,
+      ...(input.preview !== undefined ? { preview: input.preview } : {}),
+      questions: input.questions ?? [decisionQuestionFromOptions(input.options, input.question)],
       options: input.options,
-      evidence: input.evidence,
       freeText: true,
     });
     await this.#collectFollowups(lane.id);
@@ -1793,10 +1880,14 @@ export class FactoryEngine {
   }
 
   /**
-   * `factory_escalate { lane, stage, tier, title, question, options, recommendation, evidence? }`: callable by the
-   * lane's leader or by a node worker of the lane's current attempt. A node worker's escalation always records a lane
-   * note and routes to the Lane Leader (never directly to the operator's Decision Inbox). For the Lane Leader, Tier 3
-   * raises a Decision Inbox card and moves the lane to `waiting_decision`, and Tier 2 runs the injected Arena port.
+   * `factory_escalate { lane, stage, tier, title, question, whatChanged, whyBlocked, recommendation, questions?, options }`:
+   * callable by the lane's leader or by an engaged node worker of the lane's current attempt. A node worker's escalation
+   * always records a lane note and routes to the Lane Leader (never directly to the operator's Decision Inbox); the
+   * gateway refuses any other caller with `wrong_caller`. For the Lane Leader, Tier 3 raises a Decision Inbox card and
+   * moves the lane to `waiting_decision`. Tier 2 runs the injected Arena port: a clear winner records a lane note and
+   * re-enters the lane, a split raises a tier-3 card, and an absent or failing Arena falls back to a tier-3 card
+   * carrying the escalation content. Every settled success carries `ok: true` and no `error`: what the Arena said lands
+   * in `reason`, and the tier-2 winner's re-entry reports its brief in `nextBrief`.
    */
   async escalate(callerSessionId: string, params: Record<string, unknown>): Promise<FactoryToolResult> {
     return this.#settle(async () => {
@@ -1816,12 +1907,13 @@ export class FactoryEngine {
       if (tier !== 2 && tier !== 3) throw new FactoryToolRefusal("tier_not_allowed", "tier must be 2 or 3.");
       const title = trimmed(params["title"]);
       const question = trimmed(params["question"]);
+      const whatChanged = trimmed(params["whatChanged"]);
+      const whyBlocked = trimmed(params["whyBlocked"]);
       const recommendation = trimmed(params["recommendation"]);
       if (!title || !question || !recommendation) {
         throw new FactoryToolRefusal("invalid_request", "title, question and recommendation are required.");
       }
       const options = escalationOptions(params["options"]);
-      const evidence = escalationEvidence(params["evidence"]);
 
       // Node worker escalations route to the Lane Leader first (never directly to the operator's Decision Inbox).
       if (!isLeader) {
@@ -1865,23 +1957,40 @@ export class FactoryEngine {
         };
       }
 
+      // A Lane Leader's escalation raises the operator's card, which carries the strict three-part brief.
+      if (!whatChanged || !whyBlocked) {
+        throw new FactoryToolRefusal("invalid_request", "title, question, whatChanged, whyBlocked and recommendation are required.");
+      }
+      const briefWhatChanged = whatChanged;
+      const briefWhyBlocked = whyBlocked;
+      const parsedQuestions = escalationQuestions(params["questions"]);
+      const questionsFor = (offered: readonly FactoryDecisionOption[]) =>
+        parsedQuestions ?? [decisionQuestionFromOptions(offered, question)];
+      const requireActionQuestion = (offered: readonly FactoryDecisionOption[], asked: readonly FactoryDecisionQuestion[]) => {
+        if (!decisionOptionsNeedOneQuestion(offered)) return;
+        if (asked.length !== 1) {
+          throw new FactoryToolRefusal("invalid_request", "A decision whose options carry an action or abort takes exactly one question.");
+        }
+        if (!actionCardQuestionMatches(offered, asked[0]!)) {
+          throw new FactoryToolRefusal("invalid_request", "A decision whose options carry an action or abort takes one options question whose option labels match its options in order.");
+        }
+      };
+      const questions = questionsFor(options);
+      requireActionQuestion(options, questions);
+      const preview = previewOf(params);
       const risk: "high" | "medium" | "low" | undefined = params["risk"] === "high" || params["risk"] === "medium" || params["risk"] === "low" ? params["risk"] : undefined;
       const format: "text" | "code" | undefined = params["format"] === "text" || params["format"] === "code" ? params["format"] : undefined;
-      const confidence = typeof params["confidence"] === "number" && Number.isFinite(params["confidence"]) ? params["confidence"] : undefined;
       const reviewExtras = {
         ...(risk !== undefined ? { risk } : {}),
-        ...(confidence !== undefined ? { confidence } : {}),
         ...(trimmed(params["type"]) ? { type: trimmed(params["type"]) } : {}),
         ...(trimmed(params["agent"]) ? { agent: trimmed(params["agent"]) } : {}),
         ...(trimmed(params["model"]) ? { model: trimmed(params["model"]) } : {}),
         ...(trimmed(params["reasoning"]) ? { reasoning: trimmed(params["reasoning"]) } : {}),
         ...(trimmed(params["bodyLabel"]) ? { bodyLabel: trimmed(params["bodyLabel"]) } : {}),
-        ...(typeof params["body"] === "string" || Array.isArray(params["body"]) ? { body: params["body"] as string | import("./state-machine.ts").FactoryReviewSegment[] } : {}),
+        ...(typeof params["body"] === "string" ? { body: params["body"] } : {}),
         ...(format !== undefined ? { format } : {}),
-        ...(Array.isArray(params["fields"]) ? { fields: params["fields"] as import("./state-machine.ts").FactoryReviewField[] } : {}),
         ...(Array.isArray(params["files"]) ? { files: params["files"] as import("./state-machine.ts").FactoryReviewFile[] } : {}),
-        ...(Array.isArray(params["steps"]) ? { steps: params["steps"] as import("./state-machine.ts").FactoryReviewStep[] } : {}),
-        ...(Array.isArray(params["sources"]) ? { sources: params["sources"].filter((s): s is string => typeof s === "string") } : {}),
+        ...(Object.keys(preview).length > 0 ? { preview } : {}),
       };
       const recordLeaderTerminal = async (detail?: Record<string, unknown>) => {
         await this.#deps.guard?.recordTerminal({
@@ -1896,8 +2005,11 @@ export class FactoryEngine {
           ...(detail ? { detail } : {}),
         }).catch(() => undefined);
       };
-      const raiseTier3 = async () => {
-        const decision = await this.#raiseEscalationCard(lane, stageId, { title, question, recommendation, options, evidence, ...reviewExtras });
+      const raiseTier3 = async (extra: { whyBlocked?: string; options?: FactoryDecisionOption[] } = {}) => {
+        const decision = await this.#raiseEscalationCard(lane, stageId, {
+          title, question, whatChanged: briefWhatChanged, whyBlocked: extra.whyBlocked ?? briefWhyBlocked, recommendation,
+          options: extra.options ?? options, questions, ...reviewExtras,
+        });
         await recordLeaderTerminal({ decisionId: decision.id });
         return { ok: true as const, tier: 3 as const, decisionId: decision.id, laneStatus: "waiting_decision" };
       };
@@ -1924,20 +2036,28 @@ export class FactoryEngine {
           const entered = await this.enterLane(lane.id, { reason: "decision" });
           return { ok: true, tier: 2, winner: winner.id, artifactId: note.id, nextBrief: briefDeliveryOf(entered) };
         }
-        const decision = await this.#raiseEscalationCard(lane, stageId, { title, question, recommendation, options, evidence });
-        await recordLeaderTerminal({ decisionId: decision.id });
-        return { ok: true, tier: 3, fallback: "arena_failed", decisionId: decision.id, laneStatus: "waiting_decision", reason: `The Arena named an option that was not offered: ${outcome.optionId}` };
+        return {
+          ...(await raiseTier3({ whyBlocked: `${briefWhyBlocked}\n\nThe Arena named an option that was not offered: ${outcome.optionId}` })),
+          fallback: "arena_failed",
+          reason: `The Arena named an option that was not offered: ${outcome.optionId}`,
+        };
       }
       if (outcome.kind === "split") {
         const overrides = new Map((outcome.options ?? []).map((entry) => [entry.id, entry]));
         const splitOptions = options.map((option) => ({ ...option, ...(overrides.get(option.id) ?? {}) }));
-        const decision = await this.#raiseEscalationCard(lane, stageId, { title, question, recommendation, options: splitOptions, evidence });
+        const splitQuestions = questionsFor(splitOptions);
+        requireActionQuestion(splitOptions, splitQuestions);
+        const decision = await this.#raiseEscalationCard(lane, stageId, {
+          title, question, whatChanged: briefWhatChanged, whyBlocked: briefWhyBlocked, recommendation, options: splitOptions, questions: splitQuestions, ...reviewExtras,
+        });
         await recordLeaderTerminal({ decisionId: decision.id });
         return { ok: true, tier: 3, arena: "split", decisionId: decision.id, laneStatus: "waiting_decision" };
       }
-      const decision = await this.#raiseEscalationCard(lane, stageId, { title, question, recommendation, options, evidence });
-      await recordLeaderTerminal({ decisionId: decision.id });
-      return { ok: true, tier: 3, fallback: "arena_failed", decisionId: decision.id, laneStatus: "waiting_decision", reason: outcome.message };
+      return {
+        ...(await raiseTier3({ whyBlocked: `${briefWhyBlocked}\n\nThe tier-2 Arena could not run: ${outcome.message}` })),
+        fallback: "arena_failed",
+        reason: outcome.message,
+      };
     });
   }
 
@@ -2049,6 +2169,8 @@ export class FactoryEngine {
             { id: "keep", label: "Keep the lane open", recommended: true, description: "Inspect or commit the worktree's work first." },
             { id: "force", label: "Close and discard the worktree", description: "Close the lane with force and remove the checkout." },
           ],
+          whatChanged: `Closing lane "${lane.title}" was refused because its worktree still holds work.`,
+          whyBlocked: `Closing lane "${lane.title}" was refused: its worktree has ${checked.risks.join(" and ")} work. Nothing was removed. Close with force: true to discard it.`,
           recommendation: "Keep the lane open and inspect its worktree first.",
         }).catch(() => undefined);
       }
@@ -2163,7 +2285,7 @@ export class FactoryEngine {
     state: FactoryState,
     lane: FactoryLane,
     decisionId: string,
-    input: { optionId?: string; text?: string; requestId?: string },
+    input: { answers?: FactoryDecisionAnswerEntry[]; optionId?: string; text?: string; requestId?: string },
   ): Promise<FactoryAnsweredDecision> {
     const guard = await this.#guardLaneClose(state, lane, false);
     if (guard.kind === "risk") throw new FactoryWorktreeRiskError(guard.risks, guard.worktree);
@@ -2197,10 +2319,13 @@ export class FactoryEngine {
    */
   async #deliverDecisionAnswer(
     lane: FactoryLane,
-    decisionId: string,
-    input: { optionId?: string; text?: string },
+    decision: FactoryDecision,
+    input: { answers?: readonly FactoryDecisionAnswerEntry[]; optionId?: string; text?: string },
   ): Promise<FactoryDecisionAnswerDelivery> {
-    const choice = trimmed(input.optionId) ?? (typeof input.text === "string" ? input.text.trim() : "");
+    const decisionId = decision.id;
+    const choice = input.answers !== undefined && input.answers.length > 0
+      ? formatDecisionAnswer(decision, input)
+      : trimmed(input.optionId) ?? (typeof input.text === "string" ? input.text.trim() : "");
     const raw = `[hui: factory decision ${decisionId}] ${choice}`;
     const text = raw.length <= FACTORY_PROMPT_LIMIT ? raw : `${raw.slice(0, FACTORY_PROMPT_LIMIT - 1)}…`;
     const sessionId = lane.leaderSessionId;
@@ -2251,22 +2376,31 @@ export class FactoryEngine {
    */
   async answerDecision(
     decisionId: string,
-    input: { optionId?: string; text?: string; requestId?: string },
+    input: { answers?: FactoryDecisionAnswerEntry[]; optionId?: string; text?: string; requestId?: string },
   ): Promise<FactoryAnsweredDecision> {
     const state = await this.#store.read();
     const before = state.decisions.find((decision) => decision.id === decisionId);
     const laneBefore = before ? state.lanes.find((lane) => lane.id === before.laneId) : undefined;
     const wasWaiting = laneBefore?.waitingDecisionId === decisionId;
-    if (before?.status === "open" && before.kind === "escalation" && laneBefore !== undefined && input.optionId === "abort" && before.options.some((option) => option.id === "abort")) {
-      return await this.#abortLaneFromCard(state, laneBefore, decisionId, input);
+    const resolvedOptionId = before !== undefined && before.status === "open"
+      ? resolveDecisionOptionId(before, input)
+      : input.optionId?.trim();
+    const normalized = {
+      ...(input.answers !== undefined ? { answers: input.answers } : {}),
+      ...(resolvedOptionId !== undefined ? { optionId: resolvedOptionId } : {}),
+      ...(input.text !== undefined ? { text: input.text } : {}),
+      ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
+    };
+    if (before?.status === "open" && before.kind === "escalation" && laneBefore !== undefined && resolvedOptionId === "abort" && before.options.some((option) => option.id === "abort")) {
+      return await this.#abortLaneFromCard(state, laneBefore, decisionId, normalized);
     }
     // The option's GitHub action, read from the card as it stood open: a resend of an answer already recorded names no
     // action, so answering the same card twice never writes to GitHub twice.
-    const action = before?.status === "open" && input.optionId !== undefined
-      ? before.options.find((option) => option.id === input.optionId)?.action
+    const action = before?.status === "open" && resolvedOptionId !== undefined
+      ? before.options.find((option) => option.id === resolvedOptionId)?.action
       : undefined;
-    const answered = await this.#store.answerDecision({ decisionId, ...input });
-    const performed = action !== undefined && before !== undefined ? await this.#performDecisionAction(answered.lane, before, decisionId, input.optionId, action) : undefined;
+    const answered = await this.#store.answerDecision({ decisionId, ...normalized });
+    const performed = action !== undefined && before !== undefined ? await this.#performDecisionAction(answered.lane, before, decisionId, resolvedOptionId, action) : undefined;
     const withAction = performed !== undefined ? { action: performed } : {};
     if (wasWaiting) {
       if (answered.lane.status !== "running") return { ...answered, ...withAction };
@@ -2284,7 +2418,7 @@ export class FactoryEngine {
           },
         };
       }
-      const entered = await this.enterLane(answered.lane.id, { reason: "decision" });
+      const entered = await this.enterLane(answered.lane.id, { reason: "decision", decisionId });
       // Entering the lane may have opened its leader conversation or, when that still fails, put it back on an
       // escalation card: report the lane as the ledger now holds it rather than the state the answer left behind.
       const lane = await this.#laneAsStored(answered.lane);
@@ -2306,7 +2440,7 @@ export class FactoryEngine {
     }
     // The card was already answered: the store replayed its answer and the leader was told once already.
     if (before?.status !== "open") return answered;
-    const delivery = await this.#deliverDecisionAnswer(answered.lane, decisionId, input);
+    const delivery = await this.#deliverDecisionAnswer(answered.lane, before ?? answered.decision, normalized);
     return { ...answered, ...withAction, delivery };
   }
 
@@ -2406,6 +2540,8 @@ export class FactoryEngine {
               { id: "retry", label: "Take over the lane", recommended: true, description: "Inspect the lane and start a new leader conversation." },
               { id: "abort", label: "Close the lane", description: "Stop the lane and dismiss its open cards." },
             ],
+            whatChanged: `Lane "${lane.title}" has no leader conversation that can drive it.`,
+            whyBlocked: reason,
             recommendation: "Inspect the lane's ledger before starting another leader.",
             freeText: true,
           }).catch(() => undefined);

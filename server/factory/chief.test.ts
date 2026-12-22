@@ -470,9 +470,18 @@ test("context carries the lane digests, the sorted open cards and each repositor
   // Two open cards of different priority, one answered: the cards come in the queue's priority order and the
   // answered one is not carried.
   const laneId = seededLanes[0]!.id;
-  const low = await store.raiseDecision({ laneId, priority: 10, impact: { headline: "Low card", detail: "detail" }, options: [{ id: "yes", label: "Yes" }] });
-  const high = await store.raiseDecision({ laneId, priority: 90, impact: { headline: filler(400, "h"), detail: "detail" }, options: [{ id: "yes", label: "Yes" }] });
-  const answered = await store.raiseDecision({ laneId, priority: 50, impact: { headline: "Answered card", detail: "detail" }, options: [{ id: "yes", label: "Yes" }] });
+  const low = await store.raiseDecision({
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.", laneId, priority: 10, impact: { headline: "Low card", detail: "detail" }, options: [{ id: "yes", label: "Yes" }] });
+  const high = await store.raiseDecision({
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.", laneId, priority: 90, impact: { headline: filler(400, "h"), detail: "detail" }, options: [{ id: "yes", label: "Yes" }] });
+  const answered = await store.raiseDecision({
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.", laneId, priority: 50, impact: { headline: "Answered card", detail: "detail" }, options: [{ id: "yes", label: "Yes" }] });
   await store.answerDecision({ decisionId: answered.id, optionId: "yes" });
 
   // Two repositories' distilled memory, one with two notes. The key each file is filed under is the memory module's
@@ -592,6 +601,9 @@ test("the digest stays bounded when the lanes, the cards and the memory files ar
   const laneId = (await store.read()).lanes[0]!.id;
   for (let index = 0; index < 8; index += 1) {
     await store.raiseDecision({
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
       laneId,
       priority: 50 + index,
       impact: { headline: filler(FACTORY_DECISION_HEADLINE_LIMIT, `headline-${index}-`), detail: filler(2000) },

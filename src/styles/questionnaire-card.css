@@ -71,3 +71,46 @@
     animation: none;
   }
 }
+
+/* The rich proof pane: a screenshot opens HUI's media viewer, a video plays inline, and a Mermaid graph draws in the
+ * same chat Markdown styles as a transcript diagram. */
+.questionnaire-card__preview--image,
+.questionnaire-card__preview--video {
+  padding: 6px;
+}
+
+.questionnaire-card__preview-image-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: calc(7px * var(--openclaw-corner-radius-scale, 1));
+  background: transparent;
+  cursor: zoom-in;
+}
+
+.questionnaire-card__preview-image-btn:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.questionnaire-card__preview-image {
+  display: block;
+  width: 100%;
+  max-height: 20rem;
+  object-fit: contain;
+  border-radius: inherit;
+}
+
+.questionnaire-card__preview-video {
+  display: block;
+  width: 100%;
+  max-height: 20rem;
+  border-radius: inherit;
+  background: var(--bg);
+}
+
+.questionnaire-card__preview--mermaid .chat-text {
+  min-width: 0;
+  overflow-x: auto;
+}

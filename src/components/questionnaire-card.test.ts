@@ -47,14 +47,26 @@ test("a folded card counts the questions that already have an answer", () => {
   assert.equal(answeredCount([slider, text], [draft([]), draft([], "", false)]), 1, "a slider always has an answer");
 });
 
-test("an option previews its Markdown, or else its HTML mockup, never the two", () => {
+test("an option previews its richest proof: image, video, Mermaid, HTML or Markdown", () => {
   const option = { label: "Sidebar", description: "Sections in a left column." };
   assert.equal(optionPreview(undefined), undefined);
   assert.equal(optionPreview(option), undefined);
   assert.deepEqual(optionPreview({ ...option, preview: "**Sidebar**" }), { kind: "markdown", value: "**Sidebar**" });
   assert.deepEqual(optionPreview({ ...option, previewHtml: "<p>Sidebar</p>" }), { kind: "html", value: "<p>Sidebar</p>" });
-  // The gateway refuses both; a card from a future gateway still picks the mockup.
-  assert.deepEqual(optionPreview({ ...option, preview: "**Sidebar**", previewHtml: "<p>Sidebar</p>" }), { kind: "html", value: "<p>Sidebar</p>" });
+  assert.deepEqual(optionPreview({ ...option, previewMermaid: "flowchart LR\n A-->B" }), { kind: "mermaid", value: "flowchart LR\n A-->B" });
+  assert.deepEqual(optionPreview({ ...option, previewVideo: "data:video/mp4;base64,AAAA" }), { kind: "video", value: "data:video/mp4;base64,AAAA" });
+  assert.deepEqual(optionPreview({ ...option, previewImage: "data:image/png;base64,AAAA" }), { kind: "image", value: "data:image/png;base64,AAAA" });
+  assert.deepEqual(optionPreview({ ...option, previewVideo: "/__hui/media/m1/clip.mp4" }), { kind: "video", value: "/__hui/media/m1/clip.mp4" });
+  // A remote image or video is never drawn: the next proof kind wins instead, as the artifacts rule requires.
+  assert.deepEqual(
+    optionPreview({ ...option, preview: "**Sidebar**", previewImage: "https://tracker.example/open.png", previewVideo: "https://tracker.example/clip.mp4" }),
+    { kind: "markdown", value: "**Sidebar**" },
+  );
+  // The gateway refuses more than one; a card from a future gateway still picks the richest proof it can draw.
+  assert.deepEqual(
+    optionPreview({ ...option, preview: "**Sidebar**", previewHtml: "<p>Sidebar</p>", previewMermaid: "graph TD", previewVideo: "data:video/mp4;base64,AAAA", previewImage: "data:image/png;base64,AAAA" }),
+    { kind: "image", value: "data:image/png;base64,AAAA" },
+  );
 });
 
 test("a slider answer is HUI's slider, with the card's own value reading beside it", () => {
@@ -82,9 +94,28 @@ test("a press never resizes the card under the finger that presses it", () => {
   assert.match(source, /typeof matchMedia === "function" \? matchMedia\("\(hover: hover\)"\) : undefined/u);
   // Focus previews for the keyboard's ring, never for the focus a press gives the row it presses.
   assert.match(source, /@focus=\$\{\(event: FocusEvent\) => \{ if \(\(event\.currentTarget as HTMLElement\)\.matches\(":focus-visible"\)\) this\.#preview\(index\); \}\}/u);
-  // An option without a preview, or the one already shown, leaves the pane alone.
+  // An option without its own preview falls back to the shared preview beside the question, instead of keeping the
+  // last hovered option's proof on screen.
   const preview = source.slice(source.indexOf("#preview(index: number): void"), source.indexOf("#hasHover(): boolean"));
-  assert.match(preview, /if \(!optionPreview\(option\) \|\| this\.previewed\[this\.step\] === index\) return;/u);
+  assert.match(preview, /const target = optionPreview\(option\) \? index : -1;/u);
+  assert.match(preview, /if \(this\.previewed\[this\.step\] === target\) return;/u);
+  assert.match(preview, /this\.previewed = this\.previewed\.map\(\(each, step\) => step === this\.step \? target : each\);/u);
+});
+
+test("the preview pane refuses remote media and names the video for assistive tech", () => {
+  const preview = source.slice(source.indexOf("#renderPreview(preview: QuestionnairePreview"), source.indexOf("#renderSlider(question: QuestionnaireQuestion"));
+  assert.match(preview, /if \(preview\.kind === "image"\) \{\s*if \(!isPreviewImageUrl\(preview\.value\)\) return nothing;/u);
+  assert.match(preview, /if \(preview\.kind === "video"\) \{\s*if \(!isPreviewVideoUrl\(preview\.value\)\) return nothing;/u);
+  assert.match(preview, /<video[^>]*src=\$\{preview\.value\} aria-label=\$\{`\$\{title\} video`\}>/u);
+  assert.match(preview, /<img[^>]*src=\$\{preview\.value\} alt=\$\{title\}/u);
+});
+
+test("a card whose caller hides Cancel offers no Cancel button and sends no cancelled answer", () => {
+  assert.match(source, /allowCancel: \{ attribute: false \}/u);
+  const footer = source.slice(source.indexOf('<footer class="chat-question-panel__footer">'), source.indexOf("/** One proof pane preview"));
+  assert.match(footer, /this\.allowCancel\s*\?\s*html`<button type="button" class="btn btn--sm chat-question-panel__skip" @click=\$\{\(\) => this\.#cancel\(\)\}>Cancel<\/button>`\s*:\s*nothing/u);
+  const cancel = source.slice(source.indexOf("#cancel(): void {"), source.indexOf("#keydown("));
+  assert.match(cancel, /if \(!this\.allowCancel\) return;/u);
 });
 
 test("an HTML preview is a compact widget-sandbox frame, never raw page HTML", () => {

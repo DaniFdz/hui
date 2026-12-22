@@ -107,7 +107,7 @@ test("a Factory link focuses the decision card or pending draft it names", { tag
   const open = (await factoryState(hui)).decisions.find((decision) => decision.status === "open");
   expect(open, "the seeded Factory ledger holds an open decision").toBeTruthy();
   await hui.open(`/factory?lane=${open!.laneId}&decision=${open!.id}`);
-  const detail = screen.getByTestId("factory-rc-detail");
+  const detail = screen.getByTestId("factory-decision-card");
   await expect(detail).toBeVisible();
   await expect(detail).toHaveAttribute("data-decision-id", open!.id);
   await expect(detail).toHaveAttribute("data-focused", "true");

@@ -237,7 +237,7 @@ checks the calling conversation before it reads anything else.
 | `factory_advance` | `{ lane, stage, reason }` | Records the leader's `advance` verdict. Verifies that the stage is current, that the graph allows an advance from it and that the attempt's `state.yaml` matches the manifest schema; commits the node's work and opens the next node |
 | `factory_loop_back` | `{ lane, stage, reason }` | Verifies the `loop_to` arc and the budget, counts the arc, refuses at `max_retries` with `budget_spent`, records the `loop_back` verdict and opens the new attempt from the `HEAD` the last settle left |
 | `factory_record_artifact` | `{ lane, stage, kind, label, path \| href \| text }` — `kind` is one of the six YAML artifact kinds (`spec`, `diff`, `log`, `screenshot`, `note`, `pr`), and a `path` must sit inside the lane's checkout (its worktree, or the group's directory when `worktree: false`) | For an artifact the leader itself records, such as an Arena comparison: copies or measures it, records it against the attempt, and refuses a `path` outside the lane's checkout |
-| `factory_escalate` | `{ lane, stage, tier, title, question, options, recommendation, evidence? }` — `tier` is `2` or `3`; `options` is a non-empty array of `{ id, label, detail?, recommended?, proof? }` with exactly one option carrying `recommended: true`; `recommendation` is the one sentence saying why | Callable by the leader **and** by a node subagent of that attempt. A subagent's call bubbles to the lane's leader, which resolves it or forwards it. The leader's call validates the tier: a tier-2 call runs the Arena (`server/factory/arena.ts`), whose clear winner proceeds and whose split becomes a tier-3 card; a tier-3 call raises a Decision Inbox card |
+| `factory_escalate` | `{ lane, stage, tier, title, question, whatChanged, whyBlocked, recommendation, questions?, options }` — `tier` is `2` or `3`; `whatChanged`, `whyBlocked` and `recommendation` are the required three-part brief; `options` is a non-empty array of `{ id, label, description?, recommended?, preview?, previewHtml?, previewImage?, previewVideo?, previewMermaid?, action? }` with exactly one option carrying `recommended: true`; `questions` is 1–8 stepped questions, kept as small as possible (ideally 1) | Callable by the leader **and** by a node subagent of that attempt. A subagent's call bubbles to the lane's leader, which resolves it or forwards it. The leader's call validates the tier: a tier-2 call runs the Arena (`server/factory/arena.ts`), whose clear winner proceeds and whose split becomes a tier-3 card; a tier-3 call raises a Decision Inbox card |
 
 - **The next brief is delivered, not prompted blind.** Every settled `factory_advance`, `factory_loop_back` and tier-2
   `factory_escalate` winner that opens the next attempt delivers that attempt's brief into the leader conversation and
@@ -789,25 +789,24 @@ bundle: a card never needs the chat behind it, the terminal beside it or another
 
 ### A card
 
-- **Header:** project, lane, stage and loop count — `hui · lane 4 · verify · loop 2/2`.
-- **Two lines of impact:** what happens if the operator picks this, in the project's own terms.
-- **Evidence bundle:**
-  - a diff, collapsed to its changed files with the full patch a click away;
-  - a screenshot, staged into the presented-media store and read through `/__hui/media/<id>/<name>`, drawn through the
-    shared Artifacts presentation (`src/components/artifact-content.ts`, `renderArtifactBody`) so it opens in the
-    media viewer;
-  - side-by-side Arena candidates, each with rendered proof — screenshots, a metric table, diff size and open
-    risk — and its per-criterion scores;
-  - a preview, or a log's tail with the failing command and its exit status.
-
-  Evidence summaries stay the card's own Markdown. What draws through the shared Artifacts presentation the
-  Artifacts Work view uses (`src/components/artifact-content.ts`, `renderArtifactBody`, adapted by
-  `src/lib/factory/artifacts.ts`) is a staged screenshot, which zooms in the media viewer, a GitHub link, which
-  embeds, and a lane artifact's own body, which renders as it does there.
+- **Header:** project, lane, stage and loop count — `hui · lane 4 · verify · loop 2/2` — with a link to open
+  and inspect the lane.
+- **A strict three-part brief:** `whatChanged`, `whyBlocked` and `recommendation`, shown above the questionnaire
+  with no hard length cap.
+- **A shared interactive questionnaire:** 1–8 stepped questions (options or multi-select, slider, long text) drawn by
+  the same `<hui-questionnaire-card>` the chat uses, with its free-text row always enabled on options questions. Any
+  card whose options carry an immediate action (`action: "mark-ready" | "merge"` or an `abort` option) is strictly
+  one question: `input: "options"`, no multi-select, with its option labels matching the card's options in order so
+  the answer resolves the option id.
+- **Option-bound rich proof:** the decision's shared proof shows by default beside the questionnaire and an active
+  option's own preview overrides it on hover, focus or selection — screenshots zoom in the media viewer, videos play
+  inline, Mermaid graphs and sandboxed HTML render natively, and Markdown renders as transcript Markdown. A screenshot
+  or video URL is only ever `/__hui/media/...` or an inline `data:image/...` / `data:video/...` URL, so opening a card
+  never fetches a third-party image or video. Arena candidates keep their metric table, diff size and open risk on the
+  option.
 - **The recommended option**, first, with the one sentence why. An option that carries `action: "mark-ready"` or
   `action: "merge"` performs that write on the lane's pull request when it is answered; its own label and
   description say so.
-- **Actions:** the 1-click options, and one optional free-text steer for "neither, do this".
 
 ### Ordering, answering and resuming
 
@@ -818,9 +817,10 @@ bundle: a card never needs the chat behind it, the terminal beside it or another
   the Factory store, then delivers it: a lane whose leader holds a pending question in process settles it
   there, and anything else receives one prompt `[hui: factory decision <id>] …` naming the card and the
   answer. An answer the gateway could not deliver leaves the card answered with its reason, never lost.
-- **The card folds and the lane resumes at once.** The lane's blocked stage re-enters on the answer in the
-  same turn: no separate "continue" press. A card answered after its pass settled re-enters the leader with the
-  next attempt's brief, on the answer or, for a paused lane, on its resume.
+- **The card folds and the lane resumes at once.** The lane's blocked stage re-enters on the answer with the
+  persisted structured answer carried into the leader's re-entry brief, in the same turn: no separate "continue"
+  press. A card answered after its pass settled re-enters the leader with the next attempt's brief, on the answer or,
+  for a paused lane, on its resume.
 - **An `abort` closes the lane under the same guard as the close route.** An escalation answered with `abort`
   inspects its worktree first: a dirty or unpushed checkout refuses the answer with 409 and leaves the lane open on its
   tier-3 card, and a safe close removes the checkout, keeping the branch of a lane that opened no pull request. A
@@ -1047,7 +1047,9 @@ pools:
 - **Pending drafts**, first (drawn only while at least one pending draft awaits confirmation): specs written by
   `factory_dispatch` waiting for the operator, with a clipped preview, **Review & launch** (which reads the full draft
   from `GET /__hui/factory/drafts/:id` into the confirmation dialog) and **Dismiss** (`POST /__hui/factory/drafts/:id/dismiss`).
-- **Decision Inbox**, next: the priority cards described above, each answerable in place.
+- **Decision Inbox**, next: the open priority cards described above, each answerable in place. Settled cards stay
+  in the ledger (`GET /__hui/factory/decisions` lists them newest first); no settled-decision history list is drawn in
+  the Control Room or the Lane Detail.
 - **Agent Lanes**, below: the lanes in hand only — `queued`, `running`, `waiting_decision`, `blocked` and `paused`
   — each on a fixed rolling thirty-minute track of `Plan -> Impl -> Verify -> Review -> PR -> Shepherd` blocks with the
   role that worked each span (Worker → Reviewer → Worker), the lane's live status, its total spend, and a click that
@@ -1196,7 +1198,7 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | `server/agent-tools/factory.ts` | The five Factory tools' gateway dispatch: the `labs.factory` refusal before anything is touched, the argument checks, `factory_dispatch`'s pending draft through the store, and the forward of the four lane tools to the engine's handlers | 2 |
 | `server/api/factory.ts` | TypeBox payloads and `routeSchemas` for the Factory area, including `NodeStateManifest`, the Decision Inbox option's candidate proof and the draft-launching `POST /__hui/factory/lanes` request and answer | 2 |
 | `server/routes/factory.ts` | `createFactoryRoutes(deps)`: the `/__hui/factory/…` routes — state, the lane list and one lane, creating a lane (from a draft when `draftId` names one, and resolving the `suggest_task` card a `suggestion` names once the lane runs), pause, resume, steer, takeover and close, decisions and answering a card, pipelines, worker pools and the worker selector, draft-spec and one draft, and the follow-ups — all behind the `labs.factory` 409 gate | 2 |
-| `cli/doctor-factory.ts` | The `hui doctor` check for the state Factory leaves behind under `FACTORY_DIR`: a ledger it cannot parse or does not know the version of (moved aside under `--fix`), a lane still in hand whose worktree checkout is gone, an open card whose lane is closed or missing, and unconfirmed drafts as a note only | 2 |
+| `cli/doctor-factory.ts` | The `hui doctor` check for the state Factory leaves behind under `FACTORY_DIR`: a ledger it cannot parse or does not know the version of (moved aside under `--fix`), a decision stored in the previous format (copied aside and rewritten into the current shape under `--fix`), a lane still in hand whose worktree checkout is gone, an open card whose lane is closed or missing, and unconfirmed drafts as a note only | 2 |
 | `e2e/catalogue/factory.ts` | The `"FACTORY"` entry in `AREAS` (`e2e/catalogue/types.ts`) and its use cases — the `labs.factory` opt-in and its `setting:` surface — with `e2e/catalogue/not-ui.ts` entries wherever a surface has no screen | 2–3 |
 | `skills/factory-{plan,implement,verify,review,pr,shepherd}/SKILL.md` | The six bundled node playbooks, `verify` among them; `skills/factory-plan/references/` carries the bundled runbooks, `LICENSE` and `UPSTREAM.md` | 2 |
 | `src/api/factory.ts` *(new; PR 3)* | The browser's calls into `/__hui/factory/…`, using the generated types | 3 |
@@ -1294,14 +1296,15 @@ Every path below is relative to the state root `FACTORY_DIR` (`~/.hui/factory`, 
   Durable conversations that exist.
 - **State an upgrade leaves behind is a doctor check.** `cli/doctor-factory.ts`, registered in `doctorChecks`
   (`cli/doctor.ts`), reports what a build cannot read or reconcile: a `factory.json` it cannot parse or does not know
-  the version of, a lane still in hand (`queued`, `running`, `waiting_decision`, `blocked` or `paused`) whose recorded
-  worktree checkout is gone from disk, a Decision Inbox card still open for a lane that is closed or no longer in the
-  ledger, and — as a note only — drafts nobody confirmed. `inspect` only reads; `fix` changes only what `inspect`
-  reported as an issue, which here is one thing: it renames an unparseable or other-version ledger to
-  `factory.json.corrupt-<timestamp>` (the same preservation the store makes before its next write), so nothing is
-  deleted and the gateway starts on a fresh document. A missing checkout, an orphaned card and a ledger whose file
-  cannot be opened are reported as `blocked` with what the operator can do, and no lane record, worktree or card is ever
-  removed by the check.
+  the version of, a decision still stored in the previous format, a lane still in hand (`queued`, `running`,
+  `waiting_decision`, `blocked` or `paused`) whose recorded worktree checkout is gone from disk, a Decision Inbox card
+  still open for a lane that is closed or no longer in the ledger, and — as a note only — drafts nobody confirmed.
+  `inspect` only reads; `fix` changes only what `inspect` reported as an issue: it renames an unparseable or
+  other-version ledger to `factory.json.corrupt-<timestamp>` (the same preservation the store makes before its next
+  write), so nothing is deleted and the gateway starts on a fresh document, and it copies the ledger aside as
+  `factory.json.backup-<timestamp>` before rewriting each legacy decision through `normalizeDecision` into the current
+  shape (idempotently). A missing checkout, an orphaned card and a ledger whose file cannot be opened are reported as
+  `blocked` with what the operator can do, and no lane record, worktree or card is ever removed by the check.
 
 ## Delivery boundaries
 

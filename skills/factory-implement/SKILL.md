@@ -69,6 +69,10 @@ yourself — usually because a check needs a shell the lane already holds. Keep
 fixing while a check is red and report where you stopped; never call a skipped
 check green.
 
+## Asking the operator
+
+When you raise a Decision Inbox card with `factory_escalate`, always supply the strict three-part brief — `whatChanged`, `whyBlocked` and `recommendation` — and keep `questions` as small as possible, ideally 1, to spare the operator's attention. A card whose options carry a GitHub action (`action: "mark-ready"` or `"merge"`) or an `abort` option takes exactly one question: `input: "options"`, no multi-select, and its option labels matching the card's options in order.
+
 ## The design forks are not yours
 
 If, halfway through, two defensible designs appear and the choice changes what

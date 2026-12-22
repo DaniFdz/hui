@@ -448,12 +448,18 @@ export function arenaSplitOptions(input: {
       ].join(". "),
       600,
     );
+    const previewLines = [
+      `**Candidate ${scored.candidate.id}** — total ${scored.total}/${rubric.length * ARENA_SCORE_MAX}, led ${scored.criteriaWon}/${rubric.length} criteria.`,
+      ...rubric.map((criterion) => `- ${criterion.label}: ${scored.scores[criterion.id] ?? ARENA_SCORE_MIN}/${ARENA_SCORE_MAX}`),
+      ...(scored.summary !== undefined ? ["", scored.summary] : []),
+    ];
     options.push({
       id: optionId,
       label: clip(option?.label ?? `Candidate ${scored.candidate.id}`, 200),
       description,
       ...(option?.consequence !== undefined ? { consequence: option.consequence } : {}),
       ...(option?.recommended === true ? { recommended: true } : {}),
+      preview: clip(previewLines.join("\n"), FACTORY_DECISION_OPTION_PREVIEW_LIMIT),
       previewHtml: arenaPreviewHtml(rubric, scored),
       metrics: arenaOptionMetrics(rubric, scored),
       ...(scored.diffSize !== undefined ? { diffSize: clip(scored.diffSize, FACTORY_DECISION_OPTION_DIFF_SIZE_LIMIT) } : {}),

@@ -49,6 +49,7 @@ import {
   FactoryStateResponse,
 } from "../api/factory.ts";
 export { routeSchemas } from "../api/factory.ts";
+import type { FactoryDecisionAnswerEntry } from "../api/factory.ts";
 import type { Settings } from "../hui-settings.ts";
 import type { runPiUtilityPrompt } from "../runtimes/pi.ts";
 import { FACTORY_DIR, FACTORY_MEMORY_DIR, FACTORY_WORKERS_FILE } from "../paths.ts";
@@ -899,12 +900,20 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
   }
 
   async function answerDecision(request: RouteRequest, id: string): Promise<JsonResult> {
-    const raw = await readOptionalBody(request, SMALL_BODY_BYTES);
+    // A structured answer may carry up to eight questions with a 4000-char custom text and long selected labels each:
+    // the answer's validation caps sum past the small body limit, so it reads with the lane-sized body cap.
+    const raw = await readOptionalBody(request, LANE_BODY_BYTES);
     const optionId = trimmed(raw["optionId"]);
     const text = trimmed(raw["text"]);
-    if (optionId === undefined && text === undefined) throw new FactoryValidationError("An answer needs an option or some text.");
+    const rawAnswers = raw["answers"];
+    if (rawAnswers !== undefined && !Array.isArray(rawAnswers)) throw new FactoryValidationError("answers must be a list.");
+    const answers = rawAnswers === undefined ? undefined : rawAnswers as FactoryDecisionAnswerEntry[];
+    if (optionId === undefined && text === undefined && (answers === undefined || answers.length === 0)) {
+      throw new FactoryValidationError("An answer needs structured answers, an option or some text.");
+    }
     const requestId = trimmed(raw["requestId"]);
     const { decision, lane, delivery, action } = await deps.engine.answerDecision(id, {
+      ...(answers !== undefined ? { answers } : {}),
       ...(optionId !== undefined ? { optionId } : {}),
       ...(text !== undefined ? { text } : {}),
       ...(requestId !== undefined ? { requestId } : {}),

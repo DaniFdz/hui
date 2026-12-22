@@ -185,9 +185,10 @@ export function fetchFactoryDecisions(signal?: AbortSignal): Promise<FactoryDeci
   return fetchJson<FactoryDecisionListResponse>(`${FACTORY_URL}/decisions`, undefined, signal);
 }
 
-/** Answers one card; the `requestId` makes a resend of the same answer idempotent at the gateway. A card the lane
- * was waiting on also delivers the next brief into the leader's conversation, which may wait for its session to
- * boot, so the write carries its own response budget. */
+/** Answers one card with its structured questionnaire `answers` (or a legacy `optionId`/`text`); the `requestId`
+ * makes a resend of the same answer idempotent at the gateway. A card the lane was waiting on also delivers the next
+ * brief into the leader's conversation, which may wait for its session to boot, so the write carries its own
+ * response budget. */
 export function answerFactoryDecision(id: string, request: FactoryAnswerDecisionRequest): Promise<FactoryAnswerDecisionResponse> {
   return writeJson<FactoryAnswerDecisionResponse>(`${FACTORY_URL}/decisions/${encodeURIComponent(id)}/answer`, "POST", request, RUNTIME_WRITE_RESPONSE_MS);
 }

@@ -1062,6 +1062,8 @@ export class FactoryGuard implements FactoryGuardPort {
         { id: "retry", label: "Retry the stage", recommended: true, description: "Re-enter the leader with the current stage's brief." },
         { id: "abort", label: "Close the lane", description: "Stop the lane and dismiss its open cards." },
       ],
+      whatChanged: detail,
+      whyBlocked: "The Lane Leader could not be reached or recorded no progress, so the lane is waiting on the operator.",
       recommendation: "Inspect the leader's conversation, then retry the stage.",
       freeText: true,
     }).catch(() => undefined);

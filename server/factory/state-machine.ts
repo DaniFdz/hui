@@ -66,12 +66,18 @@ export const FACTORY_SETTLED_DRAFT_LIMIT = 100;
 /** A decision's headline and detail caps. */
 export const FACTORY_DECISION_HEADLINE_LIMIT = 200;
 export const FACTORY_DECISION_DETAIL_LIMIT = 2000;
-/** A decision's evidence summary and label caps. */
-export const FACTORY_EVIDENCE_SUMMARY_LIMIT = 500;
-/** How much evidence one decision may carry, and how many options. */
-export const FACTORY_DECISION_EVIDENCE_LIMIT = 12;
 export const FACTORY_DECISION_OPTION_MIN = 1;
 export const FACTORY_DECISION_OPTION_MAX = 8;
+/** A decision's questionnaire carries one to eight stepped questions. */
+export const FACTORY_DECISION_QUESTION_MIN = 1;
+export const FACTORY_DECISION_QUESTION_MAX = 8;
+export const FACTORY_DECISION_QUESTION_HEADER_LIMIT = 200;
+export const FACTORY_DECISION_QUESTION_TEXT_LIMIT = 2000;
+export const FACTORY_DECISION_QUESTION_OPTION_LIMIT = 8;
+export const FACTORY_DECISION_QUESTION_OPTION_LABEL_LIMIT = 200;
+export const FACTORY_DECISION_QUESTION_OPTION_DESCRIPTION_LIMIT = 2000;
+export const FACTORY_DECISION_ANSWER_TEXT_LIMIT = 4000;
+export const FACTORY_DECISION_ANSWER_SELECTED_LIMIT = 300;
 /** How many stage runs and loop events one lane keeps, newest last. */
 export const FACTORY_LANE_STAGE_RUN_LIMIT = 100;
 export const FACTORY_LANE_LOOP_EVENT_LIMIT = 100;
@@ -286,30 +292,47 @@ export type FactoryArtifact = {
 export type FactoryDecisionKind = "approval" | "review" | "escalation" | "question";
 export const FACTORY_DECISION_KINDS: readonly FactoryDecisionKind[] = ["approval", "review", "escalation", "question"];
 
-export type FactoryDecisionEvidenceKind = "diff" | "screenshot" | "arena-option" | "preview";
-
-/** One piece of evidence behind a decision: a diff, a screenshot, an arena option or a preview link. */
-export type FactoryDecisionEvidence = {
-  kind: FactoryDecisionEvidenceKind;
-  label: string;
-  summary?: string;
-  href?: string;
-  path?: string;
-  optionId?: string;
-  recommended?: boolean;
-};
-
-/**
- * The GitHub action an option performs when the operator answers the card with it: the gateway marks the lane's draft
- * pull request ready for review (`mark-ready`) or marks it ready and then merges it (`merge`), so the operator's one
- * click in the Decision Inbox is the whole GitHub step. Both are writes to GitHub and run only from this answer — the
- * lane itself never marks a pull request ready or merges it. The pull request is the lane's own `pr` artifact.
- */
 export type FactoryDecisionOptionAction = "mark-ready" | "merge";
 export const FACTORY_DECISION_OPTION_ACTIONS: readonly FactoryDecisionOptionAction[] = ["mark-ready", "merge"];
 
+/** The proof kinds an option, question option or decision may carry. */
+export type FactoryDecisionPreviewFields = {
+  /** Markdown proof shown beside the question or option. */
+  preview?: string;
+  /** A self-contained HTML fragment drawn in the widget sandbox. */
+  previewHtml?: string;
+  /** A screenshot or image, drawn zoomable. */
+  previewImage?: string;
+  /** A video, playable inline. */
+  previewVideo?: string;
+  /** Mermaid diagram source, drawn as a graph. */
+  previewMermaid?: string;
+};
+
+/** One option of a decision's question. */
+export type FactoryQuestionOption = FactoryDecisionPreviewFields & {
+  label: string;
+  description?: string;
+};
+
+export type FactoryDecisionQuestionInput = "options" | "slider" | "text";
+
+/** One stepped question of a decision's questionnaire. */
+export type FactoryDecisionQuestion = {
+  header: string;
+  question: string;
+  multiSelect: boolean;
+  options: FactoryQuestionOption[];
+  input: FactoryDecisionQuestionInput;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  placeholder?: string;
+};
+
 /** One answer the operator may give a decision. */
-export type FactoryDecisionOption = {
+export type FactoryDecisionOption = FactoryDecisionPreviewFields & {
   id: string;
   label: string;
   description?: string;
@@ -317,8 +340,6 @@ export type FactoryDecisionOption = {
   recommended?: boolean;
   /** The GitHub action answering this option runs, when the answer is the operator's go-ahead for one. */
   action?: FactoryDecisionOptionAction;
-  /** A tier 2 option's own rendered proof: a self-contained HTML fragment the card may draw beside it. */
-  previewHtml?: string;
   /** The numbers that differ between this option and its siblings, such as load time or bundle size. */
   metrics?: Record<string, string | number>;
   /** How much diff the option costs, in the words the Leader chose (`+120 −40`). */
@@ -337,8 +358,16 @@ export type FactoryDecisionHeader = {
   loop: number;
 };
 
+/** One question's recorded answer: the selected labels and any typed text. */
+export type FactoryDecisionAnswerEntry = {
+  header: string;
+  selected: string[];
+  custom?: string;
+};
+
 /** What answering a decision says. A resend of the same `requestId` or the same choice is idempotent. */
 export type FactoryDecisionAnswer = {
+  answers?: FactoryDecisionAnswerEntry[];
   optionId?: string;
   text?: string;
   answeredAt: string;
@@ -346,27 +375,17 @@ export type FactoryDecisionAnswer = {
 };
 
 export type FactoryDecisionRisk = "high" | "medium" | "low";
-export type FactoryReviewFlag = { text: string; note: string; source?: string };
-export type FactoryReviewSegment = string | FactoryReviewFlag;
-export type FactoryReviewField = { label: string; value: string | FactoryReviewSegment[] };
-export type FactoryReviewFileFlag = { line: number; text?: string; note: string; source?: string };
+/** One changed file with unified diff lines on a decision card. */
 export type FactoryReviewFile = {
   path: string;
   added?: number;
   removed?: number;
   diff?: string;
   start?: number;
-  flags?: FactoryReviewFileFlag[];
-};
-export type FactoryReviewStep = {
-  title: string;
-  tool?: string;
-  detail?: string;
-  flag?: FactoryReviewFlag;
 };
 
 /** A card waiting for the operator: an approval, a review, an escalation or a question. */
-export type FactoryDecision = {
+export type FactoryDecision = FactoryDecisionPreviewFields & {
   id: string;
   laneId: string;
   stageId: string;
@@ -374,22 +393,25 @@ export type FactoryDecision = {
   kind: FactoryDecisionKind;
   priority: number;
   risk?: FactoryDecisionRisk;
-  confidence?: number;
   type?: string;
   agent?: string;
   model?: string;
   reasoning?: string;
-  fields?: FactoryReviewField[];
   bodyLabel?: string;
-  body?: string | FactoryReviewSegment[];
+  body?: string;
   format?: "text" | "code";
   files?: FactoryReviewFile[];
-  steps?: FactoryReviewStep[];
-  sources?: string[];
   header: FactoryDecisionHeader;
   impact: { headline: string; detail: string };
-  evidence: FactoryDecisionEvidence[];
-  recommendation?: string;
+  /** What changed: the first part of the agent's brief, shown above the questionnaire. */
+  whatChanged: string;
+  /** Why the lane is blocked: the second part of the brief. */
+  whyBlocked: string;
+  /** The agent's recommended choice: the third part of the brief. */
+  recommendation: string;
+  /** The 1-8 stepped questions the operator answers. */
+  questions: FactoryDecisionQuestion[];
+  /** The options an answer may pick, for a one-question card. */
   options: FactoryDecisionOption[];
   /** Whether the operator may type an answer as well as choose an option. */
   freeText?: boolean;
@@ -501,7 +523,7 @@ export type FactoryEvent =
   | { type: "lane.looped"; at: string; laneId: string; fromStageId: string; toStageId: string; attempt: number; reason: string }
   | { type: "lane.escalated"; at: string; laneId: string; stageId: string; decisionId: string; reason: string }
   | { type: "decision.raised"; at: string; laneId: string; decisionId: string; stageId: string; kind: FactoryDecisionKind; decision: FactoryDecision }
-  | { type: "decision.answered"; at: string; laneId: string; decisionId: string; optionId?: string; text?: string; decision: FactoryDecision }
+  | { type: "decision.answered"; at: string; laneId: string; decisionId: string; optionId?: string; text?: string; answers?: FactoryDecisionAnswerEntry[]; decision: FactoryDecision }
   | { type: "artifact.recorded"; at: string; laneId: string; artifactId: string; stageId?: string; kind: FactoryArtifactKind }
   | { type: "verdict.recorded"; at: string; laneId: string; stageId: string; verdictId: string; decision: FactoryVerdictDecision; reason: string }
   | { type: "followup.recorded"; at: string; laneId: string; followupId: string; title: string }
@@ -650,28 +672,33 @@ export type RaiseDecisionInput = {
   kind?: FactoryDecisionKind;
   priority?: number;
   risk?: FactoryDecisionRisk;
-  confidence?: number;
   type?: string;
   agent?: string;
   model?: string;
   reasoning?: string;
-  fields?: FactoryReviewField[];
   bodyLabel?: string;
-  body?: string | FactoryReviewSegment[];
+  body?: string;
   format?: "text" | "code";
   files?: FactoryReviewFile[];
-  steps?: FactoryReviewStep[];
-  sources?: string[];
   header?: Partial<FactoryDecisionHeader>;
   impact: { headline: string; detail: string };
-  evidence?: FactoryDecisionEvidence[];
-  recommendation?: string;
+  /** What changed: the first part of the strict three-part agent brief. */
+  whatChanged: string;
+  /** Why the lane is blocked: the second part of the brief. */
+  whyBlocked: string;
+  /** The agent's recommended choice: the third part of the brief. */
+  recommendation: string;
+  /** Decision-level shared proof. */
+  preview?: FactoryDecisionPreviewFields;
+  /** 1-8 stepped questions; omitted derives one options question from `options`. */
+  questions?: FactoryDecisionQuestion[];
   options: FactoryDecisionOption[];
   freeText?: boolean;
 };
 
 export type AnswerDecisionInput = {
   decisionId: string;
+  answers?: FactoryDecisionAnswerEntry[];
   optionId?: string;
   text?: string;
   requestId?: string;
@@ -785,6 +812,447 @@ function optionMetrics(value: unknown, field: string): Record<string, string | n
     }
   }
   return metrics;
+}
+
+/** A screenshot or image URL a card may draw: the gateway's own media route or an inline data URL, never a remote
+ * URL a card would make the browser fetch. */
+export const isImagePreviewUrl = (value: string): boolean =>
+  value.startsWith("/__hui/media/") || /^data:image\//iu.test(value);
+
+/** A video URL a card may play inline: the gateway's own media route or an inline data URL. */
+export const isVideoPreviewUrl = (value: string): boolean =>
+  value.startsWith("/__hui/media/") || /^data:video\//iu.test(value);
+
+/** The proof fields a decision, option or question option may carry, validated. */
+function previewFieldsOf(value: Record<string, unknown>, where: string): FactoryDecisionPreviewFields {
+  const fields: FactoryDecisionPreviewFields = {};
+  for (const key of ["preview", "previewHtml", "previewImage", "previewVideo", "previewMermaid"] as const) {
+    const raw = value[key];
+    if (raw === undefined) continue;
+    if (typeof raw !== "string") throw new FactoryValidationError(`${where}.${key} must be a string`);
+    if (key === "previewImage" && !isImagePreviewUrl(raw)) {
+      throw new FactoryValidationError(`${where}.previewImage must be a /__hui/media/... or data:image/... URL`);
+    }
+    if (key === "previewVideo" && !isVideoPreviewUrl(raw)) {
+      throw new FactoryValidationError(`${where}.previewVideo must be a /__hui/media/... or data:video/... URL`);
+    }
+    fields[key] = clip(raw, FACTORY_DECISION_OPTION_PREVIEW_LIMIT);
+  }
+  return fields;
+}
+
+function parseQuestionOption(value: unknown, where: string): FactoryQuestionOption {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new FactoryValidationError(`${where} must be an object`);
+  }
+  const record = value as Record<string, unknown>;
+  const option: FactoryQuestionOption = {
+    label: clip(requiredText(record["label"], `${where}.label`), FACTORY_DECISION_QUESTION_OPTION_LABEL_LIMIT),
+    ...previewFieldsOf(record, where),
+  };
+  const description = optionalClip(record["description"], `${where}.description`, FACTORY_DECISION_QUESTION_OPTION_DESCRIPTION_LIMIT);
+  if (description !== undefined) option.description = description;
+  return option;
+}
+
+function parseDecisionQuestion(value: unknown, where: string): FactoryDecisionQuestion {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new FactoryValidationError(`${where} must be an object`);
+  }
+  const record = value as Record<string, unknown>;
+  const header = clip(requiredText(record["header"], `${where}.header`), FACTORY_DECISION_QUESTION_HEADER_LIMIT);
+  const question = clip(requiredText(record["question"], `${where}.question`), FACTORY_DECISION_QUESTION_TEXT_LIMIT);
+  const inputRaw = record["input"] ?? "options";
+  if (inputRaw !== "options" && inputRaw !== "slider" && inputRaw !== "text") {
+    throw new FactoryValidationError(`${where}.input must be options, slider or text`);
+  }
+  const input = inputRaw as FactoryDecisionQuestionInput;
+  const multiRaw = record["multiSelect"];
+  if (multiRaw !== undefined && typeof multiRaw !== "boolean") {
+    throw new FactoryValidationError(`${where}.multiSelect must be a boolean`);
+  }
+  const multiSelect = multiRaw === true;
+  if (input !== "options") {
+    if (multiSelect) throw new FactoryValidationError(`${where}.multiSelect only applies to an options question`);
+    const rawOptions = record["options"];
+    if (Array.isArray(rawOptions) && rawOptions.length > 0) {
+      throw new FactoryValidationError(`${where} is a ${input} question and takes no options`);
+    }
+    if (input === "slider") {
+      const min = record["min"];
+      const max = record["max"];
+      if (typeof min !== "number" || !Number.isFinite(min) || typeof max !== "number" || !Number.isFinite(max)) {
+        throw new FactoryValidationError(`${where} needs a numeric min and max`);
+      }
+      if (min >= max) throw new FactoryValidationError(`${where}.min must be below max`);
+      const step = record["step"] === undefined ? 1 : record["step"];
+      if (typeof step !== "number" || !Number.isFinite(step) || step <= 0) {
+        throw new FactoryValidationError(`${where}.step must be above zero`);
+      }
+      const unit = optionalClip(record["unit"], `${where}.unit`, 16);
+      return { header, question, multiSelect: false, options: [], input, min, max, step, ...(unit ? { unit } : {}) };
+    }
+    const placeholder = optionalClip(record["placeholder"], `${where}.placeholder`, 200);
+    return { header, question, multiSelect: false, options: [], input, ...(placeholder ? { placeholder } : {}) };
+  }
+  const rawOptions = record["options"];
+  if (!Array.isArray(rawOptions) || rawOptions.length < 1 || rawOptions.length > FACTORY_DECISION_QUESTION_OPTION_LIMIT) {
+    throw new FactoryValidationError(`${where}.options must hold 1 to ${FACTORY_DECISION_QUESTION_OPTION_LIMIT} options`);
+  }
+  const options = rawOptions.map((option, index) => parseQuestionOption(option, `${where}.options[${index}]`));
+  const labels = new Set<string>();
+  for (const option of options) {
+    if (labels.has(option.label)) throw new FactoryValidationError(`${where}.options names "${option.label}" twice`);
+    labels.add(option.label);
+  }
+  return { header, question, multiSelect, options, input };
+}
+
+/** Whether a set of answer options carries an immediate action that requires a single-question card. */
+export function decisionOptionsNeedOneQuestion(options: readonly FactoryDecisionOption[]): boolean {
+  return options.some((option) => option.action !== undefined || option.id === "abort");
+}
+
+/** Whether an action/abort card's question mirrors its options exactly, so answering it resolves the matching option
+ * id and performs the action or abort. */
+export function actionCardQuestionMatches(options: readonly FactoryDecisionOption[], question: FactoryDecisionQuestion): boolean {
+  if (question.input !== "options" || question.multiSelect) return false;
+  if (question.options.length !== options.length) return false;
+  return question.options.every((option, index) => option.label === options[index]!.label);
+}
+
+/** One question derived from a decision's options, used when a caller names none. */
+export function decisionQuestionFromOptions(options: readonly FactoryDecisionOption[], question = "Choose an option"): FactoryDecisionQuestion {
+  return {
+    header: "Decision",
+    question,
+    multiSelect: false,
+    options: options.map((option) => ({
+      label: option.label,
+      ...(option.description !== undefined || option.consequence !== undefined
+        ? { description: option.description ?? option.consequence }
+        : {}),
+      ...(option.preview !== undefined ? { preview: option.preview } : {}),
+      ...(option.previewHtml !== undefined ? { previewHtml: option.previewHtml } : {}),
+      ...(option.previewImage !== undefined ? { previewImage: option.previewImage } : {}),
+      ...(option.previewVideo !== undefined ? { previewVideo: option.previewVideo } : {}),
+      ...(option.previewMermaid !== undefined ? { previewMermaid: option.previewMermaid } : {}),
+    })),
+    input: "options",
+  };
+}
+
+/** The option id an answer names, directly or through the first question's selected label. */
+export function resolveDecisionOptionId(
+  decision: Pick<FactoryDecision, "options" | "questions">,
+  input: { optionId?: string; answers?: readonly FactoryDecisionAnswerEntry[] },
+): string | undefined {
+  const direct = input.optionId;
+  if (direct !== undefined) return direct;
+  if (!input.answers || input.answers.length === 0) return undefined;
+  if (decision.questions.length !== 1) return undefined;
+  const firstQuestion = decision.questions[0];
+  if (firstQuestion === undefined || firstQuestion.input !== "options" || firstQuestion.multiSelect) return undefined;
+  const first = input.answers.find((entry) => entry.selected.length > 0) ?? input.answers[0];
+  const label = first?.selected[0]?.trim();
+  if (!label) return undefined;
+  // Two options with the same label leave the pick ambiguous, so no option id is guessed.
+  const matches = decision.options.filter((option) => option.label.trim() === label);
+  return matches.length === 1 ? matches[0]!.id : undefined;
+}
+
+/** One recorded answer as the leader reads it: every answered question, or the legacy pick and words. */
+export function formatDecisionAnswer(
+  decision: Pick<FactoryDecision, "options" | "questions">,
+  answer: { answers?: readonly FactoryDecisionAnswerEntry[]; optionId?: string; text?: string },
+): string {
+  const parts: string[] = [];
+  for (const entry of answer.answers ?? []) {
+    const picked = entry.selected.filter((label) => label.trim() !== "").join(", ");
+    const custom = entry.custom?.trim() ?? "";
+    const described = [picked ? `selected ${picked}` : "", custom ? `typed "${custom}"` : ""].filter(Boolean).join("; ");
+    if (described) parts.push(`${entry.header}: ${described}`);
+  }
+  if (answer.optionId !== undefined && answer.optionId !== "") {
+    const option = decision.options.find((each) => each.id === answer.optionId);
+    const label = option !== undefined ? `${option.label} (${answer.optionId})` : answer.optionId;
+    if (!(answer.answers ?? []).some((entry) => entry.selected.includes(option?.label ?? ""))) parts.push(`option ${label}`);
+  }
+  const text = answer.text?.trim() ?? "";
+  if (text !== "" && !(answer.answers ?? []).some((entry) => entry.custom?.trim() === text)) parts.push(`typed "${text}"`);
+  return parts.join("; ");
+}
+
+const legacyText = (value: unknown): string | undefined => {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed === "" ? undefined : trimmed;
+};
+
+const legacyNumber = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) ? value : undefined;
+
+const legacyPreview = (record: Record<string, unknown>): FactoryDecisionPreviewFields => {
+  const fields: FactoryDecisionPreviewFields = {};
+  for (const key of ["preview", "previewHtml", "previewImage", "previewVideo", "previewMermaid"] as const) {
+    const raw = record[key];
+    if (typeof raw !== "string") continue;
+    // A stored record written before the URL rule keeps no remote image or video that a card would fetch.
+    if (key === "previewImage" && !isImagePreviewUrl(raw)) continue;
+    if (key === "previewVideo" && !isVideoPreviewUrl(raw)) continue;
+    fields[key] = raw;
+  }
+  return fields;
+};
+
+const hasPreview = (fields: FactoryDecisionPreviewFields): boolean =>
+  Object.values(fields).some((value) => value !== undefined && value !== "");
+
+const legacyQuestionOption = (value: unknown): FactoryQuestionOption | undefined => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const label = legacyText(record["label"]);
+  if (!label) return undefined;
+  const description = legacyText(record["description"]);
+  const preview = legacyPreview(record);
+  return { label, ...(description !== undefined ? { description } : {}), ...preview };
+};
+
+const legacyQuestion = (value: unknown): FactoryDecisionQuestion | undefined => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const header = legacyText(record["header"]);
+  const question = legacyText(record["question"]);
+  if (!header || !question) return undefined;
+  const input = record["input"] === "slider" || record["input"] === "text" || record["input"] === "options"
+    ? record["input"]
+    : "options";
+  const options = Array.isArray(record["options"])
+    ? record["options"].flatMap((option) => {
+      const parsed = legacyQuestionOption(option);
+      return parsed ? [parsed] : [];
+    })
+    : [];
+  const multiSelect = record["multiSelect"] === true;
+  if (input === "slider") {
+    const min = legacyNumber(record["min"]) ?? 0;
+    const maxRaw = legacyNumber(record["max"]) ?? min + 1;
+    const max = maxRaw > min ? maxRaw : min + 1;
+    const step = legacyNumber(record["step"]);
+    const unit = legacyText(record["unit"]);
+    return { header, question, multiSelect: false, options: [], input, min, max, ...(step !== undefined && step > 0 ? { step } : {}), ...(unit ? { unit } : {}) };
+  }
+  if (input === "text") {
+    const placeholder = legacyText(record["placeholder"]);
+    return { header, question, multiSelect: false, options: [], input, ...(placeholder ? { placeholder } : {}) };
+  }
+  return { header, question, multiSelect, options, input };
+};
+
+const legacyOption = (value: unknown): FactoryDecisionOption | undefined => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const id = legacyText(record["id"]);
+  const label = legacyText(record["label"]);
+  if (!id || !label) return undefined;
+  const option: FactoryDecisionOption = { id, label, ...legacyPreview(record) };
+  const description = legacyText(record["description"]);
+  if (description !== undefined) option.description = description;
+  const consequence = legacyText(record["consequence"]);
+  if (consequence !== undefined) option.consequence = consequence;
+  if (record["recommended"] === true) option.recommended = true;
+  const action = record["action"];
+  if (action === "mark-ready" || action === "merge") option.action = action;
+  const diffSize = legacyText(record["diffSize"]);
+  if (diffSize !== undefined) option.diffSize = diffSize;
+  const openRisk = legacyText(record["openRisk"]);
+  if (openRisk !== undefined) option.openRisk = openRisk;
+  if (typeof record["metrics"] === "object" && record["metrics"] !== null && !Array.isArray(record["metrics"])) {
+    const metrics: Record<string, string | number> = {};
+    for (const [key, raw] of Object.entries(record["metrics"] as Record<string, unknown>)) {
+      if (typeof raw === "string" || (typeof raw === "number" && Number.isFinite(raw))) metrics[key] = raw;
+    }
+    if (Object.keys(metrics).length > 0) option.metrics = metrics;
+  }
+  if (Array.isArray(record["artifactIds"])) {
+    const ids = record["artifactIds"].filter((each): each is string => typeof each === "string");
+    if (ids.length > 0) option.artifactIds = ids;
+  }
+  return option;
+};
+
+const legacyAnswerEntry = (value: unknown): FactoryDecisionAnswerEntry | undefined => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const header = legacyText(record["header"]);
+  if (header === undefined) return undefined;
+  const selected = Array.isArray(record["selected"])
+    ? record["selected"].filter((each): each is string => typeof each === "string")
+    : [];
+  const custom = legacyText(record["custom"]);
+  return { header, selected, ...(custom !== undefined ? { custom } : {}) };
+};
+
+/**
+ * Normalize a persisted decision into the current shape without rewriting the stored ledger: a decision written by an
+ * older build gains the three-part brief, one derived question for its options, its proof fields mapped from legacy
+ * evidence or option previews, and loses retired Review Center fields. Pure and lenient: nothing here throws.
+ */
+export function normalizeDecision(value: Record<string, unknown>): FactoryDecision {
+  const legacyImpact = typeof value["impact"] === "object" && value["impact"] !== null && !Array.isArray(value["impact"])
+    ? value["impact"] as Record<string, unknown>
+    : {};
+  const options = Array.isArray(value["options"])
+    ? value["options"].flatMap((option) => {
+      const parsed = legacyOption(option);
+      return parsed ? [parsed] : [];
+    })
+    : [];
+  const whatChanged = legacyText(value["whatChanged"]) ?? legacyText(legacyImpact["headline"]) ?? legacyText(value["reasoning"]) ?? "Decision needed";
+  const whyBlocked = legacyText(value["whyBlocked"]) ?? legacyText(legacyImpact["detail"]) ?? legacyText(value["reasoning"]) ?? "The lane is waiting on the operator.";
+  const recommendedOption = options.find((option) => option.recommended === true);
+  const recommendation = legacyText(value["recommendation"])
+    ?? (recommendedOption ? `Recommended: ${recommendedOption.label}` : "Review the brief and answer the questionnaire.");
+  const storedQuestions = Array.isArray(value["questions"])
+    ? value["questions"].flatMap((question) => {
+      const parsed = legacyQuestion(question);
+      return parsed ? [parsed] : [];
+    })
+    : [];
+  const questions = storedQuestions.length > 0
+    ? storedQuestions
+    : [decisionQuestionFromOptions(options, whatChanged)];
+  const preview = legacyPreview(value);
+  // Legacy evidence was a flat list; map its screenshot and summaries onto the decision-level shared preview.
+  if (Array.isArray(value["evidence"]) && !hasPreview(preview)) {
+    const evidence = value["evidence"].filter((item): item is Record<string, unknown> =>
+      typeof item === "object" && item !== null && !Array.isArray(item));
+    for (const item of evidence) {
+      const href = legacyText(item["href"]);
+      if (item["kind"] === "screenshot" && href && isImagePreviewUrl(href)) {
+        preview.previewImage = href;
+      }
+    }
+    const summaries = evidence
+      .map((item) => {
+        const label = legacyText(item["label"]);
+        const summary = legacyText(item["summary"]);
+        if (!label) return undefined;
+        return summary ? `- **${label}**: ${summary}` : `- ${label}`;
+      })
+      .filter((line): line is string => line !== undefined);
+    if (summaries.length > 0) preview.preview = summaries.join("\n");
+  }
+  const rawBody = value["body"];
+  let body: string | undefined;
+  if (typeof rawBody === "string") body = rawBody;
+  else if (Array.isArray(rawBody)) {
+    const parts = rawBody.map((segment) => {
+      if (typeof segment === "string") return segment;
+      if (typeof segment === "object" && segment !== null && typeof (segment as Record<string, unknown>)["text"] === "string") {
+        return (segment as Record<string, unknown>)["text"] as string;
+      }
+      return "";
+    });
+    const joined = parts.join("");
+    if (joined.trim() !== "") body = joined;
+  }
+  const files = Array.isArray(value["files"])
+    ? value["files"].flatMap((file) => {
+      if (typeof file !== "object" || file === null || Array.isArray(file)) return [];
+      const record = file as Record<string, unknown>;
+      const path = legacyText(record["path"]);
+      if (!path) return [];
+      const added = legacyNumber(record["added"]);
+      const removed = legacyNumber(record["removed"]);
+      const start = legacyNumber(record["start"]);
+      const diff = typeof record["diff"] === "string" ? record["diff"] : undefined;
+      return [{
+        path,
+        ...(added !== undefined ? { added } : {}),
+        ...(removed !== undefined ? { removed } : {}),
+        ...(diff !== undefined ? { diff } : {}),
+        ...(start !== undefined ? { start } : {}),
+      }];
+    })
+    : [];
+  const rawHeader = typeof value["header"] === "object" && value["header"] !== null && !Array.isArray(value["header"])
+    ? value["header"] as Record<string, unknown>
+    : {};
+  const stageId = legacyText(value["stageId"]) ?? "";
+  const header: FactoryDecision["header"] = {
+    project: legacyText(rawHeader["project"]) ?? "",
+    lane: legacyText(rawHeader["lane"]) ?? "",
+    stage: legacyText(rawHeader["stage"]) ?? stageId,
+    loop: legacyNumber(rawHeader["loop"]) ?? 1,
+  };
+  const rawAnswer = typeof value["answer"] === "object" && value["answer"] !== null && !Array.isArray(value["answer"])
+    ? value["answer"] as Record<string, unknown>
+    : undefined;
+  let answer: FactoryDecisionAnswer | undefined;
+  if (rawAnswer) {
+    const answeredAt = legacyText(rawAnswer["answeredAt"]) ?? legacyText(value["answeredAt"]) ?? legacyText(value["createdAt"]) ?? new Date(0).toISOString();
+    const entries = Array.isArray(rawAnswer["answers"])
+      ? rawAnswer["answers"].flatMap((entry) => {
+        const parsed = legacyAnswerEntry(entry);
+        return parsed ? [parsed] : [];
+      })
+      : [];
+    const optionId = legacyText(rawAnswer["optionId"]);
+    const text = legacyText(rawAnswer["text"]);
+    const requestId = legacyText(rawAnswer["requestId"]);
+    answer = {
+      ...(entries.length > 0 ? { answers: entries } : {}),
+      ...(optionId !== undefined ? { optionId } : {}),
+      ...(text !== undefined ? { text } : {}),
+      answeredAt,
+      ...(requestId !== undefined ? { requestId } : {}),
+    };
+  }
+  const kind = value["kind"] === "approval" || value["kind"] === "review" || value["kind"] === "escalation" || value["kind"] === "question"
+    ? value["kind"]
+    : "approval";
+  const status = value["status"] === "open" || value["status"] === "answered" || value["status"] === "dismissed"
+    ? value["status"]
+    : "answered";
+  const createdAt = legacyText(value["createdAt"]) ?? new Date(0).toISOString();
+  const decision: FactoryDecision = {
+    id: typeof value["id"] === "string" ? value["id"] : "",
+    laneId: typeof value["laneId"] === "string" ? value["laneId"] : "",
+    stageId,
+    loop: legacyNumber(value["loop"]) ?? 1,
+    kind,
+    priority: legacyNumber(value["priority"]) ?? 5,
+    header,
+    impact: {
+      headline: clip(legacyText(legacyImpact["headline"]) ?? whatChanged, FACTORY_DECISION_HEADLINE_LIMIT),
+      detail: clip(legacyText(legacyImpact["detail"]) ?? whyBlocked, FACTORY_DECISION_DETAIL_LIMIT),
+    },
+    whatChanged,
+    whyBlocked,
+    recommendation,
+    ...preview,
+    questions,
+    options,
+    status,
+    createdAt,
+    freeText: typeof value["freeText"] === "boolean" ? value["freeText"] : true,
+  };
+  const risk = value["risk"];
+  if (risk === "high" || risk === "medium" || risk === "low") decision.risk = risk;
+  for (const key of ["type", "agent", "model", "reasoning", "bodyLabel"] as const) {
+    const text = legacyText(value[key]);
+    if (text !== undefined) decision[key] = text;
+  }
+  if (body !== undefined) decision.body = body;
+  if (value["format"] === "text" || value["format"] === "code") decision.format = value["format"];
+  if (files.length > 0) decision.files = files;
+  if (answer !== undefined) {
+    decision.answer = answer;
+    const answeredAt = legacyText(value["answeredAt"]);
+    if (answeredAt !== undefined) decision.answeredAt = answeredAt;
+  }
+  return decision;
 }
 
 function findLane(state: FactoryState, laneId: string): FactoryLane {
@@ -1396,37 +1864,13 @@ function runRaiseDecision(
   const headline = clip(requiredText(input.impact.headline, "impact.headline"), FACTORY_DECISION_HEADLINE_LIMIT);
   const detail = clip(requiredText(input.impact.detail, "impact.detail"), FACTORY_DECISION_DETAIL_LIMIT);
 
-  const evidence: FactoryDecisionEvidence[] = [];
-  if (input.evidence !== undefined) {
-    if (!Array.isArray(input.evidence)) throw new FactoryValidationError("evidence must be a list");
-    if (input.evidence.length > FACTORY_DECISION_EVIDENCE_LIMIT) {
-      throw new FactoryValidationError(`A decision carries at most ${FACTORY_DECISION_EVIDENCE_LIMIT} evidence items.`);
-    }
-    input.evidence.forEach((item, index) => {
-      const where = `evidence[${index}]`;
-      if (typeof item !== "object" || item === null) throw new FactoryValidationError(`${where} must be an object`);
-      if (!["diff", "screenshot", "arena-option", "preview"].includes(item.kind)) {
-        throw new FactoryValidationError(`${where}.kind is not an evidence kind`);
-      }
-      const entry: FactoryDecisionEvidence = {
-        kind: item.kind,
-        label: clip(requiredText(item.label, `${where}.label`), FACTORY_ARTIFACT_TEXT_LIMIT),
-      };
-      const summary = optionalClip(item.summary, `${where}.summary`, FACTORY_EVIDENCE_SUMMARY_LIMIT);
-      if (summary !== undefined) entry.summary = summary;
-      const href = optionalClip(item.href, `${where}.href`, FACTORY_ARTIFACT_TEXT_LIMIT);
-      if (href !== undefined) entry.href = href;
-      const path = optionalClip(item.path, `${where}.path`, FACTORY_ARTIFACT_TEXT_LIMIT);
-      if (path !== undefined) entry.path = path;
-      const optionId = optionalClip(item.optionId, `${where}.optionId`, 100);
-      if (optionId !== undefined) entry.optionId = optionId;
-      if (item.recommended !== undefined) {
-        if (typeof item.recommended !== "boolean") throw new FactoryValidationError(`${where}.recommended must be a boolean`);
-        entry.recommended = item.recommended;
-      }
-      evidence.push(entry);
-    });
+  const whatChanged = requiredText(input.whatChanged, "whatChanged");
+  const whyBlocked = requiredText(input.whyBlocked, "whyBlocked");
+  const recommendation = requiredText(input.recommendation, "recommendation");
+  if (input.preview !== undefined && (typeof input.preview !== "object" || input.preview === null || Array.isArray(input.preview))) {
+    throw new FactoryValidationError("preview must be an object of preview fields");
   }
+  const preview = input.preview === undefined ? {} : previewFieldsOf(input.preview as Record<string, unknown>, "preview");
 
   if (!Array.isArray(input.options) || input.options.length < FACTORY_DECISION_OPTION_MIN) {
     throw new FactoryValidationError("A decision needs at least one option.");
@@ -1435,21 +1879,25 @@ function runRaiseDecision(
     throw new FactoryValidationError(`A decision carries at most ${FACTORY_DECISION_OPTION_MAX} options.`);
   }
   const optionIds = new Set<string>();
+  const optionLabels = new Set<string>();
   const options: FactoryDecisionOption[] = input.options.map((option, index) => {
     const where = `options[${index}]`;
     if (typeof option !== "object" || option === null) throw new FactoryValidationError(`${where} must be an object`);
     const id = clip(requiredText(option.id, `${where}.id`), 100);
     if (optionIds.has(id)) throw new FactoryValidationError(`${where}.id "${id}" is used twice`);
     optionIds.add(id);
-    const entry: FactoryDecisionOption = { id, label: clip(requiredText(option.label, `${where}.label`), FACTORY_DECISION_HEADLINE_LIMIT) };
+    const label = clip(requiredText(option.label, `${where}.label`), FACTORY_DECISION_HEADLINE_LIMIT);
+    if (optionLabels.has(label)) throw new FactoryValidationError(`${where}.label "${label}" is used twice`);
+    optionLabels.add(label);
+    const entry: FactoryDecisionOption = {
+      id,
+      label,
+      ...previewFieldsOf(option as unknown as Record<string, unknown>, where),
+    };
     const description = optionalClip(option.description, `${where}.description`, FACTORY_DECISION_DETAIL_LIMIT);
     if (description !== undefined) entry.description = description;
     const consequence = optionalClip(option.consequence, `${where}.consequence`, FACTORY_DECISION_DETAIL_LIMIT);
     if (consequence !== undefined) entry.consequence = consequence;
-    // A tier 2 option may carry its own visual proof: a rendered preview, the numbers that tell the options apart, the
-    // size of the diff, the risk that stays open and the artifacts behind it.
-    const previewHtml = optionalClip(option.previewHtml, `${where}.previewHtml`, FACTORY_DECISION_OPTION_PREVIEW_LIMIT);
-    if (previewHtml !== undefined) entry.previewHtml = previewHtml;
     if (option.metrics !== undefined) entry.metrics = optionMetrics(option.metrics, `${where}.metrics`);
     const diffSize = optionalClip(option.diffSize, `${where}.diffSize`, FACTORY_DECISION_OPTION_DIFF_SIZE_LIMIT);
     if (diffSize !== undefined) entry.diffSize = diffSize;
@@ -1476,6 +1924,30 @@ function runRaiseDecision(
     return entry;
   });
 
+  let questions: FactoryDecisionQuestion[];
+  if (input.questions === undefined) {
+    questions = [decisionQuestionFromOptions(options, headline)];
+  } else {
+    if (!Array.isArray(input.questions) || input.questions.length < FACTORY_DECISION_QUESTION_MIN) {
+      throw new FactoryValidationError("A decision needs at least one question.");
+    }
+    if (input.questions.length > FACTORY_DECISION_QUESTION_MAX) {
+      throw new FactoryValidationError(`A decision carries at most ${FACTORY_DECISION_QUESTION_MAX} questions.`);
+    }
+    questions = input.questions.map((question, index) => parseDecisionQuestion(question, `questions[${index}]`));
+  }
+  if (questions.length < FACTORY_DECISION_QUESTION_MIN || questions.length > FACTORY_DECISION_QUESTION_MAX) {
+    throw new FactoryValidationError(`A decision carries ${FACTORY_DECISION_QUESTION_MIN} to ${FACTORY_DECISION_QUESTION_MAX} questions.`);
+  }
+  if (decisionOptionsNeedOneQuestion(options)) {
+    if (questions.length !== 1) {
+      throw new FactoryValidationError("A decision whose options carry an action or abort takes exactly one question.");
+    }
+    if (!actionCardQuestionMatches(options, questions[0]!)) {
+      throw new FactoryValidationError("A decision whose options carry an action or abort takes one options question whose option labels match its options in order.");
+    }
+  }
+
   const at = ctx.now().toISOString();
   const loop = input.header?.loop !== undefined
     ? Math.max(1, Math.trunc(input.header.loop))
@@ -1494,17 +1966,16 @@ function runRaiseDecision(
       loop,
     },
     impact: { headline, detail },
-    evidence,
+    whatChanged,
+    whyBlocked,
+    recommendation,
+    ...preview,
+    questions,
     options,
     status: "open",
     createdAt: at,
   };
-  const recommendation = optionalClip(input.recommendation, "recommendation", FACTORY_DECISION_DETAIL_LIMIT);
-  if (recommendation !== undefined) decision.recommendation = recommendation;
   if (input.risk === "high" || input.risk === "medium" || input.risk === "low") decision.risk = input.risk;
-  if (typeof input.confidence === "number" && Number.isFinite(input.confidence)) {
-    decision.confidence = Math.max(0, Math.min(1, input.confidence));
-  }
   const typeLabel = optionalClip(input.type, "type", 100);
   if (typeLabel !== undefined) decision.type = typeLabel;
   const agent = optionalClip(input.agent, "agent", 120);
@@ -1515,19 +1986,33 @@ function runRaiseDecision(
   if (reasoning !== undefined) decision.reasoning = reasoning;
   const bodyLabel = optionalClip(input.bodyLabel, "bodyLabel", 120);
   if (bodyLabel !== undefined) decision.bodyLabel = bodyLabel;
-  if (typeof input.body === "string") {
-    decision.body = clip(input.body, FACTORY_DECISION_OPTION_PREVIEW_LIMIT);
-  } else if (Array.isArray(input.body)) {
-    decision.body = input.body.slice(0, 64);
-  }
+  if (typeof input.body === "string") decision.body = clip(input.body, FACTORY_DECISION_OPTION_PREVIEW_LIMIT);
   if (input.format === "text" || input.format === "code") decision.format = input.format;
-  if (Array.isArray(input.fields)) decision.fields = input.fields.slice(0, 24);
-  if (Array.isArray(input.files)) decision.files = input.files.slice(0, 30);
-  if (Array.isArray(input.steps)) decision.steps = input.steps.slice(0, 30);
-  if (Array.isArray(input.sources)) decision.sources = input.sources.filter((s): s is string => typeof s === "string").slice(0, 16);
+  if (input.files !== undefined) {
+    if (!Array.isArray(input.files)) throw new FactoryValidationError("files must be a list");
+    decision.files = input.files.slice(0, 30).map((file, index) => {
+      const where = `files[${index}]`;
+      if (typeof file !== "object" || file === null || Array.isArray(file)) throw new FactoryValidationError(`${where} must be an object`);
+      const record = file as Record<string, unknown>;
+      const path = clip(requiredText(record["path"], `${where}.path`), FACTORY_ARTIFACT_TEXT_LIMIT);
+      const added = record["added"];
+      const removed = record["removed"];
+      const start = record["start"];
+      const diff = optionalClip(record["diff"], `${where}.diff`, FACTORY_ARTIFACT_CONTENT_LIMIT);
+      return {
+        path,
+        ...(typeof added === "number" && Number.isFinite(added) ? { added: Math.trunc(added) } : {}),
+        ...(typeof removed === "number" && Number.isFinite(removed) ? { removed: Math.trunc(removed) } : {}),
+        ...(typeof start === "number" && Number.isFinite(start) ? { start: Math.max(1, Math.trunc(start)) } : {}),
+        ...(diff !== undefined ? { diff } : {}),
+      };
+    });
+  }
   if (input.freeText !== undefined) {
     if (typeof input.freeText !== "boolean") throw new FactoryValidationError("freeText must be a boolean");
     decision.freeText = input.freeText;
+  } else {
+    decision.freeText = true;
   }
 
   state.decisions.push(decision);
@@ -1628,6 +2113,9 @@ function runEscalate(
     kind: "escalation",
     priority: input.priority ?? 10,
     impact: { headline: `Stage "${stage.id}" needs a decision`, detail: reason },
+    whatChanged: `Stage "${stage.id}" stopped at its loop budget.`,
+    whyBlocked: reason,
+    recommendation: "Retry the stage or close the lane.",
     options: ESCALATION_OPTIONS.map((option) => ({ ...option })),
   }, ctx, raiseEvents);
   const at = ctx.now().toISOString();
@@ -1638,8 +2126,12 @@ function runEscalate(
 }
 
 /** What one answer says, so a resend of the same choice is recognised and a different one is refused. */
-function decisionChoice(optionId: string | undefined, text: string | undefined): string {
-  return JSON.stringify([optionId ?? "", text ?? ""]);
+function decisionChoice(
+  optionId: string | undefined,
+  text: string | undefined,
+  answers: readonly FactoryDecisionAnswerEntry[] | undefined,
+): string {
+  return JSON.stringify([optionId ?? "", text ?? "", answers ?? []]);
 }
 
 /**
@@ -1659,20 +2151,51 @@ export function answerDecision(
   const lane = findLane(state, decision.laneId);
   if (decision.status === "dismissed") throw new FactoryConflictError("That decision was dismissed; raise it again to answer it.");
 
-  const optionId = optionalClip(input.optionId, "optionId", 100);
-  const text = optionalClip(input.text, "text", FACTORY_ARTIFACT_CONTENT_LIMIT);
+  let answers: FactoryDecisionAnswerEntry[] | undefined;
+  if (input.answers !== undefined) {
+    if (!Array.isArray(input.answers)) throw new FactoryValidationError("answers must be a list.");
+    if (input.answers.length > FACTORY_DECISION_QUESTION_MAX) {
+      throw new FactoryValidationError(`An answer carries at most ${FACTORY_DECISION_QUESTION_MAX} entries.`);
+    }
+    const entries: FactoryDecisionAnswerEntry[] = [];
+    input.answers.forEach((raw, index) => {
+      const where = `answers[${index}]`;
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new FactoryValidationError(`${where} must be an object`);
+      const record = raw as Record<string, unknown>;
+      const headerRaw = record["header"];
+      const header = typeof headerRaw === "string" && headerRaw.trim() !== ""
+        ? clip(headerRaw.trim(), FACTORY_DECISION_QUESTION_HEADER_LIMIT)
+        : decision.questions[index]?.header;
+      if (header === undefined) throw new FactoryValidationError(`${where}.header is required`);
+      const selectedRaw = record["selected"];
+      if (selectedRaw !== undefined && !Array.isArray(selectedRaw)) throw new FactoryValidationError(`${where}.selected must be a list`);
+      const selected = (selectedRaw ?? []).map((label, at) =>
+        clip(requiredText(label, `${where}.selected[${at}]`), FACTORY_DECISION_ANSWER_SELECTED_LIMIT));
+      const custom = optionalClip(record["custom"], `${where}.custom`, FACTORY_DECISION_ANSWER_TEXT_LIMIT);
+      if (selected.length > 0 || (custom !== undefined && custom.trim() !== "")) {
+        entries.push({ header, selected, ...(custom !== undefined && custom.trim() !== "" ? { custom: custom.trim() } : {}) });
+      }
+    });
+    if (entries.length > 0) answers = entries;
+  }
+  const resolvedOption = resolveDecisionOptionId(decision, {
+    ...(input.optionId !== undefined ? { optionId: input.optionId } : {}),
+    ...(answers !== undefined ? { answers } : {}),
+  });
+  const optionId = optionalClip(resolvedOption, "optionId", 100);
+  const text = optionalClip(input.text, "text", FACTORY_DECISION_ANSWER_TEXT_LIMIT);
   const requestId = optionalClip(input.requestId, "requestId", 200);
   if (optionId !== undefined && !decision.options.some((option) => option.id === optionId)) {
     throw new FactoryValidationError(`Unknown option "${optionId}" for decision ${decision.id}.`);
   }
-  if (optionId === undefined && (text === undefined || text.trim() === "")) {
-    throw new FactoryValidationError("An answer needs an option or some text.");
+  if (optionId === undefined && (text === undefined || text.trim() === "") && answers === undefined) {
+    throw new FactoryValidationError("An answer needs an option, structured answers or some text.");
   }
 
-  const choice = decisionChoice(optionId, text);
+  const choice = decisionChoice(optionId, text, answers);
   if (decision.status === "answered") {
     const sameRequest = requestId !== undefined && decision.answer?.requestId === requestId;
-    const sameChoice = decisionChoice(decision.answer?.optionId, decision.answer?.text) === choice;
+    const sameChoice = decisionChoice(decision.answer?.optionId, decision.answer?.text, decision.answer?.answers) === choice;
     if (sameRequest || sameChoice) return { value: { decision, lane }, events: [] };
     throw new FactoryConflictError("That decision already has a different answer.");
   }
@@ -1681,6 +2204,7 @@ export function answerDecision(
   decision.status = "answered";
   decision.answeredAt = at;
   decision.answer = {
+    ...(answers !== undefined ? { answers } : {}),
     ...(optionId !== undefined ? { optionId } : {}),
     ...(text !== undefined ? { text } : {}),
     answeredAt: at,
@@ -1695,6 +2219,7 @@ export function answerDecision(
     decisionId: decision.id,
     ...(optionId !== undefined ? { optionId } : {}),
     ...(text !== undefined ? { text } : {}),
+    ...(answers !== undefined ? { answers: structuredClone(answers) } : {}),
     decision: structuredClone(decision),
   }];
 
@@ -1704,7 +2229,7 @@ export function answerDecision(
     if (closeLaneRecord(state, lane, at, ctx)) events.push({ type: "lane.closed", at, laneId: lane.id });
   } else {
     const waiting = currentRun(lane, decision.stageId);
-    const detail = optionId ?? text;
+    const detail = optionId ?? text ?? answers?.[0]?.selected[0] ?? answers?.[0]?.custom;
     if (lane.status === "waiting_decision" && lane.waitingDecisionId === decision.id) {
       recordTransition(lane, {
         from: "waiting",

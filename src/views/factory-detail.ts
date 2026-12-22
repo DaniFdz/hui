@@ -1,14 +1,14 @@
 /**
  * The reworked Factory Task View (`/factory?lane=<id>`): a minimal header (Back button, task title, status pill, the
  * Close lane control of a finished lane, and group/branch subtitle), the Take over row of the lane's conversations —
- * its leader's and each worker session it still has at work — followed by Task Decisions (Review Center,
- * rendered only when open decisions exist for this task), the non-wrapping Agent Loop state machine (labelled
- * hand-off and loop-back transitions, horizontal scroll on landscape/desktop, vertical scroll on portrait/phone)
- * with a full node/transition inspector and step-linked Artifacts + HUI rich artifact viewer directly underneath,
- * and an inline HUI-styled prompt bar to message the lane leader directly.
+ * its leader's and each worker session it still has at work — followed by Task Decisions (the questionnaire-backed
+ * Decisions card, rendered only when open decisions exist for this task), the non-wrapping Agent Loop state machine
+ * (labelled hand-off and loop-back transitions, horizontal scroll on landscape/desktop, vertical scroll on
+ * portrait/phone) with a full node/transition inspector and step-linked Artifacts + HUI rich artifact viewer directly
+ * underneath, and an inline HUI-styled prompt bar to message the lane leader directly.
  */
 import { html, nothing, type TemplateResult } from "lit";
-import type { FactoryArtifact, FactoryDecision, FactoryLane, FactoryLaneWorker } from "../api/schema/factory.ts";
+import type { FactoryArtifact, FactoryDecision, FactoryDecisionAnswerEntry, FactoryLane, FactoryLaneWorker } from "../api/schema/factory.ts";
 import { groupLabel, laneFinished, laneStatusLabel, laneStatusTone, laneWorktreeLabel } from "../lib/factory/control-room.ts";
 import { formatUsd } from "../lib/factory/task-lanes.ts";
 import "../components/factory-review-center.ts";
@@ -21,7 +21,7 @@ export type FactoryLaneDetailHandlers = {
   onTakeOver: (id: string, sessionId?: string) => void;
   /** Resumes a paused lane and re-enters its leader conversation. */
   onResumeLane?: (id: string) => void;
-  onAnswerDecision: (decisionId: string, answer: { optionId?: string; text?: string }) => void;
+  onAnswerDecision: (decisionId: string, answer: { optionId?: string; text?: string; answers?: FactoryDecisionAnswerEntry[] }) => void;
   /** Asks to close the lane: the controller's one close dialog says what that does and holds the guard's answer. */
   onRequestCloseLane: (id: string) => void;
 };
@@ -189,7 +189,6 @@ export function renderFactoryLaneDetail(props: FactoryLaneDetailProps): Template
   }
 
   const openDecisions = props.decisions.filter((decision) => decision.status === "open");
-  const settledCount = props.decisions.length - openDecisions.length;
 
   return html`<div class="factory-detail factory-task" data-testid="factory-lane-page" data-lane-id=${lane.id}>
     ${renderMinimalHeader(props, lane)}
@@ -201,10 +200,9 @@ export function renderFactoryLaneDetail(props: FactoryLaneDetailProps): Template
             .title=${openDecisions.length === 1 ? "Decision needed" : "Task decisions"}
             .single=${openDecisions.length <= 1}
             .decisions=${openDecisions}
-            .reviewed=${settledCount}
             .busyIds=${props.busyDecisionIds}
             .focusId=${props.focusedDecisionId ?? ""}
-            .onCommitAnswer=${(decisionId: string, answer: { optionId?: string; text?: string }) =>
+            .onCommitAnswer=${(decisionId: string, answer: { optionId?: string; text?: string; answers?: FactoryDecisionAnswerEntry[] }) =>
               props.handlers.onAnswerDecision(decisionId, answer)}
           ></hui-factory-review-center>
         </section>`

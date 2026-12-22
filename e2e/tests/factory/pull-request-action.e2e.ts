@@ -14,10 +14,15 @@ async function enableFactory(hui: Hui): Promise<void> {
 
 const PR_URL = "https://github.com/owner/repo/pull/42";
 
-/** Approves the open card and answers the gateway call with `action`, the GitHub outcome the gateway reports. */
+/** Answers the open card (picking Candidate B) and answers the gateway call with `action`, the GitHub outcome. */
 async function approveWith(hui: Hui, screen: Screen, action: Record<string, unknown>): Promise<void> {
   const answering = await hui.intercept("POST", /\/__hui\/factory\/decisions\/decision-e2e\/answer$/u);
-  await screen.getByTestId("factory-rc-approve").tap();
+  const card = screen.getByTestId("question-card");
+  await card.getByTestId("question-option").filter({ hasText: "Candidate B" }).tap();
+  await card.getByRole("button", { name: /Next/u }).tap();
+  await card.getByRole("button", { name: /Next/u }).tap();
+  await card.getByRole("button", { name: "Submit" }).tap();
+  await expect(screen.getByTestId("factory-decision-undo")).toBeVisible();
   await answering.arrived();
   await answering.answer(JSON.stringify({
     decision: factoryDecision({ status: "answered", answer: { optionId: "b", answeredAt: "2026-12-17T10:05:00.000Z" } }),

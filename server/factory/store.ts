@@ -52,6 +52,7 @@ import {
   escalate,
   isReservedStateKey,
   loopTo,
+  normalizeDecision,
   pauseLane,
   promoteFollowup,
   raiseDecision,
@@ -235,7 +236,10 @@ function decisionValue(value: unknown): FactoryDecision | undefined {
   if (!isRecord(value)) return undefined;
   if (typeof value["id"] !== "string" || typeof value["laneId"] !== "string" || typeof value["status"] !== "string") return undefined;
   if (!Array.isArray(value["options"]) || value["options"].length === 0) return undefined;
-  return value as unknown as FactoryDecision;
+  // Old decisions are normalized on read into the three-part brief, derived question and preview fields; the stored
+  // ledger is never rewritten, so a rollback still reads what it wrote.
+  const decision = normalizeDecision(value);
+  return decision.id !== "" && decision.laneId !== "" ? decision : undefined;
 }
 
 function artifactValue(value: unknown): FactoryArtifact | undefined {
@@ -276,20 +280,38 @@ export function classifyFactoryLedger(source: string): FactoryLedgerReading {
   return { kind: "ok" };
 }
 
+/** A parsed state beside the raw decision records the ledger held, so the store can write an untouched legacy record back
+ * exactly as it read it while normalizing it for every reader. */
+type ParsedFactoryState = {
+  state: FactoryState;
+  rawDecisions: Map<string, { raw: unknown; normalized: FactoryDecision }>;
+};
+
 /** Read a state document. Anything unusable — bad JSON, another version, the wrong shape — is an empty state. */
 export function parseFactoryState(source: string): FactoryState {
+  return parseFactoryStateValue(source).state;
+}
+
+function parseFactoryStateValue(source: string): ParsedFactoryState {
+  const rawDecisions = new Map<string, { raw: unknown; normalized: FactoryDecision }>();
+  const empty = (): ParsedFactoryState => ({ state: emptyFactoryState(), rawDecisions });
   let raw: unknown;
   try {
     raw = JSON.parse(source);
   } catch {
-    return emptyFactoryState();
+    return empty();
   }
-  if (!isRecord(raw) || raw["version"] !== FACTORY_STATE_VERSION) return emptyFactoryState();
+  if (!isRecord(raw) || raw["version"] !== FACTORY_STATE_VERSION) return empty();
   const state: FactoryState = {
     version: FACTORY_STATE_VERSION,
     revision: typeof raw["revision"] === "number" && Number.isFinite(raw["revision"]) ? Math.max(0, Math.trunc(raw["revision"])) : 0,
     lanes: (Array.isArray(raw["lanes"]) ? raw["lanes"] : []).flatMap((value) => laneValue(value) ?? []),
-    decisions: (Array.isArray(raw["decisions"]) ? raw["decisions"] : []).flatMap((value) => decisionValue(value) ?? []),
+    decisions: (Array.isArray(raw["decisions"]) ? raw["decisions"] : []).flatMap((value) => {
+      const decision = decisionValue(value);
+      if (!decision) return [];
+      rawDecisions.set(decision.id, { raw: value, normalized: structuredClone(decision) });
+      return [decision];
+    }),
     artifacts: (Array.isArray(raw["artifacts"]) ? raw["artifacts"] : []).flatMap((value) => artifactValue(value) ?? []),
     followups: (Array.isArray(raw["followups"]) ? raw["followups"] : []).flatMap((value) => followupValue(value) ?? []),
     drafts: (Array.isArray(raw["drafts"]) ? raw["drafts"] : []).flatMap((value) => draftValue(value) ?? []),
@@ -309,7 +331,7 @@ export function parseFactoryState(source: string): FactoryState {
   capArtifacts(state);
   capFollowups(state);
   capDrafts(state);
-  return state;
+  return { state, rawDecisions };
 }
 
 /** `<factory>/factory.json`: every lane, decision, artifact, follow-up, draft and group binding, one writer at a time. */
@@ -320,6 +342,9 @@ export class FactoryStore {
   readonly #memory: FactoryMemorySink | undefined;
   #state: FactoryState | undefined;
   #loading: Promise<FactoryState> | undefined;
+  /** The raw decision records as the ledger holds them, keyed by id: an untouched legacy record is written back
+   * verbatim on any later write, so read-path normalization never rewrites stored user data. */
+  #decisionsOnDisk = new Map<string, { raw: unknown; normalized: FactoryDecision }>();
   #queue: Promise<unknown> = Promise.resolve();
   /** Set when the file this store read could not be read as this build's ledger: the next write preserves it first. */
   #preserveLedger = false;
@@ -580,11 +605,19 @@ export class FactoryStore {
       throw error;
     }
     if (classifyFactoryLedger(source).kind !== "ok") this.#preserveLedger = true;
-    return parseFactoryState(source);
+    const parsed = parseFactoryStateValue(source);
+    this.#decisionsOnDisk = parsed.rawDecisions;
+    return parsed.state;
   }
 
   async #write(state: FactoryState): Promise<void> {
-    const body = `${JSON.stringify(state, null, 2)}\n`;
+    // An untouched decision is written back as the ledger held it (a legacy record keeps its stored shape); only one a
+    // transition actually changed is written in the current shape.
+    const decisions = state.decisions.map((decision) => {
+      const loaded = this.#decisionsOnDisk.get(decision.id);
+      return loaded !== undefined && isDeepStrictEqual(decision, loaded.normalized) ? loaded.raw : decision;
+    });
+    const body = `${JSON.stringify({ ...state, decisions }, null, 2)}\n`;
     const temporary = `${this.#file}.${this.#uuid()}.tmp`;
     await mkdir(dirname(this.#file), { recursive: true });
     // Preserve what this build could not read before the fresh document takes its place, so no ledger is ever

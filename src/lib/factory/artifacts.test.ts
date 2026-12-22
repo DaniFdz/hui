@@ -1,22 +1,18 @@
 /**
- * The Software Factory adapter onto the shared Artifacts renderer: which Factory artifact and evidence item becomes
- * which shared payload (a PR embed, a link card, zoomable media, a Markdown body), the stable identity and stamps
- * every adapted payload carries, the items the shared renderer has nothing to draw for, the fence a diff is wrapped in,
- * and the href rule a plain fallback anchor uses.
+ * The Software Factory adapter onto the shared Artifacts renderer: which Factory artifact becomes which shared
+ * payload (a PR embed, a link card, zoomable media, a Markdown body), the stable identity and stamps every adapted
+ * payload carries, the items the shared renderer has nothing to draw for, the fence a diff is wrapped in, and the href
+ * rule a plain fallback anchor uses.
  */
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import type { FactoryArtifact, FactoryDecisionEvidence } from "../../api/schema/factory.ts";
-import { factoryArtifactBody, factoryEvidenceBody, safeLinkHref } from "./artifacts.ts";
+import type { FactoryArtifact } from "../../api/schema/factory.ts";
+import { factoryArtifactBody, safeLinkHref } from "./artifacts.ts";
 
 const AT = "2026-12-17T10:00:00.000Z";
 
 function artifact(overrides: Partial<FactoryArtifact> = {}): FactoryArtifact {
   return { id: "art-1", laneId: "lane-1", stageId: "verify", kind: "note", label: "Note", createdAt: AT, ...overrides };
-}
-
-function evidence(overrides: Partial<FactoryDecisionEvidence> = {}): FactoryDecisionEvidence {
-  return { kind: "screenshot", label: "Inbox after merge", ...overrides };
 }
 
 test("a pull request artifact adapts to the shared PR embed and a preview to a link card, both stamped from its own id", () => {
@@ -112,34 +108,4 @@ test("a plain fallback anchor only ever gets an http(s) or root-relative href", 
 test("an artifact with neither a usable link nor content adapts to nothing, so its row keeps the plain fallback", () => {
   assert.equal(factoryArtifactBody(artifact({ path: "/artifacts/lane-1/verify/1/report.md" })), undefined);
   assert.equal(factoryArtifactBody(artifact({ content: "   \n\n" })), undefined, "whitespace is not a body");
-});
-
-test("evidence adapts a staged screenshot to media and a diff or preview link to a link card, and nothing else", () => {
-  const shot = factoryEvidenceBody(evidence({ href: "/__hui/media/m1/inbox.png" }));
-  assert.equal(shot?.kind, "media");
-  assert.equal(shot?.media?.kind, "image");
-  assert.equal(shot?.media?.url, "/__hui/media/m1/inbox.png");
-  assert.equal(shot?.title, "Inbox after merge");
-  assert.match(shot?.id ?? "", /^evidence-screenshot-/u, "evidence carries no id, so its own kind and link name it");
-
-  for (const kind of ["diff", "preview"] as const) {
-    const link = factoryEvidenceBody(evidence({ kind, label: "Preview build", href: "https://preview.example.com/lane-1" }));
-    assert.equal(link?.kind, "link", `${kind} draws through the shared link card`);
-    assert.equal(link?.url, "https://preview.example.com/lane-1");
-  }
-
-  assert.equal(factoryEvidenceBody(evidence({ kind: "diff", label: "store.diff", href: "/artifacts/lane-1/store.diff" })), undefined, "a path is the card's own link");
-  assert.equal(factoryEvidenceBody(evidence({ href: "https://cdn.example.com/shots/inbox.png" })), undefined, "an evidence screenshot never auto-loads a remote image");
-  assert.equal(factoryEvidenceBody(evidence({ kind: "diff", label: "store.diff", summary: "+120 -40" })), undefined, "a summary stays the card's own Markdown");
-  assert.equal(factoryEvidenceBody(evidence({ kind: "arena-option", label: "Candidate B", href: "https://github.com/owner/repo/pull/42" })), undefined);
-  assert.equal(factoryEvidenceBody(evidence({ kind: "screenshot", label: "Inbox" })), undefined, "a screenshot with no image draws nothing here");
-});
-
-test("an evidence id is stable for the same item and distinct for two different ones", () => {
-  const first = factoryEvidenceBody(evidence({ href: "/__hui/media/m1/a b.png" }));
-  const same = factoryEvidenceBody(evidence({ href: "/__hui/media/m1/a b.png" }));
-  const other = factoryEvidenceBody(evidence({ href: "/__hui/media/m1/other.png" }));
-  assert.equal(first?.id, same?.id);
-  assert.notEqual(first?.id, other?.id);
-  assert.match(first?.id ?? "", /^[A-Za-z0-9._-]+$/u, "the id is a plain token, never raw URL punctuation");
 });

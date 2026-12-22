@@ -128,15 +128,19 @@ function decision(overrides: Partial<FactoryDecision> = {}): FactoryDecision {
     kind: "escalation",
     priority: 10,
     risk: "high",
-    confidence: 0.62,
     type: "Code change",
     agent: "Worker",
     model: "Claude Opus",
     reasoning: "Two migrations touch one table; the second cannot run after the first.",
     header: { project: "factory", lane: "Ship the inbox", stage: "verify", loop: 2 },
     impact: { headline: "Merging this deletes the old store.", detail: "Two migrations touch one table." },
-    evidence: [],
+    whatChanged: "Merged the two migrations into one store rewrite.",
+    whyBlocked: "Two migrations touch one table and cannot run one after the other.",
     recommendation: "Keep the old reader one release longer.",
+    questions: [{
+      header: "Decision", question: "Which way?", multiSelect: false, input: "options",
+      options: [{ label: "Approve", description: "Keep the old reader one release longer." }, { label: "Reject", description: "Do not merge yet." }],
+    }],
     options: [
       { id: "approve", label: "Approve", recommended: true },
       { id: "reject", label: "Reject" },
@@ -568,6 +572,19 @@ test("the reworked Task View has a minimal header, optional Task Decisions, Agen
     laneArtifacts: [],
   });
   assert.doesNotMatch(withoutDecision, /data-testid=factory-task-decisions/u, "Task Decisions hides when there are no open decisions");
+});
+
+test("the Task View uses single mode only when a lane has at most one open decision, so a second card stays reachable", () => {
+  const one = draw({ selectedLaneId: "lane-1", lane: lane(), laneDecisions: [decision()], laneArtifacts: [] });
+  assert.match(one, /\.single=true/u, "one open card draws the single Decision needed card");
+  const two = draw({
+    selectedLaneId: "lane-1",
+    lane: lane(),
+    laneDecisions: [decision(), decision({ id: "d-2" })],
+    laneArtifacts: [],
+  });
+  assert.doesNotMatch(two, /\.single=true/u, "two open cards keep the stepper so the second card is reachable");
+  assert.match(two, /factory-task-decisions/u);
 });
 
 test("the Task View takes over the lane's leader session and each worker session it has at work", () => {

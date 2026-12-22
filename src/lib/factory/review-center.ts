@@ -1,304 +1,250 @@
 /**
- * Pure view model for the Factory Review Center (AffectUI Review Center port): normalizes `FactoryDecision` cards into
- * risk-sorted review items with fallback derivation when rich metadata is absent, computes SLA waiting tones, parses
- * unified diff hunks for line-numbered code previews, collects focusable flagged spans for `F`-key cycling, and builds
- * gateway answer payloads for Approve, Edit+Approve, and Reject+Reason actions.
+ * Pure view model for the Factory Decisions card: open decisions in queue order (priority, then oldest), the
+ * questionnaire prompt mapped from a decision's 1-8 questions, preview resolution (an option's own proof over the
+ * decision's shared proof), and the structured answer payloads the card and the Agent Lanes popover send. Every
+ * function takes the gateway's published payload and returns what the card draws or sends; nothing here fetches.
  */
 import type {
   FactoryDecision,
-  FactoryDecisionEvidence,
+  FactoryDecisionAnswerEntry,
   FactoryDecisionOption,
-  FactoryDecisionRisk,
-  FactoryReviewField,
-  FactoryReviewFile,
-  FactoryReviewFlag,
-  FactoryReviewSegment,
-  FactoryReviewStep,
+  FactoryDecisionQuestion,
 } from "../../api/schema/factory.ts";
-import { decisionEvidence, decisionHeader, decisionOptions, laneStageLabel } from "./control-room.ts";
+import type { QuestionnaireQuestion } from "../../api/schema/sessions.ts";
+import type { QuestionnairePreviewFields } from "../questionnaire-preview.ts";
 
-/** Default SLA before a waiting review turns red (30 minutes). */
-export const REVIEW_SLA_MS = 30 * 60_000;
-/** Confidence threshold below which a review item is marked Unsure. */
-export const REVIEW_LOW_CONFIDENCE = 0.7;
-/** Client-side undo window before committing an Approve/Reject answer to the gateway. */
+/** Client-side undo window before committing an answer to the gateway. */
 export const REVIEW_UNDO_MS = 5_000;
 
-/** Quick rejection reasons mapped to single-digit keys 1–4. */
-export const REVIEW_REJECT_REASONS = [
-  "Wrong scope",
-  "Risky change",
-  "Needs rework",
-  "Other",
-] as const;
+/** One structured answer the card sends: question headers and selected labels, plus any typed text. */
+export type DecisionReply = { selected: readonly string[]; custom?: string };
 
-export type ReviewFilter = "all" | "high" | "unsure";
-export type ReviewSlaTone = "ok" | "warn" | "danger";
-
-export type ReviewFlagTarget = {
-  id: string;
-  text: string;
-  note: string;
-  source?: string;
+/** What answering one card commits to the gateway. */
+export type ReviewCommitAnswer = {
+  optionId?: string;
+  answers?: FactoryDecisionAnswerEntry[];
 };
 
-export type ReviewCenterItem = {
+/** One open decision as the Decisions card draws it: brief, questions, options and shared proof. */
+export type ReviewDecisionItem = {
   id: string;
   laneId: string;
   title: string;
-  agent: string;
-  model: string;
-  type: string;
-  risk: FactoryDecisionRisk;
-  confidence: number | undefined;
-  unsure: boolean;
-  createdAtMs: number;
   headerLabel: string;
-  reasoning: string;
+  whatChanged: string;
+  whyBlocked: string;
   recommendation: string;
-  fields: readonly FactoryReviewField[];
-  bodyLabel: string;
-  body: string | readonly FactoryReviewSegment[] | undefined;
-  bodyPlainText: string;
-  format: "text" | "code";
-  files: readonly FactoryReviewFile[];
-  steps: readonly FactoryReviewStep[];
-  sources: readonly string[];
-  evidence: readonly FactoryDecisionEvidence[];
+  questions: readonly FactoryDecisionQuestion[];
   options: readonly FactoryDecisionOption[];
-  arena: boolean;
-  freeText: boolean;
-  flags: readonly ReviewFlagTarget[];
+  /** The decision-level shared proof shown by default. */
+  previewFields: QuestionnairePreviewFields;
   decision: FactoryDecision;
+  createdAtMs: number;
 };
 
-export type ParsedDiffLine = {
-  kind: "hunk" | "add" | "del" | "ctx";
-  lineNo: number | undefined;
-  text: string;
+const textOf = (value: string | undefined, fallback: string): string => {
+  const trimmed = value?.trim() ?? "";
+  return trimmed || fallback;
 };
 
-const RISK_ORDER: Readonly<Record<FactoryDecisionRisk, number>> = {
-  high: 0,
-  medium: 1,
-  low: 2,
-};
-
-function deriveRisk(decision: FactoryDecision): FactoryDecisionRisk {
-  if (decision.risk === "high" || decision.risk === "medium" || decision.risk === "low") return decision.risk;
-  if (decision.priority >= 10) return "high";
-  if (decision.priority >= 5) return "medium";
-  return "low";
-}
-
-function deriveType(decision: FactoryDecision): string {
-  if (decision.type?.trim()) return decision.type.trim();
-  if (decision.files?.length) return "Code change";
-  if (decision.steps?.length) return "Plan";
-  switch (decision.kind) {
-    case "approval": return "Approval";
-    case "review": return "Review";
-    case "escalation": return "Escalation";
-    case "question": return "Question";
-  }
-}
-
-function deriveAgent(decision: FactoryDecision): string {
-  if (decision.agent?.trim()) return decision.agent.trim();
-  return `${laneStageLabel(decision.stageId)} agent`;
-}
-
-/** Whether a decision carries tier-2 Arena candidates with visual proof or metrics. */
-export function isArenaDecision(decision: FactoryDecision): boolean {
-  return decision.evidence.some((item) => item.kind === "arena-option")
-    || decision.options.some((option) => Boolean(option.previewHtml || option.metrics || option.diffSize || option.openRisk));
-}
-
-/** Flatten a string or flagged-segment array into plain text for editing and summaries. */
-export function segmentsToPlainText(value: string | readonly FactoryReviewSegment[] | undefined): string {
-  if (value === undefined) return "";
-  if (typeof value === "string") return value;
-  return value.map((segment) => (typeof segment === "string" ? segment : segment.text)).join("");
-}
-
-/** Collect every flagged span across fields, body, files, and steps in reading order. */
-export function collectReviewFlags(decision: FactoryDecision): readonly ReviewFlagTarget[] {
-  const flags: ReviewFlagTarget[] = [];
-  const push = (id: string, flag: FactoryReviewFlag) => {
-    flags.push({ id, text: flag.text, note: flag.note, ...(flag.source ? { source: flag.source } : {}) });
-  };
-  (decision.fields ?? []).forEach((field, fieldIndex) => {
-    if (!Array.isArray(field.value)) return;
-    field.value.forEach((segment, segIndex) => {
-      if (typeof segment !== "string") push(`field-${fieldIndex}-${segIndex}`, segment);
-    });
-  });
-  (decision.steps ?? []).forEach((step, stepIndex) => {
-    if (step.flag) push(`step-${stepIndex}`, { text: step.flag.text || step.title, note: step.flag.note, ...(step.flag.source ? { source: step.flag.source } : {}) });
-  });
-  (decision.files ?? []).forEach((file, fileIndex) => {
-    (file.flags ?? []).forEach((flag, flagIndex) => {
-      push(`file-${fileIndex}-${flagIndex}`, { text: flag.text || `Line ${flag.line}`, note: flag.note, ...(flag.source ? { source: flag.source } : {}) });
-    });
-  });
-  if (Array.isArray(decision.body)) {
-    decision.body.forEach((segment, segIndex) => {
-      if (typeof segment !== "string") push(`body-${segIndex}`, segment);
-    });
-  }
-  return flags;
-}
-
-/** Normalize one `FactoryDecision` into a Review Center item with full fallback support. */
-export function toReviewCenterItem(decision: FactoryDecision, lowConfidence = REVIEW_LOW_CONFIDENCE): ReviewCenterItem {
-  const risk = deriveRisk(decision);
-  const confidence = typeof decision.confidence === "number" && Number.isFinite(decision.confidence)
-    ? Math.max(0, Math.min(1, decision.confidence))
-    : undefined;
+/** Project one decision onto the card's view model. */
+export function toReviewDecisionItem(decision: FactoryDecision): ReviewDecisionItem {
   const createdAtMs = Date.parse(decision.createdAt);
-  const arena = isArenaDecision(decision);
-  const bodyPlainText = segmentsToPlainText(decision.body);
+  const previewFields: QuestionnairePreviewFields = {
+    ...(decision.preview !== undefined ? { preview: decision.preview } : {}),
+    ...(decision.previewHtml !== undefined ? { previewHtml: decision.previewHtml } : {}),
+    ...(decision.previewImage !== undefined ? { previewImage: decision.previewImage } : {}),
+    ...(decision.previewVideo !== undefined ? { previewVideo: decision.previewVideo } : {}),
+    ...(decision.previewMermaid !== undefined ? { previewMermaid: decision.previewMermaid } : {}),
+  };
+  const whatChanged = textOf(decision.whatChanged, textOf(decision.impact.headline, "Decision needed"));
+  const whyBlocked = textOf(decision.whyBlocked, textOf(decision.impact.detail, "The lane is waiting on your decision."));
+  const recommendation = textOf(decision.recommendation, "Review the brief and answer the questionnaire.");
+  const questions = decision.questions.length > 0
+    ? decision.questions
+    : [{
+      header: "Decision",
+      question: whatChanged,
+      multiSelect: false,
+      options: decision.options.map((option) => ({
+        label: option.label,
+        ...(option.description !== undefined ? { description: option.description } : {}),
+        ...(option.preview !== undefined ? { preview: option.preview } : {}),
+        ...(option.previewHtml !== undefined ? { previewHtml: option.previewHtml } : {}),
+        ...(option.previewImage !== undefined ? { previewImage: option.previewImage } : {}),
+        ...(option.previewVideo !== undefined ? { previewVideo: option.previewVideo } : {}),
+        ...(option.previewMermaid !== undefined ? { previewMermaid: option.previewMermaid } : {}),
+      })),
+      input: "options" as const,
+    }];
+  const { project, lane, stage, loop } = decision.header;
   return {
     id: decision.id,
     laneId: decision.laneId,
-    title: decision.impact.headline.trim() || decisionHeader(decision),
-    agent: deriveAgent(decision),
-    model: decision.model?.trim() ?? "",
-    type: deriveType(decision),
-    risk,
-    confidence,
-    unsure: confidence !== undefined && confidence < lowConfidence,
-    createdAtMs: Number.isFinite(createdAtMs) ? createdAtMs : 0,
-    headerLabel: decisionHeader(decision),
-    reasoning: (decision.reasoning?.trim() || decision.impact.detail.trim()),
-    recommendation: decision.recommendation?.trim() ?? "",
-    fields: decision.fields ?? [],
-    bodyLabel: decision.bodyLabel?.trim() ?? "",
-    body: decision.body,
-    bodyPlainText,
-    format: decision.format === "code" ? "code" : "text",
-    files: decision.files ?? [],
-    steps: decision.steps ?? [],
-    sources: decision.sources ?? [],
-    evidence: decisionEvidence(decision).filter((item) => !(arena && item.kind === "arena-option")),
-    options: decisionOptions(decision),
-    arena,
-    freeText: decision.freeText !== false,
-    flags: collectReviewFlags(decision),
+    title: textOf(decision.impact.headline, whatChanged),
+    headerLabel: `${project} · ${lane} · ${stage} · loop ${loop}`,
+    whatChanged,
+    whyBlocked,
+    recommendation,
+    questions,
+    options: decision.options,
+    previewFields,
     decision,
+    createdAtMs: Number.isFinite(createdAtMs) ? createdAtMs : 0,
   };
 }
 
-/** Sort Review Center items by risk (high → medium → low), then oldest first. */
-export function sortReviewItems(items: readonly ReviewCenterItem[]): readonly ReviewCenterItem[] {
-  return [...items].sort((left, right) => {
-    const byRisk = RISK_ORDER[left.risk] - RISK_ORDER[right.risk];
-    if (byRisk !== 0) return byRisk;
-    const byAge = left.createdAtMs - right.createdAtMs;
-    if (byAge !== 0) return byAge;
-    return left.id.localeCompare(right.id);
-  });
+/** Open decisions only, in the queue's order: priority high to low, then oldest first, id breaking a tie. */
+export function queueDecisionItems(decisions: readonly FactoryDecision[]): readonly ReviewDecisionItem[] {
+  return decisions
+    .filter((decision) => decision.status === "open")
+    .map((decision) => toReviewDecisionItem(decision))
+    .sort((left, right) => {
+      const byPriority = right.decision.priority - left.decision.priority;
+      if (byPriority !== 0) return byPriority;
+      const byAge = left.createdAtMs - right.createdAtMs;
+      if (byAge !== 0) return byAge;
+      return left.id.localeCompare(right.id);
+    });
 }
 
-/** Filter Review Center items by the active queue tab. */
+/** The proof fields an option carries, if any. */
+export function optionPreviewFields(option: Pick<FactoryDecisionOption, "preview" | "previewHtml" | "previewImage" | "previewVideo" | "previewMermaid"> | undefined): QuestionnairePreviewFields {
+  if (!option) return {};
+  return {
+    ...(option.preview !== undefined ? { preview: option.preview } : {}),
+    ...(option.previewHtml !== undefined ? { previewHtml: option.previewHtml } : {}),
+    ...(option.previewImage !== undefined ? { previewImage: option.previewImage } : {}),
+    ...(option.previewVideo !== undefined ? { previewVideo: option.previewVideo } : {}),
+    ...(option.previewMermaid !== undefined ? { previewMermaid: option.previewMermaid } : {}),
+  };
+}
+
+/** The questionnaire prompt the shared `<hui-questionnaire-card>` draws for one decision. */
+export function decisionQuestionnaire(item: Pick<ReviewDecisionItem, "id" | "title" | "questions" | "options">): {
+  id: string;
+  method: "questionnaire";
+  title: string;
+  questions: QuestionnaireQuestion[];
+} {
+  const questions: QuestionnaireQuestion[] = item.questions.map((question) => {
+    const options = question.options.map((option) => {
+      const decisionOption = item.options.find((each) => each.label === option.label);
+      const own = optionPreviewFields(option);
+      const inherited = optionPreviewFields(decisionOption);
+      const fields = Object.keys(own).length > 0 ? own : inherited;
+      return {
+        label: option.label,
+        description: option.description ?? decisionOption?.description ?? decisionOption?.consequence ?? "",
+        ...fields,
+      };
+    });
+    // The recommended option leads its options question, as the Decision Inbox contract says.
+    if (question.input === "options") {
+      const rank = (label: string) => item.options.find((option) => option.label === label)?.recommended === true ? 0 : 1;
+      options.sort((left, right) => rank(left.label) - rank(right.label));
+    }
+    return {
+      header: question.header,
+      question: question.question,
+      multiSelect: question.multiSelect,
+      input: question.input,
+      options,
+      ...(question.min !== undefined ? { min: question.min } : {}),
+      ...(question.max !== undefined ? { max: question.max } : {}),
+      ...(question.step !== undefined ? { step: question.step } : {}),
+      ...(question.unit !== undefined ? { unit: question.unit } : {}),
+      ...(question.placeholder !== undefined ? { placeholder: question.placeholder } : {}),
+    };
+  });
+  return {
+    id: `factory-decision-${item.id}`,
+    method: "questionnaire",
+    title: questions[0]?.question ?? item.title,
+    questions,
+  };
+}
+
+/** The option id a single-question reply names, when its first selected label matches exactly one decision option. */
+export function optionIdForReplies(
+  decision: Pick<FactoryDecision, "questions" | "options">,
+  replies: readonly DecisionReply[],
+): string | undefined {
+  if (decision.questions.length !== 1) return undefined;
+  const first = decision.questions[0]!;
+  if (first.input !== "options" || first.multiSelect) return undefined;
+  const label = replies[0]?.selected.find((value) => value.trim() !== "");
+  if (label === undefined) return undefined;
+  const matches = decision.options.filter((option) => option.label === label);
+  return matches.length === 1 ? matches[0]!.id : undefined;
+}
+
 /** The selection a deep link asks for: the focused item when it is among the visible ones, else the current selection. */
 export function focusedReviewSelection(visible: readonly { id: string }[], focusId: string, current: string): string {
   const target = focusId.trim();
   return target && visible.some((item) => item.id === target) ? target : current;
 }
 
-export function filterReviewItems(items: readonly ReviewCenterItem[], filter: ReviewFilter): readonly ReviewCenterItem[] {
-  switch (filter) {
-    case "high": return items.filter((item) => item.risk === "high");
-    case "unsure": return items.filter((item) => item.unsure);
-    case "all": return items;
-  }
+/**
+ * The structured answer payload for one card's replies: entries in question order with the labels picked and any
+ * typed text, plus the matching option id when a one-question options card picked one.
+ */
+export function buildDecisionAnswer(
+  decision: Pick<FactoryDecision, "questions" | "options">,
+  replies: readonly DecisionReply[],
+): ReviewCommitAnswer | undefined {
+  const answers: FactoryDecisionAnswerEntry[] = [];
+  decision.questions.forEach((question, index) => {
+    const reply = replies[index];
+    if (!reply) return;
+    const selected = reply.selected.map((label) => label.trim()).filter((label) => label !== "");
+    const custom = reply.custom?.trim() ?? "";
+    if (selected.length === 0 && custom === "") return;
+    answers.push({
+      header: question.header,
+      selected,
+      ...(custom !== "" ? { custom } : {}),
+    });
+  });
+  if (answers.length === 0) return undefined;
+  const optionId = optionIdForReplies(decision, replies);
+  return { ...(optionId !== undefined ? { optionId } : {}), answers };
 }
 
-/** SLA tone for a waiting duration: amber at 75% of SLA, red past 100%. */
-export function reviewSlaTone(ageMs: number, slaMs = REVIEW_SLA_MS): ReviewSlaTone {
-  if (!Number.isFinite(ageMs) || ageMs <= 0 || slaMs <= 0) return "ok";
-  if (ageMs >= slaMs) return "danger";
-  if (ageMs >= slaMs * 0.75) return "warn";
-  return "ok";
-}
-
-/** Short waiting age label like `<1m`, `4m`, `28m`, `2h`. */
-export function formatWaitAge(ageMs: number): string {
-  if (!Number.isFinite(ageMs) || ageMs < 60_000) return "<1m";
-  const minutes = Math.floor(ageMs / 60_000);
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) {
-    const rem = minutes % 60;
-    return rem > 0 ? `${hours}h ${rem}m` : `${hours}h`;
-  }
-  return `${Math.floor(hours / 24)}d`;
+/**
+ * The answer payload picking one known option by id, used by the Agent Lanes waiting popover. Only a single-question
+ * options card echoes the pick as a structured answer; a multi-question card records the option id alone, never a
+ * synthesized first-question reply the operator did not give.
+ */
+export function buildDecisionOptionAnswer(
+  decision: Pick<FactoryDecision, "questions" | "options">,
+  optionId: string,
+): ReviewCommitAnswer | undefined {
+  const option = decision.options.find((each) => each.id === optionId);
+  if (!option) return undefined;
+  const first = decision.questions[0];
+  if (decision.questions.length !== 1 || !first || first.input !== "options" || first.multiSelect) return { optionId: option.id };
+  return {
+    optionId: option.id,
+    answers: [{ header: first.header, selected: [option.label] }],
+  };
 }
 
 const REJECT_PATTERN = /\b(reject|deny|abort|close|stop|cancel|decline|no)\b/iu;
 const APPROVE_PATTERN = /\b(approve|accept|continue|proceed|merge|retry|confirm|go|yes)\b/iu;
 
-/** Choose the option corresponding to Approve (`A`). */
-export function primaryApproveOption(decision: FactoryDecision): FactoryDecisionOption | undefined {
-  const options = decisionOptions(decision);
+/** Choose the option corresponding to Approve on the Agent Lanes popover. */
+export function primaryApproveOption(decision: Pick<FactoryDecision, "options">): FactoryDecisionOption | undefined {
+  const options = decision.options;
   if (!options.length) return undefined;
-  return options.find((opt) => opt.recommended && !REJECT_PATTERN.test(`${opt.id} ${opt.label}`))
-    ?? options.find((opt) => APPROVE_PATTERN.test(`${opt.id} ${opt.label}`))
+  return options.find((option) => option.recommended && !REJECT_PATTERN.test(`${option.id} ${option.label}`))
+    ?? options.find((option) => APPROVE_PATTERN.test(`${option.id} ${option.label}`))
     ?? options[0];
 }
 
-/** Choose the option corresponding to Reject (`R`). */
-export function primaryRejectOption(decision: FactoryDecision): FactoryDecisionOption | undefined {
-  const options = decisionOptions(decision);
+/** Choose the option corresponding to Reject on the Agent Lanes popover. */
+export function primaryRejectOption(decision: Pick<FactoryDecision, "options">): FactoryDecisionOption | undefined {
   const approve = primaryApproveOption(decision);
-  return options.find((opt) => opt.id !== approve?.id && REJECT_PATTERN.test(`${opt.id} ${opt.label}`))
-    ?? options.find((opt) => opt.id !== approve?.id);
-}
-
-/** Build the gateway answer payload for Approve (with optional edited text). */
-export function buildApproveAnswer(decision: FactoryDecision, editedText?: string): { optionId?: string; text?: string } {
-  const option = primaryApproveOption(decision);
-  const text = editedText?.trim();
-  return {
-    ...(option ? { optionId: option.id } : {}),
-    ...(text ? { text } : !option ? { text: "Approved" } : {}),
-  };
-}
-
-/** Build the gateway answer payload for Reject with a chosen reason and optional note. */
-export function buildRejectAnswer(decision: FactoryDecision, reason: string, note?: string): { optionId?: string; text?: string } {
-  const option = primaryRejectOption(decision);
-  const detail = [reason.trim(), note?.trim() ?? ""].filter(Boolean).join(": ");
-  return {
-    ...(option ? { optionId: option.id } : {}),
-    text: detail ? `Rejected (${detail})` : "Rejected",
-  };
-}
-
-/** Parse a unified diff string into numbered lines for Review Center code previews. */
-export function parseUnifiedDiffLines(diff: string, startLine = 1): readonly ParsedDiffLine[] {
-  const lines = diff.split(/\r?\n/u);
-  const parsed: ParsedDiffLine[] = [];
-  let lineNo = Math.max(1, Math.trunc(startLine));
-  for (const raw of lines) {
-    if (raw.startsWith("@@")) {
-      const match = /\+(\d+)/u.exec(raw);
-      if (match) lineNo = Math.max(1, Number.parseInt(match[1]!, 10));
-      parsed.push({ kind: "hunk", lineNo: undefined, text: raw });
-      continue;
-    }
-    if (raw.startsWith("+") && !raw.startsWith("+++")) {
-      parsed.push({ kind: "add", lineNo, text: raw.slice(1) });
-      lineNo += 1;
-      continue;
-    }
-    if (raw.startsWith("-") && !raw.startsWith("---")) {
-      parsed.push({ kind: "del", lineNo, text: raw.slice(1) });
-      continue;
-    }
-    parsed.push({ kind: "ctx", lineNo, text: raw.startsWith(" ") ? raw.slice(1) : raw });
-    lineNo += 1;
-  }
-  return parsed;
+  return decision.options.find((option) => option.id !== approve?.id && REJECT_PATTERN.test(`${option.id} ${option.label}`))
+    ?? decision.options.find((option) => option.id !== approve?.id);
 }

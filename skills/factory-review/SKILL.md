@@ -55,6 +55,10 @@ The model family of the reviewer is not a rule: the Leader routes this node in
 Factory settings, per node, and the pipeline decides nothing about which model
 should review which.
 
+## Asking the operator
+
+When you raise a Decision Inbox card with `factory_escalate`, always supply the strict three-part brief — `whatChanged`, `whyBlocked` and `recommendation` — and keep `questions` as small as possible, ideally 1, to spare the operator's attention. A card whose options carry a GitHub action (`action: "mark-ready"` or `"merge"`) or an `abort` option takes exactly one question: `input: "options"`, no multi-select, and its option labels matching the card's options in order.
+
 ## Review the diff
 
 1. Read the full diff against the base, then the files it touches as they now

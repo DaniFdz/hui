@@ -1,6 +1,6 @@
 /** Generated from docs/api.schema.json by scripts/api-schema.ts. Do not edit. */
 
-export type FactoryAnswerDecisionRequest = { "optionId"?: string; "text"?: string; "requestId"?: string; };
+export type FactoryAnswerDecisionRequest = { "answers"?: Array<FactoryDecisionAnswerEntry>; "optionId"?: string; "text"?: string; "requestId"?: string; };
 
 export type FactoryAnswerDecisionResponse = { "decision": FactoryDecision; "lane": FactoryLane; "delivery"?: FactoryDecisionAnswerDelivery; "action"?: FactoryDecisionActionOutcome; };
 
@@ -40,15 +40,15 @@ export type FactoryCrewResponse = { "lanes": Array<FactoryCrewLane>; "counts": {
 
 export type FactoryCrewSubagent = { "id": string; "laneId": string; "stage": string; "role": string; "attempt": number; "visits": number; "route"?: string; "model"?: string; "label"?: string; "brief"?: string; "returned"?: string; "sessionId"?: string; "status": ("pending") | ("running") | ("waiting_decision") | ("passed") | ("failed"); "elapsedMs"?: number; "context"?: FactoryCrewContextWindow; };
 
-export type FactoryDecision = { "id": string; "laneId": string; "stageId": string; "loop": number; "kind": ("approval") | ("review") | ("escalation") | ("question"); "priority": number; "risk"?: FactoryDecisionRisk; "confidence"?: number; "type"?: string; "agent"?: string; "model"?: string; "reasoning"?: string; "fields"?: Array<FactoryReviewField>; "bodyLabel"?: string; "body"?: (string) | (Array<FactoryReviewSegment>); "format"?: ("text") | ("code"); "files"?: Array<FactoryReviewFile>; "steps"?: Array<FactoryReviewStep>; "sources"?: Array<string>; "header": FactoryDecisionHeader; "impact": FactoryDecisionImpact; "evidence": Array<FactoryDecisionEvidence>; "recommendation"?: string; "options": Array<FactoryDecisionOption>; "freeText"?: boolean; "status": ("open") | ("answered") | ("dismissed"); "answer"?: FactoryDecisionAnswer; "createdAt": string; "answeredAt"?: string; };
+export type FactoryDecision = { "id": string; "laneId": string; "stageId": string; "loop": number; "kind": ("approval") | ("review") | ("escalation") | ("question"); "priority": number; "risk"?: FactoryDecisionRisk; "type"?: string; "agent"?: string; "model"?: string; "reasoning"?: string; "bodyLabel"?: string; "body"?: string; "format"?: ("text") | ("code"); "files"?: Array<FactoryReviewFile>; "header": FactoryDecisionHeader; "impact": FactoryDecisionImpact; "whatChanged": string; "whyBlocked": string; "recommendation": string; "preview"?: string; "previewHtml"?: string; "previewImage"?: string; "previewVideo"?: string; "previewMermaid"?: string; "questions": Array<FactoryDecisionQuestion>; "options": Array<FactoryDecisionOption>; "freeText"?: boolean; "status": ("open") | ("answered") | ("dismissed"); "answer"?: FactoryDecisionAnswer; "createdAt": string; "answeredAt"?: string; };
 
 export type FactoryDecisionActionOutcome = { "action": ("mark-ready") | ("merge"); "ok": boolean; "prUrl"?: string; "pullRequest"?: string; "state"?: string; "draft"?: boolean; "merged"?: boolean; "error"?: string; };
 
-export type FactoryDecisionAnswer = { "optionId"?: string; "text"?: string; "answeredAt": string; "requestId"?: string; };
+export type FactoryDecisionAnswer = { "answers"?: Array<FactoryDecisionAnswerEntry>; "optionId"?: string; "text"?: string; "answeredAt": string; "requestId"?: string; };
 
 export type FactoryDecisionAnswerDelivery = { "delivered": boolean; "sessionId"?: string; "error"?: string; };
 
-export type FactoryDecisionEvidence = { "kind": ("diff") | ("screenshot") | ("arena-option") | ("preview"); "label": string; "summary"?: string; "href"?: string; "path"?: string; "optionId"?: string; "recommended"?: boolean; };
+export type FactoryDecisionAnswerEntry = { "header": string; "selected": Array<string>; "custom"?: string; };
 
 export type FactoryDecisionHeader = { "project": string; "lane": string; "stage": string; "loop": number; };
 
@@ -56,7 +56,11 @@ export type FactoryDecisionImpact = { "headline": string; "detail": string; };
 
 export type FactoryDecisionListResponse = { "decisions": Array<FactoryDecision>; };
 
-export type FactoryDecisionOption = { "id": string; "label": string; "description"?: string; "consequence"?: string; "recommended"?: boolean; "action"?: ("mark-ready") | ("merge"); "previewHtml"?: string; "metrics"?: Record<string, (string) | (number)>; "diffSize"?: string; "openRisk"?: string; "artifactIds"?: Array<string>; };
+export type FactoryDecisionOption = { "id": string; "label": string; "description"?: string; "consequence"?: string; "recommended"?: boolean; "action"?: ("mark-ready") | ("merge"); "preview"?: string; "previewHtml"?: string; "previewImage"?: string; "previewVideo"?: string; "previewMermaid"?: string; "metrics"?: Record<string, (string) | (number)>; "diffSize"?: string; "openRisk"?: string; "artifactIds"?: Array<string>; };
+
+export type FactoryDecisionQuestion = { "header": string; "question": string; "multiSelect": boolean; "options": Array<FactoryQuestionOption>; "input": FactoryDecisionQuestionInput; "min"?: number; "max"?: number; "step"?: number; "unit"?: string; "placeholder"?: string; };
+
+export type FactoryDecisionQuestionInput = ("options") | ("slider") | ("text");
 
 export type FactoryDecisionRisk = ("high") | ("medium") | ("low");
 
@@ -128,17 +132,9 @@ export type FactoryPipelineListResponse = { "pipelines": Array<FactoryPipelineIn
 
 export type FactoryProjectMemoryResponse = { "repo": string; "text": string; "bytes": number; "updatedAt": string; };
 
-export type FactoryReviewField = { "label": string; "value": (string) | (Array<FactoryReviewSegment>); };
+export type FactoryQuestionOption = { "label": string; "description"?: string; "preview"?: string; "previewHtml"?: string; "previewImage"?: string; "previewVideo"?: string; "previewMermaid"?: string; };
 
-export type FactoryReviewFile = { "path": string; "added"?: number; "removed"?: number; "diff"?: string; "start"?: number; "flags"?: Array<FactoryReviewFileFlag>; };
-
-export type FactoryReviewFileFlag = { "line": number; "text"?: string; "note": string; "source"?: string; };
-
-export type FactoryReviewFlag = { "text": string; "note": string; "source"?: string; };
-
-export type FactoryReviewSegment = (string) | (FactoryReviewFlag);
-
-export type FactoryReviewStep = { "title": string; "tool"?: string; "detail"?: string; "flag"?: FactoryReviewFlag; };
+export type FactoryReviewFile = { "path": string; "added"?: number; "removed"?: number; "diff"?: string; "start"?: number; };
 
 export type FactorySelectWorkerRequest = { "pool"?: string; "pipeline"?: string; "group"?: string; "cwd"?: string; };
 

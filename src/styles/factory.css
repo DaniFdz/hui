@@ -2972,9 +2972,13 @@
 .factory-al__decision-headline { margin: 0; color: var(--text-strong); font-size: 12.5px; font-weight: 600; line-height: 1.4; }
 .factory-al__decision-detail,
 .factory-al__decision-reco,
-.factory-al__decision-answer { margin: 0; font-size: 12px; line-height: 1.45; color: var(--text); }
+.factory-al__decision-answer { margin: 0; font-size: 12px; line-height: 1.45; color: var(--text); display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
 .factory-al__decision-reco strong,
 .factory-al__decision-answer strong { color: var(--muted); font-weight: 600; margin-right: 4px; }
+.factory-al__decision-answers { flex-basis: 100%; display: grid; gap: 2px; margin: 0; }
+.factory-al__decision-answers > div { display: flex; gap: 6px; }
+.factory-al__decision-answers dt { color: var(--muted); font-weight: 600; }
+.factory-al__decision-answers dd { margin: 0; }
 .factory-al__attempt {
   padding: 11px 13px;
   gap: 6px 10px;
@@ -4220,3 +4224,145 @@
   }
 }
 
+
+/* ── Questionnaire-backed Decisions card ────────────────────────────────── */
+
+.factory-decisions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.factory-decisions__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.factory-decisions__bar-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.factory-decisions__title {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: calc(15px * var(--control-ui-text-scale, 1));
+  font-weight: 650;
+}
+
+.factory-decisions__stepper {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.factory-decisions__position {
+  min-width: 3.4em;
+  color: var(--muted);
+  font-size: var(--control-ui-text-sm, 13px);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.factory-decisions__undo {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border));
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  color: var(--text);
+  font-size: var(--control-ui-text-sm, 13px);
+  max-width: 100%;
+}
+
+.factory-decisions__undo-copy { min-width: 0; overflow-wrap: anywhere; }
+
+.factory-decisions__empty {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface, var(--card, var(--bg)));
+  color: var(--muted);
+  font-size: var(--control-ui-text-sm, 13px);
+}
+
+.factory-decisions__empty p { margin: 0; }
+
+.factory-decisions--single .factory-decision { border: 0; padding: 0; background: transparent; }
+
+.factory-decision__heading { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+
+.factory-decision__title {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: calc(15px * var(--control-ui-text-scale, 1));
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.factory-decision__meta {
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--control-ui-text-xs, 11.5px);
+  overflow-wrap: anywhere;
+}
+
+.factory-decision__lane-link { flex: none; }
+
+.factory-decision__brief {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  min-width: 0;
+}
+
+.factory-decision__brief-part {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--bg);
+}
+
+.factory-decision__brief-part dt {
+  margin: 0 0 3px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.factory-decision__brief-part dd {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--control-ui-text-sm, 13px);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.factory-decision__questionnaire { min-width: 0; }
+
+.factory-decision__questionnaire hui-questionnaire-card {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 760px) {
+  .factory-decision__brief { grid-template-columns: minmax(0, 1fr); }
+}

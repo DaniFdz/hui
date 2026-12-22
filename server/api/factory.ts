@@ -365,17 +365,45 @@ export const FactoryArtifact = Type.Object({
 }, { $id: "FactoryArtifact" });
 export type FactoryArtifact = Static<typeof FactoryArtifact>;
 
-/** One piece of evidence behind a decision: a diff, a screenshot, an arena option or a preview link. */
-export const FactoryDecisionEvidence = Type.Object({
-  kind: Type.Union([Type.Literal("diff"), Type.Literal("screenshot"), Type.Literal("arena-option"), Type.Literal("preview")]),
+/** One preview option a question offers: its label, description and optional proof. */
+export const FactoryQuestionOption = Type.Object({
   label: Type.String(),
-  summary: Type.Optional(Type.String()),
-  href: Type.Optional(Type.String()),
-  path: Type.Optional(Type.String()),
-  optionId: Type.Optional(Type.String()),
-  recommended: Type.Optional(Type.Boolean()),
-}, { $id: "FactoryDecisionEvidence" });
-export type FactoryDecisionEvidence = Static<typeof FactoryDecisionEvidence>;
+  description: Type.Optional(Type.String()),
+  /** Markdown proof shown beside the question. */
+  preview: Type.Optional(Type.String()),
+  /** A self-contained HTML fragment drawn in the widget sandbox. */
+  previewHtml: Type.Optional(Type.String()),
+  /** A screenshot or image, drawn zoomable. */
+  previewImage: Type.Optional(Type.String()),
+  /** A video, playable inline. */
+  previewVideo: Type.Optional(Type.String()),
+  /** Mermaid diagram source, drawn as a graph. */
+  previewMermaid: Type.Optional(Type.String()),
+}, { $id: "FactoryQuestionOption" });
+export type FactoryQuestionOption = Static<typeof FactoryQuestionOption>;
+
+/** How one question takes its answer: options (radios or checkboxes), a slider or a long text. */
+export const FactoryDecisionQuestionInput = Type.Union([
+  Type.Literal("options"), Type.Literal("slider"), Type.Literal("text"),
+], { $id: "FactoryDecisionQuestionInput" });
+export type FactoryDecisionQuestionInput = Static<typeof FactoryDecisionQuestionInput>;
+
+/** One stepped question of a decision's questionnaire. */
+export const FactoryDecisionQuestion = Type.Object({
+  header: Type.String(),
+  question: Type.String(),
+  multiSelect: Type.Boolean(),
+  options: Type.Array(FactoryQuestionOption),
+  input: FactoryDecisionQuestionInput,
+  /** A slider's range, step and unit. */
+  min: Type.Optional(Type.Number()),
+  max: Type.Optional(Type.Number()),
+  step: Type.Optional(Type.Number()),
+  unit: Type.Optional(Type.String()),
+  /** A long-text field's prompt. */
+  placeholder: Type.Optional(Type.String()),
+}, { $id: "FactoryDecisionQuestion" });
+export type FactoryDecisionQuestion = Static<typeof FactoryDecisionQuestion>;
 
 /** One answer the operator may give a decision. */
 export const FactoryDecisionOption = Type.Object({
@@ -387,8 +415,16 @@ export const FactoryDecisionOption = Type.Object({
   /** The GitHub action answering this option runs on the lane's pull request: mark it ready for review, or mark it
    * ready and merge it. */
   action: Type.Optional(Type.Union([Type.Literal("mark-ready"), Type.Literal("merge")])),
-  /** A tier 2 option's own rendered proof, as a self-contained HTML fragment. */
+  /** Markdown proof shown when this option is hovered, focused or selected. */
+  preview: Type.Optional(Type.String()),
+  /** A self-contained HTML fragment drawn in the widget sandbox. */
   previewHtml: Type.Optional(Type.String()),
+  /** A screenshot or image, drawn zoomable. */
+  previewImage: Type.Optional(Type.String()),
+  /** A video, playable inline. */
+  previewVideo: Type.Optional(Type.String()),
+  /** Mermaid diagram source, drawn as a graph. */
+  previewMermaid: Type.Optional(Type.String()),
   /** The numbers that tell this option apart from its siblings. */
   metrics: Type.Optional(Type.Record(Type.String(), Type.Union([Type.String(), Type.Number()]))),
   /** How much diff the option costs. */
@@ -416,8 +452,17 @@ export const FactoryDecisionImpact = Type.Object({
 }, { $id: "FactoryDecisionImpact" });
 export type FactoryDecisionImpact = Static<typeof FactoryDecisionImpact>;
 
+/** One question's recorded answer: the selected labels and any typed text. */
+export const FactoryDecisionAnswerEntry = Type.Object({
+  header: Type.String(),
+  selected: Type.Array(Type.String()),
+  custom: Type.Optional(Type.String()),
+}, { $id: "FactoryDecisionAnswerEntry" });
+export type FactoryDecisionAnswerEntry = Static<typeof FactoryDecisionAnswerEntry>;
+
 /** What answering a decision says. A resend of the same `requestId` or the same choice is idempotent. */
 export const FactoryDecisionAnswer = Type.Object({
+  answers: Type.Optional(Type.Array(FactoryDecisionAnswerEntry)),
   optionId: Type.Optional(Type.String()),
   text: Type.Optional(Type.String()),
   answeredAt: Type.String(),
@@ -425,59 +470,21 @@ export const FactoryDecisionAnswer = Type.Object({
 }, { $id: "FactoryDecisionAnswer" });
 export type FactoryDecisionAnswer = Static<typeof FactoryDecisionAnswer>;
 
-/** Risk level carried by a Review Center item. */
+/** Risk level carried by a decision card. */
 export const FactoryDecisionRisk = Type.Union([
   Type.Literal("high"), Type.Literal("medium"), Type.Literal("low"),
 ], { $id: "FactoryDecisionRisk" });
 export type FactoryDecisionRisk = Static<typeof FactoryDecisionRisk>;
 
-/** One flagged span inside a proposal's field or body text, carrying the agent's own uncertainty note. */
-export const FactoryReviewFlag = Type.Object({
-  text: Type.String(),
-  note: Type.String(),
-  source: Type.Optional(Type.String()),
-}, { $id: "FactoryReviewFlag" });
-export type FactoryReviewFlag = Static<typeof FactoryReviewFlag>;
-
-/** One segment of proposal text: plain string or a flagged span with an agent note. */
-export const FactoryReviewSegment = Type.Union([Type.String(), FactoryReviewFlag], { $id: "FactoryReviewSegment" });
-export type FactoryReviewSegment = Static<typeof FactoryReviewSegment>;
-
-/** One key/value field on a Review Center item. */
-export const FactoryReviewField = Type.Object({
-  label: Type.String(),
-  value: Type.Union([Type.String(), Type.Array(FactoryReviewSegment)]),
-}, { $id: "FactoryReviewField" });
-export type FactoryReviewField = Static<typeof FactoryReviewField>;
-
-/** One flagged line inside a code-change diff. */
-export const FactoryReviewFileFlag = Type.Object({
-  line: Type.Number(),
-  text: Type.Optional(Type.String()),
-  note: Type.String(),
-  source: Type.Optional(Type.String()),
-}, { $id: "FactoryReviewFileFlag" });
-export type FactoryReviewFileFlag = Static<typeof FactoryReviewFileFlag>;
-
-/** One changed file with unified diff lines on a Review Center item. */
+/** One changed file with unified diff lines on a decision card. */
 export const FactoryReviewFile = Type.Object({
   path: Type.String(),
   added: Type.Optional(Type.Number()),
   removed: Type.Optional(Type.Number()),
   diff: Type.Optional(Type.String()),
   start: Type.Optional(Type.Number()),
-  flags: Type.Optional(Type.Array(FactoryReviewFileFlag)),
 }, { $id: "FactoryReviewFile" });
 export type FactoryReviewFile = Static<typeof FactoryReviewFile>;
-
-/** One numbered step of a proposed plan on a Review Center item. */
-export const FactoryReviewStep = Type.Object({
-  title: Type.String(),
-  tool: Type.Optional(Type.String()),
-  detail: Type.Optional(Type.String()),
-  flag: Type.Optional(FactoryReviewFlag),
-}, { $id: "FactoryReviewStep" });
-export type FactoryReviewStep = Static<typeof FactoryReviewStep>;
 
 /** A card waiting for the operator: an approval, a review, an escalation or a question. */
 export const FactoryDecision = Type.Object({
@@ -487,24 +494,32 @@ export const FactoryDecision = Type.Object({
   loop: Type.Number(),
   kind: Type.Union([Type.Literal("approval"), Type.Literal("review"), Type.Literal("escalation"), Type.Literal("question")]),
   priority: Type.Number(),
-  /** Optional Review Center metadata; views derive defaults from priority/kind/impact when omitted. */
   risk: Type.Optional(FactoryDecisionRisk),
-  confidence: Type.Optional(Type.Number()),
   type: Type.Optional(Type.String()),
   agent: Type.Optional(Type.String()),
   model: Type.Optional(Type.String()),
   reasoning: Type.Optional(Type.String()),
-  fields: Type.Optional(Type.Array(FactoryReviewField)),
   bodyLabel: Type.Optional(Type.String()),
-  body: Type.Optional(Type.Union([Type.String(), Type.Array(FactoryReviewSegment)])),
+  body: Type.Optional(Type.String()),
   format: Type.Optional(Type.Union([Type.Literal("text"), Type.Literal("code")])),
   files: Type.Optional(Type.Array(FactoryReviewFile)),
-  steps: Type.Optional(Type.Array(FactoryReviewStep)),
-  sources: Type.Optional(Type.Array(Type.String())),
   header: FactoryDecisionHeader,
   impact: FactoryDecisionImpact,
-  evidence: Type.Array(FactoryDecisionEvidence),
-  recommendation: Type.Optional(Type.String()),
+  /** What changed: the first part of the agent's brief, shown above the questionnaire. */
+  whatChanged: Type.String(),
+  /** Why the lane is blocked: the second part of the brief. */
+  whyBlocked: Type.String(),
+  /** The agent's recommended choice: the third part of the brief. */
+  recommendation: Type.String(),
+  /** Decision-level shared proof shown by default beside the questionnaire. */
+  preview: Type.Optional(Type.String()),
+  previewHtml: Type.Optional(Type.String()),
+  previewImage: Type.Optional(Type.String()),
+  previewVideo: Type.Optional(Type.String()),
+  previewMermaid: Type.Optional(Type.String()),
+  /** The 1-8 stepped questions the operator answers. */
+  questions: Type.Array(FactoryDecisionQuestion),
+  /** The options an answer may pick, for a one-question card. */
   options: Type.Array(FactoryDecisionOption),
   /** Whether the operator may type an answer as well as choose an option. */
   freeText: Type.Optional(Type.Boolean()),
@@ -706,6 +721,8 @@ export const FactoryCloseLaneResponse = Type.Object({
 export type FactoryCloseLaneResponse = Static<typeof FactoryCloseLaneResponse>;
 
 export const FactoryAnswerDecisionRequest = Type.Object({
+  /** Structured answers, index-aligned with the card's questions. */
+  answers: Type.Optional(Type.Array(FactoryDecisionAnswerEntry)),
   optionId: Type.Optional(Type.String()),
   text: Type.Optional(Type.String()),
   /** The client request that answered: a resend of it is answered with the first outcome. */

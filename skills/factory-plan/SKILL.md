@@ -37,6 +37,10 @@ records its verdict in the lane ledger. Never write a verdict into
 from inside your work to bubble a question to the Leader; otherwise say it in
 `report.md` and set `status: blocked` with `blocked_by`.
 
+## Asking the operator
+
+When you raise a Decision Inbox card with `factory_escalate`, always supply the strict three-part brief — `whatChanged`, `whyBlocked` and `recommendation` — and keep `questions` as small as possible, ideally 1, to spare the operator's attention. A card whose options carry a GitHub action (`action: "mark-ready"` or `"merge"`) or an `abort` option takes exactly one question: `input: "options"`, no multi-select, and its option labels matching the card's options in order.
+
 ## What you read
 
 1. The lane's spec, named in your brief. It is the request; everything else is

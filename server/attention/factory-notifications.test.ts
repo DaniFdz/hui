@@ -13,7 +13,10 @@ const lane = (id: string, title: string): FactoryLane => ({ id, title, group: "E
 const decision = (id: string, laneId: string, headline: string): FactoryDecision => ({
   id, laneId, stageId: "impl", loop: 0, kind: "approval", priority: 1,
   header: { project: "E2E", lane: "Ship the inbox", stage: "impl", loop: 0 },
-  impact: { headline, detail: "More detail." }, evidence: [], options: [], status: "open", createdAt: "2026-06-01T09:00:00.000Z",
+  impact: { headline, detail: "More detail." },
+  whatChanged: "What changed.", whyBlocked: "Why blocked.", recommendation: "Approve the launch.",
+  questions: [{ header: "Decision", question: headline, multiSelect: false, input: "options", options: [{ label: "Approve" }] }],
+  options: [], status: "open", createdAt: "2026-06-01T09:00:00.000Z",
 });
 
 const update = (events: FactoryEvent[], lanes: FactoryLane[] = [lane("lane-1", "Ship the inbox")]): Pick<FactoryStoreUpdate, "state" | "events"> => ({

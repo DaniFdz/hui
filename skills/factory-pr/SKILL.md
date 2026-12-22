@@ -40,6 +40,10 @@ You finish by writing two files in your run directory:
 The verdict is the Leader's, in the lane ledger. Never write one into
 `state.yaml`.
 
+## Asking the operator
+
+When you raise a Decision Inbox card with `factory_escalate`, always supply the strict three-part brief — `whatChanged`, `whyBlocked` and `recommendation` — and keep `questions` as small as possible, ideally 1, to spare the operator's attention. A card whose options carry a GitHub action (`action: "mark-ready"` or `"merge"`) or an `abort` option takes exactly one question: `input: "options"`, no multi-select, and its option labels matching the card's options in order.
+
 ## Prepare the branch
 
 The Leader commits the lane's work; you make sure what it committed is something
