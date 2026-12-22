@@ -827,9 +827,9 @@ const cases: UseCase[] = [
   {
     id: "SET-076",
     title: "Choose which session events notify you",
-    behaviour: "Settings → Notifications has “Run finished”, off by default, and “Run failed” and “Needs your input”, both on; each switch is kept after a reload. The HUI app on macOS and, once an ntfy topic is set, the ntfy app on the phone then notify when a run you started finishes or fails, or a chat starts waiting for you.",
-    spec: ["SPEC.md#notification-settings"],
-    surfaces: ["settings-page:notifications", "setting:notifications.runFinished", "setting:notifications.runFailed", "setting:notifications.needsInput"],
+    behaviour: "Settings → Notifications has “Run finished”, off by default, and “Run failed”, “Needs your input” and “Show a popover”, all on; each switch is kept after a reload. The HUI app on macOS and, once an ntfy topic is set, the ntfy app on the phone then notify when a run you started finishes or fails, or a chat starts waiting for you; “Show a popover” turns the in-app popover on or off independently of push delivery (SHELL-061).",
+    spec: ["SPEC.md#notification-settings", "SPEC.md#a-needs-you-popover-grows-out-of-its-destination-2026-12-22"],
+    surfaces: ["settings-page:notifications", "setting:notifications.runFinished", "setting:notifications.runFailed", "setting:notifications.needsInput", "setting:notifications.popover"],
     web: "required",
     phone: "required",
   },

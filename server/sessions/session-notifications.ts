@@ -1,8 +1,9 @@
-/** HUI's own desktop notifications about sessions, as Settings → Notifications chooses: a run the operator started
- * that finished or failed, and a conversation that starts waiting for the operator. Delivery, and which chat a banner
- * opens, belong to agent-tools/notifications.ts. */
+/** HUI's own notifications about sessions, as Settings → Notifications chooses: a run the operator started that
+ * finished or failed, and a conversation that starts waiting for the operator. Delivery, and which chat a banner opens,
+ * belong to agent-tools/notifications.ts. Every wait also hands the shell's in-app popover an event, whether or not any
+ * notification switch is on: the popover has a switch of its own. */
 import type { DesktopNotification, NotificationChat } from "../agent-tools/notifications.ts";
-import { NOTIFICATION_SUBTITLES } from "../agent-tools/notifications.ts";
+import { NOTIFICATION_SUBTITLES, chatPath } from "../agent-tools/notifications.ts";
 import { INTER_SESSION_TAG } from "../agent-tools/subagents.ts";
 import type { SessionStatus } from "../api/sessions.ts";
 import type { Settings } from "../api/settings.ts";
@@ -12,9 +13,15 @@ import type { LiveSessions } from "./live-sessions.ts";
 
 export type NotificationTarget = NotificationChat & { title: string; subagent: boolean };
 
-/** What to notify about, and where a tap should land: the ask's card on the status board when one is waiting, so the
- * operator answers it instead of hunting for it in the chat. */
-type Content = { notification: DesktopNotification; ask?: string };
+/** What the in-app popover is told when a conversation starts waiting: the destination rail it belongs to, what it
+ * says and the chat a click opens. */
+export type WaitingAttentionEvent = {
+  section: "agents" | "bots";
+  title: string;
+  subtitle: string;
+  message?: string;
+  path: string;
+};
 
 function startedByOperator(prompt: string | undefined): boolean {
   return botTurnOrigin(prompt).kind === "operator" && !prompt?.startsWith(INTER_SESSION_TAG);
@@ -25,44 +32,61 @@ export function watchSessionNotifications(deps: {
   settings: () => Promise<Settings["notifications"]>;
   chat: (sessionId: string) => Promise<NotificationTarget | undefined>;
   deliver: (chat: NotificationChat, notification: DesktopNotification) => Promise<unknown>;
+  /** Records the popover event for a conversation that starts waiting, before any switch is read. */
+  record?: (event: WaitingAttentionEvent) => void;
 }): void {
-  const send = async (id: string, wanted: (settings: Settings["notifications"]) => boolean, content: (chat: NotificationTarget) => Content | undefined) => {
+  const skipped = (id: string, error: unknown) => recordDiagnosticEvent({
+    area: "session", level: "warning", action: "notification_skipped", summary: "HUI skipped a desktop notification",
+    detail: error instanceof Error ? error.message : String(error), sessionId: id,
+  });
+
+  const notifyWait = async (id: string): Promise<void> => {
     try {
-      if (!wanted(await deps.settings())) return;
       const chat = await deps.chat(id);
-      const built = chat && content(chat);
-      if (!chat || !built) return;
-      // An ask opens on the board it is answered from; anything else opens the chat itself.
-      await deps.deliver(built.ask ? { ...chat, path: `/dashboard?ask=${encodeURIComponent(built.ask)}` } : chat, built.notification);
-    } catch (error) {
-      recordDiagnosticEvent({
-        area: "session", level: "warning", action: "notification_skipped", summary: "HUI skipped a desktop notification",
-        detail: error instanceof Error ? error.message : String(error), sessionId: id,
+      if (!chat) return;
+      const question = deps.sessions.questions(id)[0];
+      const message = question?.title.trim();
+      const notification: DesktopNotification = {
+        title: chat.title, subtitle: NOTIFICATION_SUBTITLES.needsInput,
+        ...(message ? { message: message.slice(0, 1_000) } : {}), priority: "normal",
+      };
+      deps.record?.({
+        section: chat.bot ? "bots" : "agents",
+        title: chat.title,
+        subtitle: NOTIFICATION_SUBTITLES.needsInput,
+        ...(message ? { message: message.slice(0, 1_000) } : {}),
+        path: chatPath({ id: chat.id, ...(chat.bot ? { bot: chat.bot } : {}) }),
       });
+      if (!(await deps.settings()).needsInput) return;
+      // A wait opens the chat itself, where the question card is waiting.
+      await deps.deliver(chat, notification);
+    } catch (error) {
+      skipped(id, error);
     }
   };
+
   const statuses = new Map<string, SessionStatus>();
   const watched = deps.sessions.watchStatuses(({ id, status }) => {
     const before = statuses.get(id);
     statuses.set(id, status);
     if (status !== "waiting" || before === "waiting") return;
-    void send(id, (settings) => settings.needsInput, (chat) => {
-      const question = deps.sessions.questions(id)[0];
-      const title = question?.title.trim();
-      return {
-        notification: { title: chat.title, subtitle: NOTIFICATION_SUBTITLES.needsInput, ...(title ? { message: title.slice(0, 1_000) } : {}), priority: "normal" },
-        ...(question ? { ask: question.id } : {}),
-      };
-    });
+    void notifyWait(id);
   });
   for (const { id, status } of watched.statuses) statuses.set(id, status);
+
   deps.sessions.watchRunEnds(({ id, failed, prompt }) => {
     if (!startedByOperator(prompt)) return;
-    void send(id, (settings) => (failed ? settings.runFailed : settings.runFinished), (chat) => {
-      const subagentsBusy = deps.sessions.subagents(id).some(({ status }) => ["queued", "starting", "running"].includes(status));
-      return chat.subagent || (!failed && subagentsBusy)
-        ? undefined
-        : { notification: { title: chat.title, subtitle: failed ? NOTIFICATION_SUBTITLES.failed : NOTIFICATION_SUBTITLES.finished, priority: "low" } };
-    });
+    void (async () => {
+      try {
+        if (!(await deps.settings())[failed ? "runFailed" : "runFinished"]) return;
+        const chat = await deps.chat(id);
+        if (!chat) return;
+        const subagentsBusy = deps.sessions.subagents(id).some(({ status }) => ["queued", "starting", "running"].includes(status));
+        if (chat.subagent || (!failed && subagentsBusy)) return;
+        await deps.deliver(chat, { title: chat.title, subtitle: failed ? NOTIFICATION_SUBTITLES.failed : NOTIFICATION_SUBTITLES.finished, priority: "low" });
+      } catch (error) {
+        skipped(id, error);
+      }
+    })();
   });
 }

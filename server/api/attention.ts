@@ -12,6 +12,20 @@ export const AttentionCounts = Type.Object({
 }, { $id: "AttentionCounts" });
 export type AttentionCounts = Static<typeof AttentionCounts>;
 
+/** One newly raised needs-input item the shell's popover may show: where it belongs on the rail, what it says, and the
+ * exact in-app path a click opens. */
+export const AttentionEvent = Type.Object({
+  /** Rising event number (milliseconds): a browser compares it to the last one it saw or dismissed. */
+  seq: Type.Number(),
+  at: Type.String(),
+  section: Type.Union([Type.Literal("agents"), Type.Literal("bots"), Type.Literal("factory")]),
+  title: Type.String(),
+  subtitle: Type.String(),
+  message: Type.Optional(Type.String()),
+  path: Type.String(),
+}, { $id: "AttentionEvent" });
+export type AttentionEvent = Static<typeof AttentionEvent>;
+
 export const AttentionResponse = Type.Object({ counts: AttentionCounts }, { $id: "AttentionResponse" });
 export type AttentionResponse = Static<typeof AttentionResponse>;
 
@@ -20,4 +34,5 @@ export type AttentionError = Static<typeof AttentionError>;
 
 export const routeSchemas = [
   { method: "GET", path: "/__hui/attention", response: AttentionResponse },
+  { method: "GET", path: "/__hui/attention/events", response: AttentionEvent, events: AttentionEvent },
 ];

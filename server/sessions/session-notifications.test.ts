@@ -19,6 +19,7 @@ function notifier(options: {
   const subagents = new Map<string, { status: SubagentTaskView["status"] }[]>();
   const sent: (DesktopNotification & { chat: string })[] = [];
   const paths: (string | undefined)[] = [];
+  const recorded: { section: string; title: string; subtitle: string; message?: string; path: string }[] = [];
   watchSessionNotifications({
     sessions: {
       watchStatuses: (listener) => { onStatus = listener; return { statuses: options.initial ?? [], unsubscribe: () => {} }; },
@@ -32,8 +33,9 @@ function notifier(options: {
       return id === "gone" ? undefined : { id, title: `Chat ${id}`, subagent: false, ...options.chats?.[id] };
     },
     deliver: options.deliver ?? (async (chat, notification) => { sent.push({ chat: chat.bot ?? chat.id, ...notification }); paths.push(chat.path); }),
+    record: (event) => recorded.push(event),
   });
-  return { sent, paths, questions, subagents, status: (id: string, status: SessionStatusUpdate["status"]) => onStatus({ id, status }), end: (end: RunEnd) => onRunEnd(end) };
+  return { sent, paths, recorded, questions, subagents, status: (id: string, status: SessionStatusUpdate["status"]) => onStatus({ id, status }), end: (end: RunEnd) => onRunEnd(end) };
 }
 
 test("a finished or failed run the operator started notifies silently, as each setting allows", async () => {
@@ -102,7 +104,7 @@ test("a notification HUI can't send or the desktop app can't show is recorded in
   assert.match((await skipped("unreadable")).detail ?? "", /registry could not be read/u);
 });
 
-test("a wait with a card behind it opens that card on the status board, and a wait without one opens the chat", async () => {
+test("a wait opens the chat itself, with no link pointing at the Dashboard, and a finished run opens its chat", async () => {
   const state = notifier({ settings: { runFinished: true } });
   state.questions.set("waiting", [{ id: "ask-1", title: "Ship it?" }]);
   state.status("waiting", "waiting");
@@ -110,9 +112,34 @@ test("a wait with a card behind it opens that card on the status board, and a wa
   state.end({ id: "waiting", failed: false, prompt: "fix the tests" });
   state.end({ id: "bare", failed: false, prompt: "fix the tests" });
   await waitFor("both waits and both finished runs", () => state.paths.length === 4);
-  // A wait opens the ask the operator answers; a finished run opens the chat it finished in.
-  assert.deepEqual(state.paths, ["/dashboard?ask=ask-1", undefined, undefined, undefined]);
+  assert.deepEqual(state.paths, [undefined, undefined, undefined, undefined]);
   assert.deepEqual(state.sent.map(({ chat, subtitle }) => `${chat}: ${subtitle}`), [
     "waiting: Needs your input", "bare: Needs your input", "waiting: Finished", "bare: Finished",
+  ]);
+});
+
+test("a wait records a popover event for its rail section and chat, whether or not push delivery is on", async () => {
+  const state = notifier({ settings: { needsInput: false } });
+  state.questions.set("waiting", [{ id: "q-1", title: "Deploy to staging?" }]);
+  state.status("waiting", "waiting");
+  state.status("bot-chat", "waiting");
+  state.end({ id: "done", failed: false, prompt: "fix the tests" });
+  await waitFor("both waiting events", () => state.recorded.length === 2);
+  assert.deepEqual(state.recorded, [
+    { section: "agents", title: "Chat waiting", subtitle: "Needs your input", message: "Deploy to staging?", path: "/sessions/waiting" },
+    { section: "agents", title: "Chat bot-chat", subtitle: "Needs your input", path: "/sessions/bot-chat" },
+  ]);
+  assert.deepEqual(state.sent, [], "needsInput off still suppresses the external delivery");
+});
+
+test("a bot's wait records a bots popover event that opens the bot's chat, and run ends record nothing", async () => {
+  const state = notifier({ settings: { runFinished: true, runFailed: true }, chats: { pager: { bot: "bot-7", title: "Pager" } } });
+  state.questions.set("pager", [{ id: "q-2", title: "Allow access?" }]);
+  state.status("pager", "waiting");
+  state.end({ id: "pager", failed: false, prompt: "fix the tests" });
+  state.end({ id: "pager", failed: true, prompt: "fix the tests" });
+  await waitFor("the waiting event and the finished run", () => state.recorded.length === 1 && state.sent.length >= 1);
+  assert.deepEqual(state.recorded, [
+    { section: "bots", title: "Pager", subtitle: "Needs your input", message: "Allow access?", path: "/bots/bot-7" },
   ]);
 });

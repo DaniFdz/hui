@@ -120,6 +120,7 @@ import { createCoordinationRoutes } from "./routes/coordination.ts";
 import { createAttentionRoutes } from "./routes/attention.ts";
 import { attentionCounts } from "./attention/counts.ts";
 import { watchFactoryNotifications } from "./attention/factory-notifications.ts";
+import { AttentionEvents } from "./attention/events.ts";
 import { FactoryStore } from "./factory/store.ts";
 import { subscribeFactoryArtifactMirror } from "./factory/artifacts.ts";
 import { createFactoryChief, FACTORY_CHIEF_TITLE } from "./factory/chief.ts";
@@ -1411,6 +1412,8 @@ const notificationDelivery = createNotificationDelivery({
     sessionId: chat.id,
   }),
 });
+/** The newest in-app attention event, handed to the shell's popover on the attention read. */
+export const attentionEvents = new AttentionEvents();
 watchSessionNotifications({
   sessions: liveSessions,
   settings: async () => (await readHuiSettings()).notifications,
@@ -1418,6 +1421,7 @@ watchSessionNotifications({
   deliver: async (chat, notification) => {
     if (await notificationDelivery.canDeliver()) await notificationDelivery.deliver(chat, notification);
   },
+  record: (event) => { attentionEvents.publish(event); },
 });
 // The Factory's own items — a raised decision, a pending draft, a lane completed or failed — ring once under the same
 // "Needs your input" switch; a click opens the lane, the decision card or the draft it names.
@@ -1426,6 +1430,12 @@ watchFactoryNotifications({
   settings: readHuiSettings,
   deliver: async (chat, notification) => {
     if (await notificationDelivery.canDeliver()) await notificationDelivery.deliver(chat, notification);
+  },
+  record: ({ notification, path }) => {
+    attentionEvents.publish({
+      section: "factory", title: notification.title, subtitle: notification.subtitle ?? "Needs your input",
+      ...(notification.message ? { message: notification.message } : {}), path,
+    });
   },
 });
 // A stopped turn must not leave its pages running in the headless browser.
@@ -2006,6 +2016,7 @@ export const attentionRoutes = createAttentionRoutes({
       }),
     };
   },
+  events: attentionEvents,
 });
 export const sessionRoutes = createSessionRoutes({
   sessionList,

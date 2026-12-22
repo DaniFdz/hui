@@ -155,7 +155,11 @@ a device that subscribed, described below; HUI has no APNs.
 `Settings.notifications` also chooses HUI's own notifications, sent through the
 same delivery: `runFinished` (default `false`) and `runFailed`
 (default `true`) for a run the operator started, and `needsInput` (default
-`true`) when any conversation starts waiting for the operator. `needsInput`
+`true`) when any conversation starts waiting for the operator. A waiting
+chat's notification opens the chat itself (`/sessions/<id>`, or `/bots/<bot>` for
+a bot), not the Dashboard. `popover` (default `true`) gates only the in-app
+popover a needs-input event opens while HUI is open; it never changes push,
+ntfy or desktop delivery. `needsInput`
 also covers the Software Factory while `labs.factory` is on: a decision raised,
 a pending draft, a lane completed and a lane failed each send one banner (a
 lane failure carries why as its message), and `lane.escalated` sends nothing
@@ -1806,6 +1810,17 @@ What waits on the operator, counted for the shell's rail destinations. `counts` 
 wait on a question or hold an ask that still wants the operator, once per session), `bots` (bots whose chat waits on
 the operator) and `factory` (open decisions plus pending drafts, while `labs.factory` is on). A waiting session and
 its own live ask count once. There is no Dashboard count. Other methods return 405.
+
+### `GET /__hui/attention/events`
+
+A server-sent event stream of needs-input events for the shell's popover, one unnamed `data:` frame per event as it is
+raised: `{ seq, at, section, title, subtitle, message?, path }`. `seq` rises with the event (milliseconds, so a newer
+event is always above an older one); `section` is `agents`, `bots` or `factory` (which rail icon the popover grows
+from); `title`, `subtitle` (`Needs your input`, `Finished` or `Run failed`) and optional `message` are what it shows; and
+`path` is the exact in-app address a click opens (`/sessions/<id>`, `/bots/<bot>`,
+`/factory?lane=<id>&decision=<id>`, `/factory?draft=<id>` or `/factory?lane=<id>`). A browser that connects receives
+only events raised after it connected — nothing old is replayed, so a reload never resurrects a dismissed popover. Other
+methods return 405.
 
 ### `GET /__hui/coordination`
 

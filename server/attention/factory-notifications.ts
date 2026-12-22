@@ -90,8 +90,10 @@ export function factoryNotificationsFor(update: Pick<FactoryStoreUpdate, "state"
 export type FactoryNotificationDeps = {
   store: Pick<FactoryStore, "subscribe">;
   /** Settings at delivery time: `labs.factory` gates Factory pushes, `notifications.needsInput` is the switch. */
-  settings: () => Promise<Pick<Settings, "labs" | "notifications">>;
+  settings: () => Promise<Pick<Settings, "labs"> & { notifications: Pick<Settings["notifications"], "needsInput"> }>;
   deliver: (chat: NotificationChat, notification: DesktopNotification) => Promise<unknown>;
+  /** Records the popover event for every banner raised, before any switch is read. */
+  record?: (item: FactoryNotification) => void;
 };
 
 /** Subscribe to the Factory store's committed updates and push one banner for each item that newly needs the operator.
@@ -102,6 +104,7 @@ export function watchFactoryNotifications(deps: FactoryNotificationDeps): () => 
     chain = chain.then(async () => {
       const notifications = factoryNotificationsFor(update);
       if (notifications.length === 0) return;
+      for (const item of notifications) deps.record?.(item);
       const settings = await deps.settings();
       if (settings.labs.factory !== true || !settings.notifications.needsInput) return;
       for (const { id, path: route, notification } of notifications) {

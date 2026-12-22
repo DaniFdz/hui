@@ -572,6 +572,53 @@
         }
       }
     },
+    "AttentionEvent": {
+      "type": "object",
+      "required": [
+        "seq",
+        "at",
+        "section",
+        "title",
+        "subtitle",
+        "path"
+      ],
+      "properties": {
+        "seq": {
+          "type": "number"
+        },
+        "at": {
+          "type": "string"
+        },
+        "section": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "agents"
+            },
+            {
+              "type": "string",
+              "const": "bots"
+            },
+            {
+              "type": "string",
+              "const": "factory"
+            }
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "subtitle": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      }
+    },
     "AttentionResponse": {
       "type": "object",
       "required": [
@@ -16938,6 +16985,7 @@
             "runFinished",
             "runFailed",
             "needsInput",
+            "popover",
             "ntfy",
             "push"
           ],
@@ -16952,6 +17000,9 @@
               "type": "boolean"
             },
             "needsInput": {
+              "type": "boolean"
+            },
+            "popover": {
               "type": "boolean"
             },
             "ntfy": {
@@ -21563,6 +21614,7 @@
     "attention": [
       "AttentionCounts",
       "AttentionError",
+      "AttentionEvent",
       "AttentionResponse"
     ]
   },
@@ -21613,6 +21665,16 @@
       "path": "/__hui/attention",
       "response": {
         "$ref": "#/$defs/AttentionResponse"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/attention/events",
+      "response": {
+        "$ref": "#/$defs/AttentionEvent"
+      },
+      "events": {
+        "$ref": "#/$defs/AttentionEvent"
       }
     },
     {

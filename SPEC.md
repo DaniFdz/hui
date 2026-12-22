@@ -5936,6 +5936,10 @@ through the same desktop app:
   allow access or confirm something, and Software Factory items need the
   operator too: a decision raised, a pending draft, a lane completed or a lane
   failed each notify once. It notifies once each time an item starts waiting.
+  A waiting chat's banner opens the chat itself.
+- **Show a popover**, on by default: the in-app popover a needs-input event
+  opens while HUI is open, independent of push delivery (see
+  [A needs-you popover grows out of its destination](#a-needs-you-popover-grows-out-of-its-destination-2026-12-22)).
 
 The banner's title is the chat's name (a Factory banner names the lane or the
 pending draft), and its subtitle is "Finished", "Run failed" or "Needs your
@@ -6860,4 +6864,35 @@ Factory page keep owning their cards.
   phone shells split it — so a notification whose path has a query opens the
   gateway's own address on a phone instead, where the exact item survives.
 - **The attention contract is the board's.** `GET /__hui/attention` answers the
-  three counts; see [docs/api.md](docs/api.md#get-__huiattention).
+  three counts and the newest needs-input event; see
+  [docs/api.md](docs/api.md#get-__huiattention).
+
+### A needs-you popover grows out of its destination (2026-12-22)
+
+A rail badge is easy to miss while reading a chat, and a banner leaves the screen. While HUI is open, a new needs-input
+item now opens an in-app popover that stays until the operator deals with it or clicks elsewhere. It is the same event
+list the "Needs your input" switch notifies about: a Factory decision raised, a pending draft, a lane completed or a
+lane failed, and a chat or bot starting to wait for input.
+
+- **Its own switch.** Settings → Notifications carries **Show a popover**, on by default and saved like the other
+  switches. It gates only the in-app popover; push, ntfy and desktop banners keep their switches. Turning it off
+  silences popovers without touching the rail counts.
+- **Out of the destination that needs you.** The card grows beside the rail icon of the destination the event belongs
+  to — Agents for a waiting chat, Bots for a waiting bot, Factory for a Factory item — with a small pointer at that
+  icon. On a narrow screen, where the rail lives in the closed drawer, it sits under the top bar instead. A newer event
+  replaces the popover showing, even one from another destination.
+- **One click opens the item.** The card shows the item's subtitle (`Needs your input`, `Finished` or `Run failed`),
+  title and message. Clicking it opens the exact item it names — the chat at `/sessions/<id>` (or `/bots/<bot>` for a
+  bot), the decision card at `/factory?lane=<id>&decision=<id>`, the pending draft at `/factory?draft=<id>`, or the
+  lane at `/factory?lane=<id>` — and dismisses it. A waiting chat's push/ntfy banner also opens the chat itself now,
+  with no notification pointing at the Dashboard.
+- **Dismissed stays dismissed.** Clicking anywhere outside the popover, or pressing Escape, hides it for good: the
+  browser remembers the event's rising number, so a reload does not bring it back and only a newer event opens a popover
+  again. The rail counts still show whatever waits.
+- **Quiet when the item is already in front.** An event whose own surface is open in front — that chat, that bot, that
+  lane's page, or the Control Room for a pending draft — opens no popover; the rail count updates as usual. The gateway
+  streams each needs-input event (`seq`, `section`, `title`, `subtitle`, `message`, `path`) as it is raised on
+  `GET /__hui/attention/events`, only to browsers connected at that moment; nothing old is replayed, which is what
+  keeps a dismissed popover away across reloads.
+
+Full contract: [docs/api.md](docs/api.md#get-__huiattention).

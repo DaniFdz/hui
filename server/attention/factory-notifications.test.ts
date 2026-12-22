@@ -81,13 +81,15 @@ type NotificationSettings = Pick<Settings, "labs" | "notifications">;
 
 function harness(settings: NotificationSettings) {
   const delivered: Array<{ chat: NotificationChat; notification: DesktopNotification }> = [];
+  const recorded: Array<{ id: string; path: string; title: string; subtitle?: string }> = [];
   let listener: ((update: FactoryStoreUpdate) => void) | undefined;
   const unsubscribe = watchFactoryNotifications({
     store: { subscribe: (next) => { listener = next; return () => { listener = undefined; }; } },
     settings: async () => settings,
     deliver: async (chat, notification) => { delivered.push({ chat, notification }); },
+    record: ({ id, path, notification }) => { recorded.push({ id, path, title: notification.title, ...(notification.subtitle ? { subtitle: notification.subtitle } : {}) }); },
   });
-  return { delivered, emit: (next: FactoryStoreUpdate) => listener?.(next), unsubscribe };
+  return { delivered, recorded, emit: (next: FactoryStoreUpdate) => listener?.(next), unsubscribe };
 }
 
 const notifySettings = (overrides: { factory?: boolean; needsInput?: boolean } = {}): NotificationSettings => ({
@@ -125,6 +127,24 @@ test("turning the switch off, or the Factory preview off, silences every Factory
     assert.deepEqual(h.delivered, []);
     h.unsubscribe();
   }
+});
+
+test("every raised Factory banner is recorded for the popover even when the push switches are off", async () => {
+  const h = harness(notifySettings({ needsInput: false }));
+  h.emit({
+    revision: 2, state: update([]).state,
+    events: [
+      { type: "draft.created", at, draftId: "draft-3", title: "Add a queue metric", group: "E2E Factory" },
+      { type: "lane.failed", at, laneId: "lane-1", failure: "Review failed." },
+    ],
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(h.recorded, [
+    { id: "factory:draft:draft-3", path: "/factory?draft=draft-3", title: "Add a queue metric", subtitle: "Needs your input" },
+    { id: "factory:lane:lane-1", path: "/factory?lane=lane-1", title: "Ship the inbox", subtitle: "Run failed" },
+  ]);
+  assert.deepEqual(h.delivered, [], "the push switch still silences the external banner");
+  h.unsubscribe();
 });
 
 test("a failing channel is swallowed so the next update still rings", async () => {

@@ -643,6 +643,17 @@ const cases: UseCase[] = [
     web: "required",
     phone: { excluded: "The palette is opened by the ⌘K/Ctrl+K chord (SHELL-018), which a phone cannot press.", decision: KEYBOARD },
   },
+  {
+    id: "SHELL-061",
+    title: "A needs-you popover comes out of its destination and opens the item it names",
+    behaviour:
+      "With Settings → Notifications' **Show a popover** switch on (the default), a new needs-input item opens a popover card beside the rail icon of the destination it belongs to — Agents for a waiting chat, Bots for a waiting bot, Factory for a Factory decision, pending draft, lane completed or lane failed — pointing at that icon, or under the top bar on a narrow screen. It shows the item's subtitle (Needs your input, Finished or Run failed), its title and its message; a newer event replaces it, even from another destination. Clicking the popover opens the exact item (the chat for a waiting session or bot, the decision card, the pending draft row or the lane) and dismisses it; clicking anywhere else or pressing Escape dismisses it for good, surviving a reload, and only a newer event opens one again. An item whose own surface is already in front opens no popover, and with the switch off no popover opens while the rail counts stay.",
+    spec: [BEHAVIOUR, "SPEC.md#a-needs-you-popover-grows-out-of-its-destination-2026-12-22", "docs/api.md#get-__huiattention"],
+    surfaces: ["setting:notifications.popover", "route:GET /__hui/attention", "route:GET /__hui/attention/events"],
+    journeys: ["shell-navigation"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;

@@ -941,6 +941,7 @@ function renderRail(props: ShellProps) {
       href="/"
       class="rail-item ${agentsActive ? "rail-item--active" : ""}"
       data-testid="rail-item"
+      data-rail="agents"
       aria-label="Agents"
       aria-describedby=${agentsCount > 0 ? "nav-agents-count-desc" : nothing}
       data-hui-tooltip="Agents"
@@ -954,6 +955,7 @@ function renderRail(props: ShellProps) {
       href=${navigationPath({ kind: "bots" })}
       class="rail-item ${botsActive ? "rail-item--active" : ""}"
       data-testid="rail-item"
+      data-rail="bots"
       aria-label="Bots"
       aria-describedby=${botsCount > 0 ? "nav-bots-count-desc" : nothing}
       data-hui-tooltip="Bots"
@@ -1013,6 +1015,7 @@ function renderNavDestinations(
       href=${navigationPath({ kind: "page", page })}
       class="rail-item ${active ? "rail-item--active" : ""}"
       data-testid="nav-item"
+      data-rail=${item.id === "factory" ? "factory" : nothing}
       aria-label=${item.label}
       aria-describedby=${describedBy}
       data-hui-tooltip=${item.label}

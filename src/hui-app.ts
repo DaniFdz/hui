@@ -106,6 +106,9 @@ import { closeModal, ensureModal } from "./lib/modal-dialog.ts";
 import { documentTitle } from "./lib/document-title.ts";
 import { DashboardController, GATEWAY_MACHINE } from "./controllers/dashboard-controller.ts";
 import { AttentionController } from "./controllers/attention-controller.ts";
+import { AttentionPopoverController } from "./controllers/attention-popover-controller.ts";
+import { attentionEventInFront } from "./lib/attention.ts";
+import { subscribeAttentionEvents, type AttentionEvent } from "./api/attention.ts";
 import { FactoryController } from "./controllers/factory-controller.ts";
 import { ConnectorsController } from "./controllers/connectors-controller.ts";
 import type { ConnectorInput, ConnectorLogin, ConnectorToolExposure, ConnectorView } from "./api/connectors.ts";
@@ -175,6 +178,7 @@ import { scrollSettingsSection } from "./lib/settings-section-scroll.ts";
 import "./components/work-pane.ts";
 import "./components/side-chat-view.ts";
 import "./components/activity-view.ts";
+import "./components/attention-popover.ts";
 import "./components/agent-tree.ts";
 import { sessionAgentTree } from "./lib/agent-tree.ts";
 import { syncActivityGlobal, syncActivitySession } from "./lib/session/activity-store.ts";
@@ -380,8 +384,15 @@ export class HuiApp extends HuiElement {
   private readonly launcher = new LaunchController(this);
   private readonly automation = new AutomationController(this);
   private readonly dashboard = new DashboardController(this, () => this.view === "surface" && this.activePage?.id === "dashboard" && !this.settingsOpen, () => this.listedGroups);
+  /** The in-app popover a new needs-input event opens, anchored to its destination rail icon. */
+  private readonly attentionPopover = new AttentionPopoverController(this, {
+    enabled: () => this.control.settings.notifications.popover !== false,
+    inFront: (event) => attentionEventInFront(event, window.location),
+  });
   /** The rail counts: what needs the operator on Agents, Bots and the Factory. */
   private readonly attention = new AttentionController(this);
+  /** Stops the live attention-event subscription that feeds the popover. */
+  private stopAttentionEvents?: () => void;
   /** The Software Factory's Control Room, its Lane Detail, its sidebar and the Send to Factory flow of an ordinary
    * session. It polls only while the Factory page is in front and Labs holds `labs.factory` on. */
   private readonly factory = new FactoryController(
@@ -597,6 +608,32 @@ export class HuiApp extends HuiElement {
     this.syncFromLocation();
   };
 
+  /** A press anywhere outside the attention popover dismisses it before the pressed control acts; the press itself still
+   * reaches that control. */
+  private readonly onAttentionPointerDown = (event: PointerEvent) => {
+    if (!this.attentionPopover.popover) return;
+    const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+    if (path.some((node) => node instanceof HTMLElement && (node.tagName === "HUI-ATTENTION-POPOVER" || node.classList.contains("attention-popover")))) return;
+    this.attentionPopover.dismiss();
+  };
+
+  private renderAttentionPopover() {
+    const event = this.attentionPopover.popover;
+    if (!event || this.control.settings.notifications.popover === false) return nothing;
+    return html`<hui-attention-popover .event=${event} .onOpen=${this.openAttentionEvent}></hui-attention-popover>`;
+  }
+
+  /** A click on the attention popover opens the exact item it names, through the same address a notification opens. */
+  private openAttentionEvent = (event: AttentionEvent): void => {
+    this.attentionPopover.dismiss();
+    const url = new URL(event.path, window.location.origin);
+    const target = `${url.pathname}${url.search}`;
+    if (`${window.location.pathname}${window.location.search}` !== target) {
+      window.history.pushState({ ...window.history.state, huiSessionLayout: this.work.layout }, "", target);
+    }
+    this.syncFromLocation();
+  };
+
   /**
    * The phone's navigation drawer answers Escape before anything inside it does. The UI SDK's menu panel keeps Escape
    * while its trigger holds focus — the item's own key handler calls preventDefault and stops the press — so once a group
@@ -650,6 +687,11 @@ export class HuiApp extends HuiElement {
    */
   private handleGlobalEscape(event: KeyboardEvent) {
     if (event.defaultPrevented || event.isComposing || this.commandPaletteOpen) return;
+    if (this.attentionPopover.popover) {
+      this.attentionPopover.dismiss();
+      event.preventDefault();
+      return;
+    }
     // A Web Awesome popup closes on Escape from its own document listener; leave that press to it.
     if (hasOpenWebAwesomePopup(event)) return;
     if (this.closeTopOverlay()) {
@@ -748,6 +790,7 @@ export class HuiApp extends HuiElement {
       this.mobileNavLayout = this.mobileNavMedia.matches;
       this.mobileNavMedia.addEventListener("change", this.onMobileNavChange);
       window.addEventListener("popstate", this.onPopState);
+      window.addEventListener("pointerdown", this.onAttentionPointerDown, true);
       document.addEventListener("keydown", this.onGlobalKeyDown);
       document.addEventListener("keydown", this.onDrawerEscapeCapture, true);
       // A phone has no Escape key: the shell's back press closes the same overlays in the same order, and never stops a
@@ -776,6 +819,7 @@ export class HuiApp extends HuiElement {
       this.bots.sync();
       this.updates.watch();
       this.attention.start();
+      this.stopAttentionEvents = subscribeAttentionEvents((event) => this.attentionPopover.show(event));
     }
   }
 
@@ -797,6 +841,7 @@ export class HuiApp extends HuiElement {
     this.composerEditor = null;
     this.composerEditorHost = null;
     window.removeEventListener("popstate", this.onPopState);
+    window.removeEventListener("pointerdown", this.onAttentionPointerDown, true);
     this.removeEventListener(OPEN_SETTINGS_EVENT, this.onOpenSettingsRequest);
     this.removeEventListener(OPEN_FILE_EVENT, this.onOpenFileRequest);
     this.removeEventListener(OPEN_ARTIFACT_EVENT, this.onOpenArtifactRequest);
@@ -818,6 +863,8 @@ export class HuiApp extends HuiElement {
     this.followed = undefined;
     this.sessions.stop();
     this.attention.stop();
+    this.stopAttentionEvents?.();
+    this.stopAttentionEvents = undefined;
   }
 
   private sessionProgressPoll?: number;
@@ -5078,6 +5125,7 @@ export class HuiApp extends HuiElement {
       ${this.renderGatewayDialog()}
       ${renderPiResourceReader(this.control.piResourceReader, this.control.closePiResourceReader, this.control.copyPiResource)}
       ${renderMain(props, mainBody)}
+      ${this.renderAttentionPopover()}
     </div>`;
 
   }
