@@ -8,6 +8,7 @@ import { html, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { property } from "lit/decorators.js";
 import { HuiElement } from "../lit/hui-element.ts";
 import type { AttentionEvent } from "../api/attention.ts";
+import { icons } from "../lib/icons.ts";
 import { SHELL_NARROW_MEDIA } from "../views/shell.ts";
 
 const clamp = (value: number, low: number, high: number): number => Math.min(Math.max(value, low), Math.max(low, high));
@@ -15,6 +16,7 @@ const clamp = (value: number, low: number, high: number): number => Math.min(Mat
 export class AttentionPopoverElement extends HuiElement {
   @property({ attribute: false }) event: AttentionEvent | undefined;
   @property({ attribute: false }) onOpen?: (event: AttentionEvent) => void;
+  @property({ attribute: false }) onDismiss?: () => void;
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -52,18 +54,34 @@ export class AttentionPopoverElement extends HuiElement {
   override render(): TemplateResult | typeof nothing {
     const event = this.event;
     if (!event) return nothing;
-    return html`<button
-      type="button"
+    return html`<div
       class="attention-popover"
       data-testid="attention-popover"
       data-section=${event.section}
       data-seq=${event.seq}
       @click=${() => this.onOpen?.(event)}
     >
-      <span class="attention-popover__subtitle">${event.subtitle}</span>
+      <div class="attention-popover__head">
+        <span class="attention-popover__subtitle">${event.subtitle}</span>
+        <button
+          type="button"
+          class="attention-popover__dismiss"
+          aria-label="Dismiss"
+          data-testid="attention-popover-dismiss"
+          @click=${(click: Event) => { click.stopPropagation(); this.onDismiss?.(); }}
+        >${icons.close}</button>
+      </div>
       <span class="attention-popover__title">${event.title}</span>
       ${event.message ? html`<span class="attention-popover__message">${event.message}</span>` : nothing}
-    </button>`;
+      <div class="attention-popover__actions">
+        <button
+          type="button"
+          class="btn primary btn--sm attention-popover__go"
+          data-testid="attention-popover-go"
+          @click=${(click: Event) => { click.stopPropagation(); this.onOpen?.(event); }}
+        >Go</button>
+      </div>
+    </div>`;
   }
 }
 

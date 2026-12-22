@@ -620,7 +620,7 @@ export class HuiApp extends HuiElement {
   private renderAttentionPopover() {
     const event = this.attentionPopover.popover;
     if (!event || this.control.settings.notifications.popover === false) return nothing;
-    return html`<hui-attention-popover .event=${event} .onOpen=${this.openAttentionEvent}></hui-attention-popover>`;
+    return html`<hui-attention-popover .event=${event} .onOpen=${this.openAttentionEvent} .onDismiss=${this.attentionPopover.dismiss}></hui-attention-popover>`;
   }
 
   /** A click on the attention popover opens the exact item it names, through the same address a notification opens. */

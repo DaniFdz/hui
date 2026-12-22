@@ -59,6 +59,8 @@ test("a new needs-you event opens a popover from its rail icon, replaces it, and
   await expect(popover).toHaveAttribute("data-section", "agents");
   await expect(popover).toContainText("Needs your input");
   await expect(popover).toContainText("Popover waiting chat");
+  await expect(popover.getByRole("button", "Go")).toBeVisible();
+  await expect(popover.getByRole("button", "Dismiss")).toBeVisible();
 
   // Beside its rail icon on a wide screen (under the top bar on a narrow one).
   const size = await hui.viewportSize();
@@ -69,8 +71,8 @@ test("a new needs-you event opens a popover from its rail icon, replaces it, and
     expect(card && rail && card.y < rail.y + rail.height && rail.y < card.y + card.height, "and beside it vertically").toBe(true);
   }
 
-  // Clicking it opens the chat where the question waits, and the popover is gone.
-  await popover.tap();
+  // The primary Go button opens the chat where the question waits, and the popover is gone.
+  await popover.getByRole("button", "Go").tap();
   await expect.poll(() => hui.url()).toContain(`/sessions/${waiting.id}`);
   await expect(screen.getByTestId("question-card")).toBeVisible();
   await expect(screen.getByTestId("attention-popover")).toHaveCount(0);
@@ -83,7 +85,7 @@ test("a new needs-you event opens a popover from its rail icon, replaces it, and
   const draftId = await createDraft(hui, "Popover draft newer");
   await expect(popover).toContainText("Popover draft newer");
   await expect(popover).toHaveCount(1);
-  await popover.tap();
+  await popover.getByRole("button", "Go").tap();
   await expect.poll(async () => new URL(await hui.url()).pathname).toBe("/factory");
   const focused = screen.getByTestId("factory-drafts").getByTestId("factory-draft").filter({ hasText: "Popover draft newer" });
   await expect(focused).toHaveAttribute("data-focused", "true");
@@ -104,13 +106,20 @@ test("the popover stays quiet in front, stays dismissed across a reload, and obe
   await expect(screen.getByTestId("nav-agents-count")).toHaveText("1");
   await expect(screen.getByTestId("attention-popover")).toHaveCount(0);
 
-  // A Factory draft raised while reading the chat pops beside the Factory rail icon; clicking elsewhere dismisses it.
+  // A Factory draft raised while reading the chat pops beside the Factory rail icon; its Dismiss cross closes it.
   await hui.open(`/sessions/${inFront.id}`);
   await expect(screen.getByLabel("Message")).toBeVisible();
   await createDraft(hui, "Popover dismissed draft");
   const popover = screen.getByTestId("attention-popover");
   await expect(popover).toBeVisible();
   await expect(popover).toContainText("Popover dismissed draft");
+  await popover.getByRole("button", "Dismiss").tap();
+  await expect(screen.getByTestId("attention-popover")).toHaveCount(0);
+
+  // Another draft pops again; clicking elsewhere in the chat (not the popover) also dismisses it.
+  await createDraft(hui, "Popover outside click draft");
+  await expect(popover).toBeVisible();
+  await expect(popover).toContainText("Popover outside click draft");
   await screen.getByTestId("transcript").tap();
   await expect(screen.getByTestId("attention-popover")).toHaveCount(0);
 

@@ -6881,12 +6881,13 @@ lane failed, and a chat or bot starting to wait for input.
   to — Agents for a waiting chat, Bots for a waiting bot, Factory for a Factory item — with a small pointer at that
   icon. On a narrow screen, where the rail lives in the closed drawer, it sits under the top bar instead. A newer event
   replaces the popover showing, even one from another destination.
-- **One click opens the item.** The card shows the item's subtitle (`Needs your input`, `Finished` or `Run failed`),
-  title and message. Clicking it opens the exact item it names — the chat at `/sessions/<id>` (or `/bots/<bot>` for a
+- **Go opens the item, Dismiss closes it.** The card shows the item's subtitle (`Needs your input`, `Finished` or
+  `Run failed`), title and message, a **Dismiss** cross in its top-right corner and a primary **Go** button. Clicking
+  **Go** (or the card's body) opens the exact item it names — the chat at `/sessions/<id>` (or `/bots/<bot>` for a
   bot), the decision card at `/factory?lane=<id>&decision=<id>`, the pending draft at `/factory?draft=<id>`, or the
   lane at `/factory?lane=<id>` — and dismisses it. A waiting chat's push/ntfy banner also opens the chat itself now,
   with no notification pointing at the Dashboard.
-- **Dismissed stays dismissed.** Clicking anywhere outside the popover, or pressing Escape, hides it for good: the
+- **Dismissed stays dismissed.** **Dismiss**, clicking anywhere outside the popover, or pressing Escape, hides it for good: the
   browser remembers the event's rising number, so a reload does not bring it back and only a newer event opens a popover
   again. The rail counts still show whatever waits.
 - **Quiet when the item is already in front.** An event whose own surface is open in front — that chat, that bot, that

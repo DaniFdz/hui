@@ -212,8 +212,26 @@ hui-attention-popover .attention-popover::before {
   border-right: 7px solid var(--accent);
 }
 hui-attention-popover[data-narrow] .attention-popover::before { display: none; }
-hui-attention-popover .attention-popover:focus-visible { outline: none; box-shadow: var(--focus-ring), 0 6px 20px rgba(0, 0, 0, 0.18); }
+hui-attention-popover .attention-popover:focus-within { box-shadow: var(--focus-ring), 0 6px 20px rgba(0, 0, 0, 0.18); }
+hui-attention-popover .attention-popover__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 hui-attention-popover .attention-popover__subtitle { color: var(--accent); font-size: 11px; font-weight: 700; }
+hui-attention-popover .attention-popover__dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+hui-attention-popover .attention-popover__dismiss:hover { background: var(--bg-hover); color: var(--text); }
+hui-attention-popover .attention-popover__dismiss:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+hui-attention-popover .attention-popover__dismiss svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.8px; stroke-linecap: round; stroke-linejoin: round; }
 hui-attention-popover .attention-popover__title { color: var(--text-strong); font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
 hui-attention-popover .attention-popover__message {
   display: -webkit-box;
@@ -225,6 +243,8 @@ hui-attention-popover .attention-popover__message {
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+hui-attention-popover .attention-popover__actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; }
+hui-attention-popover .attention-popover__go { cursor: pointer; }
 .app-shell .rail-gateway .sidebar-gateway__dot {
   position: absolute;
   top: 8px;

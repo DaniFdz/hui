@@ -293,9 +293,10 @@ The rail also counts what waits on you from any page: Agents for waiting
 sessions, Bots for bots waiting on a question (its number replaces the old
 unread dot) and Factory for open decisions and pending drafts. A count shows
 only when it is above zero; the Dashboard entry carries none. A new needs-input
-item also opens a popover beside its destination's rail icon until you click it
-(which opens the chat, decision, draft or lane), click elsewhere or press
-Escape; a newer item replaces it, a reload keeps a dismissed one away, and an
+item also opens a popover beside its destination's rail icon with a primary
+**Go** button and a **Dismiss** cross; **Go** (or the card) opens the chat,
+decision, draft or lane, and **Dismiss**, a click elsewhere or Escape closes it
+for good; a newer item replaces it, a reload keeps a dismissed one away, and an
 item whose page is already in front stays quiet.
 
 Agents can send their own with the `notify_user` tool once **Settings → Tools →
