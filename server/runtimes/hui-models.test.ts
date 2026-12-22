@@ -171,6 +171,51 @@ test("a cancelled waiting model request ends without reaching the provider", asy
   assert.deepEqual(calls, []);
 });
 
+async function runtimeWithAnthropicModel(t: TestContext, kind: (typeof runtimes)[number]) {
+  const dir = await mkdtemp(join(tmpdir(), "hui-thinking-binding-"));
+  t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  const agentDir = join(dir, "pi");
+  await mkdir(agentDir);
+  await writeFile(join(agentDir, "models.json"), JSON.stringify({ providers: { "custom-anthropic": {
+    baseUrl: "https://anthropic.example/anthropic", api: "anthropic-messages", apiKey: "fixture-key",
+    headers: { "anthropic-beta": "context-1m-2025-08-07" },
+    models: [{
+      id: "vendor/claude-opus-5-6", name: "Claude Opus 5.6", api: "anthropic-messages", reasoning: true,
+      compat: { forceAdaptiveThinking: true, supportsTemperature: false, supportsStrictTools: true },
+    }],
+  } } }));
+  if (kind === "with a HUI provider selected") await writeProviderSelections({ openai: { models: [] } }, join(dir, "hui"));
+  const runtime = await createSessionModelRuntime(agentDir, join(dir, "hui"));
+  const model = runtime.getModel("custom-anthropic", "vendor/claude-opus-5-6")!;
+  const payloads: unknown[] = [];
+  const provider = runtime.getProvider("custom-anthropic")!;
+  runtime.registerNativeProvider({ ...provider, streamSimple: (_model, _context, options) => {
+    const output = createAssistantMessageEventStream();
+    void Promise.resolve(options?.onPayload?.({ model: model.id, thinking: { type: "adaptive", display: "summarized" }, betas: ["context-1m-2025-08-07"] }, model))
+      .then((payload) => {
+        payloads.push(payload);
+        output.push({ type: "done", reason: "stop", message: fauxAssistantMessage("OK") });
+        output.end();
+      });
+    return output;
+  } });
+  return { runtime, model, payloads };
+}
+
+test.for(runtimes)("a custom Anthropic-compatible Claude model asks Anthropic to drop stale thinking blocks (%s)", async (kind, t) => {
+  const { runtime, model, payloads } = await runtimeWithAnthropicModel(t, kind);
+  const reply = await runtime.completeSimple(model, { messages: [] }, {
+    onPayload: (payload) => ({ ...(payload as Record<string, unknown>), marker: "kept" }),
+  });
+  assert.equal(reply.stopReason, "stop", String(reply.errorMessage));
+  assert.deepEqual(payloads, [{
+    model: model.id,
+    marker: "kept",
+    thinking: { type: "adaptive", display: "summarized", block_binding: { prefix_mismatch_behavior: "drop_block" } },
+    betas: ["context-1m-2025-08-07", "thinking-binding-controls-2026-08-01"],
+  }]);
+});
+
 test.for(runtimes)("a session names HUI to the AI Gateway and leaves other providers untagged (%s)", async (kind, t) => {
   const dir = await mkdtemp(join(tmpdir(), "hui-gateway-tags-"));
   t.onTestFinished(() => rm(dir, { recursive: true, force: true }));

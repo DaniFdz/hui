@@ -462,6 +462,17 @@ Where PI's script then gets the replaced text, Durable requires a schema tool's
 value unless the call failed: such a nested call fails with the replaced text. Load errors and handler failures appear in the session's tool
 inspection `diagnostics`; handler failures are also `notice`s.
 
+Anthropic-compatible Claude models that accept `thinking.block_binding` (Opus
+4.7 and 4.8, Opus 5 and newer, Sonnet 5, Haiku 5 and Fable 5) are sent
+`prefix_mismatch_behavior: "drop_block"` with the
+`thinking-binding-controls-2026-08-01` beta whenever a request uses adaptive
+thinking. A system prompt or tool list change while a turn runs (a bot's
+`request_access` grant, a goal section, an extension's tools) otherwise leaves
+earlier thinking blocks bound to the previous prefix, which Anthropic rejects
+with a 400 on every retry. PI sends this for its built-in managed-effort
+models; HUI adds it for custom providers in `models.json`, keeps the request's
+own betas, and applies it to Durable and PI SDK session requests alike.
+
 Every Durable conversation also offers PI's `codemode` tool
 (`@earendil-works/pi-durable/codemode`, one `CodemodeSandbox` per gateway, a
 worker thread and a 256 MB QuickJS heap per script). The model writes a script
