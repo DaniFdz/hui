@@ -140,9 +140,23 @@ test("buildDecisionAnswer maps question replies into structured entries and pick
   });
   assert.equal(optionIdForReplies(multiSelect, [{ selected: ["Approve"] }]), undefined, "a multi-select question names no single option id");
 
+  assert.equal(
+    optionIdForReplies(makeDecision({ options: [{ id: "one", label: "Approve" }, { id: "two", label: "Approve" }] }), [{ selected: ["Approve"] }]),
+    undefined,
+    "two options with the same label leave the pick ambiguous",
+  );
+
   const optionAnswer = buildDecisionOptionAnswer(decision, "reject");
   assert.deepEqual(optionAnswer, { optionId: "reject", answers: [{ header: "Decision", selected: ["Reject"] }] });
   assert.equal(buildDecisionOptionAnswer(decision, "ghost"), undefined);
+
+  const multiQuestion = makeDecision({
+    questions: [
+      { header: "Decision", question: "Which way?", multiSelect: false, input: "options", options: [{ label: "Approve" }, { label: "Reject" }] },
+      { header: "Steer", question: "Anything else?", multiSelect: false, input: "text", options: [] },
+    ],
+  });
+  assert.deepEqual(buildDecisionOptionAnswer(multiQuestion, "reject"), { optionId: "reject" }, "a multi-question card records only the option pick, never a synthesized first-question answer");
 });
 
 test("a multi-question decision sends every answered question and no option id", () => {

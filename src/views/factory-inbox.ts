@@ -1,7 +1,7 @@
 /**
  * The Control Room's Decisions section: hosts `<hui-factory-review-center>`, the questionnaire-backed Decisions card,
- * over the open decisions already narrowed by the active project pill. Settled history lives in each lane's detail
- * timeline, not here.
+ * over the open decisions already narrowed by the active project pill. Only open cards are drawn; settled decisions
+ * stay in the ledger (and its decisions API) and are not drawn here or in the Lane Detail.
  */
 import { html, type TemplateResult } from "lit";
 import type { FactoryDecision } from "../api/schema/factory.ts";

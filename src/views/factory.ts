@@ -1,6 +1,6 @@
 /**
  * The reworked Software Factory page: full-width Control Room with Pending drafts above five sections — Decisions
- * (Review Center), Agent Lanes (the lanes in hand on a live 30m task timeline with "+ New Agent Lane" inside its header
+ * (the questionnaire-backed Decisions card), Agent Lanes (the lanes in hand on a live 30m task timeline with "+ New Agent Lane" inside its header
  * and total spend per lane), Finished (the lanes that ended and await a close) and Follow-ups (always-expanded
  * arrow-navigated card), then the Archive of the lanes already closed, searched by title, group and pipeline — plus a
  * bottom-right floating Chief of Staff chat bubble/popover, a New Session-style "New Agent Lane" prompt modal (with

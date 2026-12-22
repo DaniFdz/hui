@@ -48,7 +48,7 @@ import { DraftSpecError } from "../factory/draft-spec.ts";
 import { resolvePipeline } from "../factory/pipelines.ts";
 import { FactoryNotFoundError } from "../factory/state-machine.ts";
 import { FACTORY_TERMINAL_LANE_LIMIT } from "../factory/state-machine.ts";
-import { FACTORY_TITLE_LIMIT } from "../factory/state-machine.ts";
+import { FACTORY_DECISION_ANSWER_TEXT_LIMIT, FACTORY_DECISION_QUESTION_HEADER_LIMIT, FACTORY_DECISION_QUESTION_OPTION_LABEL_LIMIT, FACTORY_TITLE_LIMIT } from "../factory/state-machine.ts";
 import { GROUP_PROJECT_MISSING } from "../sessions/group-session-defaults.ts";
 import { SESSION_TITLE_MAX } from "../sessions/sessions.ts";
 import type { SessionGroupConfig } from "../sessions/sessions.ts";
@@ -274,7 +274,13 @@ function request(
       ? async () => { throw new SyntaxError("Unexpected end of JSON input"); }
       : options.tooLarge
         ? async () => { throw new BodyTooLargeError(); }
-        : async () => body,
+        : async (maxBytes?: number) => {
+          if (maxBytes !== undefined && body !== undefined) {
+            const encoded = JSON.stringify(body);
+            if (encoded !== undefined && Buffer.byteLength(encoded, "utf8") > maxBytes) throw new BodyTooLargeError();
+          }
+          return body;
+        },
     bytes: async () => Buffer.alloc(0),
     stream: async function* () {},
     signal: new AbortController().signal,
@@ -1196,6 +1202,57 @@ test("answering a card with structured questions stores the answers and maps a s
   assert.equal(replayed.decision.answer?.optionId, "b", "the resend replays the same answer");
   assert.deepEqual(replayed.decision.answer?.answers, answered.decision.answer?.answers);
   refused(await handle(request("POST", `/__hui/factory/decisions/${card.id}/answer`, { answers: [] })), 400, "invalid-request");
+});
+
+test("answering a card with a near-max 8-question structured answer fits the answer route's body cap and is recorded", async () => {
+  const { handle, store } = harness();
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Long structured answers", prompt: "Pick all.", cwd: repo, worktree: false })));
+  const header = (index: number): string => {
+    const prefix = `q${index}-`;
+    return `${prefix}${"h".repeat(FACTORY_DECISION_QUESTION_HEADER_LIMIT - prefix.length)}`;
+  };
+  const optionLabel = (question: number, option: number): string => {
+    const prefix = `q${question}o${option}-`;
+    return `${prefix}${"l".repeat(FACTORY_DECISION_QUESTION_OPTION_LABEL_LIMIT - prefix.length)}`;
+  };
+  const questions = Array.from({ length: 8 }, (_, questionIndex) => ({
+    header: header(questionIndex),
+    question: `Question ${questionIndex}?`,
+    multiSelect: true,
+    input: "options" as const,
+    options: Array.from({ length: 8 }, (_, optionIndex) => ({ label: optionLabel(questionIndex, optionIndex) })),
+  }));
+  const card = await store.raiseDecision({
+    laneId: lane.id,
+    kind: "escalation",
+    priority: 10,
+    header: { project: "hui", lane: lane.title, stage: "plan" },
+    impact: { headline: "All the answers", detail: "Eight maximum-shape questions." },
+    whatChanged: "Built the long questionnaire.",
+    whyBlocked: "Every question needs an answer.",
+    recommendation: "Take every option.",
+    questions,
+    options: [{ id: "go", label: "Go", recommended: true }],
+  });
+  const answers = questions.map((question) => ({
+    header: question.header,
+    selected: question.options.map((option) => option.label),
+    custom: "c".repeat(FACTORY_DECISION_ANSWER_TEXT_LIMIT),
+  }));
+  const body = { answers, requestId: "long-structured-1" };
+  const bytes = Buffer.byteLength(JSON.stringify(body), "utf8");
+  assert.ok(bytes > 16_000 && bytes < 64_000, `the valid payload (${bytes} bytes) crosses the old 16 KB cap and fits the route's 64 KB cap`);
+  const response = await handle(request("POST", `/__hui/factory/decisions/${card.id}/answer`, body));
+  assert.equal(response?.status, 200, "a valid multi-question structured answer is not refused as too large");
+  expectSchema(FactoryAnswerDecisionResponse, response?.body);
+  const answered = response!.body as FactoryAnswerDecisionResponse;
+  assert.equal(answered.decision.status, "answered");
+  assert.equal(answered.decision.answer?.answers?.length, 8);
+  assert.equal(answered.decision.answer?.answers?.[0]?.selected.length, 8);
+  assert.equal(answered.decision.answer?.answers?.[7]?.custom?.length, FACTORY_DECISION_ANSWER_TEXT_LIMIT);
+  const saved = (await store.read()).decisions.find((decision) => decision.id === card.id);
+  assert.equal(saved?.status, "answered", "the answer is recorded in the ledger");
+  assert.equal(saved?.answer?.answers?.length, 8);
 });
 
 test("answering an escalation card with abort refuses a risky worktree with the close route's 409 and writes nothing", async () => {

@@ -2012,7 +2012,8 @@ the one in hand) and the manifest's shape, never whether an artifact happens to 
 **Decisions** are questionnaire-backed cards the operator answers. Each card carries its header (project, lane,
 stage, loop), its impact (headline and detail), a strict three-part brief — `whatChanged`, `whyBlocked` and
 `recommendation` (none clipped by a hard length cap) — 1–8 structured `questions` (`options` with optional
-`multiSelect`, `slider` over a numeric range, or long `text`), its answer `options`, optional decision-level shared
+`multiSelect`, `slider` over a numeric range, or long `text`), its answer `options` (each option's id and label unique
+within the card), optional decision-level shared
 proof, whether it takes free text, and its status (`open`, `answered` or `dismissed`). The shared
 `<hui-questionnaire-card>` draws the questions stepped one at a time and always keeps its free-text row enabled on an
 options question. An option (and a question option, or the decision's shared proof) may carry preview fields —
@@ -2035,7 +2036,8 @@ left open: a dirty or unpushed checkout refuses it with 409 and leaves the lane 
 checkout and keeps the branch of a lane that opened no pull request. The queue order is every open card first by
 priority (highest first) then oldest first, followed by the settled ones newest first. An answer is `{ answers?,
 optionId?, text?, requestId? }`, where `answers` is the structured list of `{ header, selected, custom? }` entries
-from the questionnaire; a single-question options card also maps its selected label onto the matching `optionId`.
+from the questionnaire; a single-question options card also maps its selected label onto the matching `optionId` when
+the label identifies exactly one option.
 A resend of the same `requestId` or the same choice is idempotent and a different answer to an already answered card
 is refused with 409. A caller that sends a `requestId` makes its retries safe through a lost response. An older
 stored decision is normalized on read into the three brief fields, a derived question and preview fields; the stored
@@ -2243,8 +2245,9 @@ Every decision card the ledger holds, in the queue's own order: `{ decisions }`,
 ### `POST /__hui/factory/decisions/:id/answer`
 
 Answer one decision card: `{ answers?, optionId?, text?, requestId? }`, with at least one structured answer,
-`optionId` or `text`. `answers` carries the questionnaire replies as `{ header, selected, custom? }` entries; a
-single-question options reply also resolves its `optionId` from the matching option label. Answers
+`optionId` or `text`. The request body is capped at 64 KiB, enough for eight full-length structured answers.
+`answers` carries the questionnaire replies as `{ header, selected, custom? }` entries; a single-question options
+reply also resolves its `optionId` from the option label when it matches exactly one option. Answers
 `{ decision, lane, delivery? }`: the answered card and its lane, back to `running` when the card was the one it waited
 on, or `closed` when an escalation was answered with its `abort` option, which also dismisses the lane's other open
 cards. `delivery` is `{ delivered, sessionId?, error? }` and says what carrying the answer into the lane's leader

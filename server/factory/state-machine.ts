@@ -950,13 +950,15 @@ export function resolveDecisionOptionId(
   const direct = input.optionId;
   if (direct !== undefined) return direct;
   if (!input.answers || input.answers.length === 0) return undefined;
+  if (decision.questions.length !== 1) return undefined;
   const firstQuestion = decision.questions[0];
-  if (firstQuestion !== undefined && (firstQuestion.input !== "options" || firstQuestion.multiSelect)) return undefined;
+  if (firstQuestion === undefined || firstQuestion.input !== "options" || firstQuestion.multiSelect) return undefined;
   const first = input.answers.find((entry) => entry.selected.length > 0) ?? input.answers[0];
   const label = first?.selected[0]?.trim();
   if (!label) return undefined;
-  const match = decision.options.find((option) => option.label.trim() === label);
-  return match?.id;
+  // Two options with the same label leave the pick ambiguous, so no option id is guessed.
+  const matches = decision.options.filter((option) => option.label.trim() === label);
+  return matches.length === 1 ? matches[0]!.id : undefined;
 }
 
 /** One recorded answer as the leader reads it: every answered question, or the legacy pick and words. */
@@ -1877,15 +1879,19 @@ function runRaiseDecision(
     throw new FactoryValidationError(`A decision carries at most ${FACTORY_DECISION_OPTION_MAX} options.`);
   }
   const optionIds = new Set<string>();
+  const optionLabels = new Set<string>();
   const options: FactoryDecisionOption[] = input.options.map((option, index) => {
     const where = `options[${index}]`;
     if (typeof option !== "object" || option === null) throw new FactoryValidationError(`${where} must be an object`);
     const id = clip(requiredText(option.id, `${where}.id`), 100);
     if (optionIds.has(id)) throw new FactoryValidationError(`${where}.id "${id}" is used twice`);
     optionIds.add(id);
+    const label = clip(requiredText(option.label, `${where}.label`), FACTORY_DECISION_HEADLINE_LIMIT);
+    if (optionLabels.has(label)) throw new FactoryValidationError(`${where}.label "${label}" is used twice`);
+    optionLabels.add(label);
     const entry: FactoryDecisionOption = {
       id,
-      label: clip(requiredText(option.label, `${where}.label`), FACTORY_DECISION_HEADLINE_LIMIT),
+      label,
       ...previewFieldsOf(option as unknown as Record<string, unknown>, where),
     };
     const description = optionalClip(option.description, `${where}.description`, FACTORY_DECISION_DETAIL_LIMIT);

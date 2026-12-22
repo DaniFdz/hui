@@ -1889,6 +1889,13 @@ test("factory_escalate refuses malformed options, questions and an action card w
   assert.equal(twoRecommended.code, "invalid_request");
   const noOptions = await h.engine.escalate(leader, { ...base, options: [] });
   assert.equal(noOptions.code, "invalid_request");
+  const duplicateLabels = await h.engine.escalate(leader, {
+    ...base,
+    options: [{ id: "a", label: "Same", recommended: true }, { id: "b", label: "Same" }],
+  });
+  assert.equal(duplicateLabels.ok, false);
+  assert.equal(duplicateLabels.code, "invalid_request");
+  assert.match(duplicateLabels.error, /label "Same" twice/u);
   const tooManyQuestions = await h.engine.escalate(leader, {
     ...base,
     options: [{ id: "a", label: "A", recommended: true }],

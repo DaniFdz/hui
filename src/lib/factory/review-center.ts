@@ -165,7 +165,7 @@ export function decisionQuestionnaire(item: Pick<ReviewDecisionItem, "id" | "tit
   };
 }
 
-/** The option id a single-question reply names, when its first selected label matches a decision option. */
+/** The option id a single-question reply names, when its first selected label matches exactly one decision option. */
 export function optionIdForReplies(
   decision: Pick<FactoryDecision, "questions" | "options">,
   replies: readonly DecisionReply[],
@@ -175,7 +175,8 @@ export function optionIdForReplies(
   if (first.input !== "options" || first.multiSelect) return undefined;
   const label = replies[0]?.selected.find((value) => value.trim() !== "");
   if (label === undefined) return undefined;
-  return decision.options.find((option) => option.label === label)?.id;
+  const matches = decision.options.filter((option) => option.label === label);
+  return matches.length === 1 ? matches[0]!.id : undefined;
 }
 
 /**
@@ -204,7 +205,11 @@ export function buildDecisionAnswer(
   return { ...(optionId !== undefined ? { optionId } : {}), answers };
 }
 
-/** The answer payload picking one known option by id, used by the Agent Lanes waiting popover. */
+/**
+ * The answer payload picking one known option by id, used by the Agent Lanes waiting popover. Only a single-question
+ * options card echoes the pick as a structured answer; a multi-question card records the option id alone, never a
+ * synthesized first-question reply the operator did not give.
+ */
 export function buildDecisionOptionAnswer(
   decision: Pick<FactoryDecision, "questions" | "options">,
   optionId: string,
@@ -212,7 +217,7 @@ export function buildDecisionOptionAnswer(
   const option = decision.options.find((each) => each.id === optionId);
   if (!option) return undefined;
   const first = decision.questions[0];
-  if (!first) return { optionId: option.id };
+  if (decision.questions.length !== 1 || !first || first.input !== "options" || first.multiSelect) return { optionId: option.id };
   return {
     optionId: option.id,
     answers: [{ header: first.header, selected: [option.label] }],

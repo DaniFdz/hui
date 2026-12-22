@@ -15,7 +15,7 @@
  * card whose lane is closed or missing are reported as `blocked` with what can be done about them, and this check
  * never removes a lane record, a worktree or a card.
  */
-import { access, copyFile, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, chmod, copyFile, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 
 import { FACTORY_STATE_FILE } from "../server/paths.ts";
@@ -55,8 +55,9 @@ type Leftovers = {
   pendingDrafts: number;
 };
 
-/** One decision record stored in the previous format, and the item reporting it. */
-type LegacyDecision = { id: string; item: DoctorItem };
+/** One decision record stored in the previous format, the item reporting it, and whether `--fix` can rewrite it
+ * into a record the store still keeps. */
+type LegacyDecision = { id: string; item: DoctorItem; rewritable: boolean };
 
 /** Whether a stored decision record already carries the current brief and question shape. */
 function currentDecisionFormat(record: Record<string, unknown>): boolean {
@@ -68,7 +69,8 @@ function currentDecisionFormat(record: Record<string, unknown>): boolean {
 }
 
 /** A decision stored in the previous format: one the store normalizes on read and `--fix` rewrites into the current
- * shape. Only a record the store itself keeps as a decision is reported, so a malformed entry is left alone. */
+ * shape when its stored options survive normalization. Only a record the store itself keeps as a decision is reported;
+ * one whose options all normalize away is reported blocked and left to the operator rather than rewritten empty. */
 function legacyDecisionRecord(value: unknown): LegacyDecision | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
@@ -81,13 +83,19 @@ function legacyDecisionRecord(value: unknown): LegacyDecision | undefined {
     ? record["impact"] as Record<string, unknown>
     : {};
   const headline = typeof impact["headline"] === "string" && impact["headline"].trim() !== "" ? impact["headline"] : id;
+  // A record whose options all normalize away would be written with an empty option list, which the store drops on
+  // the next read: --fix leaves it to the operator instead of losing the decision.
+  const rewritable = normalizeDecision(record).options.length > 0;
   return {
     id,
+    rewritable,
     item: {
       id: `legacy-decision:${id}`,
       label: `${headline} (${id})`,
-      status: "issue",
-      detail: "stored in the previous decision format: --fix rewrites it into the current brief, question and preview shape (the ledger is backed up first)",
+      status: rewritable ? "issue" : "blocked",
+      detail: rewritable
+        ? "stored in the previous decision format: --fix rewrites it into the current brief, question and preview shape (the ledger is backed up first)"
+        : "stored in the previous decision format with no usable option; --fix leaves it untouched for the operator to fix by hand",
     },
   };
 }
@@ -232,8 +240,11 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
         summary: summaryOf(legacy.length, found),
         items,
         notes: [
-          ...(legacy.length
+          ...(legacy.some((each) => each.rewritable)
             ? ["A decision written by the previous format is normalized on read; --fix rewrites each stored record into the current brief, question and preview shape after copying the ledger aside, while the gateway is stopped."]
+            : []),
+          ...(legacy.some((each) => !each.rewritable)
+            ? ["A decision stored in the previous format with no usable option cannot be rewritten without losing it; --fix leaves it untouched for the operator."]
             : []),
           ...(items.length ? NOTES : []),
           ...draftNote(found.pendingDrafts),
@@ -271,16 +282,21 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
     };
   }
 
-  async function rewriteLegacy(before: Inspection): Promise<DoctorResult> {
+  async function rewriteLegacy(targets: readonly LegacyDecision[]): Promise<DoctorResult> {
     let backup = "";
     const temporary = `${file}.${process.pid}-doctor.tmp`;
     try {
       backup = await backupPath(file, "backup");
       await copyFile(file, backup);
       const raw = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
-      const decisions = (Array.isArray(raw["decisions"]) ? raw["decisions"] : []).map((value) =>
-        legacyDecisionRecord(value) === undefined ? value : normalizeDecision(value as Record<string, unknown>));
+      const decisions = (Array.isArray(raw["decisions"]) ? raw["decisions"] : []).map((value) => {
+        const legacy = legacyDecisionRecord(value);
+        return legacy === undefined || !legacy.rewritable ? value : normalizeDecision(value as Record<string, unknown>);
+      });
       await writeFile(temporary, `${JSON.stringify({ ...raw, decisions }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+      // An orphaned temp file from a crashed run may already exist with wider permissions: writeFile's mode only
+      // applies on creation, so the mode is set explicitly before the rename puts it in place as the ledger.
+      await chmod(temporary, 0o600);
       await rename(temporary, file);
     } catch (error) {
       await rm(temporary, { force: true }).catch(() => undefined);
@@ -290,7 +306,7 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
         title: TITLE,
         status: "issue",
         summary: "the legacy decisions could not be rewritten",
-        items: before.legacy.map((each) => ({
+        items: targets.map((each) => ({
           ...each.item,
           status: "failed",
           detail: `${each.item.detail}; rewriting failed: ${detail}`,
@@ -299,7 +315,7 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
       };
     }
     const after = await inspectOnce();
-    const done: DoctorItem[] = before.legacy.map((each) => ({
+    const done: DoctorItem[] = targets.map((each) => ({
       ...each.item,
       status: "fixed",
       detail: `rewrote the decision into the current brief, question and preview shape; the previous ledger is kept as ${basename(backup)}`,
@@ -310,7 +326,7 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
       status: after.result.items.length > 0 ? "issue" : "fixed",
       summary: after.result.items.length > 0
         ? after.result.summary
-        : `rewrote ${plural(before.legacy.length, "legacy decision")} into the current shape`,
+        : `rewrote ${plural(targets.length, "legacy decision")} into the current shape`,
       items: [...done, ...after.result.items],
       notes: [...after.result.notes, `Ledger backup: ${backup}`],
     };
@@ -328,8 +344,9 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
         if (before.problem.status !== "issue") return before.result;
         return moveAside(before.problem);
       }
-      if (before.legacy.length === 0) return before.result;
-      return rewriteLegacy(before);
+      const targets = before.legacy.filter((each) => each.rewritable);
+      if (targets.length === 0) return before.result;
+      return rewriteLegacy(targets);
     },
   };
 }

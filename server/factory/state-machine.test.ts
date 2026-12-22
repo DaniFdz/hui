@@ -52,6 +52,7 @@ import {
   promoteFollowup,
   raiseDecision,
   recordArtifact,
+  resolveDecisionOptionId,
   recordFollowup,
   recordVerdict,
   resumeLane,
@@ -573,6 +574,11 @@ test("a decision refuses bad options, question counts and an action card with mo
   }, h.ctx), FactoryValidationError);
   assert.throws(() => raiseDecision(h.state, {
     ...base,
+    impact: { headline: "Duplicate labels", detail: "The same label twice." },
+    options: [{ id: "first", label: "Go" }, { id: "second", label: "Go" }],
+  }, h.ctx), FactoryValidationError, "two options may not share a label");
+  assert.throws(() => raiseDecision(h.state, {
+    ...base,
     impact: { headline: "No questions", detail: "Questions are required." },
     options,
     questions: [],
@@ -653,6 +659,35 @@ test("structured answers are persisted and a resend of the same answers is idemp
   assert.throws(
     () => answerDecision(h.state, { decisionId: decision.id, answers: [{ header: "Scope", selected: ["Api"] }] }, h.ctx),
     FactoryConflictError,
+  );
+});
+
+test("option label resolution is ambiguous with duplicate labels and only runs on a single-question card", () => {
+  const h = harness();
+  const decision = raiseDecision(h.state, {
+    laneId: h.lane.id,
+    whatChanged: "Changed.",
+    whyBlocked: "Blocked.",
+    recommendation: "Go.",
+    impact: { headline: "Pick", detail: "Pick one." },
+    questions: [
+      { header: "First", question: "First?", multiSelect: false, input: "options", options: [{ label: "Go" }] },
+      { header: "Second", question: "Second?", multiSelect: false, input: "text", options: [] },
+    ],
+    options: [{ id: "go", label: "Go" }],
+  }, h.ctx).value;
+  const answered = answerDecision(h.state, {
+    decisionId: decision.id,
+    answers: [{ header: "First", selected: ["Go"] }],
+  }, h.ctx).value;
+  assert.equal(answered.decision.answer?.optionId, undefined, "a multi-question card never resolves an option id from its first label");
+  assert.equal(
+    resolveDecisionOptionId({
+      questions: [{ header: "Q", question: "?", multiSelect: false, input: "options", options: [{ label: "Go" }, { label: "Go" }] }],
+      options: [{ id: "first", label: "Go" }, { id: "second", label: "Go" }],
+    }, { answers: [{ header: "Q", selected: ["Go"] }] }),
+    undefined,
+    "two options with the same label resolve no id",
   );
 });
 

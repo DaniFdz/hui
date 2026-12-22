@@ -613,6 +613,7 @@ function escalationOptions(raw: unknown): FactoryDecisionOption[] {
     throw new FactoryToolRefusal("invalid_request", "options must be a non-empty list of { id, label, recommended? }.");
   }
   const seen = new Set<string>();
+  const seenLabels = new Set<string>();
   let recommended = 0;
   const options: FactoryDecisionOption[] = raw.map((entry, index) => {
     if (!isRecord(entry)) throw new FactoryToolRefusal("invalid_request", `options[${index}] must be an object.`);
@@ -621,6 +622,8 @@ function escalationOptions(raw: unknown): FactoryDecisionOption[] {
     if (!id || !label) throw new FactoryToolRefusal("invalid_request", `options[${index}] needs an id and a label.`);
     if (seen.has(id)) throw new FactoryToolRefusal("invalid_request", `options names "${id}" twice.`);
     seen.add(id);
+    if (seenLabels.has(label)) throw new FactoryToolRefusal("invalid_request", `options names label "${label}" twice.`);
+    seenLabels.add(label);
     const description = trimmed(entry["detail"]) ?? trimmed(entry["description"]) ?? trimmed(entry["consequence"]);
     const recommendedFlag = entry["recommended"] === true;
     if (recommendedFlag) recommended += 1;

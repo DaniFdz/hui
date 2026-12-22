@@ -1,8 +1,8 @@
 /**
  * The reworked Factory Task View (`/factory?lane=<id>`): a minimal header (Back button, task title, status pill, the
  * Close lane control of a finished lane, and group/branch subtitle), the Take over row of the lane's conversations —
- * its leader's and each worker session it still has at work — followed by Task Decisions (Review Center,
- * rendered only when open decisions exist for this task), the non-wrapping Agent Loop state machine (horizontal scroll
+ * its leader's and each worker session it still has at work — followed by Task Decisions (the questionnaire-backed
+ * Decisions card, rendered only when open decisions exist for this task), the non-wrapping Agent Loop state machine (horizontal scroll
  * on landscape/desktop, vertical scroll on portrait/phone) with step-linked Artifacts + HUI rich artifact viewer
  * directly underneath, and an inline HUI-styled prompt bar to message the lane leader directly.
  */

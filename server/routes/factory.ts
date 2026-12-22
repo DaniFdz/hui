@@ -858,7 +858,9 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
   }
 
   async function answerDecision(request: RouteRequest, id: string): Promise<JsonResult> {
-    const raw = await readOptionalBody(request, SMALL_BODY_BYTES);
+    // A structured answer may carry up to eight questions with a 4000-char custom text and long selected labels each:
+    // the answer's validation caps sum past the small body limit, so it reads with the lane-sized body cap.
+    const raw = await readOptionalBody(request, LANE_BODY_BYTES);
     const optionId = trimmed(raw["optionId"]);
     const text = trimmed(raw["text"]);
     const rawAnswers = raw["answers"];

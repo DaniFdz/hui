@@ -28,7 +28,6 @@ type PendingUndo = {
   decisionId: string;
   title: string;
   answer: ReviewCommitAnswer;
-  restoreAnswers: readonly QuestionnaireInitialAnswer[];
   timer: ReturnType<typeof setTimeout>;
 };
 
@@ -71,7 +70,8 @@ export class FactoryReviewCenterElement extends HuiElement {
   }
 
   protected override willUpdate(changed: PropertyValues): void {
-    if (changed.has("decisions") || changed.has("pendingOrder") || changed.has("committedIds") || changed.has("single")) {
+    if (changed.has("decisions") || changed.has("busyIds")) this.#reconcileCommitted();
+    if (changed.has("decisions") || changed.has("busyIds") || changed.has("pendingOrder") || changed.has("committedIds") || changed.has("single")) {
       const visible = this.#visibleItems();
       if (!visible.some((item) => item.id === this.selectedId)) {
         this.selectedId = visible[0]?.id ?? "";
@@ -79,10 +79,27 @@ export class FactoryReviewCenterElement extends HuiElement {
     }
   }
 
+  /**
+   * Keeps the hidden set honest after a commit settles: a decision still open in the ledger once its answer request is
+   * no longer busy (the POST failed) is shown again, and a settled decision's committed id and restored draft are let
+   * go. A card stays hidden between the undo window ending and the busy prop arriving, while its answer is in flight.
+   */
+  #reconcileCommitted(): void {
+    const openIds = new Set(this.decisions.filter((decision) => decision.status === "open").map((decision) => decision.id));
+    if (this.committedIds.size > 0) {
+      const kept = [...this.committedIds].filter((id) => openIds.has(id) && this.busyIds.has(id));
+      if (kept.length !== this.committedIds.size) this.committedIds = new Set(kept);
+    }
+    if (this.restoreAnswers.size > 0) {
+      const kept = [...this.restoreAnswers].filter(([id]) => openIds.has(id));
+      if (kept.length !== this.restoreAnswers.size) this.restoreAnswers = new Map(kept);
+    }
+  }
+
   #visibleItems(): readonly ReviewDecisionItem[] {
     const pending = new Set(this.pendingOrder);
     return queueDecisionItems(this.decisions).filter((item) =>
-      !pending.has(item.id) && !this.committedIds.has(item.id));
+      !pending.has(item.id) && !this.committedIds.has(item.id) && !this.busyIds.has(item.id));
   }
 
   #currentItem(items: readonly ReviewDecisionItem[]): ReviewDecisionItem | undefined {
@@ -131,7 +148,7 @@ export class FactoryReviewCenterElement extends HuiElement {
       ...(reply.custom !== undefined ? { custom: reply.custom } : {}),
     }));
     const timer = setTimeout(() => this.#commit(item.id), this.undoWindowMs);
-    this.#pending.set(item.id, { decisionId: item.id, title: item.title, answer, restoreAnswers, timer });
+    this.#pending.set(item.id, { decisionId: item.id, title: item.title, answer, timer });
     this.pendingOrder = [...this.pendingOrder, item.id];
     this.restoreAnswers = new Map(this.restoreAnswers).set(item.id, restoreAnswers);
     const remaining = this.#visibleItems();
@@ -148,9 +165,6 @@ export class FactoryReviewCenterElement extends HuiElement {
     const committed = new Set(this.committedIds);
     committed.add(decisionId);
     this.committedIds = committed;
-    const restored = new Map(this.restoreAnswers);
-    restored.delete(decisionId);
-    this.restoreAnswers = restored;
     this.onCommitAnswer?.(decisionId, entry.answer);
     this.liveAnnouncement = `Answer sent for ${entry.title}.`;
   }

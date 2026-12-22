@@ -4,7 +4,7 @@
  * pending drafts are a note rather than a problem. */
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, test } from "vitest";
@@ -19,6 +19,7 @@ afterAll(() => rm(root, { recursive: true, force: true }));
 
 const { factoryCheck } = await import("./doctor-factory.ts");
 const { formatDoctorReport, runDoctor } = await import("./doctor.ts");
+const { parseFactoryState } = await import("../server/factory/store.ts");
 
 const doctor = () => runDoctor({
   installation: { installationRoot: root, packageRoot: root },
@@ -294,6 +295,55 @@ test("a decision stored in the previous format is reported and --fix rewrites it
   assert.equal((await doctor()).checks[0]!.status, "ok");
   assert.equal((await fix()).checks[0]!.status, "ok");
   assert.equal((await readdir(ledgerDir)).filter((name) => name.startsWith("factory.json.backup-")).length, 1);
+});
+
+test("a malformed legacy decision whose options normalize away is reported blocked and --fix leaves it untouched", async () => {
+  await reset();
+  await writeLedger({
+    version: 1,
+    revision: 6,
+    lanes: [lane("live", "waiting_decision")],
+    // The raw options array is non-empty, but every option has no usable label and normalizes away.
+    decisions: [legacyDecision("bad-card", "live", { options: [{ id: "keep" }] })],
+    artifacts: [],
+    followups: [],
+    drafts: [],
+    groupBindings: {},
+  });
+  const original = await readFile(ledgerFile, "utf8");
+
+  const report = await doctor();
+  assert.equal(report.checks[0]!.status, "issue");
+  assert.deepEqual(report.checks[0]!.items.map((item) => [item.id, item.status]), [["legacy-decision:bad-card", "blocked"]]);
+  assert.match(report.checks[0]!.items[0]!.detail ?? "", /no usable option/u);
+
+  const fixed = await fix();
+  assert.equal(fixed.checks[0]!.status, "issue");
+  assert.deepEqual(fixed.checks[0]!.items.map((item) => [item.id, item.status]), [["legacy-decision:bad-card", "blocked"]]);
+  assert.equal(await readFile(ledgerFile, "utf8"), original, "--fix does not rewrite the malformed record");
+  assert.deepEqual((await readdir(ledgerDir)).filter((name) => name.startsWith("factory.json.backup-")), [], "no backup is made for a ledger left alone");
+  assert.equal(parseFactoryState(await readFile(ledgerFile, "utf8")).decisions.length, 1, "the decision stays in the ledger");
+});
+
+test("--fix writes the rewritten ledger 0600 even when a wider orphan temp file already exists", async () => {
+  await reset();
+  await writeLedger({
+    version: 1,
+    revision: 6,
+    lanes: [lane("live", "waiting_decision")],
+    decisions: [legacyDecision("old-card", "live")],
+    artifacts: [],
+    followups: [],
+    drafts: [],
+    groupBindings: {},
+  });
+  const orphan = `${ledgerFile}.${process.pid}-doctor.tmp`;
+  await writeFile(orphan, "stale temp from a crashed run\n", { encoding: "utf8", mode: 0o644 });
+  await chmod(orphan, 0o644);
+
+  const fixed = await fix();
+  assert.equal(fixed.checks[0]!.status, "fixed");
+  assert.equal((await stat(ledgerFile)).mode & 0o777, 0o600, "the ledger the temp file became is readable only by the operator");
 });
 
 test("a ledger that cannot be opened is blocked and --fix leaves it exactly where it is", async () => {

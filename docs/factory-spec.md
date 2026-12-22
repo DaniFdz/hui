@@ -1047,7 +1047,9 @@ pools:
 - **Pending drafts**, first (drawn only while at least one pending draft awaits confirmation): specs written by
   `factory_dispatch` waiting for the operator, with a clipped preview, **Review & launch** (which reads the full draft
   from `GET /__hui/factory/drafts/:id` into the confirmation dialog) and **Dismiss** (`POST /__hui/factory/drafts/:id/dismiss`).
-- **Decision Inbox**, next: the priority cards described above, each answerable in place.
+- **Decision Inbox**, next: the open priority cards described above, each answerable in place. Settled cards stay
+  in the ledger (`GET /__hui/factory/decisions` lists them newest first); no settled-decision history list is drawn in
+  the Control Room or the Lane Detail.
 - **Agent Lanes**, below: the lanes in hand only — `queued`, `running`, `waiting_decision`, `blocked` and `paused`
   — each on a fixed rolling thirty-minute track of `Plan -> Impl -> Verify -> Review -> PR -> Shepherd` blocks with the
   role that worked each span (Worker → Reviewer → Worker), the lane's live status, its total spend, and a click that
