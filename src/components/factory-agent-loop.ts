@@ -693,12 +693,23 @@ export class FactoryAgentLoopElement extends HuiElement {
     const answer = decision.answer;
     const answerOption = answer?.optionId ? decision.options.find((option) => option.id === answer.optionId) : undefined;
     const answerText = answerOption?.label ?? answer?.optionId ?? answer?.text;
+    // A card answered through the questionnaire records one entry per question; only a one-question option pick (or a
+    // plain text reply) has no entries and is named by its option id or text instead.
+    const entries = answer?.answers ?? [];
     return html`<section class="factory-al__detail-section factory-al__step-decision" data-testid="factory-al-step-decision" data-status=${decision.status}>
       <h5 class="factory-al__detail-heading">${open ? "Decision needed" : decision.status === "answered" ? "Decision answered" : "Decision dismissed"} <span>${decision.kind}</span></h5>
       <p class="factory-al__decision-headline">${decision.impact.headline}</p>
       ${decision.impact.detail ? html`<p class="factory-al__decision-detail">${decision.impact.detail}</p>` : nothing}
       ${decision.recommendation ? html`<p class="factory-al__decision-reco"><strong>Recommended</strong> ${decision.recommendation}</p>` : nothing}
-      ${answer ? html`<p class="factory-al__decision-answer"><strong>Answer</strong> ${answerText ?? "—"}${answer.text && answerOption ? ` — ${answer.text}` : ""}</p>` : nothing}
+      ${answer ? html`<div class="factory-al__decision-answer" data-testid="factory-al-step-decision-answer">
+        <strong>Answer</strong>
+        ${entries.length > 0
+          ? html`<dl class="factory-al__decision-answers">${entries.map((entry) => html`<div>
+              <dt>${entry.header}</dt>
+              <dd>${[...entry.selected, ...(entry.custom ? [entry.custom] : [])].join(" · ") || "—"}</dd>
+            </div>`)}</dl>`
+          : html`<span>${answerText ?? "—"}${answer.text && answerOption ? ` — ${answer.text}` : ""}</span>`}
+      </div>` : nothing}
     </section>`;
   }
 

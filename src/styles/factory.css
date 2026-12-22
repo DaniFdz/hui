@@ -2972,9 +2972,13 @@
 .factory-al__decision-headline { margin: 0; color: var(--text-strong); font-size: 12.5px; font-weight: 600; line-height: 1.4; }
 .factory-al__decision-detail,
 .factory-al__decision-reco,
-.factory-al__decision-answer { margin: 0; font-size: 12px; line-height: 1.45; color: var(--text); }
+.factory-al__decision-answer { margin: 0; font-size: 12px; line-height: 1.45; color: var(--text); display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
 .factory-al__decision-reco strong,
 .factory-al__decision-answer strong { color: var(--muted); font-weight: 600; margin-right: 4px; }
+.factory-al__decision-answers { flex-basis: 100%; display: grid; gap: 2px; margin: 0; }
+.factory-al__decision-answers > div { display: flex; gap: 6px; }
+.factory-al__decision-answers dt { color: var(--muted); font-weight: 600; }
+.factory-al__decision-answers dd { margin: 0; }
 .factory-al__attempt {
   padding: 11px 13px;
   gap: 6px 10px;
