@@ -40,6 +40,7 @@ const draw = (overrides: Partial<FactorySendDialogProps> = {}): string =>
 test("the dialog confirms a drafted spec: its title, its Markdown, the group, pipeline and worker pool, and the two actions", () => {
   const html = draw();
   assert.match(html, /<hui-dialog class=hui-modal-dialog factory-send-dialog data-testid=factory-send-dialog/u);
+  assert.match(html, /<form class=exec-approval-card factory-send-dialog__form/u, "the modal draws the shared card background, not a transparent box");
   assert.match(html, /aria-labelledby=factory-send-title/u);
   assert.match(html, />Send to Factory</u);
   assert.match(html, /Review the spec before it becomes a lane\. Nothing runs until you launch it\./u);
