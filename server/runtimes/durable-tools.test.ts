@@ -29,15 +29,16 @@ test("the five Factory tools are offered by the Durable extension and marked uns
   }
 });
 
-test("a lane leader keeps all four lane tools, a node subagent keeps only factory_escalate, and every other conversation loses all four", () => {
-  assert.deepEqual(factoryLaneToolRemovals("leader"), []);
+test("a lane leader keeps the four leader tools, a node subagent keeps factory_node_done and factory_escalate, and every other conversation loses all five", () => {
+  assert.deepEqual(factoryLaneToolRemovals("leader"), ["factory_node_done"]);
   const node = factoryLaneToolRemovals("node");
-  assert.deepEqual(node, ["factory_advance", "factory_loop_back", "factory_record_artifact"], "a node subagent escalates and does nothing else");
+  assert.deepEqual(node, ["factory_advance", "factory_loop_back", "factory_record_artifact"], "a node subagent finishes or escalates and does nothing else");
   assert.ok(!node.includes("factory_escalate"), "a node subagent keeps factory_escalate");
+  assert.ok(!node.includes("factory_node_done"), "a node subagent keeps factory_node_done");
   const none: string[] = factoryLaneToolRemovals("none");
   assert.ok(!none.includes(FACTORY_DISPATCH_TOOL), "factory_dispatch stays offered everywhere");
   assert.deepEqual(none, [...FACTORY_LANE_TOOLS]);
-  assert.equal(none.length, 4);
+  assert.equal(none.length, 5);
 });
 
 test("the host's Factory lane-role lookup defaults to none, follows the injected lookup and hides the tools on failure", async (t) => {

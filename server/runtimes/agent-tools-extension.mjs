@@ -674,9 +674,29 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
   });
 
   pi.registerTool({
+    name: "factory_node_done",
+    label: "Finish Factory node attempt",
+    description: "Report that a Software Factory node worker has finished its assigned attempt and written valid report.md and state.yaml into the attempt directory. Validates both files on disk, persists the completion signal, and wakes the Lane Leader when the run settles. Callable only by a node worker engaged for the lane's current attempt.",
+    promptSnippet: "Report a Factory node attempt finished after validating report.md and state.yaml on disk",
+    promptGuidelines: [
+      "For an engaged Factory node worker only: the gateway refuses any other conversation with wrong_caller.",
+      "Write non-empty report.md and valid state.yaml into the attempt output directory before calling this tool.",
+      "End your turn immediately after this tool succeeds; the gateway wakes the Lane Leader when your run settles.",
+    ],
+    parameters: Type.Object({
+      ...factoryLaneStageFields,
+      attempt: Type.Integer({ minimum: 1, description: "The current attempt number named in the node brief." }),
+      summary: Type.Optional(Type.String({ maxLength: 1_000, description: "One-line summary of the evidence for the Lane Leader." })),
+    }),
+    async execute(_toolCallId, params) {
+      return factoryResult(await invoke("factory_node_done", params));
+    },
+  });
+
+  pi.registerTool({
     name: "factory_escalate",
     label: "Escalate a Factory decision",
-    description: "Escalate a Software Factory decision: tier 2 runs the Arena whose winner proceeds and whose split raises a Decision Inbox card; tier 3 raises a Decision Inbox card and moves the lane to waiting_decision. Callable by a Factory lane leader or a node subagent of its current attempt; the gateway refuses every other caller with wrong_caller.",
+    description: "Escalate a Software Factory decision: for a node worker, records a lane note and routes the escalation to the Lane Leader (never directly to the operator); for a Lane Leader, tier 2 runs the Arena and tier 3 raises a Decision Inbox card and moves the lane to waiting_decision. Callable by a Factory lane leader or an engaged node worker of its current attempt; the gateway refuses every other caller with wrong_caller.",
     promptSnippet: "Escalate a Factory decision as a tier-2 Arena or a tier-3 Decision Inbox card",
     promptGuidelines: [
       "For a Factory lane leader or a node subagent of its current attempt only: the gateway refuses any other conversation with wrong_caller.",

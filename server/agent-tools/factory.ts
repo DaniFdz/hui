@@ -19,13 +19,31 @@ import {
 import type { FactoryStore } from "../factory/store.ts";
 import type { Settings } from "../hui-settings.ts";
 
-/** The four validated tools a Factory lane leader's conversation calls; no other conversation is offered them. */
-export const FACTORY_LANE_TOOLS = [
+/** The four validated tools a Factory lane leader's conversation calls. */
+export const FACTORY_LEADER_TOOLS = [
   "factory_advance",
   "factory_loop_back",
   "factory_record_artifact",
   "factory_escalate",
 ] as const;
+
+/** The validated completion tool a Factory node worker's conversation calls (alongside `factory_escalate`). */
+export const FACTORY_NODE_TOOLS = [
+  "factory_node_done",
+] as const;
+
+/** Every validated Factory lane/node tool (leader + node); offered selectively by `factoryLaneToolRemovals`. */
+export const FACTORY_LANE_TOOLS = [
+  ...FACTORY_LEADER_TOOLS,
+  ...FACTORY_NODE_TOOLS,
+] as const;
+
+/** Role → offered Factory lane/node tools (`factory_dispatch` is always offered everywhere). */
+export const FACTORY_TOOLS_BY_ROLE = {
+  leader: FACTORY_LEADER_TOOLS,
+  node: ["factory_node_done", "factory_escalate"] as const,
+  none: [] as const,
+} as const;
 
 /** The pending-draft tool: offered everywhere, refused while `labs.factory` is off. */
 export const FACTORY_DISPATCH_TOOL = "factory_dispatch";
@@ -33,7 +51,7 @@ export const FACTORY_DISPATCH_TOOL = "factory_dispatch";
 export type FactoryLaneTool = (typeof FACTORY_LANE_TOOLS)[number];
 
 export type FactoryToolDeps = {
-  engine: Pick<FactoryEngine, "advanceStage" | "loopBack" | "recordArtifact" | "escalate">;
+  engine: Pick<FactoryEngine, "advanceStage" | "loopBack" | "recordArtifact" | "escalate" | "nodeDone">;
   store: Pick<FactoryStore, "createDraft">;
   settings: () => Promise<Pick<Settings, "labs">>;
 };
@@ -126,6 +144,8 @@ export function dispatchFactoryTool(deps: FactoryToolDeps): FactoryToolHandler {
         return deps.engine.loopBack(callerSessionId, params);
       case "factory_record_artifact":
         return deps.engine.recordArtifact(callerSessionId, params);
+      case "factory_node_done":
+        return deps.engine.nodeDone(callerSessionId, params);
       default:
         return deps.engine.escalate(callerSessionId, params);
     }

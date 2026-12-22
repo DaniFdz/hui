@@ -106,3 +106,5 @@ checks and the evidence, and every attachment landed. `status: failed` when the
 push or the pull-request call was refused for a reason a later attempt can fix.
 `status: blocked` when only a person can continue: a credential the lane does not
 hold, a repository that refuses drafts, or an attachment channel that is down.
+Then call `factory_node_done` (or `factory_escalate` if blocked) and end your
+turn immediately.

@@ -124,4 +124,5 @@ Write `state.yaml` with `node: plan`, your `attempt`, and `status: ok` when the
 plan is written. `artifacts` names `plan.md` and the runbook, `checks` holds the
 read-only commands you ran (`git status --short`, a `rg` you used to confirm a
 symbol) with their exit codes, and `memory_notes` carries the one fact about
-this repository that cost you time to learn.
+this repository that cost you time to learn. Then call `factory_node_done` (or
+`factory_escalate` if blocked) and end your turn immediately.

@@ -80,6 +80,9 @@ export const FACTORY_DIR = process.env["HUI_FACTORY_DIR"] || join(homedir(), ".h
 /** Every lane, decision, follow-up, artifact record and group binding the factory keeps, written atomically by
  * `factory/store.ts`. */
 export const FACTORY_STATE_FILE = join(FACTORY_DIR, "factory.json");
+/** The Software Factory's settle-guardrail control state: per-session episodes, worker engagements, persisted terminal
+ * signals and safety-net baselines (`factory/guard-store.ts`). */
+export const FACTORY_GUARD_FILE = join(FACTORY_DIR, "guard.json");
 /** The worker pools the factory selects a worker from, edited by the operator (`factory/worker-pools.ts`). */
 export const FACTORY_WORKERS_FILE = join(FACTORY_DIR, "workers.yaml");
 /** User pipeline definitions: one `*.yaml` file per pipeline, overriding a built-in of the same name. */

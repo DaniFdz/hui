@@ -908,17 +908,28 @@ test("a run end is announced once nothing else will run, and is failed when it e
   assert.deepEqual(ends, [], "not between a run and its queued message");
   runtime.emit({ type: "settled" });
   await waitFor("the run to end", () => ends.length === 1, { state: () => ends });
-  assert.deepEqual(ends, [{ id, failed: false, prompt: "second" }]);
+  const endList = ends as import("./sessions/live-sessions.ts").RunEnd[];
+  assert.deepEqual(
+    endList.map(({ id: sid, failed, prompt, reason }) => ({ id: sid, failed, prompt, reason })),
+    [{ id, failed: false, prompt: "second", reason: "settled" }],
+  );
+  assert.ok(endList[0]!.runToken && endList[0]!.runToken.startsWith("r:"));
 
   runtime.history = [...runtime.history, { kind: "error", message: "provider failed" }];
   await manager.prompt(id, "third");
   runtime.emit({ type: "settled" });
   await waitFor("the failed run to end", () => ends.length === 2);
-  assert.deepEqual(ends[1], { id, failed: true, prompt: "third" });
+  assert.deepEqual(
+    { id: endList[1]!.id, failed: endList[1]!.failed, prompt: endList[1]!.prompt, reason: endList[1]!.reason },
+    { id, failed: true, prompt: "third", reason: "settled" },
+  );
 
   await manager.prompt(id, "fourth");
   runtime.exit();
-  assert.deepEqual(ends[2], { id, failed: true, prompt: "fourth" });
+  assert.deepEqual(
+    { id: endList[2]!.id, failed: endList[2]!.failed, prompt: endList[2]!.prompt, reason: endList[2]!.reason },
+    { id, failed: true, prompt: "fourth", reason: "exited" },
+  );
   assert.equal(ends.length, 3);
   manager.disposeAll();
 });
@@ -954,7 +965,11 @@ test("a run end names the message that started its run, through recoveries and s
   runtime.emit({ type: "error", message: "provider failed" });
   runtime.emit({ type: "settled" });
   await waitFor("the failed run to end", () => ends.length === 5);
-  assert.deepEqual(ends[4], { id: "origins", failed: true, prompt: "fails after the stop" }, "the stopped run sent nothing, and an error the history drops still fails the run");
+  assert.deepEqual(
+    { id: ends[4]!.id, failed: ends[4]!.failed, prompt: ends[4]!.prompt, reason: ends[4]!.reason },
+    { id: "origins", failed: true, prompt: "fails after the stop", reason: "settled" },
+    "the stopped run sent nothing, and an error the history drops still fails the run",
+  );
   manager.disposeAll();
 });
 

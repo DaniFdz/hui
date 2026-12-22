@@ -45,7 +45,7 @@
  * fails the tool. Stall detection counts a live leader conversation as progress (`sessions.live`), so a long attempt
  * is never nudged or carded while its leader has a run in flight.
  */
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 import { FACTORY_WORKERS_FILE, FACTORY_DIR } from "../paths.ts";
@@ -116,9 +116,7 @@ import {
   FactoryToolRefusal,
 } from "./leader.ts";
 import type { FactoryLoopBackContext } from "./leader.ts";
-
-/** How long a running lane may record no progress before one nudge, and again before the `Lane stalled` card. */
-export const FACTORY_IDLE_BUDGET_MS = 15 * 60_000;
+import type { FactoryGuardPort } from "./settle-guard.ts";
 
 /** The https GitHub pull request URL a `pr` artifact's `href` must be for a shepherd watcher to watch it: the same
  * shape `shepherdCommand` in `shepherd.ts` accepts. */
@@ -185,6 +183,9 @@ export type FactorySessionPort = {
    * is the session that spawned it and its `createdAt` is when its conversation was created. Preferred over
    * `parentOf` when a host offers both. */
   sessionOf?(sessionId: string): Promise<FactorySessionRecord | undefined>;
+  /** Opaque token identifying the session's current admitted run, used by the settle guard to bind terminal tool calls
+   * to the run that issued them. */
+  runToken?(sessionId: string): string | undefined;
 };
 
 /** The follow-up collector the engine calls as a lane settles: `collectFollowups` in `followups.ts` behind one call. */
@@ -247,17 +248,6 @@ export type FactoryTimers = {
   clearInterval(handle: unknown): void;
 };
 
-const defaultTimers: FactoryTimers = {
-  setInterval: (handler, ms) => {
-    const handle = setInterval(handler, ms);
-    handle.unref?.();
-    return handle;
-  },
-  clearInterval: (handle) => {
-    clearInterval(handle as ReturnType<typeof setInterval>);
-  },
-};
-
 export type FactoryEngineDeps = {
   store: FactoryStore;
   /** The gateway's Settings: route names, `factory.nodeRoutes` overrides, the utility model and `labs.factory`, which
@@ -282,10 +272,11 @@ export type FactoryEngineDeps = {
   /** Stages the files a lane's tool recorded into HUI's presented-media store, so a screenshot artifact carries a
    * `/__hui/media/…` href beside its path; defaults to `stagePresentedMedia` under the presented-media store. */
   stageMedia?: (root: string, paths: readonly string[]) => Promise<PresentedMedia[]>;
+  /** Event-driven settle-guardrail and long safety net (`settle-guard.ts`). */
+  guard?: FactoryGuardPort;
   factoryDir?: string;
   workersFile?: string;
   now?: () => Date;
-  idleBudgetMs?: number;
   timers?: FactoryTimers;
 };
 
@@ -315,13 +306,6 @@ export type FactoryStartLaneResult = {
 export type FactoryLaneCloseResult =
   | { kind: "risk"; risks: FactoryWorktreeRisk[]; worktree: FactoryLaneWorktreeInspection }
   | { kind: "closed"; lane: FactoryLane; cleanup?: FactoryLaneWorktreeRemoval };
-
-export type FactoryStallOutcome = {
-  laneId: string;
-  action: "nudged" | "escalated";
-  prompted?: boolean;
-  decisionId?: string;
-};
 
 /** What delivering an answered card's choice into the lane's leader conversation did: the message went out, or why
  * not. */
@@ -699,23 +683,14 @@ export class FactoryEngine {
   readonly #factoryDir: string;
   readonly #workersFile: string;
   readonly #now: () => Date;
-  readonly #idleBudgetMs: number;
-  readonly #timers: FactoryTimers;
   readonly #readNodeSkill: (skill: string, repoDir: string) => Promise<{ text: string; path: string } | undefined>;
   readonly #stageMedia: (root: string, paths: readonly string[]) => Promise<PresentedMedia[]>;
-  /** Per-lane stall phase: when the one nudge went out and when the `Lane stalled` card was raised. */
-  readonly #stalls = new Map<string, { nudgedAt?: number; escalatedAt?: number }>();
-  /** When the operator last steered a lane; steering is not ledger state, so the stall clock reads it here. */
-  readonly #steered = new Map<string, number>();
-  /** When the gateway last saw a lane's leader conversation live: a running attempt's leader working is progress too. */
-  readonly #liveSeen = new Map<string, number>();
   /** Lanes recovery already re-entered (or already reported leaderless), so a second recovery does nothing. */
   readonly #recovered = new Set<string>();
   /** Per-lane in-flight leader creation so concurrent entries share one session instead of opening two. */
   readonly #startingLeaders = new Map<string, Promise<{ sessionId: string } | { stopped: true } | { error: string }>>();
   /** Per-lane tail for leader-unavailable card writes so concurrent failures deduplicate against each other. */
   readonly #leaderCardChain = new Map<string, Promise<void>>();
-  #timer: unknown;
 
   constructor(deps: FactoryEngineDeps) {
     this.#deps = deps;
@@ -723,8 +698,6 @@ export class FactoryEngine {
     this.#factoryDir = deps.factoryDir ?? FACTORY_DIR;
     this.#workersFile = deps.workersFile ?? FACTORY_WORKERS_FILE;
     this.#now = deps.now ?? (() => new Date());
-    this.#idleBudgetMs = deps.idleBudgetMs ?? FACTORY_IDLE_BUDGET_MS;
-    this.#timers = deps.timers ?? defaultTimers;
     this.#readNodeSkill = deps.readNodeSkill
       ?? ((skill, repoDir) => resolveNodeSkill(skill, { factoryDir: this.#factoryDir, repoDir }));
     this.#stageMedia = deps.stageMedia ?? ((root, paths) => stagePresentedMedia(root, paths));
@@ -736,40 +709,24 @@ export class FactoryEngine {
   }
 
   /**
-   * Recovery then the stall timer: what gateway start calls once beside the other startup recovery. While
-   * `labs.factory` is off it does nothing at all and arms no timer, so turning the preview off leaves every lane
-   * record untouched.
+   * Recovery then the settle guard's startup reconciliation and long safety-net sweep: what gateway start calls once
+   * beside the other startup recovery. While `labs.factory` is off it does nothing at all and arms no timer, so
+   * turning the preview off leaves every lane record untouched.
    */
   async start(): Promise<FactoryRecoveryOutcome[]> {
     if (!(await this.#previewOn())) return [];
     const recovered = await this.recover();
-    if (this.#timer === undefined) {
-      this.#timer = this.#timers.setInterval(() => {
-        void this.checkStalls().catch(() => undefined);
-      }, this.#idleBudgetMs);
-    }
+    await this.#deps.guard?.start();
     return recovered;
   }
 
-  /** Stop the stall timer. */
+  /** Stop the settle guard's timers. */
   stop(): void {
-    if (this.#timer === undefined) return;
-    this.#timers.clearInterval(this.#timer);
-    this.#timer = undefined;
+    this.#deps.guard?.stop();
   }
 
-  /** When the lane last recorded progress: its ledger timestamp (every store mutation bumps `updatedAt`), a steer, or
-   * the last time the gateway saw the lane's leader conversation live. */
-  #lastProgressMs(lane: FactoryLane): number {
-    const updated = Date.parse(lane.updatedAt);
-    const created = Date.parse(lane.createdAt);
-    const steered = this.#steered.get(lane.id) ?? 0;
-    const live = this.#liveSeen.get(lane.id) ?? 0;
-    return Math.max(Number.isFinite(updated) ? updated : 0, Number.isFinite(created) ? created : 0, steered, live);
-  }
-
-  #nowMs(): number {
-    return this.#now().getTime();
+  #runTokenOf(sessionId: string): string {
+    return this.#deps.sessions.runToken?.(sessionId) ?? `r:0@${this.#now().toISOString()}`;
   }
 
   /** The lane and state a tool call names, refusing an unknown lane before anything else is read. */
@@ -953,7 +910,7 @@ export class FactoryEngine {
    */
   async enterLane(
     laneId: string,
-    options: { reason?: "start" | "advance" | "resume" | "decision" | "loop_back" | "recovery"; loopBack?: FactoryLoopBackContext } = {},
+    options: { reason?: "start" | "advance" | "resume" | "decision" | "loop_back" | "recovery" | "guard"; loopBack?: FactoryLoopBackContext } = {},
   ): Promise<FactoryLaneEntry> {
     let state: FactoryState;
     try {
@@ -1007,6 +964,10 @@ export class FactoryEngine {
       sessionId = started.sessionId;
     }
     const delivered = await this.#deliverBrief(lane, sessionId, stageId, attempt, text);
+    if (delivered.delivered) {
+      const via = options.reason === "recovery" ? "recovery" : options.reason === "decision" ? "decision" : "brief";
+      await this.#deps.guard?.beginAssignment({ sessionId, laneId: lane.id, role: "leader", stageId, attempt, via }).catch(() => undefined);
+    }
     return delivered.delivered
       ? { prompted: true, delivery: delivered.delivery, brief, sessionId }
       : { prompted: false, error: delivered.error, brief, sessionId };
@@ -1185,7 +1146,7 @@ export class FactoryEngine {
           prompt,
         });
         await this.#store.setLeaderSession({ laneId: lane.id, sessionId: created.id });
-        this.#steered.set(lane.id, this.#nowMs());
+        await this.#deps.guard?.noteActivity(lane.id).catch(() => undefined);
         return { sessionId: created.id };
       } catch (error) {
         return { error: error instanceof Error ? error.message : String(error) };
@@ -1329,6 +1290,18 @@ export class FactoryEngine {
       });
       const verdict = settled.verdict;
       const updated = settled.lane;
+      await this.#deps.guard?.recordTerminal({
+        sessionId: callerSessionId,
+        laneId: lane.id,
+        role: "leader",
+        stageId,
+        attempt,
+        runToken: this.#runTokenOf(callerSessionId),
+        kind: "verdict",
+        tool: "factory_advance",
+        detail: { verdictId: verdict.id },
+      }).catch(() => undefined);
+      await this.#deps.guard?.clearAttempt(lane.id, stageId, attempt).catch(() => undefined);
       const nextStageId = updated.currentStageId;
       const nextAttempt = updated.status === "completed" || nextStageId === undefined ? undefined : this.#currentAttempt(updated, nextStageId);
       const entered = updated.status === "running" && nextStageId !== undefined
@@ -1400,6 +1373,19 @@ export class FactoryEngine {
         };
       }
       const verdict = settled.verdict;
+      const fromAttempt = this.#currentAttempt(lane, stageId);
+      await this.#deps.guard?.recordTerminal({
+        sessionId: callerSessionId,
+        laneId: lane.id,
+        role: "leader",
+        stageId,
+        attempt: fromAttempt,
+        runToken: this.#runTokenOf(callerSessionId),
+        kind: "verdict",
+        tool: "factory_loop_back",
+        detail: { verdictId: verdict.id },
+      }).catch(() => undefined);
+      await this.#deps.guard?.clearAttempt(lane.id, stageId, fromAttempt).catch(() => undefined);
       const loopBack = this.#loopBackContext(updated, stageId, targetId);
       const entered = await this.enterLane(lane.id, { reason: "loop_back", ...(loopBack !== undefined ? { loopBack } : {}) });
       await this.#collectFollowups(lane.id);
@@ -1649,20 +1635,149 @@ export class FactoryEngine {
   }
 
   /**
+   * `factory_node_done { lane, stage, attempt, summary? }`: callable only by an engaged node worker of the lane's
+   * current attempt. Validates non-empty `report.md` and parseable `state.yaml` on disk inside the exact attempt
+   * output directory, persists a terminal signal in the settle guard, and wakes the Lane Leader when the run settles.
+   * An attempt that the leader already settled returns `{ ok: true, verdict: "already-settled" }` so a nudged worker
+   * stands down cleanly instead of looping on refusals.
+   */
+  async nodeDone(callerSessionId: string, params: Record<string, unknown>): Promise<FactoryToolResult> {
+    return this.#settle(async () => {
+      const { lane, state } = await this.#laneNamed(params["lane"]);
+      const stageId = trimmed(params["stage"]);
+      if (!stageId) throw new FactoryToolRefusal("invalid_request", "stage is required.");
+      const rawAttempt = params["attempt"];
+      if (typeof rawAttempt !== "number" || !Number.isInteger(rawAttempt) || rawAttempt < 1) {
+        throw new FactoryToolRefusal("invalid_request", "attempt must be a positive integer.");
+      }
+      const attempt = rawAttempt;
+      const summary = trimmed(params["summary"])?.slice(0, 1_000);
+
+      // Stand-down if the Lane Leader already judged this exact attempt.
+      const matchingRun = lane.stageRuns.find((run) => run.stageId === stageId && run.attempt === attempt);
+      if (matchingRun && (matchingRun.status === "passed" || matchingRun.status === "failed")) {
+        return {
+          ok: true,
+          verdict: "already-settled",
+          laneId: lane.id,
+          stageId,
+          attempt,
+          message: "This attempt was already judged by the Lane Leader. End your turn; do not call any tool.",
+        };
+      }
+
+      // Authorize caller strictly via per-(lane, stage, attempt) engagement when guard is wired (independent of guard phase).
+      const authorized = this.#deps.guard !== undefined
+        ? await this.#deps.guard.isEngaged(lane.id, stageId, attempt, callerSessionId)
+        : await this.#isWorkerSession(lane, callerSessionId);
+      if (!authorized) {
+        throw new FactoryToolRefusal("wrong_caller", "Only an engaged node worker of this lane's current attempt may call factory_node_done.");
+      }
+
+      if (lane.status !== "running" || lane.currentStageId !== stageId) {
+        throw new FactoryToolRefusal("stale_stage", `Stage "${stageId}" is not the lane's current running stage ("${lane.currentStageId ?? "none"}", lane ${lane.status}).`);
+      }
+      const currentAttempt = this.#currentAttempt(lane, stageId);
+      if (attempt !== currentAttempt) {
+        throw new FactoryToolRefusal("stale_stage", `Attempt ${attempt} is not the current attempt (${currentAttempt}) for stage "${stageId}".`);
+      }
+
+      // Validate report.md and state.yaml on disk inside attemptOutputDir.
+      const dir = attemptOutputDir(this.#factoryDir, lane.id, stageId, attempt);
+      let dirReal: string;
+      try {
+        dirReal = await realpath(dir);
+      } catch {
+        throw new FactoryToolRefusal("missing_evidence", `Attempt output directory does not exist: ${dir}`);
+      }
+      const readEvidenceFile = async (filename: "report.md" | "state.yaml"): Promise<{ real: string; text: string }> => {
+        const candidate = join(dir, filename);
+        let fileReal: string;
+        try {
+          fileReal = await realpath(candidate);
+        } catch {
+          throw new FactoryToolRefusal("missing_evidence", `Required file is missing: ${candidate}`);
+        }
+        if (fileReal !== dirReal && !fileReal.startsWith(`${dirReal}${sep}`)) {
+          throw new FactoryToolRefusal("evidence_outside_attempt", `${candidate} resolves outside the attempt output directory ${dirReal}.`);
+        }
+        const info = await stat(fileReal).catch(() => undefined);
+        if (!info || !info.isFile()) {
+          throw new FactoryToolRefusal("missing_evidence", `Required evidence must be a regular file: ${candidate}`);
+        }
+        const text = await readFile(fileReal, "utf8");
+        if (text.trim() === "") {
+          throw new FactoryToolRefusal("missing_evidence", `Required file is empty: ${candidate}`);
+        }
+        return { real: fileReal, text };
+      };
+
+      const report = await readEvidenceFile("report.md");
+      const manifestFile = await readEvidenceFile("state.yaml");
+      let manifest: NodeManifest;
+      try {
+        manifest = parseNodeManifest(manifestFile.text);
+      } catch (error) {
+        throw new FactoryToolRefusal("invalid_manifest", `${manifestFile.real}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      const gate = checkAdvanceGate(state, { laneId: lane.id, stageId, manifest });
+      if (!gate.ok) {
+        throw new FactoryToolRefusal("invalid_manifest", gate.reason);
+      }
+
+      const runToken = this.#runTokenOf(callerSessionId);
+      const recorded = await this.#deps.guard?.recordTerminal({
+        sessionId: callerSessionId,
+        laneId: lane.id,
+        role: "node",
+        stageId,
+        attempt,
+        runToken,
+        kind: "done",
+        tool: "factory_node_done",
+        detail: {
+          reportPath: report.real,
+          statePath: manifestFile.real,
+          ...(summary !== undefined ? { summary } : {}),
+        },
+        ...(lane.leaderSessionId !== undefined ? { leaderSessionId: lane.leaderSessionId } : {}),
+      });
+      if (recorded?.conflict) {
+        throw new FactoryToolRefusal("already_terminal", "Another terminal tool was already recorded for this run.");
+      }
+      return {
+        ok: true,
+        verdict: "accepted",
+        ...(recorded?.duplicate ? { duplicate: true } : {}),
+        laneId: lane.id,
+        stageId,
+        attempt,
+        evidence: { report: report.real, state: manifestFile.real },
+        message: "Done recorded. End your turn now; the Lane Leader will be woken when this run settles and will judge the evidence.",
+      };
+    });
+  }
+
+  /**
    * `factory_escalate { lane, stage, tier, title, question, options, recommendation, evidence? }`: callable by the
-   * lane's leader or by a node subagent of the lane's current attempt. Tier 3 raises a Decision Inbox card and moves
-   * the lane to `waiting_decision`. Tier 2 runs the injected Arena port: a clear winner records a lane note and
-   * re-enters the lane, a split raises a tier-3 card, and an absent or failing Arena falls back to a tier-3 card
-   * carrying the escalation content. Every settled success carries `ok: true` and no `error`: what the Arena said
-   * lands in `reason`, and the tier-2 winner's re-entry reports its brief in `nextBrief`.
+   * lane's leader or by a node worker of the lane's current attempt. A node worker's escalation always records a lane
+   * note and routes to the Lane Leader (never directly to the operator's Decision Inbox). For the Lane Leader, Tier 3
+   * raises a Decision Inbox card and moves the lane to `waiting_decision`, and Tier 2 runs the injected Arena port.
    */
   async escalate(callerSessionId: string, params: Record<string, unknown>): Promise<FactoryToolResult> {
     return this.#settle(async () => {
       const { lane } = await this.#laneNamed(params["lane"]);
-      if (!(await this.#isLeaderOrCurrentNodeSubagent(lane, callerSessionId))) {
-        throw new FactoryToolRefusal("wrong_caller", "Only the lane's leader or a node subagent of its current attempt may escalate.");
-      }
+      const isLeader = lane.leaderSessionId !== undefined && callerSessionId === lane.leaderSessionId;
       const stageId = this.#requireCurrentStage(lane, params["stage"]);
+      const attempt = this.#currentAttempt(lane, stageId);
+      if (!isLeader) {
+        const nodeAuthorized = this.#deps.guard !== undefined
+          ? await this.#deps.guard.isEngaged(lane.id, stageId, attempt, callerSessionId)
+          : await this.#isLeaderOrCurrentNodeSubagent(lane, callerSessionId);
+        if (!nodeAuthorized) {
+          throw new FactoryToolRefusal("wrong_caller", "Only the lane's leader or a node subagent of its current attempt may escalate.");
+        }
+      }
       const tier = params["tier"];
       if (tier !== 2 && tier !== 3) throw new FactoryToolRefusal("tier_not_allowed", "tier must be 2 or 3.");
       const title = trimmed(params["title"]);
@@ -1673,6 +1788,49 @@ export class FactoryEngine {
       }
       const options = escalationOptions(params["options"]);
       const evidence = escalationEvidence(params["evidence"]);
+
+      // Node worker escalations route to the Lane Leader first (never directly to the operator's Decision Inbox).
+      if (!isLeader) {
+        const optionSummary = options.map((opt) => `- ${opt.id}: ${opt.label}${opt.recommended ? " (recommended)" : ""}`).join("\n");
+        const note = await this.#store.recordArtifact({
+          laneId: lane.id,
+          stageId,
+          kind: "note",
+          label: `Node escalation: ${title}`.slice(0, 500),
+          content: [
+            `Worker session: ${callerSessionId}`,
+            `Requested tier: ${tier}`,
+            `Question: ${question}`,
+            `Recommendation: ${recommendation}`,
+            `Options:\n${optionSummary}`,
+          ].join("\n\n").slice(0, 8_000),
+        });
+        const recorded = await this.#deps.guard?.recordTerminal({
+          sessionId: callerSessionId,
+          laneId: lane.id,
+          role: "node",
+          stageId,
+          attempt,
+          runToken: this.#runTokenOf(callerSessionId),
+          kind: "escalate",
+          tool: "factory_escalate",
+          detail: { escalationId: note.id, requestedTier: tier, title, question, recommendation },
+          ...(lane.leaderSessionId !== undefined ? { leaderSessionId: lane.leaderSessionId } : {}),
+        });
+        if (recorded?.conflict) {
+          throw new FactoryToolRefusal("already_terminal", "Another terminal tool was already recorded for this run.");
+        }
+        return {
+          ok: true,
+          routedTo: "leader",
+          laneId: lane.id,
+          stageId,
+          escalationId: note.id,
+          requestedTier: tier,
+          message: "Escalation recorded and routed to the Lane Leader (never directly to the operator). End your turn; the leader will inspect your transcript and decide.",
+        };
+      }
+
       const risk: "high" | "medium" | "low" | undefined = params["risk"] === "high" || params["risk"] === "medium" || params["risk"] === "low" ? params["risk"] : undefined;
       const format: "text" | "code" | undefined = params["format"] === "text" || params["format"] === "code" ? params["format"] : undefined;
       const confidence = typeof params["confidence"] === "number" && Number.isFinite(params["confidence"]) ? params["confidence"] : undefined;
@@ -1691,8 +1849,22 @@ export class FactoryEngine {
         ...(Array.isArray(params["steps"]) ? { steps: params["steps"] as import("./state-machine.ts").FactoryReviewStep[] } : {}),
         ...(Array.isArray(params["sources"]) ? { sources: params["sources"].filter((s): s is string => typeof s === "string") } : {}),
       };
+      const recordLeaderTerminal = async (detail?: Record<string, unknown>) => {
+        await this.#deps.guard?.recordTerminal({
+          sessionId: callerSessionId,
+          laneId: lane.id,
+          role: "leader",
+          stageId,
+          attempt,
+          runToken: this.#runTokenOf(callerSessionId),
+          kind: "verdict",
+          tool: "factory_escalate",
+          ...(detail ? { detail } : {}),
+        }).catch(() => undefined);
+      };
       const raiseTier3 = async () => {
         const decision = await this.#raiseEscalationCard(lane, stageId, { title, question, recommendation, options, evidence, ...reviewExtras });
+        await recordLeaderTerminal({ decisionId: decision.id });
         return { ok: true as const, tier: 3 as const, decisionId: decision.id, laneStatus: "waiting_decision" };
       };
       if (tier === 3) return raiseTier3();
@@ -1714,19 +1886,23 @@ export class FactoryEngine {
             label: `Tier 2 Arena winner: ${winner.label}`,
             content: `The Arena chose "${winner.id}" (${winner.label}). ${outcome.reason ?? outcome.summary ?? recommendation}`,
           });
+          await recordLeaderTerminal({ artifactId: note.id, winner: winner.id });
           const entered = await this.enterLane(lane.id, { reason: "decision" });
           return { ok: true, tier: 2, winner: winner.id, artifactId: note.id, nextBrief: briefDeliveryOf(entered) };
         }
         const decision = await this.#raiseEscalationCard(lane, stageId, { title, question, recommendation, options, evidence });
+        await recordLeaderTerminal({ decisionId: decision.id });
         return { ok: true, tier: 3, fallback: "arena_failed", decisionId: decision.id, laneStatus: "waiting_decision", reason: `The Arena named an option that was not offered: ${outcome.optionId}` };
       }
       if (outcome.kind === "split") {
         const overrides = new Map((outcome.options ?? []).map((entry) => [entry.id, entry]));
         const splitOptions = options.map((option) => ({ ...option, ...(overrides.get(option.id) ?? {}) }));
         const decision = await this.#raiseEscalationCard(lane, stageId, { title, question, recommendation, options: splitOptions, evidence });
+        await recordLeaderTerminal({ decisionId: decision.id });
         return { ok: true, tier: 3, arena: "split", decisionId: decision.id, laneStatus: "waiting_decision" };
       }
       const decision = await this.#raiseEscalationCard(lane, stageId, { title, question, recommendation, options, evidence });
+      await recordLeaderTerminal({ decisionId: decision.id });
       return { ok: true, tier: 3, fallback: "arena_failed", decisionId: decision.id, laneStatus: "waiting_decision", reason: outcome.message };
     });
   }
@@ -1734,7 +1910,7 @@ export class FactoryEngine {
   /** Pause a running or waiting lane: it keeps its stage run and card, and starts nothing else. */
   async pauseLane(id: string): Promise<FactoryLane> {
     const lane = await this.#store.pauseLane({ laneId: id });
-    this.#stalls.delete(id);
+    await this.#deps.guard?.clearLane(id).catch(() => undefined);
     return lane;
   }
 
@@ -1745,7 +1921,6 @@ export class FactoryEngine {
    * lane answers as the ledger now holds it, resumed either way. */
   async resumeLane(id: string): Promise<FactoryLane> {
     const lane = await this.#store.resumeLane({ laneId: id });
-    this.#stalls.delete(id);
     if (lane.status === "running") await this.enterLane(id, { reason: "resume" });
     return this.#laneAsStored(lane);
   }
@@ -1763,7 +1938,16 @@ export class FactoryEngine {
     if (isTerminalLaneStatus(lane.status)) throw new FactoryConflictError(`Lane is ${lane.status}; a finished lane cannot be steered.`);
     if (lane.leaderSessionId === undefined) throw new FactoryConflictError("Lane has no leader session to steer.");
     const delivery = await this.#deps.sessions.deliver(lane.leaderSessionId, trimmedText);
-    this.#steered.set(id, this.#nowMs());
+    if (lane.currentStageId) {
+      await this.#deps.guard?.beginAssignment({
+        sessionId: lane.leaderSessionId,
+        laneId: lane.id,
+        role: "leader",
+        stageId: lane.currentStageId,
+        attempt: this.#currentAttempt(lane, lane.currentStageId),
+        via: "steer",
+      }).catch(() => undefined);
+    }
     return { laneId: id, sessionId: lane.leaderSessionId, queued: delivery === "queued" };
   }
 
@@ -1924,6 +2108,7 @@ export class FactoryEngine {
     if (guard.kind === "risk") return { kind: "risk", risks: guard.risks, worktree: guard.worktree };
     const openCards = state.decisions.filter((decision) => decision.laneId === id && decision.status === "open").length;
     const lane = await this.#store.closeLane({ laneId: id });
+    await this.#deps.guard?.clearLane(id).catch(() => undefined);
     await this.#noteLaneClosed(id, openCards);
     await this.#archiveLaneLeader(id, lane.leaderSessionId ?? existing.leaderSessionId);
     const cleanup = await this.#removeLaneCheckout(existing, guard.checked, { force, keepBranch: guard.keepBranch });
@@ -1952,6 +2137,7 @@ export class FactoryEngine {
       (decision) => decision.status === "open" && decision.laneId === lane.id && decision.id !== decisionId,
     ).length;
     const answered = await this.#store.answerDecision({ decisionId, ...input });
+    await this.#deps.guard?.clearLane(lane.id).catch(() => undefined);
     await this.#noteLaneClosed(lane.id, otherOpenCards);
     await this.#archiveLaneLeader(lane.id, lane.leaderSessionId);
     const cleanup = await this.#removeLaneCheckout(lane, guard.checked, { force: false, keepBranch: guard.keepBranch });
@@ -1990,7 +2176,19 @@ export class FactoryEngine {
         () => undefined,
         (error: unknown) => (error instanceof Error ? error.message : String(error)),
       );
-    if (failure === undefined) return { delivered: true, ...(sessionId !== undefined ? { sessionId } : {}) };
+    if (failure === undefined) {
+      if (sessionId !== undefined && lane.currentStageId) {
+        await this.#deps.guard?.beginAssignment({
+          sessionId,
+          laneId: lane.id,
+          role: "leader",
+          stageId: lane.currentStageId,
+          attempt: this.#currentAttempt(lane, lane.currentStageId),
+          via: "decision",
+        }).catch(() => undefined);
+      }
+      return { delivered: true, ...(sessionId !== undefined ? { sessionId } : {}) };
+    }
     await this.#store.recordArtifact({
       laneId: lane.id,
       kind: "note",
@@ -2137,81 +2335,6 @@ export class FactoryEngine {
   }
 
   /**
-   * Check every running lane for stalls: one nudge after `FACTORY_IDLE_BUDGET_MS` of no recorded progress, and one
-   * `Lane stalled` card after a second budget with still nothing recorded. A live leader conversation is progress:
-   * while `sessions.live` answers yes for the lane's leader the observation time is recorded and the lane is neither
-   * nudged nor escalated, so a healthy long attempt is left to finish. The idle budget is measured from the newest of
-   * the ledger's own timestamp, a steer, and the last time the leader was observed live. Paused, waiting, queued and
-   * terminal lanes are never nudged, and nothing at all happens while `labs.factory` is off.
-   */
-  async checkStalls(): Promise<FactoryStallOutcome[]> {
-    if (!(await this.#previewOn())) return [];
-    const state = await this.#store.read();
-    const nowMs = this.#nowMs();
-    const budget = this.#idleBudgetMs;
-    const outcomes: FactoryStallOutcome[] = [];
-    for (const lane of state.lanes) {
-      if (lane.status !== "running") {
-        this.#stalls.delete(lane.id);
-        this.#liveSeen.delete(lane.id);
-        continue;
-      }
-      const leaderId = lane.leaderSessionId;
-      const live = leaderId !== undefined && await this.#deps.sessions.live(leaderId).catch(() => false);
-      // The leader has a run in flight, so its attempt is still working: count it as progress and leave it alone.
-      if (live) this.#liveSeen.set(lane.id, nowMs);
-      const last = this.#lastProgressMs(lane);
-      let stall = this.#stalls.get(lane.id);
-      // Progress recorded at or after the last marker resets the phase: the lane is working again.
-      if (stall && last >= Math.max(stall.nudgedAt ?? 0, stall.escalatedAt ?? 0)) {
-        stall = undefined;
-        this.#stalls.delete(lane.id);
-      }
-      if (live) continue;
-      if (nowMs - last < budget) continue;
-      if (!stall?.nudgedAt) {
-        const stageId = lane.currentStageId ?? "(none)";
-        const attempt = this.#currentAttempt(lane, stageId);
-        const nudge = `[factory] Stall check for lane ${lane.id} ("${lane.title}"): no progress recorded since ${lane.updatedAt} (${stallSight(lane)}). Continue the current attempt (stage "${stageId}", attempt ${attempt}) or record a verdict with factory_advance, factory_loop_back or factory_escalate.`;
-        let prompted = false;
-        if (lane.leaderSessionId !== undefined) {
-          prompted = await this.#deps.sessions.deliver(lane.leaderSessionId, nudge).then(() => true, () => false);
-        }
-        this.#stalls.set(lane.id, { nudgedAt: nowMs });
-        outcomes.push({ laneId: lane.id, action: "nudged", prompted });
-        continue;
-      }
-      if (stall.escalatedAt !== undefined) continue;
-      if (nowMs - stall.nudgedAt < budget) continue;
-      const already = state.decisions.find((decision) => decision.laneId === lane.id && decision.status === "open" && decision.impact.headline === "Lane stalled");
-      let decisionId = already?.id;
-      if (already === undefined && lane.currentStageId !== undefined) {
-        const stageId = lane.currentStageId;
-        const decision = await this.#store.raiseDecision({
-          laneId: lane.id,
-          stageId,
-          kind: "escalation",
-          priority: 10,
-          impact: {
-            headline: "Lane stalled",
-            detail: `Lane "${lane.title}" recorded no progress for ${Math.round((nowMs - last) / 60_000)} minutes. The gateway last saw ${stallSight(lane)}.`,
-          },
-          options: [
-            { id: "retry", label: "Retry the stage", recommended: true, description: "Re-enter the leader with the current stage's brief." },
-            { id: "abort", label: "Close the lane", description: "Stop the lane and dismiss its open cards." },
-          ],
-          recommendation: "Inspect the leader's conversation, then retry the stage.",
-          freeText: true,
-        }).catch(() => undefined);
-        decisionId = decision?.id;
-      }
-      this.#stalls.set(lane.id, { nudgedAt: stall.nudgedAt, escalatedAt: nowMs });
-      if (decisionId !== undefined) outcomes.push({ laneId: lane.id, action: "escalated", decisionId });
-    }
-    return outcomes;
-  }
-
-  /**
    * Gateway-start recovery: for every running lane whose leader conversation exists and has no live run, deliver what
    * the ledger last recorded so the leader continues or escalates. A lane with no leader session, or whose session is
    * gone, raises one `Lane has no leader` card for the operator and is left alone. A lane whose re-entry fails is
@@ -2272,8 +2395,16 @@ export class FactoryEngine {
         continue;
       }
       this.#recovered.add(lane.id);
-      // Recovery is a fresh start for the stall clock: the lane has just been asked to continue.
-      this.#steered.set(lane.id, this.#nowMs());
+      if (lane.currentStageId) {
+        await this.#deps.guard?.beginAssignment({
+          sessionId: leaderId,
+          laneId: lane.id,
+          role: "leader",
+          stageId: lane.currentStageId,
+          attempt: this.#currentAttempt(lane, lane.currentStageId),
+          via: "recovery",
+        }).catch(() => undefined);
+      }
       outcomes.push({ laneId: lane.id, action: "re-entered" });
     }
     return outcomes;
