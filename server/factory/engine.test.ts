@@ -3030,3 +3030,40 @@ test("factory_escalate carries an option's GitHub action onto the card and refus
   assert.equal(card!.options[0]!.action, "merge");
   assert.equal(card!.options[1]!.action, undefined);
 });
+
+test("advancing out of factory-pr requires a GitHub PR URL and auto-records the pr artifact + shepherd watcher", async () => {
+  const h = await setup();
+  await h.writePipeline("pr-only", [
+    "name: pr-only",
+    "worktree: false",
+    "stages:",
+    "  - id: pr",
+    "    skill: factory-pr",
+    "  - id: shepherd",
+    "    skill: factory-shepherd",
+    "",
+  ].join("\n"));
+  const lane = await startLane(h, { worktree: false, pipeline: "pr-only" });
+  const leader = leaderOf(lane);
+
+  // Without a recorded PR artifact or PR URL in manifest/reason, advancing out of factory-pr is refused.
+  const refused = await h.engine.advanceStage(leader, { lane: lane.id, stage: "pr", reason: "PR opened." });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, "missing_evidence");
+
+  // With a GitHub PR URL in the reason (or state.yaml), advance auto-records the pr artifact and arms shepherd.
+  const advanced = await h.engine.advanceStage(leader, {
+    lane: lane.id,
+    stage: "pr",
+    reason: "Opened https://github.com/DaniFdz/hui/pull/782 as a draft.",
+  });
+  assert.equal(advanced.ok, true);
+  assert.equal(advanced.nextStage, "shepherd");
+  const state = await h.store.read();
+  const prArtifact = state.artifacts.find((a) => a.laneId === lane.id && a.kind === "pr");
+  assert.ok(prArtifact, "a kind: 'pr' artifact was auto-recorded");
+  assert.equal(prArtifact!.href, "https://github.com/DaniFdz/hui/pull/782");
+  assert.equal(prArtifact!.label, "DaniFdz/hui#782");
+  assert.equal(h.shepherdCalls.length, 1);
+  assert.equal(h.shepherdCalls[0]!.prUrl, "https://github.com/DaniFdz/hui/pull/782");
+});

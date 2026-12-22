@@ -105,6 +105,8 @@ export type FactoryProps = {
   onSteerLane: (id: string, text: string) => Promise<boolean>;
   /** Takes one of a lane's conversations over: its leader's, or the worker session the id names. */
   onTakeOver: (id: string, sessionId?: string) => void;
+  /** Resumes a paused lane and re-enters its leader conversation. */
+  onResumeLane?: (id: string) => void;
   onFollowupIndex: (index: number) => void;
   onStartFactoryFromFollowup: (item: ExpandedFollowupItem) => void;
   onCreateJiraFromFollowup?: (item: ExpandedFollowupItem) => void;
@@ -269,6 +271,7 @@ export function renderFactoryPage(props: FactoryProps): TemplateResult {
               onBack: () => props.onOpenLane(null),
               onSteerLane: props.onSteerLane,
               onTakeOver: props.onTakeOver,
+              ...(props.onResumeLane ? { onResumeLane: props.onResumeLane } : {}),
               onAnswerDecision: props.onAnswerDecision,
               onRequestCloseLane: (id) => props.onRequestCloseLane(id),
             },

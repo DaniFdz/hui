@@ -131,6 +131,16 @@ import type { FactoryGuardPort } from "./settle-guard.ts";
 /** The https GitHub pull request URL a `pr` artifact's `href` must be for a shepherd watcher to watch it: the same
  * shape `shepherdCommand` in `shepherd.ts` accepts. */
 const GITHUB_PULL_REQUEST_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[0-9]+$/u;
+const GITHUB_PULL_REQUEST_URL_INLINE = /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[0-9]+/u;
+
+function extractGitHubPullRequestUrl(sources: readonly (string | undefined)[]): string | undefined {
+  for (const text of sources) {
+    if (!text) continue;
+    const match = GITHUB_PULL_REQUEST_URL_INLINE.exec(text);
+    if (match) return match[0];
+  }
+  return undefined;
+}
 
 /** The six artifact kinds the pipeline YAML and `factory_record_artifact` speak, mapped to the store's kinds. */
 export const FACTORY_YAML_ARTIFACT_KINDS = ["spec", "diff", "log", "screenshot", "note", "pr"] as const;
@@ -1347,6 +1357,30 @@ export class FactoryEngine {
       if (!gate.ok) {
         const code = gate.reason.toLowerCase().includes("manifest") ? "invalid_manifest" : "verdict_not_allowed";
         throw new FactoryToolRefusal(code, gate.reason);
+      }
+      // Advancing out of the PR stage requires a recorded GitHub pull request artifact so the UI, shepherd watcher and
+      // merge action all have the PR URL. Auto-record one if the manifest or reason names a valid GitHub PR URL.
+      const currentStage = lane.pipeline.stages.find((each) => each.id === stageId);
+      if (currentStage?.skill === "factory-pr" && lanePullRequestUrl(state, lane.id) === undefined) {
+        const extracted = extractGitHubPullRequestUrl([
+          ...(manifest?.artifacts ?? []),
+          manifest?.summary,
+          reason,
+        ]);
+        if (extracted === undefined) {
+          throw new FactoryToolRefusal(
+            "missing_evidence",
+            'Advancing out of the PR stage requires a recorded GitHub pull request artifact: call factory_record_artifact with kind "pr" and the PR URL first.',
+          );
+        }
+        await this.#store.recordArtifact({
+          laneId: lane.id,
+          stageId,
+          kind: "pr",
+          label: pullRequestLabel(extracted) ?? "Pull request",
+          href: extracted,
+        });
+        await this.#watchPullRequest(lane, extracted, stageId);
       }
       let commit: FactoryGitCommit;
       if (lane.worktree === undefined) {
