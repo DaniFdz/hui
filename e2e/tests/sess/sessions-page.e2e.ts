@@ -143,3 +143,169 @@ test("a row's copy button copies its full path, and the table shows its empty, l
   await hui.reload();
   await expect(screen.getByText("No sessions yet", { visible: true }).last()).toBeVisible();
 });
+
+type SortableSession = { title: string; runtime?: { active: true; memoryBytes?: number; bootDurationMs?: number } };
+type ListedForSort = { groups: { label: string; sessions: SortableSession[] }[] };
+
+test("the Sessions table sorts by any column header with aria-sort and pinned rows first, keeps rows without Memory or Startup last in both directions, and Registry order brings the registry's own rows back", { tags: ["SESS-086"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const table = screen.getByTestId("session-data-table");
+  const titles = ["Alpha registry", "Bravo registry", "Charlie infra", "Delta loose"];
+  /** The four rows this test made, in the order the table draws them. */
+  const order = async () => {
+    const text = await hui.textOf(table);
+    return [...titles].sort((a, b) => text.indexOf(a) - text.indexOf(b));
+  };
+  const header = (name: string) => screen.getByRole("columnheader", { name });
+  const registryOrder = async () => (await hui.api<ListedForSort>("GET", "/__hui/sessions"))
+    .groups.flatMap((group) => group.sessions.map(({ title }) => title))
+    .filter((title) => titles.includes(title));
+  const answer = async (mutate: (sessions: SortableSession[]) => void) => {
+    const listed = await hui.api<ListedForSort>("GET", "/__hui/sessions");
+    mutate(listed.groups.flatMap((group) => group.sessions));
+    return JSON.stringify(listed);
+  };
+
+  await hui.createSession({ title: "Alpha registry", group: "Registry team" });
+  await hui.createSession({ title: "Bravo registry", group: "Registry team" });
+  await hui.createSession({ title: "Delta loose" });
+  const charlie = await hui.createSession({ title: "Charlie infra", group: "Infra team" });
+  await hui.api("PATCH", `/__hui/sessions/${charlie.id}`, { pinned: true });
+
+  await hui.open("/sessions");
+  // Updated descending is the default: the pinned row leads and the newest row follows it.
+  await expect(header("Updated")).toHaveAttribute("aria-sort", "descending");
+  await expect(header("Key")).toHaveAttribute("aria-sort", "none");
+  await expect.poll(order).toEqual(["Charlie infra", "Delta loose", "Bravo registry", "Alpha registry"]);
+
+  // Give two rows a memory and startup reading and leave the third cold, so the columns have values and one empty row.
+  const measured = await hui.intercept("GET", /\/__hui\/sessions$/u);
+  await screen.getByRole("button", "Refresh").tap();
+  await measured.arrived();
+  await measured.answer(await answer((sessions) => {
+    sessions.find(({ title }) => title === "Bravo registry")!.runtime = { active: true, memoryBytes: 987_654_321, bootDurationMs: 4_321 };
+    sessions.find(({ title }) => title === "Alpha registry")!.runtime = { active: true, memoryBytes: 100_000_000, bootDurationMs: 1_200 };
+    delete sessions.find(({ title }) => title === "Delta loose")!.runtime;
+  }));
+  await expect.poll(order).toEqual(["Charlie infra", "Delta loose", "Bravo registry", "Alpha registry"]);
+
+  // Memory, largest first: the pinned row leads whatever its own cell holds, then the measured rows, then the empty one.
+  await screen.getByRole("button", "Memory").tap();
+  await expect(header("Memory")).toHaveAttribute("aria-sort", "descending");
+  await expect(header("Updated")).toHaveAttribute("aria-sort", "none");
+  await expect.poll(order).toEqual(["Charlie infra", "Bravo registry", "Alpha registry", "Delta loose"]);
+  // The second tap reverses the column but never lifts the empty cell to the top.
+  await screen.getByRole("button", "Memory").tap();
+  await expect(header("Memory")).toHaveAttribute("aria-sort", "ascending");
+  await expect.poll(order).toEqual(["Charlie infra", "Alpha registry", "Bravo registry", "Delta loose"]);
+
+  // Startup, slowest first, keeps the same empty cell last and reverses the same way.
+  await screen.getByRole("button", "Startup").tap();
+  await expect(header("Startup")).toHaveAttribute("aria-sort", "descending");
+  await expect(header("Memory")).toHaveAttribute("aria-sort", "none");
+  await expect.poll(order).toEqual(["Charlie infra", "Bravo registry", "Alpha registry", "Delta loose"]);
+  await screen.getByRole("button", "Startup").tap();
+  await expect(header("Startup")).toHaveAttribute("aria-sort", "ascending");
+  await expect.poll(order).toEqual(["Charlie infra", "Alpha registry", "Bravo registry", "Delta loose"]);
+
+  // Key starts A to Z and reverses; Runtime and Status start ascending too.
+  await screen.getByRole("button", "Key").tap();
+  await expect(header("Key")).toHaveAttribute("aria-sort", "ascending");
+  await expect.poll(order).toEqual(["Charlie infra", "Alpha registry", "Bravo registry", "Delta loose"]);
+  await screen.getByRole("button", "Key").tap();
+  await expect(header("Key")).toHaveAttribute("aria-sort", "descending");
+  await expect.poll(order).toEqual(["Charlie infra", "Delta loose", "Bravo registry", "Alpha registry"]);
+  await screen.getByRole("button", "Runtime").tap();
+  await expect(header("Runtime")).toHaveAttribute("aria-sort", "ascending");
+  await screen.getByRole("button", "Status").tap();
+  await expect(header("Status")).toHaveAttribute("aria-sort", "ascending");
+  await expect(header("Runtime")).toHaveAttribute("aria-sort", "none");
+
+  // Registry order is the choice that brings the registry's own rows back: no column active, no arrow, no hoisting.
+  const registry = await registryOrder();
+  await screen.getByRole("button", /^Filters/u).tap();
+  await screen.getByRole("button", "Registry order").tap();
+  await expect(screen.getByRole("button", { name: "Registry order", pressed: true })).toBeVisible();
+  await expect.poll(order).toEqual(registry);
+  expect(registry).not.toEqual(["Charlie infra", "Delta loose", "Bravo registry", "Alpha registry"]);
+  for (const name of ["Key", "Runtime", "Status", "Updated", "Memory", "Startup"]) {
+    await expect(header(name)).toHaveAttribute("aria-sort", "none");
+  }
+
+  // The choice is the page's reading state, so a reload keeps it and closes the popover over the table.
+  await hui.reload();
+  await expect.poll(order).toEqual(registry);
+  await expect(header("Updated")).toHaveAttribute("aria-sort", "none");
+  // And a header tap goes back to sorting by that column, in its first direction.
+  await screen.getByRole("button", "Key").tap();
+  await expect(header("Key")).toHaveAttribute("aria-sort", "ascending");
+  await expect.poll(order).toEqual(["Charlie infra", "Alpha registry", "Bravo registry", "Delta loose"]);
+  await screen.getByRole("button", /^Filters/u).tap();
+  await expect(screen.getByRole("button", { name: "Column headers", pressed: true })).toBeVisible();
+});
+
+test("Filters narrows the Sessions table by a group checkbox list with counts, ungrouped last, counts only visible rows and Reset filters restores Updated descending across a reload", { tags: ["SESS-086"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const listed = (title: string) => screen.getByTestId("session-data-row").filter({ hasText: title });
+  const panel = screen.getByTestId("sessions-filter-panel");
+  const header = (name: string) => screen.getByRole("columnheader", { name });
+
+  await hui.createSession({ title: "Alpha registry", group: "Registry team" });
+  await hui.createSession({ title: "Bravo registry", group: "Registry team" });
+  await hui.createSession({ title: "Charlie infra", group: "Infra team" });
+  await hui.createSession({ title: "Delta loose" });
+
+  await hui.open("/sessions");
+  await expect(listed("Delta loose")).toBeVisible();
+  // A hidden selected row stays selected: it is not counted while it is hidden, and is checked again when it returns.
+  await screen.getByRole("checkbox", { name: "Select Charlie infra" }).tap();
+  await expect(screen.getByText("1 selected", { exact: true })).toBeVisible();
+
+  await screen.getByRole("button", { name: "Filters" }).tap();
+  // Every group the registry holds, each checkbox named for its group and the rows it matches, ungrouped last.
+  await expect(screen.getByLabel("Group REGISTRY TEAM (2)")).toBeVisible();
+  await expect(screen.getByLabel("Group INFRA TEAM (1)")).toBeVisible();
+  await expect(screen.getByLabel("Group OTHER (1)")).toBeVisible();
+  const groups = await hui.textOf(panel);
+  expect(groups.indexOf("OTHER")).toBeGreaterThan(groups.indexOf("REGISTRY TEAM"));
+  expect(groups.indexOf("OTHER")).toBeGreaterThan(groups.indexOf("INFRA TEAM"));
+
+  // The counts follow the search, not the checkboxes.
+  await screen.getByLabel("Search session registry").fill("Bravo");
+  await expect(screen.getByLabel("Group REGISTRY TEAM (1)")).toBeVisible();
+  await expect(screen.getByLabel("Group INFRA TEAM (0)")).toBeVisible();
+  await expect(screen.getByLabel("Group OTHER (0)")).toBeVisible();
+  await screen.getByLabel("Search session registry").fill("");
+  await expect(screen.getByLabel("Group REGISTRY TEAM (2)")).toBeVisible();
+
+  // Checking a group keeps its rows; the hidden selected row leaves the bulk bar and keeps its tick.
+  await screen.getByLabel("Group REGISTRY TEAM (2)").tap();
+  await expect(listed("Alpha registry")).toBeVisible();
+  await expect(listed("Bravo registry")).toBeVisible();
+  await expect(listed("Charlie infra")).toBeHidden();
+  await expect(listed("Delta loose")).toBeHidden();
+  await expect(screen.getByText("1 selected", { exact: true })).toHaveCount(0);
+  await screen.getByLabel("Group REGISTRY TEAM (2)").tap();
+  await expect(listed("Charlie infra")).toBeVisible();
+  await expect(screen.getByRole("checkbox", { name: "Select Charlie infra" })).toBeChecked();
+
+  // A group filter is the page's reading state too: a reload keeps it, with the Filters button marked active.
+  await screen.getByLabel("Group OTHER (1)").tap();
+  await expect(listed("Delta loose")).toBeVisible();
+  await expect(listed("Alpha registry")).toBeHidden();
+  await hui.reload();
+  await expect(listed("Delta loose")).toBeVisible();
+  await expect(listed("Alpha registry")).toBeHidden();
+  await expect(screen.getByRole("button", { name: "Filters (active)" })).toBeVisible();
+
+  // Reset filters restores the whole reading state: every group, and Updated descending.
+  await screen.getByRole("button", { name: "Filters (active)" }).tap();
+  await screen.getByRole("button", "Reset filters").tap();
+  await expect(listed("Alpha registry")).toBeVisible();
+  await expect(listed("Delta loose")).toBeVisible();
+  await expect(screen.getByRole("button", { name: "Registry order", pressed: false })).toBeVisible();
+  await expect(screen.getByRole("button", { name: "Column headers", pressed: true })).toBeVisible();
+  await hui.reload();
+  await expect(listed("Alpha registry")).toBeVisible();
+  await expect(listed("Delta loose")).toBeVisible();
+  await expect(screen.getByRole("button", { name: "Filters" })).toBeVisible();
+  await expect(header("Updated")).toHaveAttribute("aria-sort", "descending");
+});

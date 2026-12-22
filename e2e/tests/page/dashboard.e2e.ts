@@ -72,7 +72,6 @@ test("Dashboard queues a parked session and a running one in three lanes, and ch
   await expect(screen.getByTestId("dashboard-stats")).toContainText("In flight");
   await expect(screen.getByTestId("dashboard-stats")).toContainText("Ready & Parked");
   await expect(screen.getByTestId("dashboard-tab-count")).toHaveCount(0);
-  await expect(screen.getByTestId("nav-dashboard-count")).toHaveCount(0);
 
   // A session at work moves to In flight, with what it is doing.
   await hui.open(`/sessions/${session.id}`);

@@ -364,7 +364,15 @@ function bannerChat(id) {
 }
 
 function inFront(chat) {
-  return Boolean(window && !window.isDestroyed() && window.isFocused() && window.webContents.getURL().split(/[?#]/)[0] === chat);
+  if (!window || window.isDestroyed() || !window.isFocused()) return false;
+  try {
+    const current = new URL(window.webContents.getURL());
+    const target = new URL(chat);
+    if (current.origin !== target.origin || current.pathname !== target.pathname) return false;
+    // The same Factory lane is the same surface, whatever card or draft the banner named: the lane page shows any of
+    // its cards, and the Control Room shows the draft. Sessions and bots carry no lane and compare by path alone.
+    return (current.searchParams.get('lane') ?? '') === (target.searchParams.get('lane') ?? '');
+  } catch { return false; }
 }
 
 function track(banner, target) {

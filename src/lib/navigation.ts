@@ -150,6 +150,24 @@ export function factoryLaneFromSearch(search: string): string | undefined {
   return lane ? lane : undefined;
 }
 
+/**
+ * The decision a Factory address names: `/factory?lane=<id>&decision=<id>`, the address a Factory notification opens so
+ * the lane and the card waiting on the operator are both in front. Empty or missing names no decision.
+ */
+export function factoryDecisionFromSearch(search: string): string | undefined {
+  const decision = new URLSearchParams(search).get("decision")?.trim();
+  return decision ? decision : undefined;
+}
+
+/**
+ * The pending draft a Factory address names: `/factory?draft=<id>`, the address a draft notification opens so the
+ * Control Room focuses that draft's row. Empty or missing names no draft.
+ */
+export function factoryDraftFromSearch(search: string): string | undefined {
+  const draft = new URLSearchParams(search).get("draft")?.trim();
+  return draft ? draft : undefined;
+}
+
 /** Settings opened from the app returns to that route; a direct Settings URL has no origin. */
 export function settingsReturnTarget(current: NavigationTarget): NavigationTarget {
   return current.kind === "settings" ? { kind: "home" } : current;

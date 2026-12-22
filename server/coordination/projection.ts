@@ -158,7 +158,7 @@ export function liveAsk(session: CoordinationSessionFacts, question: PendingQues
 const KNOWN_ASK_KINDS: ReadonlySet<string> = new Set(["question", "secret", "decision", "stalled", "failed", "conflict", "report"]);
 
 /** Whether an ask still wants the operator: raised and unanswered, or answered and not yet delivered. */
-const needsOperator = (ask: DurableAsk) => ask.state === "open" || ask.state === "answered";
+export const needsOperator = (ask: DurableAsk) => ask.state === "open" || ask.state === "answered";
 
 /** What one session is doing. The operator's board says what cannot move without them first (a blocked row) and what is
  * finished; otherwise a state a chief or the gateway wrote stands, because switching Autonomous mode on moves the row

@@ -179,6 +179,12 @@ export function optionIdForReplies(
   return matches.length === 1 ? matches[0]!.id : undefined;
 }
 
+/** The selection a deep link asks for: the focused item when it is among the visible ones, else the current selection. */
+export function focusedReviewSelection(visible: readonly { id: string }[], focusId: string, current: string): string {
+  const target = focusId.trim();
+  return target && visible.some((item) => item.id === target) ? target : current;
+}
+
 /**
  * The structured answer payload for one card's replies: entries in question order with the labels picked and any
  * typed text, plus the matching option id when a one-question options card picked one.

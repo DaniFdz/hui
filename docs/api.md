@@ -155,10 +155,26 @@ a device that subscribed, described below; HUI has no APNs.
 `Settings.notifications` also chooses HUI's own notifications, sent through the
 same delivery: `runFinished` (default `false`) and `runFailed`
 (default `true`) for a run the operator started, and `needsInput` (default
-`true`) when any conversation starts waiting for the operator. Their title is
-the chat's name, their subtitle `Finished`, `Run failed` or `Needs your input`,
-and a waiting chat's body is its first question's title. Needs-your-input
-banners are `normal` priority and the others `low`. A channel that can't show a
+`true`) when any conversation starts waiting for the operator. A waiting
+chat's notification opens the chat itself (`/sessions/<id>`, or `/bots/<bot>` for
+a bot), not the Dashboard. `popover` (default `true`) gates only the in-app
+popover a needs-input event opens while HUI is open; it never changes push,
+ntfy or desktop delivery. `needsInput`
+also covers the Software Factory while `labs.factory` is on: a decision raised,
+a pending draft, a lane completed and a lane failed each send one banner (a
+lane failure carries why as its message), and `lane.escalated` sends nothing
+beyond the decision it raises. Their title is the chat's name (or the lane's
+or pending draft's), their subtitle `Finished`, `Run failed` or `Needs your
+input`, and a waiting chat's body is its first question's title, a decision's
+body its impact headline. Needs-your-input banners are `normal` priority and
+the others `low`. A Factory banner opens the item it names: a decision at
+`/factory?lane=<id>&decision=<id>`, a draft at `/factory?draft=<id>`, a
+finished or failed lane at `/factory?lane=<id>`; the desktop app accepts those
+Factory paths and treats the focused window showing that lane (or the Control
+Room, for a draft) as in view. The desktop app's `hui://` link carries the same
+factory and dashboard paths; a phone notification for a path with a query opens
+the gateway's own address instead of `hui://open?path=…`, which cannot carry an
+`&`. A channel that can't show a
 notification is skipped and recorded as a `notification_skipped` diagnostic; a
 Web Push that only some of its devices accepted is carried, and diagnostics
 records `notification_push_partial` with how many of how many were reached.
@@ -1788,6 +1804,24 @@ process; any other (a gateway that restarted, an escalated ask) receives one pro
 nothing is delivered again, and one whose delivery failed is tried once more. A different answer to a delivered ask is
 refused with 409.
 
+### `GET /__hui/attention`
+
+What waits on the operator, counted for the shell's rail destinations. `counts` holds `agents` (non-bot sessions that
+wait on a question or hold an ask that still wants the operator, once per session), `bots` (bots whose chat waits on
+the operator) and `factory` (open decisions plus pending drafts, while `labs.factory` is on). A waiting session and
+its own live ask count once. There is no Dashboard count. Other methods return 405.
+
+### `GET /__hui/attention/events`
+
+A server-sent event stream of needs-input events for the shell's popover, one unnamed `data:` frame per event as it is
+raised: `{ seq, at, section, title, subtitle, message?, path }`. `seq` rises with the event (milliseconds, so a newer
+event is always above an older one); `section` is `agents`, `bots` or `factory` (which rail icon the popover grows
+from); `title`, `subtitle` (`Needs your input`, `Finished` or `Run failed`) and optional `message` are what it shows; and
+`path` is the exact in-app address a click opens (`/sessions/<id>`, `/bots/<bot>`,
+`/factory?lane=<id>&decision=<id>`, `/factory?draft=<id>` or `/factory?lane=<id>`). A browser that connects receives
+only events raised after it connected — nothing old is replayed, so a reload never resurrects a dismissed popover. Other
+methods return 405.
+
 ### `GET /__hui/coordination`
 
 The whole board: `revision`, the `groups` with their rows and requirement revisions, every `ask`, and the `counts`
@@ -2132,7 +2166,7 @@ queue order and `artifacts` are its newest 100, newest first. 404 for an unknown
 
 ### `POST /__hui/factory/lanes`
 
-Create a lane: `{ title?, prompt?, cwd?, draftId?, group?, pipeline?, workerPool?, worker?, worktree?, branchName?, baseRef? }`.
+Create a lane: `{ title?, prompt?, cwd?, draftId?, suggestion?, group?, pipeline?, workerPool?, worker?, worktree?, branchName?, baseRef? }`.
 `title` is at most 200 characters and `prompt` at most 16000 bytes. A lane needs a prompt once a named draft has
 filled what the request left out, and its title is the request's own, else the draft's, else the prompt's first line
 with content, its whitespace runs collapsed and clipped to 200 characters, so a prompt alone starts a lane; a request
@@ -2153,6 +2187,13 @@ one already `claimed` or `dismissed` is 409 with a message saying which, and eit
 checkout exists. The draft is claimed (`claimDraft`) only after the lane has started, because the lane is already
 running by then: a claim that cannot be recorded never fails the request — it answers 200 with the lane and `draft`
 carrying the record as the ledger now reads it, still `pending` (or `dismissed` meanwhile).
+
+`suggestion` names the pending `suggest_task` card the lane was started from — `{ sessionId, id }`, both non-empty and at
+most 200 characters, anything else 400 `invalid-request`. The card leaves that conversation once the lane is running,
+the same way a started card does: the card's store announces the removal on that session's snapshot, so every open view
+of the conversation stops drawing it. A start the gateway refuses removes nothing — the card is still pending — and a
+card that is already gone by the time the lane runs (dismissed meanwhile, or started elsewhere) never fails the
+request: the lane is running and the answer says nothing about the card.
 
 The pipeline resolves from the built-in, user files and the repository's `.hui/factory.yaml`, a worker is selected
 from the pool (or validated when the request names one, which still requires the named pool to exist), and a
@@ -7346,6 +7387,14 @@ file a card as a work item; the dialog prefills summary from `title` and
 description from `## Problem` plus, when known, `## Proposed fix` (the local
 `cwd` is not sent), and the utility model only proposes a parent.
 
+With Settings → Labs → Factory on, the card also offers **Start Factory task**,
+which opens the New Agent Lane modal prefilled from the card: its title as the
+lane title, `# <title>`, `## Problem` and `## Proposed fix` as the prompt, its
+`cwd` as the folder. The modal keeps the card's `{ sessionId, id }` and names it
+as `suggestion` in the `POST /__hui/factory/lanes` request, so the card leaves
+the conversation as soon as the lane has started — a cancelled modal, and a
+launch the gateway refuses, leave the card pending.
+
 ### Conversation artifacts
 
 Agents publish and update live per-conversation artifacts with the HUI `artifact`
@@ -7354,6 +7403,19 @@ tool. Each artifact carries a caller-chosen stable slug `id` (1–64 characters,
 artifact in place, increments its `version`, and notifies open session views
 immediately. Records persist in `~/.config/hui/artifacts.json` and are removed
 when their conversation is deleted.
+
+An `upsert` follows the store's acceptance rules and is refused with a corrective
+error otherwise: an existing `id` cannot change kind; `pr` requires a GitHub
+pull-request URL (`https://github.com/<owner>/<repo>/pull/<n>`, `http`/`www.`
+accepted, stored canonical) while `link` takes any http(s) URL; `mermaid` content
+must start with a known diagram type; a second `id` may not repeat a live
+artifact's URL (GitHub pull/issue URLs compare as `owner/repo#n`, other URLs as
+`new URL(url).toString()`) or a media file's SHA-256 (`ArtifactMedia.sha256`);
+ids starting with `factory-` belong to the Factory mirror; and the operator's
+`DELETE` tombstones the removed id so no upsert recreates it (an agent's `remove`
+leaves no tombstone and frees the URL/file). Records already stored load
+unchanged — validation applies to new upserts — and `artifacts.json` keeps each
+conversation's tombstoned ids under `removed`.
 
 The `artifact` tool's guidance tells the agent the panel is the operator's live
 view of the session, and asks it for a `status` markdown artifact — the goal,
@@ -7365,7 +7427,7 @@ a compaction.
 
 | Tool | Contract |
 |---|---|
-| `artifact { action: "upsert", id, kind?, title?, summary?, content?, url?, path?, inline? }` | Creates or updates an artifact (`pr`, `mermaid`, `html`, `media`, `markdown`, `link`). `kind` and `title` (≤120 chars) are required on create and optional on edit to keep existing values; `summary` (≤500 chars, `""` clears) is optional. `pr` and `link` take an http(s) `url` (≤2048 chars); `mermaid` takes diagram `content` (≤64 KiB); `markdown` takes Markdown `content` (≤128 KiB); `html` takes an HTML/SVG fragment validated with the widget sandbox rules (≤256 KiB); `media` takes a local `path` staged into HUI's presented-media store on every upsert, or an existing `/__hui/media/<id>/<name>` `url` naming an already staged item, which is reused without copying (a `path` beside it is kept as a fallback for a URL the store cannot resolve). Passing `inline: true` also shows a live preview card inline in the chat with a link to open the Artifacts side panel below it. At most 30 artifacts per conversation. Returns `{ status: "created" | "updated", inline?: true, artifact: ArtifactSummary }` |
+| `artifact { action: "upsert", id, kind?, title?, summary?, content?, url?, path?, inline? }` | Creates or updates an artifact (`pr`, `mermaid`, `html`, `media`, `markdown`, `link`). `kind` and `title` (≤120 chars) are required on create and optional on edit to keep existing values (an existing id keeps its kind); `summary` (≤500 chars, `""` clears) is optional. `pr` takes a GitHub pull-request URL (`https://github.com/<owner>/<repo>/pull/<n>`, stored canonical) and `link` any http(s) `url` (≤2048 chars), neither repeating a URL another live artifact shows; `mermaid` takes diagram `content` (≤64 KiB) starting with a known diagram type; `markdown` takes Markdown `content` (≤128 KiB); `html` takes an HTML/SVG fragment validated with the widget sandbox rules (≤256 KiB); `media` takes a local `path` staged into HUI's presented-media store on every upsert (the record keeps the file's SHA-256, and a file another artifact holds is refused), or an existing `/__hui/media/<id>/<name>` `url` naming an already staged item, which is reused without copying (a `path` beside it is kept as a fallback for a URL the store cannot resolve). `factory-` ids are reserved for the Factory mirror. Passing `inline: true` also shows a live preview card inline in the chat with a link to open the Artifacts side panel below it. At most 30 artifacts per conversation, shared with the mirror. Returns `{ status: "created" | "updated", inline?: true, artifact: ArtifactSummary }` |
 | `artifact { action: "show", id }` | Surfaces an existing artifact as a live inline preview card in the chat with an **Open in Artifacts** link below it. Returns `{ status: "shown", inline: true, artifact: ArtifactSummary }` |
 | `artifact { action: "list" }` | `{ artifacts: ArtifactSummary[] }` of the calling session, most recently updated first |
 | `artifact { action: "remove", id }` | Removes the artifact with `id` and returns `{ status: "removed", id }` |
@@ -7382,7 +7444,9 @@ Returns `{ artifacts: Artifact[] }`, most recently updated first, including
 
 ### `DELETE /__hui/sessions/:id/artifacts/:aid`
 
-Removes the artifact with id `:aid` from session `:id` and returns `{ artifacts }`
+Removes the artifact with id `:aid` from session `:id`, tombstones that id so the
+agent's `artifact` tool cannot recreate it while the conversation exists, and
+returns `{ artifacts }`
 
 ### Background watchers
 

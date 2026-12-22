@@ -197,6 +197,13 @@ export class SubagentService {
    * a host without them leaves this, and every child stays in its caller's folder.
    */
   botGroup: (botId: string) => Promise<Pick<SessionGroupConfig, "cwd" | "worker"> | undefined> = async () => undefined;
+  /** Optional observer invoked before launching a spawned child or delivering a `sessions_send` message, so the
+   * Software Factory's settle guard records node engagements before the child can run or settle. Never throws into
+   * spawn/send. */
+  factoryWork?: (input: { callerSessionId: string; targetSessionId: string; via: "spawn" | "send" }) => void | Promise<void>;
+  /** Optional predicate naming child completions owned by the Software Factory's settle guard rather than the generic
+   * completion outbox, preventing duplicate wakes for direct Factory node workers. */
+  completionOwnedByGuard?: (records: readonly SessionRecord[], parentId: string, childSessionId: string) => boolean;
   private readonly sessions: SessionAccess;
   private readonly registryReader: typeof readRegistry;
   private readonly registryUpdater: typeof updateRegistry;
@@ -455,6 +462,7 @@ export class SubagentService {
     }
     if (collect) this.#queue.set(taskId, { child: child!, root, runTimeoutSeconds });
     this.#replaceCache(records);
+    await Promise.resolve(this.factoryWork?.({ callerSessionId: callerId, targetSessionId: child!.id, via: "spawn" })).catch(() => undefined);
     if (collect) this.#pump();
     else this.#launch(child!, runTimeoutSeconds);
     recordDiagnosticEvent({
@@ -671,6 +679,7 @@ export class SubagentService {
         return record;
       }
       finished = true;
+      const guardOwned = Boolean(record.parentId && this.completionOwnedByGuard?.(current, record.parentId, record.id));
       return {
         ...record,
         updatedAt: now,
@@ -679,7 +688,7 @@ export class SubagentService {
           status,
           updatedAt: now,
           endedAt: now,
-          completionDelivery: deliver ? "pending" : "delivered",
+          completionDelivery: deliver && !guardOwned ? "pending" : "delivered",
           ...(summary ? { summary } : {}),
           ...(error ? { error } : {}),
         },
@@ -879,6 +888,7 @@ export class SubagentService {
     const reply = timeoutSeconds > 0
       ? this.#waitForReply(target.id, delivered, baseline, timeoutSeconds * 1_000)
       : undefined;
+    await Promise.resolve(this.factoryWork?.({ callerSessionId: caller.id, targetSessionId: target.id, via: "send" })).catch(() => undefined);
     try {
       const state = this.sessions.status(target.id);
       if (state === "running" || state === "waiting") {

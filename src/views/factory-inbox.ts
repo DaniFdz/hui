@@ -19,6 +19,8 @@ export type FactoryInboxProps = {
   /** Open decisions, already narrowed by the project filter. */
   decisions: readonly FactoryDecision[];
   busyDecisionIds: ReadonlySet<string>;
+  /** The decision a Factory link named: its card is selected when the Review Center draws. */
+  focusedDecisionId?: string | null;
   onAnswer: FactoryInboxHandlers["onAnswer"];
   onOpenLane?: FactoryInboxHandlers["onOpenLane"];
 };
@@ -30,6 +32,7 @@ export function renderFactoryInbox(props: FactoryInboxProps): TemplateResult {
       .title=${"Decisions"}
       .decisions=${props.decisions}
       .busyIds=${props.busyDecisionIds}
+      .focusId=${props.focusedDecisionId ?? ""}
       .onCommitAnswer=${props.onAnswer}
       .onOpenLane=${props.onOpenLane}
     ></hui-factory-review-center>

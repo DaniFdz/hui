@@ -57,9 +57,13 @@ export function appChatLink(target: "phone" | "desktop", chat: NotificationChat)
 }
 
 /** The click a phone notification follows: the gateway's own address for `web`, which every device can open including
- * one without the HUI app, and the app's own link otherwise. */
+ * one without the HUI app, and the app's own link otherwise. A path carrying a query (a Factory card, a dashboard ask)
+ * cannot ride `hui://open?path=` on a phone — both shells split that query at `&` — so a phone link opens the
+ * gateway's address instead, where the whole path survives. */
 export async function notificationChatLink(chat: NotificationChat, link: NtfyLink): Promise<string | undefined> {
-  return link === "web" ? notificationChatUrl(chat) : appChatLink(link, chat);
+  if (link === "web") return notificationChatUrl(chat);
+  if (link === "phone" && chat.path?.includes("?")) return (await notificationChatUrl(chat)) ?? appChatLink(link, chat);
+  return appChatLink(link, chat);
 }
 
 /** The in-app path that opens one chat: the same path the web app addresses, and what a push message carries. A chat

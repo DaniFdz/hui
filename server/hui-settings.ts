@@ -91,7 +91,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sessions: DEFAULT_SESSION_SETTINGS,
   vscode: DEFAULT_VSCODE_SETTINGS,
   power: { keepAwake: true },
-  notifications: { tool: false, runFinished: false, runFailed: true, needsInput: true, ntfy: DEFAULT_NTFY_SETTINGS, push: DEFAULT_PUSH_SETTINGS },
+  notifications: { tool: false, runFinished: false, runFailed: true, needsInput: true, popover: true, ntfy: DEFAULT_NTFY_SETTINGS, push: DEFAULT_PUSH_SETTINGS },
   models: { primary: "", fallback: "", fallbacks: [], utility: "", thinking: "", retryAttempts: 3, routes: [] },
   calls: { voice: DEFAULT_GPT_LIVE_VOICE },
   dictation: DEFAULT_DICTATION_SETTINGS,
@@ -197,6 +197,7 @@ function normalizeNotifications(value: unknown): Settings["notifications"] {
     runFinished: source["runFinished"] === true,
     runFailed: source["runFailed"] !== false,
     needsInput: source["needsInput"] !== false,
+    popover: source["popover"] !== false,
     ntfy: normalizeNtfySettings(source["ntfy"]),
     push: normalizePushSettings(source["push"]),
   };

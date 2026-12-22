@@ -141,8 +141,6 @@ export type ShellBotsProps = {
   onWorkersMenu?: () => void;
   /** A bot is being created; + waits for it. */
   creating: boolean;
-  /** An unread bot marks the Bots tab while Agents is shown. */
-  unread: boolean;
   roster: BotRosterProps;
 };
 
@@ -158,9 +156,11 @@ export type ShellProps = {
   splitSessionId: string;
   openSessionIds?: ReadonlySet<string>;
   groups: readonly SessionGroup[];
-  /** How many decisions wait on the operator, drawn on the Dashboard entry so the queue is visible from anywhere else in
-   * the app. Zero or absent draws nothing. */
-  dashboardNeedsCount?: number;
+  /** What waits on the operator, drawn as a count on its destination's rail icon: the Agents sessions, the Bots
+   * waiting on a question, and the Factory's open cards. Zero or absent draws nothing. */
+  agentsNeedsCount?: number;
+  botsNeedsCount?: number;
+  factoryNeedsCount?: number;
   /** Settings → Labs holds `labs.factory` on: the Software Factory destination is offered, with its Preview badge in the page header only. */
   labsFactory?: boolean;
   draftSessionIds: ReadonlySet<string>;
@@ -925,7 +925,8 @@ function renderRail(props: ShellProps) {
   const settingsActive = props.settingsOpen === true;
   const agentsActive = !settingsActive && (props.view === "home" || (props.view === "surface" && props.activePage?.id === "new-session"));
   const botsActive = !settingsActive && (props.view === "bot" || props.view === "bots");
-  const botsUnread = props.bots.unread && !botsActive;
+  const agentsCount = props.agentsNeedsCount ?? 0;
+  const botsCount = props.botsNeedsCount ?? 0;
   return html`<nav class="shell-rail" aria-label="Primary navigation" data-testid="primary-navigation">
     <a
       class="rail-brand"
@@ -940,22 +941,30 @@ function renderRail(props: ShellProps) {
       href="/"
       class="rail-item ${agentsActive ? "rail-item--active" : ""}"
       data-testid="rail-item"
+      data-rail="agents"
       aria-label="Agents"
+      aria-describedby=${agentsCount > 0 ? "nav-agents-count-desc" : nothing}
       data-hui-tooltip="Agents"
       aria-current=${agentsActive ? "page" : "false"}
       draggable="false"
       @click=${(event: MouseEvent) => railLink(event, props.onOpenAgents, railKeepsDrawer("agents"))}
-    >${icons.messageSquare}<span class="sr-only">Agents</span></a>
+    >${icons.messageSquare}<span class="sr-only">Agents</span>${agentsCount > 0
+      ? html`<span class="rail-item__count" data-testid="nav-agents-count">${agentsCount}</span><span class="sr-only" id="nav-agents-count-desc">${agentsCount} waiting on you</span>`
+      : nothing}</a>
     <a
       href=${navigationPath({ kind: "bots" })}
       class="rail-item ${botsActive ? "rail-item--active" : ""}"
       data-testid="rail-item"
-      aria-label=${botsUnread ? "Bots, unread" : "Bots"}
+      data-rail="bots"
+      aria-label="Bots"
+      aria-describedby=${botsCount > 0 ? "nav-bots-count-desc" : nothing}
       data-hui-tooltip="Bots"
       aria-current=${botsActive ? "page" : "false"}
       draggable="false"
       @click=${(event: MouseEvent) => railLink(event, props.onOpenBots, railKeepsDrawer("bots"))}
-    >${botRailIcon}<span class="sr-only">Bots</span>${botsUnread ? html`<span class="rail-item__dot" aria-hidden="true"></span>` : nothing}</a>
+    >${botRailIcon}<span class="sr-only">Bots</span>${botsCount > 0
+      ? html`<span class="rail-item__count" data-testid="nav-bots-count">${botsCount}</span><span class="sr-only" id="nav-bots-count-desc">${botsCount} waiting on you</span>`
+      : nothing}</a>
     ${renderNavDestinations(props, settingsActive, PRIMARY_NAV.filter((item) => RAIL_WORKSPACE_PAGES.has(item.id)))}
     <div class="rail-divider" role="presentation"></div>
     ${renderNavDestinations(props, settingsActive, PRIMARY_NAV.filter((item) => !RAIL_WORKSPACE_PAGES.has(item.id)))}
@@ -1000,18 +1009,21 @@ function renderNavDestinations(
     // The Software Factory is a preview: its destination exists only while Settings → Labs holds `labs.factory` on.
     if (item.id === "factory" && props.labsFactory !== true) return nothing;
     const active = !settingsActive && props.view === "surface" && props.activePage?.id === page.id;
-    const threshold = item.id === "dashboard" && (props.dashboardNeedsCount ?? 0) > 0;
+    const count = item.id === "factory" ? props.factoryNeedsCount : undefined;
+    const describedBy = (count ?? 0) > 0 ? "nav-factory-count-desc" : nothing;
     return html`<a
       href=${navigationPath({ kind: "page", page })}
       class="rail-item ${active ? "rail-item--active" : ""}"
       data-testid="nav-item"
+      data-rail=${item.id === "factory" ? "factory" : nothing}
       aria-label=${item.label}
+      aria-describedby=${describedBy}
       data-hui-tooltip=${item.label}
       aria-current=${active ? "page" : "false"}
       draggable="false"
       @click=${(event: MouseEvent) => railLink(event, () => props.onOpenPage(page), railKeepsDrawer("page"))}
-    >${item.icon}<span class="sr-only">${item.label}</span>${threshold
-      ? html`<span class="rail-item__count" data-testid="nav-dashboard-count">${props.dashboardNeedsCount}</span>`
+    >${item.icon}<span class="sr-only">${item.label}</span>${(count ?? 0) > 0
+      ? html`<span class="rail-item__count" data-testid="nav-factory-count">${count}</span><span class="sr-only" id="nav-factory-count-desc">${count} waiting on you</span>`
       : nothing}</a>`;
   });
 }

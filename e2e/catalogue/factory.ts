@@ -60,8 +60,7 @@ const cases: UseCase[] = [
   {
     id: "FACTORY-004",
     title: "Inspect a task's single decision, compact animated Agent Loop, context popover, artifacts and leader prompt",
-    behaviour: "Task View (`/factory?lane=<id>`) shows a minimal header (Back, title, status, total USD spend, group/branch, and the Close lane control a finished lane carries — no other status draws one), a focused single \"Decision needed\" questionnaire-backed Decisions card when one decision is open (its single mode hiding the queue stepper over the same three-part brief and questionnaire), a compact non-wrapping Agent Loop state machine (horizontal scroll on desktop/landscape with animated loop-back arcs underneath, vertical stack with right-side arcs on phone/portrait) showing each step's model, cost, tokens, and `% ctx` with a floating AffectUI Context Window cell-field hover popover, step-linked Artifact tiles that open HUI's shared rich artifact viewer and draw a Pass or Fail badge from the artifact's own verdict rather than from a keyword in its prose (other tiles keep their kind badge; a green verify log that names `@ts-expect-error` in its prose still reads Pass), and an inline Leader Prompt composer that empties only once the gateway took the message: a message the leader cannot take yet keeps its typed text with one message saying why, and one sent to a busy leader is queued for the end of its turn; the composer rests for a lane that finished or closed, which the gateway will not steer. Nothing scrolls sideways on a phone.",
-    spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
+    behaviour: "Task View (`/factory?lane=<id>`) shows a minimal header (Back, title, status, total USD spend, group/branch, and the Close lane control a finished lane carries — no other status draws one), a focused single \"Decision needed\" questionnaire-backed Decisions card when one decision is open (its single mode hiding the queue stepper over the same three-part brief and questionnaire, while more than one open decision draws the same card headed \"Task decisions\" with the queue stepper), a compact non-wrapping Agent Loop state machine (horizontal scroll on desktop/landscape with labelled hand-off transitions between nodes and counted loop-back arcs underneath, vertical stack with right-side arcs and a wrapped loop list on phone/portrait) where every forward hand-off and loop-back is a labelled line with its count and last recorded detail, the current hand-off carries a moving light, selecting a transition opens a hand-off card with what passed, its recorded reasons and the Leader's verdicts, and selecting a node opens a full inspector (stage skill, route, expectations, reads and loop budget, open or answered decision, Leader verdicts, every attempt's `state.yaml` manifest with checks and exit codes, findings, escalations, follow-ups, memory notes and reported artifacts, hand-offs and step-linked artifacts) alongside each step's model, cost, tokens, and `% ctx` with a floating AffectUI Context Window cell-field hover popover, step-linked Artifact tiles that open HUI's shared rich artifact viewer and draw a Pass or Fail badge from the artifact's own verdict rather than from a keyword in its prose (other tiles keep their kind badge; a green verify log that names `@ts-expect-error` in its prose still reads Pass), and an inline Leader Prompt composer that empties only once the gateway took the message: a message the leader cannot take yet keeps its typed text with one message saying why, and one sent to a busy leader is queued for the end of its turn; the composer rests for a lane that finished or closed, which the gateway will not steer. Nothing scrolls sideways on a phone.",    spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
     surfaces: [
       "route:GET /__hui/factory/lanes/:id",
       "route:GET /__hui/factory/decisions",
@@ -199,6 +198,24 @@ const cases: UseCase[] = [
   },
   {
     id: "FACTORY-015",
+    title: "Start a Factory lane from a suggested task, which resolves the card once the lane runs",
+    behaviour: "With Settings → Labs → Factory on, an expanded Suggested task row offers **Start Factory task**, which opens the New Agent Lane modal prefilled from the card: its title as the lane title, `# <title>`, `## Problem` and `## Proposed fix` as the prompt, its folder as the Folder. Closing the modal starts nothing and leaves the card pending. Starting names the card as `suggestion` (`{ sessionId, id }`) in the `POST /__hui/factory/lanes` request, so the card leaves the conversation as soon as the lane has started: the row goes and the session header's count drops. A launch the gateway refuses, or a card already gone by the time the lane runs, leaves the lane's own outcome as it is: a refused launch keeps the card, and a card resolved meanwhile never fails the lane.",
+    spec: ["docs/api.md#suggested-tasks", "docs/api.md#post-__huifactorylanes"],
+    surfaces: ["route:POST /__hui/factory/lanes", "tool:suggest_task"],
+    web: "required",
+    phone: "required",
+  },
+  {
+    id: "FACTORY-016",
+    title: "A Factory link opens the decision card or pending draft it names",
+    behaviour: "Opening \`/factory?lane=<id>&decision=<id>\` opens the lane's Task View and selects and scrolls to that decision card, whose detail carries \`data-focused=\"true\"\`; opening \`/factory?draft=<id>\` opens the Control Room with that pending draft row marked focused (\`data-focused=\"true\"\`) and every other draft row unfocused; a plain \`/factory\` visit marks nothing.",
+    spec: ["SPEC.md#what-needs-you-on-the-rail-2026-12-21"],
+    surfaces: ["page:factory"],
+    web: "required",
+    phone: "required",
+  },
+  {
+    id: "FACTORY-017",
     title: "Answer Factory decisions through the shared interactive questionnaire",
     behaviour: "A Factory decision card asks 1-8 stepped questions (options, multi-select, slider or long text) through the same `<hui-questionnaire-card>` the chat uses, submitting structured answers in question order; any card whose options carry an immediate action (`action: mark-ready` or `merge`, or an option id of `abort`) is one question only. The strict three-part brief (whatChanged, whyBlocked, recommendation) sits above the questionnaire, the option-bound preview pane renders screenshots, videos, Mermaid graphs, sandboxed HTML and Markdown with the decision-level shared proof by default and the active option's preview on hover, focus or selection, and answering waits out a 5-second Undo before committing. `factory_escalate` requires the three brief fields and accepts 1-8 questions, guiding agents to keep the question count as small as possible, ideally 1.",
     spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],

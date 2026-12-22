@@ -27,6 +27,8 @@ export const ArtifactMedia = Type.Object({
   size: Type.Number(),
   url: Type.String(),
   path: Type.Optional(Type.String()),
+  /** Lowercase hex SHA-256 of the staged copy, kept so a media artifact refuses a duplicate file by content. */
+  sha256: Type.Optional(Type.String()),
 }, { $id: "ArtifactMedia" });
 export type ArtifactMedia = Static<typeof ArtifactMedia>;
 

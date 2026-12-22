@@ -261,7 +261,7 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   Dismiss. *Start in a new session* creates a session in that directory whose
   first turn is the problem plus the fix, or a request to confirm the root
   cause first; its arrow menu, as in OpenClaw, also offers *Start in a new
-  worktree* (same, in a fresh Git worktree) and *Start in this session*; *Create Jira task* opens the Jira dialog prefilled from the card. Either action resolves the card. Cards live only in gateway memory
+  worktree* (same, in a fresh Git worktree) and *Start in this session*; *Create Jira task* opens the Jira dialog prefilled from the card. With the Software Factory preview on, the card also offers *Start Factory task*, which opens the New Agent Lane modal prefilled from the card and leaves it pending until the lane has started, then resolves it the way a started card is resolved. Either action resolves the card. Cards live only in gateway memory
   and disappear on restart.
 - Settings → Integrations → GitHub shows the gateway's GitHub CLI account.
   *Connect GitHub* runs `gh auth login --web` on the HUI machine and shows the
@@ -1861,6 +1861,26 @@ and are removed when their conversation is deleted; HTML artifacts use HUI's
 opaque-origin widget sandbox and syntax validation, and media artifacts stage a
 fresh copy into HUI's presented-media store on every upsert.
 
+The store accepts an `upsert` only when it meets these rules, and refuses
+anything else with a corrective error: an existing `id` keeps its kind; `pr`
+requires a GitHub pull-request URL (`https://github.com/<owner>/<repo>/pull/<n>`,
+with `http` and `www.` accepted and stored canonical) while `link` takes any
+http(s) URL; a `mermaid` artifact must start with a known diagram type (leading
+`%%` comments, `%%{ … }%%` directives and closed YAML front matter are skipped;
+parsing the diagram stays in the renderer); a second `id` may not repeat a live
+artifact's URL — GitHub pull and issue URLs compare as `owner/repo#n` with
+owner/repo lowercased and `www`/http/trailing paths ignored, other URLs as their
+`new URL` form — nor a media file's bytes (each media record carries its file's
+SHA-256, and an older record without one is hashed from its staged copy on first
+compare). Ids starting with `factory-` belong to the Factory mirror, and the
+agent tool refuses to upsert or remove them. The operator's removal tombstones
+the id (`removed` in `artifacts.json`), so no upsert can recreate it while the
+conversation exists; the agent's own `remove` leaves no tombstone and frees the
+id, URL and file again. The 30-artifact cap is shared by agent and mirror, and
+the mirror skips a record whose copy a duplicate or the cap would refuse.
+Records already stored in `artifacts.json` are grandfathered: they load as they
+are and only new upserts are validated.
+
 Agents are told to treat the panel as the operator's live view of the session:
 for work that takes more than a couple of steps the tool's guidance asks for a
 `status` markdown artifact with the goal, the plan and where the work stands,
@@ -2140,7 +2160,35 @@ persists process ids or resource telemetry, and cold sessions have no invented
 runtime cost.
 
 The Sessions page is the one place for the session registry; Settings has no
-Sessions area, and its old link opens the page. The page's transcript search
+Sessions area, and its old link opens the page. Its table opens sorted by
+**Updated**, newest first, and its six data columns — Key, Runtime, Status,
+Updated, Memory and Startup — are sort buttons: a click sorts by that column in
+its own first direction (newest, largest and slowest first for Updated, Memory
+and Startup; A→Z for Key, Runtime and Status), a second click reverses it, the
+active column shows its arrow and its `th` carries `aria-sort`, and ties break on
+the session id. A column sort always puts pinned rows first, and a row with no
+value for the sorted column (Memory `—`, Startup `—` or `Measuring…`) stays last
+in both directions. Status sorts by one shared urgency ranking
+(`childStatusRank`: running, waiting, error, idle, starting, reconnecting,
+disconnected). Grouped views keep their sections in the order of their first row
+after sorting. The **Filters** popover narrows by Status, by Group by (None,
+Group, Project), by a group checkbox list of every group the registry holds —
+labelled through `sessionGroupLabel`, ungrouped last, each with the count of rows
+it matches after search, state and status, and a checked group that matches
+nothing stays listed so it can be unchecked — and by **Sort**, a single choice
+between **Column headers** and **Registry order**. Registry order renders the
+registry's own row order as it is, pinned rows included and ungrouped last, with
+no column active and no direction arrow; a header click returns to that column.
+An empty group selection keeps every group, and a group filter is view-only: the
+bulk bar, the delete dialog and the runtime summary keep reading the unfiltered
+registry, so a hidden selected row is neither counted nor deleted and shows
+checked again when it comes back. **Reset filters** is enabled once anything
+differs from the defaults and restores all of it — Updated descending, every
+group, status Any, Group by None and the All state segment. The page's reading
+state (state segment, status, group by, group filter and sort) is browser-local:
+it is kept in `localStorage` under `hui.sessions-page-options` through a pure
+normalizer that tolerates missing or corrupt JSON, unknown values and an
+unavailable storage, like the sidebar's own preferences. The page's transcript search
 finds the sessions whose user or assistant messages contain a text, reading
 each conversation where it is stored (the gateway's Durable store, a PI file
 or the connected remote worker that runs it) without starting a runtime. A host that
@@ -3561,8 +3609,9 @@ everything the Bots tab can, through the same routes.
   visible when the row truncates, with the full name in a tooltip. A small count
   says how many sessions it has in flight, and a
   trailing disclosure lists its own chat and the sessions it started (decision
-  below). A green dot means the bot finished a turn nobody has read (an unread
-  bot also marks the Bots rail item while Agents shows). A bot with nothing
+  below). A green dot means the bot finished a turn nobody has read; the rail's
+  Bots item does not carry that dot — its count is the bots waiting on the
+  operator (see [What needs you on the rail](#what-needs-you-on-the-rail-2026-12-21)). A bot with nothing
   running and nothing unread sleeps, eyes closed, with a small *z*. A bot at
   work, on a turn or a memory summary, has no badge. A hand, a warning sign or a
   plug mean it waits for an answer, failed or can't be reached. The bot whose
@@ -5932,14 +5981,24 @@ through the same desktop app:
 - **Run failed**, on by default: such a run ended with an error.
 - **Needs your input**, on by default: any conversation, subagents and bots
   included, is waiting for the operator to answer a question, give a secret,
-  allow access or confirm something. It notifies once each time the
-  conversation starts waiting.
+  allow access or confirm something, and Software Factory items need the
+  operator too: a decision raised, a pending draft, a lane completed or a lane
+  failed each notify once. It notifies once each time an item starts waiting.
+  A waiting chat's banner opens the chat itself.
+- **Show a popover**, on by default: the in-app popover a needs-input event
+  opens while HUI is open, independent of push delivery (see
+  [A needs-you popover grows out of its destination](#a-needs-you-popover-grows-out-of-its-destination-2026-12-22)).
 
-The banner's title is the chat's name, and its subtitle is "Finished", "Run
-failed" or "Needs your input". Its body is the first question's title, and is
-empty for finished and failed runs, so agent output never reaches the lock
-screen. Needs-your-input banners play the default sound; finished and failed
-ones are silent. A gateway on another platform sends none unless its ntfy relay
+The banner's title is the chat's name (a Factory banner names the lane or the
+pending draft), and its subtitle is "Finished", "Run failed" or "Needs your
+input". Its body is the first question's title, the decision's headline, or why a
+Factory lane failed, and is empty for finished and failed runs, so agent output
+never reaches the lock screen. A Factory notification opens the exact item it
+names: an answer card at `/factory?lane=<id>&decision=<id>`, a pending draft at
+`/factory?draft=<id>`, and a finished or failed lane at `/factory?lane=<id>`.
+Needs-your-input banners play the default sound; finished and failed ones are
+silent. A Factory banner is skipped while the HUI window in front already shows
+that lane (or the Control Room, for a draft); Web Push has no such suppression. A gateway on another platform sends none unless its ntfy relay
 is set or a device subscribed through Web Push (both below). When a channel can't
 show a notification, HUI skips it, keeps the other channels working and records
 why in diagnostics. Scheduled tasks you set up in a regular session count as runs
@@ -6817,3 +6876,72 @@ that decision stands.
   stage brief, because the shepherd watcher closes the lane when it reports the merge.
 
 Full contract: [docs/factory-spec.md](docs/factory-spec.md#what-the-gateway-enforces).
+
+### What needs you on the rail (2026-12-21)
+
+The operator could not tell when the Software Factory needed them — a task
+finished or a card waited for an answer — and a small red dot on a bot or a
+session was too easy to miss while doing something else. HUI now counts what
+waits on the operator, on the rail and in notifications, built on the state the
+gateway already computes: the shared status board, the live session statuses
+and the Factory ledger. Nothing new owns a queue; the Dashboard board and the
+Factory page keep owning their cards.
+
+- **Each rail icon carries its own count.** Agents counts the non-bot sessions
+  that wait on a question or hold an open ask (once per session; a Factory
+  leader's own waiting question is one of them, as the board shows it); Bots
+  counts the bots whose chat waits on the operator; Factory counts its open
+  decisions plus its pending drafts while `labs.factory` is on. The Dashboard
+  entry carries no rail count: that destination is being retired. A count is
+  drawn only when it is above zero. The Bots rail
+  shows its waiting-bot count in place of the unread dot; unread replies keep
+  their row dot inside Bots and in the bot chat. The counts come from
+  `GET /__hui/attention` and refresh on their own, from any page.
+- **Each Factory item notifies once.** A decision raised, a pending draft, a lane
+  completed and a lane failed each send one banner under Settings →
+  Notifications' **Needs your input** switch, which now names Factory items too;
+  `lane.escalated` rides the decision it raises and sends nothing of its own. A
+  lane completed or failed pushes once but enters no count: the count holds open
+  decisions and pending drafts only, and there is no seen mark.
+- **A Factory link opens the item it names.** A decision banner opens
+  `/factory?lane=<id>&decision=<id>` and selects and scrolls to that card; a
+  draft banner opens `/factory?draft=<id>` and marks and scrolls to that pending
+  draft row. The desktop app accepts those Factory paths (and a Dashboard ask
+  link) and suppresses a banner for a lane the focused window already shows; Web
+  Push never suppresses. A phone app link cannot carry a query with `&` — both
+  phone shells split it — so a notification whose path has a query opens the
+  gateway's own address on a phone instead, where the exact item survives.
+- **The attention contract is the board's.** `GET /__hui/attention` answers the
+  three counts and the newest needs-input event; see
+  [docs/api.md](docs/api.md#get-__huiattention).
+
+### A needs-you popover grows out of its destination (2026-12-22)
+
+A rail badge is easy to miss while reading a chat, and a banner leaves the screen. While HUI is open, a new needs-input
+item now opens an in-app popover that stays until the operator deals with it or clicks elsewhere. It is the same event
+list the "Needs your input" switch notifies about: a Factory decision raised, a pending draft, a lane completed or a
+lane failed, and a chat or bot starting to wait for input.
+
+- **Its own switch.** Settings → Notifications carries **Show a popover**, on by default and saved like the other
+  switches. It gates only the in-app popover; push, ntfy and desktop banners keep their switches. Turning it off
+  silences popovers without touching the rail counts.
+- **Out of the destination that needs you.** The card grows beside the rail icon of the destination the event belongs
+  to — Agents for a waiting chat, Bots for a waiting bot, Factory for a Factory item — with a small pointer at that
+  icon. On a narrow screen, where the rail lives in the closed drawer, it sits under the top bar instead. A newer event
+  replaces the popover showing, even one from another destination.
+- **Open goes to the item, Dismiss closes it.** The card shows the item's subtitle (`Needs your input`, `Finished` or
+  `Run failed`), title and message, a **Dismiss** cross in its top-right corner and a primary **Open** button. Clicking
+  **Open** (or the card's body) opens the exact item it names — the chat at `/sessions/<id>` (or `/bots/<bot>` for a
+  bot), the decision card at `/factory?lane=<id>&decision=<id>`, the pending draft at `/factory?draft=<id>`, or the
+  lane at `/factory?lane=<id>` — and dismisses it. A waiting chat's push/ntfy banner also opens the chat itself now,
+  with no notification pointing at the Dashboard.
+- **Dismissed stays dismissed.** **Dismiss**, clicking anywhere outside the popover, or pressing Escape, hides it for good: the
+  browser remembers the event's rising number, so a reload does not bring it back and only a newer event opens a popover
+  again. The rail counts still show whatever waits.
+- **Quiet when the item is already in front.** An event whose own surface is open in front — that chat, that bot, that
+  lane's page, or the Control Room for a pending draft — opens no popover; the rail count updates as usual. The gateway
+  streams each needs-input event (`seq`, `section`, `title`, `subtitle`, `message`, `path`) as it is raised on
+  `GET /__hui/attention/events`, only to browsers connected at that moment; nothing old is replayed, which is what
+  keeps a dismissed popover away across reloads.
+
+Full contract: [docs/api.md](docs/api.md#get-__huiattention).

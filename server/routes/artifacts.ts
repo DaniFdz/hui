@@ -45,7 +45,8 @@ export function createArtifactRoutes(deps: ArtifactRouteDeps) {
         return reply(ArtifactError, { error: `unknown session: ${id}` }, 404);
       }
       try {
-        await deps.artifacts.remove(id, artifactId);
+        // The operator's removal is final for that id: the store tombstones it so the agent can never recreate it.
+        await deps.artifacts.remove(id, artifactId, { tombstone: true });
         return reply(ArtifactsResponse, { artifacts: deps.artifacts.list(id) });
       } catch (error) {
         if (error instanceof ArtifactNotFoundError) return reply(ArtifactError, { error: error.message }, 404);

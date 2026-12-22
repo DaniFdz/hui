@@ -8,7 +8,7 @@ import { afterAll, test } from "vitest";
 import type { FactoryEngine } from "../factory/engine.ts";
 import { FactoryStore } from "../factory/store.ts";
 import { huiToolDefinitions } from "../runtimes/hui-tools.ts";
-import { FACTORY_DISPATCH_TOOL, FACTORY_LANE_TOOLS, dispatchFactoryTool } from "./factory.ts";
+import { FACTORY_DISPATCH_TOOL, FACTORY_LANE_TOOLS, FACTORY_LEADER_TOOLS, dispatchFactoryTool } from "./factory.ts";
 
 const root = await mkdtemp(join(tmpdir(), "hui-factory-tools-"));
 afterAll(() => rm(root, { recursive: true, force: true }));
@@ -33,11 +33,12 @@ function fakeEngine() {
     calls.push({ handler, callerSessionId, params });
     return { ok: true as const, handler };
   };
-  const engine: Pick<FactoryEngine, "advanceStage" | "loopBack" | "recordArtifact" | "escalate"> = {
+  const engine: Pick<FactoryEngine, "advanceStage" | "loopBack" | "recordArtifact" | "escalate" | "nodeDone"> = {
     advanceStage: record("advanceStage"),
     loopBack: record("loopBack"),
     recordArtifact: record("recordArtifact"),
     escalate: record("escalate"),
+    nodeDone: record("nodeDone"),
   };
   return { engine, calls };
 }
@@ -72,11 +73,12 @@ test("each lane tool forwards the caller session, action and params to its engin
 
 test("a refusal the engine settles reaches the caller unchanged", async () => {
   const refusal = { ok: false as const, code: "wrong_caller", error: "Only the lane's leader conversation may call this tool." };
-  const engine: Pick<FactoryEngine, "advanceStage" | "loopBack" | "recordArtifact" | "escalate"> = {
+  const engine: Pick<FactoryEngine, "advanceStage" | "loopBack" | "recordArtifact" | "escalate" | "nodeDone"> = {
     advanceStage: async () => refusal,
     loopBack: async () => refusal,
     recordArtifact: async () => refusal,
     escalate: async () => refusal,
+    nodeDone: async () => refusal,
   };
   const dispatch = dispatchFactoryTool({ engine, store: newStore(), settings: async () => labs(true) });
   assert.deepEqual(await dispatch("other-session", "factory_advance", { lane: "lane-1", stage: "plan", reason: "r" }), refusal);
@@ -243,13 +245,19 @@ test("the extension declares the five Factory tools with their prompts and param
   assert.match(dispatch.promptGuidelines?.join(" ") ?? "", /pending draft/u);
   const dispatchSchema = dispatch.parameters as { required?: string[] } | undefined;
   assert.deepEqual([...(dispatchSchema?.required ?? [])].sort(), ["spec", "title"]);
-  for (const name of FACTORY_LANE_TOOLS) {
+  for (const name of FACTORY_LEADER_TOOLS) {
     const tool = tools.find((each) => each.name === name)!;
     const guidelines = tool.promptGuidelines?.join(" ") ?? "";
     assert.match(guidelines, /Factory lane leader/u, `${name} says it is for a Factory lane leader`);
     const schema = tool.parameters as { required?: string[] };
     assert.ok(schema.required?.includes("lane"), `${name} requires lane`);
     assert.ok(schema.required?.includes("stage"), `${name} requires stage`);
+  }
+  const nodeDone = tools.find((each) => each.name === "factory_node_done")!;
+  assert.match(nodeDone.promptGuidelines?.join(" ") ?? "", /Factory node worker/u);
+  const nodeDoneSchema = nodeDone.parameters as { required?: string[] };
+  for (const field of ["lane", "stage", "attempt"]) {
+    assert.ok(nodeDoneSchema.required?.includes(field), `factory_node_done requires ${field}`);
   }
   const verdictSchema = tools.find((each) => each.name === "factory_advance")!.parameters as { required?: string[] };
   assert.ok(verdictSchema.required?.includes("reason"), "factory_advance requires reason");

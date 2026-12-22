@@ -15,6 +15,7 @@ import {
   REVIEW_UNDO_MS,
   buildDecisionAnswer,
   decisionQuestionnaire,
+  focusedReviewSelection,
   queueDecisionItems,
   type ReviewCommitAnswer,
   type ReviewDecisionItem,
@@ -40,6 +41,8 @@ export class FactoryReviewCenterElement extends HuiElement {
   /** Single-decision mode (used on Lane Detail): omits the stepper and draws just the card. */
   @property({ type: Boolean }) single = false;
   @property({ type: Number }) undoWindowMs = REVIEW_UNDO_MS;
+  /** The decision a deep link named: once it is among the visible items, it is selected and its card scrolled into view. */
+  @property({ attribute: false }) focusId = "";
 
   @state() private selectedId = "";
   @state() private pendingOrder: readonly string[] = [];
@@ -48,6 +51,9 @@ export class FactoryReviewCenterElement extends HuiElement {
   @state() private liveAnnouncement = "";
 
   #pending = new Map<string, PendingUndo>();
+  #scrollToFocus = false;
+  /** The focusId last applied to the selection: a poll that redraws the list must not pull the operator back to it. */
+  #appliedFocus = "";
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
@@ -77,6 +83,23 @@ export class FactoryReviewCenterElement extends HuiElement {
         this.selectedId = visible[0]?.id ?? "";
       }
     }
+    const target = this.focusId.trim();
+    if (!target) this.#appliedFocus = "";
+    if (target && target !== this.#appliedFocus && (changed.has("focusId") || changed.has("decisions"))) {
+      const next = focusedReviewSelection(this.#visibleItems(), target, this.selectedId);
+      if (next === target) {
+        this.#appliedFocus = target;
+        this.selectedId = target;
+        this.#scrollToFocus = true;
+      }
+    }
+  }
+
+  override updated(changed: PropertyValues): void {
+    super.updated(changed);
+    if (!this.#scrollToFocus) return;
+    this.#scrollToFocus = false;
+    this.querySelector<HTMLElement>(`[data-testid="factory-decision-card"]`)?.scrollIntoView?.({ block: "nearest" });
   }
 
   /**
@@ -211,7 +234,8 @@ export class FactoryReviewCenterElement extends HuiElement {
 
   #renderCard(item: ReviewDecisionItem): TemplateResult {
     const busy = this.busyIds.has(item.id);
-    return html`<article class="factory-decision" data-testid="factory-decision-card" data-decision-id=${item.id} data-busy=${String(busy)}>
+    const focused = this.focusId.trim() !== "" && this.focusId.trim() === item.id;
+    return html`<article class="factory-decision" data-testid="factory-decision-card" data-decision-id=${item.id} data-busy=${String(busy)} data-focused=${String(focused)}>
       <header class="factory-decision__head">
         <div class="factory-decision__heading">
           <h3 class="factory-decision__title">${item.title}</h3>

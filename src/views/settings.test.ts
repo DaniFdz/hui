@@ -55,6 +55,13 @@ test("a device that can subscribe offers the switch, the enable button and the d
   assert.match(result, literal(SETTINGS_COPY.push.fallback), "the ntfy fallback is named beside it");
 });
 
+test("the in-app popover has its own switch, named for what it does and independent of push", () => {
+  const result = render();
+  assert.match(result, /A popover in the app/u);
+  assert.match(result, /Show a popover/u);
+  assert.match(result, /independent of push delivery/u);
+});
+
 test("every state this page can be in renders its own copy and never a button it cannot honour", () => {
   const subscribed = render({ pushSubscribed: true });
   assert.match(subscribed, literal(SETTINGS_COPY.push.states.subscribed));

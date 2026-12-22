@@ -7,6 +7,7 @@ import {
   buildDecisionAnswer,
   buildDecisionOptionAnswer,
   decisionQuestionnaire,
+  focusedReviewSelection,
   optionIdForReplies,
   primaryApproveOption,
   primaryRejectOption,
@@ -191,4 +192,11 @@ test("the Agent Lanes popover picks the recommended approve option and a distinc
   });
   assert.equal(primaryApproveOption(decision)?.id, "merge");
   assert.equal(primaryRejectOption(decision)?.id, "keep");
+});
+
+test("a deep link's focused item is selected once it is visible, and never displaces the operator's own choice", () => {
+  const visible = [{ id: "dec-1" }, { id: "dec-2" }];
+  assert.equal(focusedReviewSelection(visible, " dec-2 ", "dec-1"), "dec-2");
+  assert.equal(focusedReviewSelection(visible, "dec-9", "dec-1"), "dec-1", "an item not visible leaves the selection alone");
+  assert.equal(focusedReviewSelection(visible, "  ", "dec-1"), "dec-1");
 });

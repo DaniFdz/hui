@@ -57,3 +57,15 @@ test("artifact routes serve GET and DELETE with schema conformance and 404/405 g
   assert.equal(missingArtifact?.status, 404);
   expectSchema(ArtifactError, missingArtifact?.body);
 });
+
+test("the operator's DELETE tombstones the id so the agent cannot recreate it", async () => {
+  const store = new ArtifactStore();
+  const routes = createArtifactRoutes({ artifacts: store, readRegistry: async () => [session] });
+  await store.upsert("s1", { id: "arch", kind: "mermaid", title: "Architecture", content: "graph TD\nA-->B" }, "/tmp");
+  const deleted = await routes.handle(req("DELETE", "/__hui/sessions/s1/artifacts/arch"));
+  assert.equal(deleted?.status, 200);
+  await assert.rejects(
+    store.tool("s1", { action: "upsert", id: "arch", kind: "mermaid", title: "Architecture", content: "graph TD\nA-->B" }, "/tmp"),
+    (error: unknown) => error instanceof Error && /operator removed the artifact "arch"/u.test(error.message),
+  );
+});

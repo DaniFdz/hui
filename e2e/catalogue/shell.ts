@@ -622,6 +622,17 @@ const cases: UseCase[] = [
     phone: "required",
   },
   {
+    id: "SHELL-060",
+    title: "See what needs you on the rail",
+    behaviour:
+      "Each rail destination carries a count of what waits on the operator: Agents counts non-bot sessions waiting on a question or holding an open ask, Bots counts bots whose chat waits on the operator, Factory counts its open decisions plus its pending drafts while \`labs.factory\` is on. The Dashboard entry carries no count. Counts appear only when above zero; the shell reads them from \`GET /__hui/attention\` when the app opens and re-reads them every five seconds, on any page. The Bots rail shows its waiting-bot count in place of the unread dot, and keeps the name Bots.",
+    spec: [BEHAVIOUR, "SPEC.md#what-needs-you-on-the-rail-2026-12-21", "docs/api.md#get-__huiattention"],
+    surfaces: ["route:GET /__hui/attention"],
+    journeys: ["shell-navigation"],
+    web: "required",
+    phone: "required",
+  },
+  {
     id: "SHELL-058",
     title: "See which command palette result the keyboard is on",
     behaviour:
@@ -631,6 +642,17 @@ const cases: UseCase[] = [
     journeys: ["visual-parity-2026-09-24", "shell-navigation"],
     web: "required",
     phone: { excluded: "The palette is opened by the ⌘K/Ctrl+K chord (SHELL-018), which a phone cannot press.", decision: KEYBOARD },
+  },
+  {
+    id: "SHELL-061",
+    title: "A needs-you popover comes out of its destination and opens the item it names",
+    behaviour:
+      "With Settings → Notifications' **Show a popover** switch on (the default), a new needs-input item opens a popover card beside the rail icon of the destination it belongs to — Agents for a waiting chat, Bots for a waiting bot, Factory for a Factory decision, pending draft, lane completed or lane failed — pointing at that icon, or under the top bar on a narrow screen. It shows the item's subtitle (Needs your input, Finished or Run failed), its title and its message, a **Dismiss** cross in its top-right corner and a primary **Open** button; a newer event replaces it, even from another destination. Clicking **Open** (or the card's body) opens the exact item (the chat for a waiting session or bot, the decision card, the pending draft row or the lane) and dismisses it; **Dismiss**, clicking anywhere else or pressing Escape dismisses it for good, surviving a reload, and only a newer event opens one again. An item whose own surface is already in front opens no popover, and with the switch off no popover opens while the rail counts stay.",
+    spec: [BEHAVIOUR, "SPEC.md#a-needs-you-popover-grows-out-of-its-destination-2026-12-22", "docs/api.md#get-__huiattention"],
+    surfaces: ["setting:notifications.popover", "route:GET /__hui/attention", "route:GET /__hui/attention/events"],
+    journeys: ["shell-navigation"],
+    web: "required",
+    phone: "required",
   },
 ];
 

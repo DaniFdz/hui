@@ -428,6 +428,7 @@
   overflow-wrap: anywhere;
 }
 .factory-draft__actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.factory-draft--focused { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 
 .factory-lane {
   display: flex;
@@ -2283,8 +2284,8 @@
 .factory-al {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 16px 18px 18px;
+  gap: 18px;
+  padding: 22px 24px 24px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--card, var(--surface, var(--bg)));
@@ -2351,18 +2352,22 @@
   color: var(--danger);
 }
 
-/* Non-wrapping viewport: horizontal scroll on landscape/desktop, vertical scroll on portrait/phone */
+/* Non-wrapping viewport: horizontal scroll on landscape/desktop, vertical scroll on portrait/phone. The padding is
+ * the room the hover lift, focus ring and running glow need so a scroll container never clips a card's top edge. */
 .factory-al__viewport--horizontal {
   overflow-x: auto;
-  overflow-y: visible;
-  padding-bottom: 6px;
+  overflow-y: hidden;
+  padding: 16px 18px 24px;
+  margin: -6px -18px -12px;
+  scroll-padding-inline: 18px;
 }
 
 .factory-al__viewport--vertical {
   overflow-y: auto;
   overflow-x: hidden;
-  max-height: 62dvh;
-  padding-right: 4px;
+  max-height: 66dvh;
+  padding: 16px 18px 24px;
+  margin: -6px -18px -12px;
 }
 
 .factory-al__horizontal-inner {
@@ -2784,6 +2789,326 @@
   font-size: 12px;
   white-space: pre-wrap;
   overflow-x: auto;
+}
+
+/* Node inspector & transition detail */
+.factory-al__detail {
+  padding: 16px 18px;
+  gap: 14px;
+}
+.factory-al__detail-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.factory-al__detail-status,
+.factory-al__attempt-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  background: var(--bg-hover);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.factory-al__detail-status[data-status="done"],
+.factory-al__attempt-status[data-status="passed"] {
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+  color: var(--ok);
+}
+.factory-al__detail-status[data-status="running"],
+.factory-al__attempt-status[data-status="running"] {
+  background: color-mix(in srgb, var(--info, var(--accent)) 14%, transparent);
+  color: var(--info, var(--accent));
+}
+.factory-al__detail-status[data-status="waiting"],
+.factory-al__attempt-status[data-status="waiting_decision"] {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn);
+}
+.factory-al__detail-status[data-status="failed"],
+.factory-al__attempt-status[data-status="failed"] {
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
+  color: var(--danger);
+}
+.factory-al__detail-role { color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.factory-al__facts {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg-hover) 40%, transparent);
+  font-size: 11.5px;
+}
+.factory-al__facts > div { display: flex; gap: 5px; min-width: 0; }
+.factory-al__facts dt { color: var(--muted); }
+.factory-al__facts dd { margin: 0; color: var(--text-strong); overflow-wrap: anywhere; }
+.factory-al__detail-section { display: flex; flex-direction: column; gap: 7px; }
+.factory-al__detail-heading {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-strong);
+  font-size: 12px;
+  font-weight: 680;
+}
+.factory-al__detail-heading span { color: var(--muted); font-size: 11px; font-weight: 550; }
+.factory-al__detail-summary,
+.factory-al__verdict-reason,
+.factory-al__decision-headline,
+.factory-al__decision-detail,
+.factory-al__decision-reco,
+.factory-al__decision-answer,
+.factory-al__finding-title,
+.factory-al__escalation-reason,
+.factory-al__attempt-text,
+.factory-al__attempt-fail,
+.factory-al__attempt-model,
+.factory-al__attempt-decision {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.factory-al__detail-empty,
+.factory-al__attempt-empty { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.factory-al__verdicts,
+.factory-al__handoffs,
+.factory-al__checks,
+.factory-al__findings,
+.factory-al__escalations,
+.factory-al__manifest-followups,
+.factory-al__memory-notes,
+.factory-al__manifest-artifacts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.factory-al__verdict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.factory-al__verdict-decision,
+.factory-al__edge-kind,
+.factory-al__finding-severity {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-hover);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.factory-al__edge-kind {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 11px;
+  font-weight: 650;
+}
+.factory-al__verdict-decision[data-decision="advance"] {
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+  color: var(--ok);
+}
+.factory-al__verdict-decision[data-decision="loop_back"] {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn);
+}
+.factory-al__verdict-decision[data-decision="escalate"] {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+}
+.factory-al__verdict-reason { flex: 1 1 220px; margin: 0; color: var(--text); }
+.factory-al__verdict-time { color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.factory-al__handoff {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding: 7px 9px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 8px;
+  background: var(--card, var(--bg));
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.factory-al__handoff:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.factory-al__handoff-route { color: var(--text-strong); font-weight: 600; }
+.factory-al__handoff-label { color: var(--muted); }
+.factory-al__handoff strong { color: var(--text-strong); font-variant-numeric: tabular-nums; }
+.factory-al__handoff-detail { flex-basis: 100%; color: var(--muted); line-height: 1.4; overflow-wrap: anywhere; }
+.factory-al__handoff-detail p { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.factory-al__detail-artifacts { display: flex; flex-wrap: wrap; gap: 6px; }
+.factory-al__step-decision {
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--warn) 7%, transparent);
+}
+.factory-al__step-decision[data-status="answered"],
+.factory-al__step-decision[data-status="dismissed"] {
+  border-color: var(--border);
+  background: color-mix(in srgb, var(--bg-hover) 50%, transparent);
+}
+.factory-al__decision-headline { margin: 0; color: var(--text-strong); font-size: 12.5px; font-weight: 600; line-height: 1.4; }
+.factory-al__decision-detail,
+.factory-al__decision-reco,
+.factory-al__decision-answer { margin: 0; font-size: 12px; line-height: 1.45; color: var(--text); }
+.factory-al__decision-reco strong,
+.factory-al__decision-answer strong { color: var(--muted); font-weight: 600; margin-right: 4px; }
+.factory-al__attempt {
+  padding: 11px 13px;
+  gap: 6px 10px;
+}
+.factory-al__attempt-head {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+}
+.factory-al__attempt-model { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 11px; }
+.factory-al__attempt-decision { flex-basis: 100%; margin: 0; color: var(--text); font-size: 11.5px; }
+.factory-al__attempt-decision strong { color: var(--muted); font-weight: 600; margin-right: 4px; }
+.factory-al__attempt-times { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.factory-al__manifest {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg-hover) 35%, transparent);
+}
+.factory-al__manifest-head { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; }
+.factory-al__manifest-badge {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-hover);
+  color: var(--muted);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10px;
+  font-weight: 600;
+}
+.factory-al__manifest-badge[data-status="ok"] {
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+  color: var(--ok);
+}
+.factory-al__manifest-badge[data-status="failed"] {
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
+  color: var(--danger);
+}
+.factory-al__manifest-badge[data-status="blocked"] {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn);
+}
+.factory-al__manifest-blocked { color: var(--text); font-size: 11.5px; }
+.factory-al__manifest-blocked strong { color: var(--warn); font-weight: 600; margin-right: 4px; }
+.factory-al__manifest-summary {
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.factory-al__manifest-group { display: flex; flex-direction: column; gap: 5px; }
+.factory-al__manifest-group h6 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.factory-al__manifest-group h6 span { margin-left: 4px; font-weight: 500; }
+.factory-al__check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding: 5px 7px;
+  border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  border-radius: 6px;
+  font-size: 11.5px;
+}
+.factory-al__check-exit { font-weight: 650; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.factory-al__check[data-result="pass"] .factory-al__check-exit { color: var(--ok); }
+.factory-al__check[data-result="fail"] .factory-al__check-exit { color: var(--danger); }
+.factory-al__check-cmd {
+  flex: 1 1 180px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.factory-al__check-ref {
+  color: var(--muted);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+.factory-al__finding,
+.factory-al__manifest-followup,
+.factory-al__escalation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.factory-al__finding-severity[data-severity="blocking"] {
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
+  color: var(--danger);
+}
+.factory-al__finding-severity[data-severity="nit"],
+.factory-al__finding-severity[data-severity="suggestion"] {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn);
+}
+.factory-al__finding-title { color: var(--text-strong); font-weight: 550; }
+.factory-al__finding-files {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+.factory-al__escalation-tier { color: var(--warn); font-weight: 650; }
+.factory-al__escalation-reason { color: var(--text); }
+.factory-al__escalation-resolution { flex-basis: 100%; color: var(--muted); }
+.factory-al__memory-notes { padding-left: 16px; list-style: disc; color: var(--text); font-size: 11.5px; }
+.factory-al__manifest-artifacts code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 560px) {
+  .factory-al { padding: 14px 12px 16px; }
+  .factory-al__viewport--horizontal { padding: 14px 18px 24px; margin: -6px -10px -10px; }
+  .factory-al__viewport--vertical { padding: 14px 18px 24px; margin: -6px -10px -10px; }
 }
 
 /* Takeover bar: the lane's own conversation and the worker sessions it has at work */
@@ -3440,26 +3765,34 @@
   flex: 0 0 172px;
   width: 172px;
   height: 88px;
-  padding: 9px 11px 8px;
+  padding: 11px 12px 10px;
   border-radius: 11px;
   gap: 4px;
   transition: transform var(--duration-normal) var(--ease-out), border-color var(--duration-normal) var(--ease-out), box-shadow var(--duration-normal) var(--ease-out);
 }
 .factory-al__card:hover {
-  transform: translateY(-1.5px);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.07);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.1);
+}
+.factory-al__card:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent), 0 6px 14px rgba(0, 0, 0, 0.1);
+}
+.factory-al__card--selected,
+.factory-al__card--selected:hover {
+  box-shadow: 0 0 0 2px var(--accent), 0 6px 14px rgba(0, 0, 0, 0.08);
 }
 .factory-al__viewport--vertical .factory-al__card {
   flex: 0 0 88px;
   width: 100%;
 }
 .factory-al__card--running {
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--info, var(--accent)) 35%, transparent), 0 6px 18px color-mix(in srgb, var(--info, var(--accent)) 14%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--info, var(--accent)) 35%, transparent), 0 6px 16px color-mix(in srgb, var(--info, var(--accent)) 14%, transparent);
   animation: factory-al-breathe 2.4s var(--ease-in-out) infinite;
 }
 @keyframes factory-al-breathe {
-  0%, 100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--info, var(--accent)) 30%, transparent), 0 4px 12px color-mix(in srgb, var(--info, var(--accent)) 10%, transparent); }
-  50% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--info, var(--accent)) 50%, transparent), 0 8px 22px color-mix(in srgb, var(--info, var(--accent)) 20%, transparent); }
+  0%, 100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--info, var(--accent)) 30%, transparent), 0 4px 14px color-mix(in srgb, var(--info, var(--accent)) 10%, transparent); }
+  50% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--info, var(--accent)) 50%, transparent), 0 6px 16px color-mix(in srgb, var(--info, var(--accent)) 20%, transparent); }
 }
 
 .factory-al__card-line1 {
@@ -3554,43 +3887,151 @@
   color: var(--danger);
 }
 
-/* Animated connectors & loop-back flow */
-.factory-al__conn {
+/* Labelled transitions between nodes: a line, an arrow, a count pill, and a moving light while the hand-off is live. */
+.factory-al__edge {
+  position: relative;
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: color-mix(in srgb, var(--muted) 50%, transparent);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--muted) 62%, transparent);
+  font: inherit;
+  cursor: pointer;
+  box-sizing: border-box;
 }
-.factory-al__conn--h { width: 26px; height: 12px; }
-.factory-al__conn--v { width: 100%; height: 22px; }
-.factory-al__conn-line {
+.factory-al__edge--h {
+  width: 92px;
+  height: 88px;
+}
+.factory-al__edge--v {
+  width: 100%;
+  height: 46px;
+}
+.factory-al__edge:focus-visible { outline: none; }
+.factory-al__edge:focus-visible .factory-al__edge-pill {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.factory-al__edge-svg {
+  display: block;
+  overflow: visible;
+  pointer-events: none;
+}
+.factory-al__edge--h .factory-al__edge-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.factory-al__edge-line {
   stroke: currentColor;
   stroke-width: 1.6;
   fill: none;
 }
-.factory-al__conn-arrow {
+.factory-al__edge--planned .factory-al__edge-line {
+  stroke-dasharray: 3 4;
+  opacity: 0.8;
+}
+.factory-al__edge-arrow {
   stroke: currentColor;
-  stroke-width: 1.6;
+  stroke-width: 1.7;
   stroke-linecap: round;
   stroke-linejoin: round;
   fill: none;
 }
-.factory-al__conn--active {
-  color: color-mix(in srgb, var(--info, var(--accent)) 70%, var(--muted));
+.factory-al__edge-flow {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: 6 18;
+  opacity: 0;
+  pointer-events: none;
 }
-.factory-al__conn--live .factory-al__conn-line {
-  stroke: var(--info, var(--accent));
-  stroke-dasharray: 4 4;
-  animation: factory-al-dash 0.9s linear infinite;
+.factory-al__edge--live .factory-al__edge-flow {
+  opacity: 0.85;
+  animation: factory-al-dash 1.2s linear infinite;
 }
+.factory-al__edge--taken {
+  color: color-mix(in srgb, var(--info, var(--accent)) 62%, var(--muted));
+}
+.factory-al__edge--active {
+  color: color-mix(in srgb, var(--info, var(--accent)) 78%, var(--text));
+}
+.factory-al__edge--live { color: var(--info, var(--accent)); }
+.factory-al__edge-pill {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--card, var(--bg));
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.factory-al__edge--h .factory-al__edge-pill {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.factory-al__edge--v .factory-al__edge-pill {
+  position: absolute;
+  left: calc(50% + 14px);
+  top: 50%;
+  transform: translateY(-50%);
+}
+.factory-al__edge--taken .factory-al__edge-pill {
+  background: var(--bg);
+  color: var(--text-strong);
+}
+.factory-al__edge--active .factory-al__edge-pill {
+  border-color: color-mix(in srgb, var(--info, var(--accent)) 45%, var(--border));
+}
+.factory-al__edge--live .factory-al__edge-pill {
+  border-color: color-mix(in srgb, var(--info, var(--accent)) 65%, var(--border));
+  color: var(--info, var(--accent));
+}
+.factory-al__edge--selected .factory-al__edge-pill,
+.factory-al__edge:hover .factory-al__edge-pill {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--card, var(--bg)));
+}
+.factory-al__edge-pill strong { font-weight: 700; font-variant-numeric: tabular-nums; }
+.factory-al__edge-label { text-transform: lowercase; }
+
+/* Loop-back arcs keep their flow only on the transition that brought the lane where it is now. */
 .factory-al__arc-flow {
   fill: none;
   stroke: var(--accent);
   stroke-width: 1.8;
   stroke-dasharray: 6 18;
-  opacity: 0.65;
-  animation: factory-al-dash 1.8s linear infinite;
+  opacity: 0;
+}
+.factory-al__arc-flow--live {
+  opacity: 0.72;
+  animation: factory-al-dash 1.6s linear infinite;
+}
+.factory-al__loop-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 4px 0;
+}
+.factory-al__loop-chips .factory-al__arc-pill {
+  position: static;
+  transform: none;
+}
+@media (max-width: 560px) {
+  .factory-al__edge--v .factory-al__edge-pill { left: calc(50% + 10px); }
 }
 @keyframes factory-al-dash {
   to { stroke-dashoffset: -24; }
@@ -3731,8 +4172,9 @@
 @media (prefers-reduced-motion: reduce) {
   .factory-al__card--running,
   .factory-al__pulse,
-  .factory-al__conn--live .factory-al__conn-line,
+  .factory-al__edge-flow,
   .factory-al__arc-flow,
+  .factory-al__arc-flow--live,
   .factory-chief-popover,
   .factory-cw {
     animation: none;

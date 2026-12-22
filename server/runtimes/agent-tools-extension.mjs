@@ -673,9 +673,29 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
   });
 
   pi.registerTool({
+    name: "factory_node_done",
+    label: "Finish Factory node attempt",
+    description: "Report that a Software Factory node worker has finished its assigned attempt and written valid report.md and state.yaml into the attempt directory. Validates both files on disk, persists the completion signal, and wakes the Lane Leader when the run settles. Callable only by a node worker engaged for the lane's current attempt.",
+    promptSnippet: "Report a Factory node attempt finished after validating report.md and state.yaml on disk",
+    promptGuidelines: [
+      "For an engaged Factory node worker only: the gateway refuses any other conversation with wrong_caller.",
+      "Write non-empty report.md and valid state.yaml into the attempt output directory before calling this tool.",
+      "End your turn immediately after this tool succeeds; the gateway wakes the Lane Leader when your run settles.",
+    ],
+    parameters: Type.Object({
+      ...factoryLaneStageFields,
+      attempt: Type.Integer({ minimum: 1, description: "The current attempt number named in the node brief." }),
+      summary: Type.Optional(Type.String({ maxLength: 1_000, description: "One-line summary of the evidence for the Lane Leader." })),
+    }),
+    async execute(_toolCallId, params) {
+      return factoryResult(await invoke("factory_node_done", params));
+    },
+  });
+
+  pi.registerTool({
     name: "factory_escalate",
     label: "Escalate a Factory decision",
-    description: "Escalate a Software Factory decision: tier 2 runs the Arena whose winner proceeds and whose split raises a Decision Inbox card; tier 3 raises a Decision Inbox card and moves the lane to waiting_decision. The card asks the operator 1-8 stepped questions under a strict three-part brief (whatChanged, whyBlocked, recommendation). Callable by a Factory lane leader or a node subagent of its current attempt; the gateway refuses every other caller with wrong_caller.",
+    description: "Escalate a Software Factory decision: for a node worker, records a lane note and routes the escalation to the Lane Leader (never directly to the operator); for a Lane Leader, tier 2 runs the Arena whose winner proceeds and whose split raises a Decision Inbox card, and tier 3 raises a Decision Inbox card and moves the lane to waiting_decision. The card asks the operator 1-8 stepped questions under a strict three-part brief (whatChanged, whyBlocked, recommendation). Callable by a Factory lane leader or an engaged node worker of its current attempt; the gateway refuses every other caller with wrong_caller.",
     promptSnippet: "Escalate a Factory decision as a tier-2 Arena or a tier-3 Decision Inbox card",
     promptGuidelines: [
       "For a Factory lane leader or a node subagent of its current attempt only: the gateway refuses any other conversation with wrong_caller.",
@@ -780,6 +800,7 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
       "In Markdown replies you can also refer to any current artifact as `artifact:<id>` (inline code or plain text); HUI renders it as a clickable chip showing its live title and version that opens the Artifacts side panel focused on it.",
       "For `html` artifacts, send an HTML or SVG fragment with optional <style> and <script> (up to 256 KiB, no full document or network calls), using HUI's theme variables (--surface, --card, --text, --muted, --border, --accent, etc.); inline scripts are syntax-checked.",
       "For `media` artifacts, pass a local `path` (relative to the workspace or absolute); HUI stages a fresh copy on every upsert. Call `action: \"list\"` to inspect current artifacts and `action: \"remove\"` to delete obsolete ones.",
+      "One id names one thing: its kind never changes after creation, a `pr` needs a GitHub pull-request URL (https://github.com/<owner>/<repo>/pull/<n>), a Mermaid diagram must start with a known diagram type (flowchart, sequenceDiagram, classDiagram, …), a new id may not repeat a URL another artifact shows or a file another artifact holds (create or update that one id instead), `factory-` ids belong to the Factory mirror, and an id the operator removed from the panel cannot be recreated — choose a new id.",
     ],
     parameters: Type.Object({
       action: Type.Union([Type.Literal("upsert"), Type.Literal("show"), Type.Literal("list"), Type.Literal("remove")]),

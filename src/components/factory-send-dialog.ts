@@ -39,7 +39,7 @@ export function renderFactorySendDialog(props: FactorySendDialogProps) {
       event.preventDefault();
       if (!props.launching) props.onDismiss();
     }}>
-    <form class="factory-send-dialog__form" @submit=${(event: SubmitEvent) => {
+    <form class="exec-approval-card factory-send-dialog__form" @submit=${(event: SubmitEvent) => {
       event.preventDefault();
       if (props.launching) return;
       props.onLaunch();

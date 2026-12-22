@@ -16,12 +16,15 @@ export type FactoryDraftHandlers = {
 export type FactoryDraftsProps = {
   drafts: readonly FactoryDraftSummary[];
   busyDraftIds: ReadonlySet<string>;
+  /** The draft a Factory link named: its row carries the focused mark so the page scrolls the operator to it. */
+  focusedDraftId?: string | null;
   handlers: FactoryDraftHandlers;
 };
 
 /** One pending draft row. */
-function renderDraftRow(draft: FactoryDraftSummary, busy: boolean, handlers: FactoryDraftHandlers): TemplateResult {
-  return html`<li class="factory-draft" data-testid="factory-draft" data-draft-id=${draft.id} data-busy=${String(busy)}>
+function renderDraftRow(draft: FactoryDraftSummary, busy: boolean, focused: boolean, handlers: FactoryDraftHandlers): TemplateResult {
+  return html`<li class="factory-draft ${focused ? "factory-draft--focused" : ""}" data-testid="factory-draft"
+    data-draft-id=${draft.id} data-busy=${String(busy)} data-focused=${String(focused)}>
     <div class="factory-draft__main">
       <h3 class="factory-draft__title">${draft.title}</h3>
     </div>
@@ -49,7 +52,7 @@ export function renderPendingDrafts(props: FactoryDraftsProps): TemplateResult |
       <span class="factory-section__count">${count} ${count === 1 ? "draft" : "drafts"}</span>
     </header>
     <ul class="factory-drafts__list">
-      ${props.drafts.map((draft) => renderDraftRow(draft, props.busyDraftIds.has(draft.id), props.handlers))}
+      ${props.drafts.map((draft) => renderDraftRow(draft, props.busyDraftIds.has(draft.id), props.focusedDraftId === draft.id, props.handlers))}
     </ul>
   </section>`;
 }

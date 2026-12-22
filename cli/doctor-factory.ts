@@ -1,13 +1,13 @@
 /**
  * `hui doctor`: the state the Software Factory leaves behind under `FACTORY_DIR` (`~/.hui/factory`, `HUI_FACTORY_DIR`
- * replaces it). Five things are reported: a `factory.json` ledger this build cannot parse or does not know the version
- * of; a lane still in hand whose recorded worktree checkout is gone from disk; a Decision Inbox card still open for a
+ * replaces it). Six things are reported: a `factory.json` ledger this build cannot parse or does not know the version
+ * of; a `guard.json` settle-guard file this build cannot parse or does not know the version of; a lane still in hand whose recorded worktree checkout is gone from disk; a Decision Inbox card still open for a
  * lane that is closed or no longer in the ledger; a decision still stored in the previous format rather than the
  * current three-part brief and question shape; and drafts nobody confirmed yet, which are history waiting on the
  * operator rather than a problem and are a note only.
  *
  * `inspect` only reads, so a report is safe while a gateway runs. `--fix` does two things on a readable ledger: it
- * moves a ledger this build cannot parse or does not know the version of aside as a sibling
+ * moves a ledger or settle-guard file this build cannot parse or does not know the version of aside as a sibling
  * `factory.json.corrupt-<timestamp>` — a rename, so nothing is deleted and the next gateway start writes a fresh
  * document — and it rewrites a decision stored in the previous format into the current shape through
  * `normalizeDecision`, copying the ledger to a `factory.json.backup-<timestamp>` sibling first (idempotent: a second
@@ -16,10 +16,11 @@
  * never removes a lane record, a worktree or a card.
  */
 import { access, chmod, copyFile, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { basename } from "node:path";
+import { basename, dirname, join } from "node:path";
 
-import { FACTORY_STATE_FILE } from "../server/paths.ts";
+import { FACTORY_GUARD_FILE, FACTORY_STATE_FILE } from "../server/paths.ts";
 import { classifyFactoryLedger, parseFactoryState } from "../server/factory/store.ts";
+import { classifyFactoryGuard, FACTORY_GUARD_VERSION } from "../server/factory/guard-store.ts";
 import { FACTORY_STATE_VERSION, normalizeDecision } from "../server/factory/state-machine.ts";
 import type { FactoryDecision, FactoryLane, FactoryLaneStatus, FactoryState } from "../server/factory/state-machine.ts";
 import type { DoctorCheck, DoctorItem, DoctorResult } from "./doctor-types.ts";
@@ -135,6 +136,27 @@ async function readLedger(file: string): Promise<LedgerRead> {
   return { state: parseFactoryState(source), legacy };
 }
 
+/** What a `guard.json` settle-guard file this build cannot read looks like, and whether `--fix` may move it aside. */
+async function readGuard(file: string): Promise<LedgerProblem | undefined> {
+  let source: string;
+  try {
+    source = await readFile(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    return { status: "blocked", detail: `the settle-guard file could not be read: ${message(error)}` };
+  }
+  const reading = classifyFactoryGuard(source);
+  if (reading.kind === "unreadable") return { status: "issue", detail: `the settle-guard file ${reading.reason}` };
+  if (reading.kind === "unknown-version") {
+    const written = reading.version === undefined ? "no version field" : `format version ${JSON.stringify(reading.version)}`;
+    return {
+      status: "issue",
+      detail: `the settle-guard file carries ${written}, and this HUI reads format version ${FACTORY_GUARD_VERSION}`,
+    };
+  }
+  return undefined;
+}
+
 async function leftovers(state: FactoryState): Promise<Leftovers> {
   const lanes = new Map(state.lanes.map((lane) => [lane.id, lane]));
   const missing: Leftovers["missing"] = [];
@@ -197,28 +219,35 @@ async function backupPath(file: string, kind: "corrupt" | "backup"): Promise<str
   throw new Error(`every backup name beside ${file} was taken`);
 }
 
-type Inspection = { result: DoctorResult; problem?: LedgerProblem; legacy: LegacyDecision[] };
+type Inspection = { result: DoctorResult; problem?: LedgerProblem; legacy: LegacyDecision[]; guard?: LedgerProblem };
 
 export type FactoryDoctorOptions = {
   /** The ledger file to report on (`FACTORY_STATE_FILE`). */
   file?: string;
+  /** The settle-guard file to report on (`FACTORY_GUARD_FILE`, or sibling `guard.json` when `file` is overridden). */
+  guardFile?: string;
 };
 
 export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCheck {
   const file = options.file ?? FACTORY_STATE_FILE;
+  const guardFile = options.guardFile ?? (options.file ? join(dirname(options.file), "guard.json") : FACTORY_GUARD_FILE);
+  const guardItem = (problem: LedgerProblem): DoctorItem => ({ id: "guard", label: guardFile, status: problem.status, detail: problem.detail });
 
   async function inspectOnce(): Promise<Inspection> {
-    const { problem, state, legacy } = await readLedger(file);
+    const [{ problem, state, legacy }, guard] = await Promise.all([readLedger(file), readGuard(guardFile)]);
     if (problem !== undefined) {
+      const items: DoctorItem[] = [{ id: "ledger", label: file, status: problem.status, detail: problem.detail }];
+      if (guard !== undefined) items.push(guardItem(guard));
       return {
         problem,
+        guard,
         legacy: [],
         result: {
           id: ID,
           title: TITLE,
           status: "issue",
           summary: problem.status === "blocked" ? "the factory ledger could not be read" : "the factory ledger cannot be read by this HUI",
-          items: [{ id: "ledger", label: file, status: problem.status, detail: problem.detail }],
+          items,
           notes: [...NOTES],
         },
       };
@@ -226,18 +255,21 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
     const found: Leftovers = state === undefined
       ? { missing: [], cards: [], pendingDrafts: 0 }
       : await leftovers(state);
-    const items = [
+    const items: DoctorItem[] = [
+      ...(guard !== undefined ? [guardItem(guard)] : []),
       ...legacy.map((each) => each.item),
       ...found.missing.map(missingItem),
       ...found.cards.map(cardItem),
     ];
+    const guardOnly = guard !== undefined && legacy.length === 0 && found.missing.length === 0 && found.cards.length === 0;
     return {
+      guard,
       legacy,
       result: {
         id: ID,
         title: TITLE,
         status: items.length ? "issue" : "ok",
-        summary: summaryOf(legacy.length, found),
+        summary: guardOnly ? "the factory settle-guard file cannot be read by this HUI" : summaryOf(legacy.length, found),
         items,
         notes: [
           ...(legacy.some((each) => each.rewritable)
@@ -257,29 +289,22 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
     return (await inspectOnce()).result;
   }
 
-  async function moveAside(problem: LedgerProblem): Promise<DoctorResult> {
-    let target: string;
+  /** Move one unreadable state file (the ledger or the settle-guard file) aside, returning the item `--fix` reports
+   * for it and whether the rename failed. */
+  async function moveFileAside(id: string, target: string, problem: LedgerProblem): Promise<{ item: DoctorItem; failed: boolean }> {
     try {
-      target = await backupPath(file, "corrupt");
-      await rename(file, target);
+      const kept = await backupPath(target, "corrupt");
+      await rename(target, kept);
+      return {
+        failed: false,
+        item: { id, label: target, status: "fixed", detail: `${problem.detail}; kept as ${basename(kept)}` },
+      };
     } catch (error) {
       return {
-        id: ID,
-        title: TITLE,
-        status: "issue",
-        summary: "the factory ledger could not be moved aside",
-        items: [{ id: "ledger", label: file, status: "failed", detail: `${problem.detail}; moving it aside failed: ${message(error)}` }],
-        notes: [...NOTES],
+        failed: true,
+        item: { id, label: target, status: "failed", detail: `${problem.detail}; moving it aside failed: ${message(error)}` },
       };
     }
-    return {
-      id: ID,
-      title: TITLE,
-      status: "fixed",
-      summary: "moved the unreadable factory ledger aside",
-      items: [{ id: "ledger", label: file, status: "fixed", detail: `${problem.detail}; kept as ${basename(target)}` }],
-      notes: [...NOTES],
-    };
   }
 
   async function rewriteLegacy(targets: readonly LegacyDecision[]): Promise<DoctorResult> {
@@ -338,12 +363,31 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
     inspect: report,
     async fix() {
       const before = await inspectOnce();
-      // Only a ledger --fix may move aside is renamed; a readable ledger's leftovers are the operator's decisions,
-      // and a file that cannot be opened is the operator's to make readable.
-      if (before.problem !== undefined) {
-        if (before.problem.status !== "issue") return before.result;
-        return moveAside(before.problem);
+      // Only a ledger or settle-guard file --fix may move aside is renamed; a readable ledger's leftovers are the
+      // operator's decisions, and a file that cannot be opened is the operator's to make readable.
+      const fixedItems: DoctorItem[] = [];
+      let failed = false;
+      if (before.problem?.status === "issue") {
+        const moved = await moveFileAside("ledger", file, before.problem);
+        failed ||= moved.failed;
+        fixedItems.push(moved.item);
       }
+      if (before.guard?.status === "issue") {
+        const moved = await moveFileAside("guard", guardFile, before.guard);
+        failed ||= moved.failed;
+        fixedItems.push(moved.item);
+      }
+      if (fixedItems.length > 0) {
+        return {
+          id: ID,
+          title: TITLE,
+          status: failed ? "issue" : "fixed",
+          summary: failed ? "the factory state file could not be moved aside" : "moved the unreadable factory state file aside",
+          items: fixedItems,
+          notes: [...NOTES],
+        };
+      }
+      if (before.problem !== undefined) return before.result;
       const targets = before.legacy.filter((each) => each.rewritable);
       if (targets.length === 0) return before.result;
       return rewriteLegacy(targets);

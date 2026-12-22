@@ -21,11 +21,12 @@ import { closeModal } from "../lib/modal-dialog.ts";
 import { navigationPath } from "../lib/navigation.ts";
 import { nativeShell, type NativeShell } from "../lib/native-shell.ts";
 import { mergeSessionStatuses } from "../lib/session/ui-state.ts";
+import { readSessionsPageOptions, writeSessionsPageOptions } from "../lib/session/sessions-page-options.ts";
 import { publishSessionReferences } from "../lib/session/session-reference-store.ts";
 import { sessionTreeIds } from "../lib/session/tree.ts";
 import { worktreesOnlyUsedBy, type WorktreeInventory, type WorktreeRemovalResult, type WorktreeRisk } from "../lib/worktrees.ts";
 import type { ToastLevel, ToastOptions, ToastPort } from "../components/ui-sdk/toast.ts";
-import { DEFAULT_SESSIONS_PAGE_FILTERS, type SessionsPageFilters, type SessionsPageProps, type SessionsPageState, type TranscriptSearchState } from "../views/sessions.ts";
+import type { SessionsPageFilters, SessionsPageProps, SessionsPageState, TranscriptSearchState } from "../views/sessions.ts";
 import type { WorktreeFilter, WorktreesPageProps } from "../views/worktrees.ts";
 
 const COLLAPSED_KEY = "hui.collapsed-groups";
@@ -86,8 +87,15 @@ export class SessionsController {
   collapsed: ReadonlySet<string> = readCollapsed();
   toggledSessionTrees: ReadonlySet<string> = new Set();
   groupMenuFor = "";
-  pageState: SessionsPageState = "all";
-  pageFilters: SessionsPageFilters = { ...DEFAULT_SESSIONS_PAGE_FILTERS };
+  /** The Sessions page's reading state is browser-local: it is read once here and written on every change. */
+  #pageOptions = readSessionsPageOptions();
+  pageState: SessionsPageState = this.#pageOptions.state;
+  pageFilters: SessionsPageFilters = {
+    status: this.#pageOptions.status,
+    groupBy: this.#pageOptions.groupBy,
+    groups: this.#pageOptions.groups,
+    sort: this.#pageOptions.sort,
+  };
   pageSelected: ReadonlySet<string> = new Set();
   deleteConfirm = false;
   deleting = false;
@@ -377,6 +385,18 @@ export class SessionsController {
     this.#host.requestUpdate();
   }
 
+  /** The Sessions page's reading state changes: keep it for the next visit. */
+  #setPage(next: Partial<Pick<SessionsController, "pageState" | "pageFilters">>): void {
+    this.#set(next);
+    writeSessionsPageOptions({
+      state: this.pageState,
+      status: this.pageFilters.status,
+      groupBy: this.pageFilters.groupBy,
+      groups: this.pageFilters.groups,
+      sort: this.pageFilters.sort,
+    });
+  }
+
   #searchTranscripts = () => {
     this.#transcriptSearchRun?.abort();
     const run = new AbortController();
@@ -407,8 +427,8 @@ export class SessionsController {
       onTranscriptSearch: this.#searchTranscripts,
       state: this.pageState,
       filters: this.pageFilters,
-      onState: (pageState) => this.#set({ pageState }),
-      onFilters: (pageFilters) => this.#set({ pageFilters }),
+      onState: (pageState) => this.#setPage({ pageState }),
+      onFilters: (pageFilters) => this.#setPage({ pageFilters }),
       selected: this.pageSelected,
       onSelect: this.selectSessions,
       confirmingDelete: this.deleteConfirm,

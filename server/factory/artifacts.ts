@@ -4,9 +4,9 @@
  * that applies it (`subscribeFactoryArtifactMirror`). A pull request becomes a `pr` artifact, a preview link a `link`,
  * a screenshot a staged `media` (reusing the `/__hui/media/…` item the ledger record already carries, or staging the
  * local file when the record has no staged URL), and the written kinds (`plan`, `diff`, `test-report`, `review`,
- * `note`) a `markdown` artifact. The id carries the `factory-` prefix, which keeps a mirrored record apart from the
- * ids a conversation normally chooses; a conversation that explicitly picks the same `factory-<id>` id updates that
- * record, since the store holds one artifact per id.
+ * `note`) a `markdown` artifact. The id carries the `factory-` prefix, which the artifact tool reserves for the mirror:
+ * an agent's `artifact` upsert or remove on a `factory-` id is refused, so a mirrored record and a conversation's
+ * own ids never collide.
  *
  * The mapper is pure and never throws: an artifact it cannot map (an unmirrorable id, no label, a non-http link, a
  * body past the store's byte limit) answers `undefined` and the ledger record simply stays unmirrored. The bounds it
@@ -15,7 +15,7 @@
  *
  * The mirror is best-effort by construction: it runs after the ledger write has committed, one artifact at a time, and
  * `FactoryStore` stays the source of truth, so a mirror that is switched off, refused by the conversation's artifact
- * cap or fails to stage a file leaves the ledger untouched.
+ * cap or duplicate rules, or fails to stage a file leaves the ledger untouched.
  */
 import { ARTIFACT_LIMITS } from "../agent-tools/artifacts.ts";
 import { isPresentedMediaUrl } from "../agent-tools/presented-media.ts";
@@ -149,8 +149,8 @@ export type FactoryArtifactMirrorDeps = {
  *
  * The mirror is best-effort and never touches the ledger: an artifact it cannot map, a lane with no leader
  * conversation yet (only records made after `leaderSessionId` is set mirror), a settings read that fails, an id the
- * store refuses, a conversation already at its 30-artifact cap, a staged URL the store cannot resolve or a file it
- * cannot stage all just leave that record unmirrored.
+ * store refuses (a duplicate URL or file, the conversation's 30-artifact cap), a staged URL the store cannot resolve
+ * or a file it cannot stage all just leave that record unmirrored.
  */
 export function subscribeFactoryArtifactMirror(deps: FactoryArtifactMirrorDeps): () => void {
   return deps.store.subscribe((update) => {

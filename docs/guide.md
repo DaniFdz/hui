@@ -275,11 +275,29 @@ them. **Settings → Notifications** chooses HUI's own:
   is waiting for you.
 - **A run fails**, on by default: a run you started has stopped with an error.
 - **A chat needs your input**, on by default: a chat is waiting for you to answer
-  a question, give a secret, allow access or confirm something. Only this one
-  plays a sound.
+  a question, give a secret, allow access or confirm something. The same switch
+  covers the Software Factory: a decision or a pending draft plays a sound, and
+  a lane that finishes or fails arrives silently.
+- **Show a popover**, on by default: while HUI is open, a card grows out of the
+  Agents, Bots or Factory rail icon for a new needs-input item, until you click
+  it to open the item, click elsewhere, press Escape or a newer one replaces
+  it. It is in-app only and independent of push delivery; the rail counts work
+  either way.
 
 Subagents, bot routines and triggers never send a finished notification. The
-chat that is in front in the HUI window gets no banner.
+chat that is in front in the HUI window gets no banner, and a Factory banner for
+a lane already in front (or a draft with the Control Room in front) is skipped
+too. A Factory banner opens the exact decision card, draft or lane it names.
+
+The rail also counts what waits on you from any page: Agents for waiting
+sessions, Bots for bots waiting on a question (its number replaces the old
+unread dot) and Factory for open decisions and pending drafts. A count shows
+only when it is above zero; the Dashboard entry carries none. A new needs-input
+item also opens a popover beside its destination's rail icon with a primary
+**Open** button and a **Dismiss** cross; **Open** (or the card) opens the chat,
+decision, draft or lane, and **Dismiss**, a click elsewhere or Escape closes it
+for good; a newer item replaces it, a reload keeps a dismissed one away, and an
+item whose page is already in front stays quiet.
 
 Agents can send their own with the `notify_user` tool once **Settings → Tools →
 Notifications → Notification tool** is on; it is off by default and applies from

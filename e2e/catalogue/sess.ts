@@ -820,6 +820,17 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "SESS-086",
+    title: "Sort the Sessions table by column or by Registry order and filter it by group",
+    behaviour:
+      "The Sessions table opens on Updated, newest first. Its six data columns are sort buttons: tapping one sorts by that column in its own first direction (newest, largest and slowest first for Updated, Memory and Startup; A to Z for Key, Runtime and Status), marks that th with aria-sort and draws its direction arrow, and a second tap reverses it; pinned rows lead every column sort, and a row with no Memory or Startup value (\"—\", \"Measuring…\") stays last in both directions. Filters opens the Sort choice between \"Column headers\" and \"Registry order\": Registry order lists the registry's own rows as they come, pinned rows included, with no column active and no arrow, and tapping a header returns to that column. Filters also lists every registry group as a checkbox named through sessionGroupLabel with the count of rows it matches after search, state and status, ungrouped (OTHER) last, keeping a checked group that matches nothing; none checked keeps every group, and a hidden selected row is not counted by the bulk bar. Reset filters returns Updated descending, groups empty, status Any, Group by None and the All state, and the reading state survives a reload through hui.sessions-page-options.",
+    spec: ["SPEC.md#behaviour"],
+    surfaces: ["page:sessions"],
+    journeys: ["session-registry"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;

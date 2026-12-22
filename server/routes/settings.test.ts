@@ -39,7 +39,7 @@ type OriginalSettings = {
     keepAwake: boolean;
   };
 
-  notifications: { tool: boolean; runFinished: boolean; runFailed: boolean; needsInput: boolean; ntfy: OriginalNtfySettings; push: OriginalPushSettings };
+  notifications: { tool: boolean; runFinished: boolean; runFailed: boolean; needsInput: boolean; popover: boolean; ntfy: OriginalNtfySettings; push: OriginalPushSettings };
 
   models: {
     primary: string;

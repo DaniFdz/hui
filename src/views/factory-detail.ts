@@ -2,9 +2,10 @@
  * The reworked Factory Task View (`/factory?lane=<id>`): a minimal header (Back button, task title, status pill, the
  * Close lane control of a finished lane, and group/branch subtitle), the Take over row of the lane's conversations —
  * its leader's and each worker session it still has at work — followed by Task Decisions (the questionnaire-backed
- * Decisions card, rendered only when open decisions exist for this task), the non-wrapping Agent Loop state machine (horizontal scroll
- * on landscape/desktop, vertical scroll on portrait/phone) with step-linked Artifacts + HUI rich artifact viewer
- * directly underneath, and an inline HUI-styled prompt bar to message the lane leader directly.
+ * Decisions card, rendered only when open decisions exist for this task), the non-wrapping Agent Loop state machine
+ * (labelled hand-off and loop-back transitions, horizontal scroll on landscape/desktop, vertical scroll on
+ * portrait/phone) with a full node/transition inspector and step-linked Artifacts + HUI rich artifact viewer directly
+ * underneath, and an inline HUI-styled prompt bar to message the lane leader directly.
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type { FactoryArtifact, FactoryDecision, FactoryDecisionAnswerEntry, FactoryLane, FactoryLaneWorker } from "../api/schema/factory.ts";
@@ -31,6 +32,8 @@ export type FactoryLaneDetailProps = {
   /** The worker sessions the lane still has at work, as its takeover controls name them. */
   workers: readonly FactoryLaneWorker[];
   busyDecisionIds: ReadonlySet<string>;
+  /** The decision a Factory link named: its card is selected and scrolled to when the lane draws. */
+  focusedDecisionId: string | null;
   busyLaneIds: ReadonlySet<string>;
   loading: boolean;
   error: string;
@@ -190,6 +193,7 @@ export function renderFactoryLaneDetail(props: FactoryLaneDetailProps): Template
             .single=${openDecisions.length <= 1}
             .decisions=${openDecisions}
             .busyIds=${props.busyDecisionIds}
+            .focusId=${props.focusedDecisionId ?? ""}
             .onCommitAnswer=${(decisionId: string, answer: { optionId?: string; text?: string; answers?: FactoryDecisionAnswerEntry[] }) =>
               props.handlers.onAnswerDecision(decisionId, answer)}
           ></hui-factory-review-center>

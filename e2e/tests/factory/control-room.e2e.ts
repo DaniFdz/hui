@@ -1,6 +1,6 @@
 /** The reworked Control Room: the questionnaire-backed Decisions card (three-part brief, stepper, option-bound proof
  * previews, 5-second undo and structured answers), Agent Lanes (30m task timeline), and expanded arrow-navigated
- * Follow-ups with "Start Factory task" (FACTORY-003, FACTORY-015). */
+ * Follow-ups with "Start Factory task" (FACTORY-003, FACTORY-017). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 import { factoryDecision, factoryLane } from "./fixtures.ts";
@@ -11,7 +11,7 @@ async function enableFactory(hui: Hui): Promise<void> {
   await hui.api("PUT", "/__hui/settings", { ...settings, labs: { ...settings.labs, factory: true } });
 }
 
-test("the Control Room draws the questionnaire Decisions card, 30m Agent Lanes, and expanded Follow-ups", { tags: ["FACTORY-003", "FACTORY-015"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("the Control Room draws the questionnaire Decisions card, 30m Agent Lanes, and expanded Follow-ups", { tags: ["FACTORY-003", "FACTORY-017"], platforms: ["web"] }, async ({ screen, hui }) => {
   await enableFactory(hui);
   await hui.open("/factory");
 
@@ -141,7 +141,7 @@ test("the Control Room draws the questionnaire Decisions card, 30m Agent Lanes, 
   await expect(card).toHaveCount(0);
 });
 
-test("the Decisions card's lane link opens the lane detail", { tags: ["FACTORY-015", "FACTORY-004"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("the Decisions card's lane link opens the lane detail", { tags: ["FACTORY-004", "FACTORY-017"], platforms: ["web"] }, async ({ screen, hui }) => {
   await enableFactory(hui);
   await hui.open("/factory");
   await screen.getByTestId("factory-decision-open-lane").tap();
