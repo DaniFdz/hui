@@ -84,3 +84,5 @@ picks a different product is the most expensive failure the factory has.
 something outside the worktree stops you. `artifacts` names `report.md` and the
 diff, `checks` carries every command with its exit, `findings` lists what you
 saw and did not fix, and `memory_notes` carries the one fact the next node needs.
+Then call `factory_node_done` (or `factory_escalate` if blocked) and end your
+turn immediately.

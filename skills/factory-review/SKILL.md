@@ -74,4 +74,5 @@ one finding that matters most in `summary` and every blocking finding in
 `findings` with its file, so the lane loops back with a digest a fresh
 implement node can act on without reading your whole report. `status: blocked`
 when the change cannot be reviewed as it stands (a missing diff, an unreadable
-branch).
+branch). Then call `factory_node_done` (or `factory_escalate` if blocked) and
+end your turn immediately.

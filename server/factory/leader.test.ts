@@ -55,10 +55,10 @@ test("the leader prompt states the delegation playbook, the four tools, the tier
   assert.match(LANE_LEADER_PROMPT, /end your turn/u);
 });
 
-test("the refusal vocabulary is the eight published codes and the typed refusal carries its code", () => {
+test("the refusal vocabulary includes the published codes and the typed refusal carries its code", () => {
   assert.deepEqual([...FACTORY_TOOL_REFUSAL_CODES], [
     "unknown_lane", "wrong_caller", "stale_stage", "invalid_manifest", "verdict_not_allowed", "budget_spent",
-    "artifact_outside_checkout", "tier_not_allowed",
+    "artifact_outside_checkout", "tier_not_allowed", "missing_evidence", "evidence_outside_attempt", "already_terminal",
   ]);
   const refusal = new FactoryToolRefusal("stale_stage", "Stage is not current.");
   assert.equal(refusal.code, "stale_stage");
@@ -242,7 +242,7 @@ test("composeLeaderBrief tells the leader to delegate the attempt and carries th
   assert.match(wrapped, /pass it the node brief below verbatim as its prompt/u);
   assert.match(wrapped, /Run it on `route: "worker"`\./u);
   assert.match(wrapped, /End your turn after spawning/u);
-  assert.match(wrapped, /completion arrives in this conversation as your next message and wakes you/u);
+  assert.match(wrapped, /gateway deterministically wakes this conversation when its run settles/u);
   assert.match(wrapped, /read this attempt's `report\.md` and `state\.yaml`/u);
   assert.match(wrapped, /`factory_advance \{ lane, stage, reason \}`/u);
   assert.match(wrapped, /`factory_loop_back` \/ `factory_escalate`/u);
@@ -294,9 +294,9 @@ test("composeLeaderBrief hands a verify attempt to the lane's worker instead of 
   });
   assert.match(wrapped, /^# Lane Leader: delegate stage verify \(factory-verify\), attempt 1\n/u);
   assert.match(wrapped, /`verify` is the one exception/u);
-  assert.match(wrapped, /to that worker conversation instead of spawning a fresh subagent/u);
+  assert.match(wrapped, /to that worker conversation via `sessions_send` with `timeoutSeconds: 0` instead of spawning a fresh subagent/u);
   assert.match(wrapped, /End your turn once you have handed it over/u);
-  assert.match(wrapped, /its reply arrives in this conversation as your next message and wakes you/u);
+  assert.match(wrapped, /gateway deterministically wakes this conversation when its run settles/u);
   assert.match(wrapped, /its `Route:` line is not an instruction to the worker/u);
   assert.equal(wrapped.includes('`route: "'), false, "the verify handover names no spawn route");
   assert.equal(

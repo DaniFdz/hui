@@ -1,0 +1,1201 @@
+/**
+ * Event-driven settle-guardrail and long safety net for Software Factory node workers and lane leaders.
+ *
+ * Replaces the 15-minute `FACTORY_IDLE_BUDGET_MS` stall poll with deterministic, persisted transitions driven by
+ * `LiveSessions.watchRunEnds`, `WatcherService.onSettled`, `SubagentService` spawn/send observers, and validated
+ * terminal tool calls (`factory_node_done`, `factory_escalate`, and leader verdicts).
+ *
+ * Core invariants:
+ * - A leader is legitimately idle while any session in its lane tree is starting/running/waiting (including queued
+ *   collected children) or any watcher in its tree is active.
+ * - A node worker (fresh spawn or `verify` reused via `sessions_send`) that settles without calling a terminal tool
+ *   and with nothing active in its own subtree receives exactly one nudge; a second settle wakes the Lane Leader to
+ *   inspect the transcript and decide. Worker escalations and stalls never raise an operator card directly unless
+ *   the Lane Leader is unreachable.
+ * - A genuinely wedged runtime (no runtime events for `FACTORY_SAFETY_NET_MS`) or a leader that double-settles with
+ *   nothing active in its tree raises one deduped Tier-3 `Lane stalled` card.
+ */
+import { randomUUID } from "node:crypto";
+
+import type { Settings } from "../hui-settings.ts";
+import { recordDiagnosticEvent } from "../observability.ts";
+import type { SessionRecord } from "../sessions/sessions.ts";
+import type { SessionStatus } from "../api/sessions.ts";
+import type { Watcher } from "../api/watchers.ts";
+import { FACTORY_DIR } from "../paths.ts";
+import {
+  FactoryGuardStore,
+  type FactoryGuardDocument,
+  type GuardRole,
+  type GuardSessionState,
+  type GuardTerminalKind,
+} from "./guard-store.ts";
+import { attemptOutputDir } from "./leader.ts";
+import { isTerminalLaneStatus, type FactoryLane } from "./state-machine.ts";
+import type { FactoryStore } from "./store.ts";
+
+/** How long a running lane may sit with no live non-wedged work before the safety-net sweep acts (2 hours). */
+export const FACTORY_SAFETY_NET_MS = 2 * 60 * 60_000;
+/** How often the safety-net sweep runs while `labs.factory` is on (5 minutes). */
+export const FACTORY_SAFETY_NET_SWEEP_MS = 5 * 60_000;
+/** Grace window after gateway boot before startup reconciliation evaluates idle sessions (60 seconds). */
+export const FACTORY_GUARD_BOOT_GRACE_MS = 60_000;
+
+const STAND_DOWN_LINE = "If you already judged this attempt, end your turn; this message needs no reply.";
+const ACTIVE_SESSION_STATUSES = new Set<SessionStatus>(["starting", "running", "waiting"]);
+const ACTIVE_WATCHER_STATES = new Set<Watcher["state"]>(["running"]);
+const MAX_LINEAGE_DEPTH = 16;
+
+export type FactoryGuardTimers = {
+  setInterval(fn: () => void, ms: number): unknown;
+  clearInterval(handle: unknown): void;
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+};
+
+const defaultTimers: FactoryGuardTimers = {
+  setInterval: (fn, ms) => {
+    const handle = setInterval(fn, ms);
+    handle.unref?.();
+    return handle;
+  },
+  clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
+  setTimeout: (fn, ms) => {
+    const handle = setTimeout(fn, ms);
+    handle.unref?.();
+    return handle;
+  },
+  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+export type FactoryGuardEngineBridge = {
+  enterLane(laneId: string, options?: { reason?: "start" | "advance" | "loop_back" | "resume" | "decision" | "guard" }): Promise<{ prompted: boolean; error?: string }>;
+};
+
+export type FactoryGuardDeps = {
+  store: FactoryStore;
+  guardStore: FactoryGuardStore;
+  settings: () => Promise<Pick<Settings, "labs">>;
+  registry: () => Promise<readonly SessionRecord[]>;
+  deliver: (sessionId: string, text: string) => Promise<unknown>;
+  statusOf: (sessionId: string) => SessionStatus;
+  lastActivityAt?: (sessionId: string) => number | undefined;
+  lastAssistantSnippet?: (sessionId: string) => string | undefined;
+  watchersOf?: (sessionId: string) => readonly Pick<Watcher, "state">[];
+  factoryDir?: string;
+  safetyNetMs?: number;
+  sweepMs?: number;
+  bootGraceMs?: number;
+  now?: () => Date;
+  timers?: FactoryGuardTimers;
+};
+
+export type FactoryGuardPort = {
+  start(): Promise<void>;
+  stop(): void;
+  isPreviewEnabledSync(): boolean;
+  isEngaged(laneId: string, stageId: string, attempt: number, sessionId: string): Promise<boolean>;
+  beginAssignment(input: {
+    sessionId: string;
+    laneId: string;
+    role: GuardRole;
+    stageId: string;
+    attempt: number;
+    via: "brief" | "recovery" | "steer" | "decision" | "spawn" | "send";
+  }): Promise<void>;
+  recordTerminal(input: {
+    sessionId: string;
+    laneId: string;
+    role: GuardRole;
+    stageId: string;
+    attempt: number;
+    runToken: string;
+    kind: GuardTerminalKind;
+    tool: string;
+    detail?: Record<string, unknown>;
+    leaderSessionId?: string;
+  }): Promise<{ duplicate: boolean; conflict: boolean }>;
+  clearLane(laneId: string): Promise<void>;
+  clearAttempt(laneId: string, stageId: string, attempt: number): Promise<void>;
+  noteActivity(laneId: string): Promise<void>;
+};
+
+export type FactoryRunEnd = {
+  id: string;
+  failed: boolean;
+  prompt?: string;
+  runToken?: string;
+  reason?: "settled" | "exited";
+  autoResumePending?: boolean;
+  at?: number;
+};
+
+export type FactorySafetyNetOutcome =
+  | { laneId: string; action: "nudged"; prompted: boolean }
+  | { laneId: string; action: "escalated"; decisionId: string };
+
+/** Pure bounded nudge message delivered to a node worker on its first unhandled settle. */
+export function nodeNudgeText(lane: Pick<FactoryLane, "id" | "title">, stageId: string, attempt: number, outputDir: string): string {
+  return [
+    `[factory] Your run ended without reporting an outcome for lane ${lane.id} ("${lane.title}"), stage "${stageId}", attempt ${attempt}.`,
+    `Nothing else in your tree is running. Continue until your goal is reached, otherwise report back by calling factory_node_done { lane: "${lane.id}", stage: "${stageId}", attempt: ${attempt}, summary } (after writing report.md and state.yaml into ${outputDir}) or factory_escalate (it reaches your Lane Leader, who decides).`,
+    "Do not end your turn again without one of those two tools.",
+  ].join("\n");
+}
+
+/** Pure bounded nudge message delivered to a Lane Leader that settled with nothing running and no verdict. */
+export function leaderNudgeText(lane: Pick<FactoryLane, "id" | "title">, stageId: string, attempt: number): string {
+  return [
+    `[factory] Your run ended while lane ${lane.id} ("${lane.title}") is running at stage "${stageId}", attempt ${attempt}, nothing is running in the lane tree, and no verdict was recorded.`,
+    "Continue the current attempt (delegate to a node worker and end your turn) or record a verdict with factory_advance, factory_loop_back or factory_escalate.",
+    "Do not end your turn again while the lane is running with nothing in flight.",
+  ].join("\n");
+}
+
+/** Pure bounded wake envelope delivered to the Lane Leader after a worker called `factory_node_done`. */
+export function nodeDoneWakeText(
+  lane: Pick<FactoryLane, "id" | "title">,
+  stageId: string,
+  attempt: number,
+  workerTitle: string,
+  workerId: string,
+  outputDir: string,
+  summary?: string,
+): string {
+  const line = summary ? ` Summary: ${summary}` : "";
+  return [
+    `[factory] Node worker "${workerTitle}" (${workerId}) finished stage "${stageId}", attempt ${attempt} for lane ${lane.id} ("${lane.title}").${line}`,
+    `Read ${outputDir}/report.md and ${outputDir}/state.yaml, judge the evidence, then record factory_advance, factory_loop_back or factory_escalate.`,
+    STAND_DOWN_LINE,
+  ].join("\n");
+}
+
+/** Pure bounded wake envelope delivered to the Lane Leader after a worker called `factory_escalate`. */
+export function nodeEscalationWakeText(
+  lane: Pick<FactoryLane, "id" | "title">,
+  stageId: string,
+  attempt: number,
+  workerTitle: string,
+  workerId: string,
+  detail: Record<string, unknown>,
+): string {
+  const title = typeof detail["title"] === "string" ? detail["title"] : "Worker escalation";
+  const question = typeof detail["question"] === "string" ? detail["question"] : "";
+  const recommendation = typeof detail["recommendation"] === "string" ? detail["recommendation"] : "";
+  const requestedTier = detail["requestedTier"] ?? 3;
+  const artifactId = typeof detail["escalationId"] === "string" ? detail["escalationId"] : "";
+  return [
+    `[factory] Node worker "${workerTitle}" (${workerId}) escalated on lane ${lane.id} ("${lane.title}"), stage "${stageId}", attempt ${attempt} (requested tier ${requestedTier}${artifactId ? `, note ${artifactId}` : ""}): ${title}.`,
+    ...(question ? [`Question: ${question}`] : []),
+    ...(recommendation ? [`Recommendation: ${recommendation}`] : []),
+    `Inspect its transcript with sessions_history { sessionKey: "${workerId}" } and decide: steer/re-brief the worker, spawn a fresh node, loop back, or escalate tier 3 to the operator yourself.`,
+    STAND_DOWN_LINE,
+  ].join("\n");
+}
+
+/** Pure bounded wake envelope delivered to the Lane Leader when a worker double-settled without finishing. */
+export function nodeStalledWakeText(
+  lane: Pick<FactoryLane, "id" | "title">,
+  stageId: string,
+  attempt: number,
+  workerTitle: string,
+  workerId: string,
+  nudgedAt: string | undefined,
+  snippet: string | undefined,
+): string {
+  const trimmed = snippet?.trim().slice(0, 400);
+  return [
+    `[factory] Node worker "${workerTitle}" (${workerId}) ended its run after one nudge${nudgedAt ? ` (nudged at ${nudgedAt})` : ""} without calling factory_node_done or factory_escalate for lane ${lane.id} ("${lane.title}"), stage "${stageId}", attempt ${attempt}.`,
+    ...(trimmed ? [`Last assistant message: ${trimmed}`] : []),
+    `Inspect its transcript with sessions_history { sessionKey: "${workerId}" } and decide: re-brief it (sessions_send), spawn a fresh node (sessions_spawn), or record factory_loop_back / factory_escalate.`,
+    STAND_DOWN_LINE,
+  ].join("\n");
+}
+
+/** Pure bounded wake envelope delivered to the Lane Leader when a worker crashed or was interrupted. */
+export function nodeExitedWakeText(
+  lane: Pick<FactoryLane, "id" | "title">,
+  stageId: string,
+  attempt: number,
+  workerTitle: string,
+  workerId: string,
+  reason: "exited" | "interrupted",
+): string {
+  const verb = reason === "interrupted" ? "was interrupted by a gateway restart" : "exited unexpectedly";
+  return [
+    `[factory] Node worker "${workerTitle}" (${workerId}) ${verb} during lane ${lane.id} ("${lane.title}"), stage "${stageId}", attempt ${attempt}.`,
+    `Inspect its transcript with sessions_history { sessionKey: "${workerId}" } and the worktree, then decide: re-brief it, spawn a fresh node, or record factory_loop_back / factory_escalate.`,
+    STAND_DOWN_LINE,
+  ].join("\n");
+}
+
+function currentAttemptOf(lane: FactoryLane, stageId: string): number {
+  const runs = lane.stageRuns.filter((run) => run.stageId === stageId);
+  return runs.length > 0 ? runs[runs.length - 1]!.attempt : 1;
+}
+
+function buildChildrenIndex(records: readonly SessionRecord[]): Map<string, SessionRecord[]> {
+  const map = new Map<string, SessionRecord[]>();
+  for (const record of records) {
+    if (!record.parentId) continue;
+    const list = map.get(record.parentId);
+    if (list) list.push(record);
+    else map.set(record.parentId, [record]);
+  }
+  return map;
+}
+
+function collectSubtree(rootId: string, childrenByParent: ReadonlyMap<string, SessionRecord[]>): SessionRecord[] {
+  const visited = new Set<string>([rootId]);
+  const out: SessionRecord[] = [];
+  const queue: Array<{ id: string; depth: number }> = [{ id: rootId, depth: 0 }];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    if (current.depth >= MAX_LINEAGE_DEPTH) continue;
+    for (const child of childrenByParent.get(current.id) ?? []) {
+      if (visited.has(child.id)) continue;
+      visited.add(child.id);
+      out.push(child);
+      queue.push({ id: child.id, depth: current.depth + 1 });
+    }
+  }
+  return out;
+}
+
+function hasActiveWatcher(watchersOf: ((id: string) => readonly Pick<Watcher, "state">[]) | undefined, id: string): boolean {
+  if (!watchersOf) return false;
+  return watchersOf(id).some((w) => ACTIVE_WATCHER_STATES.has(w.state));
+}
+
+function signalKey(laneId: string, sessionId: string, stageId: string, attempt: number, runToken: string, kind: string): string {
+  return `${laneId}:${sessionId}:${stageId}:${attempt}:${runToken}:${kind}`;
+}
+
+export class FactoryGuard implements FactoryGuardPort {
+  readonly #deps: FactoryGuardDeps;
+  readonly #factoryDir: string;
+  readonly #safetyNetMs: number;
+  readonly #sweepMs: number;
+  readonly #bootGraceMs: number;
+  readonly #now: () => Date;
+  readonly #timers: FactoryGuardTimers;
+  readonly #laneQueues = new Map<string, Promise<unknown>>();
+  #engine: FactoryGuardEngineBridge | undefined;
+  #sweepTimer: unknown;
+  #bootTimer: unknown;
+  #previewEnabledCache = false;
+
+  constructor(deps: FactoryGuardDeps) {
+    this.#deps = deps;
+    this.#factoryDir = deps.factoryDir ?? FACTORY_DIR;
+    this.#safetyNetMs = deps.safetyNetMs ?? FACTORY_SAFETY_NET_MS;
+    this.#sweepMs = deps.sweepMs ?? FACTORY_SAFETY_NET_SWEEP_MS;
+    this.#bootGraceMs = deps.bootGraceMs ?? FACTORY_GUARD_BOOT_GRACE_MS;
+    this.#now = deps.now ?? (() => new Date());
+    this.#timers = deps.timers ?? defaultTimers;
+  }
+
+  attachEngine(engine: FactoryGuardEngineBridge): void {
+    this.#engine = engine;
+  }
+
+  isPreviewEnabledSync(): boolean {
+    return this.#previewEnabledCache;
+  }
+
+  async #previewOn(): Promise<boolean> {
+    try {
+      const settings = await this.#deps.settings();
+      const enabled = settings.labs?.factory === true;
+      this.#previewEnabledCache = enabled;
+      return enabled;
+    } catch {
+      return this.#previewEnabledCache;
+    }
+  }
+
+  async start(): Promise<void> {
+    if (!(await this.#previewOn())) return;
+    if (this.#bootTimer === undefined) {
+      this.#bootTimer = this.#timers.setTimeout(() => {
+        this.#bootTimer = undefined;
+        void this.reconcile().catch(() => undefined);
+      }, this.#bootGraceMs);
+    }
+    if (this.#sweepTimer === undefined) {
+      this.#sweepTimer = this.#timers.setInterval(() => {
+        void this.checkSafetyNet().catch(() => undefined);
+      }, this.#sweepMs);
+    }
+  }
+
+  stop(): void {
+    if (this.#bootTimer !== undefined) {
+      this.#timers.clearTimeout(this.#bootTimer);
+      this.#bootTimer = undefined;
+    }
+    if (this.#sweepTimer !== undefined) {
+      this.#timers.clearInterval(this.#sweepTimer);
+      this.#sweepTimer = undefined;
+    }
+  }
+
+  #serializeLane<T>(laneId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.#laneQueues.get(laneId) ?? Promise.resolve();
+    const next = prev.then(fn, fn);
+    const tail = next.then(() => undefined, () => undefined);
+    this.#laneQueues.set(laneId, tail);
+    void tail.finally(() => {
+      if (this.#laneQueues.get(laneId) === tail) this.#laneQueues.delete(laneId);
+    });
+    return next;
+  }
+
+  async isEngaged(laneId: string, stageId: string, attempt: number, sessionId: string): Promise<boolean> {
+    const doc = await this.#deps.guardStore.read();
+    const engagement = doc.engagements[laneId];
+    if (!engagement) return false;
+    return engagement.stageId === stageId && engagement.attempt === attempt && Boolean(engagement.workers[sessionId]);
+  }
+
+  async beginAssignment(input: {
+    sessionId: string;
+    laneId: string;
+    role: GuardRole;
+    stageId: string;
+    attempt: number;
+    via: "brief" | "recovery" | "steer" | "decision" | "spawn" | "send";
+  }): Promise<void> {
+    await this.#serializeLane(input.laneId, async () => {
+      const nowIso = this.#now().toISOString();
+      const nowMs = this.#now().getTime();
+      await this.#deps.guardStore.update((doc) => {
+        const existing = doc.sessions[input.sessionId];
+        doc.sessions[input.sessionId] = {
+          sessionId: input.sessionId,
+          laneId: input.laneId,
+          role: input.role,
+          stageId: input.stageId,
+          attempt: input.attempt,
+          settleCount: 0,
+          ...(existing?.terminal ? { terminal: existing.terminal } : {}),
+          ...(existing?.lastHandledRunToken ? { lastHandledRunToken: existing.lastHandledRunToken } : {}),
+          updatedAt: nowIso,
+        };
+        if (input.role === "node" && (input.via === "spawn" || input.via === "send")) {
+          const prev = doc.engagements[input.laneId];
+          if (!prev || prev.stageId !== input.stageId || prev.attempt !== input.attempt) {
+            doc.engagements[input.laneId] = {
+              stageId: input.stageId,
+              attempt: input.attempt,
+              workers: { [input.sessionId]: { at: nowIso, via: input.via } },
+            };
+          } else {
+            prev.workers[input.sessionId] = { at: nowIso, via: input.via };
+          }
+        }
+        doc.lanes[input.laneId] = { lastActivityAt: nowMs };
+      });
+    });
+  }
+
+  /** Observer invoked by `SubagentService.#spawn` and `#send` before launching/delivering to the target. */
+  async onFactoryWork(input: { callerSessionId: string; targetSessionId: string; via: "spawn" | "send" }): Promise<void> {
+    if (!(await this.#previewOn())) return;
+    const records = await this.#deps.registry();
+    const caller = records.find((r) => r.id === input.callerSessionId);
+    const laneId = caller?.factoryLane;
+    if (!laneId) return;
+    const target = records.find((r) => r.id === input.targetSessionId);
+    if (!target || target.archived) return;
+    // Direct child of the lane leader only (fresh spawn or reused verify worker).
+    if (target.parentId !== caller.id) return;
+    const state = await this.#deps.store.read();
+    const lane = state.lanes.find((l) => l.id === laneId);
+    if (!lane || lane.status !== "running" || !lane.currentStageId) return;
+    const stageId = lane.currentStageId;
+    const attempt = currentAttemptOf(lane, stageId);
+    await this.beginAssignment({
+      sessionId: target.id,
+      laneId: lane.id,
+      role: "node",
+      stageId,
+      attempt,
+      via: input.via,
+    });
+  }
+
+  /** Persist a terminal tool call (and for node workers, a durable leader-wake signal) before the tool answers. */
+  async recordTerminal(input: {
+    sessionId: string;
+    laneId: string;
+    role: GuardRole;
+    stageId: string;
+    attempt: number;
+    runToken: string;
+    kind: GuardTerminalKind;
+    tool: string;
+    detail?: Record<string, unknown>;
+    leaderSessionId?: string;
+  }): Promise<{ duplicate: boolean; conflict: boolean }> {
+    return this.#serializeLane(input.laneId, async () => {
+      const nowIso = this.#now().toISOString();
+      const nowMs = this.#now().getTime();
+      return this.#deps.guardStore.update((doc) => {
+        const existing = doc.sessions[input.sessionId];
+        if (existing?.terminal && existing.terminal.runToken === input.runToken) {
+          if (existing.terminal.kind === input.kind) {
+            return { duplicate: true, conflict: false };
+          }
+          return { duplicate: false, conflict: true };
+        }
+        doc.sessions[input.sessionId] = {
+          ...(existing ?? {
+            sessionId: input.sessionId,
+            laneId: input.laneId,
+            role: input.role,
+            stageId: input.stageId,
+            attempt: input.attempt,
+            settleCount: 0,
+          }),
+          stageId: input.stageId,
+          attempt: input.attempt,
+          terminal: {
+            runToken: input.runToken,
+            kind: input.kind,
+            tool: input.tool,
+            at: nowIso,
+            ...(input.detail ? { detail: input.detail } : {}),
+          },
+          updatedAt: nowIso,
+        };
+        if (input.role === "node" && input.leaderSessionId && (input.kind === "done" || input.kind === "escalate")) {
+          const id = signalKey(input.laneId, input.sessionId, input.stageId, input.attempt, input.runToken, input.kind);
+          if (!doc.signals[id]) {
+            doc.signals[id] = {
+              id,
+              laneId: input.laneId,
+              sessionId: input.sessionId,
+              stageId: input.stageId,
+              attempt: input.attempt,
+              runToken: input.runToken,
+              kind: input.kind,
+              detail: input.detail ?? {},
+              createdAt: nowIso,
+              target: { type: "leader", sessionId: input.leaderSessionId },
+            };
+          }
+        }
+        doc.lanes[input.laneId] = { lastActivityAt: nowMs };
+        return { duplicate: false, conflict: false };
+      });
+    });
+  }
+
+  async clearLane(laneId: string): Promise<void> {
+    await this.#serializeLane(laneId, async () => {
+      await this.#deps.guardStore.update((doc) => {
+        for (const [sid, s] of Object.entries(doc.sessions)) {
+          if (s.laneId === laneId) delete doc.sessions[sid];
+        }
+        for (const [id, sig] of Object.entries(doc.signals)) {
+          if (sig.laneId === laneId) delete doc.signals[id];
+        }
+        delete doc.engagements[laneId];
+        delete doc.lanes[laneId];
+      });
+    });
+  }
+
+  async clearAttempt(laneId: string, stageId: string, attempt: number): Promise<void> {
+    await this.#serializeLane(laneId, async () => {
+      await this.#deps.guardStore.update((doc) => {
+        for (const [sid, s] of Object.entries(doc.sessions)) {
+          if (s.laneId === laneId && s.role === "node" && s.stageId === stageId && s.attempt === attempt) {
+            delete doc.sessions[sid];
+          }
+        }
+        const eng = doc.engagements[laneId];
+        if (eng && eng.stageId === stageId && eng.attempt === attempt) {
+          delete doc.engagements[laneId];
+        }
+      });
+    });
+  }
+
+  async noteActivity(laneId: string): Promise<void> {
+    await this.#serializeLane(laneId, async () => {
+      const nowMs = this.#now().getTime();
+      await this.#deps.guardStore.update((doc) => {
+        doc.lanes[laneId] = { lastActivityAt: nowMs };
+      });
+    });
+  }
+
+  /** Whether `sessionId` has any active work below it (descendant starting/running/waiting, queued child, or watcher). */
+  #hasActiveWork(
+    sessionId: string,
+    childrenByParent: ReadonlyMap<string, SessionRecord[]>,
+    wedgedCutoffMs?: number,
+  ): boolean {
+    if (hasActiveWatcher(this.#deps.watchersOf, sessionId)) return true;
+    const descendants = collectSubtree(sessionId, childrenByParent);
+    for (const child of descendants) {
+      if (hasActiveWatcher(this.#deps.watchersOf, child.id)) return true;
+      const status = this.#deps.statusOf(child.id);
+      if (ACTIVE_SESSION_STATUSES.has(status)) {
+        if (wedgedCutoffMs !== undefined && this.#isWedged(child.id, wedgedCutoffMs)) continue;
+        return true;
+      }
+      if (child.runStartedAt && status !== "error" && status !== "disconnected") {
+        if (wedgedCutoffMs !== undefined && this.#isWedged(child.id, wedgedCutoffMs)) continue;
+        return true;
+      }
+      if (child.subagent && (child.subagent.status === "starting" || child.subagent.status === "running") && status === "idle") {
+        // Queued collected child (registered as starting with no live runtime entry yet).
+        return true;
+      }
+    }
+    return false;
+  }
+
+  #isWedged(sessionId: string, wedgedCutoffMs: number): boolean {
+    const last = this.#deps.lastActivityAt?.(sessionId);
+    return last !== undefined && last < wedgedCutoffMs;
+  }
+
+  /** Primary event hook: fired by `LiveSessions.watchRunEnds`. */
+  async onRunEnd(end: FactoryRunEnd): Promise<void> {
+    if (end.autoResumePending) return;
+    if (!(await this.#previewOn())) return;
+    const records = await this.#deps.registry();
+    const byId = new Map(records.map((r) => [r.id, r]));
+    const record = byId.get(end.id);
+    if (!record) return;
+
+    const state = await this.#deps.store.read();
+    const doc = await this.#deps.guardStore.read();
+
+    const runToken = end.runToken ?? `r:0@${new Date(end.at ?? this.#now().getTime()).toISOString()}`;
+    const reason = end.reason ?? "settled";
+
+    // 1. Direct leader match
+    if (record.factoryLane) {
+      const lane = state.lanes.find((l) => l.id === record.factoryLane && l.leaderSessionId === record.id);
+      if (lane) {
+        await this.#serializeLane(lane.id, () => this.#evaluateLeader(lane.id, record.id, runToken, reason));
+      }
+      return;
+    }
+
+    // 2. Direct node worker match (engaged for the lane's current attempt or existing node episode)
+    if (record.parentId) {
+      const parent = byId.get(record.parentId);
+      if (parent?.factoryLane) {
+        const lane = state.lanes.find((l) => l.id === parent.factoryLane && l.leaderSessionId === parent.id);
+        if (lane && lane.status === "running" && lane.currentStageId) {
+          const attempt = currentAttemptOf(lane, lane.currentStageId);
+          const eng = doc.engagements[lane.id];
+          const engaged = eng?.stageId === lane.currentStageId && eng.attempt === attempt && Boolean(eng.workers[record.id]);
+          const hasEpisode = doc.sessions[record.id]?.laneId === lane.id;
+          if (engaged || hasEpisode) {
+            await this.#serializeLane(lane.id, () => this.#evaluateNode(lane.id, record.id, runToken, reason));
+            return;
+          }
+        }
+      }
+    }
+
+    // 3. Non-guarded descendant (e.g. a worker's helper subagent) → re-evaluate nearest guarded ancestor if idle.
+    await this.#reevaluateNearestGuardedAncestor(record, byId, state.lanes, doc);
+  }
+
+  /** Event hook: fired when any watcher settles (`WatcherService.onSettled`). */
+  async onWatcherSettled(sessionId: string): Promise<void> {
+    if (!(await this.#previewOn())) return;
+    const records = await this.#deps.registry();
+    const byId = new Map(records.map((r) => [r.id, r]));
+    const record = byId.get(sessionId);
+    if (!record) return;
+    const state = await this.#deps.store.read();
+    const doc = await this.#deps.guardStore.read();
+
+    if (record.factoryLane) {
+      const lane = state.lanes.find((l) => l.id === record.factoryLane && l.leaderSessionId === record.id);
+      if (lane && lane.status === "running" && !ACTIVE_SESSION_STATUSES.has(this.#deps.statusOf(record.id))) {
+        await this.#serializeLane(lane.id, () => this.#evaluateLeader(lane.id, record.id, `watcher:${this.#now().toISOString()}`, "settled"));
+      }
+      return;
+    }
+    await this.#reevaluateNearestGuardedAncestor(record, byId, state.lanes, doc);
+  }
+
+  async #reevaluateNearestGuardedAncestor(
+    start: SessionRecord,
+    byId: ReadonlyMap<string, SessionRecord>,
+    lanes: readonly FactoryLane[],
+    doc: FactoryGuardDocument,
+  ): Promise<void> {
+    let cursor: SessionRecord | undefined = start;
+    let steps = 0;
+    while (cursor && steps < MAX_LINEAGE_DEPTH) {
+      steps += 1;
+      const pid = cursor.parentId;
+      if (!pid) return;
+      const ancestor = byId.get(pid);
+      if (!ancestor) return;
+      if (ancestor.factoryLane) {
+        const lane = lanes.find((l) => l.id === ancestor.factoryLane && l.leaderSessionId === ancestor.id);
+        if (lane && lane.status === "running" && !ACTIVE_SESSION_STATUSES.has(this.#deps.statusOf(ancestor.id))) {
+          await this.#serializeLane(lane.id, () => this.#evaluateLeader(lane.id, ancestor.id, `descendant:${this.#now().toISOString()}`, "settled"));
+        }
+        return;
+      }
+      const parentOfAncestor = ancestor.parentId ? byId.get(ancestor.parentId) : undefined;
+      if (parentOfAncestor?.factoryLane) {
+        const lane = lanes.find((l) => l.id === parentOfAncestor.factoryLane && l.leaderSessionId === parentOfAncestor.id);
+        if (lane && lane.status === "running" && lane.currentStageId) {
+          const attempt = currentAttemptOf(lane, lane.currentStageId);
+          const eng = doc.engagements[lane.id];
+          const engaged = eng?.stageId === lane.currentStageId && eng.attempt === attempt && Boolean(eng.workers[ancestor.id]);
+          if (engaged && !ACTIVE_SESSION_STATUSES.has(this.#deps.statusOf(ancestor.id))) {
+            await this.#serializeLane(lane.id, () => this.#evaluateNode(lane.id, ancestor.id, `descendant:${this.#now().toISOString()}`, "settled"));
+            return;
+          }
+        }
+      }
+      cursor = ancestor;
+    }
+  }
+
+  async #evaluateNode(laneId: string, workerId: string, runToken: string, reason: "settled" | "exited"): Promise<void> {
+    const state = await this.#deps.store.read();
+    const lane = state.lanes.find((l) => l.id === laneId);
+    if (!lane || lane.status !== "running" || !lane.currentStageId) return;
+    const stageId = lane.currentStageId;
+    const attempt = currentAttemptOf(lane, stageId);
+    const records = await this.#deps.registry();
+    const worker = records.find((r) => r.id === workerId);
+    const workerTitle = worker?.title || workerId;
+    const childrenByParent = buildChildrenIndex(records);
+
+    const doc = await this.#deps.guardStore.read();
+    const episode = doc.sessions[workerId];
+    if (episode && episode.lastHandledRunToken === runToken) return;
+
+    const nowIso = this.#now().toISOString();
+    const nowMs = this.#now().getTime();
+
+    // 1. Terminal signal check FIRST (even if the worker exited right after calling factory_node_done/factory_escalate).
+    if (episode?.terminal && episode.terminal.runToken === runToken && (episode.terminal.kind === "done" || episode.terminal.kind === "escalate")) {
+      const kind = episode.terminal.kind;
+      const sigId = signalKey(lane.id, workerId, stageId, attempt, runToken, kind);
+      await this.#deps.guardStore.update((d) => {
+        const s = d.sessions[workerId];
+        if (s) {
+          s.lastHandledRunToken = runToken;
+          s.updatedAt = nowIso;
+        }
+        if (!d.signals[sigId] && lane.leaderSessionId) {
+          d.signals[sigId] = {
+            id: sigId,
+            laneId: lane.id,
+            sessionId: workerId,
+            stageId,
+            attempt,
+            runToken,
+            kind,
+            detail: episode.terminal!.detail ?? {},
+            createdAt: nowIso,
+            target: { type: "leader", sessionId: lane.leaderSessionId },
+          };
+        }
+        d.lanes[lane.id] = { lastActivityAt: nowMs };
+      });
+      await this.#deliverSignal(sigId, lane, workerTitle);
+      return;
+    }
+
+    // 2. Crashed/exited runtime → wake leader immediately (never nudge a dead runtime).
+    if (reason === "exited") {
+      const sigId = signalKey(lane.id, workerId, stageId, attempt, runToken, "exited");
+      await this.#deps.guardStore.update((d) => {
+        d.sessions[workerId] = {
+          ...(d.sessions[workerId] ?? {
+            sessionId: workerId,
+            laneId: lane.id,
+            role: "node",
+            stageId,
+            attempt,
+            settleCount: 1,
+          }),
+          promotedAt: nowIso,
+          lastHandledRunToken: runToken,
+          updatedAt: nowIso,
+        };
+        if (!d.signals[sigId] && lane.leaderSessionId) {
+          d.signals[sigId] = {
+            id: sigId,
+            laneId: lane.id,
+            sessionId: workerId,
+            stageId,
+            attempt,
+            runToken,
+            kind: "exited",
+            detail: {},
+            createdAt: nowIso,
+            target: { type: "leader", sessionId: lane.leaderSessionId },
+          };
+        }
+        d.lanes[lane.id] = { lastActivityAt: nowMs };
+      });
+      await this.#deliverSignal(sigId, lane, workerTitle);
+      return;
+    }
+
+    // 3. Legitimately idle while worker's own helpers or watchers run.
+    if (this.#hasActiveWork(workerId, childrenByParent)) {
+      await this.#deps.guardStore.update((d) => {
+        d.lanes[lane.id] = { lastActivityAt: nowMs };
+      });
+      return;
+    }
+
+    const currentEpisode: GuardSessionState = (episode && episode.stageId === stageId && episode.attempt === attempt)
+      ? episode
+      : {
+          sessionId: workerId,
+          laneId: lane.id,
+          role: "node",
+          stageId,
+          attempt,
+          settleCount: 0,
+          updatedAt: nowIso,
+        };
+
+    // 4. First unhandled settle → persist nudge intent, deliver 1 nudge.
+    if (currentEpisode.settleCount === 0 && !currentEpisode.nudgeAttemptedAt) {
+      await this.#deps.guardStore.update((d) => {
+        d.sessions[workerId] = {
+          ...currentEpisode,
+          settleCount: 1,
+          nudgeAttemptedAt: nowIso,
+          lastHandledRunToken: runToken,
+          updatedAt: nowIso,
+        };
+        d.lanes[lane.id] = { lastActivityAt: nowMs };
+      });
+      const outputDir = attemptOutputDir(this.#factoryDir, lane.id, stageId, attempt);
+      const delivered = await this.#deps.deliver(workerId, nodeNudgeText(lane, stageId, attempt, outputDir)).then(() => true, () => false);
+      if (delivered) {
+        recordDiagnosticEvent({ area: "session", level: "info", action: "factory_guard_nudge", summary: `Nudged Factory node ${workerTitle}`, sessionId: workerId });
+        await this.#deps.guardStore.update((d) => {
+          const s = d.sessions[workerId];
+          if (s) s.nudgeDeliveredAt = this.#now().toISOString();
+        });
+        return;
+      }
+      // Delivery failed → fall through to leader promotion immediately.
+    }
+
+    // 5. Second settle (or failed nudge) → wake the Lane Leader once (never raise an operator card directly).
+    if (currentEpisode.promotedAt) {
+      await this.#deps.guardStore.update((d) => {
+        const s = d.sessions[workerId];
+        if (s) s.lastHandledRunToken = runToken;
+      });
+      return;
+    }
+
+    const snippet = this.#deps.lastAssistantSnippet?.(workerId);
+    const sigId = signalKey(lane.id, workerId, stageId, attempt, runToken, "stalled");
+    await this.#deps.guardStore.update((d) => {
+      d.sessions[workerId] = {
+        ...(d.sessions[workerId] ?? currentEpisode),
+        settleCount: Math.max(1, (d.sessions[workerId]?.settleCount ?? currentEpisode.settleCount) + 1),
+        promotedAt: nowIso,
+        lastHandledRunToken: runToken,
+        updatedAt: nowIso,
+      };
+      if (!d.signals[sigId] && lane.leaderSessionId) {
+        d.signals[sigId] = {
+          id: sigId,
+          laneId: lane.id,
+          sessionId: workerId,
+          stageId,
+          attempt,
+          runToken,
+          kind: "stalled",
+          detail: {
+            nudgedAt: d.sessions[workerId]!.nudgeAttemptedAt,
+            ...(snippet ? { snippet: snippet.slice(0, 400) } : {}),
+          },
+          createdAt: nowIso,
+          target: { type: "leader", sessionId: lane.leaderSessionId },
+        };
+      }
+      d.lanes[lane.id] = { lastActivityAt: nowMs };
+    });
+    recordDiagnosticEvent({ area: "session", level: "warning", action: "factory_guard_promote", summary: `Promoted stalled Factory node ${workerTitle} to leader`, sessionId: workerId });
+    await this.#deliverSignal(sigId, lane, workerTitle);
+  }
+
+  async #evaluateLeader(laneId: string, leaderId: string, runToken: string, reason: "settled" | "exited"): Promise<void> {
+    const state = await this.#deps.store.read();
+    const lane = state.lanes.find((l) => l.id === laneId);
+    if (!lane || lane.status !== "running" || !lane.currentStageId) return;
+    const stageId = lane.currentStageId;
+    const attempt = currentAttemptOf(lane, stageId);
+    const records = await this.#deps.registry();
+    const childrenByParent = buildChildrenIndex(records);
+
+    const doc = await this.#deps.guardStore.read();
+    const episode = doc.sessions[leaderId];
+    if (episode && episode.lastHandledRunToken === runToken) return;
+
+    const nowIso = this.#now().toISOString();
+    const nowMs = this.#now().getTime();
+
+    // 1. Leader runtime crashed mid-run → Tier-3 card immediately.
+    if (reason === "exited") {
+      await this.#deps.guardStore.update((d) => {
+        d.sessions[leaderId] = {
+          ...(d.sessions[leaderId] ?? {
+            sessionId: leaderId,
+            laneId: lane.id,
+            role: "leader",
+            stageId,
+            attempt,
+            settleCount: 1,
+          }),
+          promotedAt: nowIso,
+          lastHandledRunToken: runToken,
+          updatedAt: nowIso,
+        };
+      });
+      await this.#raiseWedgedLeaderCard(lane, stageId, `Lane leader session ${leaderId} exited unexpectedly during stage "${stageId}", attempt ${attempt}.`);
+      return;
+    }
+
+    // 2. Leader committed a verdict in this run.
+    if (episode?.terminal && episode.terminal.runToken === runToken && episode.terminal.kind === "verdict") {
+      await this.#deps.guardStore.update((d) => {
+        const s = d.sessions[leaderId];
+        if (s) {
+          s.lastHandledRunToken = runToken;
+          s.updatedAt = nowIso;
+        }
+        d.lanes[lane.id] = { lastActivityAt: nowMs };
+      });
+      // If the lane is still running with nothing active (e.g. next stage brief failed to deliver), retry re-entry once.
+      if (!this.#hasActiveWork(leaderId, childrenByParent) && !ACTIVE_SESSION_STATUSES.has(this.#deps.statusOf(leaderId))) {
+        const moved = episode.stageId !== stageId || episode.attempt !== attempt;
+        if (moved && this.#engine) {
+          const entry = await this.#engine.enterLane(lane.id, { reason: "guard" }).catch(() => ({ prompted: false }));
+          if (!entry.prompted) {
+            await this.#raiseWedgedLeaderCard(lane, stageId, `Lane "${lane.title}" moved to stage "${stageId}", attempt ${attempt}, but the next brief could not be delivered to leader ${leaderId}.`);
+          }
+        }
+      }
+      return;
+    }
+
+    // 3. Legitimately idle while worker, helper, Arena candidate, or shepherd watcher is running.
+    if (this.#hasActiveWork(leaderId, childrenByParent)) {
+      await this.#deps.guardStore.update((d) => {
+        d.lanes[lane.id] = { lastActivityAt: nowMs };
+      });
+      return;
+    }
+
+    const currentEpisode: GuardSessionState = (episode && episode.stageId === stageId && episode.attempt === attempt)
+      ? episode
+      : {
+          sessionId: leaderId,
+          laneId: lane.id,
+          role: "leader",
+          stageId,
+          attempt,
+          settleCount: 0,
+          updatedAt: nowIso,
+        };
+
+    // 4. First unhandled settle → 1 leader nudge.
+    if (currentEpisode.settleCount === 0 && !currentEpisode.nudgeAttemptedAt) {
+      await this.#deps.guardStore.update((d) => {
+        d.sessions[leaderId] = {
+          ...currentEpisode,
+          settleCount: 1,
+          nudgeAttemptedAt: nowIso,
+          lastHandledRunToken: runToken,
+          updatedAt: nowIso,
+        };
+        d.lanes[lane.id] = { lastActivityAt: nowMs };
+      });
+      const delivered = await this.#deps.deliver(leaderId, leaderNudgeText(lane, stageId, attempt)).then(() => true, () => false);
+      if (delivered) {
+        recordDiagnosticEvent({ area: "session", level: "info", action: "factory_guard_nudge", summary: `Nudged idle Factory leader for lane ${lane.id}`, sessionId: leaderId });
+        await this.#deps.guardStore.update((d) => {
+          const s = d.sessions[leaderId];
+          if (s) s.nudgeDeliveredAt = this.#now().toISOString();
+        });
+        return;
+      }
+    }
+
+    // 5. Second settle (or failed nudge) → deduped Tier-3 card.
+    if (currentEpisode.promotedAt) {
+      await this.#deps.guardStore.update((d) => {
+        const s = d.sessions[leaderId];
+        if (s) s.lastHandledRunToken = runToken;
+      });
+      return;
+    }
+
+    await this.#deps.guardStore.update((d) => {
+      d.sessions[leaderId] = {
+        ...(d.sessions[leaderId] ?? currentEpisode),
+        settleCount: Math.max(1, (d.sessions[leaderId]?.settleCount ?? currentEpisode.settleCount) + 1),
+        promotedAt: nowIso,
+        lastHandledRunToken: runToken,
+        updatedAt: nowIso,
+      };
+    });
+    await this.#raiseWedgedLeaderCard(
+      lane,
+      stageId,
+      `Lane "${lane.title}" leader settled twice at stage "${stageId}", attempt ${attempt}, with no active worker or watcher and no verdict recorded.`,
+    );
+  }
+
+  async #deliverSignal(sigId: string, lane: FactoryLane, workerTitle: string): Promise<void> {
+    const doc = await this.#deps.guardStore.read();
+    const signal = doc.signals[sigId];
+    if (!signal || signal.delivery?.deliveredAt) return;
+    if (signal.target.type !== "leader") return;
+
+    const outputDir = attemptOutputDir(this.#factoryDir, lane.id, signal.stageId, signal.attempt);
+    let text: string;
+    switch (signal.kind) {
+      case "done":
+        text = nodeDoneWakeText(
+          lane,
+          signal.stageId,
+          signal.attempt,
+          workerTitle,
+          signal.sessionId,
+          outputDir,
+          typeof signal.detail["summary"] === "string" ? signal.detail["summary"] : undefined,
+        );
+        break;
+      case "escalate":
+        text = nodeEscalationWakeText(lane, signal.stageId, signal.attempt, workerTitle, signal.sessionId, signal.detail);
+        break;
+      case "stalled":
+        text = nodeStalledWakeText(
+          lane,
+          signal.stageId,
+          signal.attempt,
+          workerTitle,
+          signal.sessionId,
+          typeof signal.detail["nudgedAt"] === "string" ? signal.detail["nudgedAt"] : undefined,
+          typeof signal.detail["snippet"] === "string" ? signal.detail["snippet"] : undefined,
+        );
+        break;
+      case "exited":
+      case "interrupted":
+        text = nodeExitedWakeText(lane, signal.stageId, signal.attempt, workerTitle, signal.sessionId, signal.kind);
+        break;
+      default:
+        return;
+    }
+
+    const messageId = signal.delivery?.messageId ?? randomUUID();
+    const attempts = (signal.delivery?.attempts ?? 0) + 1;
+    try {
+      await this.#deps.deliver(signal.target.sessionId, text);
+      recordDiagnosticEvent({ area: "session", level: "info", action: "factory_guard_wake", summary: `Woke leader for ${signal.kind} on lane ${lane.id}`, sessionId: signal.target.sessionId });
+      await this.#deps.guardStore.update((d) => {
+        const s = d.signals[sigId];
+        if (s) {
+          s.delivery = { messageId, attempts, deliveredAt: this.#now().toISOString() };
+        }
+      });
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : String(error);
+      await this.#deps.guardStore.update((d) => {
+        const s = d.signals[sigId];
+        if (s) s.delivery = { messageId, attempts, lastError: errMsg };
+      });
+      // Unreachable leader fallback: promote to one deduped Tier-3 card so a worker escalation/finish is never lost.
+      const headline = signal.kind === "escalate"
+        ? "Worker escalation could not reach the Lane Leader"
+        : "Lane stalled";
+      const detail = `Lane "${lane.title}" node worker "${workerTitle}" (${signal.sessionId}) reported "${signal.kind}" at stage "${signal.stageId}", attempt ${signal.attempt}, but the Lane Leader could not be reached (${errMsg}).`;
+      const cardId = await this.#raiseTier3Card(lane, signal.stageId, headline, detail);
+      if (cardId) {
+        await this.#deps.guardStore.update((d) => {
+          const s = d.signals[sigId];
+          if (s) s.delivery = { messageId, attempts, deliveredAt: this.#now().toISOString(), cardId, lastError: errMsg };
+        });
+      }
+    }
+  }
+
+  async #raiseWedgedLeaderCard(lane: FactoryLane, stageId: string, detail: string): Promise<string | undefined> {
+    return this.#raiseTier3Card(lane, stageId, "Lane stalled", detail);
+  }
+
+  async #raiseTier3Card(lane: FactoryLane, stageId: string, headline: string, detail: string): Promise<string | undefined> {
+    const fresh = await this.#deps.store.read();
+    const currentLane = fresh.lanes.find((l) => l.id === lane.id);
+    if (!currentLane || currentLane.status !== "running") return undefined;
+    const already = fresh.decisions.find((d) => d.laneId === lane.id && d.status === "open" && d.impact.headline === headline);
+    if (already) return already.id;
+    const decision = await this.#deps.store.raiseDecision({
+      laneId: lane.id,
+      stageId,
+      kind: "escalation",
+      priority: 10,
+      impact: { headline, detail },
+      options: [
+        { id: "retry", label: "Retry the stage", recommended: true, description: "Re-enter the leader with the current stage's brief." },
+        { id: "abort", label: "Close the lane", description: "Stop the lane and dismiss its open cards." },
+      ],
+      recommendation: "Inspect the leader's conversation, then retry the stage.",
+      freeText: true,
+    }).catch(() => undefined);
+    if (decision) {
+      recordDiagnosticEvent({ area: "session", level: "warning", action: "factory_guard_card", summary: `Raised Tier-3 card "${headline}" for lane ${lane.id}`, sessionId: lane.leaderSessionId });
+    }
+    return decision?.id;
+  }
+
+  /** Startup reconciliation: deliver undelivered signals, wake for interrupted workers, and evaluate idle sessions. */
+  async reconcile(): Promise<void> {
+    if (!(await this.#previewOn())) return;
+    const state = await this.#deps.store.read();
+    const records = await this.#deps.registry();
+    const activeLaneIds = new Set(state.lanes.filter((l) => !isTerminalLaneStatus(l.status)).map((l) => l.id));
+    const existingSessionIds = new Set(records.map((r) => r.id));
+    await this.#deps.guardStore.prune(activeLaneIds, existingSessionIds);
+
+    const doc = await this.#deps.guardStore.read();
+    const byId = new Map(records.map((r) => [r.id, r]));
+
+    for (const lane of state.lanes) {
+      if (lane.status !== "running" || !lane.currentStageId) continue;
+      await this.#serializeLane(lane.id, async () => {
+        // 1. Deliver any undelivered persisted signals for this lane.
+        const pending = Object.values(doc.signals).filter((s) => s.laneId === lane.id && !s.delivery?.deliveredAt);
+        for (const sig of pending) {
+          const workerTitle = byId.get(sig.sessionId)?.title || sig.sessionId;
+          await this.#deliverSignal(sig.id, lane, workerTitle);
+        }
+
+        const stageId = lane.currentStageId!;
+        const attempt = currentAttemptOf(lane, stageId);
+        const eng = doc.engagements[lane.id];
+        const workers = eng && eng.stageId === stageId && eng.attempt === attempt ? Object.keys(eng.workers) : [];
+
+        // 2. Engaged workers interrupted on boot or sitting idle.
+        for (const workerId of workers) {
+          const rec = byId.get(workerId);
+          if (!rec) continue;
+          if (rec.subagent?.status === "interrupted") {
+            const sigId = signalKey(lane.id, workerId, stageId, attempt, "reconcile-interrupted", "interrupted");
+            await this.#deps.guardStore.update((d) => {
+              if (!d.signals[sigId] && lane.leaderSessionId) {
+                d.signals[sigId] = {
+                  id: sigId,
+                  laneId: lane.id,
+                  sessionId: workerId,
+                  stageId,
+                  attempt,
+                  kind: "interrupted",
+                  detail: {},
+                  createdAt: this.#now().toISOString(),
+                  target: { type: "leader", sessionId: lane.leaderSessionId },
+                };
+              }
+            });
+            await this.#deliverSignal(sigId, lane, rec.title || workerId);
+            continue;
+          }
+          if (!ACTIVE_SESSION_STATUSES.has(this.#deps.statusOf(workerId))) {
+            await this.#evaluateNode(lane.id, workerId, `reconcile:${this.#now().toISOString()}`, "settled");
+          }
+        }
+
+        // 3. Idle leader with nothing active in its tree.
+        if (lane.leaderSessionId && !ACTIVE_SESSION_STATUSES.has(this.#deps.statusOf(lane.leaderSessionId))) {
+          await this.#evaluateLeader(lane.id, lane.leaderSessionId, `reconcile:${this.#now().toISOString()}`, "settled");
+        }
+      });
+    }
+  }
+
+  /** Long safety-net sweep for genuinely wedged runtimes or lost events. */
+  async checkSafetyNet(): Promise<FactorySafetyNetOutcome[]> {
+    if (!(await this.#previewOn())) return [];
+    const state = await this.#deps.store.read();
+    const records = await this.#deps.registry();
+    const childrenByParent = buildChildrenIndex(records);
+    const doc = await this.#deps.guardStore.read();
+    const nowMs = this.#now().getTime();
+    const wedgedCutoffMs = nowMs - this.#safetyNetMs;
+    const outcomes: FactorySafetyNetOutcome[] = [];
+
+    for (const lane of state.lanes) {
+      if (lane.status !== "running" || !lane.currentStageId || !lane.leaderSessionId) continue;
+      const leaderId = lane.leaderSessionId;
+      const leaderStatus = this.#deps.statusOf(leaderId);
+      const leaderLive = ACTIVE_SESSION_STATUSES.has(leaderStatus) && !this.#isWedged(leaderId, wedgedCutoffMs);
+      const treeLive = leaderLive || this.#hasActiveWork(leaderId, childrenByParent, wedgedCutoffMs);
+      if (treeLive) {
+        await this.#deps.guardStore.update((d) => {
+          d.lanes[lane.id] = { lastActivityAt: nowMs };
+        });
+        continue;
+      }
+
+      const updatedMs = Date.parse(lane.updatedAt);
+      const createdMs = Date.parse(lane.createdAt);
+      const storedActivity = doc.lanes[lane.id]?.lastActivityAt ?? 0;
+      const baseline = Math.max(
+        Number.isFinite(updatedMs) ? updatedMs : 0,
+        Number.isFinite(createdMs) ? createdMs : 0,
+        storedActivity,
+      );
+      if (nowMs - baseline < this.#safetyNetMs) continue;
+
+      const laneState = doc.lanes[lane.id];
+      const stageId = lane.currentStageId;
+      const attempt = currentAttemptOf(lane, stageId);
+
+      if (!laneState?.lastSafetyWakeAt || laneState.lastSafetyWakeAt < baseline) {
+        const prompted = await this.#deps.deliver(leaderId, leaderNudgeText(lane, stageId, attempt)).then(() => true, () => false);
+        await this.#deps.guardStore.update((d) => {
+          d.lanes[lane.id] = { ...(d.lanes[lane.id] ?? { lastActivityAt: baseline }), lastSafetyWakeAt: nowMs };
+        });
+        recordDiagnosticEvent({ area: "session", level: "warning", action: "factory_guard_safety_net", summary: `Safety-net nudge for lane ${lane.id}`, sessionId: leaderId });
+        outcomes.push({ laneId: lane.id, action: "nudged", prompted });
+        continue;
+      }
+
+      if (nowMs - laneState.lastSafetyWakeAt < this.#safetyNetMs) continue;
+      const decisionId = await this.#raiseWedgedLeaderCard(
+        lane,
+        stageId,
+        `Lane "${lane.title}" had no live non-wedged activity for ${Math.round((nowMs - baseline) / 60_000)} minutes at stage "${stageId}", attempt ${attempt} (safety net).`,
+      );
+      if (decisionId) {
+        await this.#deps.guardStore.update((d) => {
+          d.lanes[lane.id] = { ...(d.lanes[lane.id] ?? { lastActivityAt: baseline }), lastSafetyCardAt: nowMs };
+        });
+        outcomes.push({ laneId: lane.id, action: "escalated", decisionId });
+      }
+    }
+    return outcomes;
+  }
+}
