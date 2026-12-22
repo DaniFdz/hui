@@ -265,6 +265,20 @@
 .sessions-filter-popover__segment { display: flex; flex-wrap: wrap; width: 100%; }
 .sessions-filter-popover__segment > .settings-segmented__btn { flex: 1 1 auto; justify-content: center; padding: 0 6px; }
 .sessions-filter-popover__reset { justify-self: end; }
+/* The group checkboxes: a scrolling list of labelled rows, each with the rows it matches, so a long registry keeps the
+   panel inside a phone's height and Reset filters reachable. */
+.sessions-filter-popover__groups { display: grid; gap: 2px; max-height: 180px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.sessions-filter-popover__group { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.sessions-filter-popover__group-choice { display: flex; align-items: center; gap: 6px; min-width: 0; cursor: pointer; }
+.sessions-filter-popover__group-choice input { flex: none; width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
+.sessions-filter-popover__group-label { overflow: hidden; color: var(--text); font-size: var(--control-ui-text-sm); text-overflow: ellipsis; white-space: nowrap; }
+.sessions-filter-popover__group-count { color: var(--muted); font-family: var(--mono); font-size: var(--control-ui-text-xs); font-variant-numeric: tabular-nums; }
+
+/* A sortable column header is a button inside its th: the reference draws the arrow, and the th's own muted colour
+   carries the label until the column is active or hovered. */
+.sessions-table .data-table-sort-button { color: inherit; font: inherit; cursor: pointer; }
+.sessions-table .data-table-sort-button:hover { color: var(--text); }
+.sessions-table .data-table-sort-button:focus-visible { border-radius: 4px; outline: 2px solid var(--ring); outline-offset: 2px; }
 
 /* Settings on narrow screens uses the shell's shared navigation drawer; only its main content padding changes. */
 @media (max-width: 900px), (max-width: 932px) and (max-height: 500px) and (orientation: landscape) {

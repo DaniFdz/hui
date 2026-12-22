@@ -2160,7 +2160,35 @@ persists process ids or resource telemetry, and cold sessions have no invented
 runtime cost.
 
 The Sessions page is the one place for the session registry; Settings has no
-Sessions area, and its old link opens the page. The page's transcript search
+Sessions area, and its old link opens the page. Its table opens sorted by
+**Updated**, newest first, and its six data columns — Key, Runtime, Status,
+Updated, Memory and Startup — are sort buttons: a click sorts by that column in
+its own first direction (newest, largest and slowest first for Updated, Memory
+and Startup; A→Z for Key, Runtime and Status), a second click reverses it, the
+active column shows its arrow and its `th` carries `aria-sort`, and ties break on
+the session id. A column sort always puts pinned rows first, and a row with no
+value for the sorted column (Memory `—`, Startup `—` or `Measuring…`) stays last
+in both directions. Status sorts by one shared urgency ranking
+(`childStatusRank`: running, waiting, error, idle, starting, reconnecting,
+disconnected). Grouped views keep their sections in the order of their first row
+after sorting. The **Filters** popover narrows by Status, by Group by (None,
+Group, Project), by a group checkbox list of every group the registry holds —
+labelled through `sessionGroupLabel`, ungrouped last, each with the count of rows
+it matches after search, state and status, and a checked group that matches
+nothing stays listed so it can be unchecked — and by **Sort**, a single choice
+between **Column headers** and **Registry order**. Registry order renders the
+registry's own row order as it is, pinned rows included and ungrouped last, with
+no column active and no direction arrow; a header click returns to that column.
+An empty group selection keeps every group, and a group filter is view-only: the
+bulk bar, the delete dialog and the runtime summary keep reading the unfiltered
+registry, so a hidden selected row is neither counted nor deleted and shows
+checked again when it comes back. **Reset filters** is enabled once anything
+differs from the defaults and restores all of it — Updated descending, every
+group, status Any, Group by None and the All state segment. The page's reading
+state (state segment, status, group by, group filter and sort) is browser-local:
+it is kept in `localStorage` under `hui.sessions-page-options` through a pure
+normalizer that tolerates missing or corrupt JSON, unknown values and an
+unavailable storage, like the sidebar's own preferences. The page's transcript search
 finds the sessions whose user or assistant messages contain a text, reading
 each conversation where it is stored (the gateway's Durable store, a PI file
 or the connected remote worker that runs it) without starting a runtime. A host that

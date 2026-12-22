@@ -2,29 +2,52 @@
  * Presentation adapted from OpenClaw Control UI v2026.9.5.
  * Copyright (c) 2026 OpenClaw Foundation, used under the MIT License.
  * HUI retains ownership of session data and actions.
+ *
+ * The Sessions page owns its table projection: the search, state, status and group filters, the column sort with the
+ * registry-order choice, the grouping of rows into sections and the browser-local reading state in
+ * `lib/session/sessions-page-options.ts`.
  */
 import { html, nothing, type TemplateResult } from "lit";
 import { icons } from "../lib/icons.ts";
 import { navigationPath } from "../lib/navigation.ts";
-import { type SessionGroup, type SessionSearchResult, type SessionStatus, type SessionView } from "../api/sessions.ts";
+import { type SessionGroup, type SessionSearchResult, type SessionView } from "../api/sessions.ts";
 import { sessionGroupLabel } from "../lib/session/sessions.ts";
+import { childStatusRank } from "../lib/session/sidebar-sessions.ts";
+import {
+  DEFAULT_SESSIONS_PAGE_OPTIONS,
+  SESSIONS_SORT_FIRST_DIRECTION,
+  type SessionsPageGroupBy,
+  type SessionsPageState,
+  type SessionsPageStatus,
+  type SessionsSort,
+  type SessionsSortKey,
+} from "../lib/session/sessions-page-options.ts";
 import { loadViewAssets } from "../lib/view-assets.ts";
 
 loadViewAssets(() => import("../styles/openclaw-workspaces.css"));
 
-export type SessionsPageState = "all" | "active" | "archived";
+export type { SessionsPageState, SessionsSort, SessionsSortKey } from "../lib/session/sessions-page-options.ts";
 
 /** Browser-only reading options for the Sessions table; the registry is unchanged. */
 export type SessionsPageFilters = {
-  status: "all" | Exclude<SessionStatus, "starting">;
-  groupBy: "none" | "group" | "project";
+  status: SessionsPageStatus;
+  groupBy: SessionsPageGroupBy;
+  /** Registry group labels to keep; an empty list drops nothing. */
+  groups: readonly string[];
+  sort: SessionsSort;
 };
 
-export const DEFAULT_SESSIONS_PAGE_FILTERS: Readonly<SessionsPageFilters> = { status: "all", groupBy: "none" };
+export const DEFAULT_SESSIONS_PAGE_FILTERS: Readonly<SessionsPageFilters> = {
+  status: DEFAULT_SESSIONS_PAGE_OPTIONS.status,
+  groupBy: DEFAULT_SESSIONS_PAGE_OPTIONS.groupBy,
+  groups: DEFAULT_SESSIONS_PAGE_OPTIONS.groups,
+  sort: DEFAULT_SESSIONS_PAGE_OPTIONS.sort,
+};
 
 const STATE_OPTIONS = [["all", "All"], ["active", "Active"], ["archived", "Archived"]] as const;
 const STATUS_OPTIONS = [["all", "Any"], ["running", "Running"], ["waiting", "Waiting"], ["idle", "Idle"], ["error", "Error"], ["reconnecting", "Reconnecting"], ["disconnected", "Disconnected"]] as const;
 const GROUP_OPTIONS = [["none", "None"], ["group", "Group"], ["project", "Project"]] as const;
+const SORT_OPTIONS = [["column", "Column headers"], ["registry", "Registry order"]] as const;
 
 /** The transcript search box and the outcome of the last search it ran. */
 export type TranscriptSearchState = {
@@ -71,36 +94,90 @@ function statusMatches(session: SessionView, status: SessionsPageFilters["status
   return status === "running" ? session.status === "running" || session.status === "starting" : session.status === status;
 }
 
+export type SessionRow = { group: string; session: SessionView };
+
+/** Rows the page shows: search, state, status and the group filter, in registry order. */
 export function matchingSessions(
   groups: readonly SessionGroup[],
   query: string,
   state: SessionsPageState = "all",
   status: SessionsPageFilters["status"] = "all",
-): Array<{ group: string; session: SessionView }> {
+  labels: readonly string[] = [],
+): SessionRow[] {
   const needle = query.trim().toLocaleLowerCase();
-  return groups.flatMap((group) =>
-    group.sessions
-      .filter((session) =>
-        (state === "all" || Boolean(session.archived) === (state === "archived")) &&
-        statusMatches(session, status) &&
-        (!needle || `${session.title} ${session.cwd} ${session.tool} ${group.label} ${sessionGroupLabel(group.label)}`
-          .toLocaleLowerCase()
-          .includes(needle)),
-      )
-      .map((session) => ({ group: group.label, session })),
-  );
+  return groups
+    .filter((group) => labels.length === 0 || labels.includes(group.label))
+    .flatMap((group) =>
+      group.sessions
+        .filter((session) =>
+          (state === "all" || Boolean(session.archived) === (state === "archived")) &&
+          statusMatches(session, status) &&
+          (!needle || `${session.title} ${session.cwd} ${session.tool} ${group.label} ${sessionGroupLabel(group.label)}`
+            .toLocaleLowerCase()
+            .includes(needle)),
+        )
+        .map((session) => ({ group: group.label, session })),
+    );
+}
+
+/** The group filter after one checkbox changes. */
+export function toggleGroupFilter(groups: readonly string[], label: string, checked: boolean): string[] {
+  const next = new Set(groups);
+  if (checked) next.add(label);
+  else next.delete(label);
+  return [...next];
+}
+
+/** What a column sorts by, or undefined for the cells the table draws as `—` or `Measuring…`. */
+function sortValue(session: SessionView, key: SessionsSortKey): string | number | undefined {
+  switch (key) {
+    case "title": return session.title || undefined;
+    case "tool": return session.tool || undefined;
+    case "status": return childStatusRank(session.status);
+    case "updated": return session.updatedAt || undefined;
+    case "memory": {
+      const bytes = session.runtime?.memoryBytes;
+      return bytes === undefined || !Number.isFinite(bytes) || bytes < 0 ? undefined : bytes;
+    }
+    case "startup": {
+      const milliseconds = session.runtime?.bootDurationMs;
+      return session.status === "starting" || milliseconds === undefined || !Number.isFinite(milliseconds) ? undefined : milliseconds;
+    }
+  }
+}
+
+/** The table's row order. A column sort hoists pinned rows, keeps rows with no value for that column last in both
+ * directions and breaks ties on the session id; `registry` keeps the registry's own order, pinned rows included. */
+export function sortSessionRows(rows: readonly SessionRow[], sort: SessionsSort): SessionRow[] {
+  if (sort.by === "registry") return [...rows];
+  const key = sort.by;
+  const direction = sort.dir === "asc" ? 1 : -1;
+  return rows.toSorted((a, b) => {
+    if (Boolean(a.session.pinned) !== Boolean(b.session.pinned)) return a.session.pinned ? -1 : 1;
+    const left = sortValue(a.session, key);
+    const right = sortValue(b.session, key);
+    if (left === undefined || right === undefined) {
+      if (left !== right) return left === undefined ? 1 : -1;
+    } else {
+      const order = typeof left === "number" && typeof right === "number"
+        ? left - right
+        : String(left).localeCompare(String(right));
+      if (order !== 0) return order * direction;
+    }
+    return a.session.id.localeCompare(b.session.id);
+  });
 }
 
 export type SessionRowGroup = {
   key: string;
   label: string;
   title?: string;
-  rows: Array<{ group: string; session: SessionView }>;
+  rows: SessionRow[];
 };
 
 /** Table sections in first-seen order, or undefined for a flat table. */
 export function groupSessionRows(
-  rows: ReadonlyArray<{ group: string; session: SessionView }>,
+  rows: readonly SessionRow[],
   groupBy: SessionsPageFilters["groupBy"],
 ): SessionRowGroup[] | undefined {
   if (groupBy === "none") return undefined;
@@ -255,8 +332,16 @@ function groupRow(section: SessionRowGroup): TemplateResult {
   </tr>`;
 }
 
-function visibleRows(props: SessionsPageProps) {
-  return props.loading || props.error ? [] : matchingSessions(props.groups, props.query, props.state, props.filters.status);
+function visibleRows(props: SessionsPageProps): SessionRow[] {
+  return props.loading || props.error ? [] : sortedRows(props);
+}
+
+/** Every row the table draws, filtered and then ordered by the chosen sort. */
+function sortedRows(props: SessionsPageProps): SessionRow[] {
+  return sortSessionRows(
+    matchingSessions(props.groups, props.query, props.state, props.filters.status, props.filters.groups),
+    props.filters.sort,
+  );
 }
 
 function deleteDialog(props: SessionsPageProps, ids: readonly string[]): TemplateResult | typeof nothing {
@@ -294,13 +379,14 @@ function body(props: SessionsPageProps): TemplateResult {
   if (props.error) {
     return emptyRow(props.error, "The registry could not be loaded.", "alert");
   }
-  const rows = matchingSessions(props.groups, props.query, props.state, props.filters.status);
+  const rows = sortedRows(props);
   if (rows.length === 0) {
-    const filtered = Boolean(props.query.trim()) || props.state !== "all" || props.filters.status !== "all";
+    const filtered = Boolean(props.query.trim()) || props.state !== "all" || props.filters.status !== "all"
+      || props.filters.groups.length > 0;
     return emptyRow(
       filtered ? "No matching sessions" : "No sessions yet",
       filtered
-        ? "Try another search, state or status filter."
+        ? "Try another search, state, group or status filter."
         : "Create a PI session to start working.",
       "status",
     );
@@ -374,9 +460,57 @@ function filterSegment<Value extends string>(
   </div>`;
 }
 
+/** The Sort choice: header sorting stays the default, and Registry order brings the registry's own order back. */
+function sortChoice(props: SessionsPageProps): TemplateResult {
+  const { filters } = props;
+  return filterSegment<"column" | "registry">(
+    "Sort",
+    filters.sort.by === "registry" ? "registry" : "column",
+    SORT_OPTIONS,
+    (choice) => props.onFilters({
+      ...filters,
+      sort: choice === "registry" ? { by: "registry", dir: "desc" } : { ...DEFAULT_SESSIONS_PAGE_FILTERS.sort },
+    }),
+  );
+}
+
+/** Every group the registry holds, ungrouped last, each with the rows it matches after search, state and status. */
+function groupFilter(props: SessionsPageProps): TemplateResult | typeof nothing {
+  const { filters } = props;
+  const labels = [...new Set([...props.groups.map((group) => group.label), ...filters.groups])]
+    .toSorted((a, b) => Number(a === "ungrouped") - Number(b === "ungrouped"));
+  if (labels.length === 0) return nothing;
+  const counts = new Map<string, number>();
+  for (const row of matchingSessions(props.groups, props.query, props.state, filters.status)) {
+    counts.set(row.group, (counts.get(row.group) ?? 0) + 1);
+  }
+  return html`<div class="sessions-filter-popover__field">
+    <span class="session-groupby__label">Groups</span>
+    <ul class="sessions-filter-popover__groups">
+      ${labels.map((label) => html`
+        <li class="sessions-filter-popover__group">
+          <label class="sessions-filter-popover__group-choice">
+            <input type="checkbox" aria-label=${`Group ${sessionGroupLabel(label)} (${counts.get(label) ?? 0})`}
+              .checked=${filters.groups.includes(label)}
+              @change=${(event: Event) => props.onFilters({
+                ...filters,
+                groups: toggleGroupFilter(filters.groups, label, (event.target as HTMLInputElement).checked),
+              })} />
+            <span class="sessions-filter-popover__group-label">${sessionGroupLabel(label)}</span>
+          </label>
+          <span class="sessions-filter-popover__group-count">${counts.get(label) ?? 0}</span>
+        </li>`)}
+    </ul>
+  </div>`;
+}
+
 function filtersPopover(props: SessionsPageProps): TemplateResult {
   const { filters } = props;
-  const changed = filters.status !== DEFAULT_SESSIONS_PAGE_FILTERS.status || filters.groupBy !== DEFAULT_SESSIONS_PAGE_FILTERS.groupBy;
+  const changed = filters.status !== DEFAULT_SESSIONS_PAGE_FILTERS.status || filters.groupBy !== DEFAULT_SESSIONS_PAGE_FILTERS.groupBy
+    || filters.groups.length > 0 || filters.sort.by !== DEFAULT_SESSIONS_PAGE_FILTERS.sort.by
+    || filters.sort.dir !== DEFAULT_SESSIONS_PAGE_FILTERS.sort.dir;
+  // Reset filters restores the whole reading state, the state segment included.
+  const resettable = changed || props.state !== "all";
   const setExpanded = (event: Event, open: boolean) =>
     (event.currentTarget as Element).previousElementSibling?.setAttribute("aria-expanded", String(open));
   return html`
@@ -386,14 +520,40 @@ function filtersPopover(props: SessionsPageProps): TemplateResult {
       aria-haspopup="dialog" aria-expanded="false">${icons.filter}</button>
     <wa-popover class="sessions-filter-popover" for="sessions-filter-popover-trigger" placement="bottom-end" without-arrow
       @wa-show=${(event: Event) => setExpanded(event, true)} @wa-hide=${(event: Event) => setExpanded(event, false)}>
-      <div class="sessions-filter-popover__panel" role="group" aria-label="Session filters">
+      <div class="sessions-filter-popover__panel" role="group" aria-label="Session filters" data-testid="sessions-filter-panel">
         ${filterSegment("Status", filters.status, STATUS_OPTIONS, (status) => props.onFilters({ ...filters, status }))}
         ${filterSegment("Group by", filters.groupBy, GROUP_OPTIONS, (groupBy) => props.onFilters({ ...filters, groupBy }))}
-        <button type="button" class="btn btn--sm sessions-filter-popover__reset" ?disabled=${!changed}
-          @click=${() => props.onFilters({ ...DEFAULT_SESSIONS_PAGE_FILTERS })}>Reset filters</button>
+        ${sortChoice(props)}
+        ${groupFilter(props)}
+        <button type="button" class="btn btn--sm sessions-filter-popover__reset" ?disabled=${!resettable}
+          @click=${() => {
+            props.onState("all");
+            props.onFilters({ ...DEFAULT_SESSIONS_PAGE_FILTERS });
+          }}>Reset filters</button>
       </div>
     </wa-popover>
   `;
+}
+
+/** The sort a header click asks for: the column's first direction, or the other one when it is already active. */
+export function nextColumnSort(sort: SessionsSort, key: SessionsSortKey): SessionsSort {
+  return sort.by === key
+    ? { by: key, dir: sort.dir === "asc" ? "desc" : "asc" }
+    : { by: key, dir: SESSIONS_SORT_FIRST_DIRECTION[key] };
+}
+
+/** A sortable column header: the whole header is a button, the th carries `aria-sort` and the active column its arrow. */
+function sortableHeader(label: string, key: SessionsSortKey, props: SessionsPageProps, className?: string): TemplateResult {
+  const { sort } = props.filters;
+  const active = sort.by === key;
+  return html`<th data-sortable data-sort-dir=${active ? sort.dir : nothing}
+    class=${className ?? nothing} aria-sort=${active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
+    <button type="button" class="data-table-sort-button" @click=${() => props.onFilters({ ...props.filters, sort: nextColumnSort(sort, key) })}>
+      ${label}${active
+        ? html`<span class="data-table-sort-icon" aria-hidden="true">${icons.arrowUp}</span>`
+        : nothing}
+    </button>
+  </th>`;
 }
 
 export function renderSessionsPage(props: SessionsPageProps): TemplateResult {
@@ -506,12 +666,12 @@ export function renderSessionsPage(props: SessionsPageProps): TemplateResult {
                         .checked=${visibleIds.length > 0 && selectedIds.length === visibleIds.length}
                         .indeterminate=${selectedIds.length > 0 && selectedIds.length < visibleIds.length}
                         @change=${(event: Event) => props.onSelect(visibleIds, (event.target as HTMLInputElement).checked)} /></th>
-                      <th class="data-table-key-col">Key</th>
-                      <th class="session-runtime-col">Runtime</th>
-                      <th class="session-status-col">Status</th>
-                      <th>Updated</th>
-                      <th class="session-memory-col">Memory</th>
-                      <th class="session-startup-col">Startup</th>
+                      ${sortableHeader("Key", "title", props, "data-table-key-col")}
+                      ${sortableHeader("Runtime", "tool", props, "session-runtime-col")}
+                      ${sortableHeader("Status", "status", props, "session-status-col")}
+                      ${sortableHeader("Updated", "updated", props)}
+                      ${sortableHeader("Memory", "memory", props, "session-memory-col")}
+                      ${sortableHeader("Startup", "startup", props, "session-startup-col")}
                       <th class="session-actions-col"><span class="sr-only">Actions</span></th>
                     </tr>
                   </thead>
