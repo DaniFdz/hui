@@ -270,9 +270,9 @@ A recorded artifact is drawn, and mirrored, without changing the ledger:
   a ledger screenshot with no staged `href` still mirrors by staging its `path`. Only a record made after the lane
   has a `leaderSessionId` has a conversation to mirror into, and the mirror covers each recorded artifact only while
   that conversation's own 30-artifact cap allows: a later mirror is skipped, never a failed or delayed ledger write.
-  The `factory-<artifact id>` prefix keeps a mirrored record apart from the ids a conversation normally chooses; a
-  conversation that explicitly picks the same `factory-<id>` id updates that record, since a conversation holds one
-  artifact per id. `FactoryStore` remains
+  The `factory-<artifact id>` prefix is reserved for the mirror — the conversation's `artifact` tool refuses to upsert
+  or remove a `factory-` id — and a record the store refuses as a duplicate (its URL or file the conversation already
+  shows) is skipped the same way and stays unmirrored. `FactoryStore` remains
   the source of truth, and the mirror adds no field to any payload.
 
 - **A caller cannot fake an attempt.** The ledger is the record of what is current: a call naming a stage that

@@ -123,4 +123,18 @@ test("agents publish, show inline and reference artifacts with live updates, and
   const reloadedList = screen.getByLabel("Conversation artifacts");
   await expect(reloadedList.getByTestId("artifact-card")).toHaveCount(3);
   await expect(reloadedList.getByText("Ready for review — all checks passing")).toBeVisible();
+
+  // The operator's removal is a tombstone: the agent cannot recreate the removed id.
+  await backToChat(screen);
+  const retriedReply = `E2E_SAY:${Buffer.from("Retried the removed id.", "utf8").toString("base64url")}`;
+  await hui.prompt(session, `${artifactCall({
+    action: "upsert",
+    id: "poc",
+    kind: "html",
+    title: "Interactive POC again",
+    content: "<div>Should not come back</div>",
+  })} ${retriedReply}`);
+  await expect(screen.getByText("Retried the removed id.")).toBeVisible();
+  const afterRetry = await hui.api<{ artifacts: Array<{ id: string }> }>("GET", `/__hui/sessions/${session.id}/artifacts`);
+  expect(afterRetry.artifacts.map(({ id }) => id)).not.toContain("poc");
 });

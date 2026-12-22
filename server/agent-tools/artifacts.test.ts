@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, test } from "vitest";
 import { ArtifactInputError, ArtifactNotFoundError, ArtifactStore } from "./artifacts.ts";
 import { huiToolDefinitions } from "../runtimes/hui-tools.ts";
-import { presentedMediaFromUrl, stagePresentedMedia, type PresentedMedia } from "./presented-media.ts";
+import { presentedMediaFromUrl, presentedMediaSha256, stagePresentedMedia, type PresentedMedia } from "./presented-media.ts";
 
 const SHOT_ID = "12345678-1234-4123-8123-123456789abc";
 
@@ -370,4 +370,239 @@ test("an unresolvable media url falls back to its path and refuses when it has n
   );
   assert.equal(resolveCalls, 2);
   assert.deepEqual(store.list("s2"), []);
+});
+
+test("a pr artifact requires a GitHub pull request URL and stores it canonical", async () => {
+  const store = new ArtifactStore();
+  for (const url of [
+    "https://example.com/org/repo/pull/42",
+    "https://github.com/org/repo/issues/42",
+    "https://github.com/org/repo",
+    "https://github.com/org/repo/pulls/42",
+    "https://gitlab.com/org/repo/-/merge_requests/42",
+    "https://github.com/org/repo/pull/not-a-number",
+  ]) {
+    await assert.rejects(
+      store.upsert("s1", { id: "pr", kind: "pr", title: "PR", url }, "/tmp"),
+      (error: unknown) => error instanceof ArtifactInputError && /GitHub pull request URL/u.test(error.message),
+      `${url} is refused as a pr`,
+    );
+  }
+  const created = await store.upsert("s1", {
+    id: "pr", kind: "pr", title: "PR", url: "http://www.github.com/Org/Repo/pull/42/files?w=1#diff",
+  }, "/tmp");
+  assert.equal(created.artifact.url, "https://github.com/Org/Repo/pull/42");
+  // link keeps any http(s) URL
+  const link = await store.upsert("s1", { id: "docs", kind: "link", title: "Docs", url: "https://example.com/design" }, "/tmp");
+  assert.equal(link.artifact.url, "https://example.com/design");
+});
+
+test("a mermaid artifact must start with a known diagram type after comments, directives and front matter", async () => {
+  const store = new ArtifactStore();
+  for (const content of ["flowchrt LR\n  A --> B", "just some prose", "%% only a comment\n"]) {
+    await assert.rejects(
+      store.upsert("s1", { id: "bad", kind: "mermaid", title: "Bad", content }, "/tmp"),
+      (error: unknown) => error instanceof ArtifactInputError && /known diagram type/u.test(error.message),
+      `"${content.split("\n")[0]}" is refused`,
+    );
+  }
+  const directive = await store.upsert("s1", {
+    id: "flow", kind: "mermaid", title: "Flow", content: "%%{init: {'theme': 'dark'}}%%\n%% note\nsequenceDiagram\n  A->>B: hi",
+  }, "/tmp");
+  assert.match(directive.artifact.content ?? "", /^%%\{init/u);
+  const front = await store.upsert("s1", {
+    id: "state", kind: "mermaid", title: "State", content: "---\ntitle: Status\n---\nstateDiagram-v2\n  [*] --> Ready",
+  }, "/tmp");
+  assert.match(front.artifact.content ?? "", /stateDiagram-v2/u);
+  const fenced = await store.upsert("s1", {
+    id: "classes", kind: "mermaid", title: "Classes", content: "```mermaid\nclassDiagram\n  class Artifact\n```",
+  }, "/tmp");
+  assert.equal(fenced.artifact.content, "classDiagram\n  class Artifact");
+});
+
+test("an existing id keeps its kind: naming another kind on upsert is refused", async () => {
+  const store = new ArtifactStore();
+  await store.upsert("s1", { id: "pr", kind: "pr", title: "PR #1", url: "https://github.com/org/repo/pull/1" }, "/tmp");
+  await assert.rejects(
+    store.upsert("s1", { id: "pr", kind: "markdown", title: "Note", content: "Body" }, "/tmp"),
+    (error: unknown) => error instanceof ArtifactInputError && /kind cannot change/u.test(error.message),
+  );
+  const edited = await store.upsert("s1", { id: "pr", kind: "pr", title: "PR #1 renamed" }, "/tmp");
+  assert.equal(edited.artifact.kind, "pr");
+  assert.equal(edited.artifact.url, "https://github.com/org/repo/pull/1");
+  assert.equal(edited.artifact.version, 2);
+});
+
+test("a second id may not repeat a live artifact's URL identity, and removal frees it again", async () => {
+  const store = new ArtifactStore();
+  await store.upsert("s1", { id: "pr", kind: "pr", title: "PR #42", url: "https://github.com/org/repo/pull/42" }, "/tmp");
+  await assert.rejects(
+    store.upsert("s1", { id: "pr-copy", kind: "link", title: "Same PR", url: "http://www.github.com/ORG/REPO/pull/42/files" }, "/tmp"),
+    (error: unknown) => error instanceof ArtifactInputError && /Artifact "pr" already shows this URL/u.test(error.message),
+  );
+  await assert.rejects(
+    store.upsert("s1", { id: "issue-copy", kind: "link", title: "Same item", url: "https://github.com/org/repo/issues/42" }, "/tmp"),
+    (error: unknown) => error instanceof ArtifactInputError && /Artifact "pr" already shows this URL/u.test(error.message),
+  );
+  // A different PR, a different link, and a matching link under the same id's edit are accepted
+  await store.upsert("s1", { id: "pr-2", kind: "pr", title: "PR #43", url: "https://github.com/org/repo/pull/43" }, "/tmp");
+  await store.upsert("s1", { id: "docs", kind: "link", title: "Docs", url: "https://example.com/guide" }, "/tmp");
+  await assert.rejects(
+    store.upsert("s1", { id: "docs-2", kind: "link", title: "Docs copy", url: "https://example.com/guide" }, "/tmp"),
+    (error: unknown) => error instanceof ArtifactInputError && /Artifact "docs" already shows this URL/u.test(error.message),
+  );
+  const edited = await store.upsert("s1", { id: "pr", title: "PR #42 renamed", url: "https://github.com/ORG/REPO/pull/42" }, "/tmp");
+  assert.equal(edited.artifact.url, "https://github.com/ORG/REPO/pull/42");
+  // Removing the artifact frees the URL for another id
+  await store.remove("s1", "pr");
+  await store.upsert("s1", { id: "pr-again", kind: "pr", title: "PR #42", url: "https://github.com/org/repo/pull/42" }, "/tmp");
+});
+
+test("a media file another artifact holds by SHA-256 is refused, and the hash is kept and reloaded", async () => {
+  const dir = await makeTempDir("hui-artifacts-sha-");
+  const file = join(dir, "artifacts.json");
+  const mediaRoot = join(dir, "media");
+  const workspace = join(dir, "workspace");
+  await mkdir(workspace, { recursive: true });
+  await writeFile(join(workspace, "one.png"), Buffer.from("same-bytes"));
+  await writeFile(join(workspace, "two.png"), Buffer.from("same-bytes"));
+  await writeFile(join(workspace, "other.png"), Buffer.from("other-bytes"));
+  const store = new ArtifactStore({
+    file,
+    stageMedia: (cwd, paths) => stagePresentedMedia(cwd, paths, mediaRoot),
+    resolveMedia: (url) => presentedMediaFromUrl(url, mediaRoot),
+    hashMedia: (media) => presentedMediaSha256(media.url, mediaRoot),
+  });
+
+  const first = await store.upsert("s1", { id: "shot", kind: "media", title: "Shot", path: "one.png" }, workspace);
+  assert.match(first.artifact.media?.sha256 ?? "", /^[0-9a-f]{64}$/u);
+
+  await assert.rejects(
+    store.upsert("s1", { id: "copy", kind: "media", title: "Copy", path: "two.png" }, workspace),
+    (error: unknown) => error instanceof ArtifactInputError && /Artifact "shot" already holds this file/u.test(error.message),
+  );
+  const other = await store.upsert("s1", { id: "other", kind: "media", title: "Other", path: "other.png" }, workspace);
+  assert.notEqual(other.artifact.media?.sha256, first.artifact.media?.sha256);
+
+  // Re-upserting the same id with the same file is an update, not a duplicate
+  const updated = await store.upsert("s1", { id: "shot", path: "one.png", summary: "Again" }, workspace);
+  assert.equal(updated.artifact.version, 2);
+  assert.equal(updated.artifact.media?.sha256, first.artifact.media?.sha256);
+
+  const reloaded = new ArtifactStore({ file, hashMedia: (media) => presentedMediaSha256(media.url, mediaRoot) });
+  await reloaded.initialize();
+  assert.equal(reloaded.get("s1", "shot").media?.sha256, first.artifact.media?.sha256);
+
+  // Passing the same staged copy under another id is refused too
+  await assert.rejects(
+    store.upsert("s1", { id: "same-copy", kind: "media", title: "Same copy", url: first.artifact.media!.url }, workspace),
+    (error: unknown) => error instanceof ArtifactInputError && /Artifact "shot" already holds this file/u.test(error.message),
+  );
+});
+
+test("a grandfathered media record without a hash is hashed from its staged copy on first compare", async () => {
+  const dir = await makeTempDir("hui-artifacts-sha-old-");
+  const file = join(dir, "artifacts.json");
+  const mediaRoot = join(dir, "media");
+  const workspace = join(dir, "workspace");
+  await mkdir(workspace, { recursive: true });
+  await writeFile(join(workspace, "old.png"), Buffer.from("same-bytes"));
+  await writeFile(join(workspace, "new.png"), Buffer.from("same-bytes"));
+  const [staged] = await stagePresentedMedia(workspace, ["old.png"], mediaRoot, () => SHOT_ID);
+  assert.ok(staged);
+  await writeFile(file, JSON.stringify({
+    version: 1,
+    sessions: {
+      s1: [{
+        id: "old", kind: "media", title: "Old shot", version: 1,
+        createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+        media: { id: SHOT_ID, name: "old.png", kind: "image", mimeType: "image/png", size: staged.size, url: staged.url },
+      }],
+    },
+  }));
+  const store = new ArtifactStore({
+    file,
+    stageMedia: (cwd, paths) => stagePresentedMedia(cwd, paths, mediaRoot),
+    resolveMedia: (url) => presentedMediaFromUrl(url, mediaRoot),
+    hashMedia: (media) => presentedMediaSha256(media.url, mediaRoot),
+  });
+  await store.initialize();
+  await assert.rejects(
+    store.upsert("s1", { id: "new", kind: "media", title: "New shot", path: "new.png" }, workspace),
+    (error: unknown) => error instanceof ArtifactInputError && /Artifact "old" already holds this file/u.test(error.message),
+  );
+  const edited = await store.upsert("s1", { id: "old", summary: "Still here" }, workspace);
+  assert.equal(edited.artifact.version, 2);
+  assert.equal(edited.artifact.media?.url, staged.url);
+});
+
+test("operator removal tombstones the id, agent removal does not, and tombstones persist and clear with the conversation", async () => {
+  const dir = await makeTempDir("hui-artifacts-tombstone-");
+  const file = join(dir, "artifacts.json");
+  const store = new ArtifactStore({ file });
+  await store.upsert("s1", { id: "note", kind: "markdown", title: "Note", content: "Body" }, "/tmp");
+  await store.remove("s1", "note", { tombstone: true });
+  await assert.rejects(
+    store.upsert("s1", { id: "note", kind: "markdown", title: "Note", content: "Body" }, "/tmp"),
+    (error: unknown) => error instanceof ArtifactInputError && /operator removed the artifact "note"/u.test(error.message),
+  );
+  const reloaded = new ArtifactStore({ file });
+  await reloaded.initialize();
+  await assert.rejects(
+    reloaded.upsert("s1", { id: "note", kind: "markdown", title: "Note", content: "Body" }, "/tmp"),
+    (error: unknown) => error instanceof ArtifactInputError && /operator removed the artifact/u.test(error.message),
+    "the tombstone survives a reload",
+  );
+  // A new id works, and the agent's own tool removal leaves no tombstone
+  await reloaded.upsert("s1", { id: "note-2", kind: "markdown", title: "Note", content: "Body" }, "/tmp");
+  await reloaded.tool("s1", { action: "remove", id: "note-2" }, "/tmp");
+  const recreated = await reloaded.upsert("s1", { id: "note-2", kind: "markdown", title: "Note again", content: "Body" }, "/tmp");
+  assert.equal(recreated.created, true);
+  // Deleting the conversation forgets its tombstones
+  await reloaded.forget(["s1"]);
+  const fresh = await reloaded.upsert("s1", { id: "note", kind: "markdown", title: "Note", content: "Body" }, "/tmp");
+  assert.equal(fresh.created, true);
+});
+
+test("the agent tool reserves factory- ids for the Factory mirror", async () => {
+  const store = new ArtifactStore();
+  await assert.rejects(
+    store.tool("s1", { action: "upsert", id: "factory-x", kind: "markdown", title: "Mirror copy", content: "Body" }, "/tmp"),
+    (error: unknown) => error instanceof ArtifactInputError && /Factory mirror/u.test(error.message),
+  );
+  // The mirror writes through the store directly; the agent may show it, not remove it
+  await store.upsert("s1", { id: "factory-x", kind: "markdown", title: "Mirror copy", content: "Body" }, "/tmp");
+  const shown = await store.tool("s1", { action: "show", id: "factory-x" }, "/tmp") as { status: string };
+  assert.equal(shown.status, "shown");
+  await assert.rejects(
+    store.tool("s1", { action: "remove", id: "factory-x" }, "/tmp"),
+    (error: unknown) => error instanceof ArtifactInputError && /Factory mirror/u.test(error.message),
+  );
+  assert.equal(store.get("s1", "factory-x").title, "Mirror copy");
+});
+
+test("stored records the new rules would refuse load as they are and only new upserts are validated", async () => {
+  const dir = await makeTempDir("hui-artifacts-grandfathered-");
+  const file = join(dir, "artifacts.json");
+  await writeFile(file, JSON.stringify({
+    version: 1,
+    sessions: {
+      s1: [
+        { id: "pr", kind: "pr", title: "Legacy PR", url: "https://example.com/not-a-pr", version: 1, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:01.000Z" },
+        { id: "pr2", kind: "pr", title: "Legacy duplicate", url: "https://example.com/not-a-pr", version: 1, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" },
+      ],
+    },
+  }));
+  const store = new ArtifactStore({ file });
+  await store.initialize();
+  assert.deepEqual(store.list("s1").map((each) => each.id), ["pr", "pr2"]);
+  // Editing a grandfathered record without changing its payload still works
+  const edited = await store.upsert("s1", { id: "pr", summary: "Kept" }, "/tmp");
+  assert.equal(edited.artifact.version, 2);
+  assert.equal(edited.artifact.url, "https://example.com/not-a-pr");
+  // A new artifact may not repeat the URL either
+  await assert.rejects(
+    store.upsert("s1", { id: "third", kind: "link", title: "Third", url: "https://example.com/not-a-pr" }, "/tmp"),
+    (error: unknown) => error instanceof ArtifactInputError && /already shows this URL/u.test(error.message),
+  );
 });

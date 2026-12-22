@@ -40,7 +40,7 @@ import type { SessionRecord } from "../sessions/sessions.ts";
 /** The bundled skills folder beside the source module; copied to `build/skills/` in an installed package. */
 export const BUNDLED_SKILL_ROOT = fileURLToPath(new URL("../../skills/", import.meta.url));
 
-/** The eight refusal codes the validated Factory tools publish (docs/factory-spec.md, "The four validated tools"). */
+/** The refusal codes the validated Factory tools publish (docs/factory-spec.md, "The validated tools"). */
 export const FACTORY_TOOL_REFUSAL_CODES = [
   "unknown_lane",
   "wrong_caller",
@@ -50,6 +50,9 @@ export const FACTORY_TOOL_REFUSAL_CODES = [
   "budget_spent",
   "artifact_outside_checkout",
   "tier_not_allowed",
+  "missing_evidence",
+  "evidence_outside_attempt",
+  "already_terminal",
 ] as const;
 
 /** A refusal code: the eight published ones, plus the two gateway-side validation refusals a malformed tool call gets. */
@@ -142,6 +145,11 @@ export function composeNodeBrief(input: ComposeNodeBriefInput): string {
     "- You do not decide the verdict: the Lane Leader judges your evidence and records advance, loop_back or escalate.",
     "- Work that belongs to a later lane goes in `followups`, not in this lane.",
     "- `state.yaml`'s lists are lists: write `[]` when a list has nothing in it, and `artifacts` and `memory_notes` are lists of strings. `blocked_by` is one line of text naming what blocked you, written only with `status: blocked` and omitted otherwise.",
+    "",
+    "## Completion contract",
+    `- When \`report.md\` and \`state.yaml\` are written, call \`factory_node_done { lane: "${lane.id}", stage: "${stage.id}", attempt: ${attempt.number}, summary }\` (it validates both files on disk) and end your turn immediately; the gateway wakes the Lane Leader when your run settles.`,
+    "- If you are blocked or need a decision, call `factory_escalate`: it routes to your Lane Leader first (never directly to the operator), then end your turn.",
+    "- Never end your turn without calling `factory_node_done` or `factory_escalate`: settling without either triggers one gateway nudge and then wakes the Lane Leader to inspect your transcript.",
   );
   return lines.join("\n");
 }
@@ -178,8 +186,8 @@ export function composeLeaderBrief(input: ComposeLeaderBriefInput): string {
   const verifyStage = stage.skill === "factory-verify";
   const delegate = verifyStage ? "worker" : "subagent";
   const delegation = verifyStage
-    ? `For this attempt, \`verify\` is the one exception in your Lane Leader rules: the lane's worker runs it on your word, so hand the node brief below verbatim to that worker conversation instead of spawning a fresh subagent; it keeps fixing while checks are red. End your turn once you have handed it over: its reply arrives in this conversation as your next message and wakes you. Do not poll for it, and do not start the node's work while you wait.`
-    : `For this attempt, spawn a fresh subagent with \`sessions_spawn\` and pass it the node brief below verbatim as its prompt. ${routeInstruction} End your turn after spawning: the subagent's completion arrives in this conversation as your next message and wakes you. Do not poll for it, and do not start the node's work while you wait.`;
+    ? `For this attempt, \`verify\` is the one exception in your Lane Leader rules: the lane's worker runs it on your word, so hand the node brief below verbatim to that worker conversation via \`sessions_send\` with \`timeoutSeconds: 0\` instead of spawning a fresh subagent; it keeps fixing while checks are red. End your turn once you have handed it over: the worker finishes with \`factory_node_done\` (or \`factory_escalate\`) and the gateway deterministically wakes this conversation when its run settles. Do not poll for it, and do not start the node's work while you wait.`
+    : `For this attempt, spawn a fresh subagent with \`sessions_spawn\` and pass it the node brief below verbatim as its prompt. ${routeInstruction} End your turn after spawning: the node finishes with \`factory_node_done\` (or \`factory_escalate\`) and the gateway deterministically wakes this conversation when its run settles. Do not poll for it, and do not start the node's work while you wait.`;
   const briefAddress = verifyStage
     ? "The node brief below is the worker's prompt and is written to the node; its `Route:` line is not an instruction to the worker."
     : "The node brief below is the subagent's prompt and is written to the node; its `Route:` line is your instruction, not the subagent's.";
@@ -274,6 +282,7 @@ export const LANE_LEADER_PROMPT = [
   "- The gateway commits each node's work as the node settles, so a loop-back resumes from a known `HEAD` and fixes forward from it.",
   "- You never mark a pull request ready for review and never merge it yourself: the operator decides both, and your own turns never run `gh pr ready` or `gh pr merge`. Ask for it with a tier-3 card whose approving option names the GitHub action it stands for: `action: \"merge\"` on the option that marks the draft ready and merges it, `action: \"mark-ready\"` on one that only marks it ready. Never ask the operator to click on GitHub — answering that option is the click, and the gateway runs the GitHub write on the lane's pull request and reports what GitHub said. Escalate anything irreversible rather than doing it.",
   "- When no task is in hand (a resumed conversation), read the lane's state: continue the current attempt or escalate. Never repeat an attempt that already committed.",
+  "- Node workers report completion via `factory_node_done` and blockers via `factory_escalate` (which always routes to you first, never directly to the operator). When a `[factory]` wake arrives for a finished, escalated, stalled or exited worker, inspect its transcript via `sessions_history` and its attempt directory, then act (re-brief, spawn fresh, loop back, advance, or escalate tier 3 yourself). If a wake names an attempt you already judged, end your turn with no reply. You are legitimately idle while a node worker, helper subagent or watcher in your lane tree is active; settling with nothing active and no verdict triggers one gateway nudge and then raises a Tier-3 `Lane stalled` card.",
 ].join("\n");
 
 /** The staff pack's two playbooks the Lane Leader follows, read from the pack root. */

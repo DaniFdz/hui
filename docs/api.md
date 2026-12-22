@@ -7381,6 +7381,19 @@ artifact in place, increments its `version`, and notifies open session views
 immediately. Records persist in `~/.config/hui/artifacts.json` and are removed
 when their conversation is deleted.
 
+An `upsert` follows the store's acceptance rules and is refused with a corrective
+error otherwise: an existing `id` cannot change kind; `pr` requires a GitHub
+pull-request URL (`https://github.com/<owner>/<repo>/pull/<n>`, `http`/`www.`
+accepted, stored canonical) while `link` takes any http(s) URL; `mermaid` content
+must start with a known diagram type; a second `id` may not repeat a live
+artifact's URL (GitHub pull/issue URLs compare as `owner/repo#n`, other URLs as
+`new URL(url).toString()`) or a media file's SHA-256 (`ArtifactMedia.sha256`);
+ids starting with `factory-` belong to the Factory mirror; and the operator's
+`DELETE` tombstones the removed id so no upsert recreates it (an agent's `remove`
+leaves no tombstone and frees the URL/file). Records already stored load
+unchanged — validation applies to new upserts — and `artifacts.json` keeps each
+conversation's tombstoned ids under `removed`.
+
 The `artifact` tool's guidance tells the agent the panel is the operator's live
 view of the session, and asks it for a `status` markdown artifact — the goal,
 the plan and what is running now — upserted at each milestone; the PR-lead,
@@ -7391,7 +7404,7 @@ a compaction.
 
 | Tool | Contract |
 |---|---|
-| `artifact { action: "upsert", id, kind?, title?, summary?, content?, url?, path?, inline? }` | Creates or updates an artifact (`pr`, `mermaid`, `html`, `media`, `markdown`, `link`). `kind` and `title` (≤120 chars) are required on create and optional on edit to keep existing values; `summary` (≤500 chars, `""` clears) is optional. `pr` and `link` take an http(s) `url` (≤2048 chars); `mermaid` takes diagram `content` (≤64 KiB); `markdown` takes Markdown `content` (≤128 KiB); `html` takes an HTML/SVG fragment validated with the widget sandbox rules (≤256 KiB); `media` takes a local `path` staged into HUI's presented-media store on every upsert, or an existing `/__hui/media/<id>/<name>` `url` naming an already staged item, which is reused without copying (a `path` beside it is kept as a fallback for a URL the store cannot resolve). Passing `inline: true` also shows a live preview card inline in the chat with a link to open the Artifacts side panel below it. At most 30 artifacts per conversation. Returns `{ status: "created" | "updated", inline?: true, artifact: ArtifactSummary }` |
+| `artifact { action: "upsert", id, kind?, title?, summary?, content?, url?, path?, inline? }` | Creates or updates an artifact (`pr`, `mermaid`, `html`, `media`, `markdown`, `link`). `kind` and `title` (≤120 chars) are required on create and optional on edit to keep existing values (an existing id keeps its kind); `summary` (≤500 chars, `""` clears) is optional. `pr` takes a GitHub pull-request URL (`https://github.com/<owner>/<repo>/pull/<n>`, stored canonical) and `link` any http(s) `url` (≤2048 chars), neither repeating a URL another live artifact shows; `mermaid` takes diagram `content` (≤64 KiB) starting with a known diagram type; `markdown` takes Markdown `content` (≤128 KiB); `html` takes an HTML/SVG fragment validated with the widget sandbox rules (≤256 KiB); `media` takes a local `path` staged into HUI's presented-media store on every upsert (the record keeps the file's SHA-256, and a file another artifact holds is refused), or an existing `/__hui/media/<id>/<name>` `url` naming an already staged item, which is reused without copying (a `path` beside it is kept as a fallback for a URL the store cannot resolve). `factory-` ids are reserved for the Factory mirror. Passing `inline: true` also shows a live preview card inline in the chat with a link to open the Artifacts side panel below it. At most 30 artifacts per conversation, shared with the mirror. Returns `{ status: "created" | "updated", inline?: true, artifact: ArtifactSummary }` |
 | `artifact { action: "show", id }` | Surfaces an existing artifact as a live inline preview card in the chat with an **Open in Artifacts** link below it. Returns `{ status: "shown", inline: true, artifact: ArtifactSummary }` |
 | `artifact { action: "list" }` | `{ artifacts: ArtifactSummary[] }` of the calling session, most recently updated first |
 | `artifact { action: "remove", id }` | Removes the artifact with `id` and returns `{ status: "removed", id }` |
@@ -7408,7 +7421,9 @@ Returns `{ artifacts: Artifact[] }`, most recently updated first, including
 
 ### `DELETE /__hui/sessions/:id/artifacts/:aid`
 
-Removes the artifact with id `:aid` from session `:id` and returns `{ artifacts }`
+Removes the artifact with id `:aid` from session `:id`, tombstones that id so the
+agent's `artifact` tool cannot recreate it while the conversation exists, and
+returns `{ artifacts }`
 
 ### Background watchers
 

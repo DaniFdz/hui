@@ -75,4 +75,6 @@ never green.
 `failed` when a check that matters is red, `blocked` when the lane cannot reach
 the artifact at all (a missing credential, an unstartable service). Record the
 screenshots and logs as `artifacts`, every command with its `exit`, and the gaps
-you could not close in `report.md`.
+you could not close in `report.md`. Then call `factory_node_done` (or
+`factory_escalate` if blocked) and end your turn immediately — never end on prose
+alone, including when reused from `implement`.

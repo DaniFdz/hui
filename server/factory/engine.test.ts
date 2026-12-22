@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { afterAll, test } from "vitest";
 import { FactoryStore } from "./store.ts";
 import {
-  FACTORY_IDLE_BUDGET_MS,
   FactoryWorktreeRiskError,
   chooseLaneBaseRef,
   chooseLanePipeline,
@@ -285,7 +284,6 @@ async function setup(options: SetupOptions = {}) {
     factoryDir,
     workersFile: join(factoryDir, "workers.yaml"),
     now,
-    ...(options.idleBudgetMs !== undefined ? { idleBudgetMs: options.idleBudgetMs } : {}),
     timers,
   });
 
@@ -1730,14 +1728,17 @@ test("factory_escalate accepts the leader and a node subagent created for the cu
   assert.equal((await h.store.read()).decisions.length, 0);
 
   // A subagent spawned for the current attempt: its record is a child of the leader and was created after the run
-  // started, so it may escalate.
+  // started, so it may escalate — and a node escalation routes to the Lane Leader first (lane note, no Decision card).
   const runStarted = (await h.store.read()).lanes[0]!.stageRuns[0]!.startedAt!;
   h.sessions.records.set("child-1", { parentId: leader, createdAt: runStarted });
   h.sessions.records.set("grandchild-1", { parentId: "child-1", createdAt: runStarted });
   const child = await h.engine.escalate("grandchild-1", params);
   assert.equal(child.ok, true);
-  assert.equal(child.tier, 3);
-  assert.equal((await h.store.read()).lanes[0]!.status, "waiting_decision");
+  assert.equal(child.routedTo, "leader");
+  const childState = await h.store.read();
+  assert.equal(childState.lanes[0]!.status, "running", "a node escalation never parks the lane on an operator card");
+  assert.equal(childState.decisions.length, 0, "a node escalation never raises a Decision Inbox card directly");
+  assert.ok(childState.artifacts.some((a) => a.kind === "note" && a.label.includes("Node escalation")), "recorded as a lane note");
 
   // A descendant of the leader that predates the current attempt — a subagent of a settled earlier attempt, or an
   // Arena candidate — is refused wrong_caller and raises no card.
@@ -2161,69 +2162,6 @@ test("a closed lane whose checkout is gone retries idempotently without the guar
   assert.equal(again.kind === "closed" ? again.lane.status : "", "closed");
 });
 
-test("stall detection nudges once, then raises one Lane stalled card, and never for a paused, waiting or finished lane", async () => {
-  const h = await setup();
-  const lane = await startLane(h, { worktree: false });
-  const leader = leaderOf(lane);
-  h.advanceClock(FACTORY_IDLE_BUDGET_MS - 1);
-  assert.deepEqual(await h.engine.checkStalls(), []);
-  assert.equal(h.prompts.length, 1, "no nudge before the budget");
-
-  h.advanceClock(1);
-  const first = await h.engine.checkStalls();
-  assert.deepEqual(first, [{ laneId: lane.id, action: "nudged", prompted: true }]);
-  assert.equal(h.prompts.length, 2);
-  assert.equal(h.prompts[1]!.sessionId, leader);
-  assert.match(h.prompts[1]!.text, /Stall check for lane/u);
-  assert.match(h.prompts[1]!.text, /stage "plan", attempt 1/u);
-  assert.deepEqual(await h.engine.checkStalls(), [], "one nudge per budget, never two");
-
-  h.advanceClock(FACTORY_IDLE_BUDGET_MS - 1);
-  assert.deepEqual(await h.engine.checkStalls(), []);
-  h.advanceClock(1);
-  const escalated = await h.engine.checkStalls();
-  assert.equal(escalated.length, 1);
-  assert.equal(escalated[0]!.action, "escalated");
-  const decisionId = escalated[0]!.decisionId!;
-  const state = await h.store.read();
-  assert.equal(state.lanes[0]!.status, "waiting_decision");
-  const card = state.decisions.find((decision) => decision.id === decisionId)!;
-  assert.equal(card.impact.headline, "Lane stalled");
-  assert.match(card.impact.detail, /no progress for \d+ minutes/u);
-  assert.match(card.impact.detail, /stage "plan", attempt 1/u);
-  assert.match(card.impact.detail, /no verdict yet/u);
-  assert.deepEqual(await h.engine.checkStalls(), [], "one stall card only");
-  assert.equal((await h.store.read()).decisions.filter((decision) => decision.impact.headline === "Lane stalled").length, 1);
-
-  // Paused, waiting_decision and closed lanes are never nudged.
-  const h2 = await setup();
-  await h2.writeWorkers("version: 1\npools:\n  - name: default\n    workers: [local]\n    strategy: pinned\n    max_lanes_per_worker: 10\n");
-  const running = await startLane(h2, { worktree: false });
-  const paused = await startLane(h2, { worktree: false });
-  await h2.engine.pauseLane(paused.id);
-  const waiting = await startLane(h2, { worktree: false });
-  await h2.store.escalate({ laneId: waiting.id, reason: "Waiting on the operator." });
-  const closed = await startLane(h2, { worktree: false });
-  await h2.store.closeLane({ laneId: closed.id });
-  const promptsBefore = h2.prompts.length;
-  h2.advanceClock(FACTORY_IDLE_BUDGET_MS * 3);
-  const outcomes = await h2.engine.checkStalls();
-  assert.deepEqual(outcomes.map((outcome) => [outcome.laneId, outcome.action]), [[running.id, "nudged"]]);
-  assert.equal(h2.prompts.length, promptsBefore + 1);
-});
-
-test("steering resets the stall clock, so a steered lane is nudged again before any card", async () => {
-  const h = await setup();
-  const lane = await startLane(h, { worktree: false });
-  h.advanceClock(FACTORY_IDLE_BUDGET_MS);
-  assert.equal((await h.engine.checkStalls())[0]!.action, "nudged");
-  await h.engine.steerLane(lane.id, "I am working on it.");
-  h.advanceClock(FACTORY_IDLE_BUDGET_MS);
-  const second = await h.engine.checkStalls();
-  assert.deepEqual(second, [{ laneId: lane.id, action: "nudged", prompted: true }], "steering counted as progress");
-  assert.equal((await h.store.read()).decisions.length, 0);
-});
-
 test("a steer to a busy leader is answered as queued, and a leader that refuses it keeps the failure", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: false });
@@ -2237,13 +2175,8 @@ test("a steer to a busy leader is answered as queued, and a leader that refuses 
   assert.deepEqual(h.prompts[h.prompts.length - 1], { sessionId: leader, text: "Check the failing login test first.", delivery: "queued" });
   assert.equal((await h.store.read()).revision, before.revision, "steering writes no lane state, queued or not");
 
-  // A queued steer is progress on the stall clock too, so the lane is nudged again before any card.
-  h.sessions.busyIds.delete(leader);
-  h.advanceClock(FACTORY_IDLE_BUDGET_MS);
-  assert.deepEqual(await h.engine.checkStalls(), [{ laneId: lane.id, action: "nudged", prompted: true }], "the queued steer counted as progress");
-  assert.equal((await h.store.read()).decisions.length, 0);
-
   // A leader that cannot take the text at all still fails the steer: it is never reported as queued or dropped.
+  h.sessions.busyIds.delete(leader);
   h.sessions.setPromptError(leader, new SessionBusyError("That session is already working on a prompt."));
   const promptsBefore = h.prompts.length;
   await assert.rejects(() => h.engine.steerLane(lane.id, "Look at the tests."), /already working/u);
@@ -2510,73 +2443,25 @@ test("a plain retry answer on an escalation card still resumes the lane, with th
   assert.equal(state.decisions.filter((decision) => decision.impact.headline === "Lane worktree has work to lose").length, 0, "no close guard card was raised");
 });
 
-test("start() recovers then arms the stall timer with the idle budget, and stop() clears it", async () => {
-  const h = await setup({ idleBudgetMs: 1_000 });
+test("start() recovers lanes and stop() stops cleanly", async () => {
+  const h = await setup();
   const lane = await startLane(h, { worktree: false });
   const promptsBefore = h.prompts.length;
   const recovered = await h.engine.start();
   assert.deepEqual(recovered, [{ laneId: lane.id, action: "re-entered" }]);
   assert.equal(h.prompts.length, promptsBefore + 1);
-  assert.equal(h.intervals.length, 1);
-  assert.equal(h.intervals[0]!.ms, 1_000);
   h.engine.stop();
-  assert.deepEqual(h.cleared, [1]);
   h.engine.stop();
-  assert.deepEqual(h.cleared, [1], "stopping twice clears no second handle");
 });
 
-test("stall detection leaves a lane whose leader is live alone past two budgets, so a healthy long attempt is never carded", async () => {
-  const h = await setup();
-  const lane = await startLane(h, { worktree: false });
-  const leader = leaderOf(lane);
-  h.sessions.liveIds.add(leader);
-  h.advanceClock(FACTORY_IDLE_BUDGET_MS * 2 + 1);
-  assert.deepEqual(await h.engine.checkStalls(), [], "a live leader is progress: no nudge and no card");
-  assert.equal(h.prompts.length, 1, "the only prompt is the lane's first brief");
-  const state = await h.store.read();
-  assert.equal(state.lanes[0]!.status, "running", "the lane is never moved to waiting_decision while its leader works");
-  assert.deepEqual(state.decisions, [], "no Lane stalled card is raised");
-  // Two more budgets with the leader still live: still nothing.
-  h.advanceClock(FACTORY_IDLE_BUDGET_MS * 2);
-  assert.deepEqual(await h.engine.checkStalls(), []);
-  assert.equal((await h.store.read()).decisions.length, 0);
-});
-
-test("a lane whose leader goes live after a nudge is never carded, and is nudged again a full budget after it went quiet", async () => {
-  const h = await setup();
-  const lane = await startLane(h, { worktree: false });
-  const leader = leaderOf(lane);
-  h.advanceClock(FACTORY_IDLE_BUDGET_MS);
-  assert.deepEqual((await h.engine.checkStalls()).map((outcome) => outcome.action), ["nudged"]);
-  // The leader wakes up: its run is progress, so the nudge phase resets and no card follows.
-  h.sessions.liveIds.add(leader);
-  h.advanceClock(FACTORY_IDLE_BUDGET_MS);
-  assert.deepEqual(await h.engine.checkStalls(), []);
-  h.advanceClock(FACTORY_IDLE_BUDGET_MS);
-  assert.deepEqual(await h.engine.checkStalls(), [], "still live, well past the second budget");
-  const state = await h.store.read();
-  assert.equal(state.lanes[0]!.status, "running");
-  assert.equal(state.decisions.length, 0, "no Lane stalled card was raised");
-  // It goes quiet again: one budget from the last live observation passes before it is nudged again.
-  h.sessions.liveIds.delete(leader);
-  h.advanceClock(FACTORY_IDLE_BUDGET_MS - 1);
-  assert.deepEqual(await h.engine.checkStalls(), []);
-  h.advanceClock(1);
-  assert.deepEqual((await h.engine.checkStalls()).map((outcome) => outcome.action), ["nudged"]);
-  assert.equal((await h.store.read()).decisions.length, 0);
-});
-
-test("while labs.factory is off the engine recovers nothing, stalls nothing, arms no timer and touches no lane", async () => {
+test("while labs.factory is off the engine recovers nothing and touches no lane", async () => {
   const h = await setup({ factoryPreview: false });
   const lane = await startLane(h, { worktree: false });
   const leader = leaderOf(lane);
-  h.advanceClock(FACTORY_IDLE_BUDGET_MS * 3);
   const before = await h.store.read();
   const promptsBefore = h.prompts.length;
   assert.deepEqual(await h.engine.recover(), [], "recovery does nothing while the preview is off");
-  assert.deepEqual(await h.engine.checkStalls(), [], "stall detection does nothing while the preview is off");
-  assert.deepEqual(await h.engine.start(), [], "start neither recovers nor arms its timer while the preview is off");
-  assert.deepEqual(h.intervals, [], "no stall timer was armed");
+  assert.deepEqual(await h.engine.start(), [], "start recovers nothing while the preview is off");
   const after = await h.store.read();
   assert.equal(after.revision, before.revision, "no store write happened");
   assert.equal(after.lanes[0]!.status, "running");

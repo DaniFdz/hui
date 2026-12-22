@@ -185,7 +185,15 @@ export type RuntimeTelemetry = {
   bootDurationMs?: number;
 };
 
-export type RunEnd = { id: string; failed: boolean; prompt?: string };
+export type RunEnd = {
+  id: string;
+  failed: boolean;
+  prompt?: string;
+  runToken?: string;
+  reason?: "settled" | "exited";
+  autoResumePending?: boolean;
+  at?: number;
+};
 
 type Subscriber = (message: SessionStreamMessage) => void;
 type StatusSubscriber = (update: SessionStatusUpdate) => void;
@@ -257,6 +265,11 @@ type Live = {
   /** When this gateway last handed the session a prompt, whoever sent it: what tells HUI's supervisor that the
    * session was spoken to recently, and that it may not be HUI's turn yet. */
   promptedAt?: number;
+  /** Monotonic per-session counter and opaque token identifying the current admitted run. */
+  runSeq?: number;
+  runToken?: string;
+  /** Wall-clock ms of the last runtime event or run start observed on this session. */
+  lastActivityAt?: number;
   runOrigin?: string;
   runFailed?: boolean;
   stopped?: boolean;
@@ -654,6 +667,16 @@ export class LiveSessions {
       .map((live) => live.record.id);
   }
 
+  /** Opaque token identifying the session's current (or most recent) admitted run. */
+  runToken(id: string): string | undefined {
+    return this.#live.get(id)?.runToken;
+  }
+
+  /** Wall-clock ms of the latest runtime event or run start observed on this session. */
+  lastActivityAt(id: string): number | undefined {
+    return this.#live.get(id)?.lastActivityAt;
+  }
+
   /** A card written outside the run: open browsers replace the one they hold, as they do a generated title. */
   publishProgress(id: string, progress: ProgressCard): void {
     const live = this.#live.get(id);
@@ -906,6 +929,9 @@ export class LiveSessions {
     live.promptPending = true;
     live.lastPrompt = { text, ...(attachments?.length ? { attachments } : {}) };
     live.promptedAt = Date.now();
+    live.runSeq = (live.runSeq ?? 0) + 1;
+    live.runToken = `r:${live.runSeq}@${runStartedAt}`;
+    live.lastActivityAt = live.promptedAt;
     if (!text.startsWith(SUBAGENT_COMPLETION_MARKER)) live.runOrigin = recoveryPrompt;
     live.stopped = undefined;
     if (live.record.runFailedAt !== undefined) {
@@ -1993,6 +2019,11 @@ export class LiveSessions {
     if (live.closed || live.runtime !== runtime) {
       return;
     }
+    live.lastActivityAt = Date.now();
+    if (event.type === "turn_start" && !live.runToken) {
+      live.runSeq = (live.runSeq ?? 0) + 1;
+      live.runToken = `r:${live.runSeq}@${live.record.runStartedAt ?? new Date(live.lastActivityAt).toISOString()}`;
+    }
     if (event.type === "usage") {
       this.#broadcastState(live);
       return;
@@ -2188,7 +2219,7 @@ export class LiveSessions {
       if (live.readers === 0 && !live.recovery) this.#setUnread(live, true);
       await this.#queueGoalContinuation(live);
       const continued = await this.#drainFollowUp(live);
-      if (!continued && !live.recovery && this.#reported(live) === "idle" && live.followUps.length === 0) this.#endRun(live, live.runFailed === true);
+      if (!continued && !live.recovery && this.#reported(live) === "idle" && live.followUps.length === 0) this.#endRun(live, live.runFailed === true, "settled");
       this.#closeIfReleased(live);
     }
   }
@@ -2307,15 +2338,25 @@ export class LiveSessions {
     }
     recordDiagnosticEvent({ area: "runtime", level: "error", action: "exit", summary: "Runtime process exited", sessionId: live.record.id });
     this.#setStatus(live, "error");
-    if (midTurn) this.#endRun(live, true);
+    if (midTurn) this.#endRun(live, true, "exited");
     this.#broadcast(live, { kind: "closed" });
     // Kept, not deleted: the session list still has to show that it failed, and
     // a later open replaces it with a fresh runtime.
   }
 
-  #endRun(live: Live, failed: boolean): void {
+  #endRun(live: Live, failed: boolean, reason: "settled" | "exited"): void {
     if (live.stopped) return;
-    const end: RunEnd = { id: live.record.id, failed, ...(live.runOrigin !== undefined ? { prompt: live.runOrigin } : {}) };
+    const at = Date.now();
+    const runToken = live.runToken ?? `r:0@${live.record.runStartedAt ?? new Date(at).toISOString()}`;
+    const end: RunEnd = {
+      id: live.record.id,
+      failed,
+      runToken,
+      reason,
+      autoResumePending: live.autoResumeTimer !== undefined,
+      at,
+      ...(live.runOrigin !== undefined ? { prompt: live.runOrigin } : {}),
+    };
     for (const listener of this.#runEnds) listener(end);
   }
 

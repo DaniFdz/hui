@@ -122,6 +122,9 @@ import { attentionCounts } from "./attention/counts.ts";
 import { watchFactoryNotifications } from "./attention/factory-notifications.ts";
 import { AttentionEvents } from "./attention/events.ts";
 import { FactoryStore } from "./factory/store.ts";
+import { FactoryGuardStore } from "./factory/guard-store.ts";
+import { FactoryGuard } from "./factory/settle-guard.ts";
+import { FACTORY_GUARD_FILE } from "./paths.ts";
 import { subscribeFactoryArtifactMirror } from "./factory/artifacts.ts";
 import { createFactoryChief, FACTORY_CHIEF_TITLE } from "./factory/chief.ts";
 import { appendMemoryNotes } from "./factory/memory.ts";
@@ -507,8 +510,12 @@ export const watchers = new WatcherService({
   file: WATCHERS_FILE,
   logDir: WATCHER_LOG_DIR,
   onChange: (id) => liveSessions.notifySnapshot(id),
-  // A settled watcher settles what it waited on; Factory's shepherd glue acts on its own pull-request watchers.
-  onSettled: (watcher, sessionId) => { void settleFactoryShepherd(watcher, sessionId).catch(() => undefined); },
+  // A settled watcher settles what it waited on; Factory's shepherd glue acts on its own pull-request watchers,
+  // and Factory's settle guard re-evaluates any guarded lane/worker whose tree just went idle.
+  onSettled: (watcher, sessionId) => {
+    void settleFactoryShepherd(watcher, sessionId).catch(() => undefined);
+    void factoryGuard.onWatcherSettled(sessionId).catch(() => undefined);
+  },
 });
 export const watcherRoutes = createWatcherRoutes({ watchers, readRegistry });
 const WATCH_LIMIT = 50;
@@ -832,6 +839,7 @@ const factorySessions: FactorySessionPort = {
     if (record === undefined) return undefined;
     return { createdAt: record.createdAt, ...(record.parentId !== undefined ? { parentId: record.parentId } : {}) };
   },
+  runToken: (sessionId) => liveSessions.runToken(sessionId),
 };
 
 const factoryGit: FactoryGitPort = {
@@ -1078,6 +1086,20 @@ subscribeFactoryArtifactMirror({
   enabled: () => whenFactoryPreviewEnabled(readHuiSettings, async () => true).then((value) => value === true),
 });
 
+const factoryGuardStore = new FactoryGuardStore({ file: FACTORY_GUARD_FILE });
+export const factoryGuard = new FactoryGuard({
+  store: factoryStore,
+  guardStore: factoryGuardStore,
+  settings: readHuiSettings,
+  registry: readRegistry,
+  deliver: (sessionId, text) => factorySessions.deliver(sessionId, text),
+  statusOf: (sessionId) => liveSessions.status(sessionId),
+  lastActivityAt: (sessionId) => liveSessions.lastActivityAt(sessionId),
+  lastAssistantSnippet: (sessionId) => lastAssistantOf(sessionId),
+  watchersOf: (sessionId) => watchers.list(sessionId),
+  factoryDir: FACTORY_DIR,
+});
+
 export const factoryEngine: FactoryEngine = createFactoryEngine({
   store: factoryStore,
   settings: readHuiSettings,
@@ -1088,6 +1110,7 @@ export const factoryEngine: FactoryEngine = createFactoryEngine({
   run: runPiUtilityPrompt,
   arena: factoryArena,
   shepherd: factoryShepherd,
+  guard: factoryGuard,
   // The GitHub writes an answered card's option can run (mark the lane's draft ready, merge it) through the operator's
   // GitHub CLI: the same executable the rest of HUI's GitHub integration runs, with `HUI_GITHUB_CLI` pointing tests
   // and the E2E gateway at a fake.
@@ -1104,6 +1127,25 @@ export const factoryEngine: FactoryEngine = createFactoryEngine({
     },
   },
   factoryDir: FACTORY_DIR,
+});
+
+factoryGuard.attachEngine(factoryEngine);
+subagents.factoryWork = (input) => factoryGuard.onFactoryWork(input);
+subagents.completionOwnedByGuard = (records, parentId, childSessionId) => {
+  if (!factoryGuard.isPreviewEnabledSync()) return false;
+  const parent = records.find((record) => record.id === parentId);
+  const child = records.find((record) => record.id === childSessionId);
+  return Boolean(parent?.factoryLane && child?.subagent && child.parentId === parent.id);
+};
+liveSessions.watchRunEnds((end) => {
+  void factoryGuard.onRunEnd(end).catch((error: unknown) => recordDiagnosticEvent({
+    area: "session",
+    level: "warning",
+    action: "factory_guard_failed",
+    summary: "Factory settle guard failed to handle a settled run",
+    detail: error instanceof Error ? error.message : String(error),
+    sessionId: end.id,
+  }));
 });
 
 // The Lane Leader prompt section: a conversation whose session record names a lane receives the leader rules and the

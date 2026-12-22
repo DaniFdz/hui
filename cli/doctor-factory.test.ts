@@ -243,3 +243,21 @@ test("a ledger that cannot be opened is blocked and --fix leaves it exactly wher
   assert.equal(existsSync(ledgerFile), true);
   await rename(ledgerFile, join(root, "moved-aside-directory"));
 });
+
+test("a corrupt guard.json is reported as an issue and moved aside under --fix", async () => {
+  await reset();
+  const guardFile = join(ledgerDir, "guard.json");
+  await mkdir(ledgerDir, { recursive: true });
+  await writeFile(guardFile, "{bad-json", "utf8");
+
+  const report = await doctor();
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.checks[0]!.items.map((item) => [item.id, item.status]), [["guard", "issue"]]);
+
+  const fixed = await fix();
+  assert.equal(fixed.checks[0]!.status, "fixed");
+  assert.deepEqual(fixed.checks[0]!.items.map((item) => [item.id, item.status]), [["guard", "fixed"]]);
+  assert.equal(existsSync(guardFile), false);
+  const files = (await readdir(ledgerDir)).filter((name) => name.startsWith("guard.json.corrupt-"));
+  assert.equal(files.length, 1);
+});
