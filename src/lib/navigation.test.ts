@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
+  factoryDecisionFromSearch,
+  factoryDraftFromSearch,
+  factoryLaneFromSearch,
   navigationPath,
   isRoutablePage,
   resolveNavigation,
@@ -153,4 +156,14 @@ test("closing Settings replaces its history entry instead of pushing the origin 
     target: { kind: "home" },
     replace: true,
   });
+});
+
+test("a Factory address names its lane, its decision and its draft, each read on its own", () => {
+  assert.equal(factoryLaneFromSearch("?lane=lane-1&decision=dec-2&draft=draft-3"), "lane-1");
+  assert.equal(factoryDecisionFromSearch("?lane=lane-1&decision=dec-2&draft=draft-3"), "dec-2");
+  assert.equal(factoryDraftFromSearch("?lane=lane-1&decision=dec-2&draft=draft-3"), "draft-3");
+  assert.equal(factoryLaneFromSearch("?lane=%20%20"), undefined);
+  assert.equal(factoryDecisionFromSearch("?lane=lane-1"), undefined);
+  assert.equal(factoryDraftFromSearch(""), undefined);
+  assert.equal(factoryDraftFromSearch("?draft=%20draft-3%20"), "draft-3", "surrounding spaces name the same draft");
 });

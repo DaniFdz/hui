@@ -106,6 +106,8 @@ export const Settings = Type.Object({
   vscode: VscodeSettings, power: Type.Object({ keepAwake: Type.Boolean() }),
   notifications: Type.Object({
     tool: Type.Boolean(), runFinished: Type.Boolean(), runFailed: Type.Boolean(), needsInput: Type.Boolean(),
+    /** The in-app popover that grows out of the destination needing the operator, independent of push delivery. */
+    popover: Type.Boolean(),
     ntfy: NtfySettings,
     // Web Push: the device subscribes through the browser, and the gateway's VAPID key signs for it.
     push: PushSettings,

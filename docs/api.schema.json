@@ -545,6 +545,94 @@
         }
       ]
     },
+    "AttentionCounts": {
+      "type": "object",
+      "required": [
+        "agents",
+        "bots",
+        "factory"
+      ],
+      "properties": {
+        "agents": {
+          "type": "number"
+        },
+        "bots": {
+          "type": "number"
+        },
+        "factory": {
+          "type": "number"
+        }
+      }
+    },
+    "AttentionError": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "AttentionEvent": {
+      "type": "object",
+      "required": [
+        "seq",
+        "at",
+        "section",
+        "title",
+        "subtitle",
+        "path"
+      ],
+      "properties": {
+        "seq": {
+          "type": "number"
+        },
+        "at": {
+          "type": "string"
+        },
+        "section": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "agents"
+            },
+            {
+              "type": "string",
+              "const": "bots"
+            },
+            {
+              "type": "string",
+              "const": "factory"
+            }
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "subtitle": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      }
+    },
+    "AttentionResponse": {
+      "type": "object",
+      "required": [
+        "counts"
+      ],
+      "properties": {
+        "counts": {
+          "$ref": "#/$defs/AttentionCounts"
+        }
+      }
+    },
     "AutomationCancelResponse": {
       "type": "object",
       "required": [
@@ -16900,6 +16988,7 @@
             "runFinished",
             "runFailed",
             "needsInput",
+            "popover",
             "ntfy",
             "push"
           ],
@@ -16914,6 +17003,9 @@
               "type": "boolean"
             },
             "needsInput": {
+              "type": "boolean"
+            },
+            "popover": {
               "type": "boolean"
             },
             "ntfy": {
@@ -21521,6 +21613,12 @@
       "FactoryWorktreeCleanup",
       "FactoryWorktreeInspection",
       "FactoryWorktreeRef"
+    ],
+    "attention": [
+      "AttentionCounts",
+      "AttentionError",
+      "AttentionEvent",
+      "AttentionResponse"
     ]
   },
   "x-hui-routes": [
@@ -21563,6 +21661,23 @@
       "path": "/__hui/asks/:id/dismiss",
       "response": {
         "$ref": "#/$defs/AskAnswerResponse"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/attention",
+      "response": {
+        "$ref": "#/$defs/AttentionResponse"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/attention/events",
+      "response": {
+        "$ref": "#/$defs/AttentionEvent"
+      },
+      "events": {
+        "$ref": "#/$defs/AttentionEvent"
       }
     },
     {

@@ -24,6 +24,7 @@ import {
   buildApproveAnswer,
   buildRejectAnswer,
   filterReviewItems,
+  focusedReviewSelection,
   formatWaitAge,
   parseUnifiedDiffLines,
   reviewSlaTone,
@@ -79,6 +80,8 @@ export class FactoryReviewCenterElement extends HuiElement {
   @property({ type: String }) override title = "Review center";
   /** Single-decision mode (used on Task View when a task has one decision): omits the left queue, filters, and Skip. */
   @property({ type: Boolean }) single = false;
+  /** The decision a deep link named: once it is among the visible items, it is selected and its detail scrolled into view. */
+  @property({ attribute: false }) focusId = "";
   @property({ attribute: false }) busyIds: ReadonlySet<string> = new Set();
   @property({ attribute: false }) now: number | undefined = undefined;
   @property({ attribute: false }) onCommitAnswer?: (decisionId: string, answer: ReviewCommitAnswer) => void;
@@ -97,6 +100,9 @@ export class FactoryReviewCenterElement extends HuiElement {
 
   #pending = new Map<string, PendingUndo>();
   #tickTimer: ReturnType<typeof setInterval> | undefined;
+  #scrollToFocus = false;
+  /** The focusId last applied to the selection: a poll that redraws the list must not pull the operator back to it. */
+  #appliedFocus = "";
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -138,6 +144,29 @@ export class FactoryReviewCenterElement extends HuiElement {
         this.activeFlagId = "";
       }
     }
+    const target = this.focusId.trim();
+    if (!target) this.#appliedFocus = "";
+    if (target && target !== this.#appliedFocus && (changed.has("focusId") || changed.has("decisions") || changed.has("filter"))) {
+      const next = focusedReviewSelection(this.#visibleItems(), target, this.selectedId);
+      if (next === target) {
+        this.#appliedFocus = target;
+        if (this.selectedId !== target) {
+          this.selectedId = target;
+          this.editing = false;
+          this.rejecting = false;
+          this.rejectNote = "";
+          this.activeFlagId = "";
+        }
+        this.#scrollToFocus = true;
+      }
+    }
+  }
+
+  override updated(changed: PropertyValues): void {
+    super.updated(changed);
+    if (!this.#scrollToFocus) return;
+    this.#scrollToFocus = false;
+    this.querySelector<HTMLElement>('[data-testid="factory-rc-detail"]')?.scrollIntoView?.({ block: "nearest" });
   }
 
   #currentNow(): number {
@@ -516,7 +545,8 @@ export class FactoryReviewCenterElement extends HuiElement {
   #renderDetail(item: ReviewCenterItem): TemplateResult {
     const busy = this.busyIds.has(item.id);
     const hasCustomOptions = !item.arena && item.options.length > 2;
-    return html`<article class="factory-rc__detail" data-testid="factory-rc-detail" data-decision-id=${item.id} data-risk=${item.risk}>
+    return html`<article class="factory-rc__detail" data-testid="factory-rc-detail" data-decision-id=${item.id}
+      data-risk=${item.risk} data-focused=${String(this.focusId.trim() !== "" && this.focusId.trim() === item.id)}>
       <div class="factory-rc__detail-scroll">
         <div class="factory-rc__agent-row">
           <span class="factory-rc__avatar" aria-hidden="true">${agentInitials(item.agent)}</span>

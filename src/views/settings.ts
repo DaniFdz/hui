@@ -1222,7 +1222,7 @@ function renderMemoryPage(props: SettingsProps) {
 
 export function renderNotificationsPage(props: SettingsProps) {
   const notifications = props.settings.notifications;
-  const toggle = (label: string, key: "runFinished" | "runFailed" | "needsInput") =>
+  const toggle = (label: string, key: "runFinished" | "runFailed" | "needsInput" | "popover") =>
     renderSettingsSwitch({ label, checked: notifications[key], onChange: (on) => props.onChangeNotifications({ ...notifications, [key]: on }) });
   return html`
     ${renderSettingsIntro("These notifications reach the HUI app on macOS, every device that subscribed below, and, when a topic is set, the ntfy app on your phone. Clicking one opens its chat; only the HUI app stays quiet for the chat that is already in front.")}
@@ -1231,7 +1231,8 @@ export function renderNotificationsPage(props: SettingsProps) {
       body: html`
       ${renderSettingsRow({ title: "A run finishes", description: "A run you started has ended and its chat is waiting for you. Subagents, bot routines and triggers don't count. Silent.", control: toggle("Run finished", "runFinished") })}
       ${renderSettingsRow({ title: "A run fails", description: "A run you started has stopped with an error. Silent.", control: toggle("Run failed", "runFailed") })}
-      ${renderSettingsRow({ title: "A chat needs your input", description: "Any chat is waiting for you to answer a question, give a secret, allow access or confirm something. Plays a sound.", control: toggle("Needs your input", "needsInput") })}
+      ${renderSettingsRow({ title: "A chat needs your input", description: "Any chat is waiting for you to answer a question, give a secret, allow access or confirm something — plus Factory decisions, drafts, and lanes that finish or fail. Plays a sound.", control: toggle("Needs your input", "needsInput") })}
+      ${renderSettingsRow({ title: "A popover in the app", description: "While HUI is open, a popover grows out of the destination that needs you — Agents, Bots or the Factory — until you click it, click elsewhere or a newer one replaces it. In-app only, independent of push delivery.", control: toggle("Show a popover", "popover") })}
     `,
     })}
     ${renderPushSection(props)}

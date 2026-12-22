@@ -149,6 +149,11 @@ export class FactoryController implements ReactiveController {
   /** The Control Room's Archive search: what the operator typed to narrow the closed lanes. */
   archiveQuery = "";
   selectedLaneId: string | null = null;
+  /** The decision a `/factory?lane=<id>&decision=<id>` address named: its Review Center card is selected and scrolled to
+   * once its lane is in front. Null when no address named one. */
+  focusedDecisionId: string | null = null;
+  /** The pending draft a `/factory?draft=<id>` address named: its Control Room row is marked and scrolled to. */
+  focusedDraftId: string | null = null;
   lane: FactoryLane | undefined;
   laneDecisions: readonly FactoryDecision[] = [];
   laneArtifacts: readonly FactoryArtifact[] = [];
@@ -344,6 +349,41 @@ export class FactoryController implements ReactiveController {
     this.#host.requestUpdate();
     if (next && this.active) void this.#readLane(next);
   };
+
+  /** Focus one decision card (a deep link names it); null clears the focus. */
+  setDecisionFocus = (id: string | null): void => {
+    const next = id?.trim() ? id.trim() : null;
+    if (this.focusedDecisionId === next) return;
+    this.focusedDecisionId = next;
+    this.#host.requestUpdate();
+  };
+
+  /** The draft a deep link's row was scrolled to: a later poll must not pull the operator back to it. */
+  #appliedDraftFocus: string | null = null;
+
+  /** Focus one pending draft row on the Control Room (a deep link names it); null clears the focus. */
+  setDraftFocus = (id: string | null): void => {
+    const next = id?.trim() ? id.trim() : null;
+    if (this.focusedDraftId === next) return;
+    this.focusedDraftId = next;
+    this.#appliedDraftFocus = null;
+    this.#host.requestUpdate();
+    this.#scrollToFocusedDraft();
+  };
+
+  /** Scrolls the focused pending draft row into view once it is rendered, and once only: a row that is not there yet (or
+   * a draft that is gone) scrolls nothing, and a later state change does not pull the view back. */
+  #scrollToFocusedDraft(): void {
+    const id = this.focusedDraftId;
+    if (!id || this.#appliedDraftFocus === id) return;
+    queueMicrotask(() => {
+      const root = (this.#host as { renderRoot?: ParentNode }).renderRoot;
+      const row = root && [...root.querySelectorAll<HTMLElement>('[data-testid="factory-draft"]')].find((element) => element.getAttribute("data-draft-id") === id);
+      if (!row) return;
+      this.#appliedDraftFocus = id;
+      row.scrollIntoView?.({ block: "nearest" });
+    });
+  }
 
   dismissActionError = (): void => {
     if (!this.actionError) return;
@@ -1089,6 +1129,7 @@ export class FactoryController implements ReactiveController {
       this.counts = state.counts;
       this.stateLoaded = true;
       this.#host.requestUpdate();
+      this.#scrollToFocusedDraft();
     }
     if (this.selectedLaneId && revisionMoved && this.active) void this.#readLane(this.selectedLaneId);
   }

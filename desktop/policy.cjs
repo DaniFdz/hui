@@ -96,9 +96,17 @@ function themeSource(mode) {
 function chatUrl(value) {
   try {
     const target = new URL(value);
+    if (target.protocol !== 'http:' || target.username || target.password || target.hash) return;
+    // A Factory banner opens the Control Room, the lane, the decision card or the pending draft it names: those three
+    // query values and no other, each a non-empty identifier.
+    if (target.pathname === '/factory') {
+      for (const [key, entry] of target.searchParams) {
+        if (!['lane', 'decision', 'draft'].includes(key) || !entry.trim() || entry.length > 200) return;
+      }
+      return target.href;
+    }
     const segments = target.pathname.split('/');
-    if (target.protocol !== 'http:' || target.username || target.password || target.search || target.hash
-      || segments.length !== 3 || !['sessions', 'bots'].includes(segments[1])
+    if (target.search || segments.length !== 3 || !['sessions', 'bots'].includes(segments[1])
       || !decodeURIComponent(segments[2]).trim() || decodeURIComponent(segments[2]).length > 200) return;
     return target.href;
   } catch { return; }
@@ -109,7 +117,21 @@ function chatUrl(value) {
 function appChatPath(link) {
   try {
     const target = new URL(link);
-    if (target.protocol !== 'hui:' || target.username || target.password || target.search || target.hash) return;
+    if (target.protocol !== 'hui:' || target.username || target.password || target.hash) return;
+    // `hui://factory?lane=…&decision=…` and `hui://dashboard?ask=…`: the app's own link for a banner's deep link. Only
+    // the query values those pages read, each a non-empty identifier.
+    if (target.hostname === 'factory' || target.hostname === 'dashboard') {
+      if (target.pathname !== '' && target.pathname !== '/') return;
+      const allowed = target.hostname === 'factory' ? ['lane', 'decision', 'draft'] : ['ask'];
+      let any = false;
+      for (const [key, value] of target.searchParams) {
+        if (!allowed.includes(key) || !value.trim() || value.length > 200) return;
+        any = true;
+      }
+      if (!any) return;
+      return `/${target.hostname}${target.search}`;
+    }
+    if (target.search) return;
     const [kind, id, ...rest] = [target.hostname, ...target.pathname.split('/').filter(Boolean)];
     if (!['sessions', 'bots'].includes(kind) || !id || rest.length) return;
     const decoded = decodeURIComponent(id);

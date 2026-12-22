@@ -155,10 +155,26 @@ a device that subscribed, described below; HUI has no APNs.
 `Settings.notifications` also chooses HUI's own notifications, sent through the
 same delivery: `runFinished` (default `false`) and `runFailed`
 (default `true`) for a run the operator started, and `needsInput` (default
-`true`) when any conversation starts waiting for the operator. Their title is
-the chat's name, their subtitle `Finished`, `Run failed` or `Needs your input`,
-and a waiting chat's body is its first question's title. Needs-your-input
-banners are `normal` priority and the others `low`. A channel that can't show a
+`true`) when any conversation starts waiting for the operator. A waiting
+chat's notification opens the chat itself (`/sessions/<id>`, or `/bots/<bot>` for
+a bot), not the Dashboard. `popover` (default `true`) gates only the in-app
+popover a needs-input event opens while HUI is open; it never changes push,
+ntfy or desktop delivery. `needsInput`
+also covers the Software Factory while `labs.factory` is on: a decision raised,
+a pending draft, a lane completed and a lane failed each send one banner (a
+lane failure carries why as its message), and `lane.escalated` sends nothing
+beyond the decision it raises. Their title is the chat's name (or the lane's
+or pending draft's), their subtitle `Finished`, `Run failed` or `Needs your
+input`, and a waiting chat's body is its first question's title, a decision's
+body its impact headline. Needs-your-input banners are `normal` priority and
+the others `low`. A Factory banner opens the item it names: a decision at
+`/factory?lane=<id>&decision=<id>`, a draft at `/factory?draft=<id>`, a
+finished or failed lane at `/factory?lane=<id>`; the desktop app accepts those
+Factory paths and treats the focused window showing that lane (or the Control
+Room, for a draft) as in view. The desktop app's `hui://` link carries the same
+factory and dashboard paths; a phone notification for a path with a query opens
+the gateway's own address instead of `hui://open?path=…`, which cannot carry an
+`&`. A channel that can't show a
 notification is skipped and recorded as a `notification_skipped` diagnostic; a
 Web Push that only some of its devices accepted is carried, and diagnostics
 records `notification_push_partial` with how many of how many were reached.
@@ -1787,6 +1803,24 @@ process; any other (a gateway that restarted, an escalated ask) receives one pro
 `requestId` is answered with the first outcome and never records a second answer; once that answer reached the session
 nothing is delivered again, and one whose delivery failed is tried once more. A different answer to a delivered ask is
 refused with 409.
+
+### `GET /__hui/attention`
+
+What waits on the operator, counted for the shell's rail destinations. `counts` holds `agents` (non-bot sessions that
+wait on a question or hold an ask that still wants the operator, once per session), `bots` (bots whose chat waits on
+the operator) and `factory` (open decisions plus pending drafts, while `labs.factory` is on). A waiting session and
+its own live ask count once. There is no Dashboard count. Other methods return 405.
+
+### `GET /__hui/attention/events`
+
+A server-sent event stream of needs-input events for the shell's popover, one unnamed `data:` frame per event as it is
+raised: `{ seq, at, section, title, subtitle, message?, path }`. `seq` rises with the event (milliseconds, so a newer
+event is always above an older one); `section` is `agents`, `bots` or `factory` (which rail icon the popover grows
+from); `title`, `subtitle` (`Needs your input`, `Finished` or `Run failed`) and optional `message` are what it shows; and
+`path` is the exact in-app address a click opens (`/sessions/<id>`, `/bots/<bot>`,
+`/factory?lane=<id>&decision=<id>`, `/factory?draft=<id>` or `/factory?lane=<id>`). A browser that connects receives
+only events raised after it connected — nothing old is replayed, so a reload never resurrects a dismissed popover. Other
+methods return 405.
 
 ### `GET /__hui/coordination`
 

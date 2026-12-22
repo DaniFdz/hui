@@ -67,6 +67,17 @@ test("an app link opens the chat on the gateway the app is connected to, and nev
   assert.equal(await notificationChatLink(chat, "desktop"), "hui://sessions/4f0c2d9e-7a1b-4c3d-9e8f-0a1b2c3d4e5f");
 });
 
+test("a Factory path carrying a query opens the gateway address on a phone, while a desktop link carries it in the app", async () => {
+  const chat = { id: "factory:decision:dec-7", path: "/factory?lane=lane-1&decision=dec-7" };
+  assert.equal(await notificationChatLink(chat, "web"), "http://127.0.0.1:4173/factory?lane=lane-1&decision=dec-7");
+  assert.equal(await notificationChatLink(chat, "phone"), "http://127.0.0.1:4173/factory?lane=lane-1&decision=dec-7",
+    "the phone app link would split the query at & and lose the decision, so the gateway address opens instead");
+  assert.equal(await notificationChatLink(chat, "desktop"), "hui://factory?lane=lane-1&decision=dec-7");
+  host.gateway = undefined;
+  assert.equal(await notificationChatLink(chat, "phone"), "hui://open?path=/factory?lane=lane-1&decision=dec-7",
+    "without a gateway address the app link is all there is");
+});
+
 test("notifications carry the caller's regular or stable bot chat, not a model-supplied destination", async () => {
   for (const [caller, expected] of [
     [{ id: "session-a" }, "http://127.0.0.1:4173/sessions/session-a"],

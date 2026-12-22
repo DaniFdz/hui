@@ -201,6 +201,12 @@ export function sortReviewItems(items: readonly ReviewCenterItem[]): readonly Re
 }
 
 /** Filter Review Center items by the active queue tab. */
+/** The selection a deep link asks for: the focused item when it is among the visible ones, else the current selection. */
+export function focusedReviewSelection(visible: readonly { id: string }[], focusId: string, current: string): string {
+  const target = focusId.trim();
+  return target && visible.some((item) => item.id === target) ? target : current;
+}
+
 export function filterReviewItems(items: readonly ReviewCenterItem[], filter: ReviewFilter): readonly ReviewCenterItem[] {
   switch (filter) {
     case "high": return items.filter((item) => item.risk === "high");
