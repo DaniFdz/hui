@@ -640,6 +640,26 @@ test("the Task View offers Close lane to a finished lane only, and the Control R
   const busy = draw({ selectedLaneId: "lane-1", lane: lane({ status: "completed" }), busyLaneIds: new Set(["lane-1"]) });
   assert.match(busy, /data-testid=factory-lane-close \?disabled=true/u);
 
+  // A paused lane offers Resume lane in the header, and a recorded PR artifact renders a direct PR link.
+  const pausedView = draw({
+    selectedLaneId: "lane-1",
+    lane: lane({ status: "paused" }),
+    laneDecisions: [],
+    laneArtifacts: [{
+      id: "art-pr",
+      laneId: "lane-1",
+      stageId: "pr",
+      kind: "pr",
+      label: "DaniFdz/hui#782",
+      href: "https://github.com/DaniFdz/hui/pull/782",
+      createdAt: "2026-12-22T13:10:00.000Z",
+    }],
+    onResumeLane: () => {},
+  });
+  assert.match(pausedView, /data-testid=factory-lane-resume/u);
+  assert.match(pausedView, /data-testid=factory-lane-pr href=https:\/\/github\.com\/DaniFdz\/hui\/pull\/782/u);
+  assert.doesNotMatch(draw({ selectedLaneId: "lane-1", lane: lane({ status: "running" }), laneArtifacts: [], onResumeLane: () => {} }), /data-testid=factory-lane-resume/u);
+
   // The Control Room's Finished row asks the controller for the same confirmation, and its title opens the lane.
   const room = draw({ lanes: [summary({ id: "lane-done", title: "Close the old reader", status: "completed" })] });
   const row = room.slice(room.indexOf("data-testid=factory-finished-row"), room.indexOf("data-testid=factory-followups"));

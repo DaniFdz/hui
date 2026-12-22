@@ -19,6 +19,8 @@ export type FactoryLaneDetailHandlers = {
   onSteerLane: (id: string, text: string) => Promise<boolean>;
   /** Takes one of the lane's conversations over: its leader's when no `sessionId` is named, else that worker's. */
   onTakeOver: (id: string, sessionId?: string) => void;
+  /** Resumes a paused lane and re-enters its leader conversation. */
+  onResumeLane?: (id: string) => void;
   onAnswerDecision: (decisionId: string, answer: { optionId?: string; text?: string }) => void;
   /** Asks to close the lane: the controller's one close dialog says what that does and holds the guard's answer. */
   onRequestCloseLane: (id: string) => void;
@@ -100,12 +102,18 @@ function renderMinimalHeader(props: FactoryLaneDetailProps, lane: FactoryLane): 
     lane.leaderCostUsd ? `Leader: ${formatUsd(lane.leaderCostUsd)}` : "",
     lane.subagentCostUsd ? `Workers & subagents: ${formatUsd(lane.subagentCostUsd)}` : "",
   ].filter(Boolean).join(" · ");
+  const prArtifact = [...props.artifacts].reverse().find((artifact) => artifact.kind === "pr" && typeof artifact.href === "string" && /^https?:\/\//u.test(artifact.href));
   return html`<header class="factory-task__head" data-testid="factory-lane-detail" data-lane-id=${lane.id} data-status=${lane.status}>
     <button type="button" class="factory-detail__back" data-testid="factory-lane-back" @click=${() => props.handlers.onBack()}>← Back to Factory</button>
     <div class="factory-task__title-row">
       <h2 class="factory-task__title">${lane.title}</h2>
       <span class="factory-lane__status" data-tone=${laneStatusTone(lane.status)}>${laneStatusLabel(lane.status)}</span>
       ${totalCost ? html`<span class="factory-task__cost" data-testid="factory-task-cost" data-hui-tooltip=${costTip}>${totalCost} spent</span>` : nothing}
+      ${prArtifact?.href ? html`<a class="btn btn--sm" data-testid="factory-lane-pr" href=${prArtifact.href}
+        target="_blank" rel="noopener noreferrer">${prArtifact.label || "Pull request"} ↗</a>` : nothing}
+      ${lane.status === "paused" && props.handlers.onResumeLane ? html`<button type="button" class="btn btn--sm btn--primary" data-testid="factory-lane-resume"
+        ?disabled=${props.busyLaneIds.has(lane.id)}
+        @click=${() => props.handlers.onResumeLane?.(lane.id)}>Resume lane</button>` : nothing}
       ${laneFinished(lane.status) ? html`<button type="button" class="btn btn--sm" data-testid="factory-lane-close"
         ?disabled=${props.busyLaneIds.has(lane.id)}
         @click=${() => props.handlers.onRequestCloseLane(lane.id)}>Close lane</button>` : nothing}
