@@ -150,7 +150,7 @@ test("a plain conversation is offered none of a bot's own tools or sections, and
   const id = durableConversationId(session.sessionFile)!;
   assert.equal(await harness.snapshot(BotDoc, id, durableContext), undefined, "no bot document is written");
   const agent = await harness.snapshot(AgentDoc, id, durableContext);
-  assert.deepEqual(agent?.tools, { remove: ["notify_user", "factory_advance", "factory_loop_back", "factory_record_artifact", "factory_escalate"] }, "nothing is filtered but the notification tool, which Settings leaves off, and the four Factory lane tools, offered only to a lane leader");
+  assert.deepEqual(agent?.tools, { remove: ["notify_user", "factory_advance", "factory_loop_back", "factory_record_artifact", "factory_node_done", "factory_escalate"] }, "nothing is filtered but the notification tool, which Settings leaves off, and the Factory lane/node tools");
 });
 
 test("a chief's chat carries its delegation rule on every prompt, and an ordinary bot's chat carries none", { timeout: 60_000 }, async (t) => {
