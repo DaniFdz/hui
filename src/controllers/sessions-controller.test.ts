@@ -821,3 +821,43 @@ test("the real surface keeps this controller's archive, its progress and its rep
   await restore;
   assert.equal(surface.notice?.message, "Session restored.", "the report follows the archive it replaced");
 });
+
+test("the Sessions page's reading state is read from storage on the way in and written on every change", () => {
+  const stored = new Map<string, string>([["hui.sessions-page-options", JSON.stringify({
+    state: "archived", status: "waiting", groupBy: "group", groups: ["Work"], sort: { by: "registry", dir: "desc" },
+  })]]);
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => { stored.set(key, value); },
+  });
+  const { sessions } = controller();
+  assert.equal(sessions.pageState, "archived");
+  assert.deepEqual(sessions.pageFilters, { status: "waiting", groupBy: "group", groups: ["Work"], sort: { by: "registry", dir: "desc" } });
+  const options = () => JSON.parse(stored.get("hui.sessions-page-options")!) as Record<string, unknown>;
+
+  // A sort or group filter change is kept for the next visit, beside the rest of the reading state.
+  const props = sessions.sessionsPageProps();
+  props.onFilters({ ...props.filters, groups: ["Work", "infra"], sort: { by: "title", dir: "asc" } });
+  assert.deepEqual(options(), {
+    state: "archived", status: "waiting", groupBy: "group", groups: ["Work", "infra"], sort: { by: "title", dir: "asc" },
+  });
+  props.onState("all");
+  assert.equal(options()["state"], "all");
+
+  // Reset filters' two calls put the defaults away, and a fresh controller opens on them.
+  const reset = sessions.sessionsPageProps();
+  reset.onState("all");
+  reset.onFilters({ status: "all", groupBy: "none", groups: [], sort: { by: "updated", dir: "desc" } });
+  const reopened = controller().sessions;
+  assert.equal(reopened.pageState, "all");
+  assert.deepEqual(reopened.pageFilters, { status: "all", groupBy: "none", groups: [], sort: { by: "updated", dir: "desc" } });
+});
+
+test("a corrupt or unavailable page-options entry opens the Sessions page on its defaults", () => {
+  vi.stubGlobal("localStorage", { getItem: () => "{nope", setItem: () => { throw new Error("blocked"); } });
+  const { sessions } = controller();
+  assert.equal(sessions.pageState, "all");
+  assert.deepEqual(sessions.pageFilters, { status: "all", groupBy: "none", groups: [], sort: { by: "updated", dir: "desc" } });
+  assert.doesNotThrow(() => sessions.sessionsPageProps().onFilters({ ...sessions.pageFilters, sort: { by: "registry", dir: "desc" } }));
+  assert.deepEqual(sessions.pageFilters.sort, { by: "registry", dir: "desc" }, "the in-memory choice survives storage that refuses it");
+});
