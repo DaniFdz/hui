@@ -1013,7 +1013,20 @@ export class WatcherService {
       // replaced file) skips this poll's trim so no appended byte is lost.
       const current = await stat(record.logPath).then((info) => info, () => undefined);
       if (current === undefined || current.ino !== before.ino || current.size !== before.size) return;
-      await writeFile(record.logPath, `[HUI] Log trimmed; earlier output was dropped.\n${text}`, { mode: 0o600 }).catch(() => undefined);
+      const body = Buffer.from(`[HUI] Log trimmed; earlier output was dropped.\n${text}`, "utf8");
+      // Rewritten in place through the same inode without ever exposing an empty file: the new body is written at
+      // offset 0 first and the file is cut to its length afterwards, so a reader never sees it truncated before
+      // the body lands, and the running writer's appends still go to this inode.
+      const handle = await open(record.logPath, "r+").catch(() => undefined);
+      if (handle === undefined) return;
+      try {
+        await handle.write(body, 0, body.length, 0);
+        await handle.truncate(body.length);
+      } catch {
+        // A log that cannot be rewritten stays as it is; the next poll tries again.
+      } finally {
+        await handle.close().catch(() => undefined);
+      }
     });
   }
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { test, type TestContext } from "vitest";
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
@@ -833,7 +833,11 @@ test("a poll trims an oversized watcher log in place and keeps its tail", async 
   const content = `${"x".repeat(1024)}\n`.repeat(Math.ceil((MAX_LOG_BYTES * 2) / 1025));
   await writeFile(watcher.logPath, `${content}last line kept\n`);
   assert.ok((await stat(watcher.logPath)).size > MAX_LOG_BYTES);
-  await waitFor(() => statSync(watcher.logPath).size <= MAX_LOG_BYTES);
+  // Wait for the completed trim, never the moment the file is mid-rewrite.
+  await waitFor(() => {
+    const text = readFileSync(watcher.logPath, "utf8");
+    return text.startsWith("[HUI] Log trimmed; earlier output was dropped.\n") && text.endsWith("last line kept\n");
+  });
   const after = await stat(watcher.logPath);
   assert.equal(after.ino, before.ino, "trimmed in place at the same path, never renamed under a running writer");
   const trimmed = await readFile(watcher.logPath, "utf8");
