@@ -10,11 +10,13 @@ import {
   DEFAULT_PIPELINE_NAME,
   PipelineValidationError,
   defaultPipeline,
+  isLegacyBuiltinPipeline,
   listPipelines,
   parsePipelineYaml,
   pipelineToYaml,
   resolvePipeline,
   resolvePipelineWithSource,
+  upgradeLegacyBuiltinPipeline,
   validatePipeline,
 } from "./pipelines.ts";
 import type { FactoryPipeline } from "./pipelines.ts";
@@ -65,10 +67,42 @@ test("the built-in pipeline runs plan, implement, verify, review, pr and shepher
   const review = pipeline.stages[3]!;
   assert.equal(review.loopTo, "implement");
   assert.equal(review.maxRetries, 2);
-  assert.equal(pipeline.stages[5]!.loopTo, undefined);
+  const shepherd = pipeline.stages[5]!;
+  assert.equal(shepherd.route, "reviewer", "the shepherd keeps the reviewer route");
+  assert.equal(shepherd.loopTo, "implement", "a failed shepherd pass loops back to implement instead of ending the lane");
+  assert.equal(shepherd.maxRetries, 3, "the shepherd carries the default retry budget of 3");
 
   pipeline.stages[0]!.skill = "changed";
   assert.equal(defaultPipeline().stages[0]!.skill, "factory-plan", "each call hands back its own copy");
+});
+
+test("the previous built-in default-sdlc is matched exactly, never by name, and upgraded to the current one", () => {
+  const legacy = defaultPipeline();
+  delete legacy.stages[5]!.loopTo;
+  assert.equal(isLegacyBuiltinPipeline(legacy), true, "the snapshot earlier builds shipped is recognized");
+  assert.deepEqual(upgradeLegacyBuiltinPipeline(legacy), defaultPipeline(), "the upgrade is the current built-in pipeline");
+
+  assert.equal(isLegacyBuiltinPipeline(defaultPipeline()), false, "the current built-in is not the legacy snapshot");
+  assert.equal(upgradeLegacyBuiltinPipeline(defaultPipeline()), undefined, "a current lane is left alone");
+
+  const custom = parsePipelineYaml([
+    "name: default-sdlc",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "",
+  ].join("\n"));
+  assert.equal(custom.name, DEFAULT_PIPELINE_NAME);
+  assert.equal(isLegacyBuiltinPipeline(custom), false, "a custom pipeline named default-sdlc is not the built-in");
+  assert.equal(upgradeLegacyBuiltinPipeline(custom), undefined, "the operator's own default-sdlc is never rewritten");
+
+  const retuned = structuredClone(legacy);
+  retuned.stages[5]!.maxRetries = 2;
+  assert.equal(upgradeLegacyBuiltinPipeline(retuned), undefined, "one changed field is no longer the snapshot");
+  const described = { ...structuredClone(legacy), description: "The operator's own default." };
+  assert.equal(upgradeLegacyBuiltinPipeline(described), undefined, "a changed description is not the snapshot either");
+  assert.equal(isLegacyBuiltinPipeline({ name: DEFAULT_PIPELINE_NAME }), false, "a bare name is not the snapshot");
+  assert.equal(upgradeLegacyBuiltinPipeline(undefined), undefined, "nothing stored is never the snapshot");
 });
 
 test("a minimal pipeline file parses with its defaults applied", () => {

@@ -56,7 +56,11 @@
  * `Settings → Labs → labs.factory` gates every action the engine takes on its own, not only the HTTP routes
  * (`factoryPreviewEnabled`, `whenFactoryPreviewEnabled`): `start` recovers and arms the stall timer only while the
  * preview is on, `recover` and `checkStalls` do nothing while it is off, and the gateway's shepherd settle hook runs
- * through the same gate. Follow-ups reach the ledger through the injected `followups` port after a stage settles, an
+ * through the same gate. Before recovery, `start` upgrades the stored pipeline of every lane still in hand whose
+ * pipeline is exactly the previous built-in `default-sdlc` snapshot to the current built-in one, so an older lane
+ * picks up the shepherd loop-back without rewriting an operator's own pipeline. A `pr` stage's node brief names the
+ * lane's newest recorded pull request URL, when it has one, so a second pass updates that pull request instead of
+ * opening another. Follow-ups reach the ledger through the injected `followups` port after a stage settles, an
  * escalation is recorded and once per lane in recovery; a collection that throws is recorded as a lane note and never
  * fails the tool. Stall detection counts a live leader conversation as progress (`sessions.live`), so a long attempt
  * is never nudged or carded while its leader has a run in flight. Recovery leaves a lane whose current attempt still
@@ -88,6 +92,7 @@ import type { FactoryActiveLane, FactoryWorkerPool, FactoryWorkerView } from "./
 import {
   PipelineValidationError,
   resolvePipelineWithSource,
+  upgradeLegacyBuiltinPipeline,
 } from "./pipelines.ts";
 import type { FactoryPipeline, FactoryStage } from "./pipelines.ts";
 import {
@@ -1122,10 +1127,29 @@ export class FactoryEngine {
    */
   async start(options: { rearmWatchers?: boolean } = {}): Promise<FactoryRecoveryOutcome[]> {
     if (!(await this.#previewOn())) return [];
+    await this.#upgradeLegacyBuiltinPipelines();
     const recovered = await this.recover();
     if (options.rearmWatchers !== false) await this.#rearmShepherdWatchers();
     await this.#deps.guard?.start();
     return recovered;
+  }
+
+  /**
+   * Upgrade the pipeline of every lane still in hand whose stored pipeline is exactly the previous built-in
+   * `default-sdlc` snapshot to the current built-in one. A lane keeps its own copy of the pipeline it started on, so
+   * a lane created before the shepherd stage looped back would otherwise keep ending on a failed shepherd pass. Only
+   * that exact snapshot is rewritten: a lane on the current built-in, a user's own pipeline called `default-sdlc`, a
+   * lane no longer in hand and a changed copy are all left as they are, and a lane already upgraded writes nothing,
+   * so calling `start` again changes nothing.
+   */
+  async #upgradeLegacyBuiltinPipelines(): Promise<void> {
+    const state = await this.#store.read();
+    for (const lane of state.lanes) {
+      if (!FACTORY_ACTIVE_LANE_STATUSES.includes(lane.status)) continue;
+      const upgraded = upgradeLegacyBuiltinPipeline(lane.pipeline);
+      if (upgraded === undefined) continue;
+      await this.#store.updateLanePipeline({ laneId: lane.id, pipeline: upgraded });
+    }
   }
 
   /** Stop the settle guard's timers. */
@@ -1284,6 +1308,11 @@ export class FactoryEngine {
       return { name, ...(path !== undefined ? { path } : {}) };
     });
     const outputDir = attemptOutputDir(this.#factoryDir, lane.id, stage.id, attempt);
+    // A pull request stage that runs again on a lane that already recorded one is told which pull request to update,
+    // so it edits that one on the same branch instead of opening a second.
+    const existingPullRequest = stage.skill === "factory-pr" || stage.id === "pr"
+      ? lanePullRequestUrl(state, lane.id)
+      : undefined;
     const settledAttempts = settledAttemptsOf(lane, stage.id, attempt);
     const earlierAttempts = settledAttempts.length === 0
       ? undefined
@@ -1310,6 +1339,7 @@ export class FactoryEngine {
       ...(route !== undefined ? { route } : {}),
       ...(loopBack ? { loopBack } : {}),
       ...(decisionAnswer !== undefined ? { decisionAnswer } : {}),
+      ...(existingPullRequest !== undefined ? { existingPullRequest } : {}),
       ...(earlierAttempts !== undefined ? { earlierAttempts } : {}),
       ...(memory !== undefined ? { memory } : {}),
       ...(followups.length > 0 ? { followups } : {}),

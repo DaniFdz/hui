@@ -63,6 +63,7 @@ import {
   resumeLane,
   setLeaderSession,
   startQueuedLane,
+  updateLanePipeline,
   updateLaneWorktree,
   updateStageRunAttribution,
 } from "./state-machine.ts";
@@ -99,6 +100,7 @@ import type {
   ResumeLaneInput,
   SetLeaderSessionInput,
   StartQueuedLaneInput,
+  UpdateLanePipelineInput,
   UpdateLaneWorktreeInput,
   UpdateStageRunAttributionInput,
 } from "./state-machine.ts";
@@ -563,6 +565,11 @@ export class FactoryStore {
 
   async updateLaneWorktree(input: UpdateLaneWorktreeInput): Promise<FactoryLane> {
     return this.update((state, ctx) => updateLaneWorktree(state, input, ctx));
+  }
+
+  /** Replace the pipeline a lane carries. Setting the pipeline it already has writes nothing. */
+  async updateLanePipeline(input: UpdateLanePipelineInput): Promise<FactoryLane> {
+    return this.update((state, ctx) => updateLanePipeline(state, input, ctx));
   }
 
   async updateStageRunAttribution(input: UpdateStageRunAttributionInput): Promise<FactoryLane> {

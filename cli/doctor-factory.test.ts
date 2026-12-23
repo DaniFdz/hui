@@ -27,6 +27,7 @@ const { factoryCheck, createFactoryCheck } = await import("./doctor-factory.ts")
 const { formatDoctorReport, runDoctor } = await import("./doctor.ts");
 const { parseFactoryState } = await import("../server/factory/store.ts");
 const { shepherdCommand } = await import("../server/factory/shepherd.ts");
+const { defaultPipeline } = await import("../server/factory/pipelines.ts");
 
 const watcherCheck = createFactoryCheck({ watchersFile, watcherLogDir });
 
@@ -97,6 +98,13 @@ const legacyDecision = (id: string, laneId: string, extra: Record<string, unknow
 };
 
 const draft = (id: string, status: string) => ({ id, title: `Draft ${id}`, spec: "# Do it", group: "default", status, createdAt: TIME, updatedAt: TIME });
+
+/** The built-in `default-sdlc` exactly as earlier builds stored it on a lane: its shepherd stage names no `loop_to`. */
+const legacyBuiltinPipeline = () => {
+  const pipeline = defaultPipeline();
+  delete pipeline.stages[5]!.loopTo;
+  return pipeline;
+};
 
 async function writeLedger(document: unknown): Promise<void> {
   await mkdir(ledgerDir, { recursive: true });
@@ -337,6 +345,61 @@ test("a decision stored in the previous format is reported and --fix rewrites it
   assert.equal(await readFile(join(ledgerDir, backups[0]!), "utf8"), original, "the backup keeps the ledger verbatim");
 
   // Idempotent: the rewritten record is in the current shape, so a second run reports nothing and writes no backup.
+  assert.equal((await doctor()).checks[0]!.status, "ok");
+  assert.equal((await fix()).checks[0]!.status, "ok");
+  assert.equal((await readdir(ledgerDir)).filter((name) => name.startsWith("factory.json.backup-")).length, 1);
+});
+
+test("a lane still in hand on the previous built-in default-sdlc is reported and --fix upgrades its stored pipeline", async () => {
+  await reset();
+  const legacy = legacyBuiltinPipeline();
+  const custom = {
+    name: "default-sdlc",
+    description: "The operator's own default.",
+    worktree: true,
+    stages: [{ id: "implement", skill: "factory-implement", maxRetries: 3 }],
+  };
+  await writeLedger({
+    version: 1,
+    revision: 7,
+    lanes: [
+      lane("old", "running", { pipeline: legacy }),
+      lane("custom", "running", { pipeline: custom }),
+      lane("closed", "closed", { pipeline: legacy, closedAt: TIME }),
+    ],
+    decisions: [],
+    artifacts: [],
+    followups: [],
+    drafts: [],
+    groupBindings: {},
+  });
+  const original = await readFile(ledgerFile, "utf8");
+
+  const report = await doctor();
+  assert.equal(report.ok, false);
+  assert.equal(report.checks[0]!.status, "issue");
+  assert.equal(report.checks[0]!.summary, "1 lane on the previous built-in pipeline");
+  assert.deepEqual(report.checks[0]!.items.map((item) => [item.id, item.status]), [["legacy-pipeline:old", "issue"]]);
+  assert.match(report.checks[0]!.items[0]!.label, /Lane old \(old\) \u2014 pipeline default-sdlc/u);
+  assert.match(report.checks[0]!.items[0]!.detail ?? "", /previous built-in `default-sdlc` pipeline/u);
+  assert.ok(report.checks[0]!.notes.some((note) => note.includes("previous built-in `default-sdlc`")), "the note explains the upgrade");
+  assert.equal(await readFile(ledgerFile, "utf8"), original, "reporting writes nothing");
+
+  const fixed = await fix();
+  assert.equal(fixed.ok, true);
+  assert.equal(fixed.checks[0]!.status, "fixed");
+  assert.deepEqual(fixed.checks[0]!.items.map((item) => [item.id, item.status]), [["legacy-pipeline:old", "fixed"]]);
+  assert.match(fixed.checks[0]!.summary, /upgraded 1 lane to the current built-in pipeline/u);
+  const stored = JSON.parse(await readFile(ledgerFile, "utf8")) as { lanes: Array<{ id: string; pipeline: unknown }> };
+  assert.deepEqual(stored.lanes.find((each) => each.id === "old")!.pipeline, defaultPipeline(), "the lane is upgraded to the current built-in");
+  assert.deepEqual(stored.lanes.find((each) => each.id === "custom")!.pipeline, custom, "a custom pipeline named default-sdlc is untouched");
+  assert.deepEqual(stored.lanes.find((each) => each.id === "closed")!.pipeline, legacy, "a lane that is no longer in hand keeps its record as it was");
+  const backups = (await readdir(ledgerDir)).filter((name) => name.startsWith("factory.json.backup-"));
+  assert.equal(backups.length, 1, "the previous ledger is copied aside before the rewrite");
+  assert.equal(await readFile(join(ledgerDir, backups[0]!), "utf8"), original, "the backup keeps the ledger verbatim");
+  assert.equal((await stat(ledgerFile)).mode & 0o777, 0o600, "the rewritten ledger is readable only by the operator");
+
+  // Idempotent: the lane is on the current built-in, so a second run reports nothing and writes no backup.
   assert.equal((await doctor()).checks[0]!.status, "ok");
   assert.equal((await fix()).checks[0]!.status, "ok");
   assert.equal((await readdir(ledgerDir)).filter((name) => name.startsWith("factory.json.backup-")).length, 1);

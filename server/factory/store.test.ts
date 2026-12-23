@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { test } from "vitest";
 
 import { defaultPipeline } from "./pipelines.ts";
+import type { FactoryPipeline } from "./pipelines.ts";
 import { FactoryStore, parseFactoryState } from "./store.ts";
 import {
   FACTORY_ARTIFACT_LIMIT,
@@ -688,6 +689,41 @@ test("a transition that emitted nothing and changed nothing writes nothing and k
     assert.equal((await store.read()).revision, closedRevision, "closing a closed lane bumps nothing");
     assert.equal(await readFile(file, "utf8"), closedFile);
     assert.equal(updates.length, 1, "closing a closed lane notifies nobody");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a lane's stored pipeline is replaced through updateLanePipeline and survives a reload", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const store = new FactoryStore({ file, ...clock() });
+    const lane = await store.createLane(laneInput("Migrated lane"));
+    const updates: FactoryStoreUpdate[] = [];
+    store.subscribe((update) => updates.push(update));
+
+    const custom: FactoryPipeline = {
+      name: "one",
+      worktree: false,
+      stages: [{ id: "plan", skill: "factory-plan", maxRetries: 1 }],
+    };
+    const upgraded = await store.updateLanePipeline({ laneId: lane.id, pipeline: custom });
+    assert.deepEqual(upgraded.pipeline, custom);
+    assert.equal(updates.length, 1, "the write is committed and subscribers are told");
+    assert.deepEqual(updates[0]!.events, [], "the lane row carries the pipeline, so no event is emitted");
+
+    const revision = (await store.read()).revision;
+    const before = await readFile(file, "utf8");
+    await store.updateLanePipeline({ laneId: lane.id, pipeline: custom });
+    assert.equal((await store.read()).revision, revision, "setting the pipeline the lane already carries writes nothing");
+    assert.equal(await readFile(file, "utf8"), before);
+    assert.equal(updates.length, 1, "and notifies nobody");
+
+    const reloaded = new FactoryStore({ file, ...clock() });
+    assert.deepEqual((await reloaded.read()).lanes[0]!.pipeline, custom, "the replaced pipeline survives a reload");
+
+    await store.closeLane({ laneId: lane.id });
+    await assert.rejects(() => store.updateLanePipeline({ laneId: lane.id, pipeline: custom }), FactoryConflictError);
   } finally {
     await cleanup();
   }

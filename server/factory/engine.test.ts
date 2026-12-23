@@ -34,6 +34,7 @@ import {
 } from "./engine.ts";
 import { attemptOutputDir, composeNodeBrief, laneSpecPath } from "./leader.ts";
 import { appendMemoryNotes } from "./memory.ts";
+import { defaultPipeline } from "./pipelines.ts";
 import { onPullRequestMerged } from "./shepherd.ts";
 import type { FactoryGitHubPort, FactoryGitHubActionResult } from "./github-actions.ts";
 import { stagePresentedMedia, type PresentedMedia } from "../agent-tools/presented-media.ts";
@@ -1897,6 +1898,55 @@ test("loopBack counts the arc, records the verdict and prompts the target brief 
   assert.equal(prompt.text.includes('`route: "'), false, "the wrapper names no route for a stage the pipeline left unrouted");
 });
 
+test("a second pr-stage brief names the lane's existing pull request so it is updated instead of opened twice", async () => {
+  const h = await setup();
+  await h.writePipeline("pr-loop", [
+    "name: pr-loop",
+    "worktree: false",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "  - id: pr",
+    "    skill: factory-pr",
+    "  - id: review",
+    "    skill: factory-review",
+    "    loop_to: pr",
+    "    max_retries: 2",
+    "",
+  ].join("\n"));
+  const lane = await startLane(h, { worktree: false, pipeline: "pr-loop" });
+  const leader = leaderOf(lane);
+  assert.equal(h.prompts[0]!.text.includes("Existing pull request"), false, "a first pass names no existing pull request");
+
+  await h.store.completeStage({ laneId: lane.id, stageId: "implement", outcome: "passed" });
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  await h.store.completeStage({ laneId: lane.id, stageId: "pr", outcome: "passed" });
+
+  const promptsBefore = h.prompts.length;
+  const result = await h.engine.loopBack(leader, { lane: lane.id, stage: "review", reason: "The tests still fail on the pull request." });
+  assert.equal(result.ok, true);
+  assert.equal(result.to, "pr");
+  assert.equal(h.prompts.length, promptsBefore + 1, "the second pr pass gets its brief");
+  const prompt = h.prompts[h.prompts.length - 1]!;
+  assert.match(prompt.text, /stage "pr", attempt 2/u);
+  assert.ok(
+    prompt.text.includes(`Existing pull request: ${PR_URL} \u2014 update this pull request on the same branch; never open another.`),
+    "the second pr-stage brief names the pull request the lane already recorded",
+  );
+  assert.ok(
+    prompt.text.includes(composeNodeBrief({
+      lane: { id: lane.id, title: "Fix the form", repoDir: h.repoDir, cwd: lane.cwd, specPath: laneSpecPath(h.factoryDir, lane.id) },
+      stage: { id: "pr", skill: "factory-pr" },
+      attempt: { number: 2, outputDir: attemptOutputDir(h.factoryDir, lane.id, "pr", 2) },
+      skill: { text: "SKILL BODY factory-pr", path: "/skills/factory-pr/SKILL.md" },
+      reads: [],
+      existingPullRequest: PR_URL,
+      loopBack: { fromStageId: "review", fromAttempt: 1, reason: "The tests still fail on the pull request.", count: 1, max: 2 },
+    })),
+    "the delivered brief is the whole node brief, verbatim, with its existing-pull-request line",
+  );
+});
+
 test("a loop-back from a busy leader turn queues the target brief and settles the arc", async () => {
   const h = await setup();
   await h.writePipeline("loop", [
@@ -3444,6 +3494,52 @@ test("start() recovers lanes and stop() stops cleanly", async () => {
   assert.equal(h.prompts.length, promptsBefore + 1);
   h.engine.stop();
   h.engine.stop();
+});
+
+test("start() upgrades a lane still in hand from the previous built-in pipeline and leaves a custom default-sdlc alone", async () => {
+  const h = await setup();
+  const legacyLane = await startLane(h, { worktree: false });
+  await h.store.pauseLane({ laneId: legacyLane.id });
+
+  // Put the previous built-in default-sdlc (whose shepherd stage names no loop_to) on disk for that lane.
+  const legacy = defaultPipeline();
+  delete legacy.stages[5]!.loopTo;
+  await h.store.update((state) => {
+    state.lanes.find((lane) => lane.id === legacyLane.id)!.pipeline = legacy;
+    return { value: undefined, events: [] };
+  });
+
+  // A lane running an operator's own pipeline that happens to be called default-sdlc is theirs and stays untouched.
+  await h.writePipeline("mine", [
+    "name: default-sdlc",
+    "description: The operator's own default.",
+    "worktree: false",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "",
+  ].join("\n"));
+  const customLane = await startLane(h, { worktree: false, pipeline: "default-sdlc" });
+  await h.store.pauseLane({ laneId: customLane.id });
+  assert.equal(customLane.pipeline.description, "The operator's own default.");
+
+  const before = await h.store.read();
+  assert.equal(before.lanes.find((lane) => lane.id === legacyLane.id)!.pipeline.stages[5]!.loopTo, undefined, "the ledger starts on the previous built-in");
+
+  await h.engine.start();
+
+  const after = await h.store.read();
+  const upgraded = after.lanes.find((lane) => lane.id === legacyLane.id)!;
+  assert.deepEqual(upgraded.pipeline, defaultPipeline(), "the lane's stored pipeline is the current built-in");
+  assert.equal(upgraded.pipeline.stages[5]!.loopTo, "implement", "the shepherd stage now loops back to implement");
+  assert.equal(upgraded.pipeline.stages[5]!.maxRetries, 3);
+  const custom = after.lanes.find((lane) => lane.id === customLane.id)!;
+  assert.deepEqual(custom.pipeline, customLane.pipeline, "a custom pipeline named default-sdlc is never rewritten");
+  assert.equal(custom.pipeline.description, "The operator's own default.");
+
+  const revision = after.revision;
+  await h.engine.start();
+  assert.equal((await h.store.read()).revision, revision, "a second start finds nothing to upgrade and writes nothing");
 });
 
 test("start() ensures the shepherd watcher for an open lane with a recorded pull request and not for a closed one", async () => {

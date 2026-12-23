@@ -26,9 +26,12 @@
  * work. The document also holds drafts of a lane's spec — what a session's model wrote with `factory_dispatch` — as
  * their own records, never lanes: drafting touches no lane, and claiming or dismissing a draft settles only itself.
  * And a follow-up may be handed to a lane (`assignedTo`), which says where the work should run without changing
- * whether it is still open.
+ * whether it is still open. A lane stores its own copy of the pipeline it started on; `updateLanePipeline` replaces
+ * that copy — the start-time upgrade of a lane still in hand whose pipeline is the previous built-in uses it — and,
+ * like `updateLaneWorktree`, emits no event of its own because the lane row carries the pipeline.
  */
 import { basename } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { validateNodeManifest } from "./manifest.ts";
 import type { NodeManifest, NodeManifestInput } from "./manifest.ts";
@@ -756,6 +759,9 @@ export type RecordArtifactInput = {
 export type CloseLaneInput = { laneId: string };
 
 export type UpdateLaneWorktreeInput = { laneId: string; worktree: FactoryLaneWorktree };
+
+/** The pipeline a lane is to carry, validated like the one a new lane is created with. */
+export type UpdateLanePipelineInput = { laneId: string; pipeline: FactoryPipeline };
 
 /** A fresh, empty state document. */
 export function emptyFactoryState(): FactoryState {
@@ -2434,6 +2440,22 @@ export function updateLaneWorktree(state: FactoryState, input: UpdateLaneWorktre
   const lane = findLane(state, input.laneId);
   if (lane.status === "closed") throw new FactoryConflictError("That lane is closed.");
   lane.worktree = laneWorktree(input.worktree);
+  lane.updatedAt = ctx.now().toISOString();
+  return { value: lane, events: [] };
+}
+
+/**
+ * Replace the pipeline a lane carries, validated exactly as a new lane's pipeline is. A lane keeps its own copy of
+ * the pipeline it started on, so the start-time migration can upgrade a lane still in hand without touching another
+ * lane or the operator's own pipeline files. Setting the pipeline the lane already carries moves nothing and bumps no
+ * timestamp, so a repeated migration writes nothing. Emits no event of its own: the lane row carries the pipeline.
+ */
+export function updateLanePipeline(state: FactoryState, input: UpdateLanePipelineInput, ctx: FactoryContext): FactoryResult<FactoryLane> {
+  const lane = findLane(state, input.laneId);
+  if (lane.status === "closed") throw new FactoryConflictError("That lane is closed.");
+  const pipeline = validatePipeline(input.pipeline);
+  if (isDeepStrictEqual(lane.pipeline, pipeline)) return { value: lane, events: [] };
+  lane.pipeline = pipeline;
   lane.updatedAt = ctx.now().toISOString();
   return { value: lane, events: [] };
 }

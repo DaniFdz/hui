@@ -4,7 +4,9 @@
  * cannot parse or does not know the version of; a `guard.json` settle-guard file this build cannot parse or does not
  * know the version of; a lane still in hand whose recorded worktree checkout is gone from disk; a Decision Inbox card
  * still open for a lane that is closed or no longer in the ledger; a decision still stored in the previous format
- * rather than the current three-part brief and question shape; drafts nobody confirmed yet, which are history waiting
+ * rather than the current three-part brief and question shape; a lane still in hand whose stored pipeline is exactly
+ * the previous built-in `default-sdlc` snapshot, whose shepherd stage names no `loop_to`; drafts nobody confirmed yet,
+ * which are history waiting
  * on the operator rather than a problem and are a note only; and the Software Factory shepherd watchers registered in
  * `watchers.json` that run a command this HUI cannot run, have a target no command can be built for, or belong to a
  * lane that ended or is gone. A `watchers.json` that cannot be read, parsed or does not hold `{ version, watchers:
@@ -15,7 +17,10 @@
  * sibling `factory.json.corrupt-<timestamp>` — a rename, so nothing is deleted and the next gateway start writes a
  * fresh document; rewrites a decision stored in the previous format into the current shape through
  * `normalizeDecision`, copying the ledger to a `factory.json.backup-<timestamp>` sibling first (idempotent: a second
- * run leaves the ledger and writes no backup); rewrites a shepherd watcher whose recorded command is not the command
+ * run leaves the ledger and writes no backup); upgrades a lane still in hand whose stored pipeline is exactly the
+ * previous built-in `default-sdlc` snapshot to the current built-in pipeline in that same rewrite after the same
+ * backup, leaving every pipeline that is not that snapshot — a custom one named `default-sdlc` included — untouched;
+ * rewrites a shepherd watcher whose recorded command is not the command
  * `shepherdCommand` produces today, atomically with mode 0600 (the rewrite takes effect when the watcher next starts:
  * doctor stops no process, so a `keepRunning` watcher that outlived the gateway keeps running the script it already
  * started); and removes a shepherd watcher whose pull request names no lane still in hand by deleting its own
@@ -35,6 +40,7 @@ import { classifyFactoryLedger, parseFactoryState } from "../server/factory/stor
 import { classifyFactoryGuard, FACTORY_GUARD_VERSION } from "../server/factory/guard-store.ts";
 import { FACTORY_STATE_VERSION, isTerminalLaneStatus, normalizeDecision } from "../server/factory/state-machine.ts";
 import type { FactoryDecision, FactoryLane, FactoryLaneStatus, FactoryState } from "../server/factory/state-machine.ts";
+import { DEFAULT_PIPELINE_NAME, isLegacyBuiltinPipeline, upgradeLegacyBuiltinPipeline } from "../server/factory/pipelines.ts";
 import { isShepherdWatcher, laneWithPullRequest, shepherdCommand, ShepherdInputError } from "../server/factory/shepherd.ts";
 import type { DoctorCheck, DoctorItem, DoctorResult } from "./doctor-types.ts";
 
@@ -69,6 +75,8 @@ type Leftovers = {
   missing: Array<{ lane: FactoryLane; path: string }>;
   cards: Array<{ decision: FactoryDecision; lane: FactoryLane | undefined }>;
   pendingDrafts: number;
+  /** Lanes still in hand whose stored pipeline is exactly the previous built-in `default-sdlc` snapshot. */
+  legacyPipelines: FactoryLane[];
 };
 
 /** One decision record stored in the previous format, the item reporting it, and whether `--fix` can rewrite it
@@ -357,9 +365,13 @@ function inspectWatchers(
 async function leftovers(state: FactoryState): Promise<Leftovers> {
   const lanes = new Map(state.lanes.map((lane) => [lane.id, lane]));
   const missing: Leftovers["missing"] = [];
+  const legacyPipelines: FactoryLane[] = [];
   for (const lane of state.lanes) {
+    if (!LANES_IN_HAND.includes(lane.status)) continue;
+    // Only the exact previous built-in snapshot is reported: a custom pipeline named `default-sdlc` is the operator's.
+    if (isLegacyBuiltinPipeline(lane.pipeline)) legacyPipelines.push(lane);
     const worktree = lane.worktree;
-    if (worktree === undefined || !LANES_IN_HAND.includes(lane.status)) continue;
+    if (worktree === undefined) continue;
     const there = await access(worktree.path).then(() => true, () => false);
     if (!there) missing.push({ lane, path: worktree.path });
   }
@@ -371,7 +383,7 @@ async function leftovers(state: FactoryState): Promise<Leftovers> {
     if (lane !== undefined && lane.status !== "closed") continue;
     cards.push({ decision, lane });
   }
-  return { missing, cards, pendingDrafts: state.drafts.filter((draft) => draft.status === "pending").length };
+  return { missing, cards, pendingDrafts: state.drafts.filter((draft) => draft.status === "pending").length, legacyPipelines };
 }
 
 const missingItem = (entry: Leftovers["missing"][number]): DoctorItem => ({
@@ -390,10 +402,19 @@ const cardItem = (entry: Leftovers["cards"][number]): DoctorItem => ({
     : `lane ${entry.decision.laneId} is no longer in the ledger, so the card cannot be answered at all; drop it while the gateway is stopped`,
 });
 
+/** One lane still in hand whose stored pipeline is exactly the previous built-in `default-sdlc` snapshot. */
+const legacyPipelineItem = (lane: FactoryLane): DoctorItem => ({
+  id: `legacy-pipeline:${lane.id}`,
+  label: `${laneName(lane)} — pipeline ${DEFAULT_PIPELINE_NAME}`,
+  status: "issue",
+  detail: "the lane still carries the previous built-in `default-sdlc` pipeline, whose shepherd stage names no loop_to, so a failed shepherd pass ends the lane; --fix upgrades the lane's stored pipeline to the current built-in in factory.json, copying the ledger aside first",
+});
+
 /** The files a ledger problem leaves behind, in the order the one sentence a clean run states. */
 function ledgerSummaryParts(legacy: number, found: Leftovers): string[] {
   return [
     legacy ? `${plural(legacy, "decision")} stored in the previous format` : "",
+    found.legacyPipelines.length ? `${plural(found.legacyPipelines.length, "lane")} on the previous built-in pipeline` : "",
     found.missing.length ? `${plural(found.missing.length, "lane")} whose worktree is gone` : "",
     found.cards.length ? `${plural(found.cards.length, "open card")} for a closed or missing lane` : "",
   ].filter(Boolean);
@@ -435,6 +456,8 @@ type Inspection = {
   legacy: LegacyDecision[];
   guard?: LedgerProblem;
   watchers: WatcherInspection;
+  /** Lanes still in hand whose stored pipeline is the previous built-in, which `--fix` may upgrade. */
+  legacyPipelines: FactoryLane[];
 };
 
 export type FactoryDoctorOptions = {
@@ -490,6 +513,7 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
         guard,
         legacy: [],
         watchers,
+        legacyPipelines: [],
         result: {
           id: ID,
           title: TITLE,
@@ -501,17 +525,19 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
       };
     }
     const found: Leftovers = state === undefined
-      ? { missing: [], cards: [], pendingDrafts: 0 }
+      ? { missing: [], cards: [], pendingDrafts: 0, legacyPipelines: [] }
       : await leftovers(state);
     const items: DoctorItem[] = [
       ...(guard !== undefined ? [guardItem(guard)] : []),
       ...legacy.map((each) => each.item),
+      ...found.legacyPipelines.map(legacyPipelineItem),
       ...found.missing.map(missingItem),
       ...found.cards.map(cardItem),
       ...watchers.items,
     ];
     const guardOnly = guard !== undefined
       && legacy.length === 0
+      && found.legacyPipelines.length === 0
       && found.missing.length === 0
       && found.cards.length === 0
       && watchers.items.length === 0;
@@ -519,6 +545,7 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
       guard,
       legacy,
       watchers,
+      legacyPipelines: found.legacyPipelines,
       result: {
         id: ID,
         title: TITLE,
@@ -531,6 +558,9 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
             : []),
           ...(legacy.some((each) => !each.rewritable)
             ? ["A decision stored in the previous format with no usable option cannot be rewritten without losing it; --fix leaves it untouched for the operator."]
+            : []),
+          ...(found.legacyPipelines.length > 0
+            ? ["A lane still in hand whose stored pipeline is exactly the previous built-in `default-sdlc` keeps ending on a failed shepherd pass; --fix upgrades that stored pipeline to the current built-in after copying the ledger aside, while the gateway is stopped, and leaves every other pipeline — a custom one named `default-sdlc` included — untouched."]
             : []),
           ...watchers.notes,
           ...(items.length ? NOTES : []),
@@ -562,7 +592,16 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
     }
   }
 
-  async function writeLegacyRewrite(targets: readonly LegacyDecision[]): Promise<{ items: DoctorItem[]; backup?: string; failed: boolean }> {
+  /**
+   * Rewrite a ledger that holds decisions in the previous format or lanes still in hand on the previous built-in
+   * pipeline: one backup copy of the ledger is made first, then both rewrites land in one atomic write with mode 0600.
+   * Only the ledger's own decision records and the named lanes' pipelines change; every other record is written back
+   * as it was. A rewrite that fails touches nothing and reports every target as failed.
+   */
+  async function writeLedgerRewrite(
+    targets: readonly LegacyDecision[],
+    legacyPipelines: readonly FactoryLane[],
+  ): Promise<{ items: DoctorItem[]; backup?: string; failed: boolean; decisionsRewritten: number; lanesUpgraded: number }> {
     let backup = "";
     const temporary = `${file}.${process.pid}-doctor.tmp`;
     try {
@@ -573,7 +612,15 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
         const legacy = legacyDecisionRecord(value);
         return legacy === undefined || !legacy.rewritable ? value : normalizeDecision(value as Record<string, unknown>);
       });
-      await writeFile(temporary, `${JSON.stringify({ ...raw, decisions }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+      const upgradeIds = new Set(legacyPipelines.map((lane) => lane.id));
+      const lanes = Array.isArray(raw["lanes"])
+        ? raw["lanes"].map((value) => {
+          if (!isRecord(value) || typeof value["id"] !== "string" || !upgradeIds.has(value["id"])) return value;
+          const upgraded = upgradeLegacyBuiltinPipeline(value["pipeline"]);
+          return upgraded === undefined ? value : { ...value, pipeline: upgraded };
+        })
+        : raw["lanes"];
+      await writeFile(temporary, `${JSON.stringify({ ...raw, decisions, lanes }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
       // An orphaned temp file from a crashed run may already exist with wider permissions: writeFile's mode only
       // applies on creation, so the mode is set explicitly before the rename puts it in place as the ledger.
       await chmod(temporary, 0o600);
@@ -583,21 +630,42 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
       const detail = message(error);
       return {
         failed: true,
-        items: targets.map((each) => ({
-          ...each.item,
-          status: "failed",
-          detail: `${each.item.detail}; rewriting failed: ${detail}`,
-        })),
+        decisionsRewritten: 0,
+        lanesUpgraded: 0,
+        items: [
+          ...targets.map((each) => ({
+            ...each.item,
+            status: "failed" as const,
+            detail: `${each.item.detail}; rewriting failed: ${detail}`,
+          })),
+          ...legacyPipelines.map((lane) => {
+            const item = legacyPipelineItem(lane);
+            return {
+              ...item,
+              status: "failed" as const,
+              detail: `${item.detail}; rewriting failed: ${detail}`,
+            };
+          }),
+        ],
       };
     }
     return {
       failed: false,
       backup,
-      items: targets.map((each) => ({
-        ...each.item,
-        status: "fixed",
-        detail: `rewrote the decision into the current brief, question and preview shape; the previous ledger is kept as ${basename(backup)}`,
-      })),
+      decisionsRewritten: targets.length,
+      lanesUpgraded: legacyPipelines.length,
+      items: [
+        ...targets.map((each) => ({
+          ...each.item,
+          status: "fixed" as const,
+          detail: `rewrote the decision into the current brief, question and preview shape; the previous ledger is kept as ${basename(backup)}`,
+        })),
+        ...legacyPipelines.map((lane) => ({
+          ...legacyPipelineItem(lane),
+          status: "fixed" as const,
+          detail: `upgraded the lane's stored pipeline to the current built-in \`${DEFAULT_PIPELINE_NAME}\`, whose shepherd stage loops back to implement; the previous ledger is kept as ${basename(backup)}`,
+        })),
+      ],
     };
   }
 
@@ -739,11 +807,14 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
         };
       }
       const legacyTargets = before.problem === undefined ? before.legacy.filter((each) => each.rewritable) : [];
+      const legacyPipelines = before.problem === undefined ? before.legacyPipelines : [];
       const broken = before.watchers.broken;
       const orphans = before.watchers.orphans;
-      if (legacyTargets.length === 0 && broken.length === 0 && orphans.length === 0) return before.result;
+      if (legacyTargets.length === 0 && legacyPipelines.length === 0 && broken.length === 0 && orphans.length === 0) return before.result;
 
-      const legacy = legacyTargets.length > 0 ? await writeLegacyRewrite(legacyTargets) : undefined;
+      const legacy = legacyTargets.length > 0 || legacyPipelines.length > 0
+        ? await writeLedgerRewrite(legacyTargets, legacyPipelines)
+        : undefined;
       const watchers = broken.length > 0 || orphans.length > 0
         ? await writeWatcherRepairs(broken, orphans, before.watchers.document ?? {}, before.watchers.records ?? [])
         : undefined;
@@ -753,11 +824,15 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
       const remaining = after.result.items.filter((item) => !failedIds.has(item.id));
       const anyFailed = Boolean(legacy?.failed) || Boolean(watchers?.failed) || produced.some((item) => item.status === "failed");
       const done: string[] = [];
-      if (legacy !== undefined && !legacy.failed) done.push(`rewrote ${plural(legacyTargets.length, "legacy decision")} into the current shape`);
+      if (legacy !== undefined && !legacy.failed && legacy.decisionsRewritten > 0) done.push(`rewrote ${plural(legacy.decisionsRewritten, "legacy decision")} into the current shape`);
+      if (legacy !== undefined && !legacy.failed && legacy.lanesUpgraded > 0) done.push(`upgraded ${plural(legacy.lanesUpgraded, "lane")} to the current built-in pipeline`);
       if (watchers !== undefined && watchers.brokenFixed > 0) done.push(`rewrote the command of ${plural(watchers.brokenFixed, "shepherd watcher")}`);
       if (watchers !== undefined && watchers.orphansRemoved > 0) done.push(`removed ${plural(watchers.orphansRemoved, "orphaned shepherd watcher")} from watchers.json`);
       const fixNotes: string[] = [];
       if (legacy?.backup !== undefined) fixNotes.push(`Ledger backup: ${legacy.backup}`);
+      if (legacy !== undefined && legacy.lanesUpgraded > 0) {
+        fixNotes.push(`Upgraded the stored pipeline of ${plural(legacy.lanesUpgraded, "lane")} from the previous built-in \`${DEFAULT_PIPELINE_NAME}\` to the current built-in in factory.json; every other pipeline — a custom one named \`${DEFAULT_PIPELINE_NAME}\` included — and every other record is as it was.`);
+      }
       if (watchers !== undefined && watchers.brokenFixed > 0) {
         fixNotes.push(`Rewrote ${plural(watchers.brokenFixed, "shepherd watcher command")} in watchers.json to the command this HUI produces today; every other field and watcher record is as it was.`);
       }

@@ -63,6 +63,7 @@ import {
   sortDecisionQueue,
   sortFollowups,
   startQueuedLane,
+  updateLanePipeline,
   updateLaneWorktree,
 } from "./state-machine.ts";
 import type { CreateLaneInput, FactoryContext, FactoryDecision, FactoryDecisionQuestion, FactoryEvent, FactoryLane, FactoryState } from "./state-machine.ts";
@@ -820,6 +821,41 @@ test("closing a lane is final and idempotent, and a worktree can be attached to 
     worktree: { path: "/tmp/other", branch: "factory/other", repository: "/repos/hui" },
   }, h.ctx), FactoryConflictError);
   assert.throws(() => closeLane(h.state, { laneId: "ghost" }, h.ctx), FactoryNotFoundError);
+});
+
+test("a lane's pipeline can be replaced, and setting the pipeline it already carries moves nothing", () => {
+  const h = harness();
+  const custom: FactoryPipeline = {
+    name: "one",
+    worktree: false,
+    stages: [{ id: "plan", skill: "factory-plan", maxRetries: 1 }],
+  };
+  const replaced = updateLanePipeline(h.state, { laneId: h.lane.id, pipeline: custom }, h.ctx);
+  assert.deepEqual(replaced.value.pipeline, custom, "the lane carries the validated pipeline it was given");
+  assert.deepEqual(replaced.events, [], "the lane row carries the pipeline, so no event is emitted");
+  const stampedAt = replaced.value.updatedAt;
+
+  const same = updateLanePipeline(h.state, { laneId: h.lane.id, pipeline: custom }, h.ctx);
+  assert.deepEqual(same.value.pipeline, custom);
+  assert.equal(same.value.updatedAt, stampedAt, "setting the pipeline the lane already carries bumps no timestamp");
+  assert.deepEqual(same.events, []);
+
+  // The start-time upgrade replaces an older built-in copy with the current one, shepherd loop-back included.
+  const upgraded = updateLanePipeline(h.state, { laneId: h.lane.id, pipeline: defaultPipeline() }, h.ctx);
+  assert.deepEqual(upgraded.value.pipeline, defaultPipeline());
+  assert.equal(upgraded.value.pipeline.stages[5]!.loopTo, "implement");
+  assert.equal(upgraded.value.pipeline.stages[5]!.maxRetries, 3);
+  assert.deepEqual(upgraded.events, []);
+
+  assert.throws(
+    () => updateLanePipeline(h.state, { laneId: h.lane.id, pipeline: { name: "Bad Name", worktree: true, stages: [] } }, h.ctx),
+    (error: unknown) => error instanceof Error && error.name === "PipelineValidationError",
+    "an unusable pipeline is refused rather than stored",
+  );
+  assert.throws(() => updateLanePipeline(h.state, { laneId: "ghost", pipeline: defaultPipeline() }, h.ctx), FactoryNotFoundError);
+
+  closeLane(h.state, { laneId: h.lane.id }, h.ctx);
+  assert.throws(() => updateLanePipeline(h.state, { laneId: h.lane.id, pipeline: defaultPipeline() }, h.ctx), FactoryConflictError);
 });
 
 test("closing many lanes keeps every lane in hand and only the newest terminal ones, pruning what referenced the rest", () => {
