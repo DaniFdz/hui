@@ -18,7 +18,6 @@ const {
   streamSessionStatuses,
 } = await import("./hui.ts");
 const {
-  markInterruptedSessions,
   reattachAfterStoreFailure,
   recoverInterruptedSessions,
   reopenDurableSessions,
@@ -60,18 +59,6 @@ type SessionStreamMessage = import("./sessions/live-sessions.ts").SessionStreamM
 type SessionStatusUpdate = import("./sessions/live-sessions.ts").SessionStatusUpdate;
 type SessionSnapshot = import("./sessions/live-sessions.ts").SessionSnapshot;
 type SessionRecord = import("./sessions/sessions.ts").SessionRecord;
-
-test("boot marks every interrupted run before the Durable store or a boot can clear its marker", () => {
-  const now = new Date().toISOString();
-  const base: SessionRecord = { id: "idle", title: "Idle", group: "", cwd: tmpdir(), tool: "durable", createdAt: now, updatedAt: now };
-  const marked: string[] = [];
-  const count = markInterruptedSessions([
-    base,
-    { ...base, id: "leader", runStartedAt: now, runPrompt: "judge it" },
-  ], { markBootResumed: (id) => { marked.push(id); } });
-  assert.equal(count, 1);
-  assert.deepEqual(marked, ["leader"], "a run that crossed the stop is marked before any resume can clear its marker");
-});
 
 test("gateway startup eagerly opens only interrupted sessions", () => {
   const now = new Date().toISOString();
@@ -119,11 +106,12 @@ test("interrupted Durable work waits for its owning sessions to open", async () 
   }).then(() => { settled = true; });
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(opened, ["owner"]);
-  assert.deepEqual(resumed, ["owner"], "the owner whose run the store resumes is marked, and no other record is");
+  assert.deepEqual(resumed, [], "no record is marked before its boot settles");
   assert.equal(settled, false, "the runs wait for the owner's boot");
   booted();
   await reopening;
   assert.equal(settled, true);
+  assert.deepEqual(resumed, ["owner"], "the owner whose run the store resumes is marked, and no other record is");
 });
 
 test("before a failed store opens again, the open sessions on this machine reattach once their boots settle", async () => {

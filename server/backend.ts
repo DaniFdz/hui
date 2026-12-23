@@ -100,11 +100,9 @@ function initializeFactory(): void {
   });
 }
 
-/** Whether a stop began: a late startup continuation must not recover or arm the Factory in a stopped backend. */
-let stopping = false;
-
-/** Start Factory recovery once Durable has finished resuming its interrupted runs, unless the backend began stopping
- * in the meantime. Answers once the decision was made (recovery itself continues in the background). */
+/** Start Factory recovery once Durable and the session layer have finished resuming interrupted runs, unless the
+ * backend began stopping or a new lifecycle started in the meantime. Answers once the decision was made (recovery
+ * itself continues in the background). */
 export function startFactoryWhenReady(
   ready: Promise<unknown>,
   isStopping: () => boolean = () => stopping,
@@ -124,6 +122,10 @@ export type BackendOptions = { automationClock?: Clock; seedDefaults?: boolean }
  * backend beside its own listen call, and the browser may ask for the roster before the bots HUI ships exist: a read
  * that answered then would be a list HUI is about to add to. Production awaits \`startBackend\` before it listens. */
 let starting: Promise<void> | undefined;
+/** Whether a stop began: a late startup continuation must not recover or arm the Factory in a stopped backend. */
+let stopping = false;
+/** Increments per backend start, so a start's late continuation never starts Factory recovery in a later lifecycle. */
+let lifecycle = 0;
 
 /** Resolves once the backend this process started is up, its shipped bots seeded; immediately when none has begun. */
 export function whenBackendStarted(): Promise<void> {
@@ -140,14 +142,12 @@ export async function startBackend(options: BackendOptions = {}): Promise<void> 
 
 async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
   stopping = false;
+  const lifecycleAtStart = ++lifecycle;
   automationClockBinding.bind(options.automationClock);
   // Warnings, errors and lifecycle events also go to stderr: the managed
   // gateway appends it to gateway.log and a development server prints it.
   mirrorDiagnosticLogs((line) => process.stderr.write(line));
   await ensureConfigDir();
-  // Mark every session whose run crossed the last stop before anything can resume or clear its run marker, so the
-  // Factory's restart recovery leaves those conversations to the session layer instead of double-driving them.
-  markInterruptedSessions(await readRegistry());
   // Set before any startup work can open the Durable store (seeding a bot opens it): the conversations the store
   // resumes reopen their owning sessions and are marked as resumed first, so Factory recovery leaves them alone.
   durableHost().beforeResume = async (conversations) => reopenDurableSessions(conversations, await readRegistry());
@@ -222,11 +222,6 @@ async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
     summary: "The Durable session store did not open",
     detail: error instanceof Error ? error.message : String(error),
   }));
-  // Durable resumes its interrupted runs when the store opens and marks the sessions it resumed; the Factory recovers
-  // after that so a leader whose own run resumes is left to it instead of prompted a second time. A store that does
-  // not open still lets recovery run with whatever the registry and the guard hold, and a backend that began stopping
-  // meanwhile starts nothing.
-  void startFactoryWhenReady(opened.then(() => durableHost().resumed));
   // HUI's own bots, once per machine: their chat is a Durable conversation, so they wait for the store, and the start
   // waits for them. A roster read the moment a gateway answers must not be a list HUI is still about to add a bot to:
   // the app's first stream frame, the launcher's readiness and every test that drains a roster then read one list.
@@ -247,6 +242,14 @@ async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
   }
   recoverInterruptedSessions(await readRegistry());
   void resumeSessionsWithFailedRuns(await readRegistry());
+  // Durable resumes its interrupted runs when the store opens and marks the sessions it booted; the session layer
+  // marks those whose interrupted runs it continues. Factory recovery runs after both, so a leader whose own run
+  // resumes is left to it instead of prompted a second time. A store that does not open still lets recovery run with
+  // whatever the registry and the guard hold, and a backend that began stopping starts nothing.
+  void startFactoryWhenReady(
+    opened.then(() => durableHost().resumed).then(() => undefined, () => undefined),
+    () => stopping || lifecycleAtStart !== lifecycle,
+  );
   // HUI's supervisor continues an Autonomous session that stopped: no bot turn, no new context. The routines #482 put
   // in bot chats are gone instead of rewritten, and `hui doctor` reports and removes the ones an older build left.
   const sweep = () => {
@@ -301,9 +304,10 @@ export async function reopenDurableSessions(
 ): Promise<void> {
   const references = new Set(conversations.map((id) => `durable:${String(id)}`));
   const owners = records.filter((record) => record.piSessionFile && references.has(record.piSessionFile));
-  await Promise.all(owners.map((record) => {
+  await Promise.all(owners.map(async (record) => {
+    if (!sessions.ensure(record)) return;
+    await sessions.booted(record.id);
     sessions.markBootResumed?.(record.id);
-    return sessions.ensure(record) ? sessions.booted(record.id) : undefined;
   }));
 }
 
@@ -320,21 +324,6 @@ export async function reattachAfterStoreFailure(
   }));
 }
 
-/** Mark every session whose run was interrupted by the last stop as resumed at boot, before a Durable store or a
- * session boot clears the registry's run marker, so restart recovery leaves those conversations to the session layer. */
-export function markInterruptedSessions(
-  records: readonly SessionRecord[],
-  sessions: Pick<typeof liveSessions, "markBootResumed"> = liveSessions,
-): number {
-  let marked = 0;
-  for (const record of records) {
-    if (!record.runStartedAt) continue;
-    sessions.markBootResumed(record.id);
-    marked += 1;
-  }
-  return marked;
-}
-
 /** Startup recovery is eager: interrupted work resumes even when no browser
  * has reopened that conversation yet. Every record whose run is retried is marked as
  * resumed at boot, so restart recovery never prompts it a second time. */
@@ -345,8 +334,9 @@ export function recoverInterruptedSessions(
   let started = 0;
   for (const record of records) {
     if (!record.runStartedAt) continue;
+    if (!sessions.ensure(record)) continue;
     sessions.markBootResumed?.(record.id);
-    if (sessions.ensure(record)) started += 1;
+    started += 1;
   }
   return started;
 }

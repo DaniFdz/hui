@@ -611,6 +611,21 @@ export function composeResumeWaitPrompt(
   ].join("\n");
 }
 
+/** The message a new or replacement lane leader receives in recovery when the current attempt's engaged worker has
+ * ended without reporting: the guard reconciles it, so the leader is not told to spawn another worker. */
+export function composeRecoveryEndedWorkerPrompt(
+  lane: Pick<FactoryLane, "id" | "title">,
+  stageId: string,
+  attempt: number,
+  workerIds: readonly string[],
+): string {
+  const subject = workerIds.length === 1 ? `Node worker ${workerIds[0]}` : `Node workers ${workerIds.join(", ")}`;
+  return [
+    `[factory] Lane ${lane.id} ("${lane.title}") — stage "${stageId}", attempt ${attempt}.`,
+    `${subject} ended this attempt without reporting. The gateway's guard will nudge ${workerIds.length === 1 ? "it" : "them"} and wake you when ${workerIds.length === 1 ? "it" : "they"} settles again; do not spawn another worker for this attempt yet.`,
+  ].join("\n");
+}
+
 /** The one-line description a stall card and nudge carry: the stage, attempt and what the gateway last saw. */
 export function stallSight(lane: FactoryLane): string {
   const stageId = lane.currentStageId ?? "(none)";
@@ -1037,10 +1052,11 @@ export class FactoryEngine {
     }
   }
 
-  #requireCurrentStage(lane: FactoryLane, stageParam: unknown): string {
+  #requireCurrentStage(lane: FactoryLane, stageParam: unknown, options: { allowPaused?: boolean } = {}): string {
     const stageId = trimmed(stageParam);
     if (!stageId) throw new FactoryToolRefusal("stale_stage", "A stage is required.");
-    if (lane.status !== "running" || lane.currentStageId !== stageId) {
+    const statusAllows = lane.status === "running" || (options.allowPaused === true && lane.status === "paused");
+    if (!statusAllows || lane.currentStageId !== stageId) {
       throw new FactoryToolRefusal("stale_stage", `Stage "${stageId}" is not the lane's current running stage ("${lane.currentStageId ?? "none"}", lane ${lane.status}).`);
     }
     return stageId;
@@ -1345,11 +1361,14 @@ export class FactoryEngine {
       let sent = await send(sessionId);
       if (!sent.delivered && !ensured.created && !(await this.#sessionExists(sessionId))) {
         const replaced = await this.#startLeader(lane, opening, { replace: sessionId });
-        if (!("stopped" in replaced) && !("error" in replaced)) {
-          sessionId = replaced.sessionId;
-          await guard?.reassignLeader(lane.id, sessionId).catch(() => undefined);
-          sent = await send(sessionId);
+        if ("stopped" in replaced) return { prompted: false };
+        if ("error" in replaced) {
+          if (raiseCard) await this.#raiseLeaderUnavailableCard(lane, replaced.error);
+          return { prompted: false, error: replaced.error, sessionId };
         }
+        sessionId = replaced.sessionId;
+        await guard?.reassignLeader(lane.id, sessionId).catch(() => undefined);
+        sent = await send(sessionId);
       }
       if (sent.delivered) {
         await guard?.beginAssignment({ sessionId, laneId: lane.id, role: "leader", stageId, attempt, via }).catch(() => undefined);
@@ -1359,13 +1378,24 @@ export class FactoryEngine {
       return { prompted: false, error: sent.error, sessionId };
     };
 
-    // On resume or recovery the leader is told what is true of an engaged worker of this attempt: a finished report is
-    // delivered to be judged, a still-running worker is waited for, and only with nothing in hand does the stage brief
-    // go out.
-    const resuming = options.reason === "resume" || options.reason === "recovery";
-    const work = resuming && guard !== undefined ? await guard.attemptWork(lane.id).catch(() => undefined) : undefined;
+    // On resume, recovery or an answered guard recovery card the leader is told what is true of an engaged worker of
+    // this attempt: a finished report is delivered to be judged, a still-running worker is waited for, and only with
+    // nothing in hand does the stage brief go out. Any other answered card keeps carrying its operator answer in the
+    // stage brief, because a worker's already-recorded report may be what the leader asked the operator about.
+    const answeredDecision = options.reason === "decision" && options.decisionId !== undefined
+      ? state.decisions.find((decision) => decision.id === options.decisionId && decision.answer !== undefined)
+      : undefined;
+    const decisionHeadline = answeredDecision?.impact.headline ?? "";
+    const guardRecoveryCard = decisionHeadline === "Lane stalled"
+      || decisionHeadline === "Lane has no leader"
+      || decisionHeadline === "Worker escalation could not reach the Lane Leader";
+    const consultWork = options.reason === "resume" || options.reason === "recovery" || options.reason === "decision";
+    const work = consultWork && guard !== undefined ? await guard.attemptWork(lane.id).catch(() => undefined) : undefined;
     const attemptWork = work !== undefined && work.stageId === stageId && work.attempt === attempt ? work : undefined;
-    const reported = attemptWork?.workers.some((worker) => worker.terminal === "done" || worker.terminal === "escalate") ?? false;
+    const reportedWorkers = attemptWork?.workers.filter((worker) => worker.terminal === "done" || worker.terminal === "escalate") ?? [];
+    const reported = options.reason === "decision"
+      ? guardRecoveryCard && reportedWorkers.length > 0
+      : reportedWorkers.length > 0;
     if (reported && guard !== undefined) {
       const opening = leaderOpeningPrompt(lane, stageId, attempt);
       const ensured = await ensureLeader(opening);
@@ -1378,11 +1408,14 @@ export class FactoryEngine {
       let delivered = await guard.deliverReport(lane.id, stageId, attempt).catch(() => false);
       if (!delivered && !ensured.created && !(await this.#sessionExists(sessionId))) {
         const replaced = await this.#startLeader(lane, opening, { replace: sessionId });
-        if (!("stopped" in replaced) && !("error" in replaced)) {
-          sessionId = replaced.sessionId;
-          await guard.reassignLeader(lane.id, sessionId).catch(() => undefined);
-          delivered = await guard.deliverReport(lane.id, stageId, attempt).catch(() => false);
+        if ("stopped" in replaced) return { prompted: false, sessionId };
+        if ("error" in replaced) {
+          if (raiseCard) await this.#raiseLeaderUnavailableCard(lane, replaced.error);
+          return { prompted: false, sessionId, error: replaced.error };
         }
+        sessionId = replaced.sessionId;
+        await guard.reassignLeader(lane.id, sessionId).catch(() => undefined);
+        delivered = await guard.deliverReport(lane.id, stageId, attempt).catch(() => false);
       }
       if (!delivered) return { prompted: false, sessionId, error: "The node worker's report did not reach the lane's leader conversation." };
       await guard.beginAssignment({ sessionId, laneId: lane.id, role: "leader", stageId, attempt, via }).catch(() => undefined);
@@ -1398,12 +1431,22 @@ export class FactoryEngine {
     if (runningWorkerIds.length > 0) {
       return await deliverText(composeResumeWaitPrompt(lane, stageId, attempt, runningWorkerIds), leaderOpeningPrompt(lane, stageId, attempt));
     }
+    if (options.reason === "recovery" && attemptWork !== undefined) {
+      const endedWorkerIds: string[] = [];
+      for (const worker of attemptWork.workers) {
+        if (worker.terminal !== undefined) continue;
+        if (await this.#sessionExists(worker.sessionId)) endedWorkerIds.push(worker.sessionId);
+      }
+      if (endedWorkerIds.length > 0) {
+        return await deliverText(
+          composeRecoveryEndedWorkerPrompt(lane, stageId, attempt, endedWorkerIds),
+          leaderOpeningPrompt(lane, stageId, attempt),
+        );
+      }
+    }
     let brief: string;
     let text: string;
     try {
-      const answeredDecision = options.reason === "decision" && options.decisionId !== undefined
-        ? state.decisions.find((decision) => decision.id === options.decisionId && decision.answer !== undefined)
-        : undefined;
       const decisionAnswer = answeredDecision?.answer === undefined ? undefined : {
         decisionId: answeredDecision.id,
         whatChanged: answeredDecision.whatChanged,
@@ -2268,7 +2311,7 @@ export class FactoryEngine {
     return this.#settle(async () => {
       const { lane } = await this.#laneNamed(params["lane"]);
       const isLeader = lane.leaderSessionId !== undefined && callerSessionId === lane.leaderSessionId;
-      const stageId = this.#requireCurrentStage(lane, params["stage"]);
+      const stageId = this.#requireCurrentStage(lane, params["stage"], { allowPaused: !isLeader });
       const attempt = this.#currentAttempt(lane, stageId);
       if (!isLeader) {
         const nodeAuthorized = this.#deps.guard !== undefined
@@ -2936,6 +2979,14 @@ export class FactoryEngine {
           continue;
         }
         if (entered.error === undefined) continue;
+        // A replacement leader that was created but could not take the message is not a missing leader: report the
+        // failed re-entry and leave the lane for the next recovery instead of raising a false card.
+        const afterEntry = (await this.#store.read()).lanes.find((each) => each.id === lane.id);
+        const leaderNow = afterEntry?.leaderSessionId;
+        if (leaderNow !== undefined && await this.#sessionExists(leaderNow)) {
+          outcomes.push({ laneId: lane.id, action: "reentry_failed", error: entered.error });
+          continue;
+        }
         const headline = "Lane has no leader";
         const already = (await this.#store.read()).decisions.find(
           (decision) => decision.laneId === lane.id && decision.status === "open" && decision.impact.headline === headline,

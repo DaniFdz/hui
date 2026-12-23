@@ -874,14 +874,12 @@ const factorySessions: FactorySessionPort = {
   stopRun: async (sessionId) => {
     if (liveSessions.isLive(sessionId)) await liveSessions.stopRun(sessionId);
   },
-  // The registry's persisted run marker, or the mark the session layer leaves on every conversation whose run it
-  // resumed at boot, says this conversation's interrupted run is driven by the session layer itself after a gateway
-  // restart: recovery leaves it alone instead of double-driving it, even once that run has settled and cleared the
-  // marker.
+  // Only a session the session layer actually booted or continued at startup carries the boot mark; recovery leaves
+  // that conversation's interrupted run to the session layer, even once the run has settled and cleared the registry
+  // marker. A marker left by a run that was never resumed does not count.
   resumesRun: async (sessionId) => {
     const record = (await readRegistry()).find((each) => each.id === sessionId);
-    if (record === undefined) return false;
-    return record.runStartedAt !== undefined || liveSessions.wasBootResumed(sessionId);
+    return record !== undefined && liveSessions.wasBootResumed(sessionId);
   },
   // Only the registry's own run marker says a run is still to resume; the boot mark above outlives a run that has
   // already ended and is not evidence that its worker is still at work.

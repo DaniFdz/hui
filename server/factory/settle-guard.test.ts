@@ -1284,6 +1284,95 @@ test("recovery reports a worker report that cannot reach its leader and never fa
   assert.deepEqual(await h.engine.recover(), [], "a lane waiting on the card is not recovered again");
 });
 
+test("a node worker can record factory_escalate while the lane is paused and resume delivers its escalation wake", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  await h.engine.pauseLane(h.lane.id);
+
+  const escalated = await h.engine.escalate("worker-1", {
+    lane: h.lane.id,
+    stage: "plan",
+    tier: 2,
+    title: "Which shape?",
+    question: "A or B?",
+    whatChanged: "A plan.",
+    whyBlocked: "Two shapes.",
+    recommendation: "A is smaller.",
+    options: [{ id: "a", label: "Shape A", recommended: true }, { id: "b", label: "Shape B" }],
+  });
+  assert.equal(escalated.ok, true, "a paused lane accepts an engaged worker's escalation");
+  assert.equal(escalated.routedTo, "leader");
+  assert.equal(h.deliveries.length, 0);
+
+  await h.engine.resumeLane(h.lane.id);
+  assert.ok(h.deliveries.some((delivery) => delivery.sessionId === h.leaderId && /escalated on lane/u.test(delivery.text)));
+  assert.equal(h.deliveries.some((delivery) => delivery.text.includes("# Lane Leader: delegate stage")), false);
+});
+
+test("retrying a recovery card while an engaged worker has reported delivers its report instead of a delegate brief", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  await writeEvidence(h.factoryDir, h.lane.id, "plan", 1);
+  h.runTokens.set("worker-1", "r:1");
+  assert.equal((await h.engine.nodeDone("worker-1", { lane: h.lane.id, stage: "plan", attempt: 1, summary: "Plan ready." })).ok, true);
+  const escalated = await h.engine.escalate(h.leaderId, {
+    lane: h.lane.id,
+    stage: "plan",
+    tier: 3,
+    title: "Lane stalled",
+    question: "Retry the stage?",
+    whatChanged: "A worker reported.",
+    whyBlocked: "The report did not reach the leader.",
+    recommendation: "Retry the stage.",
+    options: [{ id: "retry", label: "Retry the stage", recommended: true }, { id: "hold", label: "Hold" }],
+  });
+  assert.equal(escalated.ok, true);
+  const card = (await h.store.read()).decisions.find((decision) => decision.status === "open")!;
+  h.deliveries.length = 0;
+
+  const answered = await h.engine.answerDecision(card.id, { optionId: "retry" });
+  assert.equal(answered.lane.status, "running");
+  const report = h.deliveries.find((delivery) => delivery.sessionId === h.leaderId);
+  assert.ok(report, "the recorded report reaches the leader");
+  assert.match(report.text, /finished stage "plan", attempt 1/u);
+  assert.equal(report.text.includes("# Lane Leader: delegate stage"), false, "no second worker is delegated");
+});
+
+test("recovery replacing a gone leader with a dead engaged worker tells the new leader to wait for the guard", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "idle");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  const goneLeader = h.leaderId;
+  h.records.delete(goneLeader);
+
+  const outcomes = await h.engine.recover();
+  assert.deepEqual(outcomes, [{ laneId: h.lane.id, action: "re-entered" }]);
+  const newLeader = (await h.store.read()).lanes.find((lane) => lane.id === h.lane.id)!.leaderSessionId!;
+  assert.notEqual(newLeader, goneLeader);
+  assert.equal(h.deliveries.length, 1);
+  assert.equal(h.deliveries[0]!.sessionId, newLeader);
+  assert.match(h.deliveries[0]!.text, /ended this attempt without reporting/u);
+  assert.equal(h.deliveries[0]!.text.includes("# Lane Leader: delegate stage"), false, "the new leader is not sent to delegate a second worker");
+});
+
+test("recovery does not raise a false Lane has no leader card when a replaced leader was created but refused the message", async () => {
+  const h = await setup();
+  const goneLeader = h.leaderId;
+  h.records.delete(goneLeader);
+  h.deliverErrors.set("leader-2", new Error("the new conversation is busy"));
+
+  const outcomes = await h.engine.recover();
+  assert.deepEqual(outcomes, [{ laneId: h.lane.id, action: "reentry_failed", error: "the new conversation is busy" }]);
+  const state = await h.store.read();
+  assert.equal(state.lanes.find((lane) => lane.id === h.lane.id)!.leaderSessionId, "leader-2");
+  assert.equal(state.decisions.some((decision) => decision.impact.headline === "Lane has no leader"), false);
+});
+
 test("deliverReport re-delivers a recorded report to the leader and reassignLeader repoints undelivered signals", async () => {
   const h = await setup();
   h.registerWorker("worker-1", h.leaderId);
