@@ -17,7 +17,7 @@ import { groupLabel, laneStageLabel, stageRunRoleLabel } from "./control-room.ts
 export const TASK_LANES_SPAN_MS = 30 * 60_000;
 
 export type TaskLaneBlockStatus = "done" | "running" | "waiting" | "failed";
-export type TaskLaneRowBadge = "running" | "needs_you" | "idle" | "failed" | "done";
+export type TaskLaneRowBadge = "running" | "needs_you" | "queued" | "idle" | "failed" | "done";
 
 export type TaskLaneBlock = {
   id: string;
@@ -81,6 +81,7 @@ export type TaskLanesModel = {
   rows: readonly TaskLaneRow[];
   runningCount: number;
   waitingCount: number;
+  queuedCount: number;
   idleCount: number;
 };
 
@@ -145,9 +146,10 @@ function deriveRowBadge(lane: FactoryLaneSummary, blocks: readonly TaskLaneBlock
   if (lane.status === "waiting_decision" || openDecision !== undefined) return { badge: "needs_you", label: "Needs you" };
   if (lane.status === "failed" || lane.status === "blocked") return { badge: "failed", label: lane.status === "blocked" ? "Blocked" : "Failed" };
   if (lane.status === "completed" || lane.status === "closed") return { badge: "done", label: lane.status === "completed" ? "Done" : "Closed" };
+  if (lane.status === "queued") return { badge: "queued", label: "Queued" };
   if (lane.status === "running" && blocks.some((block) => block.status === "running")) return { badge: "running", label: "Running" };
   if (lane.status === "paused") return { badge: "idle", label: "Idle" };
-  if (lane.status === "queued" || blocks.length === 0) return { badge: "idle", label: "Idle" };
+  if (blocks.length === 0) return { badge: "idle", label: "Idle" };
   return { badge: "running", label: "Running" };
 }
 
@@ -265,13 +267,15 @@ export function buildTaskLanes(
     };
   });
 
-  // Sort rows: Needs you first, then Running, then Failed, then Idle, then Done; newest activity first within a group.
+  // Sort rows: Needs you first, then Running, then Failed, then Queued, then Idle, then Done; newest activity first
+  // within a group.
   const badgePriority: Readonly<Record<TaskLaneRowBadge, number>> = {
     needs_you: 0,
     running: 1,
     failed: 2,
-    idle: 3,
-    done: 4,
+    queued: 3,
+    idle: 4,
+    done: 5,
   };
   rows.sort((left, right) => {
     const byBadge = badgePriority[left.badge] - badgePriority[right.badge];
@@ -281,6 +285,7 @@ export function buildTaskLanes(
 
   const runningCount = rows.filter((row) => row.badge === "running").length;
   const waitingCount = rows.filter((row) => row.badge === "needs_you").length;
+  const queuedCount = rows.filter((row) => row.badge === "queued").length;
   const idleCount = rows.filter((row) => row.badge === "idle").length;
 
   return {
@@ -291,6 +296,7 @@ export function buildTaskLanes(
     rows,
     runningCount,
     waitingCount,
+    queuedCount,
     idleCount,
   };
 }

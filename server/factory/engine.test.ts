@@ -48,7 +48,7 @@ import { PipelineValidationError } from "./pipelines.ts";
 import { normalizeSettings, type Settings } from "../hui-settings.ts";
 import type { SessionGroupConfig } from "../sessions/sessions.ts";
 import { SESSION_TITLE_MAX } from "../sessions/sessions.ts";
-import type { FactoryWorkerView } from "./worker-pools.ts";
+import { WorkerPoolUnavailableError, type FactoryWorkerView } from "./worker-pools.ts";
 import type { runPiUtilityPrompt } from "../runtimes/pi.ts";
 
 const root = await mkdtemp(join(tmpdir(), "hui-factory-engine-"));
@@ -4127,6 +4127,241 @@ test("factory_escalate carries an option's GitHub action onto the card and refus
   assert.ok(card);
   assert.equal(card!.options[0]!.action, "merge");
   assert.equal(card!.options[1]!.action, undefined);
+});
+
+const ONE_SLOT_WORKERS = [
+  "version: 1",
+  "pools:",
+  "  - name: default",
+  "    workers: [local]",
+  "    strategy: pinned",
+  "    max_lanes_per_worker: 1",
+  "",
+].join("\n");
+
+test("a pool at its lane cap queues lanes and starts them oldest first when a slot frees, cutting the checkout then", async () => {
+  const h = await setup();
+  await h.writeWorkers(ONE_SLOT_WORKERS);
+  const first = await startLane(h, { title: "First", worktree: false });
+  assert.equal(first.status, "running");
+  assert.equal(first.worker, "local");
+
+  const second = await startLane(h, { title: "Second", worktree: true });
+  assert.equal(second.status, "queued");
+  assert.equal(second.worker, undefined, "a queued lane resolves no worker yet");
+  assert.equal(second.worktree, undefined, "a queued lane cuts no checkout yet");
+  assert.equal(second.currentStageId, undefined);
+  assert.deepEqual(second.stageRuns, []);
+  assert.equal(second.launch?.worktree, true);
+  assert.equal(h.worktrees.created.length, 0, "no checkout is cut while the lane is queued");
+  assert.equal(h.sessions.createLeaderCalls.length, 1, "only the running lane opened a leader");
+  const third = await startLane(h, { title: "Third", worktree: false });
+  assert.equal(third.status, "queued");
+  assert.equal(h.prompts.length, 1);
+
+  // The slot frees: the oldest queued lane starts, gets its worker and cuts its checkout from the newest base
+  // (no baseRef named, so the worktrees layer resolves the repository's remote default then), and the third waits.
+  await h.engine.closeLane(first.id);
+  await h.engine.drainQueue();
+  let state = await h.store.read();
+  let secondNow = state.lanes.find((lane) => lane.id === second.id)!;
+  assert.equal(secondNow.status, "running");
+  assert.equal(secondNow.worker, "local");
+  assert.ok(secondNow.worktree, "the checkout was cut when the lane started");
+  assert.equal(h.worktrees.created.length, 1);
+  assert.equal(h.worktrees.created[0]!.repository, h.repoDir);
+  assert.equal(h.worktrees.created[0]!.title, "Second");
+  assert.equal("baseRef" in h.worktrees.created[0]!, false, "no base was fixed while it queued; the newest base is resolved at start");
+  assert.equal(secondNow.cwd, secondNow.worktree!.path);
+  assert.equal(secondNow.currentStageId, "plan");
+  assert.equal(secondNow.stageRuns.length, 1);
+  assert.equal(secondNow.launch, undefined);
+  assert.ok(secondNow.leaderSessionId);
+  assert.match(h.prompts.at(-1)!.text, /"Second"/u, "the started lane's leader got its first brief");
+  assert.equal(state.lanes.find((lane) => lane.id === third.id)!.status, "queued", "the third lane still waits for a slot");
+  assert.equal(h.worktrees.created.length, 1);
+
+  // When the second lane frees the slot, the third starts in its turn.
+  await h.engine.closeLane(second.id);
+  await h.engine.drainQueue();
+  state = await h.store.read();
+  assert.equal(state.lanes.find((lane) => lane.id === third.id)!.status, "running");
+  assert.equal(h.worktrees.created.length, 1, "a lane whose pipeline cuts no worktree cuts none at start");
+  assert.match(h.prompts.at(-1)!.text, /"Third"/u);
+});
+
+test("a pool with no worker that could ever take a lane still refuses, while a capped pinned worker queues", async () => {
+  const h = await setup({ workers: [
+    { id: "local", name: "gateway-host", connected: true, cpuPercent: 10 },
+    { id: "off", name: "offline box", connected: false },
+  ] });
+  await h.writeWorkers([
+    "version: 1",
+    "pools:",
+    "  - name: default",
+    "    workers: [local]",
+    "    strategy: pinned",
+    "    max_lanes_per_worker: 1",
+    "  - name: ghost",
+    "    workers: [nowhere]",
+    "    strategy: least-loaded",
+    "  - name: offline",
+    "    workers: [off]",
+    "    strategy: pinned",
+    "",
+  ].join("\n"));
+  const running = await startLane(h, { title: "Holds the worker", worktree: false });
+  assert.equal(running.status, "running");
+
+  const ghost = await h.engine.startLane({ title: "Ghost", prompt: "Fix it.", cwd: h.repoDir, group: "default", worktree: false, workerPool: "ghost" })
+    .then(() => undefined, (error: unknown) => error);
+  assert.ok(ghost instanceof WorkerPoolUnavailableError);
+  assert.match(ghost.message, /nowhere \(unknown\)/u);
+  const offline = await h.engine.startLane({ title: "Offline", prompt: "Fix it.", cwd: h.repoDir, group: "default", worktree: false, workerPool: "offline" })
+    .then(() => undefined, (error: unknown) => error);
+  assert.ok(offline instanceof WorkerPoolUnavailableError);
+  assert.match(offline.message, /no eligible worker in pool "offline"/u);
+  const pinnedOffline = await h.engine.startLane({ title: "Pinned offline", prompt: "Fix it.", cwd: h.repoDir, group: "default", worktree: false, worker: "off" })
+    .then(() => undefined, (error: unknown) => error);
+  assert.ok(pinnedOffline instanceof WorkerPoolUnavailableError);
+  assert.match(pinnedOffline.message, /not connected/u);
+  const unknown = await h.engine.startLane({ title: "Unknown worker", prompt: "Fix it.", cwd: h.repoDir, group: "default", worktree: false, worker: "nobody" })
+    .then(() => undefined, (error: unknown) => error);
+  assert.ok(unknown instanceof WorkerPoolUnavailableError);
+  assert.match(unknown.message, /Unknown worker: nobody/u);
+  assert.equal((await h.store.read()).lanes.length, 1, "no refused lane was recorded");
+
+  const pinned = await startLane(h, { title: "Pinned queue", worktree: false, worker: "local" });
+  assert.equal(pinned.status, "queued");
+  assert.equal(pinned.worker, undefined);
+  assert.equal(pinned.launch?.worker, "local");
+  const auto = await startLane(h, { title: "Auto queue", worktree: false });
+  assert.equal(auto.status, "queued");
+});
+
+test("a waiting lane's answer and a paused lane's resume start at once even over the cap, while queued lanes wait", async () => {
+  const h = await setup();
+  await h.writeWorkers(ONE_SLOT_WORKERS);
+  const first = await startLane(h, { title: "Holds", worktree: false });
+  const second = await startLane(h, { title: "Waits", worktree: false });
+  assert.equal(second.status, "queued");
+
+  // The running lane waits on a card: its slot is free and the queued lane starts.
+  const card = await h.store.escalate({ laneId: first.id, reason: "Operator needed." });
+  await h.engine.drainQueue();
+  let state = await h.store.read();
+  assert.equal(state.lanes.find((lane) => lane.id === first.id)!.status, "waiting_decision");
+  assert.equal(state.lanes.find((lane) => lane.id === second.id)!.status, "running");
+
+  // Answering the card puts the first lane back to work at once, even though the worker is now over its cap.
+  await h.engine.answerDecision(card.id, { optionId: "retry" });
+  state = await h.store.read();
+  assert.equal(state.lanes.find((lane) => lane.id === first.id)!.status, "running");
+  assert.equal(state.lanes.filter((lane) => lane.status === "running" && lane.worker === "local").length, 2);
+
+  // A new lane queues, and stays queued while the over-cap pair holds the worker.
+  const third = await startLane(h, { title: "Third", worktree: false });
+  assert.equal(third.status, "queued");
+  await h.engine.drainQueue();
+  assert.equal((await h.store.read()).lanes.find((lane) => lane.id === third.id)!.status, "queued");
+
+  // Pausing one still leaves a running lane on the one-slot worker; pausing the second frees the slot.
+  await h.engine.pauseLane(second.id);
+  await h.engine.drainQueue();
+  assert.equal((await h.store.read()).lanes.find((lane) => lane.id === third.id)!.status, "queued");
+  await h.engine.pauseLane(first.id);
+  await h.engine.drainQueue();
+  state = await h.store.read();
+  assert.equal(state.lanes.find((lane) => lane.id === third.id)!.status, "running");
+
+  // Resuming a paused lane starts it at once even over the cap, as an answered card does.
+  await h.engine.resumeLane(first.id);
+  state = await h.store.read();
+  assert.equal(state.lanes.find((lane) => lane.id === first.id)!.status, "running");
+  assert.equal(state.lanes.filter((lane) => lane.status === "running" && lane.worker === "local").length, 2);
+});
+
+test("a drain pass that cannot read the workers file leaves queued lanes waiting, and a kick retries them", async () => {
+  const h = await setup();
+  await h.writeWorkers(ONE_SLOT_WORKERS);
+  const first = await startLane(h, { title: "First", worktree: false });
+  const queued = await startLane(h, { title: "Waits", worktree: false });
+  assert.equal(queued.status, "queued");
+  await h.engine.settleQueue();
+
+  // The pass that freeing the slot triggers cannot read the pools: it fails, and the queued lane stays queued.
+  const workersFile = join(h.factoryDir, "workers.yaml");
+  await writeFile(workersFile, "version: 1\npools: not-a-list\n", "utf8");
+  await h.engine.closeLane(first.id);
+  await h.engine.settleQueue();
+  assert.equal((await h.store.read()).lanes.find((lane) => lane.id === queued.id)!.status, "queued", "the failed pass left it queued");
+
+  // The file is fixed and the sweep kicks the queue: the lane starts with no new ledger event to trigger it.
+  await h.writeWorkers(ONE_SLOT_WORKERS);
+  h.engine.kickQueue();
+  await h.engine.settleQueue();
+  const started = (await h.store.read()).lanes.find((lane) => lane.id === queued.id)!;
+  assert.equal(started.status, "running");
+  assert.ok(started.leaderSessionId);
+});
+
+test("a queued lane whose only worker is offline starts on a sweep kick once the worker reconnects", async () => {
+  const workers: FactoryWorkerView[] = [{ id: "box", name: "Build box", connected: true, cpuPercent: 10 }];
+  const h = await setup({ workers });
+  await h.writeWorkers([
+    "version: 1",
+    "pools:",
+    "  - name: default",
+    "    workers: [box]",
+    "    strategy: pinned",
+    "    max_lanes_per_worker: 1",
+    "",
+  ].join("\n"));
+  const first = await startLane(h, { title: "First", worktree: false });
+  assert.equal(first.worker, "box");
+  const queued = await startLane(h, { title: "Waits", worktree: false });
+  assert.equal(queued.status, "queued");
+  await h.engine.settleQueue();
+
+  // The worker drops off while the slot frees: the pass cannot place the queued lane and leaves it queued.
+  workers[0]!.connected = false;
+  await h.engine.closeLane(first.id);
+  await h.engine.settleQueue();
+  assert.equal((await h.store.read()).lanes.find((lane) => lane.id === queued.id)!.status, "queued");
+
+  // It comes back: a kick like the guard's sweep starts the lane with no new ledger event.
+  workers[0]!.connected = true;
+  h.engine.kickQueue();
+  await h.engine.settleQueue();
+  const started = (await h.store.read()).lanes.find((lane) => lane.id === queued.id)!;
+  assert.equal(started.status, "running");
+  assert.equal(started.worker, "box");
+});
+
+test("recovery starts a queued lane when a slot is free", async () => {
+  const h = await setup();
+  await h.writeWorkers(ONE_SLOT_WORKERS.replace("max_lanes_per_worker: 1", "max_lanes_per_worker: 2"));
+  const running = await startLane(h, { title: "Running", worktree: false });
+  const queued = await h.store.createLane({
+    title: "Queued before boot",
+    prompt: "Fix it.",
+    group: "default",
+    repoDir: h.repoDir,
+    cwd: h.repoDir,
+    pipeline: running.pipeline,
+    workerPool: "default",
+    status: "queued",
+    launch: { worktree: false },
+  });
+  assert.equal(queued.status, "queued");
+  await h.engine.recover();
+  await h.engine.drainQueue();
+  const state = await h.store.read();
+  const started = state.lanes.find((lane) => lane.id === queued.id)!;
+  assert.equal(started.status, "running");
+  assert.equal(started.worker, "local");
+  assert.ok(started.leaderSessionId);
+  assert.match(h.prompts.at(-1)!.text, /"Queued before boot"/u);
 });
 
 test("advancing out of factory-pr requires a GitHub PR URL and auto-records the pr artifact + shepherd watcher", async () => {

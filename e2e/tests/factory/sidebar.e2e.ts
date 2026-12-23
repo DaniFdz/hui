@@ -127,7 +127,7 @@ test("New Agent Lane inside Agent Lanes opens a New Session-style modal with Gro
     decisions: [factoryDecision()],
     artifacts: [],
   }));
-  await expect(screen.getByTestId("factory-action-notice")).toContainText("Lane started");
+  await expect(screen.getByTestId("factory-action-notice")).toContainText("Lane queued");
 });
 
 test("a group with no folder empties the Folder, and switching groups clears the gateway's refusal", { tags: ["FACTORY-005"], platforms: ["web"] }, async ({ screen, hui }) => {
@@ -204,7 +204,7 @@ test("a lane start the gateway answers past the 20-second deadline still reaches
     decisions: [],
     artifacts: [],
   }));
-  await expect(screen.getByTestId("factory-action-notice")).toContainText("Lane started");
+  await expect(screen.getByTestId("factory-action-notice")).toContainText("Lane queued");
   await expect(screen.getByTestId("factory-new-lane-dialog")).toHaveCount(0);
 });
 

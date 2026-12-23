@@ -822,7 +822,7 @@ The operator's controls:
 | **Resume** | `POST /__hui/factory/lanes/:id/resume` | Re-enters the leader from the ledger and tells it what is true of the engaged worker: wait for a still-running worker, judge a finished worker's report, or get the stage brief when nothing is in hand; a gone leader conversation is replaced automatically |
 | **Leader Prompt** (steer) | `POST /__hui/factory/lanes/:id/steer` (`{ text }`) | One message into the leader's Durable conversation, as a session's own steer or follow-up: an idle leader runs it now and one with a run in flight queues it behind that run, in order, for the end of the turn; steering is not lane state and the answer is `{ lane, queued }`. The Task View's Leader Prompt composer empties only once the gateway took the message, so a refusal (409) keeps the operator's text |
 | **Take over session** / **Take over worker** | `POST /__hui/factory/lanes/:id/takeover` (`{ sessionId? }`) → navigation target `{ kind: "session", id }` | Pauses the lane when it is at work and opens one of its conversations as an ordinary session: its leader's when the request names no `sessionId`, else the worker session it names. The Task View lists the leader beside each worker session the lane still has at work (`GET /__hui/factory/lanes/:id/workers`). The conversation's Artifacts view carries the lane's mirrored artifacts, under `factory-<artifact id>`. Once the lane closes that conversation is archived in the session registry (hidden from the session sidebar, still readable at this address), and the Control Room's Archive reopens it there |
-| **Close** | `POST /__hui/factory/lanes/:id/close` | Stops the lane (`status: "closed"`); the leader's Durable conversation is archived in the session registry — hidden from the session sidebar, still readable at its session address, never deleted — and an archive the registry refuses is recorded as a `Leader session left unarchived` lane note rather than failing the close; any open card for the lane is dismissed as superseded and the dismissal is recorded; artifacts stay readable and the ledger record stays; then the worktree cleanup path runs with its guard — where the guard refuses, a lane in hand raises a tier-3 card and nothing is removed, while a finished lane (`completed` or `failed`) stays in its status with no card. Offered for a finished lane from the Control Room's Finished list and from its Task View, both through one confirmation dialog that names the lane and, when the guard refuses (409 `worktree-risk`), keeps the dialog up with the readable lines composed from the guard's `risks` codes and the checkout inspection (`changedFiles`, `unpushedCommits`, branch, missing checkout) and offers the forced close (`{ force: true }`) that discards the checkout |
+| **Close** | `POST /__hui/factory/lanes/:id/close` | Stops the lane (`status: "closed"`); the leader's Durable conversation is archived in the session registry — hidden from the session sidebar, still readable at its session address, never deleted — and an archive the registry refuses is recorded as a `Leader session left unarchived` lane note rather than failing the close; any open card for the lane is dismissed as superseded and the dismissal is recorded; artifacts stay readable and the ledger record stays; then the worktree cleanup path runs with its guard — where the guard refuses, a lane in hand raises a tier-3 card and nothing is removed, while a finished lane (`completed` or `failed`) stays in its status with no card. Offered for a finished lane from the Control Room's Finished list and from its Task View, and for a queued lane from its Task View, all through one confirmation dialog that names the lane and, when the guard refuses (409 `worktree-risk`), keeps the dialog up with the readable lines composed from the guard's `risks` codes and the checkout inspection (`changedFiles`, `unpushedCommits`, branch, missing checkout) and offers the forced close (`{ force: true }`) that discards the checkout. Closing a queued lane removes it from the queue, so it never starts |
 
 **Close** stops the lane, records the dismissal of its open cards as superseded, archives its leader conversation in the
 session registry — never deleted, hidden from the session sidebar and still readable at its session address — and then
@@ -835,11 +835,13 @@ local branch. Answering an escalation card with its `abort` option takes the sam
 a lane from the Decision Inbox never skips the guard.
 
 The browser offers Close for a finished lane in two places — the Control Room's **Finished** list and the **Close lane**
-control of its Task View — and never for a lane still in hand. Both open the same confirmation dialog: it names the
-lane, says what closing does, and holds the guard's refusal (the `worktree-risk` 409 with its `risks` and the checkout
-inspection) as readable lines composed from those codes and that inspection — the changed files, the commits no remote
-has and their branch, a checkout that is gone, or the codes written out when there is nothing to inspect — so the
-operator sees what would be lost before the forced close posts `{ force: true }`.
+control of its Task View — and for a queued lane in its Task View; a running, waiting, blocked or paused lane draws no
+Close control. All open the same confirmation dialog: it names the lane, says what closing does, and holds the guard's
+refusal (the `worktree-risk` 409 with its `risks` and the checkout inspection) as readable lines composed from those
+codes and that inspection — the changed files, the commits no remote has and their branch, a checkout that is gone, or
+the codes written out when there is nothing to inspect — so the operator sees what would be lost before the forced close
+posts `{ force: true }`. A queued lane's Task View also rests its Leader Prompt (`This task is queued.`), because a
+queued lane has no leader conversation to steer yet.
 
 **Take over session** is a real handover, not a viewer. The lane's leader is a session record in the registry,
 so `{ kind: "session", id }` (`src/lib/navigation.ts`, path `/sessions/<id>`) opens the ordinary session
@@ -1089,15 +1091,41 @@ pools:
   unusable answer, a failed call and a gateway with no utility model configured all fall back to `least-loaded` with
   the reason recorded. The call is asynchronous and never blocks the gateway's event loop, and a placement is decided
   once per lane start, never on a render path or a poll.
-- **When nothing is eligible, the fallback pool answers; when it also has nothing, the launch is refused.** A pool
-  with no eligible worker tries its `fallback` pool once, and that pool's answer is returned with `fallbackUsed: true`
-  and a reason naming both pools. When no pool in the chain has an eligible worker the selection throws
-  `WorkerPoolUnavailableError`, which the routes answer 503 `worker-pool-unavailable`: nothing queues the lane and no
-  Decision Inbox card is raised for it.
+- **When nothing is eligible, the fallback pool answers; a pool whose workers are only at their cap queues the lane.** A
+  pool with no eligible worker tries its `fallback` pool once, and that pool's answer is returned with `fallbackUsed:
+  true` and a reason naming both pools. When no pool in the chain has an eligible worker, the launch checks whether a
+  worker in that chain could ever take the lane:
+  - **A known and connected worker at its cap queues the lane.** The lane is created `queued` with no worker, no
+    checkout, no stage run and no leader conversation, remembers its launch request (`launch`: the worker the request
+    pinned, whether the lane wants a worktree, and the `baseRef` and `branchName` it named), and waits in its pool's
+    queue. When a slot frees, the queue starts queued lanes **oldest first, per pool**: each lane whose pool (or its
+    fallback chain, or its pinned worker) has a free slot resolves its worker then — the pool's strategy over the
+    lanes running at that moment, so a free-text strategy is asked once per lane start — cuts its checkout then from
+    the newest base (`baseRef` re-resolved the way a direct start resolves it, so a queued lane never starts from a
+    base captured when it queued), and commits the start under the worker's cap. A lane whose pool is still full stays
+    queued while a later lane for another pool may start. The queue is the ledger's own `queued` lanes, so it survives
+    a gateway restart; recovery gives it a pass whenever a slot is free. The guard's existing five-minute safety-net
+    sweep also gives the queue a pass through the engine (`checkSafetyNet` calls `kickQueue`), as does saving worker
+    pools (`PUT /__hui/factory/worker-pools`): a pass that could not read its settings or `workers.yaml`, a worker
+    that reconnects, or a raised `max_lanes_per_worker` therefore starts the waiting lanes without waiting for another
+    ledger event or a restart. Closing a queued lane removes it from the queue, so it never starts; a queued lane whose
+    start cannot happen (its checkout cannot be cut) fails with that reason rather than blocking the queue.
+  - **A pool with no worker that could ever take the lane still refuses.** An unknown pool, or a pool and fallback
+    chain whose workers are all unknown or disconnected, throws `WorkerPoolUnavailableError`, which the routes answer
+    503 `worker-pool-unavailable`: nothing queues the lane and no Decision Inbox card is raised for it. A request that
+    pins an unknown or disconnected worker refuses the same way; one that pins a known connected worker at its cap
+    queues.
+- **Only running lanes hold a slot.** `max_lanes_per_worker` counts the lanes that are `running` at that moment. A lane
+  waiting on a decision, blocked, paused or queued needs no machine and holds no slot, so a new lane starts at once
+  while another waits on a card, and a paused lane's worker is free for a queued lane to take. Answering a waiting
+  lane's card and resuming a paused lane put that lane back to work at once, even when that briefly exceeds the cap: a
+  lane that was just paused may still have its worker finishing the attempt it was on, and a card answered while the
+  worker is full goes on without waiting for another slot.
 - **The selection says why.** Every selection is `{ pool, worker: { id, name? }, strategy, reason, candidates,
   fallbackUsed }`, where `candidates` are the eligible worker ids in pool order, so an operator sees what was
   considered and which rule chose. A lane that names its own worker is checked against the same eligibility: it must
-  be a worker its pool lists and that is connected, or the launch is refused 503.
+  be a known, connected worker under its pool's cap; at its cap the lane queues, while an unknown or disconnected
+  worker is refused 503.
 
 ## One worktree per lane
 
@@ -1125,7 +1153,8 @@ pools:
   concurrent lane starts never race Git's ref/FETCH locks. A fetch that fails still cuts the lane from the local ref
   when that local ref resolves — otherwise the unresolvable base refuses the launch as before — and records a
   `Base branch could not be fetched` lane note naming the base ref, remote, branch, failure, local short commit and
-  how old that commit is at launch (days/hours/minutes, clamped to zero). Every stage's subagents
+  how old that commit is at launch (days/hours/minutes, clamped to zero). A queued lane cuts its checkout when it starts, not when it queued, from the base resolved at that moment.
+  Every stage's subagents
   work in that one checkout, so a lane leaves one worktree and one branch behind, never one per stage.
 - **`worktree: false`** runs every stage in the group's directory, on its branch. The Lane Detail says so
   plainly, because two lanes in that mode share a checkout.
@@ -1169,8 +1198,9 @@ pools:
 - **Agent Lanes**, below: the lanes in hand only — `queued`, `running`, `waiting_decision`, `blocked` and `paused`
   — each on a fixed rolling thirty-minute track of `Plan -> Impl -> Verify -> Review -> PR -> Shepherd` blocks with the
   role that worked each span (Worker → Reviewer → Worker), the lane's live status, its total spend, and a click that
-  opens the lane's Task View. A lane that ended (`completed`, `failed` or `closed`) draws no row here, however recently
-  it finished.
+  opens the lane's Task View. A queued lane draws the `Queued` badge and the header's `<n> queued` count with no stage
+  blocks until it starts. A lane that ended (`completed`, `failed` or `closed`) draws no row here, however recently it
+  finished.
 - **Finished**, next (drawn only while at least one lane awaits a close): the lanes that ended and have not been closed
   yet — `completed` or `failed`, never `closed` and never a lane in hand — newest first by `updatedAt`, under the
   heading `Finished` with the count `<n> to close`. Each row carries the lane's title, `<group> · <pipeline>`, its
@@ -1203,7 +1233,9 @@ nothing. Confirming posts `POST /__hui/factory/lanes/:id/close` with `{}`; when 
 guard's `risks` codes and the checkout inspection it read — the files with uncommitted changes, the commits no remote
 has and their branch, a checkout that is gone, or the codes written out when there is nothing to inspect — and swaps
 its actions for *Keep it open* and *Close and discard the worktree*, which posts `{ force: true }`. A settled close
-shows `Closed <title>.`, the lane's row leaves Finished and it takes its place under **Archive**.
+shows `Closed <title>.`, the lane's row leaves Finished and it takes its place under **Archive**. A queued lane's Task
+View carries the same **Close lane** control and confirmation: confirming closes it out of the queue, so it never
+starts.
 
 ### Lane Detail
 

@@ -12,6 +12,7 @@ import {
   WorkerPoolUnavailableError,
   WorkerPoolValidationError,
   implicitDefaultPool,
+  poolCanQueue,
   readWorkerPools,
   selectFactoryWorker,
   validateWorkerPools,
@@ -354,6 +355,31 @@ test("a failed call, a bad answer or an ineligible worker falls back to least-lo
   assert.equal(noModel.worker.id, "w1");
   assert.match(noModel.reason, /no utility model is configured/u);
   assert.equal(calls.prompts.length, 0, "without a model the selector is not called");
+});
+
+test("a lane may queue for a pool whose known connected worker is only at its cap, never for one that cannot ever take it", async () => {
+  const pools = [
+    pool({ name: "default", workers: ["w1"], strategy: "pinned", maxLanesPerWorker: 1, fallback: "backup" }),
+    pool({ name: "backup", workers: ["w2"], strategy: "pinned", maxLanesPerWorker: 1 }),
+  ];
+  const stats = views([["w1", true, 0, 0], ["w2", true, 0, 0], ["off", false]]);
+  // Every worker in the chain holds its one slot: selection refuses, but the pool can still take the lane once a slot
+  // frees.
+  await assert.rejects(
+    () => selectFactoryWorker({
+      pools,
+      stats,
+      activeLanes: [lane("w1", "2024-01-01T00:00:00.000Z"), lane("w2", "2024-01-01T00:00:00.000Z")],
+    }),
+    WorkerPoolUnavailableError,
+  );
+  assert.equal(poolCanQueue({ pools, pool: "default", stats }), true);
+  // The fallback chain answers too: a slot can free in the pool it falls back to.
+  assert.equal(poolCanQueue({ pools, pool: "default", stats: views([["w1", false], ["w2", true]]) }), true);
+  // A pool whose workers are all unknown or disconnected can never take a lane.
+  assert.equal(poolCanQueue({ pools: [pool({ name: "ghost", workers: ["nowhere"] })], pool: "ghost", stats }), false);
+  assert.equal(poolCanQueue({ pools: [pool({ name: "offline", workers: ["off"] })], pool: "offline", stats }), false);
+  assert.equal(poolCanQueue({ pools, pool: "missing", stats }), false);
 });
 
 test("the primary model answers when no utility model is set", async () => {

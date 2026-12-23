@@ -80,6 +80,7 @@ import type { TaskSuggestion } from "../api/task-suggestions.ts";
 import {
   FACTORY_LANE_ARTIFACT_LIMIT,
   FACTORY_PROMPT_LIMIT,
+  FACTORY_SLOT_LANE_STATUSES,
   FACTORY_TITLE_LIMIT,
   FactoryConflictError,
   FactoryNotFoundError,
@@ -135,9 +136,6 @@ const MEMORY_ROUTE = /^\/__hui\/factory\/memory\/(.+)$/u;
 /** A lane request carries a prompt, so its body is allowed the larger cap. */
 const LANE_BODY_BYTES = 64_000;
 const SMALL_BODY_BYTES = 16_000;
-
-/** The lane statuses that still occupy a worker. */
-const ACTIVE_LANE_STATUSES: readonly FactoryLaneStatus[] = ["queued", "running", "waiting_decision", "paused"];
 
 type FactoryStats = { workers: readonly FactoryWorkerView[]; activeLanes?: readonly FactoryActiveLane[] };
 
@@ -384,7 +382,7 @@ function pendingDrafts(state: FactoryState) {
 function occupiedLanes(state: FactoryState, injected: readonly FactoryActiveLane[] | undefined): FactoryActiveLane[] {
   const active: FactoryActiveLane[] = [];
   for (const lane of state.lanes) {
-    if (lane.worker !== undefined && ACTIVE_LANE_STATUSES.includes(lane.status)) {
+    if (lane.worker !== undefined && FACTORY_SLOT_LANE_STATUSES.includes(lane.status)) {
       active.push({ worker: lane.worker, createdAt: lane.createdAt, lastAssignedAt: lane.updatedAt });
     }
   }
@@ -971,6 +969,8 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     if (!isRecord(raw)) throw new WorkerPoolValidationError("pools must be a list");
     const pools = validateWorkerPools(raw["pools"]);
     const saved = await writeWorkerPools(pools, { file: workersFile() });
+    // A saved higher cap or a newly listed worker opens a slot a queued lane can use at once.
+    deps.engine.kickQueue();
     return reply(FactoryWorkerPoolListResponse, { pools: saved });
   }
 

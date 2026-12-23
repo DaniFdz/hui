@@ -2006,8 +2006,19 @@ text — and optionally `maxLanesPerWorker` (1..50) and a `fallback` pool to try
 eligible. Every built-in strategy is deterministic and never calls a model. Only an operator's own strategy text asks
 the utility model (`settings.models.utility`, else the primary) to choose; its answer must name an eligible worker, so
 an offline, unknown or capped worker is refused whoever named it, and a failed or unusable answer falls back to
-`least-loaded` with the reason recorded. A lane that names its own worker is checked against the same eligibility: it
-must be connected and under its pool's cap.
+`least-loaded` with the reason recorded. A lane that names its own worker is checked against the same eligibility: the
+worker must be known and connected. Only `running` lanes hold a slot: a `queued`, `waiting_decision`, `blocked` or
+`paused` lane holds none. When no worker in the pool or its fallback chain is eligible but some worker there is known
+and connected (only at its cap), the lane is not refused: it is created `queued` with no worker, checkout, stage run or
+leader conversation, remembers its launch request in `launch` (the pinned `worker?`, `worktree`, `baseRef?` and
+`branchName?`), and waits in its pool's queue. When a slot frees, queued lanes start oldest first per pool, resolving
+their worker and cutting their checkout then from the newest base under the worker's cap; the queue is the ledger's
+queued lanes, so it survives a gateway restart and recovery drains it; the guard's five-minute safety-net sweep and
+saving worker pools through `PUT /__hui/factory/worker-pools` also give the queue a pass, so a worker that
+reconnects or a raised cap starts the waiting lanes without a ledger event. Answering a waiting lane's card and
+resuming a paused lane start that lane at once even if that briefly exceeds the cap. Closing a queued lane removes it from the
+queue, so it never starts. A pool with no worker that could ever take the lane (an unknown pool, or only unknown or
+disconnected workers) still refuses with 503 `worker-pool-unavailable`.
 
 **Group bindings** are what a group lends its new lanes: a `pipeline` and a `workerPool`, keyed by the group name in the
 state document. A name that would reach an object's prototype instead of becoming an entry of its own (`__proto__`,
@@ -2123,7 +2134,7 @@ claims it once the lane exists; and `POST /__hui/factory/drafts/:id/dismiss` dro
 not want. The document keeps the newest 100 pending drafts and the newest 100 settled ones beside them.
 
 **A paused lane, and who leads it.** A lane's status is `queued`, `running`, `waiting_decision`, `blocked`, `paused`,
-`completed`, `failed` or `closed`. Pausing a `running` or `waiting_decision` lane sets `paused` and `pausedAt` and
+`completed`, `failed` or `closed`. A `queued` lane waits in its pool's queue with no worker, checkout, stage run or leader conversation; `startQueuedLane` gives it its worker, checkout and first stage run when a slot frees, clears `launch` and makes it `running`. Pausing a `running` or `waiting_decision` lane sets `paused` and `pausedAt` and
 keeps its stage run, the card it waits on and the settle guard's engagement of its workers, so a worker finishing
 while the lane is paused is recorded and judged on resume; resuming clears `pausedAt` and puts the lane back to
 `waiting_decision` while that card is still open and to `running` otherwise, re-entering its leader from the ledger.
@@ -2217,7 +2228,9 @@ and `pausedAt`, and never its prompt, its stage runs or its artifacts. Other met
 
 One lane in full: `{ lane, decisions, artifacts }`. The lane carries its prompt, its pipeline snapshot, every stage
 run (with `durationMs` and, when the node wrote one, its `manifest`), its loop events and counts, its Leader `verdicts`,
-its `stageVisits`, `stageTimeMs` and `transitions`, its worker, pool and worktree. `decisions` are that lane's cards in
+its `stageVisits`, `stageTimeMs` and `transitions`, its worker, pool and worktree; a queued lane carries `launch` (the
+pinned `worker?`, `worktree`, `baseRef?` and `branchName?`) and no worker, worktree or stage run yet. `decisions` are
+that lane's cards in
 queue order and `artifacts` are its newest 100, newest first. 404 for an unknown lane; other methods return 405.
 
 ### `POST /__hui/factory/lanes`
@@ -2240,22 +2253,22 @@ own choice wins over the binding.
 `draftId` launches a pending draft: the request is filled from it — its `title`, `spec` (as the prompt), `group`, and
 its `pipeline` and `pool` — while every field the request states itself wins over the draft's. An unknown draft is 404,
 one already `claimed` or `dismissed` is 409 with a message saying which, and either refusal happens before a lane or a
-checkout exists. The draft is claimed (`claimDraft`) only after the lane has started, because the lane is already
-running by then: a claim that cannot be recorded never fails the request — it answers 200 with the lane and `draft`
-carrying the record as the ledger now reads it, still `pending` (or `dismissed` meanwhile).
+checkout exists. The draft is claimed (`claimDraft`) only after the lane exists, because the lane is already recorded
+by then (running or queued): a claim that cannot be recorded never fails the request — it answers 200 with the lane and
+`draft` carrying the record as the ledger now reads it, still `pending` (or `dismissed` meanwhile).
 
 `suggestion` names the pending `suggest_task` card the lane was started from — `{ sessionId, id }`, both non-empty and at
-most 200 characters, anything else 400 `invalid-request`. The card leaves that conversation once the lane is running,
-the same way a started card does: the card's store announces the removal on that session's snapshot, so every open view
+most 200 characters, anything else 400 `invalid-request`. The card leaves that conversation once the lane exists (running
+or queued), the same way a started card does: the card's store announces the removal on that session's snapshot, so every open view
 of the conversation stops drawing it. A start the gateway refuses removes nothing — the card is still pending — and a
-card that is already gone by the time the lane runs (dismissed meanwhile, or started elsewhere) never fails the
-request: the lane is running and the answer says nothing about the card.
+card that is already gone by the time the lane is created (dismissed meanwhile, or started elsewhere) never fails the
+request: the lane exists and the answer says nothing about the card.
 
 The pipeline resolves from the built-in, user files and the repository's `.hui/factory.yaml`. Every stage's `skill`
 resolves through the node-skill layers before any worker is selected, worktree cut, spec written or lane recorded; a
 stage whose skill resolves to nothing refuses the lane with 400 `pipeline-invalid` naming the pipeline file (or the
 built-in/override label), `stages[i].skill`, the stage id and the skill — every missing stage in one message — and no
-lane, worktree or leader conversation exists. Then a worker is selected from the pool (or validated when the request
+lane, worktree or leader conversation exists. When no worker in the pool or its fallback chain is eligible but one there is known and connected (only at its cap), the lane is created `queued` instead of refused: it holds no worker, checkout, stage run or leader conversation and carries `launch` until a slot frees, when the queue starts it and cuts its checkout then. Otherwise a worker is selected from the pool (or validated when the request
 names one, which still requires the named pool to exist), and a `worktree: true` pipeline checks out a worktree unless
 `worktree: false` is sent. That checkout is cut from the request's `baseRef` when it names one, else from the group's
 stored `baseRef` when the group stored one and the lane is cut from the group's own directory (a group's Git choices
@@ -2280,8 +2293,8 @@ Answers `{ lane, decisions: [],
 artifacts: [], draft? }` with the lane's full detail, and `draft` only when the request named one. 400 for a refused
 body (including a non-string or blank `cwd` or `prompt`, and a `draftId` over 200 characters), an invalid pipeline
 name, a pipeline stage whose node skill does not resolve, an unreadable repository or a worktree that cannot be made;
-404 for an unknown draft; 409 for a draft that is not pending; 503 when the pool is unknown or no worker can take the
-lane.
+404 for an unknown draft; 409 for a draft that is not pending; 503 when the pool is unknown or no worker in it or its fallback chain could ever take the lane (all unknown or
+disconnected).
 
 ### `POST /__hui/factory/lanes/:id/pause`
 
@@ -2360,7 +2373,8 @@ branch), what was risked and what the inspection found. A cleanup that fails aft
 with the closed lane and a `cleanup` of `removed: false` carrying the risks, the inspection and the error, so nothing
 half-done is silent: closing again with `force: true` retries the cleanup. Closing an already closed lane commits
 nothing, while a closed lane whose checkout still holds work keeps answering 409 to a retry without `force`. A lane
-without a worktree answers `{ lane }`. 404 for an unknown lane.
+without a worktree answers `{ lane }`; a queued lane has none yet, so closing it removes it from the queue and it never
+starts. 404 for an unknown lane.
 
 ### `GET /__hui/factory/decisions`
 
@@ -2429,7 +2443,8 @@ connected worker. An unreadable or invalid file is 400 naming it. Other methods 
 ### `PUT /__hui/factory/worker-pools`
 
 Replace the pools: `{ pools }`, written atomically to `workers.yaml` (mode 0600) and answered as `{ pools }` with the
-normalized result. Validation is strict: pool names are unique slugs, every pool lists at least one distinct worker,
+normalized result. Saving the pools gives the lane queue a drain pass, so a raised cap or a newly connected worker
+starts the lanes waiting for a slot. Validation is strict: pool names are unique slugs, every pool lists at least one distinct worker,
 the cap is an integer 1..50, strategies are non-empty, and a `fallback` names another pool in the same file without a
 cycle. 400 for a refused body.
 

@@ -644,14 +644,15 @@ test("the Task View draws no takeover bar for a lane with no leader session and 
   assert.doesNotMatch(markup(view), /data-testid=factory-lane-takeover/u);
 });
 
-test("the Task View offers Close lane to a finished lane only, and the Control Room hands it the same confirmation", () => {
+test("the Task View offers Close lane to a finished or queued lane, and the Control Room hands it the same confirmation", () => {
   const view = (status: FactoryLane["status"]): string => draw({ selectedLaneId: "lane-1", lane: lane({ status }), laneDecisions: [], laneArtifacts: [] });
 
   const completed = view("completed");
   const header = completed.slice(completed.indexOf("factory-task__title-row"), completed.indexOf("factory-task__meta"));
   assert.match(header, /data-testid=factory-lane-close \?disabled= @click=[\s\S]{0,80}?>Close lane</u);
   assert.match(view("failed"), /data-testid=factory-lane-close/u, "a failed lane is finished as well");
-  for (const status of ["queued", "running", "waiting_decision", "blocked", "paused", "closed"] as const) {
+  assert.match(view("queued"), /data-testid=factory-lane-close/u, "a queued lane can be closed before it starts");
+  for (const status of ["running", "waiting_decision", "blocked", "paused", "closed"] as const) {
     assert.doesNotMatch(view(status), /data-testid=factory-lane-close/u, `a ${status} lane draws no Close control`);
   }
   const busy = draw({ selectedLaneId: "lane-1", lane: lane({ status: "completed" }), busyLaneIds: new Set(["lane-1"]) });
@@ -694,6 +695,9 @@ test("a finished lane's Leader Prompt rests, since the gateway refuses a steer i
     assert.match(bar, /placeholder=This task is finished\./u, `a ${status} lane says the task finished`);
     assert.match(bar, /data-testid=factory-leader-prompt-send \?disabled=true/u, `a ${status} lane cannot send`);
   }
+  const queued = view("queued");
+  assert.match(queued, /placeholder=This task is queued\./u, "a queued lane says it has not started yet");
+  assert.match(queued, /data-testid=factory-leader-prompt-send \?disabled=true/u, "a queued lane has no leader to prompt");
   assert.doesNotMatch(view("running"), /This task is finished\./u);
 });
 

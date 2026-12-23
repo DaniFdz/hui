@@ -90,6 +90,8 @@ const defaultTimers: FactoryGuardTimers = {
 
 export type FactoryGuardEngineBridge = {
   enterLane(laneId: string, options?: { reason?: "start" | "advance" | "loop_back" | "resume" | "decision" | "guard" }): Promise<{ prompted: boolean; error?: string }>;
+  /** Gives the lane queue a drain pass (the engine's `kickQueue`), so a slot opened without a ledger event is used. */
+  kickQueue?: () => void;
 };
 
 export type FactoryGuardDeps = {
@@ -1541,6 +1543,7 @@ export class FactoryGuard implements FactoryGuardPort {
   /** Long safety-net sweep: quiet-budget watchdogs for sessions stuck in a call, plus the 2-hour wedged-tree fallback. */
   async checkSafetyNet(): Promise<FactorySafetyNetOutcome[]> {
     if (!(await this.#previewOn())) return [];
+    this.#engine?.kickQueue?.();
     const state = await this.#deps.store.read();
     const records = await this.#deps.registry();
     const childrenByParent = buildChildrenIndex(records);

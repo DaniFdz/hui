@@ -2349,7 +2349,12 @@ export class HuiApp extends HuiElement {
       .onDirectoryInput=${(value: string, worker?: string) => this.launcher.loadDirectorySuggestions(value, worker)}
       .onSubmitLane=${(request: import("./api/schema/factory.ts").FactoryCreateLaneRequest) => {
         void this.factory.createLane(request).then((created) => {
-          if (created) this.toast.show({ kind: "chat", level: "info", message: `Started Factory lane: ${created.lane.title}` });
+          if (created) {
+            const message = created.lane.status === "queued"
+              ? `Lane queued: ${created.lane.title}`
+              : `Lane started: ${created.lane.title}`;
+            this.toast.show({ kind: "chat", level: "info", message });
+          }
         });
       }}
       .onClose=${this.factory.closeNewLane}

@@ -9023,6 +9023,9 @@
         "pausedAt": {
           "type": "string"
         },
+        "launch": {
+          "$ref": "#/$defs/FactoryLaneLaunch"
+        },
         "worker": {
           "type": "string"
         },
@@ -9083,6 +9086,26 @@
         },
         "draft": {
           "$ref": "#/$defs/FactoryDraft"
+        }
+      }
+    },
+    "FactoryLaneLaunch": {
+      "type": "object",
+      "required": [
+        "worktree"
+      ],
+      "properties": {
+        "worker": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "boolean"
+        },
+        "baseRef": {
+          "type": "string"
+        },
+        "branchName": {
+          "type": "string"
         }
       }
     },
@@ -21571,6 +21594,7 @@
       "FactoryFollowupResponse",
       "FactoryLane",
       "FactoryLaneCreateResponse",
+      "FactoryLaneLaunch",
       "FactoryLaneListResponse",
       "FactoryLaneResponse",
       "FactoryLaneStatus",

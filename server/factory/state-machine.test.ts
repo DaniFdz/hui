@@ -7,6 +7,8 @@ import { test } from "vitest";
 import { defaultPipeline } from "./pipelines.ts";
 import { validateNodeManifest } from "./manifest.ts";
 import {
+  FACTORY_ACTIVE_LANE_STATUSES,
+  FACTORY_SLOT_LANE_STATUSES,
   FACTORY_ARTIFACT_CONTENT_LIMIT,
   FACTORY_ARTIFACT_LIMIT,
   FACTORY_TERMINAL_LANE_LIMIT,
@@ -47,6 +49,7 @@ import {
   draftPreview,
   emptyFactoryState,
   escalate,
+  failQueuedLane,
   loopTo,
   pauseLane,
   promoteFollowup,
@@ -59,9 +62,10 @@ import {
   setLeaderSession,
   sortDecisionQueue,
   sortFollowups,
+  startQueuedLane,
   updateLaneWorktree,
 } from "./state-machine.ts";
-import type { FactoryContext, FactoryDecision, FactoryDecisionQuestion, FactoryEvent, FactoryLane, FactoryState } from "./state-machine.ts";
+import type { CreateLaneInput, FactoryContext, FactoryDecision, FactoryDecisionQuestion, FactoryEvent, FactoryLane, FactoryState } from "./state-machine.ts";
 import type { FactoryPipeline } from "./pipelines.ts";
 
 /** A context whose clock and ids are deterministic: every call moves the clock a minute on. */
@@ -985,6 +989,148 @@ test("a lane created at its worker's cap is refused inside the transition", () =
   assert.equal(createLane(state, input("Another worker", "w2"), ctx).value.worker, "w2");
   completeStage(state, { laneId: first.id, outcome: "failed", failure: "no loop to take" }, ctx);
   assert.equal(createLane(state, input("Room again", "w1"), ctx).value.worker, "w1");
+});
+
+test("only running lanes occupy a worker slot; waiting, blocked, paused and queued lanes do not", () => {
+  const state = emptyFactoryState();
+  const ctx = context();
+  const input = (title: string, extra: Partial<CreateLaneInput> = {}): CreateLaneInput => ({
+    title,
+    prompt: "Run here.",
+    repoDir: "/repos/hui",
+    cwd: "/worktrees/hui",
+    pipeline: defaultPipeline(),
+    worker: "w1",
+    workerPool: "default",
+    maxLanesPerWorker: 1,
+    ...extra,
+  });
+  assert.deepEqual(FACTORY_SLOT_LANE_STATUSES, ["running"]);
+  assert.ok(FACTORY_ACTIVE_LANE_STATUSES.includes("waiting_decision"), "a waiting lane is still in hand");
+  assert.ok(FACTORY_ACTIVE_LANE_STATUSES.includes("paused"), "a paused lane is still in hand");
+  const running = createLane(state, input("Running"), ctx).value;
+  assert.throws(() => createLane(state, input("Over the cap"), ctx), FactoryConflictError);
+
+  // A queued lane holds no slot and has no worker, stage or stage run yet.
+  const queued = createLane(state, input("Queued", { status: "queued", worker: undefined, launch: { worktree: false } }), ctx).value;
+  assert.equal(queued.status, "queued");
+  assert.equal(queued.worker, undefined);
+  assert.equal(queued.currentStageId, undefined);
+  assert.deepEqual(queued.stageRuns, []);
+  assert.deepEqual(queued.launch, { worktree: false });
+
+  // Moving the running lane to wait on a card frees its slot, so another lane starts on the same worker.
+  const card = raiseDecision(state, {
+    laneId: running.id,
+    kind: "approval",
+    impact: { headline: "Approve?", detail: "Waiting." },
+    whatChanged: "Changed.",
+    whyBlocked: "Blocked.",
+    recommendation: "Approve.",
+    options: [{ id: "go", label: "Go", recommended: true }],
+  }, ctx).value;
+  assert.equal(running.status, "waiting_decision");
+  const next = createLane(state, input("While it waits"), ctx).value;
+  assert.equal(next.status, "running");
+
+  // Answering the card puts the waiting lane back to work at once, even though that exceeds the cap.
+  answerDecision(state, { decisionId: card.id, optionId: "go" }, ctx);
+  assert.equal(running.status, "running");
+  assert.equal(state.lanes.filter((lane) => lane.worker === "w1" && lane.status === "running").length, 2);
+
+  assert.equal(queued.status, "queued", "a queued lane stays queued until it is started");
+
+  // A paused lane holds no slot either: pausing frees the worker for a new lane, and resuming may exceed the cap.
+  const pausedState = emptyFactoryState();
+  const pausedCtx = context();
+  const holding = createLane(pausedState, input("Holding"), pausedCtx).value;
+  pauseLane(pausedState, { laneId: holding.id }, pausedCtx);
+  assert.equal(holding.status, "paused");
+  const whilePaused = createLane(pausedState, input("While paused"), pausedCtx).value;
+  assert.equal(whilePaused.status, "running");
+  resumeLane(pausedState, { laneId: holding.id }, pausedCtx);
+  assert.equal(holding.status, "running");
+  assert.equal(pausedState.lanes.filter((lane) => lane.worker === "w1" && lane.status === "running").length, 2);
+});
+
+test("a queued lane starts with its worker, checkout and first stage under the cap, and fails cleanly if it cannot", () => {
+  const state = emptyFactoryState();
+  const ctx = context();
+  const queued = createLane(state, {
+    title: "Wait for a slot",
+    prompt: "Do it.",
+    repoDir: "/repos/hui",
+    cwd: "/repos/hui",
+    pipeline: defaultPipeline(),
+    workerPool: "default",
+    status: "queued",
+    launch: { worker: "w1", worktree: true, baseRef: "origin/main", branchName: "factory/wait" },
+  }, ctx).value;
+  const blocker = createLane(state, {
+    title: "Holds the worker",
+    prompt: "Do it.",
+    repoDir: "/repos/hui",
+    cwd: "/worktrees/hui",
+    pipeline: defaultPipeline(),
+    worker: "w1",
+    workerPool: "default",
+    maxLanesPerWorker: 1,
+  }, ctx).value;
+
+  // The cap is checked inside the start: a slot taken meanwhile refuses, and the lane stays queued.
+  assert.throws(
+    () => startQueuedLane(state, {
+      laneId: queued.id,
+      worker: "w1",
+      workerPool: "default",
+      maxLanesPerWorker: 1,
+      cwd: "/worktrees/hui",
+      worktree: { path: "/worktrees/hui", branch: "factory/wait", repository: "/repos/hui" },
+    }, ctx),
+    (error: unknown) => error instanceof FactoryConflictError && error.message === "Worker w1 is at its lane cap (1).",
+  );
+  assert.equal(queued.status, "queued");
+  closeLane(state, { laneId: blocker.id }, ctx);
+
+  const started = startQueuedLane(state, {
+    laneId: queued.id,
+    worker: "w1",
+    workerPool: "default",
+    maxLanesPerWorker: 1,
+    cwd: "/worktrees/hui",
+    worktree: { path: "/worktrees/hui", branch: "factory/wait", repository: "/repos/hui" },
+  }, ctx);
+  const lane = started.value;
+  assert.equal(lane.status, "running");
+  assert.equal(lane.worker, "w1");
+  assert.equal(lane.cwd, "/worktrees/hui");
+  assert.equal(lane.worktree?.branch, "factory/wait");
+  assert.equal(lane.currentStageId, "plan");
+  assert.equal(lane.stageRuns.length, 1);
+  assert.equal(lane.stageRuns[0]?.attempt, 1);
+  assert.equal(lane.stageRuns[0]?.status, "running");
+  assert.equal(lane.launch, undefined, "the queued launch record clears once the lane starts");
+  assert.deepEqual(started.events.map((event) => event.type), ["stage.started"]);
+  assert.throws(() => startQueuedLane(state, { laneId: queued.id, worker: "w1", cwd: "/worktrees/hui" }, ctx), /only a queued lane can start/u);
+
+  // A queued lane closed before it starts never starts; one whose start cannot happen fails with the reason.
+  const closing = createLane(state, {
+    title: "Close before start", prompt: "Do it.", repoDir: "/repos/hui", cwd: "/repos/hui",
+    pipeline: defaultPipeline(), workerPool: "default", status: "queued", launch: { worktree: false },
+  }, ctx).value;
+  closeLane(state, { laneId: closing.id }, ctx);
+  assert.equal(closing.status, "closed");
+  assert.throws(() => startQueuedLane(state, { laneId: closing.id, worker: "w2", cwd: "/repos/hui" }, ctx), /only a queued lane can start/u);
+
+  const failing = createLane(state, {
+    title: "No checkout", prompt: "Do it.", repoDir: "/repos/hui", cwd: "/repos/hui",
+    pipeline: defaultPipeline(), workerPool: "default", status: "queued", launch: { worktree: true },
+  }, ctx).value;
+  const failed = failQueuedLane(state, { laneId: failing.id, failure: "Create in workspace requires a Git repository." }, ctx).value;
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.failure, "Create in workspace requires a Git repository.");
+  assert.equal(failed.launch, undefined);
+  assert.throws(() => startQueuedLane(state, { laneId: failing.id, worker: "w2", cwd: "/repos/hui" }, ctx), /only a queued lane can start/u);
 });
 
 test("every transition reports the event types a consumer listens for", () => {

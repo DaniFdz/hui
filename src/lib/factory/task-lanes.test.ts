@@ -51,6 +51,20 @@ test("isVisibleTaskLane draws the lanes in hand and never a terminal one, howeve
   assert.deepEqual(model.rows.map((row) => row.laneId), ["lane-run"], "only the lanes in hand reach the timeline");
 });
 
+test("a queued lane draws a Queued badge and its own count, with no blocks yet", () => {
+  const model = buildTaskLanes([
+    laneSummary({ id: "lane-queued", title: "Waits for a slot", status: "queued", currentStageId: undefined, timeline: [], updatedAt: ago(2) }),
+    laneSummary({ id: "lane-paused", title: "Paused cleanup", status: "paused", timeline: [], updatedAt: ago(3) }),
+  ], [], NOW, TASK_LANES_SPAN_MS);
+  assert.equal(model.queuedCount, 1);
+  assert.equal(model.idleCount, 1, "a paused lane is idle, never queued");
+  const row = model.rows.find((each) => each.laneId === "lane-queued")!;
+  assert.equal(row.badge, "queued");
+  assert.equal(row.badgeLabel, "Queued");
+  assert.deepEqual(row.blocks, []);
+  assert.equal(row.currentStageLabel, undefined);
+});
+
 test("buildTaskLanes produces Worker -> Reviewer -> Worker blocks with hand-offs and orders Needs you ahead of Running and Idle", () => {
   const waitingDecision: FactoryDecision = {
     id: "d-wait",

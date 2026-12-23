@@ -80,6 +80,7 @@ import { SESSION_TITLE_MAX, readSessionGroups } from "../sessions/sessions.ts";
 import {
   DEFAULT_MAX_LANES_PER_WORKER,
   WorkerPoolUnavailableError,
+  poolCanQueue,
   readWorkerPools,
   selectFactoryWorker,
 } from "./worker-pools.ts";
@@ -96,7 +97,6 @@ import {
 import type { NodeManifest } from "./manifest.ts";
 import {
   FACTORY_ARTIFACT_KINDS,
-  FACTORY_ACTIVE_LANE_STATUSES,
   FACTORY_DECISION_DETAIL_LIMIT,
   FACTORY_DECISION_OPTION_ACTIONS,
   FACTORY_DECISION_QUESTION_MAX,
@@ -117,6 +117,8 @@ import {
   roleLabelForStage,
   CLOSE_GUARD_HEADLINE,
   MERGED_CLEANUP_HEADLINE,
+  FACTORY_ACTIVE_LANE_STATUSES,
+  FACTORY_SLOT_LANE_STATUSES,
 } from "./state-machine.ts";
 import type {
   FactoryArtifact,
@@ -128,6 +130,7 @@ import type {
   FactoryDecisionPreviewFields,
   FactoryDecisionQuestion,
   FactoryLane,
+  FactoryLaneLaunch,
   FactoryLaneWorktree,
   FactoryStageRun,
   FactoryState,
@@ -157,6 +160,9 @@ import type { FactoryGuardPort } from "./settle-guard.ts";
  * shape `shepherdCommand` in `shepherd.ts` accepts. */
 const GITHUB_PULL_REQUEST_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[0-9]+$/u;
 const GITHUB_PULL_REQUEST_URL_INLINE = /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[0-9]+/u;
+
+/** Committed events after which a worker may have a free slot for a queued lane. */
+const FACTORY_SLOT_FREE_EVENTS = new Set(["lane.paused", "lane.closed", "lane.completed", "lane.failed", "decision.raised"]);
 
 function extractGitHubPullRequestUrl(sources: readonly (string | undefined)[]): string | undefined {
   for (const text of sources) {
@@ -728,11 +734,18 @@ async function existingRepoDir(named: string): Promise<string> {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** Whether a pinned worker a request named is known and connected, so a lane pinned to it may queue for its cap. */
+function pinnedWorkerCanQueue(worker: string, stats: readonly FactoryWorkerView[]): boolean {
+  const view = stats.find((each) => each.id === worker || (each.name !== undefined && each.name === worker));
+  if (!view) return false;
+  return view.id === "local" || view.connected === true;
+}
+
 /** The lanes the store already holds that still occupy a worker, as worker selection reads them. */
 function occupiedLanes(state: FactoryState, injected: readonly FactoryActiveLane[] | undefined): FactoryActiveLane[] {
   const active: FactoryActiveLane[] = [];
   for (const lane of state.lanes) {
-    if (lane.worker !== undefined && FACTORY_ACTIVE_LANE_STATUSES.includes(lane.status)) {
+    if (lane.worker !== undefined && FACTORY_SLOT_LANE_STATUSES.includes(lane.status)) {
       active.push({ worker: lane.worker, createdAt: lane.createdAt, lastAssignedAt: lane.updatedAt });
     }
   }
@@ -1072,6 +1085,11 @@ export class FactoryEngine {
   readonly #startingLeaders = new Map<string, Promise<{ sessionId: string } | { stopped: true } | { error: string }>>();
   /** Per-lane tail for leader-unavailable card writes so concurrent failures deduplicate against each other. */
   readonly #leaderCardChain = new Map<string, Promise<void>>();
+  /** The queued-lane drain in flight, and whether a slot freed while it ran so another pass is due. */
+  #drainPromise: Promise<void> | undefined;
+  #drainAgain = false;
+  /** Leader launches a queued-lane start has set going, so `drainQueue` can wait for them too. */
+  readonly #pendingLeaderLaunches = new Set<Promise<void>>();
 
   constructor(deps: FactoryEngineDeps) {
     this.#deps = deps;
@@ -1082,6 +1100,13 @@ export class FactoryEngine {
     this.#readNodeSkill = deps.readNodeSkill
       ?? ((skill, repoDir) => resolveNodeSkill(skill, { factoryDir: this.#factoryDir, repoDir }));
     this.#stageMedia = deps.stageMedia ?? ((root, paths) => stagePresentedMedia(root, paths));
+    // Every committed transition that can leave a worker slot free gives the queue a pass: the drain is
+    // background work, so the tool call or route that freed the slot never waits for another lane's checkout or
+    // leader conversation to start.
+    this.#store.subscribe((update) => {
+      if (!update.state.lanes.some((lane) => lane.status === "queued")) return;
+      if (update.events.some((event) => FACTORY_SLOT_FREE_EVENTS.has(event.type))) this.#scheduleDrain();
+    });
   }
 
   /** Whether `Settings → Labs → labs.factory` is on: while it is off the engine acts on nothing. */
@@ -1201,7 +1226,7 @@ export class FactoryEngine {
     if (this.#deps.shepherd === undefined) return;
     const state = await this.#store.read();
     for (const lane of state.lanes) {
-      if (!FACTORY_ACTIVE_LANE_STATUSES.includes(lane.status)) continue;
+      if (!FACTORY_ACTIVE_LANE_STATUSES.includes(lane.status) || lane.status === "queued") continue;
       const href = lanePullRequestUrl(state, lane.id);
       if (href === undefined) continue;
       const artifact = [...state.artifacts].reverse().find(
@@ -1593,17 +1618,22 @@ export class FactoryEngine {
   }
 
   /**
-   * Start one lane: resolve its pipeline, pool and worker, cut its worktree, create the lane record, launch its Lane
-   * Leader conversation, record that leader and deliver the first stage's brief to it. The repository directory is
-   * the request's own `cwd`, else the group's `factory.cwd`, else the group's `cwd`; a group that names none of them
-   * refuses with `GROUP_PROJECT_MISSING`. Whichever names it, the folder is resolved as a session's working directory
-   * is (`~` and a relative path against the home folder) and refused 400 `No such directory: <path>` when it is not an
-   * existing directory on this machine, before a worker is picked or a worktree is cut. The worktree is cut from the
-   * request's `baseRef`, else the group's stored one while the lane is cut from the group's own directory, else the
-   * repository's remote default branch (`chooseLaneBaseRef`, then `createLaneWorktree`). A leader that cannot be
-   * started leaves the lane at `waiting_decision` with an escalation card naming the failure; a first brief the
-   * leader's conversation refuses is recorded as a lane note and still answers the started lane, which the stall
-   * clock then drives.
+   * Start one lane: resolve its repository, pipeline, pool and worker, cut its worktree, create the lane record,
+   * launch its Lane Leader conversation, record that leader and deliver the first stage's brief to it. The repository
+   * directory is the request's own `cwd`, else the group's `factory.cwd`, else the group's `cwd`; a group that names
+   * none of them refuses with `GROUP_PROJECT_MISSING`. Whichever names it, the folder is resolved as a session's
+   * working directory is (`~` and a relative path against the home folder) and refused 400 `No such directory:
+   * <path>` when it is not an existing directory on this machine, before a worker is picked or a worktree is cut. The
+   * worktree is cut from the request's `baseRef`, else the group's stored one while the lane is cut from the group's
+   * own directory, else the repository's remote default branch (`chooseLaneBaseRef`, then `createLaneWorktree`).
+   *
+   * A pool whose workers are all at their lane cap does not refuse the lane: when some worker in the pool or its
+   * fallback chain is known and connected, the lane is created `queued` with no worker, checkout or stage run and the
+   * queue starts it when a slot frees (`#drainQueuePass`), cutting its checkout then from the newest base. A pool with
+   * no worker that could ever take the lane — an unknown pool, or only unknown or disconnected workers — still throws
+   * `WorkerPoolUnavailableError` (503). A leader that cannot be started leaves a started lane at `waiting_decision`
+   * with an escalation card naming the failure; a first brief the leader's conversation refuses is recorded as a lane
+   * note and still answers the started lane, which the stall clock then drives.
    */
   async startLane(input: FactoryStartLaneInput): Promise<FactoryStartLaneResult> {
     const settings = await this.#deps.settings();
@@ -1620,17 +1650,7 @@ export class FactoryEngine {
     const repoDir = await existingRepoDir(namedRepo);
     // A group's stored `baseRef` describes the group's own directory, so it lends its base only to a lane cut from
     // that directory; a request's own `baseRef` wins over it, and neither leaves the worktrees layer to default.
-    const groupCwd = namedDir(groupConfig?.cwd);
-    const groupBaseRef = namedDir(groupConfig?.baseRef);
-    const groupRepoDir = groupCwd === undefined || groupBaseRef === undefined
-      ? undefined
-      : await existingDirectory(groupCwd).catch(() => undefined);
-    const baseRef = chooseLaneBaseRef({
-      ...(input.baseRef !== undefined ? { request: input.baseRef } : {}),
-      ...(groupBaseRef !== undefined ? { group: groupBaseRef } : {}),
-      ...(groupRepoDir !== undefined ? { groupRepoDir } : {}),
-      repoDir,
-    });
+    const baseRef = await this.#chooseBaseRef({ repoDir, groupConfig, request: input.baseRef });
     const pipelineName = chooseLanePipeline({ ...(input.pipeline ? { request: input.pipeline } : {}), ...(groupFactory?.pipeline ? { groupFactory: groupFactory.pipeline } : {}), ...(binding?.pipeline ? { binding: binding.pipeline } : {}) });
     const resolvedPipeline = await resolvePipelineWithSource({
       ...(pipelineName !== undefined ? { name: pipelineName } : {}),
@@ -1651,33 +1671,73 @@ export class FactoryEngine {
     const pools = await readWorkerPools({ file: this.#workersFile, connectedWorkers: connectedWorkerIds(stats.workers) });
     const named = pools.find((each) => each.name === poolName);
     if (!named) throw new WorkerPoolUnavailableError(`Unknown worker pool: ${poolName}`);
-    let worker: string;
-    let workerPool: string;
-    let maxLanesPerWorker: number;
-    if (input.worker !== undefined) {
-      worker = pinnedWorker({ worker: input.worker, pools, pool: poolName, stats: stats.workers, activeLanes }).id;
-      workerPool = poolName;
-      maxLanesPerWorker = named.maxLanesPerWorker ?? DEFAULT_MAX_LANES_PER_WORKER;
-    } else {
-      const selection = await selectFactoryWorker({
-        pools,
-        pool: poolName,
-        stats: stats.workers,
-        activeLanes,
-        settings,
-        cwd: repoDir,
-        now: this.#now,
-        run: this.#deps.run,
-      });
-      worker = selection.worker.id;
-      workerPool = selection.pool;
-      maxLanesPerWorker = pools.find((each) => each.name === selection.pool)?.maxLanesPerWorker ?? DEFAULT_MAX_LANES_PER_WORKER;
-    }
     const wantsWorktree = chooseLaneWorktree({
       ...(input.worktree !== undefined ? { request: input.worktree } : {}),
       ...(groupFactory?.worktree !== undefined ? { groupFactory: groupFactory.worktree } : {}),
       pipeline: pipeline.worktree,
     });
+    const launch: FactoryLaneLaunch = {
+      worktree: wantsWorktree,
+      ...(input.worker !== undefined ? { worker: input.worker } : {}),
+      ...(input.branchName !== undefined ? { branchName: input.branchName } : {}),
+      ...(input.baseRef !== undefined ? { baseRef: input.baseRef } : {}),
+    };
+    let worker: string | undefined;
+    let workerPool: string | undefined;
+    let maxLanesPerWorker: number | undefined;
+    let full = false;
+    if (input.worker !== undefined) {
+      try {
+        worker = pinnedWorker({ worker: input.worker, pools, pool: poolName, stats: stats.workers, activeLanes }).id;
+        workerPool = poolName;
+        maxLanesPerWorker = named.maxLanesPerWorker ?? DEFAULT_MAX_LANES_PER_WORKER;
+      } catch (error) {
+        if (!(error instanceof WorkerPoolUnavailableError)) throw error;
+        // A pinned worker that is known and connected but at its cap queues; an unknown or disconnected one refuses.
+        if (!pinnedWorkerCanQueue(input.worker, stats.workers)) throw error;
+        full = true;
+      }
+    } else {
+      try {
+        const selected = await selectFactoryWorker({
+          pools,
+          pool: poolName,
+          stats: stats.workers,
+          activeLanes,
+          settings,
+          cwd: repoDir,
+          now: this.#now,
+          run: this.#deps.run,
+        });
+        worker = selected.worker.id;
+        workerPool = selected.pool;
+        maxLanesPerWorker = pools.find((each) => each.name === selected.pool)?.maxLanesPerWorker ?? DEFAULT_MAX_LANES_PER_WORKER;
+      } catch (error) {
+        if (!(error instanceof WorkerPoolUnavailableError)) throw error;
+        // Every worker in the pool's chain is at its cap when a known connected one exists, so the lane waits in
+        // the pool's queue; when none could ever take it, the refusal stands.
+        if (!poolCanQueue({ pools, pool: poolName, stats: stats.workers })) throw error;
+        full = true;
+      }
+    }
+    const queueLane = async (): Promise<FactoryStartLaneResult> => {
+      const queued = await this.#store.createLane({
+        title: input.title,
+        prompt: input.prompt,
+        group,
+        repoDir,
+        cwd: repoDir,
+        pipeline,
+        workerPool: poolName,
+        status: "queued",
+        launch,
+      });
+      // A slot could have freed between the selection above and this write: give the queue a pass so the lane is
+      // not left waiting behind a free slot.
+      this.#scheduleDrain();
+      return { lane: await this.#laneAsStored(queued), decisions: [], artifacts: [] };
+    };
+    if (full || worker === undefined || workerPool === undefined || maxLanesPerWorker === undefined) return queueLane();
     let created: FactoryLaneWorktreeCreation | undefined;
     if (wantsWorktree) {
       created = await this.#deps.worktrees.create({
@@ -1704,6 +1764,8 @@ export class FactoryEngine {
       });
     } catch (error) {
       if (created) await created.rollback().catch(() => undefined);
+      // A slot that a concurrent start took between selection and the store write queues the lane instead of losing it.
+      if (error instanceof FactoryConflictError && /at its lane cap/u.test(error.message)) return queueLane();
       throw error;
     }
     if (created?.baseFetch !== undefined) {
@@ -1716,6 +1778,33 @@ export class FactoryEngine {
         }
       }
     }
+    return this.#launchLeader(lane);
+  }
+
+  /** The base ref a lane starts from: the request's own, else the group's stored `baseRef` when the lane is cut from
+   * the group's own directory, else nothing so the worktrees layer cuts from the repository's remote default. */
+  async #chooseBaseRef(input: {
+    repoDir: string;
+    groupConfig: SessionGroupConfig | undefined;
+    request: string | undefined;
+  }): Promise<string | undefined> {
+    const groupCwd = namedDir(input.groupConfig?.cwd);
+    const groupBaseRef = namedDir(input.groupConfig?.baseRef);
+    const groupRepoDir = groupCwd === undefined || groupBaseRef === undefined
+      ? undefined
+      : await existingDirectory(groupCwd).catch(() => undefined);
+    return chooseLaneBaseRef({
+      ...(input.request !== undefined ? { request: input.request } : {}),
+      ...(groupBaseRef !== undefined ? { group: groupBaseRef } : {}),
+      ...(groupRepoDir !== undefined ? { groupRepoDir } : {}),
+      repoDir: input.repoDir,
+    });
+  }
+
+  /** Put a running lane's leader to work: write its spec file, compose the first stage's brief, open the leader
+   * conversation and deliver the brief. A leader that cannot be started leaves the lane on an escalation card naming
+   * the failure; the returned lane is the ledger's record afterwards. */
+  async #launchLeader(lane: FactoryLane): Promise<FactoryStartLaneResult> {
     // The lane's spec file lives beside its artifacts so every brief and conversation names a real path.
     try {
       const specFile = laneSpecPath(this.#factoryDir, lane.id);
@@ -1742,9 +1831,174 @@ export class FactoryEngine {
     // instead of leaving the lane silently dead.
     if ("stopped" in leader) return { lane: await this.#laneAsStored(lane), decisions: [], artifacts: [] };
     if ("error" in leader) return this.#leaderUnavailable(lane, leader.error);
-    const leaderId = leader.sessionId;
-    await this.#deliverBrief(lane, leaderId, firstStage.id, 1, leaderPrompt);
+    await this.#deliverBrief(lane, leader.sessionId, firstStage.id, 1, leaderPrompt);
     return { lane: await this.#laneAsStored(lane), decisions: [], artifacts: [] };
+  }
+
+  /** Schedule one queued-lane drain pass; a pass in flight gets another turn after it if a slot freed meanwhile. */
+  #scheduleDrain(): void {
+    if (this.#drainPromise !== undefined) {
+      this.#drainAgain = true;
+      return;
+    }
+    this.#drainPromise = (async () => {
+      try {
+        do {
+          this.#drainAgain = false;
+          await this.#drainQueuePass();
+        } while (this.#drainAgain);
+      } catch {
+        // A drain that could not read the ledger leaves the queue for the next slot that frees.
+      } finally {
+        this.#drainPromise = undefined;
+      }
+    })();
+  }
+
+  /** Ask the queue for a pass now, without waiting for it: a saved higher worker cap, a worker that came back or the
+   * settle guard's five-minute sweep calls this so a lane whose slot opened without a ledger event still starts. */
+  kickQueue(): void {
+    this.#scheduleDrain();
+  }
+
+  /** Wait for the pass in flight (and any pass it asked for) and the leaders it launched, starting no new pass. */
+  async settleQueue(): Promise<void> {
+    while (this.#drainPromise !== undefined || this.#pendingLeaderLaunches.size > 0) {
+      if (this.#drainPromise !== undefined) await this.#drainPromise;
+      const launches = [...this.#pendingLeaderLaunches];
+      if (launches.length > 0) await Promise.allSettled(launches);
+    }
+  }
+
+  /** Drain queued lanes now and wait until no queued lane can start. */
+  async drainQueue(): Promise<void> {
+    this.#scheduleDrain();
+    await this.settleQueue();
+  }
+
+  /**
+   * One pass over the queued lanes, oldest first: each lane whose pool (or pinned worker) has a free slot is cut a
+   * checkout from the newest base and started by `startQueuedLane`; a lane whose pool is still at its cap is left
+   * queued while a later lane for another pool may start. Starting reserves the slot in the ledger, then the lane's
+   * leader is launched in the background so the pass never waits on another lane's leader boot.
+   */
+  async #drainQueuePass(): Promise<void> {
+    if (!(await this.#previewOn())) return;
+    const state = await this.#store.read();
+    const queued = state.lanes
+      .map((lane, index) => ({ lane, index }))
+      .filter(({ lane }) => lane.status === "queued")
+      .sort((left, right) => left.lane.createdAt.localeCompare(right.lane.createdAt) || left.index - right.index)
+      .map(({ lane }) => lane);
+    if (queued.length === 0) return;
+    const settings = await this.#deps.settings();
+    const stats = await this.#deps.workerStats();
+    const pools = await readWorkerPools({ file: this.#workersFile, connectedWorkers: connectedWorkerIds(stats.workers) });
+    for (const candidate of queued) {
+      const fresh = await this.#store.read();
+      const lane = fresh.lanes.find((each) => each.id === candidate.id);
+      if (!lane || lane.status !== "queued") continue;
+      const activeLanes = occupiedLanes(fresh, stats.activeLanes);
+      const poolName = lane.workerPool ?? "default";
+      const pool = pools.find((each) => each.name === poolName);
+      if (!pool) continue;
+      let worker: string;
+      let workerPool: string;
+      let maxLanesPerWorker: number;
+      try {
+        if (lane.launch?.worker !== undefined) {
+          worker = pinnedWorker({ worker: lane.launch.worker, pools, pool: poolName, stats: stats.workers, activeLanes }).id;
+          workerPool = poolName;
+          maxLanesPerWorker = pool.maxLanesPerWorker ?? DEFAULT_MAX_LANES_PER_WORKER;
+        } else {
+          const selection = await selectFactoryWorker({
+            pools,
+            pool: poolName,
+            stats: stats.workers,
+            activeLanes,
+            settings,
+            cwd: lane.repoDir,
+            now: this.#now,
+            run: this.#deps.run,
+          });
+          worker = selection.worker.id;
+          workerPool = selection.pool;
+          maxLanesPerWorker = pools.find((each) => each.name === selection.pool)?.maxLanesPerWorker ?? DEFAULT_MAX_LANES_PER_WORKER;
+        }
+      } catch (error) {
+        if (error instanceof WorkerPoolUnavailableError) continue;
+        throw error;
+      }
+      await this.#startQueuedLane(lane, { worker, workerPool, maxLanesPerWorker });
+    }
+  }
+
+  /**
+   * Start one queued lane now that a slot is free: resolve a fresh base ref, cut its checkout from that base (when its
+   * launch asked for one), then commit the start under the worker's cap. A cap conflict or a lane closed meanwhile
+   * rolls the checkout back and leaves the lane as it is; any other failure fails the queued lane with the reason so
+   * it never blocks the queue. Once the start commits the leader is launched in the background, raising the same
+   * escalation card a direct start raises if it cannot be started.
+   */
+  async #startQueuedLane(
+    lane: FactoryLane,
+    selection: { worker: string; workerPool: string; maxLanesPerWorker: number },
+  ): Promise<void> {
+    const groups = await (this.#deps.readSessionGroups ?? readSessionGroups)().catch(() => []);
+    const groupConfig = groups.find((each) => each.label === lane.group);
+    let created: FactoryLaneWorktreeCreation | undefined;
+    try {
+      if (lane.launch?.worktree === true) {
+        const baseRef = await this.#chooseBaseRef({ repoDir: lane.repoDir, groupConfig, request: lane.launch.baseRef });
+        created = await this.#deps.worktrees.create({
+          repository: lane.repoDir,
+          title: lane.title,
+          ...(lane.launch.branchName !== undefined ? { branchName: lane.launch.branchName } : {}),
+          ...(baseRef !== undefined ? { baseRef } : {}),
+        });
+      }
+    } catch (error) {
+      await this.#failQueuedLane(lane, error instanceof Error ? error.message : String(error));
+      return;
+    }
+    const worktree: FactoryLaneWorktree | undefined = created ? { path: created.path, branch: created.branch, repository: lane.repoDir } : undefined;
+    let started: FactoryLane;
+    try {
+      started = await this.#store.startQueuedLane({
+        laneId: lane.id,
+        worker: selection.worker,
+        workerPool: selection.workerPool,
+        maxLanesPerWorker: selection.maxLanesPerWorker,
+        cwd: created?.cwd ?? lane.repoDir,
+        ...(worktree !== undefined ? { worktree } : {}),
+      });
+    } catch (error) {
+      if (created) await created.rollback().catch(() => undefined);
+      if (error instanceof FactoryConflictError) return;
+      await this.#failQueuedLane(lane, error instanceof Error ? error.message : String(error));
+      return;
+    }
+    if (created?.baseFetch !== undefined) {
+      const note = baseFetchNote(created.baseFetch, this.#now());
+      if (note !== undefined) {
+        try {
+          await this.#store.recordArtifact({ laneId: started.id, kind: "note", ...note });
+        } catch {
+          // A lane note that cannot be recorded never fails the started lane.
+        }
+      }
+    }
+    const launched = this.#launchLeader(started).then(() => undefined).catch(async (error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      await this.#raiseLeaderUnavailableCard(started, message).catch(() => undefined);
+    });
+    this.#pendingLeaderLaunches.add(launched);
+    void launched.finally(() => this.#pendingLeaderLaunches.delete(launched));
+  }
+
+  /** Fail a lane that was still queued when its start could not be carried out, recording the reason in the lane. */
+  async #failQueuedLane(lane: FactoryLane, message: string): Promise<void> {
+    await this.#store.failQueuedLane({ laneId: lane.id, failure: message }).catch(() => undefined);
   }
 
   /**
@@ -3383,6 +3637,10 @@ export class FactoryEngine {
       }
       outcomes.push({ laneId: lane.id, action: "re-entered" });
     }
+    // A queued lane starts as soon as a slot is free: a missing-leader card may just have freed one, and a slot may
+    // already have been free when the gateway stopped. The drain is background work, so recovery never waits on a
+    // leader conversation booting.
+    if (state.lanes.some((lane) => lane.status === "queued")) this.#scheduleDrain();
     return outcomes;
   }
 }

@@ -473,6 +473,36 @@ async function selectFromPool(options: {
 }
 
 /**
+ * Whether a lane that found no eligible worker in `pool` may wait in its queue instead of being refused: a worker in
+ * the pool or its fallback chain is known and connected, so a slot can free for it later. An unknown pool, or a chain
+ * whose workers are all unknown or disconnected, answers false: nothing could ever take the lane.
+ */
+export function poolCanQueue(options: {
+  pools: readonly FactoryWorkerPool[];
+  pool?: string;
+  stats: readonly FactoryWorkerView[];
+}): boolean {
+  const requested = options.pool ?? "default";
+  const first = options.pools.find((each) => each.name === requested);
+  if (!first) return false;
+  const lookup = viewLookup(options.stats);
+  const tried = new Set<string>();
+  let pool: FactoryWorkerPool | undefined = first;
+  while (pool !== undefined && !tried.has(pool.name)) {
+    tried.add(pool.name);
+    for (const id of pool.workers) {
+      const view = lookup(id);
+      if (view === undefined) continue;
+      if (id === "local" || view.connected === true) return true;
+    }
+    const next: string | undefined = pool.fallback;
+    if (next === undefined || tried.has(next)) break;
+    pool = options.pools.find((candidate) => candidate.name === next);
+  }
+  return false;
+}
+
+/**
  * Pick the worker one lane runs on. Deterministic strategies (`least-loaded`, `split-evenly`/`round-robin`, `pinned`,
  * `prefer:<worker>`) never call `run`. Any other strategy text is a request to the utility model, whose answer must
  * name an eligible worker; a failed call, unusable answer or ineligible worker falls back to `least-loaded` with the

@@ -142,7 +142,7 @@ test("the Control Room lists pending drafts, dismisses one and reviews and launc
   }));
 
   await expect(screen.getByTestId("factory-send-dialog")).toHaveCount(0);
-  await expect(screen.getByTestId("factory-action-notice")).toHaveText(`Lane started: ${launchSummary.title}`);
+  await expect(screen.getByTestId("factory-action-notice")).toHaveText(`Lane queued: ${launchSummary.title}`);
   await expect(screen.getByTestId("factory-drafts")).toHaveCount(0);
   const lanes = screen.getByTestId("factory-lanes");
   await expect(lanes.getByTestId("factory-lane-row").filter({ hasText: launchSummary.title })).toBeVisible();

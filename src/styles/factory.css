@@ -2077,7 +2077,8 @@
   font-weight: 650;
   white-space: nowrap;
 }
-.factory-tl__badge--idle {
+.factory-tl__badge--idle,
+.factory-tl__badge--queued {
   background: var(--bg-hover, color-mix(in srgb, var(--border) 50%, transparent));
   color: var(--muted);
 }

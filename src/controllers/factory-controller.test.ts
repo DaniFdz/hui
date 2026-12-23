@@ -841,6 +841,12 @@ test("creating a lane merges it, reads the snapshot again and answers the gatewa
   h.create.calls[2]!.resolve({ lane: lane("l10", { title: "Do it" }), decisions: [], artifacts: [] });
   await again;
   assert.equal(h.controller.quickTaskError, "");
+
+  // A lane the pool had no slot for answers queued, and the page's notice says so.
+  const queued = h.controller.createLane({ prompt: "Wait", group: "proj" });
+  h.create.calls[3]!.resolve({ lane: lane("l11", { title: "Wait", status: "queued" }), decisions: [], artifacts: [] });
+  await queued;
+  assert.equal(h.controller.actionNotice, "Lane queued: Wait");
 });
 
 test("the Quick Task refusal clears when the operator tries again or leaves the view that said it", async () => {

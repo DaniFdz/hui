@@ -185,7 +185,7 @@ export class FactoryTaskLanesElement extends HuiElement {
         <span class="factory-tl__identity-text">
           <span class="factory-tl__identity-top">
             <span class="factory-tl__task-name">${row.title}</span>
-            ${row.badge === "idle" || row.badge === "needs_you" || row.badge === "failed"
+            ${row.badge === "idle" || row.badge === "queued" || row.badge === "needs_you" || row.badge === "failed"
               ? html`<span class="factory-tl__badge factory-tl__badge--${row.badge}">${row.badgeLabel}</span>`
               : nothing}
           </span>
@@ -215,6 +215,7 @@ export class FactoryTaskLanesElement extends HuiElement {
           <span class="factory-tl__counts" aria-live="polite">
             ${model.runningCount > 0 ? html`<span class="factory-tl__count factory-tl__count--running"><i></i>${model.runningCount} running</span>` : nothing}
             ${model.waitingCount > 0 ? html`<span class="factory-tl__count factory-tl__count--waiting"><i></i>${model.waitingCount} needs you</span>` : nothing}
+            ${model.queuedCount > 0 ? html`<span class="factory-tl__count factory-tl__count--queued" data-testid="factory-tl-queued-count"><i></i>${model.queuedCount} queued</span>` : nothing}
             ${model.idleCount > 0 ? html`<span class="factory-tl__count factory-tl__count--idle"><i></i>${model.idleCount} idle</span>` : nothing}
             ${model.rows.length === 0 ? html`<span class="factory-tl__count factory-tl__count--idle">0 lanes</span>` : nothing}
           </span>
