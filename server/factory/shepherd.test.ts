@@ -20,6 +20,7 @@ import {
   ShepherdInputError,
   dismissShepherdWatcher,
   ensureShepherdWatcher,
+  isCurrentShepherdCommand,
   isPullRequestUrl,
   isShepherdWatcher,
   laneWithPullRequest,
@@ -240,9 +241,15 @@ test("the production shepherd command is a valid /bin/sh script that sleeps 60 s
   assert.match(command, /^sleep 60$/mu, "the production command holds its own sleep, never a test");
   const syntax = spawnSync("/bin/sh", ["-n"], { input: command, encoding: "utf8" });
   assert.equal(syntax.status, 0, `/bin/sh -n refused the command: ${syntax.stderr}`);
+  assert.match(command, /^seen=0$/mu, "the default command takes its first readable poll as the baseline");
+  const reportInitial = shepherdCommand(PR_URL, { reportInitial: true });
+  assert.match(reportInitial, /^seen=1$/mu, "reportInitial takes the first readable poll as a report, not a baseline");
+  assert.equal(reportInitial.replace(/^seen=1$/mu, "seen=0"), command, "reportInitial changes only the initial seen flag");
+  assert.equal(spawnSync("/bin/sh", ["-n"], { input: reportInitial, encoding: "utf8" }).status, 0);
   assert.match(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), /^sleep 0\.2$/mu, "a test runs the same command faster");
   assert.throws(() => shepherdCommand(PR_URL, { pollSeconds: 0 }), ShepherdInputError);
   assert.throws(() => shepherdCommand(PR_URL, { pollSeconds: Number.NaN }), ShepherdInputError);
+  assert.throws(() => shepherdCommand(PR_URL, { reportInitial: "yes" as unknown as boolean }), ShepherdInputError);
 });
 
 /** Polls the state the command under test produces until it answers, failing at the deadline instead of waiting out
@@ -556,6 +563,59 @@ test("a baseline conflict does not wake immediately and a resolved conflict that
   }
 });
 
+test("by default an existing red check is the silent baseline and never wakes the command", async () => {
+  const stub = await ghStub({ viewDefault: prView([redCheck("ci")]) });
+  const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
+  try {
+    await waitFor(async () => ((await stub.viewCalls()) >= 3 ? true : undefined), "the baseline command to poll three times", 10_000);
+    assert.equal(run.exit(), undefined, "an already-red check alone never wakes the default command");
+    assert.equal(run.output().includes("change:"), false);
+  } finally {
+    run.stop();
+    await stub.cleanup();
+  }
+});
+
+test("reportInitial reports an already-red check, review, comment and conflict on its first readable poll", async () => {
+  const stub = await ghStub({
+    views: [prView(
+      [redCheck("ci", "FAILURE"), reviewLine("r1", "bob", "COMMENTED", "existing review"), commentLine("m1", "bob", "existing comment")],
+      { mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" },
+    )],
+    apis: [inlineLine("i1", "bob", "existing inline")],
+  });
+  const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2, reportInitial: true }), stub.env);
+  try {
+    const ended = await run.done();
+    assert.equal(ended.code, SHEPHERD_CHANGE_EXIT);
+    const line = ended.output.trim();
+    assert.equal(line.split("\n").length, 1, "one single-line summary names every existing change");
+    assert.match(line, /check.*red\/failing: ci \(FAILURE\)/u);
+    assert.match(line, /review by bob \(COMMENTED\): existing review/u);
+    assert.match(line, /comment by bob: existing comment/u);
+    assert.match(line, /inline review comment by bob: existing inline/u);
+    assert.match(line, /conflict with base \(mergeable=CONFLICTING mergeStateStatus=DIRTY\)/u);
+    assert.equal(await stub.viewCalls(), 1, "the first readable poll already reports it");
+  } finally {
+    run.stop();
+    await stub.cleanup();
+  }
+});
+
+test("reportInitial with nothing bad on its first poll sets the baseline and wakes on a later red check", async () => {
+  const stub = await ghStub({ views: [prView(), prView([redCheck("lint", "FAILURE")])] });
+  const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2, reportInitial: true }), stub.env);
+  try {
+    const ended = await run.done();
+    assert.equal(ended.code, SHEPHERD_CHANGE_EXIT);
+    assert.equal(await stub.viewCalls(), 2);
+    assert.match(ended.output.trim(), /^change: .*check.*red\/failing: lint \(FAILURE\)$/u);
+  } finally {
+    run.stop();
+    await stub.cleanup();
+  }
+});
+
 test("a fresh command takes the current state as its baseline, so re-running after a change does not wake again", async () => {
   const changed = prView([redCheck("ci"), reviewLine("r1", "bob", "COMMENTED", "note"), commentLine("m1", "bob", "hello")], {
     mergeable: "CONFLICTING",
@@ -614,6 +674,16 @@ test("an unreadable inline-comments API is an outage, never a wake or a replayed
     run.stop();
     await stub.cleanup();
   }
+});
+
+test("isCurrentShepherdCommand accepts both current command forms and refuses an older command or bad target", () => {
+  assert.equal(isCurrentShepherdCommand(PR_URL, shepherdCommand(PR_URL)), true);
+  assert.equal(isCurrentShepherdCommand(PR_URL, shepherdCommand(PR_URL, { reportInitial: true })), true);
+  assert.equal(isCurrentShepherdCommand(PR_URL, "while :; do sleep 5; done"), false);
+  assert.equal(isCurrentShepherdCommand(PR_URL, shepherdCommand(PR_URL, { pollSeconds: 0.2 })), false);
+  assert.equal(isCurrentShepherdCommand(PR_URL, shepherdCommand(OTHER_PR_URL)), false);
+  assert.equal(isCurrentShepherdCommand("not a url", shepherdCommand(PR_URL)), false);
+  assert.equal(isCurrentShepherdCommand("", ""), false);
 });
 
 test("the command refuses anything but an https GitHub pull request URL and quotes what it gets", () => {
@@ -742,6 +812,63 @@ test("an existing watcher recorded with an older command is stopped, dismissed a
       ? ["stop:w1", "remove:w1", `start:${PR_URL}`]
       : ["remove:w1", `start:${PR_URL}`], "the old watcher is gone before the replacement starts");
   }
+});
+
+test("reportInitial starts the initial-report command and never replaces a live or settled current watcher", async () => {
+  const fresh = watcherPort();
+  const started = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: fresh.port, now: () => NOW, reportInitial: true });
+  assert.equal(started.action, "started");
+  assert.equal(fresh.starts[0]!.params["command"], shepherdCommand(PR_URL, { reportInitial: true }));
+
+  const baselineCommand = shepherdCommand(PR_URL);
+  const live = watcherPort({ existing: [watcher({ state: "running", command: baselineCommand })] });
+  const liveResult = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: live.port, now: () => NOW, reportInitial: true });
+  assert.equal(liveResult.action, "left_alone");
+  if (liveResult.action === "left_alone") assert.equal(liveResult.reason, "live");
+  assert.equal(live.events.length, 0, "a live current watcher keeps its in-memory baseline and is not replaced");
+
+  const liveReport = watcherPort({ existing: [watcher({ state: "running", command: shepherdCommand(PR_URL, { reportInitial: true }) })] });
+  const liveBaselineWanted = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: liveReport.port, now: () => NOW });
+  assert.equal(liveBaselineWanted.action, "left_alone");
+  if (liveBaselineWanted.action === "left_alone") assert.equal(liveBaselineWanted.reason, "live");
+  assert.equal(liveReport.events.length, 0, "a live initial-report watcher is left alone for a baseline ensure too");
+
+  for (const [state, exitCode] of [["done", 0], ["failed", 1]] as const) {
+    const settled = watcherPort({ existing: [watcher({ state, exitCode, command: baselineCommand })] });
+    const settledResult = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: settled.port, now: () => NOW, reportInitial: true });
+    assert.equal(settledResult.action, "left_alone");
+    if (settledResult.action === "left_alone") assert.equal(settledResult.reason, "settled");
+    assert.equal(settled.events.length, 0, "a settled current watcher is not replaced or restarted");
+  }
+});
+
+test("a non-running current watcher switches command variant while an old command is replaced", async () => {
+  const baselineCommand = shepherdCommand(PR_URL);
+  const reportInitialCommand = shepherdCommand(PR_URL, { reportInitial: true });
+
+  const deadBaseline = watcherPort({ existing: [watcher({ state: "dead", command: baselineCommand })] });
+  const toReport = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: deadBaseline.port, now: () => NOW, reportInitial: true });
+  assert.equal(toReport.action, "replaced");
+  if (toReport.action === "replaced") assert.equal(toReport.replacedId, "w1");
+  assert.equal(deadBaseline.starts[0]!.params["command"], reportInitialCommand, "a dead baseline watcher is replaced with the initial-report command");
+  assert.deepEqual(deadBaseline.removes, [{ sessionId: "leader-1", id: "w1" }]);
+  assert.equal(deadBaseline.stops.length + deadBaseline.restarts.length, 0);
+
+  const deadReport = watcherPort({ existing: [watcher({ state: "dead", command: reportInitialCommand })] });
+  const toBaseline = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: deadReport.port, now: () => NOW });
+  assert.equal(toBaseline.action, "replaced");
+  assert.equal(deadReport.starts[0]!.params["command"], baselineCommand, "a dead initial-report watcher is replaced with the baseline command so a change-wake re-arm does not re-report the same state");
+
+  const deadReportAgain = watcherPort({ existing: [watcher({ state: "dead", command: reportInitialCommand })] });
+  const rearmed = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: deadReportAgain.port, now: () => NOW, reportInitial: true });
+  assert.equal(rearmed.action, "rearmed", "a dead initial-report watcher re-armed for reportInitial reuses its recorded command");
+  assert.deepEqual(deadReportAgain.restarts, [{ sessionId: "leader-1", id: "w1" }]);
+
+  const oldRunning = watcherPort({ existing: [watcher({ state: "running", command: "while :; do; sleep 5; done" })] });
+  const replaced = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: oldRunning.port, now: () => NOW, reportInitial: true });
+  assert.equal(replaced.action, "replaced", "an old-format running watcher is still replaced");
+  assert.equal(oldRunning.starts[0]!.params["command"], reportInitialCommand);
+  assert.deepEqual(oldRunning.stops, [{ sessionId: "leader-1", id: "w1" }]);
 });
 
 test("a watcher whose command already matches is left alone, re-armed or settled exactly as before", async () => {

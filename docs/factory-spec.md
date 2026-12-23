@@ -645,8 +645,13 @@ mirror writes the same root on the worker, and the `hui doctor` check (`cli/doct
   exit 1 means it closed without merging, and exit 3 (`SHEPHERD_CHANGE_EXIT`) reports a newly red/failing check, a
   new review, issue comment or inline review comment not authored by the pull request's own author login, or a
   newly reported conflict with the base branch (`mergeable` `CONFLICTING` or `mergeStateStatus` `DIRTY`) as one
-  single-line `change: …` output. A fresh process takes its first readable poll as baseline, so an already-red
-  check, review, comment or conflict never wakes the leader, and a change fires once. An unreadable view or API
+  single-line `change: …` output. By default a fresh process takes its first readable poll as baseline, so an
+  already-red check, review, comment or conflict never wakes the leader, and a change fires once; the gateway-start
+  re-arm asks for the `reportInitial` command variant instead, whose first readable poll reports any already
+  red/failing check, non-own-login review/comment or existing conflict once (exit 3) rather than passing it as a
+  quiet baseline, so a gateway restart surfaces state nobody handled. The shepherd skill reads the pull request
+  itself when its stage starts, before arming or reusing the watcher, and reports an already-red check in `report.md`
+  and `state.yaml` instead of waiting for a wake. An unreadable view or API
   answer is an outage that never ends the command: after five in a row (`SHEPHERD_UNREADABLE_LIMIT`) it writes one
   line to the watcher's log once per outage, and a complete readable answer resets the count. Any other exit
   settles nothing, so the lane keeps its watcher. Exit 0 settles as merged; exit 1 stops and dismisses the watcher
@@ -656,9 +661,13 @@ mirror writes the same root on the worker, and the `hui doctor` check (`cli/doct
   emitting `decision.dismissed`, recorded as a `Merge card withdrawn` lane note), and its `onSettled` hook re-arms
   the same pull request's watcher for a lane still in hand only once that event was delivered (a failed delivery
   is retried on a later poll first), sending no extra message (a failure is recorded as `Shepherd watcher not
-  re-armed`). A watcher recorded with a command an older build produced is replaced on ensure: stopped when
-  running, dismissed, and a fresh one started with the current command (its action is `replaced` with `replacedId`),
-  and gateway start re-arms the watcher of every lane still in hand with a recorded pull request. It handles
+  re-armed`). A watcher recorded with a command that is neither current form (the baseline or the initial-report
+  form) is replaced on ensure: stopped when running, dismissed, and a fresh one started with the requested command
+  (its action is `replaced` with `replacedId`); a live current watcher is never replaced because its in-memory
+  baseline must persist, a settled current watcher stays settled, and only a non-running current watcher switches
+  variant. Gateway start re-arms the watcher of every lane still in hand with a recorded pull request using
+  `reportInitial`, while `hui doctor` accepts either current form and rewrites an older command to the baseline form.
+  It handles
   mechanical work itself — a rebase, a retry — and everything else goes to the leader, which decides whether shepherd
   answers, resolves a comment, or a worker acts first. It escalates to the operator for a merge, design pushback or
   repeated failure, and its merge card's approving option carries `action: "merge"` so the operator's answer marks
@@ -1382,7 +1391,7 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | `server/factory/engine.ts` | The hybrid execution engine: pipeline, pool, worker and checkout resolution (the request's `cwd`, then the group's `factory.cwd`, then the group's `cwd`), upgrading lanes still in hand from the previous built-in pipeline at start, the Lane Leader conversation, entering a stage with its brief (including the existing pull request URL for a repeated `pr` pass), the four validated tool handlers, the commit at each settle, recovery from the ledger and arming the settle guard's sweep and reconciliation, the operator's pause, resume, steer and takeover, and the guarded close with the archive of the lane's leader conversation | 2 |
 | `server/factory/leader.ts` | The Lane Leader's prompt and prompt sections, the staff pack's `delegate` and `verify` playbooks, each node attempt's brief (including the `Existing pull request:` line a repeated `pr` pass carries), the layered node-skill reader (`FACTORY_DIR/pipelines/skills/`, the repository's `.hui/factory/skills/`, the bundled `skills/`), the per-node route override (`resolveNodeRoute`) and the refusal vocabulary of the validated tools | 2 |
 | `server/factory/arena.ts` | Tier 2: the gateway's candidate checkouts off the lane's `HEAD`, waiting for a candidate conversation to settle and committing each candidate's work, the hidden rubric, the per-criterion comparison, the proof a split card carries and removing the candidate checkouts when it settles | 2 |
-| `server/factory/shepherd.ts` | The `shepherd` glue: the generated `/bin/sh` poll command (exit 0 merges, exit 1 closes, exit 3 reports a one-line change needing attention after a fresh readable baseline, an unreadable answer never ends it), one detached HUI watcher per pull request re-armed when found dead, re-armed after one change wake, and replaced when recorded with an older command, dismissing it when the lane ends, and what a merge or a close does to the lane | 2 |
+| `server/factory/shepherd.ts` | The `shepherd` glue: the generated `/bin/sh` poll command (exit 0 merges, exit 1 closes, exit 3 reports a one-line change needing attention after a fresh readable baseline, or on the first readable poll with `reportInitial`, an unreadable answer never ends it), one detached HUI watcher per pull request re-armed when found dead, re-armed after one change wake, and replaced when recorded with an older command or when a non-running current watcher switches variant, dismissing it when the lane ends, and what a merge or a close does to the lane | 2 |
 | `server/factory/github-actions.ts` | The GitHub writes an answered card's option can name: the lane's pull request from its `pr` artifact, `gh pr ready` and `gh pr merge --squash --delete-branch` through an argument array, and what GitHub reports after the write | 2 |
 | `server/factory/pull-request-url.ts` | The one https GitHub pull request URL shape the Factory accepts — the shepherd watcher's and the GitHub writes' — the `owner/repo#number` label a card or lane note shows for one, and the shepherd purpose prefix | 2 |
 | `server/factory/followups.ts` | Collecting a lane's follow-ups from the manifests and the `suggest_task` store, the cross-lane aggregate, promote, dismiss, assign to a lane and start a lane from one | 2 |
@@ -1391,7 +1400,7 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | `server/agent-tools/factory.ts` | The five Factory tools' gateway dispatch: the `labs.factory` refusal before anything is touched, the argument checks, `factory_dispatch`'s pending draft through the store, and the forward of the four lane tools to the engine's handlers | 2 |
 | `server/api/factory.ts` | TypeBox payloads and `routeSchemas` for the Factory area, including `NodeStateManifest`, the Decision Inbox option's candidate proof and the draft-launching `POST /__hui/factory/lanes` request and answer | 2 |
 | `server/routes/factory.ts` | `createFactoryRoutes(deps)`: the `/__hui/factory/…` routes — state, the lane list and one lane, creating a lane (from a draft when `draftId` names one, and resolving the `suggest_task` card a `suggestion` names once the lane runs), pause, resume, steer, takeover and close, decisions and answering a card, pipelines, worker pools and the worker selector, draft-spec and one draft, and the follow-ups — all behind the `labs.factory` 409 gate | 2 |
-| `cli/doctor-factory.ts` | The `hui doctor` check for the state Factory leaves behind under `FACTORY_DIR` and its shepherd watchers in `watchers.json`: a ledger it cannot parse or does not know the version of (moved aside under `--fix`), a decision stored in the previous format (copied aside and rewritten into the current shape under `--fix`), a lane still in hand on the previous built-in `default-sdlc` snapshot (`legacy-pipeline:<id>`, upgraded in the same atomic `factory.json` rewrite under `--fix` after the backup copy, leaving every other pipeline untouched), a lane still in hand whose worktree checkout is gone, an open card whose lane is closed or missing, unconfirmed drafts as a note only, a shepherd watcher whose recorded command this HUI cannot run (rewritten in `watchers.json` under `--fix`), a shepherd watcher whose pull request names no lane still in hand (its record and own log, script and exit files removed under `--fix`), a watcher registry that cannot be read or an unusable target (blocked, never rewritten), and watcher repairs skipped when the ledger or settle-guard file had to be moved aside first | 2 |
+| `cli/doctor-factory.ts` | The `hui doctor` check for the state Factory leaves behind under `FACTORY_DIR` and its shepherd watchers in `watchers.json`: a ledger it cannot parse or does not know the version of (moved aside under `--fix`), a decision stored in the previous format (copied aside and rewritten into the current shape under `--fix`), a lane still in hand on the previous built-in `default-sdlc` snapshot (`legacy-pipeline:<id>`, upgraded in the same atomic `factory.json` rewrite under `--fix` after the backup copy, leaving every other pipeline untouched), a lane still in hand whose worktree checkout is gone, an open card whose lane is closed or missing, unconfirmed drafts as a note only, a shepherd watcher whose recorded command is neither current form (baseline or initial-report) and thus cannot run here (rewritten to the baseline form in `watchers.json` under `--fix`), a shepherd watcher whose pull request names no lane still in hand (its record and own log, script and exit files removed under `--fix`), a watcher registry that cannot be read or an unusable target (blocked, never rewritten), and watcher repairs skipped when the ledger or settle-guard file had to be moved aside first | 2 |
 | `e2e/catalogue/factory.ts` | The `"FACTORY"` entry in `AREAS` (`e2e/catalogue/types.ts`) and its use cases — the `labs.factory` opt-in and its `setting:` surface — with `e2e/catalogue/not-ui.ts` entries wherever a surface has no screen | 2–3 |
 | `skills/factory-{plan,implement,verify,review,pr,shepherd}/SKILL.md` | The six bundled node playbooks, `verify` among them; `skills/factory-plan/references/` carries the bundled runbooks, `LICENSE` and `UPSTREAM.md` | 2 |
 | `src/api/factory.ts` *(new; PR 3)* | The browser's calls into `/__hui/factory/…`, using the generated types | 3 |
@@ -1515,8 +1524,9 @@ Every path below is relative to the state root `FACTORY_DIR` (`~/.hui/factory`, 
   and no lane record, worktree or card is ever removed by the check.
 - **Shepherd watchers in `watchers.json` are checked too.** `cli/doctor-factory.ts` reads the watcher registry the
   watcher service owns (`~/.config/hui/watchers.json`, outside `FACTORY_DIR`): a shepherd watcher whose recorded
-  command is not the command `shepherdCommand` produces today is reported and `--fix` rewrites its command in
-  `watchers.json` atomically with mode 0600, keeping every other field and watcher record as it was; a shepherd
+  command is neither of the commands `shepherdCommand` produces today (the baseline form or the initial-report form)
+  is reported and `--fix` rewrites its command to the baseline form in `watchers.json` atomically with mode 0600,
+  keeping every other field and watcher record as it was; a shepherd
   watcher whose pull request names no lane still in hand (its lane ended or is gone) is reported and `--fix` removes
   that record and deletes only its own generated `<id>.log` (when `logPath` sits directly in the watcher log
   directory under that name), `<id>.sh` and `<id>.exit` files, nothing else; a watcher target no command can be built

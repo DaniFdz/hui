@@ -1007,13 +1007,14 @@ async function settleFactoryMergedLaneOnce(laneId: string): Promise<FactoryMerge
 
 /** The engine's shepherd port: keep one detached watcher of the lane's leader on its pull request. */
 const factoryShepherd: FactoryShepherdPort = {
-  ensureWatcher: async ({ lane, sessionId, prUrl }) => {
+  ensureWatcher: async ({ lane, sessionId, prUrl, reportInitial }) => {
     const result = await ensureShepherdWatcher({
       sessionId,
       prUrl,
       laneId: lane.id,
       watchers: factoryShepherdWatchers,
       now: () => new Date(),
+      ...(reportInitial === true ? { reportInitial: true } : {}),
     });
     if (result.action === "failed") return { ok: false, error: result.error };
     return {

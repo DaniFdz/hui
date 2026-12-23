@@ -537,6 +537,36 @@ test("a shepherd watcher whose recorded command is not today's command is report
   assert.deepEqual(second.checks[0]!.items, []);
 });
 
+test("a shepherd watcher recorded with either current command form is valid while an older command is rewritten to the baseline form", async () => {
+  await reset();
+  await writeLedger({
+    version: 1,
+    revision: 2,
+    lanes: [lane("live", "running"), lane("other", "running")],
+    decisions: [],
+    artifacts: [prArtifact("a1", "live", PR_URL), prArtifact("a2", "other", OTHER_PR_URL)],
+    followups: [],
+    drafts: [],
+    groupBindings: {},
+  });
+  const reportInitial = watcherRecord("w-report", PR_URL, shepherdCommand(PR_URL, { reportInitial: true }));
+  const baseline = watcherRecord("w-baseline", OTHER_PR_URL, shepherdCommand(OTHER_PR_URL));
+  const broken = watcherRecord("w-broken", PR_URL, BROKEN_COMMAND);
+  await writeWatchers({ version: 1, watchers: [reportInitial, baseline, broken] });
+
+  const report = await watcherDoctor();
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.checks[0]!.items.map((item) => [item.id, item.status]), [["watcher:w-broken", "issue"]], "both current command forms are valid and only the older command is reported");
+  assert.match(report.checks[0]!.items[0]!.detail ?? "", /baseline form/u);
+
+  const fixed = await watcherFix();
+  assert.equal(fixed.ok, true);
+  const stored = JSON.parse(await readFile(watchersFile, "utf8")) as { version: number; watchers: Array<Record<string, unknown>> };
+  assert.equal(stored.watchers.find((record) => record["id"] === "w-report")!["command"], shepherdCommand(PR_URL, { reportInitial: true }), "the initial-report form is left untouched");
+  assert.equal(stored.watchers.find((record) => record["id"] === "w-baseline")!["command"], shepherdCommand(OTHER_PR_URL), "the baseline form is left untouched");
+  assert.equal(stored.watchers.find((record) => record["id"] === "w-broken")!["command"], shepherdCommand(PR_URL), "an older command is rewritten to the baseline form");
+});
+
 test("shepherd watchers of a closed and a completed lane are reported and --fix removes only them and their files", async () => {
   await reset();
   await writeLedger({

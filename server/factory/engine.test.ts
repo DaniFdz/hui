@@ -252,11 +252,11 @@ async function setup(options: SetupOptions = {}) {
     },
   };
 
-  const shepherdCalls: Array<{ laneId: string; sessionId: string; prUrl: string }> = [];
+  const shepherdCalls: Array<{ laneId: string; sessionId: string; prUrl: string; reportInitial?: boolean }> = [];
   const shepherdResult: { value: FactoryShepherdWatchResult | Error } = { value: { ok: true, action: "started", watcherId: "w-1" } };
   const shepherdPort: FactoryShepherdPort = {
-    ensureWatcher: async ({ lane, sessionId, prUrl }) => {
-      shepherdCalls.push({ laneId: lane.id, sessionId, prUrl });
+    ensureWatcher: async ({ lane, sessionId, prUrl, reportInitial }) => {
+      shepherdCalls.push({ laneId: lane.id, sessionId, prUrl, ...(reportInitial !== undefined ? { reportInitial } : {}) });
       if (shepherdResult.value instanceof Error) throw shepherdResult.value;
       return shepherdResult.value;
     },
@@ -2281,6 +2281,7 @@ test("recording a pull request artifact ensures the lane's shepherd watcher and 
   assert.equal(pr.kind, "pr");
   assert.deepEqual(pr["shepherd"], { ok: true, action: "started", watcherId: "w-1" });
   assert.deepEqual(h.shepherdCalls, [{ laneId: lane.id, sessionId: leader, prUrl }]);
+  assert.equal(h.shepherdCalls[0]!.reportInitial, undefined, "recording a pr artifact keeps the default baseline command");
 
   // Only a `pr` artifact whose href is a GitHub pull request URL asks for a watcher.
   await h.engine.recordArtifact(leader, { lane: lane.id, stage: lane.currentStageId, kind: "note", label: "Not a PR", href: prUrl });
@@ -3552,12 +3553,12 @@ test("start() ensures the shepherd watcher for an open lane with a recorded pull
   await h.engine.closeLane(closedLane.id, {});
   h.shepherdCalls.length = 0;
   await h.engine.start();
-  assert.deepEqual(h.shepherdCalls, [{ laneId: open.id, sessionId: leaderOf(open), prUrl: PR_URL }]);
+  assert.deepEqual(h.shepherdCalls, [{ laneId: open.id, sessionId: leaderOf(open), prUrl: PR_URL, reportInitial: true }]);
   await h.engine.start();
   assert.deepEqual(h.shepherdCalls, [
-    { laneId: open.id, sessionId: leaderOf(open), prUrl: PR_URL },
-    { laneId: open.id, sessionId: leaderOf(open), prUrl: PR_URL },
-  ], "the idempotent ensure runs for each lane still in hand on every start");
+    { laneId: open.id, sessionId: leaderOf(open), prUrl: PR_URL, reportInitial: true },
+    { laneId: open.id, sessionId: leaderOf(open), prUrl: PR_URL, reportInitial: true },
+  ], "the idempotent ensure runs for each lane still in hand on every start with reportInitial so an unhandled red state wakes the leader");
 });
 
 test("start({ rearmWatchers: false }) recovers lanes but is not allowed to re-arm shepherd watchers", async () => {
@@ -3569,7 +3570,7 @@ test("start({ rearmWatchers: false }) recovers lanes but is not allowed to re-ar
   assert.deepEqual(recovered, [{ laneId: open.id, action: "re-entered" }], "recovery still runs");
   assert.deepEqual(h.shepherdCalls, [], "the ensure port is not called when the watcher registry could not load");
   await h.engine.start();
-  assert.deepEqual(h.shepherdCalls, [{ laneId: open.id, sessionId: leaderOf(open), prUrl: PR_URL }], "the default re-arms");
+  assert.deepEqual(h.shepherdCalls, [{ laneId: open.id, sessionId: leaderOf(open), prUrl: PR_URL, reportInitial: true }], "the default re-arms with reportInitial");
 });
 
 test("while labs.factory is off the engine recovers nothing and touches no lane", async () => {
@@ -4499,6 +4500,7 @@ test("advancing out of factory-pr requires a GitHub PR URL and auto-records the 
   assert.equal(prArtifact!.label, "DaniFdz/hui#782");
   assert.equal(h.shepherdCalls.length, 1);
   assert.equal(h.shepherdCalls[0]!.prUrl, "https://github.com/DaniFdz/hui/pull/782");
+  assert.equal(h.shepherdCalls[0]!.reportInitial, undefined, "advancing out of the pr stage keeps the default baseline command");
 });
 
 test("a leader-raised escalation card that happens to offer force is delivered, not treated as the close guard", async () => {

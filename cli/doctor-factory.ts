@@ -20,8 +20,9 @@
  * run leaves the ledger and writes no backup); upgrades a lane still in hand whose stored pipeline is exactly the
  * previous built-in `default-sdlc` snapshot to the current built-in pipeline in that same rewrite after the same
  * backup, leaving every pipeline that is not that snapshot — a custom one named `default-sdlc` included — untouched;
- * rewrites a shepherd watcher whose recorded command is not the command
- * `shepherdCommand` produces today, atomically with mode 0600 (the rewrite takes effect when the watcher next starts:
+ * rewrites a shepherd watcher whose recorded command is not one of the command forms
+ * `shepherdCommand` produces today (the baseline form or the initial-report form), writing the baseline form in
+ * `watchers.json` atomically with mode 0600 (the rewrite takes effect when the watcher next starts:
  * doctor stops no process, so a `keepRunning` watcher that outlived the gateway keeps running the script it already
  * started); and removes a shepherd watcher whose pull request names no lane still in hand by deleting its own
  * generated log, script and exit files first and only then dropping its record from `watchers.json`, so a deletion
@@ -41,7 +42,7 @@ import { classifyFactoryGuard, FACTORY_GUARD_VERSION } from "../server/factory/g
 import { FACTORY_STATE_VERSION, isTerminalLaneStatus, normalizeDecision } from "../server/factory/state-machine.ts";
 import type { FactoryDecision, FactoryLane, FactoryLaneStatus, FactoryState } from "../server/factory/state-machine.ts";
 import { DEFAULT_PIPELINE_NAME, isLegacyBuiltinPipeline, upgradeLegacyBuiltinPipeline } from "../server/factory/pipelines.ts";
-import { isShepherdWatcher, laneWithPullRequest, shepherdCommand, ShepherdInputError } from "../server/factory/shepherd.ts";
+import { isCurrentShepherdCommand, isShepherdWatcher, laneWithPullRequest, shepherdCommand, ShepherdInputError } from "../server/factory/shepherd.ts";
 import type { DoctorCheck, DoctorItem, DoctorResult } from "./doctor-types.ts";
 
 const ID = "factory";
@@ -255,7 +256,7 @@ function brokenWatcherItem(id: string, target: string, lane?: FactoryLane): Doct
     id: `watcher:${id}`,
     label: watcherLabel(id, target, lane),
     status: "issue",
-    detail: `the shepherd watcher for ${target}${owner} runs a command this HUI cannot run (its recorded command is not the command this HUI produces today); --fix rewrites its command in watchers.json while the gateway is stopped`,
+    detail: `the shepherd watcher for ${target}${owner} runs a command this HUI cannot run (its recorded command is neither of the commands this HUI produces today); --fix rewrites its command to the baseline form in watchers.json while the gateway is stopped`,
   };
 }
 
@@ -274,7 +275,7 @@ function orphanWatcherItem(id: string, target: string, lane?: FactoryLane): Doct
 function watcherNotes(watchers: WatcherInspection): string[] {
   const notes: string[] = [];
   if (watchers.broken.length > 0) {
-    notes.push("A shepherd watcher whose recorded command is not the command this HUI produces today runs a command this HUI cannot run; --fix rewrites its command in watchers.json while the gateway is stopped and once any state file that has to be moved aside is out of the way, keeping every other field and watcher record as it was.");
+    notes.push("A shepherd watcher whose recorded command is neither of the commands this HUI produces today runs a command this HUI cannot run; --fix rewrites its command to the baseline form in watchers.json while the gateway is stopped and once any state file that has to be moved aside is out of the way, keeping every other field and watcher record as it was.");
   }
   if (watchers.orphans.length > 0) {
     notes.push("A shepherd watcher whose pull request belongs to a lane that ended or is gone is still registered; --fix removes that record from watchers.json and deletes only its own log, script and exit files, never anything else, once any state file that has to be moved aside is out of the way.");
@@ -352,7 +353,8 @@ function inspectWatchers(
       items.push(item);
       continue;
     }
-    if (record["command"] !== expected) {
+    const command = typeof record["command"] === "string" ? record["command"] : "";
+    if (!isCurrentShepherdCommand(target, command)) {
       const item = brokenWatcherItem(id, target, lane);
       broken.push({ index, id, target, expected, lane, item });
       items.push(item);
@@ -733,7 +735,7 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
       items.push({
         ...each.item,
         status: "fixed",
-        detail: `rewrote the shepherd watcher's command in watchers.json to the command this HUI produces today for ${each.target}; doctor stops no process, so a watcher that outlived the gateway keeps running the script it started and the rewritten command takes effect when the watcher next starts`,
+        detail: `rewrote the shepherd watcher's command in watchers.json to the baseline command this HUI produces today for ${each.target}; doctor stops no process, so a watcher that outlived the gateway keeps running the script it started and the rewritten command takes effect when the watcher next starts`,
       });
     }
     for (const each of orphans) {
@@ -834,7 +836,7 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
         fixNotes.push(`Upgraded the stored pipeline of ${plural(legacy.lanesUpgraded, "lane")} from the previous built-in \`${DEFAULT_PIPELINE_NAME}\` to the current built-in in factory.json; every other pipeline — a custom one named \`${DEFAULT_PIPELINE_NAME}\` included — and every other record is as it was.`);
       }
       if (watchers !== undefined && watchers.brokenFixed > 0) {
-        fixNotes.push(`Rewrote ${plural(watchers.brokenFixed, "shepherd watcher command")} in watchers.json to the command this HUI produces today; every other field and watcher record is as it was.`);
+        fixNotes.push(`Rewrote ${plural(watchers.brokenFixed, "shepherd watcher command")} in watchers.json to the baseline command this HUI produces today; every other field and watcher record is as it was.`);
       }
       if (watchers !== undefined && watchers.orphansRemoved > 0) {
         fixNotes.push(`Removed ${plural(watchers.orphansRemoved, "orphaned shepherd watcher record")} from watchers.json and deleted only each watcher's own log, script and exit files.`);

@@ -9,8 +9,13 @@
  * process dies. Only shepherd watchers are its candidates, so another agent's watcher on the same URL is left
  * untouched. A shepherd watcher whose command settled — exit 0 for merged or exit 1 for closed — is left alone:
  * there is nothing left to watch, and restarting it would only wait on a pull request that is already done. A
- * watcher recorded with a different command than `shepherdCommand` produces today is replaced: stopped when
- * running, dismissed, and a fresh watcher starts with the current command. `shepherdCommand` builds the `/bin/sh`
+ * watcher recorded with a command that is neither current form of `shepherdCommand` (the default baseline or
+ * `reportInitial: true`) is replaced: stopped when running, dismissed, and a fresh watcher starts with the requested
+ * command. A current-form watcher that is running is never replaced even when only its variant differs, because its
+ * in-memory baseline must persist, and a current-form watcher that settled merged or closed is left alone too; a
+ * non-running current-form watcher whose command differs from the requested variant is replaced, so the
+ * gateway-start re-arm switches a dead baseline watcher to the initial-report form and the re-arm after a change
+ * wake switches back to the baseline form. `shepherdCommand` builds the `/bin/sh`
  * script that does the waiting: on every poll it asks `gh pr view <url> --json state,mergeable,mergeStateStatus,
  * author,statusCheckRollup,reviews,comments` for the pull request's state, mergeability, checks, reviews and
  * comments, and `gh api repos/<owner>/<repo>/pulls/<number>/comments?per_page=100` for inline review comments. It
@@ -19,7 +24,11 @@
  * newly reported conflict with the base branch – prints one single-line summary of what changed and exits 3
  * (`SHEPHERD_CHANGE_EXIT`). A fresh process takes the state it first reads as its baseline, so an already-red
  * check, existing review or comment, or existing conflict never wakes immediately, and a change fires once while the
- * process compares against its last seen state. An answer it cannot
+ * process compares against its last seen state. With `reportInitial: true` the command starts with `seen=1` and
+ * empty base lists instead, so its first readable poll reports any of those existing bad states once as a change;
+ * gateway startup re-arms with it so a red state or review nobody handled wakes the leader once rather than passing
+ * as a quiet baseline, while the shepherd skill reads the pull request itself at stage start and reports an
+ * already-red check instead of waiting for a wake. An answer it cannot
  * read never ends it: a `gh` that is unreachable, broken or rate-limited is an outage,
  * not a pull request that closed, so the command keeps polling and says so once per outage (`SHEPHERD_UNREADABLE_LIMIT`
  * consecutive unreadable answers) in the watcher's log, which is the command's own output. An unreadable view or
@@ -140,10 +149,13 @@ function messageOf(error: unknown): string {
 }
 
 /** Options a test runs the generated command with, so it can be exercised quickly without changing the text the
- *  watcher records. */
+ *  watcher records, and the `reportInitial` variant the gateway-start re-arm asks for. */
 export type ShepherdCommandOptions = {
   /** Seconds between two `gh` asks; `SHEPHERD_POLL_SECONDS` when absent. */
   pollSeconds?: number;
+  /** When true, the first readable poll reports already-red checks, non-own-login reviews/comments and existing
+   *  conflicts once as a change (`SHEPHERD_CHANGE_EXIT`) instead of taking them as the silent baseline. */
+  reportInitial?: boolean;
 };
 
 /** The `gh pr view` jq expression: one `S|state|mergeable|mergeStateStatus|authorLogin` line, then only failing
@@ -158,7 +170,10 @@ const SHEPHERD_INLINE_COMMENTS_JQ = `.[]? | "I|\\(.id // "")|\\(.user.login // .
  * The watcher command for one pull request: a `/bin/sh` script that polls `gh` for the pull request's state,
  * mergeability, checks, reviews and comments and for its inline review comments. It exits 0 on `MERGED` (printing
  * `merged: MERGED`) and exits 1 on `CLOSED` (printing `closed without merging: CLOSED`). A readable first poll is
- * the baseline: nothing already failing, conflicting, reviewed or commented wakes the watcher. On a later poll, a
+ * the baseline unless `reportInitial` is true: nothing already failing, conflicting, reviewed or commented wakes the
+ * watcher by default, while `reportInitial: true` starts with `seen=1` and empty base lists so the first readable
+ * poll reports any of those existing bad states as a change instead (and sets the bases and watches normally when
+ * none is present). On a later poll, a
  * newly red/failing check, a new review, issue comment or inline review comment not authored by the pull request's
  * own author login, or a newly reported conflict with the base branch (`mergeable` `CONFLICTING` or
  * `mergeStateStatus` `DIRTY`) prints one single-line summary naming what changed and exits 3
@@ -179,6 +194,9 @@ export function shepherdCommand(prUrl: string, options: ShepherdCommandOptions =
   if (!Number.isFinite(pollSeconds) || pollSeconds <= 0) {
     throw new ShepherdInputError(`pollSeconds must be a positive number of seconds; got ${String(pollSeconds)}.`);
   }
+  if (options.reportInitial !== undefined && typeof options.reportInitial !== "boolean") {
+    throw new ShepherdInputError(`reportInitial must be a boolean; got ${typeof options.reportInitial}.`);
+  }
   const parts = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/([0-9]+)$/u.exec(url);
   if (!parts) throw new ShepherdInputError(`A shepherd watcher needs an https://github.com/<owner>/<repo>/pull/<number> URL; got "${clip(url, 120)}".`);
   const apiPath = `repos/${parts[1]}/${parts[2]}/pulls/${parts[3]}/comments?per_page=100`;
@@ -189,7 +207,7 @@ export function shepherdCommand(prUrl: string, options: ShepherdCommandOptions =
   const lines = [
     "n=0",
     "w=0",
-    "seen=0",
+    `seen=${options.reportInitial === true ? "1" : "0"}`,
     "bc=''",
     "br=''",
     "bm=''",
@@ -260,6 +278,17 @@ export function shepherdCommand(prUrl: string, options: ShepherdCommandOptions =
   return command;
 }
 
+/** Whether `command` is one of the two command forms this HUI produces for `prUrl` today: the default baseline form
+ *  or the `reportInitial: true` form. False for an older command or an invalid pull request URL. */
+export function isCurrentShepherdCommand(prUrl: string, command: string): boolean {
+  try {
+    return command === shepherdCommand(prUrl) || command === shepherdCommand(prUrl, { reportInitial: true });
+  } catch (error) {
+    if (error instanceof ShepherdInputError) return false;
+    throw error;
+  }
+}
+
 /** What the shepherd glue needs of the gateway's watcher service: only these five calls. */
 export type ShepherdWatcherPort = {
   list(sessionId: string): readonly Watcher[] | Promise<readonly Watcher[]>;
@@ -280,6 +309,9 @@ export type EnsureShepherdWatcherInput = {
   now: () => Date;
   /** The conversation's directory the command runs in; the watcher service's own default when absent. */
   cwd?: string;
+  /** Ask for the command variant whose first readable poll reports existing bad state instead of taking it as a silent
+   *  baseline; gateway start's re-arm passes true, artifact and advance ensures omit it. */
+  reportInitial?: boolean;
 };
 
 /** What `ensureShepherdWatcher` did: started one, re-armed one, replaced one recorded with another command, left a
@@ -298,20 +330,32 @@ export type EnsureShepherdWatcherResult =
  * `stopped`, or `done`/`failed` with any other exit code, including exit 3's change report — is re-armed through
  * the watcher service's `restart`, which re-runs the recorded command and clears the stop. Only shepherd watchers are candidates: another agent's
  * watcher on the same URL is left untouched so a shepherd watcher starts beside it. A watcher recorded with a
- * different
- * command than `shepherdCommand` produces today is replaced instead: stopped when running, dismissed, and a fresh
- * watcher started with the current command, answering `replaced` with the new watcher and the replaced id. When the
- * service refuses the restart (a process HUI cannot prove is gone), nothing is started a second time: the call
- * answers `failed` with the reason, because two watchers on one pull request would both report it.
+ * command that is neither current form of `shepherdCommand` (the baseline or `reportInitial: true`) is replaced
+ * instead: stopped when running, dismissed, and a fresh watcher started with the requested command, answering
+ * `replaced` with the new watcher and the replaced id. A current-form watcher that is running is left alone even
+ * when only its variant differs, because its in-memory baseline must persist, and one that settled merged or closed
+ * stays settled; a non-running current-form watcher whose command differs from the requested variant is replaced so
+ * the gateway-start re-arm can switch to the initial-report form and the re-arm after a change wake back to the
+ * baseline form. When the service refuses the restart (a process HUI cannot prove is gone), nothing is started a
+ * second time: the call answers `failed` with the reason, because two watchers on one pull request would both
+ * report it.
  */
 export async function ensureShepherdWatcher(input: EnsureShepherdWatcherInput): Promise<EnsureShepherdWatcherResult> {
   const checkedAt = input.now().toISOString();
-  const command = shepherdCommand(input.prUrl);
+  const command = shepherdCommand(input.prUrl, input.reportInitial === true ? { reportInitial: true } : {});
   const prUrl = input.prUrl.trim();
   const listed = await input.watchers.list(input.sessionId);
   const existing = listed.find((watcher) => isShepherdWatcher(watcher) && watcher.target === prUrl);
   let replacedId: string | undefined;
   if (existing !== undefined && existing.command !== command) {
+    if (isCurrentShepherdCommand(prUrl, existing.command)) {
+      if (existing.state === "running") {
+        return { action: "left_alone", watcher: existing, checkedAt, reason: "live", state: existing.state };
+      }
+      if (shepherdSettleOutcome(existing) !== undefined) {
+        return { action: "left_alone", watcher: existing, checkedAt, reason: "settled", state: existing.state };
+      }
+    }
     try {
       if (existing.state === "running") {
         if (input.watchers.stop === undefined) {

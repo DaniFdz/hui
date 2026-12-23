@@ -11,7 +11,9 @@
  * href is a GitHub pull request URL also ensures the lane's detached shepherd watcher through the injected shepherd
  * port; a watcher that could not be ensured is recorded as a lane note and never fails the artifact. `start` re-arms
  * the shepherd watcher of every lane still in hand with a recorded pull request through that same idempotent ensure,
- * so an older watcher command is replaced. An answered decision option that names a GitHub action (`mark-ready` or
+ * so an older watcher command is replaced, and asks for the `reportInitial` command variant there so the first
+ * reading reports an already-red check, review, comment or conflict nobody handled once instead of passing as a
+ * quiet baseline; artifact, advance and change-wake ensures keep the default baseline. An answered decision option that names a GitHub action (`mark-ready` or
  * `merge`) runs it once on the lane's pull request through the injected GitHub port, after the answer is recorded:
  * what GitHub reports is the answer's `action` and a lane note, and a refused write is reported rather than thrown. A
  * merge the gateway itself performed settles the lane at once through the same guarded merged cleanup the watcher
@@ -366,8 +368,9 @@ export type FactoryMergedLaneOutcome =
 
 /** The shepherd glue the engine ensures a pull request artifact's detached watcher with. */
 export type FactoryShepherdPort = {
-  /** Ensure the lane's detached shepherd watcher on its pull request. */
-  ensureWatcher(input: { lane: FactoryLane; sessionId: string; prUrl: string }): Promise<FactoryShepherdWatchResult>;
+  /** Ensure the lane's detached shepherd watcher on its pull request; `reportInitial` asks for the command variant
+   *  whose first readable poll reports existing bad state instead of taking it as a silent baseline. */
+  ensureWatcher(input: { lane: FactoryLane; sessionId: string; prUrl: string; reportInitial?: boolean }): Promise<FactoryShepherdWatchResult>;
   /** Settle one lane whose pull request merged through the gateway's guarded close and merged cleanup. */
   merged?(input: { laneId: string }): Promise<FactoryMergedLaneOutcome>;
   /** Stop and dismiss the lane's shepherd watcher once the lane ended. */
@@ -1242,9 +1245,12 @@ export class FactoryEngine {
 
   /**
    * Re-arm the shepherd watcher of every lane still in hand that has a recorded pull request URL. The watcher
-   * command can change between releases, and the ensure call is idempotent: a live or settled watcher with the
-   * current command is left alone and an older one is replaced. A lane that ended (completed, failed or closed)
-   * starts nothing.
+   * command can change between releases, and the ensure call is idempotent: a live or settled watcher with a current
+   * command is left alone and an older one is replaced. This re-arm passes `reportInitial: true`, so a watcher started
+   * or switched here reads existing red checks, non-own-login reviews/comments and conflicts on its first poll as a
+   * change wake rather than a quiet baseline, letting a gateway restart surface state nobody handled; a live current
+   * watcher stays left alone and keeps its in-memory baseline. A lane that ended (completed, failed or closed) or is
+   * queued starts nothing.
    */
   async #rearmShepherdWatchers(): Promise<void> {
     if (this.#deps.shepherd === undefined) return;
@@ -1256,7 +1262,7 @@ export class FactoryEngine {
       const artifact = [...state.artifacts].reverse().find(
         (each) => each.laneId === lane.id && each.kind === "pr" && each.href?.trim() === href,
       );
-      await this.#watchPullRequest(lane, href, artifact?.stageId);
+      await this.#watchPullRequest(lane, href, artifact?.stageId, { reportInitial: true });
     }
   }
 
@@ -2352,10 +2358,12 @@ export class FactoryEngine {
 
   /**
    * Ensure a lane that recorded a pull request artifact has its detached shepherd watcher, which reports the merge or
-   * close back through the gateway's settle hook. Never fails the artifact record: a watcher that could not be
+   * close back through the gateway's settle hook. `options.reportInitial` asks for the command variant whose first
+   * readable poll reports existing bad state instead of a silent baseline, and is passed on only when true so every
+   * other ensure keeps the default baseline command. Never fails the artifact record: a watcher that could not be
    * ensured, or a lane with no leader conversation to watch from, is recorded in the lane as a note instead.
    */
-  async #watchPullRequest(lane: FactoryLane, href: string, stageId: string | undefined): Promise<FactoryShepherdWatchResult | undefined> {
+  async #watchPullRequest(lane: FactoryLane, href: string, stageId: string | undefined, options: { reportInitial?: boolean } = {}): Promise<FactoryShepherdWatchResult | undefined> {
     const shepherd = this.#deps.shepherd;
     if (shepherd === undefined) return undefined;
     let result: FactoryShepherdWatchResult;
@@ -2363,7 +2371,12 @@ export class FactoryEngine {
       result = { ok: false, error: "The lane has no leader conversation to watch the pull request from." };
     } else {
       try {
-        result = await shepherd.ensureWatcher({ lane, sessionId: lane.leaderSessionId, prUrl: href });
+        result = await shepherd.ensureWatcher({
+          lane,
+          sessionId: lane.leaderSessionId,
+          prUrl: href,
+          ...(options.reportInitial === true ? { reportInitial: true } : {}),
+        });
       } catch (error) {
         result = { ok: false, error: error instanceof Error ? error.message : String(error) };
       }

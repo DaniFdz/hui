@@ -38,6 +38,15 @@ The verdict is the Leader's, in the lane ledger. Never write one into
 
 Watching is a detached HUI watcher, not a polling loop inside this turn:
 
+- Read the pull request yourself before you arm or reuse the watcher, and whenever
+  the shepherd stage starts (including a loop-back): `gh pr view <number> --json
+  state,mergeable,mergeStateStatus,statusCheckRollup,reviews,comments` and
+  `gh pr checks <number>`, inspecting the current checks, reviews/comments and
+  mergeability. A check already red when the watcher takes its first reading is
+  the watcher's baseline, so the watcher stays silent about it: report the
+  failing check (or existing review, comment or conflict) in `report.md` and
+  `state.yaml` (`status: failed` or `blocked`, as the node contract fits) and hand
+  it to the Leader instead of ending the turn merely "watching".
 - Reuse the watcher this lane already has for this pull request, as it is. One
   pull request never gets a second watcher, and each push wave deserves a re-armed
   one rather than a second one beside it.
@@ -48,22 +57,32 @@ Watching is a detached HUI watcher, not a polling loop inside this turn:
   with one `change: …` line when it sees a newly red/failing check, a new review
   or comment (issue or inline review) not authored by the pull request's own
   author login, or a newly reported conflict with the base (`mergeable`
-  `CONFLICTING` or `mergeStateStatus` `DIRTY`). A fresh process takes its first
-  readable poll as baseline, so existing red checks, conflicts, reviews and
-  comments do not immediately re-wake it; own-login comments are ignored. The
-  gateway re-arms the same watcher after one change wake and wakes the Lane Leader
-  once with what changed — never start a second watcher for that.
+  `CONFLICTING` or `mergeStateStatus` `DIRTY`). With the default command a fresh
+  process takes its first readable poll as baseline, so existing red checks,
+  conflicts, reviews and comments do not immediately re-wake it; own-login
+  comments are ignored. After a gateway restart the gateway re-arms a lane's
+  watcher with an initial-report baseline, so a red check, review, comment or
+  conflict nobody handled wakes the Lane Leader once instead of passing as a quiet
+  baseline — that is still one wake, and still read the pull request yourself.
+  The gateway re-arms the same watcher after one change wake and wakes the Lane
+  Leader once with what changed — never start a second watcher for that.
 - An unreadable `gh` answer is an outage, never the end of the watch: the command
   keeps polling and says so once per outage.
-- End the turn once it is armed. A watcher that is running is the lane's whole
+- End the turn once it is armed, after reading the pull request yourself and
+  reporting anything already red. A watcher that is running is the lane's whole
   wait.
 
 ## Read the forge, not a green list
 
-`gh pr view <number> --json state,mergeStateStatus,statusCheckRollup` and
-`gh pr checks <number>`, read again after every push and every verdict you act
-on. A green list with a pending review requirement is not mergeable, and a merge
-command that queued is not merged.
+Read this yourself when the shepherd stage starts, including a loop-back, before
+arming or reusing the watcher, and again after every push and every verdict you
+act on: `gh pr view <number> --json state,mergeStateStatus,statusCheckRollup` and
+`gh pr checks <number>`. A check already red on that first reading is the
+watcher's baseline, so the watcher will not wake the Leader for it: report the
+failing check (or existing review, comment or conflict) in `report.md` and
+`state.yaml` and hand it to the Leader instead of ending the turn merely
+watching. A green list with a pending review requirement is not mergeable, and a
+merge command that queued is not merged.
 
 ## What you do yourself
 
