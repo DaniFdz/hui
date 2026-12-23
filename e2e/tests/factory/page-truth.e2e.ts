@@ -346,3 +346,74 @@ test("a long unbroken lane title wraps inside a phone's page with nothing scroll
     await detail.stop();
   }
 });
+
+test("a worktree-risk refusal moves to the guard's second card and says so in the notice", { tags: ["FACTORY-003"], platforms: ["web"] }, async ({ screen, hui }) => {
+  await enableFactory(hui);
+  const stop = factoryDecision({
+    id: "decision-e2e",
+    status: "open",
+    priority: 20,
+    impact: { headline: "Stop this lane?", detail: "One commit, not pushed." },
+    questions: [{ header: "Decision", question: "Stop this lane?", multiSelect: false, input: "options", options: [{ label: "Close the lane" }] }],
+    options: [{ id: "abort", label: "Close the lane", recommended: true }],
+  });
+  const guard = factoryDecision({
+    id: "decision-guard",
+    status: "open",
+    priority: 10,
+    impact: { headline: "Lane worktree has work to lose", detail: "The checkout holds unpushed commits." },
+    questions: [{
+      header: "Decision", question: "What happens to the work?", multiSelect: false, input: "options",
+      options: [{ label: "Keep the lane open" }, { label: "Close and discard the worktree" }],
+    }],
+    options: [{ id: "keep", label: "Keep the lane open", recommended: true }, { id: "discard", label: "Close and discard the worktree" }],
+  });
+  const counts = { lanes: 1, running: 0, waitingDecision: 1, paused: 0, openDecisions: 2, completed: 0, failed: 0, closed: 0 };
+  const before = await hui.answerAll("GET", STATE_PATH, JSON.stringify(factoryState({
+    lanes: [factoryLaneSummary({ status: "waiting_decision" })],
+    decisions: [stop],
+    counts: { ...counts, openDecisions: 1 },
+  })));
+  const lane = await hui.answerAll("GET", LANE_PATH, JSON.stringify({
+    lane: factoryLane({ status: "waiting_decision" }),
+    decisions: [stop, guard],
+    artifacts: [],
+  }));
+  let after: { stop(): Promise<void> } | undefined;
+  let answering: Awaited<ReturnType<typeof hui.intercept>> | undefined;
+  try {
+    await hui.open("/factory");
+    const card = screen.getByTestId("factory-decision-card");
+    await expect(card).toContainText("Stop this lane?");
+    await screen.getByTestId("question-option").filter({ hasText: "Close the lane" }).tap();
+    answering = await hui.intercept("POST", /\/__hui\/factory\/decisions\/decision-e2e\/answer$/u);
+    await screen.getByRole("button", { name: "Submit" }).tap();
+    await expect(screen.getByTestId("factory-decision-undo")).toBeVisible();
+    await answering.arrived();
+
+    // The guard's new card is in the ledger from the refusal on; the state poll agrees before the refusal is answered.
+    await before.stop();
+    after = await hui.answerAll("GET", STATE_PATH, JSON.stringify(factoryState({
+      lanes: [factoryLaneSummary({ status: "waiting_decision" })],
+      decisions: [stop, guard],
+      counts,
+    })));
+    const message = "The lane's worktree has uncommitted or unpushed work.";
+    await answering.reject(409, message, {
+      code: "worktree-risk",
+      risks: ["unpushed"],
+      worktree: { path: "/tmp/wt", branch: "factory/e2e", repository: "/tmp/repo", exists: true, dirty: false, changedFiles: [], unpushedCommits: 1, risks: ["unpushed"] },
+    });
+
+    await expect.poll(async () => (await screen.getByTestId("factory-decision-card").textContent()) ?? "").toContain("Lane worktree has work to lose");
+    await expect(screen.getByTestId("factory-decision-card")).toHaveAttribute("data-decision-id", "decision-guard");
+    await expect(screen.getByTestId("factory-action-error")).toHaveCount(0);
+    await expect(screen.getByTestId("factory-action-notice")).toContainText("still holds work");
+    await expect(screen.getByTestId("factory-decision-undo")).toHaveCount(0);
+  } finally {
+    await answering?.answer("{}").catch(() => undefined);
+    await lane.stop();
+    await after?.stop();
+    if (!after) await before.stop();
+  }
+});

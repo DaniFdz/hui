@@ -951,7 +951,11 @@ bundle: a card never needs the chat behind it, the terminal beside it or another
   for a paused lane, on its resume.
 - **An `abort` closes the lane under the same guard as the close route.** An escalation answered with `abort`
   inspects its worktree first: a dirty or unpushed checkout refuses the answer with 409 and leaves the lane open on its
-  tier-3 card, and a safe close removes the checkout, keeping the branch of a lane that opened no pull request. A
+  tier-3 card, and a safe close removes the checkout, keeping the branch of a lane that opened no pull request. On a
+  `worktree-risk` refusal the page reloads the lane's cards, selects the new guard card that decides what happens to the
+  checkout, and says in its normal notice (not the red alert) that the lane still holds work and the card below decides
+  what happens to it; any other failure, or a reload that brings no second card, keeps the gateway's sentence as the
+  alert. A
   cleanup that fails after the close committed is recorded as a `Lane worktree left behind` lane note naming the
   checkout and the reason, because the answer carries `{ decision, lane }` and no `cleanup`.
 - **`force` on a guard card closes the lane with force.** Answering `force` on the close-guard card (`Lane worktree

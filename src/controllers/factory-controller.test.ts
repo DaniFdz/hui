@@ -454,6 +454,73 @@ test("a resend of the same answer reuses its request id, a different answer gets
   await other;
 });
 
+test("a worktree-risk refusal reloads the lane, selects the guard card it raised and says so in the notice", async () => {
+  const h = harness();
+  h.controller.refresh();
+  const stop = card("d1", "l1", {
+    questions: [{ header: "Decision", question: "Close the lane?", multiSelect: false, input: "options", options: [{ label: "Close the lane" }] }],
+    options: [{ id: "abort", label: "Close the lane", recommended: true }],
+  });
+  const guard = card("d2", "l1", {
+    impact: { headline: "Lane worktree has work to lose", detail: "The checkout holds work." },
+    questions: [{ header: "Decision", question: "What happens to the work?", multiSelect: false, input: "options", options: [{ label: "Keep the lane open" }, { label: "Close and discard the worktree" }] }],
+    options: [{ id: "keep", label: "Keep the lane open", recommended: true }, { id: "discard", label: "Close and discard the worktree" }],
+  });
+  h.state.calls[0]!.resolve(snapshot(1, { lanes: [laneSummary("l1", { status: "waiting_decision" })], decisions: [stop] }));
+  await flush();
+
+  const answering = h.controller.answerDecision("d1", { optionId: "abort" });
+  assert.equal(h.answer.calls.length, 1);
+  const message = "The lane's worktree has uncommitted or unpushed work.";
+  h.answer.calls[0]!.reject(new GatewayHttpError(409, message, {
+    error: message,
+    code: "worktree-risk",
+    risks: ["dirty"],
+    worktree: { ...inspection, dirty: true, changedFiles: ["src/store.ts"], risks: ["dirty"] },
+  }));
+  await flush();
+  assert.equal(h.laneRead.calls.length, 1, "the refused answer reloads the lane's cards");
+  assert.equal(arg<string>(h.laneRead.calls[0]!, 0), "l1");
+  h.laneRead.calls[0]!.resolve({ lane: lane("l1", { status: "waiting_decision" }), decisions: [stop, guard], artifacts: [] });
+  await answering;
+
+  assert.equal(h.controller.actionError, "", "the guard's refusal is not the red alert");
+  assert.match(h.controller.actionNotice, /still holds work/u);
+  assert.match(h.controller.actionNotice, /card below decides what happens to it/u);
+  assert.equal(h.controller.focusedDecisionId, "d2", "the card that can finish the job is selected");
+  assert.equal(h.controller.decisions.some((decision) => decision.id === "d2"), true);
+  assert.equal(h.controller.busyDecisionIds.size, 0);
+});
+
+test("a different 409 refusal, or a worktree-risk reload with no second card, keeps the red alert", async () => {
+  const h = harness();
+  h.controller.refresh();
+  const open = card("d1", "l1");
+  h.state.calls[0]!.resolve(snapshot(1, { decisions: [open] }));
+  await flush();
+
+  const other = h.controller.answerDecision("d1", { optionId: "approve" });
+  h.answer.calls[0]!.reject(new GatewayHttpError(409, "That decision already has a different answer.", {
+    error: "That decision already has a different answer.", code: "already-answered",
+  }));
+  await other;
+  assert.equal(h.controller.actionError, "That decision already has a different answer.");
+  assert.equal(h.controller.actionNotice, "");
+  assert.equal(h.laneRead.calls.length, 0, "another 409 does not reload the lane");
+  assert.equal(h.controller.focusedDecisionId, null);
+
+  const message = "The lane's worktree has uncommitted or unpushed work.";
+  const guarded = h.controller.answerDecision("d1", { optionId: "approve" });
+  h.answer.calls[1]!.reject(new GatewayHttpError(409, message, { error: message, code: "worktree-risk", risks: ["unpushed"] }));
+  await flush();
+  assert.equal(h.laneRead.calls.length, 1);
+  h.laneRead.calls[0]!.resolve({ lane: lane("l1"), decisions: [open], artifacts: [] });
+  await guarded;
+  assert.equal(h.controller.actionError, message, "with no second card the refusal stays the alert");
+  assert.equal(h.controller.actionNotice, "");
+  assert.equal(h.controller.focusedDecisionId, null);
+});
+
 test("answering with the keepalive option forwards it and keeps the same request id for the same answer", async () => {
   const h = harness();
   const answering = h.controller.answerDecision("d1", { optionId: "approve" }, { keepalive: true });

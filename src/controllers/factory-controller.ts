@@ -26,7 +26,9 @@
  * Actions. One action at a time per lane (`busyLaneIds`) and per card (`busyDecisionIds`, `answeringIds`), each
  * action's failure kept in `actionError` and its outcome in `actionNotice`. Answering a card whose option names a
  * GitHub action reports what that action did in the same banner: the pull request merged or marked ready on GitHub,
- * or the reason GitHub refused it. Closing a lane is asked for in one dialog
+ * or the reason GitHub refused it. A `worktree-risk` refusal of an answer reloads the lane's cards and focuses the guard
+ * card the refusal raised, saying in the notice that the card below decides what happens to the work; every other
+ * failure stays the alert. Closing a lane is asked for in one dialog
  * the controller owns (`closeDialog`, `closePending`): it names the lane before anything is sent, keeps the worktree
  * guard's refusal up when the guard is what refused (`closeWorktreeRisk`), writing it as the readable lines
  * `worktreeRiskLines` composes and offering the forced close there. The Quick Task form's launch keeps its own refusal
@@ -445,6 +447,11 @@ export class FactoryController implements ReactiveController {
       return;
     }
     const request = this.#answerRequestId(id, payload);
+    const decisionLaneId = this.decisions.find((decision) => decision.id === id)?.laneId
+      ?? this.laneDecisions.find((decision) => decision.id === id)?.laneId;
+    const knownDecisions = new Set(
+      [...this.decisions, ...this.laneDecisions].filter((decision) => decision.laneId === decisionLaneId).map((decision) => decision.id),
+    );
     this.busyDecisionIds = new Set(this.busyDecisionIds).add(id);
     this.answeringIds = new Set(this.answeringIds).add(id);
     this.actionError = "";
@@ -457,7 +464,15 @@ export class FactoryController implements ReactiveController {
       this.#mergeLane(response.lane);
       if (response.action !== undefined) this.#noteAnswerAction(response.action);
     } catch (error) {
-      this.actionError = MESSAGE(error);
+      // A worktree-risk refusal is not a dead end: the guard left the answered card open and raised the card that
+      // decides whether the checkout's work is discarded. Reload the lane's cards, select that new card and say in
+      // the page's notice where the decision went; every other failure (or a reload that brings no second card) keeps
+      // the gateway's sentence as the alert.
+      if (closeWorktreeRisk(error) !== undefined && await this.#revealWorktreeRiskCard(id, decisionLaneId, knownDecisions)) {
+        this.actionError = "";
+      } else {
+        this.actionError = MESSAGE(error);
+      }
     } finally {
       const busy = new Set(this.busyDecisionIds);
       busy.delete(id);
@@ -468,6 +483,34 @@ export class FactoryController implements ReactiveController {
       this.#host.requestUpdate();
     }
   };
+
+  /**
+   * After the worktree guard refused an answer on a lane, read the lane's cards again and focus the new guard card
+   * that refusal raised. Answers true when one is there and the page's notice replaces the red alert; a read that
+   * fails or brings no new card leaves the refusal to be shown as the alert.
+   */
+  async #revealWorktreeRiskCard(decisionId: string, laneId: string | undefined, known: ReadonlySet<string>): Promise<boolean> {
+    if (laneId === undefined) return false;
+    let response: FactoryLaneResponse;
+    try {
+      response = await this.#deps.fetchLane(laneId);
+    } catch {
+      return false;
+    }
+    this.#mergeLane(response.lane);
+    if (this.selectedLaneId === laneId) {
+      this.laneDecisions = response.decisions;
+      this.laneArtifacts = response.artifacts;
+      this.laneError = "";
+    }
+    for (const decision of response.decisions) this.#mergeDecision(decision);
+    const raised = response.decisions.find((decision) =>
+      decision.status === "open" && decision.id !== decisionId && !known.has(decision.id));
+    if (raised === undefined) return false;
+    this.focusedDecisionId = raised.id;
+    this.actionNotice = "The lane still holds work; the card below decides what happens to it.";
+    return true;
+  }
 
   /**
    * Says in the page's one action message what the GitHub action an answered option named did: the pull request merged
