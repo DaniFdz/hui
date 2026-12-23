@@ -249,10 +249,10 @@ async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
   // A store that does not open still lets recovery run with whatever the registry and the guard hold, and a backend
   // that began stopping starts nothing.
   void startFactoryWhenReady(
-    Promise.all([
+    Promise.allSettled([
       opened.then(() => durableHost().resumed),
       subagentsReady,
-    ]).then(() => undefined, () => undefined),
+    ]).then(() => undefined),
     () => stopping || lifecycleAtStart !== lifecycle,
   );
   // HUI's supervisor continues an Autonomous session that stopped: no bot turn, no new context. The routines #482 put
