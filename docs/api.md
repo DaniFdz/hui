@@ -2029,7 +2029,8 @@ hand (`queued`, `running`, `waiting_decision`, `blocked`) and only the newest 50
 follow-ups with it, and a transition that emitted nothing and changed nothing writes nothing.
 
 **State an upgrade leaves behind** is a `hui doctor` check (`cli/doctor-factory.ts`, registered in `doctorChecks`).
-It reads the same ledger and reports five things: a `factory.json` it cannot parse or does not know the version of
+It reads the same ledger and the shepherd watchers in `~/.config/hui/watchers.json`, and reports: a `factory.json` it
+cannot parse or does not know the version of
 (`--fix` moves that file aside as `factory.json.corrupt-<timestamp>`, the same rename the store makes, so nothing is
 deleted and the gateway starts on a fresh ledger); a decision still stored in the previous format rather than the
 current three-part brief and question shape (`--fix` copies the ledger aside as `factory.json.backup-<timestamp>`,
@@ -2038,8 +2039,17 @@ hand (`queued`, `running`, `waiting_decision`, `blocked` or `paused`) whose reco
 disk (blocked: the lane record is kept and closing the lane or restoring the checkout is the operator's call, and a
 finished or closed lane's cleaned-up checkout is never reported); a Decision Inbox card still open for a lane that is
 closed or no longer in the ledger (blocked: answering it can put nothing back to work, and nothing in the check
-deletes a card); and drafts nobody confirmed, which are a note only because they wait on the operator. `--fix` changes
-only what the report listed as an issue.
+deletes a card); and drafts nobody confirmed, which are a note only because they wait on the operator. It also
+reports the shepherd watchers in the watcher registry: a shepherd watcher whose recorded command is not the command
+`shepherdCommand` produces today is an issue and `--fix` rewrites its command in `watchers.json` atomically with mode
+0600, keeping every other field and watcher record as it was; a shepherd watcher whose pull request names no lane
+still in hand (its lane ended or is gone) is an issue and `--fix` removes that record from `watchers.json` and deletes
+only its own generated `<id>.log` (when `logPath` sits directly in the watcher log directory under that name),
+`<id>.sh` and `<id>.exit` files; a shepherd watcher whose target is not an https GitHub pull request URL or whose
+record has no id is blocked and left untouched; and a `watchers.json` that cannot be read, parsed or is not shaped
+`{ version, watchers: [...] }` is blocked and never rewritten. When `--fix` had to move the ledger or settle-guard
+file aside first, it attempts no watcher repairs in that run because orphan detection needs the ledger, and leaves
+them for the next run. `--fix` changes only what the report listed as an issue.
 
 **What a node reports, and who decides.** A node writes its own `report.md` and `state.yaml`. The manifest's keys are
 `node`, `attempt`, `status` (`ok`, `failed` or `blocked`), `summary`, `artifacts` (a list of strings), `checks` (a
@@ -2334,7 +2344,8 @@ Close a lane: `{ force? }`. The worktree is inspected first and nothing is writt
 uncommitted (`dirty`) or unpushed (`unpushed`) work — or its missing directory's branch does — unless `force` is `true`:
 that answer is 409 with `{ error, code: "worktree-risk", risks, worktree }` and the lane stays open with its worktree
 untouched, raising the `Lane worktree has work to lose` tier-3 card when the lane is in hand, which is what the
-operator can still act on. A lane that already finished (`completed` or `failed`) raises no card: the refusal is that
+operator can still act on: the card offers `keep` (leaving the lane open) and `force` (closing it with `force: true`,
+discarding the checkout). A lane that already finished (`completed` or `failed`) raises no card: the refusal is that
 409 alone and the lane stays in the status it finished in with no `closedAt`, so the Close lane dialog holds the
 refusal and offers `{ force: true }`. Otherwise the close is committed first, then the lane's leader conversation is
 archived in the session registry (the conversation and its descendants are marked archived, so the session sidebar
@@ -2342,6 +2353,8 @@ stops listing them, while each conversation stays readable at its session addres
 runs after it, so a store that refuses a close leaves the checkout and its branch exactly as they were and a retry
 loses nothing. A lane with no `leaderSessionId` archives nothing, and an archive that throws records a `Leader session
 left unarchived` lane note naming the conversation and the error rather than failing a close that already committed.
+Closing a lane stops and dismisses its shepherd watcher; a watcher that cannot be dismissed is recorded as a
+`Shepherd watcher left running` lane note rather than failing the close.
 The answer is `{ lane, cleanup? }`, where `cleanup` says whether the worktree was removed (a missing directory prunes its stale worktree metadata and deletes its
 branch), what was risked and what the inspection found. A cleanup that fails after the close committed still answers 200
 with the closed lane and a `cleanup` of `removed: false` carrying the risks, the inspection and the error, so nothing
@@ -2365,7 +2378,9 @@ on, or `closed` when an escalation was answered with its `abort` option, which a
 cards. `delivery` is `{ delivered, sessionId?, error? }` and says what carrying the answer into the lane's leader
 conversation did: a card the lane waited on re-enters the leader with a fresh stage brief carrying the persisted
 structured answer (`sessionId` naming the leader conversation, `error` saying why a brief no conversation would take
-was noted in the lane instead), and any other card whose choice was delivered as one
+was noted in the lane instead) — with one line saying what the gateway did with the answered option's GitHub action
+when it named one: merged, marked ready, or GitHub refused with GitHub's own words — and any other card whose choice
+was delivered as one
 `[hui: factory decision <id>] <choice>` message reports that message's delivery. An answer that starts nothing (a
 closing lane, a paused one, a card answered again) carries no `delivery`.
 An `abort` closes the lane through the same worktree guard as the close route: a dirty or unpushed checkout answers 409
@@ -2375,7 +2390,13 @@ the lane's leader conversation in the session registry once the close committed 
 still readable at its session address, never deleted — and an archive that throws is recorded as a `Leader session
 left unarchived` lane note. The answer carries `{ decision, lane }` only, not the close route's `cleanup`, so a
 cleanup that fails after the close committed is recorded as a
-`Lane worktree left behind` lane note naming the checkout and the reason. A resend of the same `requestId`
+`Lane worktree left behind` lane note naming the checkout and the reason. Closing, aborting or completing a lane
+stops and dismisses its shepherd watcher; a watcher that cannot be dismissed never fails the ending and is recorded as
+a `Shepherd watcher left running` lane note naming the pull request and why. An escalation card offering `force` — the
+close guard's `Lane worktree has work to lose` or the merged cleanup's `Merged lane worktree has work to lose` —
+answered with `force` records the answer and closes the lane with `force: true`: the checkout is removed and its
+branch deleted when the lane opened a pull request (kept when it opened none), and the answer carries `{ decision,
+lane }` with no `delivery`; `keep` leaves the lane open and behaves as before. A resend of the same `requestId`
 or the same choice returns the recorded answer unchanged; a different answer to an already answered card is 409 and an
 unknown decision is 404. A body with no answer field, or one naming an option the card does not offer, is 400, and
 answering a dismissed card is 409.
@@ -2385,9 +2406,12 @@ pull request after the answer is recorded — `gh pr view`, `gh pr ready` when t
 `merge` `gh pr merge --squash --delete-branch`, then `gh pr view` again, where only `MERGED` counts as merged — and the
 answer carries `action`: `{ action, ok, prUrl?, pullRequest?, state?, draft?, merged?, error? }`. The answer is recorded
 whether or not GitHub took the write: a refusal is `ok: false` with `error`, a lane with no pull request recorded or a
-gateway with no GitHub port is `ok: false` with the reason, and a pull request GitHub merged sends no `delivery`
-because the lane closes when its shepherd watcher reports the merge. A resend of an already-recorded answer runs
-nothing twice.
+gateway with no GitHub port is `ok: false` with the reason, and a merge GitHub took settles the lane at once through
+the same guarded merged cleanup the shepherd watcher hook runs, sending no stage brief: the answer also carries
+`delivery` with `delivered: false`, whose `error` — and a lane note — say whether the gateway closed the lane and
+removed its checkout, or that the lane stayed open on the `Merged lane worktree has work to lose` card with the
+reason, while a pull request merged on GitHub still closes its lane when its shepherd watcher reports the merge. A
+resend of an already-recorded answer runs nothing twice.
 
 ### `GET /__hui/factory/pipelines`
 
@@ -2496,7 +2520,7 @@ result carrying the code and the message.
 |---|---|---|
 | `factory_advance` | `{ lane, stage, reason }` | Records the lane leader's `advance` verdict — that the current node's attempt passed — and commits the node's work, so `HEAD` is a known commit. Verifies that the caller leads the lane, that `stage` is the lane's current running stage and that the graph allows an advance from it, and validates the attempt's `state.yaml` against the manifest schema; it never re-judges the evidence the leader read and never refuses an advance for a missing artifact. The verdict and the stage's completion commit in one store write. Answers `{ laneId, stageId, verdict, commit, nextStage?, nextAttempt?, nextBrief?, laneStatus }`, where `nextBrief` is `{ delivered, delivery?, error? }` for the next stage's brief: `delivered` says whether the leader took it, `delivery` is `sent` when the conversation ran it at once and `queued` when it went behind the leader's own streaming turn, and `error` says why a brief nothing could take was noted in the lane instead |
 | `factory_loop_back` | `{ lane, stage, reason }` | Records the `loop_back` verdict: verifies the stage's `loop_to` arc and its budget, counts the arc in the ledger and opens a fresh attempt at the target stage from the commit the last settle left, all in one store write with the verdict. At `max_retries` it is refused with `budget_spent` and the gateway raises a Decision Inbox card straight away, recording no verdict for the arc that was never taken, with no extra attempt and no Arena. Answers `{ laneId, from, to, attempt, verdict, loop: { count, max }, nextBrief }` with the target brief's `{ delivered, delivery?, error? }` as `factory_advance` reports it |
-| `factory_record_artifact` | `{ lane, stage, kind, label, path?, href?, text? }` — `kind` is one of `spec`, `diff`, `log`, `screenshot`, `note` or `pr` | Records an artifact the leader itself produced or measured against the lane's current attempt, such as an Arena comparison: copies or measures it, records it against that attempt, and refuses a `path` that does not sit inside the lane's checkout (its worktree, or the group's directory when `worktree: false`) with `artifact_outside_checkout`. A tier-1 decision is recorded as a `note`. A `screenshot` artifact recorded from a local `path` with no `href` is staged once into HUI's presented-media store and its `/__hui/media/…` URL recorded as the `href` (a staging failure keeps the path alone), and the leader-conversation mirror reuses that staged item by its URL instead of staging a second copy — a ledger screenshot with no staged `href` still mirrors by staging its path. Answers `{ laneId, artifactId, kind, path?, shepherd? }`, and a `pr` artifact whose `href` is a GitHub pull request URL also makes sure the lane has its detached shepherd watcher. A recorded artifact is mirrored best-effort into the lane leader conversation's ArtifactStore under id `factory-<artifact id>` while `labs.factory` is on, once the lane has a `leaderSessionId`, and only while that conversation is under its 30-artifact cap — a later record is skipped rather than a failed call; the factory ledger stays the source of truth, and the mirror adds no field to any payload |
+| `factory_record_artifact` | `{ lane, stage, kind, label, path?, href?, text? }` — `kind` is one of `spec`, `diff`, `log`, `screenshot`, `note` or `pr` | Records an artifact the leader itself produced or measured against the lane's current attempt, such as an Arena comparison: copies or measures it, records it against that attempt, and refuses a `path` that does not sit inside the lane's checkout (its worktree, or the group's directory when `worktree: false`) with `artifact_outside_checkout`. A tier-1 decision is recorded as a `note`. A `screenshot` artifact recorded from a local `path` with no `href` is staged once into HUI's presented-media store and its `/__hui/media/…` URL recorded as the `href` (a staging failure keeps the path alone), and the leader-conversation mirror reuses that staged item by its URL instead of staging a second copy — a ledger screenshot with no staged `href` still mirrors by staging its path. Answers `{ laneId, artifactId, kind, path?, shepherd? }`, and a `pr` artifact whose `href` is a GitHub pull request URL also makes sure the lane has its detached shepherd watcher: `shepherd`, when present, is `{ ok, action: "started" | "rearmed" | "replaced" | "left_alone", watcherId?, replacedId?, reason?, error? }` (or `{ ok: false, error }`), where `replaced` with `replacedId` says an older-command watcher was stopped, dismissed and replaced with the current command. A recorded artifact is mirrored best-effort into the lane leader conversation's ArtifactStore under id `factory-<artifact id>` while `labs.factory` is on, once the lane has a `leaderSessionId`, and only while that conversation is under its 30-artifact cap — a later record is skipped rather than a failed call; the factory ledger stays the source of truth, and the mirror adds no field to any payload |
 | `factory_escalate` | `{ lane, stage, tier, title, question, whatChanged, whyBlocked, recommendation, questions?, options }` — `tier` is `2` or `3`; `whatChanged`, `whyBlocked` and `recommendation` are the required three-part brief with no hard length cap; `options` is a non-empty array of `{ id, label, description?, recommended?, preview?, previewHtml?, previewImage?, previewVideo?, previewMermaid?, action? }` with exactly one option carrying `recommended: true` and `action` one of `mark-ready` or `merge`, the GitHub write answering that option performs; `questions` is 1–8 stepped questions (`{ header, question, input, options?, multiSelect?, min?, max?, step?, unit?, placeholder? }`), kept as small as possible — ideally one. Any card whose options carry an action or `abort` takes exactly one question | Callable by the lane's leader **and** by a node subagent of the lane's current attempt: a subagent's call bubbles to the leader, which resolves it or forwards it. A tier-2 call runs an Arena (`server/factory/arena.ts`): a clear winner is applied to the lane's checkout and recorded as a note, a split raises a tier-3 card whose options carry the candidates' own proof, and an Arena that cannot run falls back to the same card. A tier-3 call raises a Decision Inbox card and moves the lane to `waiting_decision`. Answers `{ tier, winner?, artifactId?, decisionId?, laneStatus }`, with the tier-2 winner's re-entry brief reported as `nextBrief: { delivered, delivery?, error? }` |
 | `factory_dispatch` | `{ title, spec, group?, pipeline?, pool? }` — `title` at most 200 characters, `spec` at most 16000 | Writes one pending draft through the store and answers `{ ok, draftId, title, group, pipeline?, pool?, status: "pending", message }` telling the model nothing has started. It never starts a lane, a worktree or a worker; the draft appears in the Control Room's Pending drafts list (`GET /__hui/factory/state`), where the operator can review and confirm it with `POST /__hui/factory/lanes` or drop it with `POST /__hui/factory/drafts/:id/dismiss`. Refused with `factory_disabled` while Settings → Labs holds `labs.factory` off, and refused with `invalid_request` for an empty field or one over its bound |
 
@@ -2588,7 +2612,7 @@ while Settings → Labs holds `labs.factory` off, every `/__hui/factory/…` req
 | `~/.config/hui/datadog.json` | HUI | Datadog orgs for link previews: `{ version: 1, orgs: [{ name, site }] }`, mode 0600, atomic rename. Names and sites only; pup keeps the tokens. A file HUI cannot read, or with another `version`, is reported and never overwritten. See [Datadog orgs](#datadog-orgs). |
 | `~/.config/hui/usage-cache.json` | HUI | What the Usage report already counted, per time zone: `{ version: 1, store, zones: { [zone]: { writtenAt, sessions, readings, marks, claimed, recordedSpend, pullRequests, reportedCost, unplacedSpend, undatedRecords, unavailable, registeredSessions, readSessions } } }`, mode 0600, atomic rename, at most two zones. Counters, the registry snapshot they were counted from and created pull-request references; no transcript body. It is a cache: a file HUI cannot read, or one another store or another `version` wrote, is ignored and rebuilt. See [Usage reporting](#usage-reporting). |
 | `~/.config/hui/coordination.json` | HUI | The shared status board: `{ version: 1, revision, groups: { [label]: { revision, rows, revisions } }, asks }`, mode 0600. Serialized writes, atomic rename. Settled asks are capped at the newest 200 while every `open` and `answered` one is kept, so the file cannot grow with the gateway's history. The supervisor's counters sit in each session's row. See [Shared status board](#shared-status-board) and [The supervisor](#the-supervisor); `hui doctor` reports and, under `--fix`, expires asks whose session is gone or archived, drops a watch on a session that no longer exists and removes the `Heartbeat` routines a previous build gave chiefs. |
-| `~/.hui/factory/factory.json` | HUI | The Software Factory's lanes, decisions, artifacts, follow-ups, drafts and group bindings: `{ version: 1, revision, lanes, decisions, artifacts, followups, drafts, groupBindings }`, mode 0600. One transition at a time behind a queue, written through a temporary file and a rename, so an event a subscriber sees describes state already on disk. A missing file reads as empty, and an unparseable or other-version file reads as empty too but is preserved beside the fresh document the next write commits: the store renames it to `factory.json.corrupt-<timestamp>` (bounded and unique) before writing, so nothing it could not read is ever destroyed; a lane stored before visits, timing, transitions, verdicts or follow-ups existed reads with them empty. A lane keeps the `leaderSessionId` that leads it and, while its status is `paused`, the `pausedAt` the operator paused it at; a follow-up keeps the `assignedTo` and `assignedAt` of the lane it was handed to without that settling it, and a draft keeps its `pending`, `claimed` or `dismissed` status beside the newest 100 pending ones. `HUI_FACTORY_DIR` moves the whole state root. `hui doctor` reports a ledger it cannot parse or does not know the version of — and under `--fix` moves it aside the same way — a decision stored in the previous format (copied aside and rewritten into the current shape under `--fix`), a lane still in hand whose recorded worktree checkout is gone, and a Decision Inbox card still open for a lane that is closed or no longer stored. See [Software Factory](#software-factory). |
+| `~/.hui/factory/factory.json` | HUI | The Software Factory's lanes, decisions, artifacts, follow-ups, drafts and group bindings: `{ version: 1, revision, lanes, decisions, artifacts, followups, drafts, groupBindings }`, mode 0600. One transition at a time behind a queue, written through a temporary file and a rename, so an event a subscriber sees describes state already on disk. A missing file reads as empty, and an unparseable or other-version file reads as empty too but is preserved beside the fresh document the next write commits: the store renames it to `factory.json.corrupt-<timestamp>` (bounded and unique) before writing, so nothing it could not read is ever destroyed; a lane stored before visits, timing, transitions, verdicts or follow-ups existed reads with them empty. A lane keeps the `leaderSessionId` that leads it and, while its status is `paused`, the `pausedAt` the operator paused it at; a follow-up keeps the `assignedTo` and `assignedAt` of the lane it was handed to without that settling it, and a draft keeps its `pending`, `claimed` or `dismissed` status beside the newest 100 pending ones. `HUI_FACTORY_DIR` moves the whole state root. `hui doctor` reports a ledger it cannot parse or does not know the version of — and under `--fix` moves it aside the same way — a decision stored in the previous format (copied aside and rewritten into the current shape under `--fix`), a lane still in hand whose recorded worktree checkout is gone, and a Decision Inbox card still open for a lane that is closed or no longer stored. It also reports the shepherd watchers in `~/.config/hui/watchers.json` whose recorded command this build cannot run (rewritten under `--fix`) or whose pull request names no lane still in hand (record removed with only its own log, script and exit files under `--fix`), blocks an unreadable or wrong-shape watcher registry and an unusable target without rewriting them, and skips watcher repairs when `--fix` had to move the ledger or settle-guard file aside first. See [Software Factory](#software-factory). |
 | `~/.hui/factory/workers.yaml` | HUI | The factory's worker pools: `{ version: 1, pools: [{ name, workers, strategy, max_lanes_per_worker, fallback? }] }`, mode 0600, atomic rename. A missing file reads as the implicit `default` pool over `local` and the connected workers; a file that exists but does not validate is refused, never overwritten. See [Software Factory](#software-factory). |
 | `~/.hui/factory/pipelines/*.yaml` | HUI | The operator's pipeline files, read-only to the factory: each is one pipeline, snake_case on disk, overriding a built-in pipeline of the same name. A bad file is an error naming the file. Written by the operator, not by HUI. See [Software Factory](#software-factory). |
 | `~/.hui/factory/artifacts/`, `~/.hui/factory/memory/`, `~/.hui/factory/runs/` | HUI | A lane's own work data, one lane directory each: the logs, screenshots and diffs an artifact record points at, what a node learned that the next should inherit, and the Leader's brief beside each node's `report.md` and `state.yaml`. The state document keeps the artifact record, never its body. Under `HUI_FACTORY_DIR` when it is set. See [Software Factory](#software-factory). |
@@ -7536,7 +7560,7 @@ conversation stops and forgets it.
 |---|---|
 | `watcher { action: "start", purpose ≤200, command ≤4000, target? ≤500, outcome? ≤200, keepRunning? }` | Records the watcher against the calling session and starts it in the session's working directory. `target` must be an http(s) URL when present; `keepRunning` must be a boolean. Returns the `Watcher` view. At most 10 watchers per conversation, settled ones included |
 | `watcher { action: "list" }` | `{ watchers: Watcher[] }` of the calling session, newest first |
-| `watcher { action: "stop", id }` | Signals the watcher's process group (`SIGTERM`, `SIGKILL` after 2s), records `stopped` (also when the shell recorded 143 or 137 as it died) and returns the view. A settled watcher is returned unchanged |
+| `watcher { action: "stop", id }` | Signals the watcher's process group (`SIGTERM`, `SIGKILL` after 2s), records `stopped` (also when the shell recorded 143 or 137 as it died) and returns the view. A watcher that recorded an exit keeps that outcome. A `keepRunning` watcher whose process is gone and that recorded no exit status is recorded `stopped` as well, even right after it started or while it waits out a retry, so nothing starts it again |
 | `watcher { action: "restart", id }` | Runs the recorded command again after clearing the exit record; refused while the watcher is running, and when a non-empty `command`, `purpose`, `target` or `outcome` or a true `keepRunning` is passed |
 | `watcher { action: "dismiss", id }` | Removes a settled watcher, its log and its exit record, like the operator's `DELETE`; returns `{ id, status: "dismissed" }`. Refused while the watcher is running |
 | `watcher { action: "log", id, lines? }` | `{ id, lines, truncated }`: at most `lines` (default 100, max 400) from the end of the log, reading at most 256 KiB |
@@ -7577,8 +7601,11 @@ Removes a settled watcher, its log and its exit record; returns `{ watchers }`
 The session snapshot/SSE `snapshot` event carries an optional `watchers: Watcher[]`
 (omitted when empty). The view is `{ id, purpose, target, outcome, command,
 logPath, state, pid, exitCode?, startedAt, endedAt?, lastLine, liveness?,
-keepRunning? }`; `state` is `running`, `done`, `failed`, `stopped` or `dead`, and
-`liveness: "unconfirmed"` qualifies a running one. The registry is
+keepRunning? }`; `state` is `running`, `done`, `failed`, `stopped` or `dead`.
+`liveness: "unconfirmed"` qualifies a running watcher HUI could not check;
+`liveness: "failing"` marks a `keepRunning` watcher whose launches keep ending
+at once, whether its process is just gone awaiting a retry or it has been
+relaunched and may fail again. The registry is
 `~/.config/hui/watchers.json` (records carry `keepRunning: true` when set);
 logs and exit records live under `~/.config/hui/watchers/`. State is derived on
 read and on the gateway's poll, which re-emits the session snapshot when a
@@ -7594,9 +7621,19 @@ themselves. `stop` still ends what a failed check could not rule out, and
 A `keepRunning` watcher read `dead` on a poll, the first of which runs ten
 seconds after the gateway starts, starts again in place with a new PID and
 start time once its death is proven, then its log gets `[HUI] Started again at
-<time>: its processes were gone with no exit status.` `done`, `failed` and
-`stopped` watchers, and one whose working directory is gone, are left as they
-are.
+<time>: its processes were gone with no exit status.` The first relaunch after
+a launch that exited within 15 seconds of starting is immediate; after a second
+consecutive such instant exit the wait before the next relaunch doubles from one
+poll interval (10 seconds) each time, capped at 5 minutes, and a launch that
+lasts at least 15 seconds resets the count. This retry state is in memory only,
+never persisted in `watchers.json`; while a retry is waiting, the poll neither
+relaunches the watcher nor reports or announces a settle, and its view carries
+`liveness: "failing"` on the card (`Failing · restarting`) so a crash loop does
+not read as running. `done`, `failed` and `stopped` watchers, and one whose
+working directory is gone, are left as they are. On a poll, a watcher's log file
+larger than 256 KiB is rewritten in place at the same path (never renamed, since
+the running process appends to that inode) keeping its last half plus one line
+saying the log was trimmed; `watcher log` still reads a bounded 256 KiB tail.
 
 ### Secret requests
 

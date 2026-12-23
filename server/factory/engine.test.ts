@@ -34,6 +34,7 @@ import {
 } from "./engine.ts";
 import { attemptOutputDir, composeNodeBrief, laneSpecPath } from "./leader.ts";
 import { appendMemoryNotes } from "./memory.ts";
+import { onPullRequestMerged } from "./shepherd.ts";
 import type { FactoryGitHubPort, FactoryGitHubActionResult } from "./github-actions.ts";
 import { stagePresentedMedia, type PresentedMedia } from "../agent-tools/presented-media.ts";
 import { collectFollowups } from "./followups.ts";
@@ -2735,6 +2736,94 @@ test("closing a lane behind the dirty guard refuses, raises one card and removes
   await assert.rejects(() => h.engine.closeLane("missing", {}), /Unknown factory lane/u);
 });
 
+test("closing a lane stops and dismisses its shepherd watcher; a failed dismissal notes it and never fails the close", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  const dismissCalls: Array<{ laneId: string; sessionId: string; prUrl: string }> = [];
+  h.shepherdPort.dismiss = async ({ lane: called, sessionId, prUrl }) => {
+    dismissCalls.push({ laneId: called.id, sessionId, prUrl });
+    return { ok: true };
+  };
+  const closed = await h.engine.closeLane(lane.id, {});
+  assert.equal(closed.kind, "closed");
+  assert.deepEqual(dismissCalls, [{ laneId: lane.id, sessionId: leaderOf(lane), prUrl: PR_URL }]);
+
+  const h2 = await setup();
+  const second = await startLane(h2, { worktree: false });
+  await h2.store.recordArtifact({ laneId: second.id, kind: "pr", label: "Pull request", href: PR_URL });
+  h2.shepherdPort.dismiss = async () => ({ ok: false, error: "the watcher service refused the stop" });
+  const closed2 = await h2.engine.closeLane(second.id, {});
+  assert.equal(closed2.kind, "closed");
+  assert.equal(closed2.lane.status, "closed");
+  const state2 = await h2.store.read();
+  const note = state2.artifacts.find((artifact) => artifact.kind === "note" && artifact.label === "Shepherd watcher left running");
+  assert.ok(note, "a watcher that could not be dismissed is recorded as a lane note");
+  assert.match(note!.content ?? "", /left running/u);
+  assert.match(note!.content ?? "", /refused the stop/u);
+  assert.ok((note!.content ?? "").includes(PR_URL));
+
+  const h3 = await setup();
+  const noPr = await startLane(h3, { worktree: false });
+  const noPrCalls: string[] = [];
+  h3.shepherdPort.dismiss = async ({ lane: called }) => { noPrCalls.push(called.id); return { ok: true }; };
+  await h3.engine.closeLane(noPr.id, {});
+  assert.deepEqual(noPrCalls, [], "a lane with no recorded pull request dismisses nothing");
+
+  const h4 = await setup();
+  const noPort = await startLane(h4, { worktree: false });
+  await h4.store.recordArtifact({ laneId: noPort.id, kind: "pr", label: "Pull request", href: PR_URL });
+  delete h4.shepherdPort.dismiss;
+  const closedNoPort = await h4.engine.closeLane(noPort.id, {});
+  assert.equal(closedNoPort.kind, "closed", "a lane with no dismiss port still closes");
+});
+
+test("aborting from a card stops and dismisses the lane's shepherd watcher", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  const card = await h.store.escalate({ laneId: lane.id, reason: "Stop this lane." });
+  const dismissCalls: Array<{ laneId: string; sessionId: string; prUrl: string }> = [];
+  h.shepherdPort.dismiss = async ({ lane: called, sessionId, prUrl }) => {
+    dismissCalls.push({ laneId: called.id, sessionId, prUrl });
+    return { ok: true };
+  };
+  const answered = await h.engine.answerDecision(card.id, { optionId: "abort" });
+  assert.equal(answered.lane.status, "closed");
+  assert.deepEqual(dismissCalls, [{ laneId: lane.id, sessionId: leaderOf(lane), prUrl: PR_URL }]);
+});
+
+test("a stage that completes the lane dismisses its shepherd watcher, while an ordinary advance leaves it running", async () => {
+  const h = await setup();
+  await h.writePipeline("two-step", [
+    "name: two-step",
+    "worktree: false",
+    "stages:",
+    "  - id: plan",
+    "    skill: factory-plan",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "",
+  ].join("\n"));
+  const lane = await startLane(h, { pipeline: "two-step" });
+  const leader = leaderOf(lane);
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  const dismissCalls: string[] = [];
+  h.shepherdPort.dismiss = async ({ lane: called, sessionId, prUrl }) => {
+    dismissCalls.push(`${called.id}|${sessionId}|${prUrl}`);
+    return { ok: true };
+  };
+  const advanced = await h.engine.advanceStage(leader, { lane: lane.id, stage: "plan", reason: "Plan is ready." });
+  assert.equal(advanced.ok, true);
+  assert.equal((await h.store.read()).lanes[0]!.status, "running");
+  assert.equal(dismissCalls.length, 0, "an ordinary advance keeps the lane and its watcher");
+
+  const completed = await h.engine.advanceStage(leader, { lane: lane.id, stage: "implement", reason: "Implemented and done." });
+  assert.equal(completed.ok, true);
+  assert.equal((await h.store.read()).lanes[0]!.status, "completed");
+  assert.deepEqual(dismissCalls, [`${lane.id}|${leader}|${PR_URL}`], "the completed lane dismisses its shepherd watcher");
+});
+
 test("closing a lane archives its leader conversation, and an archive that fails still closes it", async () => {
   // A close commits the ledger first, then archives the leader conversation in the session registry.
   const h = await setup();
@@ -3178,6 +3267,109 @@ test("answering an escalation card with abort closes the lane under the same wor
   assert.match(leftNote.content ?? "", /Could not delete branch/u);
 });
 
+test("answering force on the close-guard card closes the lane with force, removes the checkout and returns the closed lane", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const checkout = lane.worktree!;
+  h.worktrees.setInspect({
+    path: checkout.path,
+    branch: checkout.branch,
+    repository: checkout.repository,
+    dirty: true,
+    changedFiles: ["src/login.ts"],
+    unpushedCommits: 0,
+    risks: ["dirty"],
+  });
+  const risk = await h.engine.closeLane(lane.id, {});
+  assert.equal(risk.kind, "risk");
+  const state = await h.store.read();
+  const card = state.decisions.find((decision) => decision.laneId === lane.id && decision.impact.headline === "Lane worktree has work to lose")!;
+  assert.ok(card);
+  assert.deepEqual(card.options.map((option) => option.id), ["keep", "force"]);
+  const promptsBefore = h.prompts.length;
+  const answered = await h.engine.answerDecision(card.id, { optionId: "force" });
+  assert.equal(answered.decision.status, "answered");
+  assert.equal(answered.decision.answer?.optionId, "force");
+  assert.equal(answered.lane.status, "closed");
+  assert.ok(answered.lane.closedAt);
+  assert.equal(answered.delivery, undefined, "a closed lane is told nothing");
+  assert.equal(h.prompts.length, promptsBefore);
+  assert.equal(h.removed.length, 1);
+  assert.equal(h.removed[0]!.force, true);
+  assert.equal(h.removed[0]!.path, checkout.path);
+  assert.equal(h.removed[0]!.keepBranch, true, "a lane that opened no pull request keeps its branch");
+  const after = await h.store.read();
+  assert.equal(after.decisions.find((decision) => decision.id === card.id)!.status, "answered");
+  assert.equal(after.lanes.find((each) => each.id === lane.id)!.status, "closed");
+});
+
+test("answering keep on the close-guard card leaves the lane open and behaves as before", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const checkout = lane.worktree!;
+  h.worktrees.setInspect({
+    path: checkout.path,
+    branch: checkout.branch,
+    repository: checkout.repository,
+    dirty: true,
+    changedFiles: ["src/login.ts"],
+    unpushedCommits: 0,
+    risks: ["dirty"],
+  });
+  await h.engine.closeLane(lane.id, {});
+  const state = await h.store.read();
+  const card = state.decisions.find((decision) => decision.laneId === lane.id && decision.impact.headline === "Lane worktree has work to lose")!;
+  const promptsBefore = h.prompts.length;
+  const answered = await h.engine.answerDecision(card.id, { optionId: "keep" });
+  assert.equal(answered.decision.status, "answered");
+  assert.equal(answered.decision.answer?.optionId, "keep");
+  assert.notEqual(answered.lane.status, "closed");
+  assert.equal(answered.lane.status, "running");
+  assert.equal(answered.delivery?.delivered, true, "the lane resumes as before");
+  assert.equal(h.prompts.length, promptsBefore + 1);
+  assert.equal(h.removed.length, 0);
+});
+
+test("answering force on the merged-cleanup card closes the lane with force and removes its checkout", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const checkout = lane.worktree!;
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  h.worktrees.setInspect({
+    path: checkout.path,
+    branch: checkout.branch,
+    repository: checkout.repository,
+    dirty: true,
+    changedFiles: ["src/login.ts"],
+    unpushedCommits: 0,
+    risks: ["dirty"],
+  });
+  const refused = await onPullRequestMerged({
+    laneId: lane.id,
+    store: h.store,
+    close: (id, options) => h.engine.closeLane(id, options),
+    cleanup: h.worktrees,
+    raise: (input) => h.store.raiseDecision(input),
+  });
+  assert.equal(refused.kind, "refused");
+  const state = await h.store.read();
+  const card = state.decisions.find((decision) => decision.laneId === lane.id && decision.impact.headline === "Merged lane worktree has work to lose")!;
+  assert.ok(card);
+  assert.deepEqual(card.options.map((option) => option.id), ["keep", "force"]);
+  const promptsBefore = h.prompts.length;
+  const answered = await h.engine.answerDecision(card.id, { optionId: "force" });
+  assert.equal(answered.decision.status, "answered");
+  assert.equal(answered.decision.answer?.optionId, "force");
+  assert.equal(answered.lane.status, "closed");
+  assert.equal(answered.delivery, undefined);
+  assert.equal(h.prompts.length, promptsBefore);
+  assert.equal(h.removed.length, 1);
+  assert.equal(h.removed[0]!.force, true);
+  assert.equal(h.removed[0]!.path, checkout.path);
+  assert.equal(h.removed[0]!.keepBranch, undefined, "a lane that opened a pull request deletes its branch");
+  assert.equal((await h.store.read()).decisions.find((decision) => decision.id === card.id)!.status, "answered");
+});
+
 test("a padded abort option is the store's unknown-option refusal, never the close guard", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: undefined });
@@ -3245,6 +3437,36 @@ test("start() recovers lanes and stop() stops cleanly", async () => {
   assert.equal(h.prompts.length, promptsBefore + 1);
   h.engine.stop();
   h.engine.stop();
+});
+
+test("start() ensures the shepherd watcher for an open lane with a recorded pull request and not for a closed one", async () => {
+  const h = await setup();
+  const open = await startLane(h, { worktree: false });
+  h.sessions.liveIds.add(leaderOf(open));
+  await h.store.recordArtifact({ laneId: open.id, kind: "pr", label: "Pull request", href: PR_URL });
+  const closedLane = await startLane(h, { worktree: false });
+  await h.store.recordArtifact({ laneId: closedLane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  await h.engine.closeLane(closedLane.id, {});
+  h.shepherdCalls.length = 0;
+  await h.engine.start();
+  assert.deepEqual(h.shepherdCalls, [{ laneId: open.id, sessionId: leaderOf(open), prUrl: PR_URL }]);
+  await h.engine.start();
+  assert.deepEqual(h.shepherdCalls, [
+    { laneId: open.id, sessionId: leaderOf(open), prUrl: PR_URL },
+    { laneId: open.id, sessionId: leaderOf(open), prUrl: PR_URL },
+  ], "the idempotent ensure runs for each lane still in hand on every start");
+});
+
+test("start({ rearmWatchers: false }) recovers lanes but is not allowed to re-arm shepherd watchers", async () => {
+  const h = await setup();
+  const open = await startLane(h, { worktree: false });
+  await h.store.recordArtifact({ laneId: open.id, kind: "pr", label: "Pull request", href: PR_URL });
+  h.shepherdCalls.length = 0;
+  const recovered = await h.engine.start({ rearmWatchers: false });
+  assert.deepEqual(recovered, [{ laneId: open.id, action: "re-entered" }], "recovery still runs");
+  assert.deepEqual(h.shepherdCalls, [], "the ensure port is not called when the watcher registry could not load");
+  await h.engine.start();
+  assert.deepEqual(h.shepherdCalls, [{ laneId: open.id, sessionId: leaderOf(open), prUrl: PR_URL }], "the default re-arms");
 });
 
 test("while labs.factory is off the engine recovers nothing and touches no lane", async () => {
@@ -3525,7 +3747,7 @@ async function raisePullRequestCard(
   });
 }
 
-test("answering a merge card merges the lane's pull request and sends no stage brief", async () => {
+test("answering a merge card merges the lane's pull request, closes the lane at once and sends no stage brief", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: false });
   await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
@@ -3538,14 +3760,146 @@ test("answering a merge card merges the lane's pull request and sends no stage b
     action: "merge", ok: true, prUrl: PR_URL, pullRequest: "acme/widgets#42", state: "MERGED", draft: false, merged: true,
   });
   assert.equal(answered.decision.status, "answered");
-  assert.equal(answered.lane.status, "running");
+  assert.equal(answered.lane.status, "closed", "the gateway closes the lane it merged, without waiting for its watcher");
+  assert.ok(answered.lane.closedAt);
   assert.equal(answered.delivery?.delivered, false, "no stage brief is delivered for a merged pull request");
-  assert.match(answered.delivery?.error ?? "", /merged: the lane closes when its shepherd watcher reports the merge/u);
+  assert.match(answered.delivery?.error ?? "", /gateway closed the lane/u);
+  assert.doesNotMatch(answered.delivery?.error ?? "", /shepherd watcher/u);
   assert.equal(h.prompts.length, promptsBefore, "the leader conversation is told nothing about a done lane");
-  const note = (await h.store.read()).artifacts.find((each) => each.kind === "note" && each.label === "Merged acme/widgets#42 on GitHub");
+  const state = await h.store.read();
+  const note = state.artifacts.find((each) => each.kind === "note" && each.label === "Merged acme/widgets#42 on GitHub");
   assert.ok(note, "the action's outcome is kept in the lane");
   assert.match(note!.content ?? "", /approve-merge/u);
   assert.match(note!.content ?? "", /GitHub reports MERGED/u);
+  assert.match(note!.content ?? "", /gateway closed the lane/u);
+  assert.equal(state.artifacts.filter((each) => each.kind === "note" && each.label === "Merged acme/widgets#42 on GitHub").length, 1, "one note per answer");
+});
+
+test("a merge the gateway performed settles through the merged port once, closes the lane and removes its checkout", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  const card = await raisePullRequestCard(h, lane, "merge");
+  const mergedCalls: string[] = [];
+  h.shepherdPort.merged = async ({ laneId }) => {
+    mergedCalls.push(laneId);
+    const result = await onPullRequestMerged({
+      laneId,
+      store: h.store,
+      close: (id, options) => h.engine.closeLane(id, options),
+      cleanup: h.worktrees,
+      raise: (input) => h.store.raiseDecision(input),
+    });
+    if (result.kind === "closed") {
+      return {
+        kind: "closed",
+        laneId,
+        ...(result.cleanup !== undefined
+          ? { cleanup: { removed: result.cleanup.removed, ...(result.cleanup.error !== undefined ? { error: result.cleanup.error } : {}) } }
+          : {}),
+      };
+    }
+    if (result.kind === "refused") {
+      return {
+        kind: "refused",
+        laneId,
+        reason: result.reason,
+        ...(result.decisionId !== undefined ? { decisionId: result.decisionId } : {}),
+        ...(result.card !== undefined ? { card: result.card } : {}),
+      };
+    }
+    return { kind: "skipped", laneId, reason: result.reason };
+  };
+  const promptsBefore = h.prompts.length;
+  const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
+  assert.deepEqual(mergedCalls, [lane.id], "the merged settle runs once for the answered merge");
+  assert.equal(answered.action?.ok, true);
+  assert.equal(answered.action?.merged, true, "the action outcome keeps its shape");
+  assert.equal(answered.lane.status, "closed");
+  assert.equal(h.prompts.length, promptsBefore);
+  assert.equal(h.removed.length, 1, "the merged cleanup removes the checkout once");
+  assert.equal(h.removed[0]!.force, false);
+  assert.equal(h.removed[0]!.keepBranch, undefined, "a lane that opened a pull request deletes its branch");
+  assert.equal(answered.delivery?.delivered, false);
+  assert.match(answered.delivery?.error ?? "", /gateway closed the lane and removed its checkout/u);
+  assert.doesNotMatch(answered.delivery?.error ?? "", /shepherd watcher/u);
+  const state = await h.store.read();
+  const notes = state.artifacts.filter((each) => each.kind === "note" && each.label === "Merged acme/widgets#42 on GitHub");
+  assert.equal(notes.length, 1, "one note per answer");
+  assert.match(notes[0]!.content ?? "", /gateway closed the lane/u);
+  assert.doesNotMatch(notes[0]!.content ?? "", /shepherd watcher/u);
+});
+
+test("a merged cleanup the dirty guard refuses keeps the lane open on its cleanup card and the note names it", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const worktree = lane.worktree!;
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  const card = await raisePullRequestCard(h, lane, "merge");
+  h.worktrees.setInspect({
+    path: worktree.path,
+    branch: worktree.branch,
+    repository: worktree.repository,
+    dirty: true,
+    changedFiles: ["src/login.ts"],
+    unpushedCommits: 0,
+    risks: ["dirty"],
+  });
+  const mergedCalls: string[] = [];
+  h.shepherdPort.merged = async ({ laneId }) => {
+    mergedCalls.push(laneId);
+    const result = await onPullRequestMerged({
+      laneId,
+      store: h.store,
+      close: (id, options) => h.engine.closeLane(id, options),
+      cleanup: h.worktrees,
+      raise: (input) => h.store.raiseDecision(input),
+    });
+    if (result.kind === "closed") {
+      return {
+        kind: "closed",
+        laneId,
+        ...(result.cleanup !== undefined
+          ? { cleanup: { removed: result.cleanup.removed, ...(result.cleanup.error !== undefined ? { error: result.cleanup.error } : {}) } }
+          : {}),
+      };
+    }
+    if (result.kind === "refused") {
+      return {
+        kind: "refused",
+        laneId,
+        reason: result.reason,
+        ...(result.decisionId !== undefined ? { decisionId: result.decisionId } : {}),
+        ...(result.card !== undefined ? { card: result.card } : {}),
+      };
+    }
+    return { kind: "skipped", laneId, reason: result.reason };
+  };
+  const promptsBefore = h.prompts.length;
+  const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
+  assert.deepEqual(mergedCalls, [lane.id]);
+  assert.equal(answered.action?.ok, true);
+  assert.equal(answered.action?.merged, true);
+  assert.notEqual(answered.lane.status, "closed", "the lane stays open when the merged cleanup refuses");
+  assert.equal(answered.lane.closedAt, undefined);
+  assert.equal(h.removed.length, 0, "nothing was removed");
+  assert.equal(h.prompts.length, promptsBefore, "no stage brief is sent for the merged lane");
+  assert.equal(answered.delivery?.delivered, false);
+  const state = await h.store.read();
+  const cleanupCard = state.decisions.find((decision) => decision.laneId === lane.id && decision.impact.headline === "Merged lane worktree has work to lose");
+  assert.ok(cleanupCard, "the merged cleanup card is raised");
+  assert.equal(cleanupCard!.kind, "escalation");
+  assert.ok(cleanupCard!.options.some((option) => option.id === "keep"));
+  assert.ok(cleanupCard!.options.some((option) => option.id === "force"));
+  assert.equal(answered.lane.waitingDecisionId, cleanupCard!.id);
+  assert.match(answered.delivery?.error ?? "", /Merged lane worktree has work to lose/u);
+  assert.match(answered.delivery?.error ?? "", /uncommitted change/u);
+  assert.ok((answered.delivery?.error ?? "").includes(cleanupCard!.id));
+  const notes = state.artifacts.filter((each) => each.kind === "note" && each.label === "Merged acme/widgets#42 on GitHub");
+  assert.equal(notes.length, 1);
+  assert.match(notes[0]!.content ?? "", /Merged lane worktree has work to lose/u);
+  assert.match(notes[0]!.content ?? "", /uncommitted change/u);
+  assert.doesNotMatch(notes[0]!.content ?? "", /shepherd watcher/u);
 });
 
 test("answering a mark-ready card marks it ready and still briefs the leader", async () => {
@@ -3584,6 +3938,41 @@ test("a refused GitHub write is reported and noted, and the lane resumes as usua
   const note = (await h.store.read()).artifacts.find((each) => each.kind === "note" && each.label === "GitHub action did not go through: merge");
   assert.ok(note);
   assert.match(note!.content ?? "", /base branch policy prohibits the merge/u);
+});
+
+test("the brief after a refused merge card tells the leader the GitHub action did not go through with GitHub's words", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  const card = await raisePullRequestCard(h, lane, "merge");
+  const error = "X Pull request acme/widgets#42 is not mergeable: the merge commit cannot be cleanly created";
+  h.githubResult.value = { ok: false, error, state: "OPEN", draft: false, merged: false };
+  const promptsBefore = h.prompts.length;
+
+  const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
+  assert.equal(answered.action?.ok, false);
+  assert.equal(answered.delivery?.delivered, true);
+  assert.equal(h.prompts.length, promptsBefore + 1);
+  const prompt = h.prompts[h.prompts.length - 1]!;
+  assert.match(prompt.text, /## Operator's answer to decision /u);
+  assert.match(prompt.text, /Operator's answer: option Approve and merge \(approve-merge\)/u);
+  assert.ok(prompt.text.includes(`GitHub action did not go through: ${error}`), "the brief carries GitHub's words verbatim");
+});
+
+test("the brief after a mark-ready card tells the leader the gateway marked the pull request ready", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  const card = await raisePullRequestCard(h, lane, "mark-ready");
+  h.githubResult.value = { ok: true, state: "OPEN", draft: false, merged: false };
+  const promptsBefore = h.prompts.length;
+
+  const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
+  assert.equal(answered.action?.ok, true);
+  assert.equal(answered.delivery?.delivered, true);
+  assert.equal(h.prompts.length, promptsBefore + 1);
+  const prompt = h.prompts[h.prompts.length - 1]!;
+  assert.ok(prompt.text.includes("GitHub action: the gateway marked acme/widgets#42 ready for review on GitHub."));
 });
 
 test("a GitHub port that throws is reported as a failed action, never a failed answer", async () => {
@@ -3657,9 +4046,12 @@ test("a card without a GitHub action runs nothing, and a lane with no pull reque
     impact: { headline: "Use the helper?", detail: "Two shapes are defensible." },
     options: [{ id: "retry", label: "Retry the stage", recommended: true }],
   });
+  const promptsBefore = h.prompts.length;
   const answeredPlain = await h.engine.answerDecision(plain.id, { optionId: "retry" });
   assert.equal(h.githubCalls.length, 0, "an option with no action never reaches GitHub");
   assert.equal(answeredPlain.action, undefined);
+  assert.equal(h.prompts.length, promptsBefore + 1);
+  assert.equal(h.prompts[h.prompts.length - 1]!.text.includes("GitHub action"), false, "no GitHub action line without an action");
 
   const card = await raisePullRequestCard(h, lane, "merge");
   const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
@@ -3669,6 +4061,19 @@ test("a card without a GitHub action runs nothing, and a lane with no pull reque
   const note = (await h.store.read()).artifacts.find((each) => each.kind === "note" && each.label === "GitHub action did not go through: merge");
   assert.ok(note);
   assert.match(note!.content ?? "", /no pull request recorded/u);
+  const prompt = h.prompts[h.prompts.length - 1]!;
+  assert.ok(prompt.text.includes("GitHub action did not go through: The lane has no pull request recorded, so there was nothing to do on GitHub."));
+});
+
+test("a card answered with no GitHub action carries no GitHub action line in the brief", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const card = await h.store.escalate({ laneId: lane.id, reason: "Need a call." });
+  const answered = await h.engine.answerDecision(card.id, { optionId: "retry" });
+  assert.equal(answered.delivery?.delivered, true);
+  const prompt = h.prompts[h.prompts.length - 1]!;
+  assert.match(prompt.text, /## Operator's answer to decision /u);
+  assert.equal(prompt.text.includes("GitHub action"), false);
 });
 
 test("a card answered while the lane is paused still runs its GitHub action and leaves the lane paused", async () => {
@@ -3756,4 +4161,171 @@ test("advancing out of factory-pr requires a GitHub PR URL and auto-records the 
   assert.equal(prArtifact!.label, "DaniFdz/hui#782");
   assert.equal(h.shepherdCalls.length, 1);
   assert.equal(h.shepherdCalls[0]!.prUrl, "https://github.com/DaniFdz/hui/pull/782");
+});
+
+test("a leader-raised escalation card that happens to offer force is delivered, not treated as the close guard", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const worktree = lane.worktree!;
+  h.worktrees.setInspect({
+    path: worktree.path,
+    branch: worktree.branch,
+    repository: worktree.repository,
+    dirty: true,
+    changedFiles: ["src/login.ts"],
+    unpushedCommits: 0,
+    risks: ["dirty"],
+  });
+  const card = await h.store.raiseDecision({
+    laneId: lane.id,
+    stageId: "plan",
+    kind: "escalation",
+    priority: 10,
+    impact: { headline: "Retry budget is spent", detail: "The leader cannot decide how to continue." },
+    options: [
+      { id: "keep", label: "Keep waiting", recommended: true },
+      { id: "force", label: "Force another attempt" },
+    ],
+    whatChanged: "The leader could not settle its attempt.",
+    whyBlocked: "The retry budget is spent.",
+    recommendation: "Keep waiting for the operator.",
+  });
+  const promptsBefore = h.prompts.length;
+  const answered = await h.engine.answerDecision(card.id, { optionId: "force" });
+  assert.equal(answered.decision.status, "answered");
+  assert.equal(answered.decision.answer?.optionId, "force");
+  assert.equal(answered.lane.status, "running", "the lane stays open");
+  assert.equal(answered.lane.closedAt, undefined);
+  assert.equal(h.removed.length, 0, "nothing was removed");
+  assert.equal(h.prompts.length, promptsBefore + 1, "the answer is delivered to the leader as before");
+  assert.match(h.prompts[h.prompts.length - 1]!.text, /option Force another attempt \(force\)/u);
+});
+
+test("a refused merged settle dismisses the lane's shepherd watcher and a second settle raises no second card", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const worktree = lane.worktree!;
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  const card = await raisePullRequestCard(h, lane, "merge");
+  h.worktrees.setInspect({
+    path: worktree.path,
+    branch: worktree.branch,
+    repository: worktree.repository,
+    dirty: true,
+    changedFiles: ["src/login.ts"],
+    unpushedCommits: 0,
+    risks: ["dirty"],
+  });
+  const dismissCalls: string[] = [];
+  h.shepherdPort.dismiss = async ({ lane: called, sessionId, prUrl }) => {
+    dismissCalls.push(`${called.id}|${sessionId}|${prUrl}`);
+    return { ok: true };
+  };
+  const settle = async () => {
+    const result = await onPullRequestMerged({
+      laneId: lane.id,
+      store: h.store,
+      close: (id, options) => h.engine.closeLane(id, options),
+      cleanup: h.worktrees,
+      raise: (input) => h.store.raiseDecision(input),
+    });
+    if (result.kind === "closed") return { kind: "closed" as const, laneId: lane.id };
+    if (result.kind === "refused") {
+      return {
+        kind: "refused" as const,
+        laneId: lane.id,
+        reason: result.reason,
+        ...(result.decisionId !== undefined ? { decisionId: result.decisionId } : {}),
+        ...(result.card !== undefined ? { card: result.card } : {}),
+      };
+    }
+    return { kind: "skipped" as const, laneId: lane.id, reason: result.reason };
+  };
+  h.shepherdPort.merged = async () => settle();
+  const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
+  assert.notEqual(answered.lane.status, "closed", "the lane stays open on its cleanup card");
+  assert.deepEqual(dismissCalls, [`${lane.id}|${leaderOf(lane)}|${PR_URL}`], "the merged settle dismisses the watcher even when the lane stays open");
+  const state = await h.store.read();
+  const cleanupCards = state.decisions.filter(
+    (decision) => decision.laneId === lane.id && decision.status === "open" && decision.impact.headline === "Merged lane worktree has work to lose",
+  );
+  assert.equal(cleanupCards.length, 1);
+  assert.equal(answered.lane.waitingDecisionId, cleanupCards[0]!.id);
+
+  // The watcher exits 0 afterwards and settles the lane a second time: no second card is raised.
+  const second = await h.shepherdPort.merged({ laneId: lane.id });
+  assert.equal(second.kind, "refused");
+  if (second.kind === "refused") assert.equal(second.decisionId, cleanupCards[0]!.id);
+  const after = await h.store.read();
+  assert.equal(
+    after.decisions.filter((decision) => decision.laneId === lane.id && decision.impact.headline === "Merged lane worktree has work to lose").length,
+    1,
+    "only one merged cleanup card is ever raised for the lane",
+  );
+  assert.equal(after.lanes.find((each) => each.id === lane.id)!.waitingDecisionId, cleanupCards[0]!.id);
+});
+
+test("closing a lane dismisses the shepherd watcher of every pull request URL it recorded", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const secondPrUrl = "https://github.com/acme/widgets/pull/43";
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "First", href: PR_URL });
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Second", href: secondPrUrl });
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Duplicate", href: PR_URL });
+  const calls: string[] = [];
+  h.shepherdPort.dismiss = async ({ prUrl }) => { calls.push(prUrl); return { ok: true }; };
+  const closed = await h.engine.closeLane(lane.id, {});
+  assert.equal(closed.kind, "closed");
+  assert.deepEqual(calls, [PR_URL, secondPrUrl], "each distinct pull request URL is dismissed once");
+});
+
+test("a merge whose checkout cleanup fails says the checkout was left behind and notes it", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const checkout = lane.worktree!;
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  const card = await raisePullRequestCard(h, lane, "merge");
+  h.worktrees.setRemoveError(new Error("Could not delete branch"));
+  const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
+  assert.equal(answered.lane.status, "closed");
+  assert.match(answered.delivery?.error ?? "", /closed the lane but left its checkout behind/u);
+  assert.match(answered.delivery?.error ?? "", /Could not delete branch/u);
+  assert.doesNotMatch(answered.delivery?.error ?? "", /removed its checkout/u);
+  const state = await h.store.read();
+  const cleanupNote = state.artifacts.find((artifact) => artifact.laneId === lane.id && artifact.kind === "note" && artifact.label === "Lane worktree left behind");
+  assert.ok(cleanupNote, "the failed cleanup is recorded as a lane note");
+  assert.ok((cleanupNote!.content ?? "").includes(checkout.path), "the note names the checkout it left behind");
+  assert.match(cleanupNote!.content ?? "", /Could not delete branch/u);
+  const actionNote = state.artifacts.find((artifact) => artifact.label === "Merged acme/widgets#42 on GitHub");
+  assert.match(actionNote!.content ?? "", /left its checkout behind/u);
+});
+
+test("a merge settled without a merged port names the close guard's card when the dirty checkout refuses it", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: undefined });
+  const worktree = lane.worktree!;
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  const card = await raisePullRequestCard(h, lane, "merge");
+  h.worktrees.setInspect({
+    path: worktree.path,
+    branch: worktree.branch,
+    repository: worktree.repository,
+    dirty: true,
+    changedFiles: ["src/login.ts"],
+    unpushedCommits: 0,
+    risks: ["dirty"],
+  });
+  const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
+  assert.notEqual(answered.lane.status, "closed");
+  assert.equal(h.removed.length, 0);
+  assert.match(answered.delivery?.error ?? "", /"Lane worktree has work to lose"/u);
+  assert.doesNotMatch(answered.delivery?.error ?? "", /Merged lane worktree has work to lose/u);
+  const state = await h.store.read();
+  const guardCard = state.decisions.find(
+    (decision) => decision.laneId === lane.id && decision.status === "open" && decision.impact.headline === "Lane worktree has work to lose",
+  );
+  assert.ok(guardCard, "the guarded close raised its own card");
+  assert.ok((answered.delivery?.error ?? "").includes(guardCard!.id), "the sentence names the card that was actually raised");
+  const actionNote = state.artifacts.find((artifact) => artifact.label === "Merged acme/widgets#42 on GitHub");
+  assert.match(actionNote!.content ?? "", /"Lane worktree has work to lose"/u);
 });

@@ -130,7 +130,7 @@ import { createFactoryChief, FACTORY_CHIEF_TITLE } from "./factory/chief.ts";
 import { appendMemoryNotes } from "./factory/memory.ts";
 import { createFactoryRoutes } from "./routes/factory.ts";
 import type { FactoryWorkerView } from "./factory/worker-pools.ts";
-import { createFactoryEngine, whenFactoryPreviewEnabled, type FactoryEngine, type FactoryGitPort, type FactorySessionPort, type FactoryShepherdPort, type FactoryWorktreePort } from "./factory/engine.ts";
+import { createFactoryEngine, whenFactoryPreviewEnabled, type FactoryEngine, type FactoryGitPort, type FactoryMergedLaneOutcome, type FactorySessionPort, type FactoryShepherdPort, type FactoryWorktreePort } from "./factory/engine.ts";
 import { sessionAtWork } from "./factory/work-state.ts";
 import { factoryLaneRoleOf, factoryLeaderSection, laneSpecPath } from "./factory/leader.ts";
 import { createLaneWorktree, inspectLaneWorktree, removeLaneWorktree } from "./factory/worktrees.ts";
@@ -138,7 +138,7 @@ import { compileDraftSpec } from "./factory/draft-spec.ts";
 import { FactoryNotFoundError } from "./factory/state-machine.ts";
 import { DEFAULT_ARENA_RUBRIC, createFactoryArena } from "./factory/arena.ts";
 import type { ArenaCandidateBrief, ArenaCandidateReport, ArenaGitPort } from "./factory/arena.ts";
-import { ensureShepherdWatcher, laneWithPullRequest, onPullRequestClosed, onPullRequestMerged, shepherdSettleOutcome, type ShepherdWatcherPort } from "./factory/shepherd.ts";
+import { dismissShepherdWatcher, ensureShepherdWatcher, laneWithPullRequest, onPullRequestClosed, onPullRequestMerged, shepherdSettleOutcome, type ShepherdWatcherPort } from "./factory/shepherd.ts";
 import { createGitHubPullRequestActions } from "./factory/github-actions.ts";
 import { collectFollowups } from "./factory/followups.ts";
 import type { Watcher } from "./api/watchers.ts";
@@ -958,6 +958,50 @@ const factoryShepherdWatchers: ShepherdWatcherPort = {
   remove: async (sessionId, id) => { await watchers.tool(sessionId, { action: "dismiss", id }); },
 };
 
+/** The merged settle in flight per lane, so the watcher hook and an answered merge never settle one lane at once. */
+const factoryMergedSettles = new Map<string, Promise<FactoryMergedLaneOutcome>>();
+
+/** Settle one merged lane through the engine's guarded close and merged cleanup: shared by the watcher hook and an answered merge action, serialized per lane. */
+function settleFactoryMergedLane(laneId: string): Promise<FactoryMergedLaneOutcome> {
+  const previous = factoryMergedSettles.get(laneId) ?? Promise.resolve<FactoryMergedLaneOutcome | undefined>(undefined);
+  const run = previous.catch(() => undefined).then(() => settleFactoryMergedLaneOnce(laneId));
+  let done: Promise<FactoryMergedLaneOutcome>;
+  done = run.finally(() => {
+    if (factoryMergedSettles.get(laneId) === done) factoryMergedSettles.delete(laneId);
+  });
+  factoryMergedSettles.set(laneId, done);
+  return done;
+}
+
+async function settleFactoryMergedLaneOnce(laneId: string): Promise<FactoryMergedLaneOutcome> {
+  const result = await onPullRequestMerged({
+    laneId,
+    store: factoryStore,
+    close: (id, options) => factoryEngine.closeLane(id, options),
+    cleanup: factoryWorktrees,
+    raise: (input) => factoryStore.raiseDecision(input),
+  });
+  if (result.kind === "closed") {
+    return {
+      kind: "closed",
+      laneId,
+      ...(result.cleanup !== undefined
+        ? { cleanup: { removed: result.cleanup.removed, ...(result.cleanup.error !== undefined ? { error: result.cleanup.error } : {}) } }
+        : {}),
+    };
+  }
+  if (result.kind === "refused") {
+    return {
+      kind: "refused",
+      laneId,
+      reason: result.reason,
+      ...(result.decisionId !== undefined ? { decisionId: result.decisionId } : {}),
+      ...(result.card !== undefined ? { card: result.card } : {}),
+    };
+  }
+  return { kind: "skipped", laneId, reason: result.reason };
+}
+
 /** The engine's shepherd port: keep one detached watcher of the lane's leader on its pull request. */
 const factoryShepherd: FactoryShepherdPort = {
   ensureWatcher: async ({ lane, sessionId, prUrl }) => {
@@ -973,8 +1017,15 @@ const factoryShepherd: FactoryShepherdPort = {
       ok: true,
       action: result.action,
       watcherId: result.watcher.id,
+      ...(result.action === "replaced" ? { replacedId: result.replacedId } : {}),
       ...(result.action === "left_alone" ? { reason: result.reason } : {}),
     };
+  },
+  merged: ({ laneId }) => settleFactoryMergedLane(laneId),
+  dismiss: async ({ lane, sessionId, prUrl }) => {
+    const result = await dismissShepherdWatcher({ sessionId, prUrl, laneId: lane.id, watchers: factoryShepherdWatchers });
+    const reasons = result.watchers.flatMap((watcher) => watcher.reason !== undefined ? [watcher.reason] : []);
+    return reasons.length === 0 ? { ok: true } : { ok: false, error: reasons.join("; ") };
   },
 };
 
@@ -992,13 +1043,7 @@ async function settleFactoryShepherd(watcher: Watcher, sessionId: string): Promi
     const lane = laneWithPullRequest(state, watcher.target);
     if (lane === undefined) return;
     if (outcome === "merged") {
-      await onPullRequestMerged({
-        laneId: lane.id,
-        store: factoryStore,
-        close: (laneId, options) => factoryEngine.closeLane(laneId, options),
-        cleanup: factoryWorktrees,
-        raise: (input) => factoryStore.raiseDecision(input),
-      });
+      await settleFactoryMergedLane(lane.id);
       return;
     }
     await onPullRequestClosed({ sessionId, prUrl: watcher.target, laneId: lane.id, watchers: factoryShepherdWatchers });

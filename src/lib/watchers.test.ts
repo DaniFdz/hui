@@ -37,6 +37,19 @@ test("a running watcher HUI could not check keeps running and says what it could
   assert.equal(garbled?.liveness, undefined);
 });
 
+test("a failing keep-running watcher is parsed and its note names the retry delay", () => {
+  const [failing, garbled] = parseWatchers([
+    { id: "a", purpose: "Crash loop", command: "broken", startedAt: "2026-10-02T10:00:00.000Z", state: "running", liveness: "failing" },
+    { id: "b", purpose: "Bad liveness", command: "true", startedAt: "2026-10-02T10:00:00.000Z", state: "running", liveness: "elsewhere" },
+  ]);
+  assert.equal(failing?.liveness, "failing");
+  assert.equal(garbled?.liveness, undefined);
+  assert.match(watcherStateNote({ state: "running", liveness: "failing" }), /retries it after a delay that doubles up to 5 minutes/u);
+  assert.match(watcherStateNote({ state: "dead", liveness: "failing" }), /retries it after a delay that doubles up to 5 minutes/u,
+    "a failing watcher whose process is gone awaiting retry is not just dead");
+  assert.equal(watcherStateNote({ state: "stopped", liveness: "failing" }), "", "a stopped watcher is not failing");
+});
+
 test("a settled watcher's event reads as the wait, how it ended and what it printed, not its instructions", () => {
   assert.deepEqual(parseWatcherEvent([
     "[HUI watcher event]",

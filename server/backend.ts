@@ -74,10 +74,13 @@ function initializeArtifacts(): void {
     });
 }
 
-function initializeWatchers(): void {
-  void watchers
+function initializeWatchers(): Promise<boolean> {
+  return watchers
     .initialize()
-    .then(async () => watchers.prune(new Set((await readRegistry()).map((record) => record.id))))
+    .then(async () => {
+      await watchers.prune(new Set((await readRegistry()).map((record) => record.id)));
+      return true;
+    })
     .catch((error: unknown) => {
       recordDiagnosticEvent({
         area: "session",
@@ -85,12 +88,14 @@ function initializeWatchers(): void {
         action: "watcher_recovery_failed",
         summary: error instanceof Error ? error.message : "Could not recover watchers.",
       });
+      return false;
     });
 }
 
-/** Software Factory lanes: recover every running lane whose leader is not live, then arm the stall check. */
-function initializeFactory(): void {
-  void factoryEngine.start().catch((error: unknown) => {
+/** Software Factory lanes: recover every running lane whose leader is not live, then re-arm its shepherd watchers only
+ *  when the stored watcher registry loaded; a failed load must not let an empty registry be written over the file. */
+function initializeFactory(watchersReady: Promise<boolean> = Promise.resolve(true)): void {
+  void watchersReady.then((ready) => factoryEngine.start({ rearmWatchers: ready })).catch((error: unknown) => {
     recordDiagnosticEvent({
       area: "session",
       level: "error",
@@ -184,7 +189,7 @@ async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
     detail: error instanceof Error ? error.message : String(error),
   }));
   initializeArtifacts();
-  initializeWatchers();
+  const watchersReady = initializeWatchers();
   const subagentsReady = initializeSubagents();
   // Triggers: what waited for a cooldown across the restart goes out once its cooldown ends.
   void triggers.start().catch((error: unknown) => recordDiagnosticEvent({
@@ -254,6 +259,7 @@ async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
       subagentsReady,
     ]).then(() => undefined),
     () => stopping || lifecycleAtStart !== lifecycle,
+    () => initializeFactory(watchersReady),
   );
   // HUI's supervisor continues an Autonomous session that stopped: no bot turn, no new context. The routines #482 put
   // in bot chats are gone instead of rewritten, and `hui doctor` reports and removes the ones an older build left.

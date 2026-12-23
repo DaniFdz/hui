@@ -3079,7 +3079,13 @@ chose restarting it automatically.
   HUI's poll finds it dead, including the first poll after a gateway start
   (after a reboot), it starts the recorded command again in the same watcher
   and log, then adds `[HUI] Started again at <time>: its processes were gone
-  with no exit status.` A watcher that ends by itself (`done` or `failed`) or
+  with no exit status.` A launch that ends within 15 seconds of starting is
+  relaunched at once the first time; after a second consecutive instant end the
+  wait doubles from 10 seconds up to 5 minutes, the watcher's view reads
+  `liveness: "failing"` while it waits or while the relaunched process may fail
+  again, and a launch that lasts 15 seconds resets the count. A log over
+  256 KiB is trimmed in place on a poll, keeping its last half. A watcher that
+  ends by itself (`done` or `failed`) or
   that the operator stops stays as it is, and one whose directory is gone
   stays dead. Its opened row says *Keeps running: HUI starts it again if it
   dies. Stop ends it.* One-shot waits don't use it: their command would act
@@ -6881,8 +6887,11 @@ that decision stands.
 - **The answer is recorded first, and reports what GitHub said.** The response carries `action` — which action ran on
   which pull request, whether GitHub took it, and the state it reports or the reason it refused — the Control Room's
   action banner says the pull request was marked ready, merged or why GitHub would not, and the lane keeps the outcome
-  as a note. A refused write leaves the answer recorded and the lane carrying on; a merge that went through sends no
-  stage brief, because the shepherd watcher closes the lane when it reports the merge.
+  as a note. A refused write leaves the answer recorded and the lane carrying on; a merge that went through settles the
+  lane at once through the guarded merged cleanup — no stage brief is sent, and the answer's `delivery` (`delivered:
+  false`) and a lane note say whether the gateway closed the lane and removed its checkout or that it stayed open on
+  its merged-cleanup card with the reason — while a pull request merged on GitHub still closes its lane when its
+  shepherd watcher reports the merge.
 
 Full contract: [docs/factory-spec.md](docs/factory-spec.md#what-the-gateway-enforces).
 

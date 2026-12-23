@@ -31,7 +31,8 @@ export type WatcherActivityProps = {
 
 const orbitIcon = html`<span class="hui-orbit" aria-hidden="true"><i></i><i></i><i></i></span>`;
 
-function stateIcon(state: Watcher["state"]) {
+function stateIcon(state: Watcher["state"], liveness?: Watcher["liveness"]) {
+  if (liveness === "failing") return html`<span class="hui-subagent-status hui-subagent-status--failed">${icons.alertTriangle}</span>`;
   if (state === "running") return orbitIcon;
   if (state === "done") return html`<span class="hui-subagent-status hui-subagent-status--completed">${icons.check}</span>`;
   if (state === "stopped") return html`<span class="hui-subagent-status hui-subagent-status--cancelled">${icons.circle}</span>`;
@@ -48,8 +49,10 @@ function stateText(watcher: Watcher): string {
   const at = watcher.state === "running" ? watcher.startedAt : watcher.endedAt;
   const time = at ? relativeTime(at) : "";
   // A running watcher HUI cannot check says so on its row, so an unproven process
-  // never passes for a confirmed one.
-  const label = watcher.state === "running" && watcher.liveness === "unconfirmed" ? "Running · unconfirmed" : watcherStateLabel(watcher);
+  // never passes for a confirmed one; a keep-running watcher whose launches keep
+  // failing at once reads failing whether its process is gone or relaunched.
+  const label = watcher.liveness === "failing" ? "Failing · restarting"
+    : watcher.state === "running" && watcher.liveness === "unconfirmed" ? "Running · unconfirmed" : watcherStateLabel(watcher);
   return time ? `${label} · ${time}` : label;
 }
 
@@ -72,7 +75,7 @@ function renderDetails(props: WatcherActivityProps, watcher: Watcher) {
     <div class="chat-watcher__log" tabindex="0" role="log" aria-label="Watcher log" aria-busy=${String(Boolean(log?.loading))}><pre>${lines.length ? lines.join("\n") : "No output yet."}</pre></div>
     <div class="chat-watcher__actions">
       <span class="chat-watcher__path" title=${watcher.logPath}>${watcher.pid ? `PID ${watcher.pid} · ` : ""}${watcher.logPath}</span>
-      ${watcher.state === "running"
+      ${watcher.state === "running" || watcher.liveness === "failing"
         ? html`<button type="button" class="btn btn--sm" ?disabled=${busy} @click=${() => props.onStop(watcher)}>Stop</button>`
         : html`<button type="button" class="btn btn--sm" ?disabled=${busy} @click=${() => props.onRestart(watcher)}>Restart</button>
           <button type="button" class="btn btn--sm" ?disabled=${busy} @click=${() => props.onDismiss(watcher)}>Dismiss</button>`}
@@ -88,7 +91,7 @@ function renderRow(props: WatcherActivityProps, watcher: Watcher) {
       if (next !== open) props.onToggle(watcher, next);
     }}>
     <summary class="chat-subagents__summary" title=${watcher.command}>
-      <span class="chat-subagents__icon">${stateIcon(watcher.state)}</span>
+      <span class="chat-subagents__icon">${stateIcon(watcher.state, watcher.liveness)}</span>
       <span class="chat-subagents__label">${watcher.purpose}</span>
       <span class="chat-subagents__snippet">${watcher.lastLine}</span>
       <span class="chat-subagents__time">${stateText(watcher)}</span>

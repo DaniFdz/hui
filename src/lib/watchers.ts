@@ -26,6 +26,7 @@ export function parseWatchers(value: unknown): Watcher[] {
     if (!item || typeof item !== "object" || Array.isArray(item)) return [];
     const row = item as Record<string, unknown>;
     const state = text(row["state"], 20);
+    const liveness = row["liveness"];
     const pid = row["pid"];
     const exitCode = row["exitCode"];
     const watcher: Watcher = {
@@ -41,7 +42,7 @@ export function parseWatchers(value: unknown): Watcher[] {
       startedAt: text(row["startedAt"], 40),
       ...(text(row["endedAt"], 40) ? { endedAt: text(row["endedAt"], 40) } : {}),
       lastLine: text(row["lastLine"], WATCHER_LIMITS.logLine),
-      ...(row["liveness"] === "unconfirmed" ? { liveness: "unconfirmed" as const } : {}),
+      ...(liveness === "unconfirmed" || liveness === "failing" ? { liveness } : {}),
       ...(row["keepRunning"] === true ? { keepRunning: true as const } : {}),
     };
     return watcher.id && watcher.purpose && watcher.command && watcher.startedAt ? [watcher] : [];
@@ -64,6 +65,9 @@ export function watcherStateLabel(watcher: Pick<Watcher, "state">): string {
 /** Why a watcher failed or died, or why a running one could not be confirmed, for
  * its opened row; "" otherwise. */
 export function watcherStateNote(watcher: Pick<Watcher, "state" | "exitCode" | "liveness">): string {
+  if ((watcher.state === "running" || watcher.state === "dead") && watcher.liveness === "failing") {
+    return "This watcher keeps exiting at once; HUI retries it after a delay that doubles up to 5 minutes.";
+  }
   if (watcher.state === "failed" && watcher.exitCode !== undefined) return `Exited with status ${watcher.exitCode}.`;
   if (watcher.state === "dead") return "The process is gone and recorded no exit status, for example after a restart.";
   if (watcher.state === "running" && watcher.liveness === "unconfirmed") return "HUI could not confirm this process is still alive, so the wait keeps running. Stop it if it should end.";

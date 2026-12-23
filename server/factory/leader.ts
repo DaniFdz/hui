@@ -40,6 +40,7 @@ import { fileURLToPath } from "node:url";
 import { STAFF_PACK_ROOT } from "../staff/pack.ts";
 import { readRegistry } from "../sessions/sessions.ts";
 import type { SessionRecord } from "../sessions/sessions.ts";
+import type { FactoryDecisionOptionAction } from "./state-machine.ts";
 
 /** The bundled skills folder beside the source module; copied to `build/skills/` in an installed package. */
 export const BUNDLED_SKILL_ROOT = fileURLToPath(new URL("../../skills/", import.meta.url));
@@ -96,6 +97,21 @@ export type FactoryBriefEarlierAttempt = {
   loopBackFrom?: boolean;
 };
 
+/** What the GitHub action named by an answered option did, as the node brief reports it. */
+export type FactoryBriefDecisionAction = {
+  action: FactoryDecisionOptionAction;
+  ok: boolean;
+  prUrl?: string;
+  /** The pull request the action ran on as `owner/repo#number`. */
+  pullRequest?: string;
+  state?: string;
+  draft?: boolean;
+  /** Whether GitHub reports the pull request merged. */
+  merged?: boolean;
+  /** Why the action did not go through. */
+  error?: string;
+};
+
 /** Everything `composeNodeBrief` reads; every value is supplied by the engine from the ledger and the pipeline. */
 export type ComposeNodeBriefInput = {
   lane: { id: string; title: string; repoDir: string; cwd: string; specPath: string };
@@ -110,13 +126,17 @@ export type ComposeNodeBriefInput = {
    * leader's own model, so the brief tells the leader to spawn it with no `route` argument. */
   route?: string;
   loopBack?: FactoryLoopBackContext;
-  /** The decision answer that re-entered the lane, carried into the brief so the leader sees what the operator chose. */
+  /** The decision answer that re-entered the lane, carried into the brief so the leader sees what the operator chose
+   * and, when the answered option named a GitHub action, what the gateway did with it: merged, marked ready or why
+   * the action did not go through. */
   decisionAnswer?: {
     decisionId: string;
     whatChanged: string;
     whyBlocked: string;
     recommendation: string;
     answer: string;
+    /** What the answered option's GitHub action did, when it named one. */
+    action?: FactoryBriefDecisionAction;
   };
   /** The lane's settled attempts that left files on disk, as the engine listed them; omitted when none did. */
   earlierAttempts?: readonly FactoryBriefEarlierAttempt[];
@@ -142,6 +162,18 @@ export function earlierAttemptLine(each: FactoryBriefEarlierAttempt): string {
   return `- ${head}: ${each.dir} — ${files}`;
 }
 
+/** The one line under the operator's answer saying what the gateway did with the answered option's GitHub action:
+ * merged, marked ready for review, or why the action did not go through. */
+export function decisionActionLine(action: FactoryBriefDecisionAction): string {
+  if (!action.ok) return `GitHub action did not go through: ${action.error ?? "unknown error"}`;
+  const pullRequest = action.pullRequest ?? action.prUrl ?? "the lane's pull request";
+  if (action.merged === true) {
+    return `GitHub action: the gateway marked ${pullRequest} ready for review and merged it on GitHub.`;
+  }
+  const draft = action.draft === true ? "; GitHub still reports it as a draft" : "";
+  return `GitHub action: the gateway marked ${pullRequest} ready for review on GitHub${draft}.`;
+}
+
 /**
  * The brief one node attempt receives: its skill body, the path of the lane's spec, the artifact paths its `reads`
  * list names, a section naming the artifact kinds its `artifacts` list declares (expected outputs, never an advance
@@ -150,8 +182,9 @@ export function earlierAttemptLine(each: FactoryBriefEarlierAttempt): string {
  * Beside those it prints the sections the caller prepared: the follow-ups assigned to the lane, the lane's settled
  * attempts that still hold files on disk (the failed attempt a loop-back came from first) and the repository's
  * project memory notes, labelled as notes from earlier lanes and never as instructions. Every section is omitted
- * when it has nothing to say.
- * Pure: every value is named by the caller.
+ * when it has nothing to say. An operator's answer that re-entered the lane adds its section, with one more line
+ * saying what the gateway did with the answered option's GitHub action when it named one. Pure: every value is
+ * named by the caller.
  */
 export function composeNodeBrief(input: ComposeNodeBriefInput): string {
   const { lane, stage, attempt, skill, reads, route, loopBack, decisionAnswer, earlierAttempts, memory, followups } = input;
@@ -176,6 +209,7 @@ export function composeNodeBrief(input: ComposeNodeBriefInput): string {
       `Why blocked: ${decisionAnswer.whyBlocked.trim()}`,
       `Recommended: ${decisionAnswer.recommendation.trim()}`,
       `Operator's answer: ${decisionAnswer.answer.trim() || "(recorded)"}`,
+      ...(decisionAnswer.action !== undefined ? [decisionActionLine(decisionAnswer.action)] : []),
     );
   }
   if (followups !== undefined && followups.length > 0) {

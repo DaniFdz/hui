@@ -22,6 +22,7 @@ import {
   stripFrontmatter,
 } from "./leader.ts";
 import type { SessionRecord } from "../sessions/sessions.ts";
+import type { FactoryBriefDecisionAction } from "./leader.ts";
 
 const root = await mkdtemp(join(tmpdir(), "hui-factory-leader-"));
 afterAll(() => rm(root, { recursive: true, force: true }));
@@ -239,6 +240,55 @@ test("composeNodeBrief names the settled attempts on disk, the loop-back's faile
     "the earlier-attempts section, not the loop-back line, names the failed attempt's directory",
   );
   assert.ok(brief.indexOf("## Node skill") > at, "the earlier-attempts section comes before the node skill body");
+});
+
+const decisionBrief = (action?: FactoryBriefDecisionAction): string => composeNodeBrief({
+  lane: { id: "lane-1", title: "Fix the form", repoDir: "/repo", cwd: "/worktrees/lane-1", specPath: "/spec.md" },
+  stage: { id: "implement", skill: "factory-implement" },
+  attempt: { number: 1, outputDir: attemptOutputDir("/factory", "lane-1", "implement", 1) },
+  skill: { text: "Body.", path: "/skill.md" },
+  reads: [],
+  decisionAnswer: {
+    decisionId: "decision-1",
+    whatChanged: "Changed.",
+    whyBlocked: "Blocked.",
+    recommendation: "Recommend.",
+    answer: "option Approve and merge (approve-merge)",
+    ...(action !== undefined ? { action } : {}),
+  },
+});
+
+test("composeNodeBrief reports a merged or mark-ready GitHub action under the operator's answer, naming a remaining draft", () => {
+  const merged = decisionBrief({ action: "merge", ok: true, pullRequest: "acme/widgets#42", state: "MERGED", draft: false, merged: true });
+  assert.ok(
+    merged.includes("Operator's answer: option Approve and merge (approve-merge)\nGitHub action: the gateway marked acme/widgets#42 ready for review and merged it on GitHub."),
+  );
+  const unnamed = decisionBrief({ action: "merge", ok: true, merged: true });
+  assert.ok(unnamed.includes("GitHub action: the gateway marked the lane's pull request ready for review and merged it on GitHub."));
+
+  const ready = decisionBrief({ action: "mark-ready", ok: true, pullRequest: "acme/widgets#42", state: "OPEN", draft: false, merged: false });
+  assert.ok(ready.includes("GitHub action: the gateway marked acme/widgets#42 ready for review on GitHub."));
+  assert.equal(ready.includes("draft"), false);
+  const stillDraft = decisionBrief({ action: "mark-ready", ok: true, pullRequest: "acme/widgets#42", state: "OPEN", draft: true, merged: false });
+  assert.ok(stillDraft.includes("GitHub action: the gateway marked acme/widgets#42 ready for review on GitHub; GitHub still reports it as a draft."));
+});
+
+test("composeNodeBrief reports a refused GitHub action with the error's own words verbatim", () => {
+  const error = "X Pull request acme/widgets#42 is not mergeable: the merge commit cannot be cleanly created";
+  const refused = decisionBrief({ action: "merge", ok: false, prUrl: "https://github.com/acme/widgets/pull/42", pullRequest: "acme/widgets#42", error });
+  assert.ok(refused.includes(`GitHub action did not go through: ${error}`));
+  const noPullRequest = decisionBrief({
+    action: "mark-ready",
+    ok: false,
+    error: "The lane has no pull request recorded, so there was nothing to do on GitHub.",
+  });
+  assert.ok(noPullRequest.includes("GitHub action did not go through: The lane has no pull request recorded, so there was nothing to do on GitHub."));
+});
+
+test("composeNodeBrief carries no GitHub action line when the answered option named no action", () => {
+  const brief = decisionBrief();
+  assert.match(brief, /Operator's answer: option Approve and merge \(approve-merge\)/u);
+  assert.equal(brief.includes("GitHub action"), false);
 });
 
 test("a node whose stage names no route inherits the leader's own model and the brief says to omit the route argument", () => {

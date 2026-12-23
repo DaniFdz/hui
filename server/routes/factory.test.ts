@@ -2537,8 +2537,9 @@ test("answering a card whose option names a GitHub action runs it and reports it
   assert.deepEqual(body.action, {
     action: "merge", ok: true, prUrl, pullRequest: "acme/widgets#42", state: "MERGED", draft: false, merged: true,
   });
-  assert.equal(body.lane.status, "running");
+  assert.equal(body.lane.status, "closed", "a merge the gateway performed settles the lane at once");
   assert.equal(body.delivery?.delivered, false, "a merged pull request sends no stage brief");
+  assert.match(body.delivery?.error ?? "", /closed the lane/u, "the answer says what the gateway did with the merge");
 
   // A refused write is reported in the same shape, and the answer stands.
   const second = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Refused merge", prompt: "Ship it too.", cwd: repo, worktree: false })));

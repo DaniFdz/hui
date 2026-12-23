@@ -16,11 +16,17 @@
  * nothing: the watcher keeps reading running, marked unconfirmed on its card,
  * because a wait cut short by a question HUI could not ask is worse than one
  * that keeps waiting. A watcher started with `keepRunning` starts again once its
- * death is proven. A watcher that ends by itself, or is found dead, writes one
+ * death is proven; one whose launches keep ending at once is retried with a
+ * growing delay, reads failing, and is not announced as a settle while it is
+ * being retried. A watcher that ends by itself, or is found dead, writes one
  * automated event into its conversation so the agent that waits for it learns
- * the wait is over, and an optional `onSettled(watcher, sessionId)` callback is
- * told once per settle beside that announcement (never for a running watcher,
- * never twice for one settle). */
+ * the wait is over. A stop ends a keep-running watcher whose process is gone
+ * with no exit status even inside the settle window that still reads running,
+ * so nothing relaunches it when its retry falls due; a stop that races a
+ * recorded exit keeps that outcome. An optional `onSettled(watcher, sessionId)`
+ * callback is told once per settle beside that announcement (never for a running
+ * watcher, never twice for one settle). An oversized log is trimmed in place on
+ * a poll. */
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
@@ -46,9 +52,16 @@ export const WATCHER_LIMITS = {
 
 const execFileAsync = promisify(execFile);
 const STORE_VERSION = 1;
-const MAX_LOG_BYTES = 256 * 1024;
+export const MAX_LOG_BYTES = 256 * 1024;
 const LAST_LINE_BYTES = 8 * 1024;
 const DEFAULT_POLL_MS = 10_000;
+/** A launch that ends within this long of starting failed at once. It is above
+ * the default poll interval so a poll sees the death before the launch ages out. */
+export const INSTANT_EXIT_MS = 15_000;
+/** First wait before retrying a watcher whose relaunches keep ending at once,
+ * doubling with each further consecutive instant exit up to MAX_RETRY_DELAY_MS. */
+export const RETRY_BASE_MS = DEFAULT_POLL_MS;
+export const MAX_RETRY_DELAY_MS = 5 * 60_000;
 /** A just-launched process that is already gone gets this long for its wrapper
  * to record the exit status before it is called dead. */
 const DEFAULT_SETTLE_MS = 5_000;
@@ -113,6 +126,14 @@ type WatcherFile = {
   watchers: WatcherRecord[];
 };
 
+/** In-memory retry state for a keep-running watcher whose launches end at once. */
+type WatcherRetry = {
+  /** Consecutive launches that ended within INSTANT_EXIT_MS of starting. */
+  failures: number;
+  /** Earliest time the watcher may be launched again, while it is waiting. */
+  retryAt?: number;
+};
+
 export type WatcherServiceOptions = {
   file: string;
   logDir: string;
@@ -136,6 +157,8 @@ export type WatcherServiceOptions = {
   /** Called once when a watcher settles (`done`, `failed` or `dead`), beside the conversation's own event: the
    * gateway's hook for what a settled wait means. Never called for a running watcher, and a failure is ignored. */
   onSettled?: (watcher: Watcher, sessionId: string) => void | Promise<void>;
+  /** Test seam: called after a log trim has read its snapshot, before it re-checks the file and writes. */
+  onTrimSnapshot?: () => void | Promise<void>;
 };
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
@@ -435,8 +458,10 @@ export class WatcherService {
   readonly #sessions: WatcherSessions;
   readonly #readRegistry: typeof readRegistry;
   readonly #onSettled: ((watcher: Watcher, sessionId: string) => void | Promise<void>) | undefined;
+  readonly #onTrimSnapshot: (() => void | Promise<void>) | undefined;
   /** Watchers whose settle was handed to `onSettled`, by watcher id and the settle it fired for: one call per settle. */
   #settled = new Map<string, string>();
+  #retries = new Map<string, WatcherRetry>();
   #records = new Map<string, WatcherRecord>();
   #views = new Map<string, Watcher>();
   /** One mutation chain per watcher, so a card and an agent cannot stop,
@@ -466,6 +491,7 @@ export class WatcherService {
     this.#sessions = options.sessions ?? liveSessions;
     this.#readRegistry = options.readRegistry ?? readRegistry;
     this.#onSettled = options.onSettled;
+    this.#onTrimSnapshot = options.onTrimSnapshot;
   }
 
   /** Loads the registry, reconciles it with reality and starts polling. A
@@ -594,8 +620,36 @@ export class WatcherService {
       this.#views.set(id, current);
       // A stop ends whatever is left unless HUI can prove nothing of the watcher
       // survives, and a check it could not answer does not prove that.
-      if ((await this.#owns(record)) === false) return current;
+      if ((await this.#owns(record)) === false) {
+        // Already stopped by an operator: the recorded stop time stands.
+        if (record.stoppedAt) {
+          this.#retries.delete(id);
+          return current;
+        }
+        // A stop that raced a recorded exit (`done` or `failed` is a refresh
+        // that read one) keeps that exit's outcome; clearing the retry keeps
+        // its next death from scheduling a relaunch.
+        if (current.state === "done" || current.state === "failed") {
+          this.#retries.delete(id);
+          return current;
+        }
+        // A one-shot watcher already proven dead, with no exit status to record,
+        // has nothing to signal and no retry to clear: it keeps reading dead.
+        if (!record.keepRunning && current.state === "dead") return current;
+        // A keep-running watcher's process is gone with no exit status: waiting
+        // out its retry backoff, or just relaunched and already gone inside the
+        // settle window, where it still reads running. Nothing is left to
+        // signal, so clearing its retry and marking it stopped ends it for good.
+        this.#retries.delete(id);
+        record.stoppedAt = new Date(this.#now()).toISOString();
+        const view = await this.#refresh(record);
+        this.#views.set(id, view);
+        await this.#write();
+        this.#onChange(sessionId);
+        return view;
+      }
       await this.#terminate(record);
+      this.#retries.delete(id);
       // A stop that raced the command's own exit keeps that outcome; a shell
       // that lived long enough to record the signal's status (143, 137) did not.
       const exit = await this.#readExit(id);
@@ -621,6 +675,7 @@ export class WatcherService {
       if ((await this.#owns(record)) !== false) {
         throw new WatcherConflictError("HUI cannot prove this watcher's process is gone. Stop it before restarting it.");
       }
+      this.#retries.delete(id);
       await this.#relaunch(record);
       this.#onChange(sessionId);
       return this.#view(id);
@@ -628,16 +683,37 @@ export class WatcherService {
   }
 
   /** A keep-running watcher found dead runs its command again, once per death.
-   * True when it started again, so the poll tells nobody the wait ended. */
+   * True when HUI is handling it (relaunching or waiting out a retry backoff),
+   * so the poll neither reports a settle nor tells `onSettled` the wait ended. */
   async #revive(record: WatcherRecord): Promise<boolean> {
     return this.#lock(record.id, async () => {
       if (this.#records.get(record.id) !== record) return false;
       this.#bump(record.id);
       if ((await this.#refresh(record)).state !== "dead") return false;
+      const retry = this.#retries.get(record.id);
+      const now = this.#now();
+      // A retry still waiting out its backoff is not a fresh death: leave the
+      // process alone and tell nobody the wait ended.
+      if (retry?.retryAt !== undefined && now < retry.retryAt) return true;
       // An unanswered check is not proof that the old processes are gone; a
       // second copy would run the command twice.
       if ((await this.#owns(record)) !== false) return false;
       if (!(await stat(record.cwd).catch(() => undefined))?.isDirectory()) return false;
+      const scheduled = retry?.retryAt !== undefined;
+      if (!scheduled) {
+        const failures = (retry?.failures ?? 0) + 1;
+        if (failures > 1) {
+          // The first instant exit relaunched at once; later ones wait, doubling.
+          const wait = Math.min(MAX_RETRY_DELAY_MS, RETRY_BASE_MS * 2 ** (failures - 2));
+          this.#retries.set(record.id, { failures, retryAt: now + wait });
+          return true;
+        }
+        this.#retries.set(record.id, { failures });
+      } else if (retry) {
+        // A due retry keeps the count against its next launch, which resets it
+        // only once a refresh proves it still alive at the threshold.
+        this.#retries.set(record.id, { failures: retry.failures });
+      }
       await this.#relaunch(record);
       await appendFile(record.logPath, `[HUI] Started again at ${record.startedAt}: its processes were gone with no exit status.\n`, { mode: 0o600 });
       this.#onChange(record.sessionId);
@@ -670,6 +746,7 @@ export class WatcherService {
       this.#views.delete(id);
       this.#versions.delete(id);
       this.#settled.delete(id);
+      this.#retries.delete(id);
       await Promise.all([
         rm(this.#exitPath(record.id), { force: true }),
         rm(this.#scriptPath(record.id), { force: true }),
@@ -708,6 +785,7 @@ export class WatcherService {
         this.#views.delete(record.id);
         this.#versions.delete(record.id);
         this.#settled.delete(record.id);
+        this.#retries.delete(record.id);
         await Promise.all([
           rm(this.#exitPath(record.id), { force: true }),
           rm(this.#scriptPath(record.id), { force: true }),
@@ -772,6 +850,7 @@ export class WatcherService {
     for (const record of [...this.#records.values()]) {
       const version = this.#versions.get(record.id) ?? 0;
       const before = this.#views.get(record.id);
+      await this.#trimLog(record);
       const view = await this.#refresh(record);
       // A mutation that started while this refresh ran owns the newer view,
       // and a removed record must not be resurrected.
@@ -799,6 +878,7 @@ export class WatcherService {
   /** Tell `onSettled` about one settle, once: a running watcher never fires it, and a relaunched watcher's next
    * settle is a settle of its own. */
   #notifySettled(record: WatcherRecord, view: Watcher): void {
+    if (this.#records.get(record.id) !== record) return;
     if (!REPORTED_STATES.has(view.state)) return;
     const key = this.#settleKey(view);
     if (this.#settled.get(record.id) === key) return;
@@ -859,9 +939,11 @@ export class WatcherService {
   async #refresh(record: WatcherRecord): Promise<Watcher> {
     const exit = await this.#readExit(record.id);
     const lastLine = await this.#lastLine(record.logPath);
+    const now = this.#now();
     let state: WatcherState;
     let endedAt: string | undefined;
     let liveness: Watcher["liveness"];
+    let owns: boolean | undefined;
     if (record.stoppedAt) {
       state = "stopped";
       endedAt = record.stoppedAt;
@@ -872,11 +954,21 @@ export class WatcherService {
       // Only a definite "the process is not there" ends the wait, or one HUI
       // itself just launched. A check that could not answer is not evidence of
       // anything: the wait keeps running and says it could not be confirmed.
-      const owns = await this.#owns(record);
-      const settling = this.#now() - Date.parse(record.startedAt) < this.#settleMs;
+      owns = await this.#owns(record);
+      const settling = now - Date.parse(record.startedAt) < this.#settleMs;
       state = owns === false && !settling ? "dead" : "running";
       if (state === "running" && owns === undefined && !settling) liveness = "unconfirmed";
     }
+    // Only a refresh that proves the launch is still running with a confirmed
+    // owner at or after the threshold clears its instant-exit count: the age of
+    // a dead process says nothing about how long it lived.
+    const retry = this.#retries.get(record.id);
+    if (retry && retry.retryAt === undefined && state === "running" && owns === true && now - Date.parse(record.startedAt) >= INSTANT_EXIT_MS) {
+      this.#retries.delete(record.id);
+    }
+    // A keep-running watcher in instant-exit retry says failing whether its
+    // process is just gone or has already been relaunched and may fail again.
+    if (!record.stoppedAt && !exit && this.#retries.has(record.id)) liveness = "failing";
     return {
       id: record.id,
       purpose: record.purpose,
@@ -893,6 +985,33 @@ export class WatcherService {
       ...(liveness ? { liveness } : {}),
       ...(record.keepRunning ? { keepRunning: true as const } : {}),
     };
+  }
+
+  /** Keeps a watcher's log bounded on disk: an oversized file is rewritten in
+   * place at the same path (never renamed, because the running process appends
+   * to this inode) with its last half and one line saying it was trimmed. It
+   * runs under the watcher's own lock like every other mutation, and writes only
+   * when the record still exists and the file has not changed since the read, so
+   * a dismissal is never undone and an append is never dropped. */
+  async #trimLog(record: WatcherRecord): Promise<void> {
+    await this.#lock(record.id, async () => {
+      if (this.#records.get(record.id) !== record) return;
+      const before = await stat(record.logPath).then((info) => info, () => undefined);
+      if (before === undefined || before.size <= MAX_LOG_BYTES) return;
+      const tail = await readTail(record.logPath, Math.floor(MAX_LOG_BYTES / 2));
+      let text = tail.text;
+      if (tail.truncated) {
+        const firstBreak = text.indexOf("\n");
+        text = firstBreak === -1 ? "" : text.slice(firstBreak + 1);
+      }
+      await this.#onTrimSnapshot?.();
+      if (this.#records.get(record.id) !== record) return;
+      // Re-stat immediately before writing: a concurrent append (a larger or
+      // replaced file) skips this poll's trim so no appended byte is lost.
+      const current = await stat(record.logPath).then((info) => info, () => undefined);
+      if (current === undefined || current.ino !== before.ino || current.size !== before.size) return;
+      await writeFile(record.logPath, `[HUI] Log trimmed; earlier output was dropped.\n${text}`, { mode: 0o600 }).catch(() => undefined);
+    });
   }
 
   /** Whether the recorded PID is still the shell HUI started for this watcher. */

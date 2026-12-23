@@ -2,15 +2,21 @@
  * The Software Factory's `shepherd` glue: one detached HUI watcher per pull request, and what a lane does when the
  * pull request merges or closes.
  *
- * `ensureShepherdWatcher` keeps exactly one watcher of the lane's leader conversation on each pull request URL: a
- * live one is left alone, a dead or stopped one is re-armed through the watcher service's own `restart` (which
- * re-runs the recorded command and clears the stop), and none is started with `{ action: "start", …, keepRunning:
- * true }`, so the watcher survives the gateway and starts again when its process dies. A watcher whose command
- * settled — it reported the pull request merged or closed — is left alone: there is nothing left to watch, and
- * restarting it would only wait on a pull request that is already done. `shepherdCommand` builds the `/bin/sh`
- * one-liner that does the waiting: it reads `gh pr view <url> --json state`, exits 0 on `MERGED`, exits 1 on
- * `CLOSED`, and exits 2 when `gh` cannot read the pull request at all, so a broken `gh` shows up as a failed watcher
- * instead of spinning forever. Its `sleep` lives in the generated command, never in a test.
+ * `ensureShepherdWatcher` keeps exactly one shepherd watcher of the lane's leader conversation on each pull request
+ * URL: a live one is left alone, a dead, stopped or failed one whose exit code settles nothing is re-armed through
+ * the watcher service's own `restart` (which re-runs the recorded command and clears the stop), and none is started
+ * with `{ action: "start", …, keepRunning: true }`, so the watcher survives the gateway and starts again when its
+ * process dies. Only shepherd watchers are its candidates, so another agent's watcher on the same URL is left
+ * untouched. A shepherd watcher whose command settled — exit 0 for merged or exit 1 for closed — is left alone:
+ * there is nothing left to watch, and restarting it would only wait on a pull request that is already done. A
+ * watcher recorded with a different command than `shepherdCommand` produces today is replaced: stopped when
+ * running, dismissed, and a fresh watcher starts with the current command. `shepherdCommand` builds the `/bin/sh`
+ * script that does the waiting: it asks `gh pr view <url> --json state -q .state` for the state alone, exits 0 on
+ * `MERGED` and exits 1 on `CLOSED`. An answer it cannot
+ * read never ends it: a `gh` that is unreachable, broken or rate-limited is an outage,
+ * not a pull request that closed, so the command keeps polling and says so once per outage (`SHEPHERD_UNREADABLE_LIMIT`
+ * consecutive unreadable answers) in the watcher's log, which is the command's own output. Its `sleep` lives in the
+ * generated command, never in a test.
  *
  * On a merge, `onPullRequestMerged` closes the lane and cleans its checkout up — with the branch deleted, because the
  * pull request exists. The merged cleanup is the narrow one the Worktrees page already owns: `isMergedCleanupCandidate`
@@ -21,10 +27,14 @@
  * The lane close itself is the engine's guarded `closeLane`, injected, so this module never re-implements that guard.
  * A pull request that closes without merging is not the lane ending — merging is the only end — so
  * `onPullRequestClosed` only stops and dismisses the lane's shepherd watcher; the lane stays for the operator.
+ * `dismissShepherdWatcher` is the one rule both that hook and an ending lane use: it stops every running shepherd
+ * watcher of the pull request and dismisses each, reporting any it could not stop or remove instead of throwing.
  *
  * `isShepherdWatcher`, `shepherdSettleOutcome` and `laneWithPullRequest` are the pure rules the gateway's watcher
  * settle hook reads: which settled watchers are Factory shepherds, whether a settle is a merge or a close, and the
- * lane whose recorded `pr` artifact names the watcher's target.
+ * lane whose recorded `pr` artifact names the watcher's target. Only the two exit codes the command answers itself
+ * settle anything — 0 is a merge, 1 is a close, and any other exit (an error, a kill, an outage) settles nothing, so
+ * the lane keeps its watcher.
  */
 import type { WorktreeRisk, WorktreeRow } from "../api/worktrees.ts";
 import type { Watcher, WatcherState } from "../api/watchers.ts";
@@ -38,10 +48,15 @@ import type { FactoryLaneWorktreeInspection, FactoryLaneWorktreeRemoval, Factory
 
 /** How often the generated shepherd command asks `gh` whether the pull request settled. */
 export const SHEPHERD_POLL_SECONDS = 60;
-/** How many unreadable answers in a row end the watcher, so a broken `gh` fails instead of spinning. */
+/** How many unreadable answers in a row the command reports once in the watcher's log; it keeps watching either
+ *  way, because an outage is never a pull request that closed. */
 export const SHEPHERD_UNREADABLE_LIMIT = 5;
 /** The watcher purpose every shepherd watcher's starts with, so the lane's own watcher is recognisable. */
 export const SHEPHERD_PURPOSE_PREFIX = "Shepherd PR";
+/** The headline of the tier-3 card the guarded close raises when a lane's checkout holds work to lose. */
+export const CLOSE_GUARD_HEADLINE = "Lane worktree has work to lose";
+/** The headline of the tier-3 card the merged cleanup raises when a merged lane's checkout holds work to lose. */
+export const MERGED_CLEANUP_HEADLINE = "Merged lane worktree has work to lose";
 
 /** What the shepherd glue refuses as input: anything but an https GitHub pull request URL. */
 export class ShepherdInputError extends Error {
@@ -55,15 +70,17 @@ export function isShepherdWatcher(watcher: Pick<Watcher, "purpose">): boolean {
   return watcher.purpose.startsWith(SHEPHERD_PURPOSE_PREFIX);
 }
 
-/** What a settled shepherd watcher means for its lane: a zero exit is a merge, a non-zero exit is a close without
- * merging, and anything else (a stopped or dead watcher, or one that is not a shepherd) settles nothing. */
+/** What a settled shepherd watcher means for its lane: exit code 0 is a merge, exit code 1 is a close without
+ * merging, and every other exit code — a command that crashed, was killed, or could not read the pull request —
+ * settles nothing, just as a stopped, dead or non-shepherd watcher settles nothing. */
 export type ShepherdSettleOutcome = "merged" | "closed";
 
 export function shepherdSettleOutcome(watcher: Pick<Watcher, "purpose" | "state" | "exitCode">): ShepherdSettleOutcome | undefined {
   if (!isShepherdWatcher(watcher)) return undefined;
   if (watcher.state !== "done" && watcher.state !== "failed") return undefined;
-  if (watcher.exitCode === undefined) return undefined;
-  return watcher.exitCode === 0 ? "merged" : "closed";
+  if (watcher.exitCode === 0) return "merged";
+  if (watcher.exitCode === 1) return "closed";
+  return undefined;
 }
 
 /** The lane whose recorded pull request artifact names this URL, so a settled shepherd knows whose lane it tends. */
@@ -89,30 +106,46 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Options a test runs the generated command with, so it can be exercised quickly without changing the text the
+ *  watcher records. */
+export type ShepherdCommandOptions = {
+  /** Seconds between two `gh` asks; `SHEPHERD_POLL_SECONDS` when absent. */
+  pollSeconds?: number;
+};
+
 /**
- * The watcher command for one pull request: a `/bin/sh` one-liner that polls `gh pr view <url> --json state`, exits
- * 0 on `MERGED`, exits 1 on `CLOSED`, and exits 2 when `gh` could not read the pull request
- * `SHEPHERD_UNREADABLE_LIMIT` times in a row. The URL must be an https GitHub pull request URL: it is the only
- * caller-supplied value, and it is quoted for the shell as well as validated.
+ * The watcher command for one pull request: a `/bin/sh` script that polls `gh pr view <url> --json state -q .state`,
+ * which prints the bare state (`MERGED`, `CLOSED`, `OPEN`), and strips any whitespace with `tr` so the comparison in
+ * the shell is a plain one. It exits 0 on `MERGED` and exits 1 on `CLOSED`. It never ends on an answer it cannot
+ * read: after `SHEPHERD_UNREADABLE_LIMIT` empty answers in a row it writes one line to its own output — the watcher's
+ * log — and keeps polling, and any readable answer, including one that is neither state, resets the count, so a later
+ * outage says so once again. The URL must be an https GitHub pull request URL: it is the only caller-supplied value,
+ * and it is quoted for the shell as well as validated.
  */
-export function shepherdCommand(prUrl: string): string {
+export function shepherdCommand(prUrl: string, options: ShepherdCommandOptions = {}): string {
   const url = prUrl.trim();
   if (!isPullRequestUrl(url)) {
     throw new ShepherdInputError(`A shepherd watcher needs an https://github.com/<owner>/<repo>/pull/<number> URL; got "${clip(url, 120)}".`);
   }
+  const pollSeconds = options.pollSeconds ?? SHEPHERD_POLL_SECONDS;
+  if (!Number.isFinite(pollSeconds) || pollSeconds <= 0) {
+    throw new ShepherdInputError(`pollSeconds must be a positive number of seconds; got ${String(pollSeconds)}.`);
+  }
   const quoted = `'${url.replaceAll("'", "'\\''")}'`;
   const lines = [
     "n=0",
+    "w=0",
     "while :; do",
     `s=$(gh pr view ${quoted} --json state -q .state 2>/dev/null | tr -d '\\r\\n')`,
     "if [ \"$s\" = MERGED ]; then echo \"merged: $s\"; exit 0; fi",
     "if [ \"$s\" = CLOSED ]; then echo \"closed without merging: $s\"; exit 1; fi",
-    `if [ -z "$s" ]; then n=$((n+1)); if [ "$n" -ge ${String(SHEPHERD_UNREADABLE_LIMIT)} ]; then echo "gh could not read the pull request"; exit 2; fi; else n=0; fi`,
-    `sleep ${String(SHEPHERD_POLL_SECONDS)}`,
+    `if [ -z "$s" ]; then n=$((n+1)); if [ "$n" -ge ${String(SHEPHERD_UNREADABLE_LIMIT)} ] && [ "$w" -eq 0 ]; then echo "gh could not read the pull request after ${String(SHEPHERD_UNREADABLE_LIMIT)} tries; still watching"; w=1; fi; else n=0; w=0; fi`,
+    `sleep ${String(pollSeconds)}`,
     "done",
   ];
-  // One line: the watcher runs the command inside its own shell wrapper, and a one-liner keeps the log readable.
-  const command = lines.join("; ");
+  // One script, newline-separated: the watcher writes the command verbatim into the script file it runs inside its own
+  // shell wrapper, so a newline is a statement break and a `;` between two statements would not parse.
+  const command = lines.join("\n");
   if (command.length > WATCHER_LIMITS.command) {
     throw new ShepherdInputError(`The shepherd command is ${String(command.length)} characters; a watcher accepts ${String(WATCHER_LIMITS.command)}.`);
   }
@@ -141,32 +174,56 @@ export type EnsureShepherdWatcherInput = {
   cwd?: string;
 };
 
-/** What `ensureShepherdWatcher` did: started one, re-armed one, left a live or settled one alone, or failed. */
+/** What `ensureShepherdWatcher` did: started one, re-armed one, replaced one recorded with another command, left a
+ *  live or settled one alone, or failed. */
 export type EnsureShepherdWatcherResult =
   | { action: "started"; watcher: Watcher; checkedAt: string }
   | { action: "rearmed"; watcher: Watcher; checkedAt: string }
+  | { action: "replaced"; watcher: Watcher; replacedId: string; checkedAt: string }
   | { action: "left_alone"; watcher: Watcher; checkedAt: string; reason: "live" | "settled"; state: WatcherState }
   | { action: "failed"; checkedAt: string; error: string; watcherId?: string };
 
 /**
  * Make sure exactly one shepherd watcher of this conversation waits on this pull request. Idempotent: a live
- * watcher (`running`) is left alone, one whose command settled (`done`, `failed`) is left alone too because the pull
- * request is no longer something to wait on, and a `dead` or `stopped` watcher is re-armed through the watcher
- * service's `restart` — which re-runs the recorded command and clears the stop. When the service refuses the restart
- * (a process HUI cannot prove is gone), nothing is started a second time: the call answers `failed` with the reason,
- * because two watchers on one pull request would both report it.
+ * watcher (`running`) is left alone, one whose settle the command answered (exit 0 for merged, exit 1 for closed)
+ * is left alone too because the pull request is no longer something to wait on, and every other watcher — `dead`,
+ * `stopped`, or `done`/`failed` with any other exit code — is re-armed through the watcher service's `restart`,
+ * which re-runs the recorded command and clears the stop. Only shepherd watchers are candidates: another agent's
+ * watcher on the same URL is left untouched so a shepherd watcher starts beside it. A watcher recorded with a
+ * different
+ * command than `shepherdCommand` produces today is replaced instead: stopped when running, dismissed, and a fresh
+ * watcher started with the current command, answering `replaced` with the new watcher and the replaced id. When the
+ * service refuses the restart (a process HUI cannot prove is gone), nothing is started a second time: the call
+ * answers `failed` with the reason, because two watchers on one pull request would both report it.
  */
 export async function ensureShepherdWatcher(input: EnsureShepherdWatcherInput): Promise<EnsureShepherdWatcherResult> {
   const checkedAt = input.now().toISOString();
   const command = shepherdCommand(input.prUrl);
   const prUrl = input.prUrl.trim();
   const listed = await input.watchers.list(input.sessionId);
-  const existing = listed.find((watcher) => watcher.target === prUrl);
-  if (existing !== undefined) {
+  const existing = listed.find((watcher) => isShepherdWatcher(watcher) && watcher.target === prUrl);
+  let replacedId: string | undefined;
+  if (existing !== undefined && existing.command !== command) {
+    try {
+      if (existing.state === "running") {
+        if (input.watchers.stop === undefined) {
+          return { action: "failed", checkedAt, error: "The watcher service cannot stop the recorded watcher.", watcherId: existing.id };
+        }
+        await input.watchers.stop(input.sessionId, existing.id);
+      }
+      if (input.watchers.remove === undefined) {
+        return { action: "failed", checkedAt, error: "The watcher service cannot dismiss the recorded watcher.", watcherId: existing.id };
+      }
+      await input.watchers.remove(input.sessionId, existing.id);
+      replacedId = existing.id;
+    } catch (error) {
+      return { action: "failed", checkedAt, error: messageOf(error), watcherId: existing.id };
+    }
+  } else if (existing !== undefined) {
     if (existing.state === "running") {
       return { action: "left_alone", watcher: existing, checkedAt, reason: "live", state: existing.state };
     }
-    if (existing.state === "done" || existing.state === "failed") {
+    if (shepherdSettleOutcome(existing) !== undefined) {
       return { action: "left_alone", watcher: existing, checkedAt, reason: "settled", state: existing.state };
     }
     try {
@@ -184,7 +241,9 @@ export async function ensureShepherdWatcher(input: EnsureShepherdWatcherInput): 
       { action: "start", purpose, target: prUrl, outcome, command, keepRunning: true },
       input.cwd,
     );
-    return { action: "started", watcher, checkedAt };
+    return replacedId !== undefined
+      ? { action: "replaced", watcher, replacedId, checkedAt }
+      : { action: "started", watcher, checkedAt };
   } catch (error) {
     return { action: "failed", checkedAt, error: messageOf(error) };
   }
@@ -271,7 +330,7 @@ export function mergedCleanupCard(input: {
     kind: "escalation",
     priority: 10,
     impact: {
-      headline: "Merged lane worktree has work to lose",
+      headline: MERGED_CLEANUP_HEADLINE,
       detail: clip(`${decision.reason} Nothing was removed and the lane stays as it is.`, 2_000),
     },
     whatChanged: `Pull request merged, but lane "${lane.id}"'s checkout still holds work that the merged cleanup did not remove.`,
@@ -314,7 +373,7 @@ export type ShepherdMergedInput = {
 /** What `onPullRequestMerged` answered: the lane closed, the cleanup refused, or nothing to do. */
 export type ShepherdMergedResult =
   | { kind: "closed"; lane: FactoryLane; cleanup?: FactoryLaneWorktreeRemoval; at: string }
-  | { kind: "refused"; laneId: string; risks: WorktreeRisk[]; reason: string; decisionId?: string; at: string }
+  | { kind: "refused"; laneId: string; risks: WorktreeRisk[]; reason: string; decisionId?: string; card?: string; at: string }
   | { kind: "skipped"; laneId: string; reason: string; at: string };
 
 /**
@@ -332,7 +391,7 @@ export async function onPullRequestMerged(input: ShepherdMergedInput): Promise<S
   if (!lane.worktree) {
     const closed = await input.close(lane.id);
     if (closed.kind === "risk") {
-      return { kind: "refused", laneId: lane.id, risks: closed.risks.map(worktreeRiskOf), reason: "The lane's close refused: it reported a worktree risk.", at };
+      return { kind: "refused", laneId: lane.id, risks: closed.risks.map(worktreeRiskOf), reason: "The lane's close refused: it reported a worktree risk.", card: CLOSE_GUARD_HEADLINE, at };
     }
     return {
       kind: "closed",
@@ -346,6 +405,13 @@ export async function onPullRequestMerged(input: ShepherdMergedInput): Promise<S
   const sessionsArchived = await (input.sessionsArchived?.(lane) ?? Promise.resolve(true));
   const decision = mergedCleanupDecision({ worktree, inspection, sessionsArchived });
   if (decision.kind === "refuse") {
+    // One merged cleanup card per lane: a second settle while it is open reports that card instead of raising another.
+    const existing = state.decisions.find(
+      (each) => each.laneId === lane.id && each.status === "open" && each.impact.headline === MERGED_CLEANUP_HEADLINE,
+    );
+    if (existing !== undefined) {
+      return { kind: "refused", laneId: lane.id, risks: decision.risks, reason: decision.reason, decisionId: existing.id, card: MERGED_CLEANUP_HEADLINE, at };
+    }
     const card = mergedCleanupCard({ lane, decision });
     const raised = await input.raise(card).catch(() => undefined);
     return {
@@ -354,6 +420,7 @@ export async function onPullRequestMerged(input: ShepherdMergedInput): Promise<S
       risks: decision.risks,
       reason: decision.reason,
       ...(raised !== undefined ? { decisionId: raised.id } : {}),
+      card: MERGED_CLEANUP_HEADLINE,
       at,
     };
   }
@@ -361,7 +428,19 @@ export async function onPullRequestMerged(input: ShepherdMergedInput): Promise<S
   const closed = await input.close(lane.id);
   if (closed.kind === "risk") {
     // The close re-inspected and found work the precheck did not (or raised its own card): report it, raise nothing new.
-    return { kind: "refused", laneId: lane.id, risks: closed.risks.map(worktreeRiskOf), reason: "The lane's close refused: its checkout holds work again.", at };
+    const latest = await input.store.read().catch(() => state);
+    const openCard = latest.decisions.find(
+      (each) => each.laneId === lane.id && each.status === "open" && each.impact.headline === CLOSE_GUARD_HEADLINE,
+    );
+    return {
+      kind: "refused",
+      laneId: lane.id,
+      risks: closed.risks.map(worktreeRiskOf),
+      reason: "The lane's close refused: its checkout holds work again.",
+      ...(openCard !== undefined ? { decisionId: openCard.id } : {}),
+      card: CLOSE_GUARD_HEADLINE,
+      at,
+    };
   }
   return {
     kind: "closed",
@@ -369,6 +448,74 @@ export async function onPullRequestMerged(input: ShepherdMergedInput): Promise<S
     ...(closed.cleanup !== undefined ? { cleanup: closed.cleanup } : {}),
     at,
   };
+}
+
+/** What stopping and dismissing one pull request's shepherd watcher found and did. */
+export type DismissedShepherdWatcher = {
+  watcherId: string;
+  state: WatcherState;
+  stopped: boolean;
+  dismissed: boolean;
+  /** Why the watcher was left in place when it could not be stopped or dismissed. */
+  reason?: string;
+};
+
+/** What `dismissShepherdWatcher` did for one pull request's shepherd watchers. */
+export type DismissShepherdWatcherResult = { laneId: string; watchers: DismissedShepherdWatcher[] };
+
+/**
+ * Stop and dismiss every shepherd watcher of this conversation that waits on this pull request. Each running
+ * watcher is stopped first, through the watcher service's optional `stop`; a service without it, or one that
+ * refuses a stop or removal, is reported on that watcher rather than thrown, so an ending lane records what was
+ * left behind instead of failing its close. Returns every matching watcher and what happened to each.
+ */
+export async function dismissShepherdWatcher(input: {
+  sessionId: string;
+  prUrl: string;
+  laneId: string;
+  watchers: ShepherdWatcherPort;
+}): Promise<DismissShepherdWatcherResult> {
+  const prUrl = input.prUrl.trim();
+  const listed = await input.watchers.list(input.sessionId);
+  const matching = listed.filter((watcher) => isShepherdWatcher(watcher) && watcher.target === prUrl);
+  const watchers: DismissedShepherdWatcher[] = [];
+  for (const existing of matching) {
+    let stopped = false;
+    let dismissed = false;
+    let reason: string | undefined;
+    if (existing.state === "running") {
+      if (input.watchers.stop === undefined) {
+        reason = "The watcher service cannot stop a watcher.";
+      } else {
+        try {
+          await input.watchers.stop(input.sessionId, existing.id);
+          stopped = true;
+        } catch (error) {
+          reason = `The watcher could not be stopped: ${messageOf(error)}`;
+        }
+      }
+    }
+    if (reason === undefined) {
+      if (input.watchers.remove === undefined) {
+        reason = "The watcher service cannot remove a watcher.";
+      } else {
+        try {
+          await input.watchers.remove(input.sessionId, existing.id);
+          dismissed = true;
+        } catch (error) {
+          reason = `The watcher could not be dismissed: ${messageOf(error)}`;
+        }
+      }
+    }
+    watchers.push({
+      watcherId: existing.id,
+      state: existing.state,
+      stopped,
+      dismissed,
+      ...(reason !== undefined ? { reason } : {}),
+    });
+  }
+  return { laneId: input.laneId, watchers };
 }
 
 /** What `onPullRequestClosed` did to the lane's watcher of that pull request. */
@@ -388,24 +535,17 @@ export async function onPullRequestClosed(input: {
   watchers: ShepherdWatcherPort;
 }): Promise<ShepherdClosedResult> {
   const prUrl = input.prUrl.trim();
-  const listed = await input.watchers.list(input.sessionId);
-  const existing = listed.find((watcher) => watcher.target === prUrl);
-  if (existing === undefined) {
+  const result = await dismissShepherdWatcher({ ...input, prUrl });
+  const first = result.watchers[0];
+  if (first === undefined) {
     return { laneId: input.laneId, stopped: false, dismissed: false, reason: `No shepherd watcher of ${clip(prUrl, 200)} is running for this conversation.` };
   }
-  let stopped = false;
-  if (existing.state === "running") {
-    if (input.watchers.stop === undefined) {
-      return { laneId: input.laneId, watcherId: existing.id, stopped: false, dismissed: false, reason: "The watcher service cannot stop a watcher." };
-    }
-    await input.watchers.stop(input.sessionId, existing.id);
-    stopped = true;
-  }
-  let dismissed = false;
-  if (input.watchers.remove !== undefined) {
-    // A watcher that was just stopped, or one whose command already settled, is removable; one HUI cannot prove is
-    // gone keeps its card instead of losing its record.
-    dismissed = await input.watchers.remove(input.sessionId, existing.id).then(() => true, () => false);
-  }
-  return { laneId: input.laneId, watcherId: existing.id, stopped, dismissed };
+  const reasons = result.watchers.flatMap((watcher) => watcher.reason !== undefined ? [watcher.reason] : []);
+  return {
+    laneId: input.laneId,
+    watcherId: first.watcherId,
+    stopped: result.watchers.some((watcher) => watcher.stopped),
+    dismissed: result.watchers.every((watcher) => watcher.dismissed),
+    ...(reasons.length > 0 ? { reason: reasons.join("; ") } : {}),
+  };
 }
