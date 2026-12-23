@@ -10,7 +10,14 @@ import { GitHubCli } from "../integrations/github.ts";
 import { waitFor } from "../test-support/wait-for.ts";
 import { readGitHubCliToken } from "./github-auth.ts";
 import { McpManager } from "./manager.ts";
-import { DurableConnectors, LIST_MCP_RESOURCES_TOOL, READ_MCP_RESOURCE_TOOL } from "./durable.ts";
+import { DurableConnectors, LIST_MCP_RESOURCES_TOOL, READ_MCP_RESOURCE_TOOL, connectorAuthRequiredMessage } from "./durable.ts";
+import { connectorToolName } from "./store.ts";
+
+type AuthFixture = {
+  authError: string;
+  connector: { id: string; name: string; tool: string; fullName: string };
+  hyphenated: { id: string; name: string; tool: string; fullName: string };
+};
 
 const GH_FIXTURE = fileURLToPath(new URL("../../e2e/fixtures/github-cli-fixture.mjs", import.meta.url));
 
@@ -148,6 +155,13 @@ describe("McpManager + DurableConnectors", () => {
       // Execute tool and resource tool directly.
       const callRes = await searchTool.execute({ q: "mcp" } as never, {} as never, {} as never);
       assert.deepEqual(callRes.structuredOutput, { hits: 3 });
+      // A signed-out connector's tool call answers with the error text the chat's Sign in card watches.
+      const callTool = manager.callTool.bind(manager);
+      manager.callTool = async () => { throw new McpOAuthAuthorizationRequiredError(); };
+      const refused = await searchTool.execute({ q: "mcp" } as never, {} as never, {} as never);
+      assert.deepEqual(refused.output, [{ type: "text", text: connectorAuthRequiredMessage("Docs") }]);
+      assert.equal(refused.isError, true);
+      manager.callTool = callTool;
 
       const readResTool = cmPlan.tools.find((t) => t.tool.name === READ_MCP_RESOURCE_TOOL)!.tool;
       const readRes = await readResTool.execute({ connector: "docs", uri: "docs://welcome" } as never, {} as never, {} as never);
@@ -197,6 +211,14 @@ describe("McpManager + DurableConnectors", () => {
     }
   });
 
+  it("words the sign-in error and tool names the portable connector-auth fixture pins", async () => {
+    const fixture: AuthFixture = JSON.parse(await readFile(new URL("./connector-auth.fixture.json", import.meta.url), "utf8"));
+    assert.equal(connectorAuthRequiredMessage(fixture.connector.name), fixture.authError);
+    assert.equal(connectorAuthRequiredMessage(fixture.hyphenated.name), fixture.authError.replace('"Datadog"', '"OAuth MCP"'));
+    assert.equal(connectorToolName(fixture.connector.id, fixture.connector.tool), fixture.connector.fullName);
+    assert.equal(connectorToolName(fixture.hyphenated.id, fixture.hyphenated.tool), fixture.hyphenated.fullName);
+  });
+
   it("marks needs-auth when an OAuth connector throws McpOAuthAuthorizationRequiredError and exposes it in Durable plan", async () => {
     const dir = await tempDir();
     const manager = new McpManager({
@@ -223,7 +245,7 @@ describe("McpManager + DurableConnectors", () => {
       assert.deepEqual(plan.needsAuth, [{ id: "slack", name: "Slack" }]);
       assert.equal(plan.extensions.some((extension) => extension.name === "mcp:slack:cm"), false, "without tools or a pending connection the connector extension is not selected");
       const section = durable.promptSection(["slack"], true);
-      assert.ok(section?.includes("sign-in required"));
+      assert.ok(section?.includes("a tool call fails and shows the Sign in card"));
     } finally {
       await manager.close();
     }

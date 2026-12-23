@@ -1,15 +1,26 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "vitest";
 import {
+  connectorAuthFailureIds,
   connectorStateLabel,
+  connectorsNeedRefresh,
+  connectorsNeedingSignIn,
   effectiveSessionConnectorEnabled,
   formatKeyValueLines,
   nextGroupConnectorOverrides,
   nextSessionConnectorOverrides,
   parseKeyValueLines,
-  sessionConnectorsNeedingAuth,
+  toolRowAuthFailureIds,
 } from "./connectors.ts";
 import type { ConnectorView } from "../api/connectors.ts";
+import type { TranscriptItem } from "../api/sessions.ts";
+
+const FIXTURE: {
+  authError: string;
+  connector: { id: string; name: string; tool: string; fullName: string };
+  hyphenated: { id: string; name: string; tool: string; fullName: string };
+} = JSON.parse(readFileSync(new URL("./connector-auth.fixture.json", import.meta.url), "utf8"));
 
 function fakeConnector(partial: Partial<ConnectorView> & { id: string }): ConnectorView {
   return {
@@ -30,6 +41,22 @@ function fakeConnector(partial: Partial<ConnectorView> & { id: string }): Connec
     ...partial,
   };
 }
+
+function tool(partial: Partial<Extract<TranscriptItem, { kind: "tool" }>> & { id: string; name: string }): TranscriptItem {
+  return {
+    kind: "tool",
+    status: "succeeded",
+    ...partial,
+  };
+}
+
+const datadogWithTool = (partial: Partial<ConnectorView> = {}): ConnectorView => fakeConnector({
+  id: FIXTURE.connector.id,
+  name: FIXTURE.connector.name,
+  state: "needs-auth",
+  tools: [{ name: FIXTURE.connector.tool, fullName: FIXTURE.connector.fullName, exposure: "codemode" }],
+  ...partial,
+});
 
 describe("connectors client helpers", () => {
   it("resolves Global -> Group -> Chat + precedence and prunes redundant overrides", () => {
@@ -58,20 +85,70 @@ describe("connectors client helpers", () => {
     assert.deepEqual(nextGroupConnectorOverrides(on, true, { datadog: false }), {});
   });
 
-  it("identifies enabled connectors needing OAuth sign-in", () => {
-    const slack = fakeConnector({ id: "slack", state: "needs-auth", defaultEnabled: true });
-    const linear = fakeConnector({ id: "linear", state: "needs-auth", defaultEnabled: false });
-    const docs = fakeConnector({ id: "docs", state: "connected", defaultEnabled: true });
+  it("draws a sign-in card only after the chat's latest call of the connector's tools failed for missing sign-in", () => {
+    const datadog = datadogWithTool();
+    const other = fakeConnector({ id: "other", state: "needs-auth", defaultEnabled: false });
+    assert.deepEqual(connectorsNeedingSignIn([datadog, other], []), [], "a signed-out connector alone draws no card");
 
+    const failed = tool({
+      id: "t1", name: FIXTURE.connector.fullName, output: FIXTURE.authError, failed: true, status: "failed",
+    });
+    assert.deepEqual(connectorsNeedingSignIn([datadog, other], [failed]).map((c) => c.id), [FIXTURE.connector.id]);
     assert.deepEqual(
-      sessionConnectorsNeedingAuth([slack, linear, docs]).map((c) => c.id),
-      ["slack"],
+      connectorsNeedingSignIn([datadog], [failed], { sessionOverrides: { [FIXTURE.connector.id]: false } }),
+      [],
+      "the chat's connector toggles still decide which failed connector draws a card",
     );
     assert.deepEqual(
-      sessionConnectorsNeedingAuth([slack, linear, docs], { sessionOverrides: { slack: false, linear: true } }).map((c) => c.id),
-      ["linear"],
+      connectorsNeedingSignIn([datadogWithTool({ defaultEnabled: false })], [failed], { sessionOverrides: { [FIXTURE.connector.id]: true } }).map((c) => c.id),
+      [FIXTURE.connector.id],
+      "a chat's own override can enable a spent connector it called",
+    );
+
+    const succeeded = tool({ id: "t2", name: FIXTURE.connector.fullName, output: "ok", failed: false, status: "succeeded" });
+    assert.deepEqual(connectorsNeedingSignIn([datadog], [failed, succeeded]), [], "a later successful call clears the card");
+    const unrelated = tool({ id: "t3", name: FIXTURE.connector.fullName, output: "boom", failed: true, status: "failed" });
+    assert.deepEqual(connectorsNeedingSignIn([datadog], [unrelated]), [], "only the sign-in error draws it");
+    assert.deepEqual(
+      connectorsNeedingSignIn([datadogWithTool({ state: "connected" })], [failed]),
+      [],
+      "a connector signed in since the failure hides the card",
+    );
+    assert.deepEqual(
+      connectorsNeedingSignIn([datadogWithTool({ state: "idle", authenticated: true })], [failed]),
+      [],
+      "stored credentials on a connector not reporting needs-auth count as signed in",
+    );
+    assert.deepEqual(
+      connectorsNeedingSignIn([datadog], [failed], { isBot: true }).map((c) => c.id),
+      [FIXTURE.connector.id],
+      "a bot chat reads its own failed tool call, whatever its default enablement",
     );
     assert.equal(connectorStateLabel("needs-auth"), "Sign-in required");
+  });
+
+  it("reads a codemode script's failed nested call and maps its tool name back to a hyphenated connector", () => {
+    const oauth = fakeConnector({ id: FIXTURE.hyphenated.id, name: FIXTURE.hyphenated.name, state: "needs-auth" });
+    const script = (status: "ok" | "error", error?: string): TranscriptItem => tool({
+      id: "c1",
+      name: "codemode",
+      status: "succeeded",
+      details: { calls: [{ name: FIXTURE.hyphenated.fullName, args: "{}", status, ...(error ? { error } : {}) }] },
+    });
+    const authError = FIXTURE.authError.replace('"Datadog"', '"OAuth MCP"');
+    assert.deepEqual(connectorsNeedingSignIn([oauth], [script("error", authError)]).map((c) => c.id), [FIXTURE.hyphenated.id]);
+    assert.deepEqual(connectorsNeedingSignIn([oauth], [script("error", "Tool call failed: boom")]), []);
+    assert.deepEqual(connectorsNeedingSignIn([oauth], [script("error", authError), script("ok")]), [], "a later successful script call clears it");
+    assert.deepEqual(toolRowAuthFailureIds([oauth], { name: "codemode", details: { calls: [{ name: FIXTURE.hyphenated.fullName, status: "error", error: authError }] } }), [FIXTURE.hyphenated.id]);
+  });
+
+  it("asks for a fresh connector list when a failed call's connector is not known signed out yet", () => {
+    const datadog = datadogWithTool();
+    const failure = tool({ id: "t1", name: FIXTURE.connector.fullName, output: FIXTURE.authError, failed: true, status: "failed" });
+    assert.deepEqual(connectorAuthFailureIds([datadog], [failure]), [FIXTURE.connector.id]);
+    assert.equal(connectorsNeedRefresh([datadog], [FIXTURE.connector.id]), false, "a needs-auth snapshot already shows the card");
+    assert.equal(connectorsNeedRefresh([datadogWithTool({ state: "connected" })], [FIXTURE.connector.id]), true, "a stale connected snapshot must be re-read");
+    assert.equal(connectorsNeedRefresh([], [FIXTURE.connector.id]), false, "a connector absent from the list refreshes nothing");
   });
 
   it("parses and formats header and env lines", () => {

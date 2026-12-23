@@ -2,7 +2,8 @@
  * Pi Durable integration for HUI's MCP connectors: builds per-connector Durable extensions (mapping
  * `codemode` to `callers: ["tools"]` + `deferred: true`, `deferred` to `deferred: true` for `tool_search`,
  * `direct` to model-callable, and omitting `hidden`), registers MCP resource tools, declares each connector's
- * codemode namespace on its extension, and renders the capped `mcp_servers` system prompt section.
+ * codemode namespace on its extension, renders the capped `mcp_servers` system prompt section, and words the
+ * sign-in error a connector tool returns (the chat's Sign in card watches that text).
  */
 import { McpAuthRequiredError, toLlmContent, type McpRequestOptions } from "@earendil-works/pi-mcp";
 import { McpOAuthAuthorizationRequiredError } from "@earendil-works/pi-mcp/oauth";
@@ -51,7 +52,7 @@ export function renderMcpServersSection(
     const mode = entry.record.exposure === "codemode" && !codemodeEnabled ? "deferred" : entry.record.exposure;
     const ns = connectorNamespace(entry.record.id);
     const status = entry.state === "needs-auth"
-      ? " [sign-in required: ask the operator to use the Sign in card]"
+      ? " [signed out: a tool call fails and shows the Sign in card; or sign in from Connectors]"
       : entry.state === "failed"
         ? ` [unavailable: ${entry.error ?? "connection failed"}]`
         : "";
@@ -74,6 +75,12 @@ export function renderMcpServersSection(
   }
   if (omitted > 0) out.push(`(${omitted} more connector${omitted === 1 ? "" : "s"} enabled.)`);
   return out.join("\n");
+}
+
+/** The error text a connector tool returns when the connector is signed out; the chat's Sign in card watches it
+ * (`AUTH_REQUIRED_PHRASE` in `src/lib/connectors.ts`, kept in step by the portable connector-auth fixture). */
+export function connectorAuthRequiredMessage(name: string): string {
+  return `Connector "${name}" requires OAuth sign-in. Ask the operator to sign in using the Sign-in card or the Connectors page.`;
 }
 
 function makeMcpTool(
@@ -115,7 +122,7 @@ function makeMcpTool(
         if (context.abortSignal?.aborted) throw error;
         if (error instanceof McpOAuthAuthorizationRequiredError || error instanceof McpAuthRequiredError) {
           return {
-            output: [{ type: "text", text: `Connector "${entry.record.name}" requires OAuth sign-in. Ask the operator to sign in using the Sign-in card or the Connectors page.` }],
+            output: [{ type: "text", text: connectorAuthRequiredMessage(entry.record.name) }],
             isError: true,
           };
         }

@@ -36,6 +36,8 @@ export type SessionPaneProps = {
   onConnectorRedirectDraft?: (value: string) => void;
   onSubmitConnectorRedirect?: (loginId: string, url: string) => void;
   onCancelConnectorOAuth?: (loginId: string) => void;
+  /** A pane's chat saw a connector tool fail for missing sign-in: the shell re-reads the connector list. */
+  onConnectorRefresh?: () => void;
   onClose: (() => void) | undefined;
   onBrowser: () => void;
   onNavigate: (id: string) => void;
@@ -85,4 +87,5 @@ export const renderSessionPane = (props: SessionPaneProps) => html`
       .onPaneConnectorRedirectDraft=${props.onConnectorRedirectDraft}
       .onPaneSubmitConnectorRedirect=${props.onSubmitConnectorRedirect}
       .onPaneCancelConnectorOAuth=${props.onCancelConnectorOAuth}
+      .onPaneConnectorRefresh=${props.onConnectorRefresh}
     ></hui-app>`;
