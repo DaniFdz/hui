@@ -1258,7 +1258,7 @@ pools:
 - **Finished**, next (drawn only while at least one lane awaits a close): the lanes that ended and have not been closed
   yet — `completed` or `failed`, never `closed` and never a lane in hand — newest first by `updatedAt`, under the
   heading `Finished` with the count `<n> to close`. Each row carries the lane's title, `<group> · <pipeline>`, its
-  status word with its tone and its USD spend when the ledger recorded one; clicking the row opens the lane's Task
+  status word with its tone and its USD spend when known; clicking the row opens the lane's Task
   View, and its **Close** control asks through the one confirmation dialog below.
 - **Follow-ups**, a section of its own: the follow-ups every visible lane raised, collected from the manifests'
   `followups` and the `suggest_task` cards raised inside a lane, with the leader's promoted ones first. It
@@ -1272,8 +1272,8 @@ pools:
   every closed lane the ledger holds whatever project pill is pressed — it is the way back to a lane that is gone from
   every other section — and its own search box narrows them by title, group label and pipeline name, saying
   `No archived lane matches …` when nothing matches (`factory-archive-empty`). Each row carries the lane's title,
-  `<group> · <pipeline>`, a `Closed` status pill, the closed date (`YYYY-MM-DD`), the USD spend when the ledger
-  recorded one, a click that opens the lane's Task View, and an **Open session** control (`Open the leader session for
+  `<group> · <pipeline>`, a `Closed` status pill, the closed date (`YYYY-MM-DD`), the USD spend its lane payload
+  carries when known, a click that opens the lane's Task View, and an **Open session** control (`Open the leader session for
   <title>`) for a lane that recorded a `leaderSessionId`, which opens its archived leader conversation at
   `/sessions/<leaderSessionId>`.
 
@@ -1299,6 +1299,25 @@ starts.
   the next stage (or the stage it loops back to), a waiting block whose Enter opens its decision with Approve focused and
   Escape closes, the `Needs you` count announced politely, and at most forty attempts over a window of the last thirty
   minutes widened to fit the lane's earliest attempt (capped at a day).
+- **Lane cost.** The lane's total USD spend and tokens count its leader conversation plus every descendant session in
+  its tree — released workers, nested subagents, Arena candidates and archived descendants included — whether or not
+  any session is still open. Every non-leader session's spend is attributed to the stage attempt running when that
+  session was created (the latest attempt started at or before its `createdAt`, the earliest attempt when it was
+  created before every attempt, or the lane's latest attempt when it carries no usable creation time), and the
+  leader's spend never lands on a stage run. The gateway computes the rollup from the Usage-counted session histories
+  of the lane's registry tree, reading each history the way Usage reads it (recorded prices, or a whole-session
+  `hui.session-cost` report when one exists) and reusing the cached scan counters instead of rereading a finished
+  history on every poll, reading only newer entries for a Durable session whose history moved or whose runtime is
+  generating (a legacy transcript is reread in full), and reading a session whose history identity changed (a new
+  conversation, a move to a remote worker) afresh instead of adding it to the buckets it left. The rollup is merged
+  monotonically with any stored ledger figures in the API projection rather than writing cost into the ledger, and
+  every response that carries a lane carries its projected cost. A closed lane and a restarted gateway keep the
+  figures because archived conversation records and their Durable or legacy histories remain readable, and the reader
+  rebuilds once after a restart; two limits carry over from Usage: a remote worker's history is unavailable here
+  exactly as Usage reports it unavailable, and a history that cannot be read contributes nothing fresh. Because cost
+  is computed from the histories rather than persisted, the stored ledger figures a lane already carries stay its
+  floor, and a session whose history was counted stays counted from the reader's cached scan until its record or
+  history identity changes or the gateway restarts, when a history that is gone contributes nothing fresh.
 - **Agent State Machine:** the lane drawn from the gateway's own data as an agent state machine, Lit-native
   and inspired by affectUI's Agent State Machine, with no React dependency (HUI has none; rule R7 in
   `docs/map.md` keeps custom-element registration in `src/components/` and `src/hui-app.ts`). The pure geometry
@@ -1375,6 +1394,7 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | Streamed frames and lane updates redraw at most once per animation frame | `src/controllers/conversation-controller.test.ts` "streamed text, thinking and tool output redraw…" is the pattern; `src/controllers/factory-controller.test.ts` *(new; PR 3)* lands the equivalent |
 | An idle Factory view redraws only for its clocks, and a poll assigns state only when it changed and asks again only once its last read answered | `src/controllers/dashboard-controller.test.ts` "the dashboard poll asks again only once…" and `src/controllers/settings-controller.test.ts` "the power poll asks again only once…" |
 | A snapshot that leaves the transcript as the page has it goes out without it | `#broadcast` takes no snapshot in `server/sessions/live-sessions.ts`; `server/live-sessions.test.ts` "answering a question or settling without refreshed history…" |
+| A lane's cost reads each finished conversation once and reuses its counted spend across polls; only a session whose history moved, whose runtime is generating, or whose history identity changed reads again, and the last only afresh | `server/usage.test.ts` "a lane spend reader reads a finished conversation once and picks up a newly appended entry incrementally", "a lane spend reader refreshes a generating session without a registry-stamp change" and "a lane spend reader replaces cached spend when a session's history identity changes" |
 | A card carries what it shows: an artifact record and its link, never its bytes | the Factory payload types in `server/api/factory.ts` *(new; PR 2)*, as `Api.SessionSubagent` does in `server/sessions/session-payloads.test.ts` |
 
 ## Architecture, API surface and persistence

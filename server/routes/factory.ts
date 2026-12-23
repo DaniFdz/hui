@@ -95,6 +95,8 @@ import type { FactoryDraft, FactoryFollowup, FactoryLane, FactoryLaneStatus, Fac
 import { WorktreeInputError } from "../factory/worktrees.ts";
 import type { FactoryLaneWorktreeInspection, FactoryWorktreeRisk } from "../factory/worktrees.ts";
 import type { FactoryStore } from "../factory/store.ts";
+import { laneTreeSessionIds, mergeLaneCost, rollUpLaneCosts } from "../factory/cost.ts";
+import type { LaneCostRollup } from "../factory/cost.ts";
 import { CREW_ACTIVE_LANE_STATUSES, CREW_MAX_LANES, buildCrew, collectCrewSessions } from "../factory/crew.ts";
 import type { CrewContextWindow, CrewMemoryBadge } from "../factory/crew.ts";
 import { readProjectMemory } from "../factory/memory.ts";
@@ -147,8 +149,15 @@ type CrewSessionRecord = {
   status: string;
   title?: string;
   model?: string;
+  createdAt?: string;
   updatedAt?: string;
   archived?: boolean;
+  /** Internal fields the lane cost rollup reads; never returned in an API payload. */
+  piSessionFile?: string;
+  worker?: string;
+  runStartedAt?: string;
+  group?: string;
+  tool?: string;
 };
 
 export type FactoryRouteDeps = {
@@ -175,8 +184,8 @@ export type FactoryRouteDeps = {
   readSessions?: () => Promise<readonly CrewSessionRecord[]>;
   /** One live session's context bar, as `LiveSessions.currentUsage` reports it. */
   usage?: (sessionId: string) => CrewContextWindow | undefined;
-  /** One live session's cumulative USD cost and token totals (for rolling up leader + subagent spend). */
-  sessionCost?: (sessionId: string) => { costUsd?: number; tokens?: number } | undefined;
+  /** Cumulative USD cost and token totals for the lane tree's sessions (live or counted from histories). */
+  sessionCosts?: (sessions: readonly CrewSessionRecord[]) => Promise<ReadonlyMap<string, { costUsd?: number; tokens?: number }>>;
   /** The distilled project memory directory; defaults to `FACTORY_MEMORY_DIR`. */
   memoryDir?: () => string;
 };
@@ -548,73 +557,29 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
   const followupStore = deps.followups.store;
   const followupEngine = deps.followups.engine;
 
-  /** Live cost & token rollup across one lane's leader session and all descendant worker/subagent sessions. */
-  async function liveCostsByLane(lanes: readonly FactoryLane[]): Promise<Map<string, { costUsd: number; leaderCostUsd: number; subagentCostUsd: number; totalTokens: number }>> {
-    const out = new Map<string, { costUsd: number; leaderCostUsd: number; subagentCostUsd: number; totalTokens: number }>();
-    if (!deps.sessionCost || !deps.readSessions) return out;
+  /** Cost & token rollup across each lane's leader session and all descendant sessions, including released workers.
+   * Only the sessions in a lane's tree are looked up: crew-only records never reach the cost reader. */
+  async function laneCosts(lanes: readonly FactoryLane[]): Promise<Map<string, LaneCostRollup>> {
+    if (!deps.sessionCosts || !deps.readSessions) return new Map();
     const records = await deps.readSessions().catch(() => []);
-    if (records.length === 0) return out;
-    const children = new Map<string, string[]>();
-    for (const rec of records) {
-      if (!rec.parentId || rec.parentId === rec.id) continue;
-      const list = children.get(rec.parentId) ?? [];
-      list.push(rec.id);
-      children.set(rec.parentId, list);
-    }
-    for (const lane of lanes) {
-      const root = lane.leaderSessionId;
-      if (!root) continue;
-      let leaderCostUsd = 0;
-      let subagentCostUsd = 0;
-      let totalTokens = 0;
-      let sawAny = false;
-      const seen = new Set<string>();
-      const walk = (id: string, isRoot: boolean, depth: number) => {
-        if (seen.has(id) || depth > 16) return;
-        seen.add(id);
-        const sample = deps.sessionCost?.(id);
-        if (sample) {
-          if (typeof sample.costUsd === "number" && Number.isFinite(sample.costUsd) && sample.costUsd > 0) {
-            sawAny = true;
-            if (isRoot) leaderCostUsd += sample.costUsd;
-            else subagentCostUsd += sample.costUsd;
-          }
-          if (typeof sample.tokens === "number" && Number.isFinite(sample.tokens) && sample.tokens > 0) {
-            sawAny = true;
-            totalTokens += sample.tokens;
-          }
-        }
-        for (const child of children.get(id) ?? []) walk(child, false, depth + 1);
-      };
-      walk(root, true, 0);
-      if (sawAny) {
-        out.set(lane.id, { costUsd: leaderCostUsd + subagentCostUsd, leaderCostUsd, subagentCostUsd, totalTokens });
-      }
-    }
-    return out;
+    const treeIds = laneTreeSessionIds(lanes, records);
+    const treeRecords = records.filter((record) => treeIds.has(record.id));
+    const costs = treeRecords.length === 0 ? new Map() : await deps.sessionCosts(treeRecords).catch(() => new Map());
+    return rollUpLaneCosts(lanes, treeRecords, costs);
   }
 
-  /** Merge live session-tree cost into a lane clone without mutating the store. */
-  function withLiveCost(lane: FactoryLane, live: { costUsd: number; leaderCostUsd: number; subagentCostUsd: number; totalTokens: number } | undefined): FactoryLane {
-    if (!live) return lane;
-    const stageCost = lane.stageRuns.reduce((sum, run) => sum + (typeof run.costUsd === "number" && Number.isFinite(run.costUsd) ? run.costUsd : 0), 0);
-    const leaderCostUsd = Math.max(lane.leaderCostUsd ?? 0, live.leaderCostUsd);
-    const subagentCostUsd = Math.max(lane.subagentCostUsd ?? stageCost, live.subagentCostUsd);
-    const costUsd = Math.max(lane.costUsd ?? 0, leaderCostUsd + subagentCostUsd);
-    const totalTokens = Math.max(lane.totalTokens ?? 0, live.totalTokens);
-    return {
-      ...lane,
-      ...(costUsd > 0 ? { costUsd } : {}),
-      ...(leaderCostUsd > 0 ? { leaderCostUsd } : {}),
-      ...(subagentCostUsd > 0 ? { subagentCostUsd } : {}),
-      ...(totalTokens > 0 ? { totalTokens } : {}),
-    };
+  /** A lane with its projected cost: the Usage-counted rollup of its session tree merged with any stored figures. Every
+   * response that carries a lane passes through here, so a raw stored lane can never reach a client and wipe the cost
+   * it was already showing. */
+  async function costedLane(lane: FactoryLane): Promise<FactoryLane> {
+    const costs = await laneCosts([lane]);
+    return mergeLaneCost(lane, costs.get(lane.id));
   }
 
   async function stateResponse() {
     const state = await deps.store.read();
-    const liveCosts = await liveCostsByLane(state.lanes);
-    const lanes = state.lanes.map((lane) => laneSummary(withLiveCost(lane, liveCosts.get(lane.id))));
+    const costs = await laneCosts(state.lanes);
+    const lanes = state.lanes.map((lane) => laneSummary(mergeLaneCost(lane, costs.get(lane.id))));
     const decisions = sortDecisionQueue(state.decisions);
     const followups = sortFollowups(state.followups);
     const drafts = pendingDrafts(state);
@@ -643,8 +608,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const state = await deps.store.read();
     const found = state.lanes.find((each) => each.id === id);
     if (!found) throw new FactoryNotFoundError(`Unknown factory lane: ${id}`);
-    const liveCosts = await liveCostsByLane([found]);
-    const lane = withLiveCost(found, liveCosts.get(found.id));
+    const lane = await costedLane(found);
     const decisions = sortDecisionQueue(state.decisions.filter((decision) => decision.laneId === id));
     const artifacts = state.artifacts.filter((artifact) => artifact.laneId === id).slice(-FACTORY_LANE_ARTIFACT_LIMIT).reverse();
     return { lane, decisions, artifacts };
@@ -657,7 +621,8 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
   /** Every lane as the state snapshot draws its summaries, in the ledger's own order. */
   async function laneList(): Promise<JsonResult> {
     const state = await deps.store.read();
-    return reply(FactoryLaneListResponse, { lanes: state.lanes.map(laneSummary) });
+    const costs = await laneCosts(state.lanes);
+    return reply(FactoryLaneListResponse, { lanes: state.lanes.map((lane) => laneSummary(mergeLaneCost(lane, costs.get(lane.id)))) });
   }
 
   /** The Decision Inbox across every lane, priority-sorted. */
@@ -693,7 +658,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const state = await deps.store.read();
     const lane = state.lanes.find((each) => each.id === id);
     if (!lane) throw new FactoryNotFoundError(`Unknown factory lane: ${id}`);
-    return reply(FactoryLaneSteerResponse, { lane, queued: steered.queued });
+    return reply(FactoryLaneSteerResponse, { lane: await costedLane(lane), queued: steered.queued });
   }
 
   /** Pause the lane and answer the conversation the operator opens: its leader's, or the worker session the request
@@ -702,7 +667,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const body = await readOptionalBody(request, SMALL_BODY_BYTES);
     const sessionId = optionalText(body, "sessionId");
     const taken = await deps.engine.takeoverLane(id, sessionId === undefined ? {} : { sessionId });
-    return reply(FactoryLaneTakeoverResponse, { lane: taken.lane, sessionId: taken.sessionId, target: taken.target });
+    return reply(FactoryLaneTakeoverResponse, { lane: await costedLane(taken.lane), sessionId: taken.sessionId, target: taken.target });
   }
 
   /** The worker sessions one lane has at work: the node subagents below its leader session, as the takeover controls
@@ -828,7 +793,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
       const state = await deps.store.read();
       const lane = state.lanes.find((each) => each.id === laneId);
       await steerFollowupAssignment(followup, lane);
-      return reply(FactoryFollowupAssignResponse, { followup, ...(lane !== undefined ? { lane } : {}) });
+      return reply(FactoryFollowupAssignResponse, { followup, ...(lane !== undefined ? { lane: await costedLane(lane) } : {}) });
     }
     const pipeline = optionalText(body, "pipeline");
     const pool = optionalText(body, "pool");
@@ -841,7 +806,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
         ...(pool !== undefined ? { workerPool: pool } : {}),
       },
     });
-    return reply(FactoryFollowupAssignResponse, { followup: assigned.followup, lane: assigned.lane });
+    return reply(FactoryFollowupAssignResponse, { followup: assigned.followup, lane: await costedLane(assigned.lane) });
   }
 
   /**
@@ -892,7 +857,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const launched = draft !== undefined ? await claimDraftAfterLaunch(draft.id) : undefined;
     if (fields.suggestion !== undefined) resolveSuggestion(fields.suggestion);
     return reply(FactoryLaneCreateResponse, {
-      lane: started.lane,
+      lane: await costedLane(started.lane),
       decisions: started.decisions,
       artifacts: started.artifacts,
       ...(launched !== undefined ? { draft: launched } : {}),
@@ -909,7 +874,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const result = await deps.engine.closeLane(id, { force: body["force"] === true });
     if (result.kind === "risk") return worktreeRisk(result.risks, result.worktree);
     return reply(FactoryCloseLaneResponse, {
-      lane: result.lane,
+      lane: await costedLane(result.lane),
       ...(result.cleanup !== undefined ? { cleanup: result.cleanup } : {}),
     });
   }
@@ -935,7 +900,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     });
     return reply(FactoryAnswerDecisionResponse, {
       decision,
-      lane,
+      lane: await costedLane(lane),
       ...(delivery !== undefined ? { delivery } : {}),
       ...(action !== undefined ? { action } : {}),
     });

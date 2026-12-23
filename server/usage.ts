@@ -19,6 +19,13 @@
  * slice it; recorded activity and safely appended sessions read only newer
  * entries. Changes that can reassign history, and Refresh, read it in full.
  * A conversation's counters are applied only after all its pages succeed.
+ *
+ * `sessionSpendOf` reads one session's cumulative spend from that scan and
+ * `SessionSpendReader` keeps the scan a lane's projected cost reads: each
+ * finished conversation is counted once, a session whose history moved reads
+ * only its newer entries, and a session whose history identity changed (a new
+ * conversation after a rewind, a migration or a move to a remote worker) is
+ * read afresh instead of being merged into the cached buckets it left behind.
  */
 import { readFile, stat } from "node:fs/promises";
 
@@ -114,6 +121,25 @@ export type UsageScanCache = {
   read(timeZone: string): Promise<{ scan: UsageScan; sessions: readonly SessionRecord[] } | undefined>;
   write(timeZone: string, value: { scan: UsageScan; sessions: readonly SessionRecord[] }): Promise<void>;
 };
+
+/** The minimal session record a spend read needs: the fields that decide whether its history moved. */
+export type CostSessionRecord = {
+  id: string;
+  title?: string;
+  group?: string;
+  cwd?: string;
+  tool?: string;
+  parentId?: string;
+  piSessionFile?: string;
+  worker?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  runStartedAt?: string;
+  archived?: boolean;
+};
+
+/** One session's cumulative spend as the Usage page counts it: tokens and recorded/reported USD, when priced. */
+export type SessionSpend = { costUsd?: number; tokens?: number };
 
 function count(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
@@ -617,6 +643,205 @@ export function sliceUsage(scan: UsageScan, query: UsageQuery, investigations: r
       undatedRecords: [...scan.undatedRecords.values()].reduce((sum, value) => sum + value, 0),
     },
   };
+}
+
+/**
+ * One session's cumulative spend across its whole history, counted the way an all-time
+ * `sliceUsage` report counts it: every day bucket's tokens and priced cost summed, and an
+ * extension's reported whole-session cost replacing the recorded prices when one is present.
+ * A reported zero is a cost and stays zero; a session with no day buckets has no spend to report.
+ */
+export function sessionSpendOf(scan: UsageScan, sessionId: string): SessionSpend | undefined {
+  const held = scan.sessions.get(sessionId);
+  if (!held || held.days.size === 0) return undefined;
+  let totalTokens = 0;
+  let cost: number | undefined;
+  for (const bucket of held.days.values()) {
+    totalTokens += bucket.metrics.totalTokens;
+    if (bucket.metrics.costUsd !== null) cost = (cost ?? 0) + bucket.metrics.costUsd;
+  }
+  const report = scan.reportedCost.get(sessionId);
+  if (report) cost = report.usd;
+  return { tokens: totalTokens, ...(cost !== undefined ? { costUsd: cost } : {}) };
+}
+
+const COST_SESSION_EPOCH = "1970-01-01T00:00:00.000Z";
+
+/** The session fields that decide whether a cached history needs reading again; a changed identity is handled apart. */
+function costSessionStamp(record: CostSessionRecord): string {
+  return JSON.stringify([
+    record.id,
+    record.updatedAt ?? null,
+    record.runStartedAt ?? null,
+    record.parentId ?? null,
+  ]);
+}
+
+/** What decides whose history a session's cached spend is: its file, its worker and when it was created. */
+type CostSessionIdentity = {
+  key: string;
+  /** The Durable conversation its history was read from, when it was one, so a changed identity can drop its marks. */
+  conversationId?: number;
+};
+
+function costSessionIdentity(record: CostSessionRecord): CostSessionIdentity {
+  const conversationId = record.worker === undefined ? durableConversationId(record.piSessionFile) : undefined;
+  return {
+    key: JSON.stringify([record.piSessionFile ?? null, record.worker ?? null, record.createdAt ?? null]),
+    ...(conversationId !== undefined ? { conversationId } : {}),
+  };
+}
+
+/** Drops a session's cached spend and identity-bound counters, so a new history replaces them instead of adding to them. */
+function forgetCachedSession(
+  scan: UsageScan,
+  id: string,
+  held: CostSessionIdentity,
+  identities: ReadonlyMap<string, CostSessionIdentity>,
+  forgotten: ReadonlySet<string>,
+): void {
+  scan.sessions.delete(id);
+  scan.reportedCost.delete(id);
+  scan.pullRequests.delete(id);
+  scan.undatedRecords.delete(id);
+  scan.unavailable = scan.unavailable.filter((entry) => entry.sessionId !== id);
+  const conversationId = held.conversationId;
+  if (conversationId === undefined) return;
+  // A conversation another session still reads keeps its marks and recorded spend.
+  for (const [otherId, identity] of identities) {
+    if (!forgotten.has(otherId) && identity.conversationId === conversationId) return;
+  }
+  scan.marks.delete(conversationId);
+  scan.recordedSpend.delete(conversationId);
+}
+
+/**
+ * Adds a full scan of a replaced session's new history into the cached scan: its old buckets were dropped
+ * before the read, so the fresh ones replace them while every unaffected session stays counted.
+ */
+function mergeFreshScan(target: UsageScan | undefined, fresh: UsageScan): UsageScan {
+  if (!target) return fresh;
+  for (const [id, incoming] of fresh.sessions) target.sessions.set(id, incoming);
+  for (const [id, report] of fresh.reportedCost) target.reportedCost.set(id, report);
+  for (const [id, refs] of fresh.pullRequests) target.pullRequests.set(id, refs);
+  for (const [id, count] of fresh.undatedRecords) target.undatedRecords.set(id, count);
+  for (const [conversationId, mark] of fresh.marks) target.marks.set(conversationId, mark);
+  for (const [conversationId, spend] of fresh.recordedSpend) target.recordedSpend.set(conversationId, spend);
+  for (const id of fresh.claimed) target.claimed.add(id);
+  target.unavailable = [...target.unavailable, ...fresh.unavailable];
+  return target;
+}
+
+/** A minimal record normalized to the defaults a `SessionRecord` carries, so one partial shape scans uniformly. */
+function costSessionRecord(record: CostSessionRecord): SessionRecord {
+  const createdAt = record.createdAt && record.createdAt.trim() !== "" ? record.createdAt : COST_SESSION_EPOCH;
+  const updatedAt = record.updatedAt && record.updatedAt.trim() !== "" ? record.updatedAt : createdAt;
+  return {
+    id: record.id,
+    title: record.title ?? record.id,
+    group: record.group ?? "default",
+    cwd: record.cwd ?? "",
+    tool: record.tool ?? "pi",
+    createdAt,
+    updatedAt,
+    ...(record.parentId !== undefined ? { parentId: record.parentId } : {}),
+    ...(record.piSessionFile !== undefined ? { piSessionFile: record.piSessionFile } : {}),
+    ...(record.worker !== undefined ? { worker: record.worker } : {}),
+    ...(record.runStartedAt !== undefined ? { runStartedAt: record.runStartedAt } : {}),
+    ...(record.archived === true ? { archived: true } : {}),
+  };
+}
+
+/** What one poll asks the reader for: the sessions in front of it and those whose live runtime is generating now. */
+export type SessionSpendOptions = {
+  refresh?: readonly string[];
+};
+
+/**
+ * Reads the cumulative spend of a changing set of sessions through the Usage scan, reading only
+ * the records whose history moved. A finished conversation is read once and reused across every
+ * poll; a changed record scans only entries past its conversation's mark, and a session named in
+ * `refresh` is treated as changed so entries a live runtime appended since the last poll are read
+ * without the registry record moving. A session whose history identity changed (its file, worker
+ * or creation time) drops its cached entries and is read afresh, never merged into the buckets
+ * of the history it left. A local read the scan could not finish is retried on the next poll; a
+ * remote worker's history can never be read here, so it is stamped once. Refreshes serialize, a
+ * concurrent call re-checks the stamps inside the lock instead of reading again, and a failed
+ * read keeps the previous scan so the next call retries.
+ */
+export class SessionSpendReader {
+  #scan: UsageScan | undefined;
+  #stamps = new Map<string, string>();
+  #identities = new Map<string, CostSessionIdentity>();
+  #chain: Promise<void> = Promise.resolve();
+  #read: (sessions: readonly SessionRecord[], timeZone: string, previous?: UsageScan) => Promise<UsageScan>;
+
+  constructor(read = scanUsage) {
+    this.#read = read;
+  }
+
+  async costs(sessions: readonly CostSessionRecord[], options: SessionSpendOptions = {}): Promise<Map<string, SessionSpend>> {
+    const refresh = new Set(options.refresh ?? []);
+    const requested = sessions.map((record) => ({ record, stamp: costSessionStamp(record), identity: costSessionIdentity(record) }));
+    const run = this.#chain.then(() => this.#refresh(requested, refresh));
+    this.#chain = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  async #refresh(
+    requested: readonly { record: CostSessionRecord; stamp: string; identity: CostSessionIdentity }[],
+    refresh: ReadonlySet<string>,
+  ): Promise<Map<string, SessionSpend>> {
+    type Requested = (typeof requested)[number];
+    const moved = new Map<string, Requested>();
+    const replaced = new Map<string, Requested>();
+    for (const item of requested) {
+      if (this.#scan === undefined) {
+        moved.set(item.record.id, item);
+        continue;
+      }
+      const held = this.#identities.get(item.record.id);
+      if (held !== undefined && held.key !== item.identity.key) {
+        replaced.set(item.record.id, item);
+        continue;
+      }
+      if (this.#stamps.get(item.record.id) !== item.stamp || refresh.has(item.record.id)) moved.set(item.record.id, item);
+    }
+    const settle = (item: Requested, unavailable: boolean): void => {
+      this.#identities.set(item.record.id, item.identity);
+      // A failed local read must be retried on the next poll; only a remote worker's history can never be read here.
+      if (unavailable && item.record.worker === undefined) this.#stamps.delete(item.record.id);
+      else this.#stamps.set(item.record.id, item.stamp);
+    };
+    if (replaced.size > 0 && this.#scan !== undefined) {
+      const forgotten = new Set(replaced.keys());
+      for (const [id] of replaced) {
+        const held = this.#identities.get(id);
+        if (held !== undefined) forgetCachedSession(this.#scan, id, held, this.#identities, forgotten);
+      }
+    }
+    if (moved.size > 0) {
+      const scanning = [...moved.values()];
+      const next = await this.#read(scanning.map(({ record }) => costSessionRecord(record)), "UTC", this.#scan);
+      this.#scan = next;
+      const unavailable = new Set(next.unavailable.map((entry) => entry.sessionId));
+      for (const item of scanning) settle(item, unavailable.has(item.record.id));
+    }
+    if (replaced.size > 0) {
+      const scanning = [...replaced.values()];
+      const fresh = await this.#read(scanning.map(({ record }) => costSessionRecord(record)), "UTC");
+      this.#scan = mergeFreshScan(this.#scan, fresh);
+      const unavailable = new Set(fresh.unavailable.map((entry) => entry.sessionId));
+      for (const item of scanning) settle(item, unavailable.has(item.record.id));
+    }
+    const out = new Map<string, SessionSpend>();
+    if (!this.#scan) return out;
+    for (const { record } of requested) {
+      const spend = sessionSpendOf(this.#scan, record.id);
+      if (spend !== undefined) out.set(record.id, spend);
+    }
+    return out;
+  }
 }
 
 /** Every registered session HUI started to explain a cost, newest first. */

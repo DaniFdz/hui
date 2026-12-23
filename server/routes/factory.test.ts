@@ -143,8 +143,12 @@ type HarnessOptions = {
   /** The session records the Agent Crew joins its live facts from; the gateway reads none in a test that does not
    * give them. */
   readSessions?: FactoryRouteDeps["readSessions"];
+  /** Cumulative lane session cost and tokens, as the gateway's cost lookup reports them. */
+  sessionCosts?: FactoryRouteDeps["sessionCosts"];
   /** One live session's context bar, as the gateway's own usage lookup reports it. */
   usage?: FactoryRouteDeps["usage"];
+  /** A directory this harness shares with another, so a second harness reads the same store like a gateway restart. */
+  dir?: string;
   /** Whether a recorded General Chief session still exists; by default every conversation this harness created is
    * still there, and one a test forgot is replaced by the next ensure. */
   sessionExists?: (sessionId: string) => Promise<boolean>;
@@ -163,7 +167,7 @@ let counter = 0;
 
 function harness(options: HarnessOptions = {}) {
   counter += 1;
-  const dir = join(root, `factory-${counter}`);
+  const dir = options.dir ?? join(root, `factory-${counter}`);
   const worktrees = join(root, `worktrees-${counter}`);
   // The memory directory this harness reads and writes: its store's sink appends a stage's accepted `memory_notes`
   // through the real `appendMemoryNotes`, so the routes, Chief's digest and the crew badges read what it wrote.
@@ -256,6 +260,7 @@ function harness(options: HarnessOptions = {}) {
     chief,
     memoryDir: () => memoryDir,
     ...(options.readSessions !== undefined ? { readSessions: options.readSessions } : {}),
+    ...(options.sessionCosts !== undefined ? { sessionCosts: options.sessionCosts } : {}),
     ...(options.usage !== undefined ? { usage: options.usage } : {}),
     ...(options.removeSuggestion !== undefined ? { removeSuggestion: options.removeSuggestion } : {}),
   });
@@ -2679,4 +2684,220 @@ test("answering a card whose option names a GitHub action runs it and reports it
   assert.equal(structuredBody.decision.answer?.optionId, "approve-merge");
   assert.equal(structuredBody.action?.ok, true);
   assert.equal(structuredBody.action?.merged, false);
+});
+
+test("a lane's cost counts its whole session tree and is attributed to the stage runs that were running", async () => {
+  const T0 = Date.parse("2026-07-01T10:00:00.000Z");
+  const MINUTE = 60_000;
+  const T1 = T0 + 60 * MINUTE;
+  const T1b = T0 + 90 * MINUTE;
+  const T2 = T0 + 120 * MINUTE;
+  const T2b = T0 + 150 * MINUTE;
+  let clock = T0;
+  const iso = (time: number) => new Date(time).toISOString();
+  type SessionFixture = { id: string; parentId?: string; cwd: string; status: string; title?: string; createdAt?: string; archived?: boolean };
+  let records: SessionFixture[] = [];
+  const costs = new Map<string, { costUsd?: number; tokens?: number }>();
+  const costRequests: string[][] = [];
+  const { handle, store } = harness({
+    now: () => new Date(clock),
+    readSessions: async () => records,
+    sessionCosts: async (sessions) => {
+      costRequests.push(sessions.map((session) => session.id));
+      return costs;
+    },
+  });
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Cost the tree", prompt: "Do the work.", cwd: repo, worktree: false })));
+  const leaderId = (await store.read()).lanes.find((each) => each.id === lane.id)!.leaderSessionId!;
+  clock = T1;
+  await store.completeStage({ laneId: lane.id, outcome: "passed", summary: "plan done" });
+  clock = T1b;
+  await store.completeStage({ laneId: lane.id, outcome: "passed", summary: "implement done" });
+  clock = T2;
+  await store.loopTo({ laneId: lane.id, reason: "verify failed" });
+  clock = T2b;
+  await store.completeStage({ laneId: lane.id, outcome: "passed", summary: "implement retried" });
+  const stored = (await store.read()).lanes.find((each) => each.id === lane.id)!;
+  assert.deepEqual(stored.stageRuns.map((run) => `${run.stageId}#${run.attempt}`), ["plan#1", "implement#1", "verify#1", "implement#2", "verify#2"]);
+  const runId = (stageId: string, attempt: number) => stored.stageRuns.find((run) => run.stageId === stageId && run.attempt === attempt)!.id;
+
+  records = [
+    { id: leaderId, cwd: repo, status: "idle", title: "Lane leader", createdAt: iso(T0 - MINUTE) },
+    { id: "worker-plan", parentId: leaderId, cwd: repo, status: "idle", title: "Released plan worker", createdAt: iso(T0 + 5 * MINUTE) },
+    { id: "worker-impl-1", parentId: leaderId, cwd: repo, status: "idle", title: "First implement worker", createdAt: iso(T1 + 5 * MINUTE) },
+    { id: "worker-verify-1", parentId: leaderId, cwd: repo, status: "idle", title: "First verify worker", createdAt: iso(T1b + 5 * MINUTE) },
+    { id: "worker-impl-2", parentId: leaderId, cwd: repo, status: "idle", title: "Second implement worker", createdAt: iso(T2 + 5 * MINUTE) },
+    { id: "nested-impl-2", parentId: "worker-impl-2", cwd: repo, status: "idle", title: "Nested implement subagent", createdAt: iso(T2 + 6 * MINUTE) },
+    { id: "arena-candidate", parentId: leaderId, cwd: repo, status: "idle", title: "Arena candidate", createdAt: iso(T2b + 5 * MINUTE) },
+    { id: "unrelated-root", cwd: repo, status: "idle", title: "Unrelated conversation", createdAt: iso(T0 - MINUTE) },
+    { id: "unrelated-child", parentId: "unrelated-root", cwd: repo, status: "idle", title: "Unrelated crew subagent", createdAt: iso(T0 + 5 * MINUTE) },
+  ];
+  costs.set(leaderId, { costUsd: 1.5, tokens: 400 });
+  costs.set("worker-plan", { costUsd: 0.25, tokens: 100 });
+  costs.set("worker-impl-1", { costUsd: 0.5, tokens: 200 });
+  costs.set("worker-verify-1", { costUsd: 0.125, tokens: 50 });
+  costs.set("worker-impl-2", { costUsd: 0.25, tokens: 80 });
+  costs.set("nested-impl-2", { costUsd: 0.0625, tokens: 20 });
+  costs.set("arena-candidate", { costUsd: 0.0625, tokens: 25 });
+  costs.set("unrelated-root", { costUsd: 5, tokens: 5000 });
+  costs.set("unrelated-child", { costUsd: 9, tokens: 9000 });
+
+  const stateResponse = await handle(request("GET", "/__hui/factory/state"));
+  assert.equal(stateResponse?.status, 200);
+  expectSchema(FactoryStateResponse, stateResponse?.body);
+  const summary = (stateResponse!.body as FactoryStateResponse).lanes.find((each) => each.id === lane.id)!;
+  assert.equal(summary.costUsd, 2.75);
+  assert.equal(summary.leaderCostUsd, 1.5);
+  assert.equal(summary.subagentCostUsd, 1.25);
+  assert.equal(summary.totalTokens, 875);
+
+  const listResponse = await handle(request("GET", "/__hui/factory/lanes"));
+  assert.equal(listResponse?.status, 200);
+  expectSchema(FactoryLaneListResponse, listResponse?.body);
+  const listed = (listResponse!.body as FactoryLaneListResponse).lanes.find((each) => each.id === lane.id)!;
+  assert.deepEqual(listed, summary, "the lane list and the state snapshot report the same cost");
+
+  const detailResponse = await handle(request("GET", `/__hui/factory/lanes/${lane.id}`));
+  assert.equal(detailResponse?.status, 200);
+  expectSchema(FactoryLaneResponse, detailResponse?.body);
+  const detail = (detailResponse!.body as FactoryLaneResponse).lane;
+  assert.equal(detail.costUsd, 2.75);
+  assert.equal(detail.leaderCostUsd, 1.5);
+  assert.equal(detail.subagentCostUsd, 1.25);
+  assert.equal(detail.totalTokens, 875);
+  const byRun = new Map(detail.stageRuns.map((run) => [run.id, run]));
+  const runCost = (stageId: string, attempt: number) => {
+    const run = byRun.get(runId(stageId, attempt));
+    return { costUsd: run?.costUsd, tokens: run?.tokens };
+  };
+  assert.deepEqual(runCost("plan", 1), { costUsd: 0.25, tokens: 100 });
+  assert.deepEqual(runCost("implement", 1), { costUsd: 0.5, tokens: 200 }, "the first implement worker lands on attempt 1");
+  assert.deepEqual(runCost("verify", 1), { costUsd: 0.125, tokens: 50 });
+  assert.deepEqual(runCost("implement", 2), { costUsd: 0.3125, tokens: 100 }, "the retry worker and its nested child land on attempt 2, not attempt 1");
+  assert.deepEqual(runCost("verify", 2), { costUsd: 0.0625, tokens: 25 });
+  assert.equal(detail.stageRuns.reduce((sum, run) => sum + (run.costUsd ?? 0), 0), 1.25, "stage costs add up to the workers' share, never the leader's");
+  assert.equal(detail.stageRuns.reduce((sum, run) => sum + (run.tokens ?? 0), 0), 475);
+  assert.equal(detail.stageRuns[0]!.startedAt, iso(T0));
+  assert.equal(detail.stageRuns[1]!.startedAt, iso(T1));
+
+  const laneTreeIds = new Set(records.filter((record) => !record.id.startsWith("unrelated-")).map((record) => record.id));
+  assert.ok(costRequests.length >= 3, "state, list and detail each read the lane cost");
+  for (const requested of costRequests) {
+    assert.equal(requested.includes("unrelated-child"), false, "a crew-only parented session never reaches the cost reader");
+    assert.equal(requested.includes("unrelated-root"), false);
+    for (const id of requested) assert.equal(laneTreeIds.has(id), true, `${id} is not in the lane tree`);
+  }
+  assert.equal(costRequests[0]!.includes(leaderId), true);
+  assert.equal(summary.costUsd, 2.75, "the unrelated records' spend never joins the lane cost");
+});
+
+test("a closed lane and a restarted gateway keep the lane's full cost and stage attribution", async () => {
+  const T0 = Date.parse("2026-07-02T10:00:00.000Z");
+  const MINUTE = 60_000;
+  const T1 = T0 + 60 * MINUTE;
+  let clock = T0;
+  const iso = (time: number) => new Date(time).toISOString();
+  type SessionFixture = { id: string; parentId?: string; cwd: string; status: string; title?: string; createdAt?: string; archived?: boolean };
+  let records: SessionFixture[] = [];
+  const costs = new Map<string, { costUsd?: number; tokens?: number }>();
+  const options = {
+    now: () => new Date(clock),
+    readSessions: async () => records,
+    sessionCosts: async () => costs,
+  };
+  const first = harness(options);
+  const lane = createdLane(await first.handle(request("POST", "/__hui/factory/lanes", { title: "Keep the cost", prompt: "Do the work.", cwd: repo, worktree: false })));
+  const leaderId = (await first.store.read()).lanes.find((each) => each.id === lane.id)!.leaderSessionId!;
+  clock = T1;
+  await first.store.completeStage({ laneId: lane.id, outcome: "passed", summary: "plan done" });
+  records = [
+    { id: leaderId, cwd: repo, status: "idle", title: "Lane leader", createdAt: iso(T0 - MINUTE) },
+    { id: "released-plan-worker", parentId: leaderId, cwd: repo, status: "idle", title: "Released plan worker", createdAt: iso(T0 + 5 * MINUTE) },
+    { id: "released-implement-worker", parentId: leaderId, cwd: repo, status: "idle", title: "Released implement worker", createdAt: iso(T1 + 5 * MINUTE) },
+  ];
+  costs.set(leaderId, { costUsd: 1.5, tokens: 400 });
+  costs.set("released-plan-worker", { costUsd: 0.5, tokens: 120 });
+  costs.set("released-implement-worker", { costUsd: 0.25, tokens: 80 });
+
+  const closeResponse = await first.handle(request("POST", `/__hui/factory/lanes/${lane.id}/close`, {}));
+  assert.equal(closeResponse?.status, 200);
+  expectSchema(FactoryCloseLaneResponse, closeResponse?.body);
+  assert.equal((closeResponse!.body as FactoryCloseLaneResponse).lane.status, "closed");
+  records = records.map((record) => ({ ...record, archived: true }));
+
+  const expectFullCost = async (handle: typeof first.handle, why: string) => {
+    const stateResponse = await handle(request("GET", "/__hui/factory/state"));
+    assert.equal(stateResponse?.status, 200);
+    expectSchema(FactoryStateResponse, stateResponse?.body);
+    const summary = (stateResponse!.body as FactoryStateResponse).lanes.find((each) => each.id === lane.id)!;
+    assert.equal(summary.status, "closed", `${why}: the lane is closed`);
+    assert.equal(summary.costUsd, 2.25, `${why}: total cost`);
+    assert.equal(summary.leaderCostUsd, 1.5, `${why}: leader cost`);
+    assert.equal(summary.subagentCostUsd, 0.75, `${why}: subagent cost`);
+    assert.equal(summary.totalTokens, 600, `${why}: total tokens`);
+    const detailResponse = await handle(request("GET", `/__hui/factory/lanes/${lane.id}`));
+    assert.equal(detailResponse?.status, 200);
+    expectSchema(FactoryLaneResponse, detailResponse?.body);
+    const detail = (detailResponse!.body as FactoryLaneResponse).lane;
+    assert.equal(detail.costUsd, 2.25, `${why}: detail cost`);
+    const byStage = new Map(detail.stageRuns.map((run) => [run.stageId, run]));
+    assert.deepEqual({ costUsd: byStage.get("plan")?.costUsd, tokens: byStage.get("plan")?.tokens }, { costUsd: 0.5, tokens: 120 }, `${why}: plan stage`);
+    assert.deepEqual({ costUsd: byStage.get("implement")?.costUsd, tokens: byStage.get("implement")?.tokens }, { costUsd: 0.25, tokens: 80 }, `${why}: implement stage`);
+  };
+
+  await expectFullCost(first.handle, "after close, with the archived records still in the tree");
+  const restarted = harness({ ...options, dir: first.dir });
+  await expectFullCost(restarted.handle, "after a restart reading the same store and session tree");
+});
+
+test("every lane response carries the projected cost, not just the stored lane", async () => {
+  const T0 = Date.parse("2026-07-03T10:00:00.000Z");
+  const MINUTE = 60_000;
+  const iso = (time: number) => new Date(time).toISOString();
+  type SessionFixture = { id: string; parentId?: string; cwd: string; status: string; title?: string; createdAt?: string; archived?: boolean };
+  let records: SessionFixture[] = [];
+  const costs = new Map<string, { costUsd?: number; tokens?: number }>();
+  const { handle, store } = harness({
+    readSessions: async () => records,
+    sessionCosts: async () => costs,
+  });
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Cost every answer", prompt: "Do the work.", cwd: repo, worktree: false })));
+  const stored = (await store.read()).lanes.find((each) => each.id === lane.id)!;
+  const leaderId = stored.leaderSessionId!;
+  const runId = stored.stageRuns[0]!.id;
+  records = [
+    { id: leaderId, cwd: repo, status: "idle", title: "Lane leader", createdAt: iso(T0 - MINUTE) },
+    { id: "plan-worker", parentId: leaderId, cwd: repo, status: "idle", title: "Plan worker", createdAt: iso(T0 + 5 * MINUTE) },
+  ];
+  costs.set(leaderId, { costUsd: 1.25, tokens: 300 });
+  costs.set("plan-worker", { costUsd: 0.5, tokens: 120 });
+  const expectCost = (returned: FactoryLane, why: string) => {
+    assert.equal(returned.costUsd, 1.75, `${why}: total cost`);
+    assert.equal(returned.leaderCostUsd, 1.25, `${why}: leader cost`);
+    assert.equal(returned.subagentCostUsd, 0.5, `${why}: subagent cost`);
+    assert.equal(returned.totalTokens, 420, `${why}: total tokens`);
+    const run = returned.stageRuns.find((each) => each.id === runId);
+    assert.deepEqual({ costUsd: run?.costUsd, tokens: run?.tokens }, { costUsd: 0.5, tokens: 120 }, `${why}: attributed stage run`);
+  };
+
+  const steered = await handle(request("POST", `/__hui/factory/lanes/${lane.id}/steer`, { text: "Focus on the tests." }));
+  assert.equal(steered?.status, 200);
+  expectSchema(FactoryLaneSteerResponse, steered?.body);
+  expectCost((steered!.body as FactoryLaneSteerResponse).lane, "after a steer");
+
+  const decision = await store.escalate({ laneId: lane.id, reason: "The retry budget is spent." });
+  const answered = await handle(request("POST", `/__hui/factory/decisions/${decision.id}/answer`, { optionId: "retry" }));
+  assert.equal(answered?.status, 200);
+  expectSchema(FactoryAnswerDecisionResponse, answered?.body);
+  expectCost((answered!.body as FactoryAnswerDecisionResponse).lane, "after answering a card");
+
+  const taken = await handle(request("POST", `/__hui/factory/lanes/${lane.id}/takeover`, {}));
+  assert.equal(taken?.status, 200);
+  expectSchema(FactoryLaneTakeoverResponse, taken?.body);
+  expectCost((taken!.body as FactoryLaneTakeoverResponse).lane, "after a takeover");
+
+  const closed = await handle(request("POST", `/__hui/factory/lanes/${lane.id}/close`, {}));
+  assert.equal(closed?.status, 200);
+  expectSchema(FactoryCloseLaneResponse, closed?.body);
+  expectCost((closed!.body as FactoryCloseLaneResponse).lane, "after a close");
 });
