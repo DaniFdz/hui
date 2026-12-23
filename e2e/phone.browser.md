@@ -27,6 +27,7 @@ anything but `127.0.0.1` (`mobile/ios/App/App/Info.plist`).
 | The header's menu button (☰) | Entirely below the status bar and the cutout, and a tap opens the drawer on the first press |
 | The header's title and trailing buttons | On the same band as the menu button, nothing clipped by the notch in landscape |
 | The chat header when a session is open | Starts below the status bar, its 52 px band intact below the inset |
+| A bot's side sheet | Its header and Close sit below the status bar, its scrolling body ends above the home indicator, and in landscape its controls stay clear of the side cutout |
 | The composer | Its bottom edge above the home indicator, the send button reachable |
 | The composer with the keyboard open (SHELL-053) | Ends on the keyboard's top edge with no home-indicator strip or breathing gap; on iOS the rounded keyboard's uncovered backdrop is the page's own light or dark background, never black, and New Session's recent chats give way to the draft |
 | Landscape | The same two bands, with the left and right insets respected (the drawer does not slide under the notch) |
@@ -40,4 +41,7 @@ that rule (`display-mode: browser` in `src/styles/openclaw-shell.css`) is the on
 
 - Verified on an iPhone (Safari, against a MacBook gateway) on 2026-11-11: before the fix the header was drawn under
   the status bar and the ☰ sat behind the clock, untappable. The fix pads the shell in a phone browser only.
+- The side menus (the navigation drawer and a bot panel's sheet) now read the same `--safe-area-*` tokens so they keep
+  clear of the cutout in both orientations; the shared test states synthetic insets and the browser checks the boxes,
+  but neither was verified on a device.
 - Not yet verified on a device after the fix, and not verified on a cutout Android phone at all.

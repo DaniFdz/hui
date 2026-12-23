@@ -1572,13 +1572,16 @@ hui-attention-popover .attention-popover__open { cursor: pointer; }
     height: 40px;
   }
 
-  /* The drawer holds the rail and the auxiliary sidebar together: the rail on the left, the list beside it. */
+  /* The drawer holds the rail and the auxiliary sidebar together: the rail on the left, the list beside it. Both are
+     fixed to the viewport, so they keep clear of the phone's own safe areas through the `--safe-area-*` tokens: the
+     top/bottom bands like the floating panels, and the left band in landscape where the cutout is on the rail's edge.
+     The tokens are zero wherever the shell already fits the frame (Android 11+) and on a phone without a cutout. */
   .app-shell .shell-rail {
     position: fixed;
     z-index: 70;
-    top: max(8px, env(safe-area-inset-top, 0px));
-    bottom: max(8px, env(safe-area-inset-bottom, 0px));
-    left: 0;
+    top: max(8px, var(--safe-area-top, 0px));
+    bottom: max(8px, var(--safe-area-bottom, 0px));
+    left: var(--safe-area-left, 0px);
     display: flex;
     width: var(--shell-rail-width);
     min-height: 0;
@@ -1589,18 +1592,18 @@ hui-attention-popover .attention-popover__open { cursor: pointer; }
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
-    transform: translateX(-110%);
+    transform: translateX(calc(-100% - var(--safe-area-left, 0px) - 8px));
     transition: transform var(--duration-normal) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
   }
 
   .app-shell .shell-nav {
     position: fixed;
     z-index: 70;
-    top: max(8px, env(safe-area-inset-top, 0px));
-    bottom: max(8px, env(safe-area-inset-bottom, 0px));
-    left: var(--shell-rail-width);
+    top: max(8px, var(--safe-area-top, 0px));
+    bottom: max(8px, var(--safe-area-bottom, 0px));
+    left: calc(var(--safe-area-left, 0px) + var(--shell-rail-width));
     display: flex;
-    width: min(calc(100vw - var(--shell-rail-width) - 16px), 300px);
+    width: min(calc(100vw - var(--shell-rail-width) - var(--safe-area-left, 0px) - var(--safe-area-right, 0px) - 16px), 300px);
     min-height: 0;
     overflow: hidden;
     border: 0;
@@ -1609,7 +1612,7 @@ hui-attention-popover .attention-popover__open { cursor: pointer; }
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
-    transform: translateX(calc(-100% - var(--shell-rail-width) - 8px));
+    transform: translateX(calc(-100% - var(--shell-rail-width) - var(--safe-area-left, 0px) - 8px));
     transition: transform var(--duration-normal) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
   }
 

@@ -292,6 +292,20 @@ test("an expanded panel keeps the chat mounted underneath, and Escape brings the
   assert.match(css, /\.bot-workspace--expanded > \.bot-workspace__chat \{ position: absolute; inset: 0; visibility: hidden; pointer-events: none; \}/u, "hidden, never unmounted: its stream, draft and scroll survive");
 });
 
+test("the bot panel's phone sheet pads itself clear of the phone's safe areas", () => {
+  const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//gu, "");
+  const sheet = /\.bot-panel--sheet \{([^}]*)\}/u.exec(css)?.[1] ?? "";
+  // The sheet is fixed to the viewport, so the shell's phone padding cannot reach it: without its own padding the
+  // header sits under the notch and the body under the home indicator.
+  assert.match(sheet, /position:\s*fixed;/u);
+  assert.match(sheet, /inset:\s*0 0 0 auto;/u);
+  assert.equal(
+    /padding:([^;]+);/u.exec(sheet)?.[1]?.replace(/\s+/gu, " ").trim(),
+    "var(--safe-area-top, 0px) var(--safe-area-right, 0px) var(--safe-area-bottom, 0px) var(--safe-area-left, 0px)",
+  );
+  assert.doesNotMatch(sheet, /env\(safe-area/u, "the sheet reads the safe-area tokens, not env()");
+});
+
 test("the routine's once row is sized by the panel it sits in, on every pointer", () => {
   const css = readFileSync(new URL("../styles/bots.css", import.meta.url), "utf8");
   const rule = (selector: string) => {
