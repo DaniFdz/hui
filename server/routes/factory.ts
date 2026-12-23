@@ -90,7 +90,7 @@ import {
   sortDecisionQueue,
   sortFollowups,
 } from "../factory/state-machine.ts";
-import type { FactoryDraft, FactoryLane, FactoryLaneStatus, FactoryState } from "../factory/state-machine.ts";
+import type { FactoryDraft, FactoryFollowup, FactoryLane, FactoryLaneStatus, FactoryState } from "../factory/state-machine.ts";
 import { WorktreeInputError } from "../factory/worktrees.ts";
 import type { FactoryLaneWorktreeInspection, FactoryWorktreeRisk } from "../factory/worktrees.ts";
 import type { FactoryStore } from "../factory/store.ts";
@@ -803,6 +803,22 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
   }
 
   /**
+   * Tell a running lane's leader that the operator handed the lane a follow-up, so the lane hears it now instead of
+   * only in its next brief. Only a running lane is told now; every other lane (paused, waiting on a decision, blocked
+   * or finished), a lane without a leader conversation and a steer the conversation refuses are left as the assignment
+   * recorded it: the next brief still carries the follow-up.
+   */
+  async function steerFollowupAssignment(followup: FactoryFollowup, lane: FactoryLane | undefined): Promise<void> {
+    if (lane === undefined || lane.leaderSessionId === undefined || lane.status !== "running") return;
+    const text = `[factory] The operator assigned follow-up ${followup.id} ("${followup.title}") to lane ${lane.id} ("${lane.title}"): ${followup.problem}`;
+    try {
+      await deps.engine.steerLane(lane.id, text);
+    } catch {
+      // The assignment stays as recorded; the lane's next brief carries the follow-up (docs/factory-spec.md).
+    }
+  }
+
+  /**
    * Hand a follow-up to an existing lane when the body names one, else start a lane from it and hand it to that new
    * lane; both answer the follow-up and the lane it belongs to.
    */
@@ -813,6 +829,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
       const followup = await assign(followupStore, id, laneId);
       const state = await deps.store.read();
       const lane = state.lanes.find((each) => each.id === laneId);
+      await steerFollowupAssignment(followup, lane);
       return reply(FactoryFollowupAssignResponse, { followup, ...(lane !== undefined ? { lane } : {}) });
     }
     const pipeline = optionalText(body, "pipeline");

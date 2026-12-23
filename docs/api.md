@@ -2406,8 +2406,12 @@ promoted one is 409, because it now belongs to whatever it became.
 
 Hand one follow-up to a lane: `{ lane?, pipeline?, pool? }`. With `lane` naming an existing lane the follow-up is
 assigned to it — `assignedTo` and `assignedAt` are recorded and its `status` is left alone, so only promoting or
-dismissing settles it — and the answer is `{ followup, lane }` with that lane in full. Without `lane` a new lane is
-started from the follow-up: its title, a spec built from its problem, severity and files, its own group and the
+dismissing settles it — and the answer is `{ followup, lane }` with that lane in full. With `lane` naming a running
+lane the gateway also delivers one message naming the follow-up into that lane's leader conversation, so the lane
+hears it now, while the lane's next briefs carry its open assigned follow-ups until the follow-up is promoted or
+dismissed; a lane that is not running, has no leader conversation or refuses the message leaves the assignment as
+recorded and the answer unchanged. Without `lane` a new lane is started from the follow-up: its title, a spec built
+from its problem, severity and files, its own group and the
 repository of the lane that raised it, with the body's optional `pipeline` and `pool` choosing the pipeline and worker
 pool; the follow-up is then assigned to that lane and promoted with it as what it became, and the answer carries the
 new lane. A follow-up already promoted somewhere else keeps that record and the new lane still runs. Nothing is
