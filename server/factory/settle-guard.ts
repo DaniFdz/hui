@@ -1,19 +1,36 @@
 /**
- * Event-driven settle-guardrail and long safety net for Software Factory node workers and lane leaders.
+ * Event-driven settle-guardrail, quiet-budget watchdog and long safety net for Software Factory node workers and lane
+ * leaders.
  *
- * Replaces the 15-minute `FACTORY_IDLE_BUDGET_MS` stall poll with deterministic, persisted transitions driven by
- * `LiveSessions.watchRunEnds`, `WatcherService.onSettled`, `SubagentService` spawn/send observers, and validated
- * terminal tool calls (`factory_node_done`, `factory_escalate`, and leader verdicts).
+ * Uses deterministic, persisted transitions driven by `LiveSessions.watchRunEnds`, `WatcherService.onSettled`,
+ * `SubagentService` spawn/send observers, and validated terminal tool calls (`factory_node_done`, `factory_escalate`,
+ * and leader verdicts). `FACTORY_IDLE_BUDGET_MS` (15 minutes) bounds how long a running leader or engaged node worker
+ * may sit without runtime activity: the safety-net sweep wakes the leader once for a quiet node worker (naming its
+ * last tool call), and for a quiet leader it stops HUI's own leader run once per stage attempt and hands it a stuck
+ * nudge naming the command HUI stopped, raising one deduped Tier-3 `Lane stalled` card only when the same stage
+ * attempt goes quiet a second time, while `FACTORY_SAFETY_NET_MS` (2 hours) still catches a wedged tree with no live
+ * session at all.
  *
  * Core invariants:
  * - A leader is legitimately idle while any session in its lane tree is starting/running/waiting (including queued
- *   collected children) or any watcher in its tree is active.
+ *   collected children) or any watcher in its tree is active, and a leader is not stuck while a session in its tree
+ *   is still printing activity or while the guard's own last message to it is younger than the idle budget: a leader
+ *   waiting on `agents_wait` for a working worker is working, not hung.
  * - A node worker (fresh spawn or `verify` reused via `sessions_send`) that settles without calling a terminal tool
  *   and with nothing active in its own subtree receives exactly one nudge; a second settle wakes the Lane Leader to
  *   inspect the transcript and decide. Worker escalations and stalls never raise an operator card directly unless
  *   the Lane Leader is unreachable.
+ * - Each assignment starts a clean episode: a verdict recorded in one run cannot hide the silence that follows it,
+ *   and a terminal or settle reported for a stage/attempt the lane has already left wakes nobody. A cleared
+ *   assignment's late settle, worker or helper, wakes nobody, and startup reconciliation only delivers signals for
+ *   the lane's current stage and attempt.
+ * - A run HUI cancelled (a leader or parent stopped it) wakes nobody and marks a worker's assignment spent, so
+ *   reconciliation neither nudges that worker nor reopens it; a stopped node worker (timeout or operator Stop) wakes
+ *   its leader once as an unexpected exit and is never nudged, while a stopped leader is evaluated as an ordinary
+ *   settle.
  * - A genuinely wedged runtime (no runtime events for `FACTORY_SAFETY_NET_MS`) or a leader that double-settles with
- *   nothing active in its tree raises one deduped Tier-3 `Lane stalled` card.
+ *   nothing active in its tree raises one deduped Tier-3 `Lane stalled` card, carrying the provider error of the run
+ *   that ended last when it failed, and never one a clean settle has since cleared.
  */
 import { randomUUID } from "node:crypto";
 
@@ -34,6 +51,8 @@ import { attemptOutputDir } from "./leader.ts";
 import { isTerminalLaneStatus, type FactoryLane } from "./state-machine.ts";
 import type { FactoryStore } from "./store.ts";
 
+/** How long a running leader or engaged node worker may sit with no runtime activity before the sweep reports it (15 minutes). */
+export const FACTORY_IDLE_BUDGET_MS = 15 * 60_000;
 /** How long a running lane may sit with no live non-wedged work before the safety-net sweep acts (2 hours). */
 export const FACTORY_SAFETY_NET_MS = 2 * 60 * 60_000;
 /** How often the safety-net sweep runs while `labs.factory` is on (5 minutes). */
@@ -81,8 +100,14 @@ export type FactoryGuardDeps = {
   statusOf: (sessionId: string) => SessionStatus;
   lastActivityAt?: (sessionId: string) => number | undefined;
   lastAssistantSnippet?: (sessionId: string) => string | undefined;
+  /** The newest tool call of a session, for naming what a quiet session is stuck inside. */
+  lastToolOf?: (sessionId: string) => { name: string; detail?: string } | undefined;
+  /** HUI's own stop of a live run, resolving once that run has ended; the safety net uses it to release a leader
+   * stuck inside a command before handing it the stuck nudge. */
+  stopRun?: (sessionId: string) => Promise<void>;
   watchersOf?: (sessionId: string) => readonly Pick<Watcher, "state">[];
   factoryDir?: string;
+  idleBudgetMs?: number;
   safetyNetMs?: number;
   sweepMs?: number;
   bootGraceMs?: number;
@@ -128,6 +153,9 @@ export type FactoryRunEnd = {
   reason?: "settled" | "exited";
   autoResumePending?: boolean;
   at?: number;
+  stopped?: boolean;
+  cancelled?: boolean;
+  error?: string;
 };
 
 export type FactorySafetyNetOutcome =
@@ -212,6 +240,60 @@ export function nodeStalledWakeText(
   ].join("\n");
 }
 
+/** Pure bounded wake envelope delivered to the Lane Leader when an engaged node worker has been quiet past the idle budget. */
+export function quietWorkerWakeText(
+  lane: Pick<FactoryLane, "id" | "title">,
+  stageId: string,
+  attempt: number,
+  workerTitle: string,
+  workerId: string,
+  tool: { name: string; detail?: string } | undefined,
+  minutes: number,
+): string {
+  const detail = tool?.detail?.trim().slice(0, 200);
+  const toolLine = tool
+    ? `Its last tool call was ${tool.name}${detail ? `: ${detail}` : ""}.`
+    : "Its last tool call is not available.";
+  return [
+    `[factory] Node worker "${workerTitle}" (${workerId}) has been quiet for ${minutes} minute${minutes === 1 ? "" : "s"} during lane ${lane.id} ("${lane.title}"), stage "${stageId}", attempt ${attempt}.`,
+    toolLine,
+    `Inspect its transcript with sessions_history { sessionKey: "${workerId}" } and decide: wait if the command is legitimately long, or stop and replace the worker.`,
+    STAND_DOWN_LINE,
+  ].join("\n");
+}
+
+/**
+ * Pure bounded message delivered to the Lane Leader whose own live run HUI just stopped because the command it was
+ * waiting on produced no runtime activity past the idle budget. When the attempt's node worker already reported, it
+ * points the leader at that report to judge and never asks for the stage to be delegated again.
+ */
+export function leaderStuckNudgeText(
+  lane: Pick<FactoryLane, "id" | "title">,
+  stageId: string,
+  attempt: number,
+  tool: { name: string; detail?: string } | undefined,
+  minutes: number,
+  reported?: { workerTitle: string; workerId: string; kind: "done" | "escalate"; reportPath: string; statePath: string },
+): string {
+  const detail = tool?.detail?.trim().slice(0, 200);
+  const toolLine = tool
+    ? `Your last tool call was ${tool.name}${detail ? `: ${detail}` : ""}.`
+    : "Your last tool call is not available.";
+  const stopped = `[factory] HUI stopped your run in lane ${lane.id} ("${lane.title}"), stage "${stageId}", attempt ${attempt}: the command it was waiting on produced no runtime activity for ${minutes} minute${minutes === 1 ? "" : "s"}.`;
+  if (reported) {
+    return [
+      stopped,
+      toolLine,
+      `Node worker "${reported.workerTitle}" (${reported.workerId}) already reported for stage "${stageId}", attempt ${attempt}. Read ${reported.reportPath} and ${reported.statePath}, judge the evidence it carries, then record your verdict with factory_advance, factory_loop_back or factory_escalate.`,
+    ].join("\n");
+  }
+  return [
+    stopped,
+    toolLine,
+    `Continue the current attempt: delegate stage "${stageId}" to its node worker, or record a verdict with factory_advance, factory_loop_back or factory_escalate.`,
+  ].join("\n");
+}
+
 /** Pure bounded wake envelope delivered to the Lane Leader when a worker crashed or was interrupted. */
 export function nodeExitedWakeText(
   lane: Pick<FactoryLane, "id" | "title">,
@@ -274,6 +356,7 @@ function signalKey(laneId: string, sessionId: string, stageId: string, attempt: 
 export class FactoryGuard implements FactoryGuardPort {
   readonly #deps: FactoryGuardDeps;
   readonly #factoryDir: string;
+  readonly #idleBudgetMs: number;
   readonly #safetyNetMs: number;
   readonly #sweepMs: number;
   readonly #bootGraceMs: number;
@@ -288,6 +371,7 @@ export class FactoryGuard implements FactoryGuardPort {
   constructor(deps: FactoryGuardDeps) {
     this.#deps = deps;
     this.#factoryDir = deps.factoryDir ?? FACTORY_DIR;
+    this.#idleBudgetMs = deps.idleBudgetMs ?? FACTORY_IDLE_BUDGET_MS;
     this.#safetyNetMs = deps.safetyNetMs ?? FACTORY_SAFETY_NET_MS;
     this.#sweepMs = deps.sweepMs ?? FACTORY_SAFETY_NET_SWEEP_MS;
     this.#bootGraceMs = deps.bootGraceMs ?? FACTORY_GUARD_BOOT_GRACE_MS;
@@ -338,6 +422,8 @@ export class FactoryGuard implements FactoryGuardPort {
       this.#timers.clearInterval(this.#sweepTimer);
       this.#sweepTimer = undefined;
     }
+    // Turning the preview off stops the guard: nothing may keep claiming the guard owns worker completions.
+    this.#previewEnabledCache = false;
   }
 
   #serializeLane<T>(laneId: string, fn: () => Promise<T>): Promise<T> {
@@ -370,7 +456,8 @@ export class FactoryGuard implements FactoryGuardPort {
       const nowIso = this.#now().toISOString();
       const nowMs = this.#now().getTime();
       await this.#deps.guardStore.update((doc) => {
-        const existing = doc.sessions[input.sessionId];
+        // A new assignment starts a clean episode: terminal verdicts, handled tokens, nudges and promotion markers
+        // belong to the previous assignment and must not hide this one's silence.
         doc.sessions[input.sessionId] = {
           sessionId: input.sessionId,
           laneId: input.laneId,
@@ -378,8 +465,6 @@ export class FactoryGuard implements FactoryGuardPort {
           stageId: input.stageId,
           attempt: input.attempt,
           settleCount: 0,
-          ...(existing?.terminal ? { terminal: existing.terminal } : {}),
-          ...(existing?.lastHandledRunToken ? { lastHandledRunToken: existing.lastHandledRunToken } : {}),
           updatedAt: nowIso,
         };
         if (input.role === "node" && (input.via === "spawn" || input.via === "send")) {
@@ -394,7 +479,14 @@ export class FactoryGuard implements FactoryGuardPort {
             prev.workers[input.sessionId] = { at: nowIso, via: input.via };
           }
         }
-        doc.lanes[input.laneId] = { lastActivityAt: nowMs };
+        // A fresh assignment makes the session live again: any cleared marker for it no longer applies.
+        const cleared = doc.lanes[input.laneId]?.clearedSessions;
+        if (cleared && cleared[input.sessionId]) {
+          const { [input.sessionId]: _revived, ...rest } = cleared;
+          doc.lanes[input.laneId] = { ...doc.lanes[input.laneId], lastActivityAt: nowMs, clearedSessions: rest };
+        } else {
+          doc.lanes[input.laneId] = { ...doc.lanes[input.laneId], lastActivityAt: nowMs };
+        }
       });
     });
   }
@@ -486,7 +578,7 @@ export class FactoryGuard implements FactoryGuardPort {
             };
           }
         }
-        doc.lanes[input.laneId] = { lastActivityAt: nowMs };
+        doc.lanes[input.laneId] = { ...doc.lanes[input.laneId], lastActivityAt: nowMs };
         return { duplicate: false, conflict: false };
       });
     });
@@ -509,15 +601,31 @@ export class FactoryGuard implements FactoryGuardPort {
 
   async clearAttempt(laneId: string, stageId: string, attempt: number): Promise<void> {
     await this.#serializeLane(laneId, async () => {
+      const nowIso = this.#now().toISOString();
       await this.#deps.guardStore.update((doc) => {
+        const eng = doc.engagements[laneId];
+        const cleared: Array<{ sessionId: string; stageId: string; attempt: number; at: string }> = [];
         for (const [sid, s] of Object.entries(doc.sessions)) {
           if (s.laneId === laneId && s.role === "node" && s.stageId === stageId && s.attempt === attempt) {
+            cleared.push({ sessionId: sid, stageId: s.stageId, attempt: s.attempt, at: nowIso });
             delete doc.sessions[sid];
           }
         }
-        const eng = doc.engagements[laneId];
         if (eng && eng.stageId === stageId && eng.attempt === attempt) {
+          for (const sid of Object.keys(eng.workers)) {
+            if (!cleared.some((entry) => entry.sessionId === sid)) cleared.push({ sessionId: sid, stageId, attempt, at: nowIso });
+          }
           delete doc.engagements[laneId];
+        }
+        // The stage and attempt's undelivered signals belong to the assignment that just ended: they are dropped so
+        // reconciliation can never wake the leader for a report of a stage the lane has left.
+        for (const [id, signal] of Object.entries(doc.signals)) {
+          if (signal.laneId === laneId && signal.stageId === stageId && signal.attempt === attempt) delete doc.signals[id];
+        }
+        if (cleared.length > 0) {
+          const marked = { ...(doc.lanes[laneId]?.clearedSessions ?? {}) };
+          for (const entry of cleared) marked[entry.sessionId] = { stageId: entry.stageId, attempt: entry.attempt, at: entry.at };
+          doc.lanes[laneId] = { ...(doc.lanes[laneId] ?? { lastActivityAt: this.#now().getTime() }), clearedSessions: marked };
         }
       });
     });
@@ -527,7 +635,7 @@ export class FactoryGuard implements FactoryGuardPort {
     await this.#serializeLane(laneId, async () => {
       const nowMs = this.#now().getTime();
       await this.#deps.guardStore.update((doc) => {
-        doc.lanes[laneId] = { lastActivityAt: nowMs };
+        doc.lanes[laneId] = { ...doc.lanes[laneId], lastActivityAt: nowMs };
       });
     });
   }
@@ -564,8 +672,126 @@ export class FactoryGuard implements FactoryGuardPort {
     return last !== undefined && last < wedgedCutoffMs;
   }
 
+  /**
+   * The newest moment this lane's leader counted as working: its own activity, the activity of any session in its tree
+   * that is still running (a leader waiting on `agents_wait` for a worker that is printing), and the guard's own last
+   * delivery to it — persisted on the lane and on the lane leader's signals, so a restart does not forget one. Undefined
+   * when the leader has no recorded activity at all.
+   */
+  #leaderQuietSince(
+    leaderId: string,
+    laneId: string,
+    childrenByParent: ReadonlyMap<string, SessionRecord[]>,
+    doc: FactoryGuardDocument,
+  ): number | undefined {
+    const own = this.#deps.lastActivityAt?.(leaderId);
+    if (own === undefined) return undefined;
+    let since = own;
+    for (const child of collectSubtree(leaderId, childrenByParent)) {
+      if (this.#deps.statusOf(child.id) !== "running") continue;
+      const last = this.#deps.lastActivityAt?.(child.id);
+      if (last !== undefined && last > since) since = last;
+    }
+    const delivered = doc.lanes[laneId]?.lastDeliveredAt;
+    if (delivered !== undefined && delivered > since) since = delivered;
+    for (const signal of Object.values(doc.signals)) {
+      if (signal.laneId !== laneId || signal.target.type !== "leader" || signal.target.sessionId !== leaderId) continue;
+      const at = signal.delivery?.deliveredAt;
+      if (at === undefined) continue;
+      const ms = Date.parse(at);
+      if (Number.isFinite(ms) && ms > since) since = ms;
+    }
+    return since;
+  }
+
+  /** Persists that the guard just delivered a message to this lane's leader, which restarts the leader's quiet clock. */
+  async #recordLeaderDelivery(laneId: string): Promise<void> {
+    const at = this.#now().getTime();
+    await this.#deps.guardStore.update((d) => {
+      d.lanes[laneId] = { ...(d.lanes[laneId] ?? { lastActivityAt: at }), lastDeliveredAt: at };
+    });
+  }
+
+  /**
+   * The node worker that already reported for this lane's stage and attempt, with the evidence paths to read: taken from
+   * the persisted terminal signal or episode detail, and from the attempt's output directory when it carries none.
+   */
+  #reportedWorkerOf(
+    laneId: string,
+    stageId: string,
+    attempt: number,
+    doc: FactoryGuardDocument,
+    records: readonly SessionRecord[],
+  ): { workerTitle: string; workerId: string; kind: "done" | "escalate"; reportPath: string; statePath: string } | undefined {
+    const signals = Object.values(doc.signals)
+      .filter((s) => s.laneId === laneId && s.stageId === stageId && s.attempt === attempt && (s.kind === "done" || s.kind === "escalate"))
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    const signal = signals[0];
+    const terminalEpisode = signal
+      ? undefined
+      : Object.values(doc.sessions).find((s) =>
+        s.laneId === laneId && s.role === "node" && s.stageId === stageId && s.attempt === attempt &&
+        (s.terminal?.kind === "done" || s.terminal?.kind === "escalate"));
+    const kind = signal?.kind ?? terminalEpisode?.terminal?.kind;
+    if (kind !== "done" && kind !== "escalate") return undefined;
+    const workerId = signal?.sessionId ?? terminalEpisode!.sessionId;
+    const detail = signal?.detail ?? terminalEpisode?.terminal?.detail ?? {};
+    const outputDir = attemptOutputDir(this.#factoryDir, laneId, stageId, attempt);
+    const reportPath = typeof detail["reportPath"] === "string" && detail["reportPath"].trim() !== ""
+      ? detail["reportPath"]
+      : `${outputDir}/report.md`;
+    const statePath = typeof detail["statePath"] === "string" && detail["statePath"].trim() !== ""
+      ? detail["statePath"]
+      : `${outputDir}/state.yaml`;
+    return { workerTitle: records.find((r) => r.id === workerId)?.title || workerId, workerId, kind, reportPath, statePath };
+  }
+
+  /**
+   * A run HUI cancelled (its own stop of a stuck leader, or a leader or parent stopping a worker) wakes nobody. A
+   * node worker's episode is marked handled and promoted, so reconciliation neither nudges the stopped worker nor
+   * reopens it; a lane leader's episode is left exactly as it was, since a stop is not one of its settles and must not
+   * spend its ordinary settle nudge.
+   */
+  async #markCancelledRunHandled(end: FactoryRunEnd): Promise<void> {
+    const records = await this.#deps.registry();
+    const byId = new Map(records.map((r) => [r.id, r]));
+    const record = byId.get(end.id);
+    if (!record) return;
+    const existing = (await this.#deps.guardStore.read()).sessions[record.id];
+    if (existing?.role === "leader") return;
+    const parent = record.parentId ? byId.get(record.parentId) : undefined;
+    const laneId = existing?.laneId ?? parent?.factoryLane;
+    if (laneId === undefined) return;
+    const state = await this.#deps.store.read();
+    const lane = state.lanes.find((l) => l.id === laneId);
+    if (!lane || lane.status !== "running" || !lane.currentStageId) return;
+    const stageId = lane.currentStageId;
+    const attempt = currentAttemptOf(lane, stageId);
+    const nowIso = this.#now().toISOString();
+    const runToken = end.runToken ?? `r:0@${new Date(end.at ?? this.#now().getTime()).toISOString()}`;
+    await this.#deps.guardStore.update((d) => {
+      const episode = d.sessions[record.id];
+      const eng = d.engagements[laneId];
+      const engaged = eng !== undefined && eng.stageId === stageId && eng.attempt === attempt && Boolean(eng.workers[record.id]);
+      if (!episode && !engaged) return;
+      d.sessions[record.id] = {
+        ...(episode ?? { sessionId: record.id, laneId, role: "node", stageId, attempt, settleCount: 0 }),
+        settleCount: Math.max(1, episode?.settleCount ?? 0),
+        promotedAt: episode?.promotedAt ?? nowIso,
+        lastHandledRunToken: runToken,
+        updatedAt: nowIso,
+      };
+    });
+  }
+
   /** Primary event hook: fired by `LiveSessions.watchRunEnds`. */
   async onRunEnd(end: FactoryRunEnd): Promise<void> {
+    // A run HUI cancelled (a leader or parent stopped it) wakes nobody, and its worker episode is marked handled so no
+    // later reconcile nudges or reopens it.
+    if (end.cancelled === true) {
+      if (await this.#previewOn()) await this.#markCancelledRunHandled(end);
+      return;
+    }
     if (end.autoResumePending) return;
     if (!(await this.#previewOn())) return;
     const records = await this.#deps.registry();
@@ -583,7 +809,13 @@ export class FactoryGuard implements FactoryGuardPort {
     if (record.factoryLane) {
       const lane = state.lanes.find((l) => l.id === record.factoryLane && l.leaderSessionId === record.id);
       if (lane) {
-        await this.#serializeLane(lane.id, () => this.#evaluateLeader(lane.id, record.id, runToken, reason));
+        // A stopped leader (timeout or operator Stop) is evaluated as an ordinary settle, not as an immediate exit.
+        const leaderReason: "settled" | "exited" = end.stopped === true ? "settled" : reason;
+        await this.#serializeLane(lane.id, () =>
+          this.#evaluateLeader(lane.id, record.id, runToken, leaderReason, {
+            failed: end.failed === true,
+            ...(end.failed === true && end.error !== undefined ? { error: end.error } : {}),
+          }));
       }
       return;
     }
@@ -599,9 +831,14 @@ export class FactoryGuard implements FactoryGuardPort {
           const engaged = eng?.stageId === lane.currentStageId && eng.attempt === attempt && Boolean(eng.workers[record.id]);
           const hasEpisode = doc.sessions[record.id]?.laneId === lane.id;
           if (engaged || hasEpisode) {
-            await this.#serializeLane(lane.id, () => this.#evaluateNode(lane.id, record.id, runToken, reason));
+            // A stopped node worker (timeout or operator Stop, not cancelled) is an unexpected exit: wake its leader.
+            const nodeReason: "settled" | "exited" = end.stopped === true ? "exited" : reason;
+            await this.#serializeLane(lane.id, () => this.#evaluateNode(lane.id, record.id, runToken, nodeReason));
             return;
           }
+          // The lane already cleared this worker's assignment (a stage it left, an adjusted attempt): its late settle
+          // belongs to work nobody waits on, so it wakes no one.
+          if (doc.lanes[lane.id]?.clearedSessions?.[record.id]) return;
         }
       }
     }
@@ -646,6 +883,10 @@ export class FactoryGuard implements FactoryGuardPort {
       if (!ancestor) return;
       if (ancestor.factoryLane) {
         const lane = lanes.find((l) => l.id === ancestor.factoryLane && l.leaderSessionId === ancestor.id);
+        // A worker of this lane whose assignment the lane already cleared (a stage left, an attempt adjusted) belongs
+        // to nobody: its late settle, or a helper's, never re-evaluates the leader.
+        const cleared = lane ? doc.lanes[lane.id]?.clearedSessions : undefined;
+        if (lane && cleared && (cleared[cursor.id] || cleared[start.id])) return;
         if (lane && lane.status === "running" && !ACTIVE_SESSION_STATUSES.has(this.#deps.statusOf(ancestor.id))) {
           await this.#serializeLane(lane.id, () => this.#evaluateLeader(lane.id, ancestor.id, `descendant:${this.#now().toISOString()}`, "settled"));
         }
@@ -672,8 +913,8 @@ export class FactoryGuard implements FactoryGuardPort {
     const state = await this.#deps.store.read();
     const lane = state.lanes.find((l) => l.id === laneId);
     if (!lane || lane.status !== "running" || !lane.currentStageId) return;
-    const stageId = lane.currentStageId;
-    const attempt = currentAttemptOf(lane, stageId);
+    const laneStageId = lane.currentStageId;
+    const laneAttempt = currentAttemptOf(lane, laneStageId);
     const records = await this.#deps.registry();
     const worker = records.find((r) => r.id === workerId);
     const workerTitle = worker?.title || workerId;
@@ -686,10 +927,32 @@ export class FactoryGuard implements FactoryGuardPort {
     const nowIso = this.#now().toISOString();
     const nowMs = this.#now().getTime();
 
+    // 0. Assignment-scoped handling: a finish or settle belongs to the stage and attempt the worker's episode was
+    // assigned to (falling back to the lane's current stage/attempt only when no episode exists). When the lane has
+    // already left that stage/attempt, mark the token handled and wake nobody; this guard also covers stale settles
+    // so an old assignment can never nudge a worker or its leader.
+    const stageId = episode?.stageId ?? laneStageId;
+    const attempt = episode?.attempt ?? laneAttempt;
+    if (episode && (stageId !== laneStageId || attempt !== laneAttempt)) {
+      await this.#deps.guardStore.update((d) => {
+        const s = d.sessions[workerId];
+        if (s) {
+          s.lastHandledRunToken = runToken;
+          s.updatedAt = nowIso;
+        }
+      });
+      return;
+    }
+
     // 1. Terminal signal check FIRST (even if the worker exited right after calling factory_node_done/factory_escalate).
-    if (episode?.terminal && episode.terminal.runToken === runToken && (episode.terminal.kind === "done" || episode.terminal.kind === "escalate")) {
+    // A recorded `done`/`escalate` terminal settles this assignment whichever token asks: a new assignment starts a
+    // clean episode, so the terminal belongs to the current one. Synthetic tokens (`reconcile:`, `descendant:`) must
+    // neither nudge a worker that already reported nor create a second signal under their own token — the persisted
+    // signal keeps the reporting run's token as its id, key and runToken, and an already-delivered signal is a no-op.
+    if (episode?.terminal && (episode.terminal.kind === "done" || episode.terminal.kind === "escalate")) {
       const kind = episode.terminal.kind;
-      const sigId = signalKey(lane.id, workerId, stageId, attempt, runToken, kind);
+      const reportedRunToken = episode.terminal.runToken;
+      const sigId = signalKey(lane.id, workerId, stageId, attempt, reportedRunToken, kind);
       await this.#deps.guardStore.update((d) => {
         const s = d.sessions[workerId];
         if (s) {
@@ -703,14 +966,14 @@ export class FactoryGuard implements FactoryGuardPort {
             sessionId: workerId,
             stageId,
             attempt,
-            runToken,
+            runToken: reportedRunToken,
             kind,
             detail: episode.terminal!.detail ?? {},
             createdAt: nowIso,
             target: { type: "leader", sessionId: lane.leaderSessionId },
           };
         }
-        d.lanes[lane.id] = { lastActivityAt: nowMs };
+        d.lanes[lane.id] = { ...d.lanes[lane.id], lastActivityAt: nowMs };
       });
       await this.#deliverSignal(sigId, lane, workerTitle);
       return;
@@ -720,8 +983,9 @@ export class FactoryGuard implements FactoryGuardPort {
     if (reason === "exited") {
       const sigId = signalKey(lane.id, workerId, stageId, attempt, runToken, "exited");
       await this.#deps.guardStore.update((d) => {
+        const existing = d.sessions[workerId];
         d.sessions[workerId] = {
-          ...(d.sessions[workerId] ?? {
+          ...(existing ?? {
             sessionId: workerId,
             laneId: lane.id,
             role: "node",
@@ -729,7 +993,10 @@ export class FactoryGuard implements FactoryGuardPort {
             attempt,
             settleCount: 1,
           }),
-          promotedAt: nowIso,
+          // A stopped or crashed worker has spent its assignment: no later nudge, and reconciliation (which evaluates
+          // every engaged worker that is not active) never reopens it.
+          settleCount: Math.max(1, existing?.settleCount ?? 0),
+          promotedAt: existing?.promotedAt ?? nowIso,
           lastHandledRunToken: runToken,
           updatedAt: nowIso,
         };
@@ -747,7 +1014,7 @@ export class FactoryGuard implements FactoryGuardPort {
             target: { type: "leader", sessionId: lane.leaderSessionId },
           };
         }
-        d.lanes[lane.id] = { lastActivityAt: nowMs };
+        d.lanes[lane.id] = { ...d.lanes[lane.id], lastActivityAt: nowMs };
       });
       await this.#deliverSignal(sigId, lane, workerTitle);
       return;
@@ -756,7 +1023,7 @@ export class FactoryGuard implements FactoryGuardPort {
     // 3. Legitimately idle while worker's own helpers or watchers run.
     if (this.#hasActiveWork(workerId, childrenByParent)) {
       await this.#deps.guardStore.update((d) => {
-        d.lanes[lane.id] = { lastActivityAt: nowMs };
+        d.lanes[lane.id] = { ...d.lanes[lane.id], lastActivityAt: nowMs };
       });
       return;
     }
@@ -783,7 +1050,7 @@ export class FactoryGuard implements FactoryGuardPort {
           lastHandledRunToken: runToken,
           updatedAt: nowIso,
         };
-        d.lanes[lane.id] = { lastActivityAt: nowMs };
+        d.lanes[lane.id] = { ...d.lanes[lane.id], lastActivityAt: nowMs };
       });
       const outputDir = attemptOutputDir(this.#factoryDir, lane.id, stageId, attempt);
       const delivered = await this.#deps.deliver(workerId, nodeNudgeText(lane, stageId, attempt, outputDir)).then(() => true, () => false);
@@ -834,13 +1101,19 @@ export class FactoryGuard implements FactoryGuardPort {
           target: { type: "leader", sessionId: lane.leaderSessionId },
         };
       }
-      d.lanes[lane.id] = { lastActivityAt: nowMs };
+      d.lanes[lane.id] = { ...d.lanes[lane.id], lastActivityAt: nowMs };
     });
     recordDiagnosticEvent({ area: "session", level: "warning", action: "factory_guard_promote", summary: `Promoted stalled Factory node ${workerTitle} to leader`, sessionId: workerId });
     await this.#deliverSignal(sigId, lane, workerTitle);
   }
 
-  async #evaluateLeader(laneId: string, leaderId: string, runToken: string, reason: "settled" | "exited"): Promise<void> {
+  async #evaluateLeader(
+    laneId: string,
+    leaderId: string,
+    runToken: string,
+    reason: "settled" | "exited",
+    runEnd?: { failed: boolean; error?: string },
+  ): Promise<void> {
     const state = await this.#deps.store.read();
     const lane = state.lanes.find((l) => l.id === laneId);
     if (!lane || lane.status !== "running" || !lane.currentStageId) return;
@@ -850,11 +1123,33 @@ export class FactoryGuard implements FactoryGuardPort {
     const childrenByParent = buildChildrenIndex(records);
 
     const doc = await this.#deps.guardStore.read();
-    const episode = doc.sessions[leaderId];
-    if (episode && episode.lastHandledRunToken === runToken) return;
-
+    let episode = doc.sessions[leaderId];
     const nowIso = this.#now().toISOString();
     const nowMs = this.#now().getTime();
+
+    // Record the provider error of a failed run before any early return, so a stalled card can name it, and clear it
+    // on a clean settle of this assignment so an earlier run's error never appears on a later card.
+    const runError = runEnd?.failed === true ? runEnd.error?.trim() : undefined;
+    if (runEnd?.failed === false || (runError !== undefined && runError !== "")) {
+      const bounded = runError !== undefined && runError !== "" ? runError.slice(0, 600) : undefined;
+      await this.#deps.guardStore.update((d) => {
+        const existing = d.sessions[leaderId];
+        const sameAssignment = existing !== undefined && existing.stageId === stageId && existing.attempt === attempt;
+        if (bounded === undefined) {
+          if (!sameAssignment || existing.lastRunError === undefined) return;
+          const { lastRunError: _dropped, ...rest } = existing;
+          d.sessions[leaderId] = { ...rest, updatedAt: nowIso };
+          return;
+        }
+        const base: GuardSessionState = sameAssignment
+          ? existing
+          : { sessionId: leaderId, laneId: lane.id, role: "leader", stageId, attempt, settleCount: 0, updatedAt: nowIso };
+        d.sessions[leaderId] = { ...base, lastRunError: bounded, updatedAt: nowIso };
+      });
+      episode = (await this.#deps.guardStore.read()).sessions[leaderId];
+    }
+
+    if (episode && episode.lastHandledRunToken === runToken) return;
 
     // 1. Leader runtime crashed mid-run → Tier-3 card immediately.
     if (reason === "exited") {
@@ -885,7 +1180,7 @@ export class FactoryGuard implements FactoryGuardPort {
           s.lastHandledRunToken = runToken;
           s.updatedAt = nowIso;
         }
-        d.lanes[lane.id] = { lastActivityAt: nowMs };
+        d.lanes[lane.id] = { ...d.lanes[lane.id], lastActivityAt: nowMs };
       });
       // If the lane is still running with nothing active (e.g. next stage brief failed to deliver), retry re-entry once.
       if (!this.#hasActiveWork(leaderId, childrenByParent) && !ACTIVE_SESSION_STATUSES.has(this.#deps.statusOf(leaderId))) {
@@ -903,7 +1198,7 @@ export class FactoryGuard implements FactoryGuardPort {
     // 3. Legitimately idle while worker, helper, Arena candidate, or shepherd watcher is running.
     if (this.#hasActiveWork(leaderId, childrenByParent)) {
       await this.#deps.guardStore.update((d) => {
-        d.lanes[lane.id] = { lastActivityAt: nowMs };
+        d.lanes[lane.id] = { ...d.lanes[lane.id], lastActivityAt: nowMs };
       });
       return;
     }
@@ -930,11 +1225,12 @@ export class FactoryGuard implements FactoryGuardPort {
           lastHandledRunToken: runToken,
           updatedAt: nowIso,
         };
-        d.lanes[lane.id] = { lastActivityAt: nowMs };
+        d.lanes[lane.id] = { ...d.lanes[lane.id], lastActivityAt: nowMs };
       });
       const delivered = await this.#deps.deliver(leaderId, leaderNudgeText(lane, stageId, attempt)).then(() => true, () => false);
       if (delivered) {
         recordDiagnosticEvent({ area: "session", level: "info", action: "factory_guard_nudge", summary: `Nudged idle Factory leader for lane ${lane.id}`, sessionId: leaderId });
+        await this.#recordLeaderDelivery(lane.id);
         await this.#deps.guardStore.update((d) => {
           const s = d.sessions[leaderId];
           if (s) s.nudgeDeliveredAt = this.#now().toISOString();
@@ -961,10 +1257,11 @@ export class FactoryGuard implements FactoryGuardPort {
         updatedAt: nowIso,
       };
     });
+    const lastRunError = currentEpisode.lastRunError?.trim().slice(0, 600);
     await this.#raiseWedgedLeaderCard(
       lane,
       stageId,
-      `Lane "${lane.title}" leader settled twice at stage "${stageId}", attempt ${attempt}, with no active worker or watcher and no verdict recorded.`,
+      `Lane "${lane.title}" leader settled twice at stage "${stageId}", attempt ${attempt}, with no active worker or watcher and no verdict recorded.${lastRunError ? `\n\nThe leader's last run ended with: ${lastRunError}` : ""}`,
     );
   }
 
@@ -1020,6 +1317,9 @@ export class FactoryGuard implements FactoryGuardPort {
         if (s) {
           s.delivery = { messageId, attempts, deliveredAt: this.#now().toISOString() };
         }
+        // A leader that has just been woken is not stuck: its quiet clock restarts at this delivery.
+        const deliveredMs = this.#now().getTime();
+        d.lanes[lane.id] = { ...(d.lanes[lane.id] ?? { lastActivityAt: deliveredMs }), lastDeliveredAt: deliveredMs };
       });
     } catch (error) {
       const errMsg = error instanceof Error ? error.message : String(error);
@@ -1088,15 +1388,17 @@ export class FactoryGuard implements FactoryGuardPort {
     for (const lane of state.lanes) {
       if (lane.status !== "running" || !lane.currentStageId) continue;
       await this.#serializeLane(lane.id, async () => {
-        // 1. Deliver any undelivered persisted signals for this lane.
-        const pending = Object.values(doc.signals).filter((s) => s.laneId === lane.id && !s.delivery?.deliveredAt);
+        // 1. Deliver any undelivered persisted signals for this lane that belong to its current stage and attempt: a
+        // report for a stage the lane has left wakes nobody.
+        const stageId = lane.currentStageId!;
+        const attempt = currentAttemptOf(lane, stageId);
+        const pending = Object.values(doc.signals).filter((s) =>
+          s.laneId === lane.id && !s.delivery?.deliveredAt && s.stageId === stageId && s.attempt === attempt);
         for (const sig of pending) {
           const workerTitle = byId.get(sig.sessionId)?.title || sig.sessionId;
           await this.#deliverSignal(sig.id, lane, workerTitle);
         }
 
-        const stageId = lane.currentStageId!;
-        const attempt = currentAttemptOf(lane, stageId);
         const eng = doc.engagements[lane.id];
         const workers = eng && eng.stageId === stageId && eng.attempt === attempt ? Object.keys(eng.workers) : [];
 
@@ -1137,7 +1439,7 @@ export class FactoryGuard implements FactoryGuardPort {
     }
   }
 
-  /** Long safety-net sweep for genuinely wedged runtimes or lost events. */
+  /** Long safety-net sweep: quiet-budget watchdogs for sessions stuck in a call, plus the 2-hour wedged-tree fallback. */
   async checkSafetyNet(): Promise<FactorySafetyNetOutcome[]> {
     if (!(await this.#previewOn())) return [];
     const state = await this.#deps.store.read();
@@ -1146,17 +1448,116 @@ export class FactoryGuard implements FactoryGuardPort {
     const doc = await this.#deps.guardStore.read();
     const nowMs = this.#now().getTime();
     const wedgedCutoffMs = nowMs - this.#safetyNetMs;
+    const idleCutoffMs = nowMs - this.#idleBudgetMs;
     const outcomes: FactorySafetyNetOutcome[] = [];
 
     for (const lane of state.lanes) {
       if (lane.status !== "running" || !lane.currentStageId || !lane.leaderSessionId) continue;
       const leaderId = lane.leaderSessionId;
+      const stageId = lane.currentStageId;
+      const attempt = currentAttemptOf(lane, stageId);
+
+      // 1. Quiet engaged node workers: a running worker silent past the idle budget gets its leader woken once per
+      // quiet stretch (keyed to the observed activity value). Nothing is killed and no operator card is raised.
+      const eng = doc.engagements[lane.id];
+      const engagedWorkers = eng && eng.stageId === stageId && eng.attempt === attempt ? Object.keys(eng.workers) : [];
+      for (const workerId of engagedWorkers) {
+        if (this.#deps.statusOf(workerId) !== "running") continue;
+        const last = this.#deps.lastActivityAt?.(workerId);
+        if (last === undefined || last > idleCutoffMs) continue;
+        const episode = doc.sessions[workerId];
+        if (episode && episode.quietNotifiedActivityAt === last) continue;
+        const workerTitle = records.find((r) => r.id === workerId)?.title || workerId;
+        const tool = this.#deps.lastToolOf?.(workerId);
+        const minutes = Math.max(1, Math.round((nowMs - last) / 60_000));
+        const prompted = await this.#deps.deliver(leaderId, quietWorkerWakeText(lane, stageId, attempt, workerTitle, workerId, tool, minutes)).then(() => true, () => false);
+        if (prompted) {
+          const notifiedAt = this.#now().toISOString();
+          await this.#deps.guardStore.update((d) => {
+            const existing = d.sessions[workerId];
+            const base: GuardSessionState = existing && existing.stageId === stageId && existing.attempt === attempt
+              ? existing
+              : { sessionId: workerId, laneId: lane.id, role: "node", stageId, attempt, settleCount: 0, updatedAt: notifiedAt };
+            d.sessions[workerId] = { ...base, quietNotifiedAt: notifiedAt, quietNotifiedActivityAt: last, updatedAt: notifiedAt };
+            // The leader has just heard from the guard about this worker, so its own quiet clock restarts here.
+            d.lanes[lane.id] = { ...(d.lanes[lane.id] ?? { lastActivityAt: nowMs }), lastDeliveredAt: nowMs };
+          });
+          recordDiagnosticEvent({ area: "session", level: "warning", action: "factory_guard_quiet_worker", summary: `Woke leader for quiet Factory node ${workerTitle}`, sessionId: workerId });
+          outcomes.push({ laneId: lane.id, action: "nudged", prompted });
+        }
+      }
+
+      // 2. Quiet running leader: silent past the idle budget with no activity in its tree and no message from the
+      // guard in that window. A leader waiting on `agents_wait` for a talking worker is working, not stuck.
+      if (this.#deps.statusOf(leaderId) === "running") {
+        // Re-read: the quiet-worker wake above may have just told the leader something.
+        const fresh = await this.#deps.guardStore.read();
+        const quietLane = fresh.lanes[lane.id];
+        const quietSince = this.#leaderQuietSince(leaderId, lane.id, childrenByParent, fresh);
+        if (quietSince !== undefined && quietSince <= idleCutoffMs) {
+          const minutes = Math.max(1, Math.round((nowMs - quietSince) / 60_000));
+          const tool = this.#deps.lastToolOf?.(leaderId);
+          const nudgedHere = quietLane?.quietLeaderNudgeStageId === stageId && quietLane?.quietLeaderNudgeAttempt === attempt;
+          const cardedHere = quietLane?.quietLeaderCardStageId === stageId && quietLane?.quietLeaderCardAttempt === attempt &&
+            quietLane?.quietLeaderCardQuietAt === quietSince;
+          let raiseCard = nudgedHere;
+          if (!nudgedHere) {
+            // First quiet stretch for this stage and attempt: stop HUI's own leader run (never its workers), then hand
+            // the leader the stuck nudge naming what was stopped. No operator card yet.
+            await this.#deps.guardStore.update((d) => {
+              d.lanes[lane.id] = {
+                ...(d.lanes[lane.id] ?? { lastActivityAt: quietSince }),
+                quietLeaderNudgeStageId: stageId,
+                quietLeaderNudgeAttempt: attempt,
+                quietLeaderNudgeQuietAt: quietSince,
+                quietLeaderNudgedAt: this.#now().toISOString(),
+              };
+            });
+            await this.#deps.stopRun?.(leaderId).catch(() => undefined);
+            const reported = this.#reportedWorkerOf(lane.id, stageId, attempt, fresh, records);
+            const delivered = await this.#deps.deliver(leaderId, leaderStuckNudgeText(lane, stageId, attempt, tool, minutes, reported))
+              .then(() => true, () => false);
+            if (delivered) {
+              await this.#recordLeaderDelivery(lane.id);
+              recordDiagnosticEvent({ area: "session", level: "warning", action: "factory_guard_stuck_nudge", summary: `Stopped and nudged a stuck Factory leader for lane ${lane.id}`, sessionId: leaderId });
+              outcomes.push({ laneId: lane.id, action: "nudged", prompted: true });
+              continue;
+            }
+            // The leader could not be reached at all: the operator hears about it now, not a stretch later.
+            raiseCard = true;
+          }
+          if (raiseCard && !cardedHere) {
+            const toolDetail = tool?.detail?.trim().slice(0, 200);
+            const toolLine = tool ? ` Its last tool call was ${tool.name}${toolDetail ? `: ${toolDetail}` : ""}.` : "";
+            const decisionId = await this.#raiseWedgedLeaderCard(
+              lane,
+              stageId,
+              `Lane "${lane.title}" leader session ${leaderId} has been quiet for ${minutes} minute${minutes === 1 ? "" : "s"} at stage "${stageId}", attempt ${attempt} (idle budget).${toolLine}`,
+            );
+            if (decisionId) {
+              const notifiedAt = this.#now().toISOString();
+              await this.#deps.guardStore.update((d) => {
+                d.lanes[lane.id] = {
+                  ...(d.lanes[lane.id] ?? { lastActivityAt: quietSince }),
+                  quietLeaderCardStageId: stageId,
+                  quietLeaderCardAttempt: attempt,
+                  quietLeaderCardQuietAt: quietSince,
+                  quietLeaderCardAt: notifiedAt,
+                };
+              });
+              outcomes.push({ laneId: lane.id, action: "escalated", decisionId });
+            }
+          }
+          continue;
+        }
+      }
+
       const leaderStatus = this.#deps.statusOf(leaderId);
       const leaderLive = ACTIVE_SESSION_STATUSES.has(leaderStatus) && !this.#isWedged(leaderId, wedgedCutoffMs);
       const treeLive = leaderLive || this.#hasActiveWork(leaderId, childrenByParent, wedgedCutoffMs);
       if (treeLive) {
         await this.#deps.guardStore.update((d) => {
-          d.lanes[lane.id] = { lastActivityAt: nowMs };
+          d.lanes[lane.id] = { ...(d.lanes[lane.id] ?? { lastActivityAt: nowMs }), lastActivityAt: nowMs };
         });
         continue;
       }
@@ -1172,13 +1573,15 @@ export class FactoryGuard implements FactoryGuardPort {
       if (nowMs - baseline < this.#safetyNetMs) continue;
 
       const laneState = doc.lanes[lane.id];
-      const stageId = lane.currentStageId;
-      const attempt = currentAttemptOf(lane, stageId);
 
       if (!laneState?.lastSafetyWakeAt || laneState.lastSafetyWakeAt < baseline) {
         const prompted = await this.#deps.deliver(leaderId, leaderNudgeText(lane, stageId, attempt)).then(() => true, () => false);
         await this.#deps.guardStore.update((d) => {
-          d.lanes[lane.id] = { ...(d.lanes[lane.id] ?? { lastActivityAt: baseline }), lastSafetyWakeAt: nowMs };
+          d.lanes[lane.id] = {
+            ...(d.lanes[lane.id] ?? { lastActivityAt: baseline }),
+            lastSafetyWakeAt: nowMs,
+            ...(prompted ? { lastDeliveredAt: nowMs } : {}),
+          };
         });
         recordDiagnosticEvent({ area: "session", level: "warning", action: "factory_guard_safety_net", summary: `Safety-net nudge for lane ${lane.id}`, sessionId: leaderId });
         outcomes.push({ laneId: lane.id, action: "nudged", prompted });

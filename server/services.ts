@@ -195,6 +195,7 @@ import { createDiagnosticsRoutes } from "./routes/diagnostics.ts";
 import { ensureConfigDir } from "./themes.ts";
 import { AttachmentInputError, readAttachments } from "./sessions/attachments.ts";
 import {
+  isBackgroundSession,
   readRegistry,
   readSessionGroups,
   resolveAutonomousMode,
@@ -530,6 +531,27 @@ function lastAssistantOf(id: string): string | undefined {
   return undefined;
 }
 
+/** The newest tool call of a session: what a quiet session is stuck inside, as a bounded command or path summary. */
+function lastToolOf(id: string): { name: string; detail?: string } | undefined {
+  const entries = liveSessions.transcript(id);
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (!entry || entry.kind !== "tool") continue;
+    const args = entry.args;
+    let detail: string | undefined;
+    if (typeof args === "string") {
+      detail = args;
+    } else if (args && typeof args === "object") {
+      const record = args as Record<string, unknown>;
+      const primary = record["command"] ?? record["cmd"] ?? record["path"] ?? record["file_path"] ?? record["query"] ?? record["url"];
+      detail = typeof primary === "string" ? primary : JSON.stringify(args);
+    }
+    const bounded = detail?.replace(/\s+/gu, " ").trim().slice(0, 200);
+    return { name: entry.name, ...(bounded ? { detail: bounded } : {}) };
+  }
+  return undefined;
+}
+
 /** One scan's outcome, in diagnostics: what the supervisor continued, answered or escalated, and nothing about the
  * sessions it left alone, which is most of them. */
 export function reportSupervisor(outcome: SupervisorOutcome, sessionId?: string): void {
@@ -544,8 +566,9 @@ export function reportSupervisor(outcome: SupervisorOutcome, sessionId?: string)
 }
 
 /** A run of each session ended (`runEnds`): the supervisor judges that one session, and nothing else. */
-liveSessions.watchRunEnds(({ id }) => {
-  void supervisor.runEnded(id).then((outcome) => reportSupervisor(outcome, id), (error: unknown) => recordDiagnosticEvent({
+liveSessions.watchRunEnds((end) => {
+  const { id } = end;
+  void supervisor.runEnded(id, { stopped: end.stopped === true }).then((outcome) => reportSupervisor(outcome, id), (error: unknown) => recordDiagnosticEvent({
     area: "session", level: "warning", action: "supervisor_failed", summary: "HUI's supervisor could not judge a session that stopped",
     detail: error instanceof Error ? error.message : String(error), sessionId: id,
   }));
@@ -845,6 +868,12 @@ const factorySessions: FactorySessionPort = {
     };
   },
   runToken: (sessionId) => liveSessions.runToken(sessionId),
+  // HUI's own stop of a stuck leader run: a live conversation is aborted as a cancellation and the answer waits for
+  // that run to end, so the next brief lands on the idle leader instead of queueing behind the stuck command. A lane
+  // whose leader is not live has nothing to stop.
+  stopRun: async (sessionId) => {
+    if (liveSessions.isLive(sessionId)) await liveSessions.stopRun(sessionId);
+  },
 };
 
 const factoryGit: FactoryGitPort = {
@@ -1101,6 +1130,10 @@ export const factoryGuard = new FactoryGuard({
   statusOf: (sessionId) => liveSessions.status(sessionId),
   lastActivityAt: (sessionId) => liveSessions.lastActivityAt(sessionId),
   lastAssistantSnippet: (sessionId) => lastAssistantOf(sessionId),
+  lastToolOf: (sessionId) => lastToolOf(sessionId),
+  stopRun: async (sessionId) => {
+    if (liveSessions.isLive(sessionId)) await liveSessions.stopRun(sessionId);
+  },
   watchersOf: (sessionId) => watchers.list(sessionId),
   factoryDir: FACTORY_DIR,
 });
@@ -1772,7 +1805,7 @@ export const modelMetricRoutes = createModelMetricRoutes({ store: modelMetrics }
 const resilience = durableHost().configureResilience({
   isBackgroundSession: async (sessionId) => {
     const record = (await readRegistry()).find((entry) => entry.id === sessionId);
-    return Boolean(record?.parentId || record?.bot);
+    return isBackgroundSession(record);
   },
   readFallbackModels: async () => {
     const { primary, fallbacks } = (await readHuiSettings()).models;
@@ -1885,6 +1918,22 @@ async function writeSettings(raw: unknown): Promise<Settings> {
   // Codemode and the notification tool are offered per conversation.
   if (before.codemode.enabled !== settings.codemode.enabled || before.notifications.tool !== settings.notifications.tool) {
     await durableHost().applyTools();
+  }
+  // Turning the Factory preview on recovers lanes and arms its settle guard; off disarms it.
+  if (before.labs.factory !== settings.labs.factory) {
+    if (settings.labs.factory === true) {
+      await factoryEngine.start().catch((error: unknown) => {
+        recordDiagnosticEvent({
+          area: "session",
+          level: "error",
+          action: "factory_recovery_failed",
+          summary: "Factory recovery failed after turning the preview on",
+          detail: error instanceof Error ? error.message : String(error),
+        });
+      });
+    } else {
+      factoryEngine.stop();
+    }
   }
   return settings;
 }

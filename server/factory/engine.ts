@@ -35,7 +35,10 @@
  * cannot be started. A stage brief is delivered, never prompted blind: the leader that just recorded a verdict is
  * usually the session whose own run is still streaming that tool call, so the session port runs the text now when the
  * conversation is idle and queues it behind the run in flight when it is busy, and a brief nothing could take is
- * recorded as a lane note while the transition the tool committed still settles (`nextBrief` says what happened). A
+ * recorded as a lane note while the transition the tool committed still settles (`nextBrief` says what happened).
+ * Answering a `Lane stalled` card with `retry` stops the leader's live run through the session port's `stopRun` first
+ * (HUI's own stop, whose cancelled run end wakes nobody), so that fresh brief runs on the idle leader instead of
+ * queueing behind the stuck command. A
  * lane that never opened a pull request keeps its local branch when its checkout is removed (`keepBranch`), and the
  * dirty/unpushed guard refuses the close with its 409 result and raises a tier-3 card for the lane in hand it refused,
  * removing nothing. A finished lane's refusal is the 409 alone: the Close lane dialog holds it. A close also archives the
@@ -264,6 +267,9 @@ export type FactorySessionPort = {
   /** Opaque token identifying the session's current admitted run, used by the settle guard to bind terminal tool calls
    * to the run that issued them. */
   runToken?(sessionId: string): string | undefined;
+  /** Stop a live leader run HUI itself and resolve once it has ended, so the next brief lands on the idle leader
+   * instead of queueing behind a stuck command. A session with no run in flight resolves at once. */
+  stopRun?(sessionId: string): Promise<void>;
 };
 
 /** The follow-up collector the engine calls as a lane settles: `collectFollowups` in `followups.ts` behind one call. */
@@ -2637,6 +2643,13 @@ export class FactoryEngine {
             error: "The pull request merged: the lane closes when its shepherd watcher reports the merge.",
           },
         };
+      }
+      // Answering Retry on a Lane stalled card: the leader is usually stuck inside a long command, so HUI stops its
+      // run itself before the fresh brief is delivered, which then runs on the now-idle leader instead of queueing
+      // behind the stuck call. The cancelled run end wakes nobody, so the stop is not a settle.
+      if (before?.impact.headline === "Lane stalled" && resolvedOptionId === "retry") {
+        const leaderId = answered.lane.leaderSessionId;
+        if (leaderId !== undefined) await this.#deps.sessions.stopRun?.(leaderId).catch(() => undefined);
       }
       const entered = await this.enterLane(answered.lane.id, { reason: "decision", decisionId });
       // Entering the lane may have opened its leader conversation or, when that still fails, put it back on an

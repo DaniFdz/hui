@@ -71,6 +71,15 @@ test("runs the operator didn't start, a subagent's report among them, never noti
   assert.deepEqual(state.sent.map(({ chat, subtitle }) => `${chat}: ${subtitle}`), ["human: Finished"]);
 });
 
+test("a stopped or cancelled run notifies nothing", async () => {
+  const state = notifier({ settings: { runFinished: true, runFailed: true } });
+  state.end({ id: "stopped", failed: false, prompt: "fix the tests", stopped: true });
+  state.end({ id: "cancelled", failed: true, prompt: "fix the tests", stopped: true, cancelled: true });
+  state.end({ id: "done", failed: false, prompt: "fix the tests" });
+  await waitFor("the one run that ended normally", () => state.sent.length === 1, { state: () => state.sent });
+  assert.deepEqual(state.sent.map(({ chat }) => chat), ["done"]);
+});
+
 test("a conversation that starts waiting notifies with its first question, once per wait", async () => {
   const state = notifier({ initial: [{ id: "already", status: "waiting" }] });
   state.questions.set("a", [{ id: "q-1", title: "Deploy to staging?" }, { id: "q-2", title: "And prod?" }]);

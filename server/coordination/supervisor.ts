@@ -626,8 +626,9 @@ export function createSupervisor(deps: SupervisorDeps) {
     });
   }
 
-  /** A run ended somewhere: judge that one session, and nothing else. */
-  function runEnded(sessionId: string): Promise<SupervisorOutcome> {
+  /** A run ended somewhere: judge that one session, and nothing else. A run the operator stopped is not judged. */
+  function runEnded(sessionId: string, options?: { stopped?: boolean }): Promise<SupervisorOutcome> {
+    if (options?.stopped === true) return Promise.resolve({ steps: [] });
     return chain(async () => {
       const records = await deps.records();
       const record = records.find((each) => each.id === sessionId);

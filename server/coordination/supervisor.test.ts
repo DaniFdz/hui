@@ -552,6 +552,14 @@ test("a sweep that settles nothing writes nothing, and an answered card is never
   assert.equal(states.get("kept"), "open");
 });
 
+test("a run end the operator stopped continues and prompts nothing", async () => {
+  const h = harness({ records: [record("s1")], lastAssistant: { s1: "The parser is half done." } });
+  assert.deepEqual((await h.supervisor.runEnded("s1", { stopped: true })).steps, []);
+  assert.equal(h.prompted.length, 0);
+  assert.equal(h.asked.length, 0);
+  assert.equal(await h.row("s1"), undefined, "a stopped run writes nothing to the session");
+});
+
 test("a run end settles that session's cards seconds later, and nobody else's", async () => {
   const movedOn = new Date(NOW - 60_000).toISOString();
   const h = harness({

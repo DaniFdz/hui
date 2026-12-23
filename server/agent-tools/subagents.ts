@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import {
   liveSessions,
   type LiveSessions,
+  type RunEnd,
   type SubagentTaskView,
 } from "../sessions/live-sessions.ts";
 import { latestBatchSessionIds, SubagentMonitor } from "../sessions/subagent-monitor.ts";
@@ -69,6 +70,7 @@ type SessionAccess = Pick<
   | "steer"
   | "transcript"
   | "watch"
+  | "watchRunEnds"
 >;
 
 type RunControl = {
@@ -176,6 +178,8 @@ export const INTER_SESSION_TAG = "[Inter-session message from ";
 export class SubagentService {
   #tasks = new Map<string, SubagentTaskView[]>();
   #controls = new Map<string, RunControl>();
+  /** Run-end listeners for children being awaited, dispatched by session id by the one service listener. */
+  #runEndHandlers = new Map<string, (end: RunEnd) => void>();
   #timers = new Set<ReturnType<typeof setTimeout>>();
   #disposed = false;
   #deliveryFlights = new Map<string, Promise<void>>();
@@ -234,6 +238,7 @@ export class SubagentService {
       notify: (parentId) => this.#monitorChanged(parentId),
     });
     sessions.setSubagentSnapshotProvider((parentId) => this.snapshot(parentId));
+    sessions.watchRunEnds((end) => this.#runEndHandlers.get(end.id)?.(end));
   }
 
   async initialize(): Promise<void> {
@@ -297,6 +302,7 @@ export class SubagentService {
     this.#timers.clear();
     for (const control of this.#controls.values()) control.settle("interrupted");
     this.#controls.clear();
+    this.#runEndHandlers.clear();
     for (const waiter of this.#waiters) waiter();
   }
 
@@ -616,9 +622,13 @@ export class SubagentService {
     // A Durable run's error lives in the history only until settling refreshes it, and a run that answers after one
     // has recovered: this holds the run's latest error for the settle that needs it.
     let runtimeError: string | undefined;
+    // A resumed run that was seen running ends with a run end; an idle status before that is the transient one a
+    // settle publishes before a background fallback continues the run.
+    let sawRunning = false;
     let resolvePromise!: (value: RunOutcome) => void;
     const cleanup = () => {
       unsubscribe();
+      this.#runEndHandlers.delete(child.id);
       if (timer) {
         clearTimeout(timer);
         this.#timers.delete(timer);
@@ -633,24 +643,36 @@ export class SubagentService {
     };
     const promise = new Promise<RunOutcome>((resolve) => {
       resolvePromise = resolve;
+      // A child's run is settled only at its final run end: a failed turn on a background child may still fail over
+      // and continue before the session is done.
+      this.#runEndHandlers.set(child.id, (end) => {
+        if (end.stopped) settle("failed", "The subagent was stopped.");
+        else if (end.reason === "exited") settle("failed", "The subagent runtime exited.");
+        else settle("completed", undefined, runtimeError);
+      });
       const watched = this.sessions.watch(child.id, (message) => {
         if (message.kind === "event" && message.event.type === "error") runtimeError = message.event.message;
         else if (message.kind === "event" && message.event.type === "text" && message.event.delta.trim()) {
           // The run kept answering after that error, so it recovered.
           runtimeError = undefined;
-        } else if (message.kind === "event" && message.event.type === "settled") settle("completed", undefined, runtimeError);
+        } else if (message.kind === "event" && message.event.type === "recovery" && message.event.recovery?.phase === "paused") {
+          // A run whose provider paused it (a quota or a disconnected gateway) ends without a run end: the wait ends
+          // here and the error the run left, or the pause's own words, say how it ended.
+          settle("completed", undefined, runtimeError ?? message.event.recovery.message);
+        } else if (message.kind === "status" && message.status === "running") sawRunning = true;
         else if (message.kind === "status" && message.status === "error") {
           settle("failed", "The subagent runtime failed.");
         } else if (message.kind === "status" && message.status === "disconnected") {
           settle("failed", "HUI is disconnected from the machine the subagent runs on.");
         } else if (message.kind === "closed") {
           settle("failed", "The subagent runtime exited.");
-        } else if (resumed && message.kind === "status" && message.status === "idle") {
+        } else if (resumed && message.kind === "status" && message.status === "idle" && !sawRunning) {
           settle("completed", undefined, runtimeError);
         }
       });
+      if (watched.snapshot.status === "running") sawRunning = true;
       unsubscribe = watched.unsubscribe;
-      // A run that ended while this gateway was away reports no settle, so the state it left says so.
+      // A run that ended while this gateway was away reports no run end, so the state it left says so.
       if (resumed && watched.snapshot.status === "idle") settle("completed", undefined, runtimeError);
       if (runTimeoutSeconds > 0) {
         timer = setTimeout(() => {
@@ -1020,7 +1042,7 @@ export class SubagentService {
     this.#queue.delete(taskId);
     this.#controls.get(taskId)?.settle("cancelled");
     if (this.sessions.status(target.id) === "running" || this.sessions.status(target.id) === "waiting") {
-      await this.sessions.abort(target.id).catch(() => undefined);
+      await this.sessions.abort(target.id, { cancelled: true }).catch(() => undefined);
     }
     await this.#finishTask(target.id, "cancelled", "", error, deliver);
   }

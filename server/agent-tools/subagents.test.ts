@@ -52,6 +52,8 @@ class CoordinatedSession implements RuntimeSession {
   /** What the runtime reports as its model and usage, when a test sets them. */
   current: RuntimeModel | undefined;
   usage: RuntimeUsage | undefined;
+  switched: string[] = [];
+  continuations = 0;
   readonly disposedPromise: Promise<void>;
   #resolveDisposed!: () => void;
   #streaming = false;
@@ -115,6 +117,16 @@ class CoordinatedSession implements RuntimeSession {
     return this.current;
   }
 
+  async setModel(provider: string, id: string): Promise<void> {
+    this.switched.push(`${provider}/${id}`);
+    this.current = { provider, id, name: id };
+  }
+
+  async continueRun(): Promise<void> {
+    this.continuations += 1;
+    this.#streaming = true;
+  }
+
   currentUsage(): RuntimeUsage | undefined {
     return this.usage;
   }
@@ -165,6 +177,9 @@ class CoordinatedSession implements RuntimeSession {
   }
 
   emit(event: RuntimeEvent): void {
+    // The real adapter clears its streaming flag when a turn ends; the fake has
+    // to do the same, because the reported status is derived from that flag.
+    if (event.type === "turn_end" || event.type === "settled") this.#streaming = false;
     for (const listener of this.#listeners) listener(event);
   }
 }
@@ -174,6 +189,7 @@ function harness(
   options: {
     manualSessionId?: string; manual?: (id: string) => boolean; ids?: string[];
     routes?: Settings["models"]["routes"];
+    models?: Partial<Settings["models"]>;
     /** The adapter resumes every interrupted run itself, as Durable does. */
     resuming?: boolean;
     /** Sessions whose runtime boots mid-run, the way a resumed run is found. */
@@ -206,7 +222,7 @@ function harness(
   };
   const manager = new LiveSessions(runtime, update, async () => ({
     ...DEFAULT_SETTINGS,
-    models: { ...DEFAULT_SETTINGS.models, routes: options.routes ?? [] },
+    models: { ...DEFAULT_SETTINGS.models, routes: options.routes ?? [], ...options.models },
   }));
   const ids = [...(options.ids ?? ["task-1", "child-1"])];
   const service = new SubagentService(
@@ -236,6 +252,11 @@ function waitForStatus(manager: LiveSessions, id: string, expected: string): Pro
     };
     if (watched.snapshot.status === expected) finish();
   });
+}
+
+/** Waits until the child's prompt has actually reached its runtime, not just the status announced before it is sent. */
+function waitForTaskPrompt(session: CoordinatedSession): Promise<string> {
+  return session.waitForPrompt((prompt) => prompt.startsWith("[Subagent Task]"));
 }
 
 function waitForTask(
@@ -693,6 +714,39 @@ test("a subagent timeout aborts its runtime and persists the terminal state", as
     /exceeded 1 seconds/,
   );
 
+  state.service.dispose();
+  state.manager.disposeAll();
+});
+
+test("a subagent whose run settles paused for its provider still reaches a failed result", async () => {
+  const parent = record("parent");
+  const state = harness([parent], {
+    manualSessionId: "child-paused",
+    ids: ["task-paused", "child-paused"],
+  });
+  state.manager.ensure(parent);
+  await waitForStatus(state.manager, parent.id, "idle");
+  await state.service.initialize();
+  await state.service.handle(parent.id, "sessions_spawn", { task: "Work that hits the provider's quota" });
+  await waitForTask(state.manager, parent.id, "running");
+  const childRuntime = state.sessions.get("child-paused")!;
+
+  // The provider's quota pauses the session: the run ends with an error row and a paused recovery, and the runtime
+  // reports no run end for it, since the session is waiting for the provider rather than finished.
+  childRuntime.history.push({ kind: "error", message: "quota exceeded for claude-opus" });
+  childRuntime.emit({ type: "error", message: "quota exceeded for claude-opus" });
+  state.manager.setRecovery("child-paused", {
+    kind: "quota",
+    phase: "paused",
+    provider: "anthropic",
+    message: "Quota exceeded; retry after the reset.",
+  });
+  childRuntime.emit({ type: "settled" });
+
+  await waitForTask(state.manager, parent.id, "failed");
+  const child = state.records().find((item) => item.id === "child-paused");
+  assert.equal(child?.subagent?.status, "failed");
+  assert.match(child?.subagent?.error ?? "", /quota exceeded for claude-opus/u);
   state.service.dispose();
   state.manager.disposeAll();
 });
@@ -1300,13 +1354,13 @@ test("collected subagents past 32 queue, and agents_wait returns every result in
     completed: Array<{ taskId: string; status: string; result?: string }>;
     pending: string[];
   }>;
-  await waitForStatus(state.manager, "child-0", "running");
+  await waitForTaskPrompt(state.sessions.get("child-0")!);
   state.sessions.get("child-0")!.finish("Answer 0");
   await waitForTask(state.manager, "parent", "completed"); // the freed slot is taken before this snapshot reaches us
-  await waitForStatus(state.manager, "child-32", "running");
+  await waitForTaskPrompt(state.sessions.get("child-32")!);
   assert.equal(state.starts.length, 34, "the queued child takes the freed slot");
   for (let index = 1; index < 33; index += 1) {
-    await waitForStatus(state.manager, `child-${index}`, "running");
+    await waitForTaskPrompt(state.sessions.get(`child-${index}`)!);
     state.sessions.get(`child-${index}`)!.finish(`Answer ${index}`);
   }
   const result = await waited;
@@ -1321,7 +1375,7 @@ test("collected subagents past 32 queue, and agents_wait returns every result in
 test("a collected result nobody waited for reaches the parent once its turn ends", async (t) => {
   const state = await swarm(1);
   t.onTestFinished(() => { state.service.dispose(); state.manager.disposeAll(); });
-  await waitForStatus(state.manager, "child-0", "running");
+  await waitForTaskPrompt(state.sessions.get("child-0")!);
   state.sessions.get("child-0")!.finish("Forgotten answer");
   await waitForTask(state.manager, "parent", "completed");
   await state.service.flushCompletions();
@@ -1342,7 +1396,7 @@ test("stopping the parent cancels its collected subagents without reporting back
   call.abort();
   await assert.rejects(waited, /The wait was cancelled/);
 
-  await waitForStatus(state.manager, "child-0", "running");
+  await waitForTaskPrompt(state.sessions.get("child-0")!);
   await state.service.cancelCollected("parent");
   assert.equal(state.starts.length, 33, "the queued child never starts");
   assert.ok(state.records().filter((item) => item.subagent).every((item) =>
@@ -1359,7 +1413,7 @@ test("agents_wait returns what finished by its timeout, and a collected subagent
     () => state.service.handle("child-0", "sessions_spawn", { task: "Nested", collect: true }),
     /cannot spawn collected subagents/,
   );
-  await waitForStatus(state.manager, "child-0", "running");
+  await waitForTaskPrompt(state.sessions.get("child-0")!);
   state.sessions.get("child-0")!.finish("First");
   await waitForTask(state.manager, "parent", "completed");
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -1397,12 +1451,12 @@ test("a message steered to the waiting parent ends agents_wait, and ends one wai
 test("a running swarm does not hold back an ordinary result, and Stop reports nothing back, finished results included", async (t) => {
   const state = await swarm(2, ["task-ordinary", "child-ordinary"]);
   t.onTestFinished(() => { state.service.dispose(); state.manager.disposeAll(); });
-  await waitForStatus(state.manager, "child-0", "running");
+  await waitForTaskPrompt(state.sessions.get("child-0")!);
   state.sessions.get("child-0")!.finish("Finished before Stop");
   await waitForTask(state.manager, "parent", "completed");
 
   await state.service.handle("parent", "sessions_spawn", { task: "Ordinary work" });
-  await waitForStatus(state.manager, "child-ordinary", "running");
+  await waitForTaskPrompt(state.sessions.get("child-ordinary")!);
   state.sessions.get("child-ordinary")!.finish("Ordinary answer");
   await waitForTask(state.manager, "parent", "completed", "task-ordinary");
   await state.service.flushCompletions();
@@ -1435,7 +1489,7 @@ test("deleting a child ends a wait on it with an error naming it, while others s
   const state = await swarm(2);
   t.onTestFinished(() => { state.service.dispose(); state.manager.disposeAll(); });
   const waited = state.service.handle("parent", "agents_wait", { ids: ["task-0", "task-1"] });
-  await waitForStatus(state.manager, "child-0", "running");
+  await waitForTaskPrompt(state.sessions.get("child-0")!);
   // As deleteSession does: tombstone, remove the row, forget, finish.
   const token = state.manager.tombstone("child-0");
   await state.update((current) => current.filter((item) => item.id !== "child-0"));
@@ -1476,6 +1530,7 @@ async function manualChild() {
   await state.service.initialize();
   await state.service.handle(parent.id, "sessions_spawn", { task: "Inspect the implementation" });
   await waitForStatus(state.manager, "child-1", "running");
+  await waitForTaskPrompt(state.sessions.get("child-1")!);
   return { ...state, parent, child: state.sessions.get("child-1")!, parentRuntime: state.sessions.get(parent.id)! };
 }
 
@@ -1499,6 +1554,45 @@ test("a child whose run dies is recorded failed with its runtime's error, never 
   assert.match(event, /status: failed/);
   assert.ok(event.includes(QUOTA), `the parent reads the child's own error:\n${event}`);
   assert.doesNotMatch(event, /Subagent ended with status completed\.|status: completed/);
+});
+
+test("a child's failed turn does not settle the parent until its background fallback run ends", async (t) => {
+  const parent = record("parent");
+  const state = harness([parent], {
+    manual: () => true,
+    models: { primary: "openai/gpt", fallback: "anthropic/sonnet", fallbacks: ["anthropic/sonnet"] },
+  });
+  t.onTestFinished(() => { state.service.dispose(); state.manager.disposeAll(); });
+  state.manager.ensure(parent);
+  await waitForStatus(state.manager, parent.id, "idle");
+  await state.service.initialize();
+  await state.service.handle(parent.id, "sessions_spawn", { task: "Inspect the implementation" });
+  await waitForStatus(state.manager, "child-1", "running");
+  const child = state.sessions.get("child-1")!;
+  await waitForTaskPrompt(child);
+  const parentRuntime = state.sessions.get(parent.id)!;
+  child.current = { provider: "openai", id: "gpt", name: "GPT" };
+  child.history.splice(0, child.history.length,
+    { kind: "message", role: "user", text: "[Subagent Task]\nInspect the implementation" },
+    { kind: "error", message: QUOTA },
+  );
+  child.emit({ type: "error", message: QUOTA });
+  child.emit({ type: "settled" });
+  await waitFor("the fallback switch", () => child.switched.length === 1 && child.continuations === 1, {
+    state: () => ({ switched: child.switched, continuations: child.continuations }),
+  });
+  assert.deepEqual(child.switched, ["anthropic/sonnet"]);
+  assert.equal(childOutcome(state)?.status, "running", "the child stays active through its fallback run");
+  assert.equal(childOutcome(state)?.endedAt, undefined);
+  assert.equal(parentRuntime.prompts.some((prompt) => prompt.startsWith("[HUI subagent completion event]")), false,
+    "no completion reaches the parent while the fallback run is still going");
+
+  child.finish("Fallback answer");
+  await waitForTask(state.manager, parent.id, "completed");
+  const finished = childOutcome(state);
+  assert.equal(finished?.status, "completed");
+  assert.equal(finished?.summary, "Fallback answer");
+  assert.equal(finished?.error, undefined);
 });
 
 test("a child whose history holds an error and no answer failed with that error", async (t) => {
@@ -1570,7 +1664,7 @@ test("a child that answers after an error entry in its history completed with th
 test("a collected child killed by its provider reads failed with its error through agents_wait", async (t) => {
   const state = await swarm(1);
   t.onTestFinished(() => { state.service.dispose(); state.manager.disposeAll(); });
-  await waitForStatus(state.manager, "child-0", "running");
+  await waitForTaskPrompt(state.sessions.get("child-0")!);
   const waited = state.service.handle("parent", "agents_wait", { ids: ["task-0"] }) as Promise<{
     completed: Array<{ taskId: string; sessionKey: string; label: string; status: string; result?: string; error?: string }>;
     pending: string[];

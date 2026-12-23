@@ -1170,7 +1170,7 @@ persists the merge in the same store; pi.dev still decides which models exist. A
 new model is never selected for the operator. HUI owns three model roles over
 that catalog: **primary** starts normal sessions, **fallbacks** (`models.fallbacks`,
 with `models.fallback` mirroring its first entry) is an ordered fallback list—background
-runs (subagents, bots, routines) automatically fail over stickily through healthy
+runs (subagents, bots, routines, Factory lane leaders) automatically fail over stickily through healthy
 entries on quota, long rate-limit or subscription errors without duplicating prompts,
 while interactive sessions pause with a 1-click switch to the first healthy fallback,
 an inline model picker, or auto-resume at the reset time—and **utility** runs cheap,
@@ -3798,8 +3798,12 @@ operator deciding only what a human must decide.
   sidebar holds General Chief with Agent Crew telemetry, and 1-Prompt Quick Task.
 - **A hybrid engine.** The gateway owns everything deterministic and every safety decision — pipeline
   validation, each attempt's `state.yaml` manifest schema, ordered stage transitions, loop-back budgets, the
-  lane and artifact ledger, crash recovery, worktree lifecycle and stall detection, with one automated nudge
-  and then a `Lane stalled` card. A thin lane leader runs in its own Pi Durable conversation, composes each
+  lane and artifact ledger, crash recovery, worktree lifecycle and stall detection: a running node quiet for
+  the 15-minute idle budget wakes its leader once with the tool call it is inside, a leader quiet that long for
+  its whole tree has its own run stopped once and is nudged with the command HUI stopped (pointing at the
+  worker's report when it already reported) and only a second quiet stretch in the same stage attempt raises a
+  `Lane stalled` card, whose Retry stops the leader's live run before delivering the fresh brief, and a lane
+  with no live work gets one nudge and then that card after two hours. A thin lane leader runs in its own Pi Durable conversation, composes each
   node's brief, delegates through fresh subagents per node and attempt, and judges the evidence itself,
   committing each node as it settles so a loop-back fixes forward from a known commit.
 - **Four validated tools.** `factory_advance`, `factory_loop_back`, `factory_record_artifact` and

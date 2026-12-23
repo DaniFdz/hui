@@ -14,8 +14,12 @@ import { createFactoryEngine, type FactoryEngine } from "./engine.ts";
 import { FactoryGuardStore, classifyFactoryGuard } from "./guard-store.ts";
 import { attemptOutputDir } from "./leader.ts";
 import {
+  FACTORY_GUARD_BOOT_GRACE_MS,
+  FACTORY_IDLE_BUDGET_MS,
   FACTORY_SAFETY_NET_MS,
+  FACTORY_SAFETY_NET_SWEEP_MS,
   FactoryGuard,
+  type FactoryGuardTimers,
 } from "./settle-guard.ts";
 import { FactoryStore } from "./store.ts";
 
@@ -50,7 +54,7 @@ async function writeEvidence(factoryDir: string, laneId: string, stageId: string
   return dir;
 }
 
-async function setup(options: { factoryPreview?: boolean } = {}) {
+async function setup(options: { factoryPreview?: boolean; timers?: FactoryGuardTimers; idleBudgetMs?: number } = {}) {
   counter += 1;
   const dir = join(root, `case-${counter}`);
   const factoryDir = join(dir, "factory");
@@ -79,15 +83,26 @@ async function setup(options: { factoryPreview?: boolean } = {}) {
   const runTokens = new Map<string, string>();
   const lastActivities = new Map<string, number>();
   const snippets = new Map<string, string>();
+  const lastTools = new Map<string, { name: string; detail?: string }>();
   const watchersBySession = new Map<string, Array<Pick<Watcher, "state">>>();
   const deliveries: Array<{ sessionId: string; text: string }> = [];
   const deliverErrors = new Map<string, Error>();
+  /** Session ids HUI's own guard stop was asked to stop (`stopRun`), in order. */
+  const stopRuns: string[] = [];
+  /** Every guard action reaching a session, in order: `stop:<id>` and `deliver:<id>`, so a test can prove ordering. */
+  const guardCalls: string[] = [];
 
   const deliver = async (sessionId: string, text: string): Promise<"sent"> => {
     const err = deliverErrors.get(sessionId);
     if (err) throw err;
     deliveries.push({ sessionId, text });
+    guardCalls.push(`deliver:${sessionId}`);
     return "sent";
+  };
+
+  const stopRun = async (sessionId: string): Promise<void> => {
+    stopRuns.push(sessionId);
+    guardCalls.push(`stop:${sessionId}`);
   };
 
   const guard = new FactoryGuard({
@@ -99,9 +114,13 @@ async function setup(options: { factoryPreview?: boolean } = {}) {
     statusOf: (id) => statuses.get(id) ?? "idle",
     lastActivityAt: (id) => lastActivities.get(id),
     lastAssistantSnippet: (id) => snippets.get(id),
+    lastToolOf: (id) => lastTools.get(id),
+    stopRun,
     watchersOf: (id) => watchersBySession.get(id) ?? [],
     factoryDir,
     now,
+    ...(options.timers ? { timers: options.timers } : {}),
+    ...(options.idleBudgetMs !== undefined ? { idleBudgetMs: options.idleBudgetMs } : {}),
   });
 
   let leaderSeq = 0;
@@ -159,6 +178,7 @@ async function setup(options: { factoryPreview?: boolean } = {}) {
   const lane = started.lane;
   const leaderId = lane.leaderSessionId!;
   deliveries.length = 0; // clear initial brief delivery
+  guardCalls.length = 0;
 
   function registerWorker(id: string, parentId: string, opts?: { title?: string; subagentStatus?: "starting" | "running" | "completed" | "interrupted" }) {
     records.set(id, {
@@ -197,9 +217,12 @@ async function setup(options: { factoryPreview?: boolean } = {}) {
     runTokens,
     lastActivities,
     snippets,
+    lastTools,
     watchersBySession,
     deliveries,
     deliverErrors,
+    stopRuns,
+    guardCalls,
     registerWorker,
     advanceClock: (ms: number) => { clock += ms; },
     setFactoryEnabled: (v: boolean) => { factoryEnabled = v; },
@@ -471,6 +494,32 @@ test("safety net ignores live active workers and watchers, catches wedged runtim
   assert.deepEqual(await h.guard.checkSafetyNet(), []);
 });
 
+test("turning the preview on arms the guard's recovery and sweep timers, and off disarms them", async () => {
+  const handles = new Map<number, { kind: "timeout" | "interval"; ms: number }>();
+  let next = 0;
+  const timers: FactoryGuardTimers = {
+    setTimeout: (_fn, ms) => { const handle = ++next; handles.set(handle, { kind: "timeout", ms }); return handle; },
+    clearTimeout: (handle) => { handles.delete(handle as number); },
+    setInterval: (_fn, ms) => { const handle = ++next; handles.set(handle, { kind: "interval", ms }); return handle; },
+    clearInterval: (handle) => { handles.delete(handle as number); },
+  };
+  const h = await setup({ factoryPreview: false, timers });
+  assert.equal(handles.size, 0, "no guard timer is armed while the preview is off");
+
+  h.setFactoryEnabled(true);
+  await h.engine.start();
+  assert.deepEqual([...handles.values()], [
+    { kind: "timeout", ms: FACTORY_GUARD_BOOT_GRACE_MS },
+    { kind: "interval", ms: FACTORY_SAFETY_NET_SWEEP_MS },
+  ], "turning the preview on arms startup reconciliation and the safety net");
+
+  h.setFactoryEnabled(false);
+  h.engine.stop();
+  assert.equal(handles.size, 0, "turning the preview off disarms every guard timer");
+  await h.engine.start();
+  assert.equal(handles.size, 0, "starting while the preview is off arms nothing");
+});
+
 test("startup reconciliation delivers persisted undelivered signals and wakes leader for interrupted workers", async () => {
   const h = await setup();
   h.registerWorker("worker-1", h.leaderId, { subagentStatus: "interrupted" });
@@ -478,4 +527,563 @@ test("startup reconciliation delivers persisted undelivered signals and wakes le
 
   await h.guard.reconcile();
   assert.ok(h.deliveries.some((d) => d.sessionId === h.leaderId && /interrupted by a gateway restart/u.test(d.text)));
+});
+
+test("a leader's verdict run and the following brief sharing one runToken still gets one leader nudge", async () => {
+  const h = await setup();
+  await writeEvidence(h.factoryDir, h.lane.id, "plan", 1);
+  h.runTokens.set(h.leaderId, "r:1");
+  const advanced = await h.engine.advanceStage(h.leaderId, { lane: h.lane.id, stage: "plan", reason: "Plan approved." });
+  assert.equal(advanced.ok, true);
+  assert.equal((await h.store.read()).lanes[0]!.currentStageId, "implement");
+  h.deliveries.length = 0;
+
+  // The verdict and the implement brief shared runToken r:1; the new assignment starts a clean episode, so the
+  // silence after the verdict is not hidden by it.
+  await h.guard.onRunEnd({ id: h.leaderId, runToken: "r:1", failed: false, reason: "settled", autoResumePending: false, at: h.now().getTime() });
+  assert.equal(h.deliveries.length, 1);
+  assert.equal(h.deliveries[0]!.sessionId, h.leaderId);
+  assert.match(h.deliveries[0]!.text, /no verdict was recorded/u);
+});
+
+test("a leader whose failed settle carries a provider error raises one Lane stalled card naming the message", async () => {
+  const h = await setup();
+  const providerError = "403 permission_error: Direct calls to this model are disabled";
+
+  await h.guard.onRunEnd({ id: h.leaderId, runToken: "l:1", failed: false, reason: "settled", autoResumePending: false, at: h.now().getTime() });
+  assert.equal(h.deliveries.length, 1);
+  assert.equal(h.deliveries[0]!.sessionId, h.leaderId);
+
+  await h.guard.onRunEnd({ id: h.leaderId, runToken: "l:2", failed: true, reason: "settled", error: providerError, autoResumePending: false, at: h.now().getTime() });
+  const state = await h.store.read();
+  assert.equal(state.decisions.length, 1);
+  assert.equal(state.decisions[0]!.impact.headline, "Lane stalled");
+  assert.match(state.decisions[0]!.impact.detail, /no verdict recorded\./u);
+  assert.match(state.decisions[0]!.impact.detail, /The leader's last run ended with: 403 permission_error: Direct calls to this model are disabled/u);
+  assert.ok(JSON.stringify(state.decisions[0]).includes(providerError));
+
+  // Retries of the failed settle add no second card and no extra nudge.
+  await h.guard.onRunEnd({ id: h.leaderId, runToken: "l:3", failed: true, reason: "settled", error: providerError, autoResumePending: false, at: h.now().getTime() });
+  assert.equal((await h.store.read()).decisions.length, 1);
+  assert.equal(h.deliveries.length, 1);
+});
+
+test("a stopped node run wakes the leader once as an unexpected exit and never nudges the worker", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+
+  await h.guard.onRunEnd({ id: "worker-1", runToken: "r:1", failed: false, reason: "settled", stopped: true, autoResumePending: false, at: h.now().getTime() });
+  assert.equal(h.deliveries.length, 1);
+  assert.equal(h.deliveries[0]!.sessionId, h.leaderId);
+  assert.match(h.deliveries[0]!.text, /exited unexpectedly/u);
+  assert.ok(h.deliveries.every((d) => d.sessionId !== "worker-1"), "a stopped worker is never nudged");
+  assert.equal((await h.store.read()).decisions.length, 0);
+});
+
+test("a cancelled node run wakes nobody", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+
+  await h.guard.onRunEnd({ id: "worker-1", runToken: "r:1", failed: false, reason: "settled", stopped: true, cancelled: true, autoResumePending: false, at: h.now().getTime() });
+  assert.equal(h.deliveries.length, 0);
+  assert.equal((await h.store.read()).decisions.length, 0);
+});
+
+test("a stale assignment's finish for a stage the lane already left wakes nobody and is marked handled", async () => {
+  const h = await setup();
+  await writeEvidence(h.factoryDir, h.lane.id, "plan", 1);
+  await h.engine.advanceStage(h.leaderId, { lane: h.lane.id, stage: "plan", reason: "Plan ok" });
+  await writeEvidence(h.factoryDir, h.lane.id, "implement", 1);
+  await h.engine.advanceStage(h.leaderId, { lane: h.lane.id, stage: "implement", reason: "Impl ok" });
+  assert.equal((await h.store.read()).lanes[0]!.currentStageId, "verify");
+
+  h.registerWorker("worker-2", h.leaderId);
+  h.deliveries.length = 0;
+  await h.guard.recordTerminal({
+    sessionId: "worker-2",
+    laneId: h.lane.id,
+    role: "node",
+    stageId: "implement",
+    attempt: 1,
+    runToken: "w2@1",
+    kind: "done",
+    tool: "factory_node_done",
+  });
+  await h.guard.onRunEnd({ id: "worker-2", runToken: "w2@1", failed: false, reason: "settled", autoResumePending: false, at: h.now().getTime() });
+
+  assert.equal(h.deliveries.length, 0, "a stale finish for an earlier stage never wakes the leader");
+  assert.ok(h.deliveries.every((d) => !/finished stage "verify"/u.test(d.text)));
+  const doc = await h.guardStore.read();
+  assert.equal(doc.sessions["worker-2"]?.lastHandledRunToken, "w2@1", "the stale run token is marked handled");
+});
+
+test("reconcile leaves a worker that already reported alone and keeps its one done signal", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  h.runTokens.set("worker-1", "r:1");
+  await writeEvidence(h.factoryDir, h.lane.id, "plan", 1);
+  const done = await h.engine.nodeDone("worker-1", { lane: h.lane.id, stage: "plan", attempt: 1, summary: "Plan ready." });
+  assert.equal(done.ok, true);
+  h.deliveries.length = 0;
+  h.statuses.set(h.leaderId, "running"); // a busy leader is not re-evaluated by reconcile
+
+  // 60s after boot (or when labs.factory is switched on) reconcile evaluates the engaged worker under a synthetic
+  // `reconcile:` token: the terminal already recorded on its episode settles it, so nothing is nudged.
+  await h.guard.reconcile();
+
+  assert.ok(h.deliveries.every((d) => !/without reporting an outcome/u.test(d.text)), "a worker that reported is never nudged");
+  assert.ok(h.deliveries.every((d) => d.sessionId !== "worker-1"));
+  assert.equal(h.deliveries.length, 1, "the one wake is the report reaching the leader");
+  assert.equal(h.deliveries[0]!.sessionId, h.leaderId);
+  assert.match(h.deliveries[0]!.text, /finished stage "plan", attempt 1/u);
+  const signals = Object.values((await h.guardStore.read()).signals).filter((s) => s.laneId === h.lane.id && s.kind === "done");
+  assert.equal(signals.length, 1, "exactly one done signal for the lane");
+  assert.equal(signals[0]!.runToken, "r:1", "the signal keeps the reporting run's token");
+});
+
+test("a helper child settling after its worker reported leaves the worker alone and its one done signal", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  h.runTokens.set("worker-1", "r:1");
+  await writeEvidence(h.factoryDir, h.lane.id, "plan", 1);
+  const done = await h.engine.nodeDone("worker-1", { lane: h.lane.id, stage: "plan", attempt: 1, summary: "Plan ready." });
+  assert.equal(done.ok, true);
+  h.deliveries.length = 0;
+
+  // A helper subagent of the reported worker ends after the report: the nearest guarded ancestor is re-evaluated
+  // under a synthetic `descendant:` token.
+  h.registerWorker("helper-1", "worker-1", { subagentStatus: "completed" });
+  await h.guard.onRunEnd({ id: "helper-1", runToken: "helper:1", failed: false, reason: "settled", autoResumePending: false, at: h.now().getTime() });
+
+  assert.ok(h.deliveries.every((d) => d.sessionId !== "worker-1"), "the reported worker is never nudged");
+  assert.ok(h.deliveries.every((d) => !/without reporting an outcome/u.test(d.text)));
+  assert.equal(h.deliveries.length, 1);
+  assert.equal(h.deliveries[0]!.sessionId, h.leaderId, "the one wake is the report reaching the leader");
+  assert.match(h.deliveries[0]!.text, /finished stage "plan", attempt 1/u);
+  const signals = Object.values((await h.guardStore.read()).signals).filter((s) => s.laneId === h.lane.id && s.kind === "done");
+  assert.equal(signals.length, 1, "exactly one done signal for the lane");
+  assert.equal(signals[0]!.runToken, "r:1", "the signal keeps the reporting run's token");
+});
+
+test("reconcile delivers an undelivered report exactly once", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  h.runTokens.set("worker-1", "r:1");
+  await writeEvidence(h.factoryDir, h.lane.id, "plan", 1);
+  const done = await h.engine.nodeDone("worker-1", { lane: h.lane.id, stage: "plan", attempt: 1, summary: "Plan ready." });
+  assert.equal(done.ok, true);
+  h.deliveries.length = 0;
+  h.statuses.set(h.leaderId, "running"); // a busy leader is not re-evaluated by reconcile
+  const persisted = Object.values((await h.guardStore.read()).signals).filter((s) => s.laneId === h.lane.id && s.kind === "done");
+  assert.equal(persisted.length, 1);
+  assert.equal(persisted[0]!.delivery, undefined, "the report is persisted undelivered (e.g. the gateway restarted before waking the leader)");
+
+  await h.guard.reconcile();
+  assert.equal(h.deliveries.length, 1, "reconcile delivers the one pending report");
+  assert.equal(h.deliveries[0]!.sessionId, h.leaderId);
+  assert.match(h.deliveries[0]!.text, /finished stage "plan", attempt 1/u);
+  assert.match(h.deliveries[0]!.text, /Plan ready\./u);
+
+  // A second reconcile delivers nothing more and keeps the single signal.
+  await h.guard.reconcile();
+  assert.equal(h.deliveries.length, 1, "a delivered report is never woken twice");
+  const signals = Object.values((await h.guardStore.read()).signals).filter((s) => s.laneId === h.lane.id && s.kind === "done");
+  assert.equal(signals.length, 1);
+  assert.ok(signals[0]!.delivery?.deliveredAt !== undefined, "the signal is marked delivered");
+});
+
+test("safety net wakes the leader once for a quiet engaged worker and ignores talking work", async () => {
+  assert.equal(FACTORY_IDLE_BUDGET_MS, 15 * 60_000);
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId, { title: "quiet worker" });
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  h.statuses.set("worker-1", "running");
+  h.lastActivities.set("worker-1", h.now().getTime());
+  h.lastTools.set("worker-1", { name: "bash", detail: "grep -r foo src" });
+
+  // Recent activity ("talking work") does not trigger.
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS - 60_000);
+  assert.deepEqual(await h.guard.checkSafetyNet(), []);
+  assert.equal(h.deliveries.length, 0);
+
+  // Quiet past the idle budget → one wake to the leader naming worker, tool and quiet time; zero decisions.
+  h.advanceClock(2 * 60_000);
+  const outcomes = await h.guard.checkSafetyNet();
+  assert.equal(outcomes.length, 1);
+  assert.equal(outcomes[0]!.action, "nudged");
+  assert.equal(h.deliveries.length, 1);
+  assert.equal(h.deliveries[0]!.sessionId, h.leaderId);
+  assert.match(h.deliveries[0]!.text, /quiet worker/u);
+  assert.match(h.deliveries[0]!.text, /worker-1/u);
+  assert.match(h.deliveries[0]!.text, /bash/u);
+  assert.match(h.deliveries[0]!.text, /grep -r foo src/u);
+  assert.match(h.deliveries[0]!.text, /16 minutes/u);
+  assert.equal((await h.store.read()).decisions.length, 0);
+  assert.ok(h.deliveries.every((d) => d.sessionId !== "worker-1"), "the quiet worker is never nudged");
+
+  // The same quiet stretch never wakes the leader twice.
+  assert.deepEqual(await h.guard.checkSafetyNet(), []);
+  assert.equal(h.deliveries.length, 1);
+
+  // New activity followed by another quiet stretch wakes again.
+  h.advanceClock(60_000);
+  h.lastActivities.set("worker-1", h.now().getTime());
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS + 60_000);
+  const second = await h.guard.checkSafetyNet();
+  assert.equal(second.length, 1);
+  assert.equal(second[0]!.action, "nudged");
+  assert.equal(h.deliveries.length, 2);
+});
+
+test("safety net stops and nudges a quiet running leader once, then raises one Lane stalled card for the second stretch", async () => {
+  const h = await setup();
+  h.statuses.set(h.leaderId, "running");
+  h.lastActivities.set(h.leaderId, h.now().getTime());
+  h.lastTools.set(h.leaderId, { name: "bash", detail: "npm run test:e2e -- --grep long" });
+
+  // A leader that is talking (recent activity) gets nothing.
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS - 60_000);
+  assert.deepEqual(await h.guard.checkSafetyNet(), []);
+  assert.equal(h.deliveries.length, 0);
+  assert.deepEqual(h.stopRuns, []);
+  assert.equal((await h.store.read()).decisions.length, 0);
+
+  // First quiet stretch in the stage attempt: HUI stops the leader's own run, hands it the stuck nudge naming the
+  // stopped command, and raises no decision card.
+  h.advanceClock(2 * 60_000);
+  const first = await h.guard.checkSafetyNet();
+  assert.deepEqual(first, [{ laneId: h.lane.id, action: "nudged", prompted: true }]);
+  assert.deepEqual(h.stopRuns, [h.leaderId], "only the leader's own run is stopped, never a worker");
+  assert.deepEqual(h.guardCalls, [`stop:${h.leaderId}`, `deliver:${h.leaderId}`], "the stop precedes the nudge");
+  assert.equal(h.deliveries.length, 1);
+  assert.equal(h.deliveries[0]!.sessionId, h.leaderId);
+  assert.match(h.deliveries[0]!.text, /HUI stopped your run/u);
+  assert.match(h.deliveries[0]!.text, /no runtime activity for 16 minutes/u);
+  assert.match(h.deliveries[0]!.text, /bash/u);
+  assert.match(h.deliveries[0]!.text, /npm run test:e2e/u);
+  assert.equal((await h.store.read()).decisions.length, 0, "a first hang raises no operator card");
+
+  // Second quiet stretch in the same stage attempt: exactly one Lane stalled card naming leader, stage/attempt, tool
+  // and quiet time, with no second stop and no second stuck nudge.
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS + 60_000);
+  const second = await h.guard.checkSafetyNet();
+  assert.equal(second.length, 1);
+  assert.equal(second[0]!.action, "escalated");
+  assert.deepEqual(h.stopRuns, [h.leaderId], "no second stop");
+  assert.equal(h.deliveries.length, 1, "no second stuck nudge");
+  const state = await h.store.read();
+  assert.equal(state.decisions.length, 1);
+  assert.equal(state.decisions[0]!.impact.headline, "Lane stalled");
+  const detail = state.decisions[0]!.impact.detail;
+  assert.match(detail, new RegExp(h.leaderId, "u"));
+  assert.match(detail, /stage "plan", attempt 1/u);
+  assert.match(detail, /bash/u);
+  assert.match(detail, /npm run test:e2e/u);
+  assert.match(detail, /16 minutes/u);
+
+  // Repeated sweeps for the same stretch do not duplicate the card or wake anyone.
+  assert.deepEqual(await h.guard.checkSafetyNet(), []);
+  h.advanceClock(FACTORY_SAFETY_NET_SWEEP_MS);
+  assert.deepEqual(await h.guard.checkSafetyNet(), []);
+  assert.equal((await h.store.read()).decisions.length, 1);
+  assert.equal(h.deliveries.length, 1);
+  assert.deepEqual(h.stopRuns, [h.leaderId]);
+});
+
+test("a leader waiting inside agents_wait for a worker that keeps printing activity is not stuck", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId, { title: "busy worker" });
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  h.statuses.set(h.leaderId, "running");
+  h.statuses.set("worker-1", "running");
+  h.lastActivities.set(h.leaderId, h.now().getTime());
+  h.lastActivities.set("worker-1", h.now().getTime());
+  h.lastTools.set(h.leaderId, { name: "agents_wait", detail: "worker-1" });
+  h.lastTools.set("worker-1", { name: "bash", detail: "npm test" });
+
+  // The leader is silent inside agents_wait while its worker prints events: no quiet-worker wake, no operator card and
+  // no stop, however many sweeps go by.
+  for (let round = 0; round < 4; round += 1) {
+    h.advanceClock(FACTORY_IDLE_BUDGET_MS);
+    h.lastActivities.set("worker-1", h.now().getTime());
+    assert.deepEqual(await h.guard.checkSafetyNet(), [], `round ${round} stays quiet`);
+  }
+  assert.equal(h.deliveries.length, 0);
+  assert.deepEqual(h.stopRuns, []);
+  assert.equal((await h.store.read()).decisions.length, 0);
+});
+
+test("a leader waiting on a quiet worker hears about the worker and gets no Lane stalled card", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId, { title: "quiet worker" });
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  h.statuses.set(h.leaderId, "running");
+  h.statuses.set("worker-1", "running");
+  h.lastActivities.set(h.leaderId, h.now().getTime());
+  h.lastActivities.set("worker-1", h.now().getTime());
+  h.lastTools.set(h.leaderId, { name: "agents_wait", detail: "worker-1" });
+  h.lastTools.set("worker-1", { name: "bash", detail: "npm run build" });
+
+  // Both sessions are quiet past the idle budget: the quiet-worker wake reaches the leader naming the worker, its tool
+  // and its quiet time, and no operator card is raised.
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS + 60_000);
+  const first = await h.guard.checkSafetyNet();
+  assert.deepEqual(first, [{ laneId: h.lane.id, action: "nudged", prompted: true }]);
+  assert.equal(h.deliveries.length, 1);
+  assert.equal(h.deliveries[0]!.sessionId, h.leaderId);
+  assert.match(h.deliveries[0]!.text, /quiet worker/u);
+  assert.match(h.deliveries[0]!.text, /worker-1/u);
+  assert.match(h.deliveries[0]!.text, /bash/u);
+  assert.match(h.deliveries[0]!.text, /npm run build/u);
+  assert.match(h.deliveries[0]!.text, /16 minutes/u);
+  assert.equal((await h.store.read()).decisions.length, 0, "the delivery restarts the leader's quiet clock");
+  assert.deepEqual(h.stopRuns, [], "the leader's own run is untouched while its worker is the quiet one");
+
+  // Inside the idle budget after that delivery the leader is not quiet, and the same worker stretch is never woken
+  // twice: no card and no second message.
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS - 60_000);
+  assert.deepEqual(await h.guard.checkSafetyNet(), []);
+  assert.equal(h.deliveries.length, 1);
+  assert.equal((await h.store.read()).decisions.length, 0);
+});
+
+test("a leader's first quiet hang stops its own run and nudges it, and the cancelled run end consumes nothing", async () => {
+  const h = await setup();
+  h.statuses.set(h.leaderId, "running");
+  h.lastActivities.set(h.leaderId, h.now().getTime());
+  h.lastTools.set(h.leaderId, { name: "bash", detail: "npm run test:e2e" });
+
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS + 60_000);
+  assert.deepEqual(await h.guard.checkSafetyNet(), [{ laneId: h.lane.id, action: "nudged", prompted: true }]);
+  assert.deepEqual(h.stopRuns, [h.leaderId]);
+  assert.deepEqual(h.guardCalls, [`stop:${h.leaderId}`, `deliver:${h.leaderId}`], "the stop happens before delivery");
+  assert.equal(h.deliveries.length, 1);
+  assert.match(h.deliveries[0]!.text, /HUI stopped your run/u);
+  assert.match(h.deliveries[0]!.text, /no runtime activity for 16 minutes/u);
+  assert.match(h.deliveries[0]!.text, /npm run test:e2e/u);
+  assert.match(h.deliveries[0]!.text, /delegate stage "plan" to its node worker/u);
+  assert.equal((await h.store.read()).decisions.length, 0, "no decision card for a first hang");
+  const nudged = await h.guardStore.read();
+  assert.equal(nudged.sessions[h.leaderId]?.settleCount, undefined, "the stuck nudge is not the leader's settle");
+  assert.equal(nudged.sessions[h.leaderId]?.nudgeAttemptedAt, undefined);
+
+  // HUI's own stop announces a cancelled run end: it wakes nobody and leaves the leader's ordinary settle count and
+  // nudge markers exactly as they were.
+  await h.guard.onRunEnd({
+    id: h.leaderId,
+    runToken: "l:stop",
+    failed: false,
+    reason: "settled",
+    stopped: true,
+    cancelled: true,
+    autoResumePending: false,
+    at: h.now().getTime(),
+  });
+  assert.equal(h.deliveries.length, 1, "a cancelled run end nudges nobody");
+  assert.equal((await h.store.read()).decisions.length, 0);
+  const afterCancel = await h.guardStore.read();
+  assert.equal(afterCancel.sessions[h.leaderId]?.settleCount, undefined);
+  assert.equal(afterCancel.sessions[h.leaderId]?.nudgeAttemptedAt, undefined);
+
+  // The leader's ordinary settle nudge is still there to spend: the next real settle nudges it once.
+  await h.guard.onRunEnd({ id: h.leaderId, runToken: "l:1", failed: false, reason: "settled", autoResumePending: false, at: h.now().getTime() });
+  assert.equal(h.deliveries.length, 2);
+  assert.equal(h.deliveries[1]!.sessionId, h.leaderId);
+  assert.match(h.deliveries[1]!.text, /nothing is running in the lane tree/u);
+  assert.equal((await h.guardStore.read()).sessions[h.leaderId]?.settleCount, 1);
+});
+
+test("the stuck nudge points at the report and state paths when the attempt's worker already reported", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId, { title: "node worker" });
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  h.runTokens.set("worker-1", "r:1");
+  await writeEvidence(h.factoryDir, h.lane.id, "plan", 1);
+  const done = await h.engine.nodeDone("worker-1", { lane: h.lane.id, stage: "plan", attempt: 1, summary: "Plan ready." });
+  assert.equal(done.ok, true);
+  h.deliveries.length = 0;
+  h.guardCalls.length = 0;
+
+  // The leader never got to the report: it has been stuck in its own command since before the worker finished.
+  h.statuses.set(h.leaderId, "running");
+  h.lastActivities.set(h.leaderId, h.now().getTime());
+  h.lastTools.set(h.leaderId, { name: "bash", detail: "sleep 100000" });
+  h.advanceClock(FACTORY_IDLE_BUDGET_MS + 60_000);
+  assert.deepEqual(await h.guard.checkSafetyNet(), [{ laneId: h.lane.id, action: "nudged", prompted: true }]);
+  assert.deepEqual(h.guardCalls, [`stop:${h.leaderId}`, `deliver:${h.leaderId}`]);
+  assert.equal(h.deliveries.length, 1);
+
+  const signal = Object.values((await h.guardStore.read()).signals).find((s) => s.laneId === h.lane.id && s.kind === "done");
+  assert.ok(signal, "the worker's done signal is persisted");
+  const text = h.deliveries[0]!.text;
+  assert.ok(text.includes(String(signal!.detail["reportPath"])), `the nudge names the report path: ${text}`);
+  assert.ok(text.includes(String(signal!.detail["statePath"])), `the nudge names the state path: ${text}`);
+  assert.match(text, /node worker/u);
+  assert.match(text, /worker-1/u);
+  assert.match(text, /judge the evidence/u);
+  assert.ok(!/delegate/iu.test(text), "a leader whose worker already reported is not asked to delegate the stage again");
+  assert.equal((await h.store.read()).decisions.length, 0);
+});
+
+test("a stopped node worker wakes its leader once as an exit and reconciliation never nudges it", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId, { title: "stopped worker" });
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  h.statuses.set("worker-1", "error");
+
+  await h.guard.onRunEnd({
+    id: "worker-1",
+    runToken: "r:1",
+    failed: false,
+    reason: "settled",
+    stopped: true,
+    autoResumePending: false,
+    at: h.now().getTime(),
+  });
+  assert.equal(h.deliveries.length, 1);
+  assert.equal(h.deliveries[0]!.sessionId, h.leaderId, "the leader hears about the stopped worker once");
+  assert.match(h.deliveries[0]!.text, /exited unexpectedly/u);
+  assert.ok(h.deliveries.every((d) => d.sessionId !== "worker-1"), "a stopped worker is never nudged");
+
+  // Startup reconciliation evaluates every engaged worker that is not active: the stopped worker is spent, so it is
+  // neither nudged nor restarted, and the leader is not told twice.
+  await h.guard.reconcile();
+  assert.ok(h.deliveries.every((d) => d.sessionId !== "worker-1"), `reconcile must not nudge a stopped worker: ${JSON.stringify(h.deliveries)}`);
+  assert.ok(h.deliveries.every((d) => !/factory_node_done/u.test(d.text)), "the stopped worker is never asked to report");
+  assert.equal(h.deliveries.filter((d) => d.sessionId === h.leaderId && /exited unexpectedly/u.test(d.text)).length, 1, "the exit reaches the leader once");
+  assert.equal((await h.store.read()).decisions.length, 0);
+});
+
+test("a cancelled worker run wakes nobody, and reconciliation never nudges or reopens it", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId, { title: "cancelled worker" });
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  h.statuses.set("worker-1", "idle");
+
+  await h.guard.onRunEnd({
+    id: "worker-1",
+    runToken: "r:1",
+    failed: false,
+    reason: "settled",
+    stopped: true,
+    cancelled: true,
+    autoResumePending: false,
+    at: h.now().getTime(),
+  });
+  assert.equal(h.deliveries.length, 0, "a cancelled run wakes nobody");
+  assert.equal((await h.store.read()).decisions.length, 0);
+  const cancelledEpisode = (await h.guardStore.read()).sessions["worker-1"];
+  assert.equal(cancelledEpisode?.settleCount, 1, "the cancelled worker's assignment is marked spent");
+
+  await h.guard.reconcile();
+  assert.ok(h.deliveries.every((d) => d.sessionId !== "worker-1"), `reconcile must not reopen a cancelled worker: ${JSON.stringify(h.deliveries)}`);
+  assert.equal(h.deliveries.length, 0, "reconcile wakes nobody for a cancelled run");
+});
+
+test("a cleared assignment's late settle wakes nobody, worker or helper", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId, { title: "plan worker" });
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  h.registerWorker("helper-1", "worker-1", { title: "plan helper", subagentStatus: "completed" });
+
+  // The lane leaves the attempt (advancing clears it), and only then does the old worker report its settle.
+  await writeEvidence(h.factoryDir, h.lane.id, "plan", 1);
+  await h.engine.advanceStage(h.leaderId, { lane: h.lane.id, stage: "plan", reason: "Plan ok" });
+  assert.equal((await h.store.read()).lanes[0]!.currentStageId, "implement");
+  h.deliveries.length = 0;
+
+  await h.guard.onRunEnd({ id: "worker-1", runToken: "r:1", failed: false, reason: "settled", autoResumePending: false, at: h.now().getTime() });
+  await h.guard.onRunEnd({ id: "helper-1", runToken: "h:1", failed: false, reason: "settled", autoResumePending: false, at: h.now().getTime() });
+  assert.equal(h.deliveries.length, 0, "a late settle from a cleared assignment wakes nobody");
+  assert.equal((await h.store.read()).decisions.length, 0);
+  assert.equal((await h.guardStore.read()).sessions["worker-1"], undefined, "no episode is created for the stale settle");
+});
+
+test("an undelivered report for a stage the lane has left never reaches the leader on reconcile", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId, { title: "plan worker" });
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  h.runTokens.set("worker-1", "r:1");
+  await writeEvidence(h.factoryDir, h.lane.id, "plan", 1);
+  const done = await h.engine.nodeDone("worker-1", { lane: h.lane.id, stage: "plan", attempt: 1, summary: "Plan ready." });
+  assert.equal(done.ok, true);
+  assert.equal(Object.values((await h.guardStore.read()).signals).filter((s) => s.laneId === h.lane.id).length, 1);
+
+  // Advancing clears the attempt: its undelivered signal is dropped with it.
+  await h.engine.advanceStage(h.leaderId, { lane: h.lane.id, stage: "plan", reason: "Plan ok" });
+  h.deliveries.length = 0;
+  assert.equal(Object.values((await h.guardStore.read()).signals).filter((s) => s.laneId === h.lane.id).length, 0, "the cleared attempt's signals are dropped");
+  h.statuses.set(h.leaderId, "idle");
+  await h.guard.reconcile();
+  assert.ok(h.deliveries.every((d) => !/finished stage "plan"/u.test(d.text)), `no report for the old stage reaches the leader: ${JSON.stringify(h.deliveries)}`);
+
+  // A signal persisted for an old stage that was never cleared is not delivered either: reconcile only delivers the
+  // current stage and attempt.
+  await h.guardStore.update((doc) => {
+    doc.signals["stale-signal"] = {
+      id: "stale-signal",
+      laneId: h.lane.id,
+      sessionId: "worker-1",
+      stageId: "plan",
+      attempt: 1,
+      kind: "done",
+      detail: { summary: "Stale plan" },
+      createdAt: h.now().toISOString(),
+      target: { type: "leader", sessionId: h.leaderId },
+    };
+  });
+  await h.guard.reconcile();
+  assert.ok(h.deliveries.every((d) => !/Stale plan/u.test(d.text)), "a signal for a stage the lane has left wakes nobody");
+});
+
+test("a clean leader settle clears the previous run's provider error from its stalled card", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId, { title: "node worker" });
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  h.statuses.set("worker-1", "running");
+
+  // The failed run is recorded while the worker is active, so it raises no card yet.
+  await h.guard.onRunEnd({
+    id: h.leaderId,
+    runToken: "l:1",
+    failed: true,
+    reason: "settled",
+    error: "403 permission_error: Direct calls to this model are disabled",
+    autoResumePending: false,
+    at: h.now().getTime(),
+  });
+  assert.match((await h.guardStore.read()).sessions[h.leaderId]?.lastRunError ?? "", /403 permission_error/u);
+  assert.equal(h.deliveries.length, 0);
+  assert.equal((await h.store.read()).decisions.length, 0);
+
+  // A clean settle of the same assignment clears it.
+  await h.guard.onRunEnd({ id: h.leaderId, runToken: "l:2", failed: false, reason: "settled", autoResumePending: false, at: h.now().getTime() });
+  assert.equal((await h.guardStore.read()).sessions[h.leaderId]?.lastRunError, undefined);
+
+  // The tree goes quiet: one nudge, then the stalled card, which names no error from the earlier run.
+  h.statuses.set("worker-1", "idle");
+  h.records.get("worker-1")!.subagent!.status = "completed";
+  await h.guard.onRunEnd({ id: h.leaderId, runToken: "l:3", failed: false, reason: "settled", autoResumePending: false, at: h.now().getTime() });
+  assert.equal(h.deliveries.length, 1);
+  await h.guard.onRunEnd({ id: h.leaderId, runToken: "l:4", failed: false, reason: "settled", autoResumePending: false, at: h.now().getTime() });
+  const state = await h.store.read();
+  assert.equal(state.decisions.length, 1);
+  assert.equal(state.decisions[0]!.impact.headline, "Lane stalled");
+  assert.ok(!/Direct calls to this model are disabled/u.test(state.decisions[0]!.impact.detail), "no stale error on the card");
+  assert.ok(!/last run ended with/u.test(state.decisions[0]!.impact.detail));
+});
+
+test("stopping the guard clears its cached preview state so it no longer claims worker completions", async () => {
+  const h = await setup();
+  await h.guard.checkSafetyNet();
+  assert.equal(h.guard.isPreviewEnabledSync(), true, "a sweep records that the preview is on");
+
+  h.setFactoryEnabled(false);
+  h.engine.stop();
+  assert.equal(h.guard.isPreviewEnabledSync(), false, "a stopped guard claims nothing");
 });
