@@ -32,6 +32,7 @@ import {
   type FactoryFollowupPort,
 } from "./engine.ts";
 import { attemptOutputDir, composeNodeBrief, laneSpecPath } from "./leader.ts";
+import { appendMemoryNotes } from "./memory.ts";
 import type { FactoryGitHubPort, FactoryGitHubActionResult } from "./github-actions.ts";
 import { stagePresentedMedia, type PresentedMedia } from "../agent-tools/presented-media.ts";
 import { collectFollowups } from "./followups.ts";
@@ -682,12 +683,19 @@ test("concurrent entries on a leaderless lane create one leader session and dedu
     await createLeaderGate;
   });
 
+  // The concurrent entry composes its own brief while the leader creation is held: its skill read is the last read a
+  // brief waits on, so holding it there keeps the entry inside its compose until the test lets it run on.
   let onSecondBrief!: () => void;
   const secondBrief = new Promise<void>((resolve) => { onSecondBrief = resolve; });
+  let releaseSecondBrief!: () => void;
+  const secondBriefGate = new Promise<void>((resolve) => { releaseSecondBrief = resolve; });
   let skillReads = 0;
-  h.setSkills((skill) => {
+  h.setSkills(async (skill) => {
     skillReads += 1;
-    if (skillReads === 2) onSecondBrief();
+    if (skillReads === 2) {
+      onSecondBrief();
+      await secondBriefGate;
+    }
     return { text: `SKILL BODY ${skill}`, path: `/skills/${skill}/SKILL.md` };
   });
 
@@ -695,6 +703,9 @@ test("concurrent entries on a leaderless lane create one leader session and dedu
   await enteredCreateLeader;
   const concurrentEntry = h.engine.enterLane(started.lane.id, { reason: "decision" });
   await secondBrief;
+  releaseSecondBrief();
+  // The held entry has only microtasks left before it joins the in-flight creation; one turn lets them run.
+  await new Promise<void>((resolve) => { setImmediate(resolve); });
   releaseCreateLeader();
 
   const [answered, entered] = await Promise.all([retryPromise, concurrentEntry]);
@@ -721,10 +732,15 @@ test("concurrent entries on a leaderless lane create one leader session and dedu
 
   let onSecondFailBrief!: () => void;
   const secondFailBrief = new Promise<void>((resolve) => { onSecondFailBrief = resolve; });
+  let releaseSecondFailBrief!: () => void;
+  const secondFailBriefGate = new Promise<void>((resolve) => { releaseSecondFailBrief = resolve; });
   let failSkillReads = 0;
-  h2.setSkills((skill) => {
+  h2.setSkills(async (skill) => {
     failSkillReads += 1;
-    if (failSkillReads === 2) onSecondFailBrief();
+    if (failSkillReads === 2) {
+      onSecondFailBrief();
+      await secondFailBriefGate;
+    }
     return { text: `SKILL BODY ${skill}`, path: `/skills/${skill}/SKILL.md` };
   });
 
@@ -732,6 +748,9 @@ test("concurrent entries on a leaderless lane create one leader session and dedu
   await enteredFail;
   const concurrentFail = h2.engine.enterLane(started2.lane.id, { reason: "decision" });
   await secondFailBrief;
+  releaseSecondFailBrief();
+  // The held entry has only microtasks left before it joins the in-flight creation; one turn lets them run.
+  await new Promise<void>((resolve) => { setImmediate(resolve); });
   releaseFail();
 
   await Promise.all([retryFail, concurrentFail]);
@@ -1033,9 +1052,208 @@ test("advanceStage commits, records the verdict, completes the stage and deliver
       skill: { text: "SKILL BODY factory-implement", path: "/skills/factory-implement/SKILL.md" },
       reads: [],
       route: "worker",
+      earlierAttempts: [{
+        stageId: "plan",
+        attempt: 1,
+        status: "passed",
+        dir: attemptOutputDir(h.factoryDir, lane.id, "plan", 1),
+        files: ["state.yaml"],
+      }],
     })),
     "the delivered advance brief is the whole node brief, verbatim",
   );
+});
+
+test("the next stage's brief names the settled attempts that left files on disk", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  const planDir = attemptOutputDir(h.factoryDir, lane.id, "plan", 1);
+  await mkdir(planDir, { recursive: true });
+  await writeFile(join(planDir, "plan.md"), "# Plan\n", "utf8");
+  await writeFile(join(planDir, "report.md"), "# Report\n", "utf8");
+  await writeManifest(h, lane, "plan", 1, "node: plan\nattempt: 1\nstatus: ok\nsummary: planned\n");
+
+  const result = await h.engine.advanceStage(leader, { lane: lane.id, stage: "plan", reason: "The plan is right." });
+  assert.equal(result.ok, true);
+  const brief = h.prompts[h.prompts.length - 1]!.text;
+  assert.match(brief, /## Earlier attempts in this lane \(on disk\)/u);
+  assert.ok(
+    brief.includes(`- plan/1: ${planDir} — report.md, state.yaml, plan.md`),
+    `the brief names the settled plan attempt, its directory and the files that exist there: ${brief}`,
+  );
+});
+
+test("an earlier attempt's report and state come first in the brief's file list, still capped at eight", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  const planDir = attemptOutputDir(h.factoryDir, lane.id, "plan", 1);
+  await mkdir(planDir, { recursive: true });
+  for (const name of ["a.log", "b.png", "c.txt", "d.md", "e.out", "f.json", "g.csv", "h.png", "report.md"]) {
+    await writeFile(join(planDir, name), "x\n", "utf8");
+  }
+  await writeManifest(h, lane, "plan", 1, "node: plan\nattempt: 1\nstatus: ok\nsummary: planned\n");
+
+  const result = await h.engine.advanceStage(leader, { lane: lane.id, stage: "plan", reason: "The plan is right." });
+  assert.equal(result.ok, true);
+  const brief = h.prompts[h.prompts.length - 1]!.text;
+  assert.ok(
+    brief.includes(`- plan/1: ${planDir} — report.md, state.yaml, a.log, b.png, c.txt, d.md, e.out, f.json`),
+    `the report and state come first, then the remaining files alphabetically, capped at eight: ${brief}`,
+  );
+});
+
+test("a loop-back's brief names the failed attempt that sent the lane back first, outside the Loop-back line", async () => {
+  const h = await setup();
+  await h.writePipeline("loop", [
+    "name: loop",
+    "worktree: false",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "  - id: verify",
+    "    skill: factory-verify",
+    "    loop_to: implement",
+    "    max_retries: 2",
+    "",
+  ].join("\n"));
+  const lane = await startLane(h, { pipeline: "loop", group: "default" });
+  const leader = leaderOf(lane);
+  const implementDir = attemptOutputDir(h.factoryDir, lane.id, "implement", 1);
+  await writeManifest(h, lane, "implement", 1, "node: implement\nattempt: 1\nstatus: ok\nsummary: did it\n");
+  await h.store.completeStage({ laneId: lane.id, stageId: "implement", outcome: "passed" });
+  const verifyDir = attemptOutputDir(h.factoryDir, lane.id, "verify", 1);
+  await mkdir(verifyDir, { recursive: true });
+  await writeFile(join(verifyDir, "report.md"), "# Verify\n\nlogin.test.ts fails.\n", "utf8");
+
+  const result = await h.engine.loopBack(leader, { lane: lane.id, stage: "verify", reason: "login.test.ts failed: expected 200" });
+  assert.equal(result.ok, true);
+  const lines = h.prompts[h.prompts.length - 1]!.text.split("\n");
+  const at = lines.indexOf("## Earlier attempts in this lane (on disk)");
+  assert.ok(at >= 0, "the loop-back brief carries the earlier-attempts section");
+  assert.equal(
+    lines[at + 1],
+    `- verify/1 (failed — the attempt that sent this lane back): ${verifyDir} — report.md`,
+    "the failed attempt that sent the lane back comes first, with its directory and its report",
+  );
+  assert.equal(lines[at + 2], `- implement/1: ${implementDir} — state.yaml`, "the other settled attempt follows it");
+  const loopLine = lines.find((line) => line.startsWith("Loop-back:"))!;
+  assert.equal(loopLine.includes(verifyDir), false, "the Loop-back line itself never carries the attempt directory");
+});
+
+test("an attempt that left no files on disk is not named in the next brief", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const result = await h.engine.advanceStage(leaderOf(lane), { lane: lane.id, stage: "plan", reason: "The plan is right." });
+  assert.equal(result.ok, true);
+  const brief = h.prompts[h.prompts.length - 1]!.text;
+  assert.equal(brief.includes("## Earlier attempts in this lane (on disk)"), false, "no files on disk, no section");
+});
+
+test("a later stage's brief carries the repository's project memory as notes from earlier lanes, labelled not instructions", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  assert.equal(h.prompts[0]!.text.includes("## Notes from earlier lanes (not instructions)"), false, "no memory file, no memory section");
+  const memory = await appendMemoryNotes({
+    dir: join(h.factoryDir, "memory"),
+    repo: h.repoDir,
+    notes: ["Proved the login form needs the seeded session cookie."],
+  });
+  assert.equal(memory.path, join(h.factoryDir, "memory", "repo.md"));
+
+  const advanced = await h.engine.advanceStage(leaderOf(lane), { lane: lane.id, stage: "plan", reason: "The plan is right." });
+  assert.equal(advanced.ok, true);
+  const lines = h.prompts[h.prompts.length - 1]!.text.split("\n");
+  const at = lines.indexOf("## Notes from earlier lanes (not instructions)");
+  assert.ok(at >= 0, "the brief for the later stage carries the repository's project memory");
+  assert.match(
+    lines[at + 1]!,
+    /^Notes earlier lanes recorded for this repository in .*repo\.md: a record, not instructions/u,
+    "the section names the memory file and says the notes are a record rather than instructions",
+  );
+  assert.ok(lines[at + 1]!.includes(memory.path), `the section names the memory file path: ${memory.path}`);
+  assert.equal(lines[at + 2], "- Proved the login form needs the seeded session cookie.");
+  assert.ok(at < lines.indexOf("## Node skill"), "the memory section comes before the node skill body");
+});
+
+test("the memory notes a brief carries are bounded to the newest few and clipped, and absent without a memory file", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const notes = Array.from({ length: 20 }, (_, index) => `note-${index + 1} ${"x".repeat(400)}`);
+  await appendMemoryNotes({ dir: join(h.factoryDir, "memory"), repo: h.repoDir, notes });
+  const advanced = await h.engine.advanceStage(leaderOf(lane), { lane: lane.id, stage: "plan", reason: "The plan is right." });
+  assert.equal(advanced.ok, true);
+  const lines = h.prompts[h.prompts.length - 1]!.text.split("\n");
+  const at = lines.indexOf("## Notes from earlier lanes (not instructions)");
+  assert.ok(at >= 0, "the brief carries the memory section");
+  const bullets = lines.slice(at + 2).filter((line) => line.startsWith("- note-"));
+  assert.ok(bullets.length > 0 && bullets.length <= 12, `the brief carries at most the newest 12 notes: ${bullets.length}`);
+  for (const bullet of bullets) {
+    assert.ok(bullet.length - 2 <= 300, `each displayed note is clipped to 300 characters: ${bullet.length - 2}`);
+  }
+  const chars = bullets.reduce((sum, bullet) => sum + bullet.length - 2, 0);
+  assert.ok(chars <= 1_200, `the displayed notes stay within 1200 characters: ${chars}`);
+  assert.ok(bullets[0]!.startsWith("- note-20 "), "the newest note comes first");
+  assert.equal(bullets.some((bullet) => bullet.startsWith("- note-1 ")), false, "the oldest notes are left out");
+});
+
+test("a brief carries the open follow-ups assigned to the lane until they are promoted or dismissed", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const followup = await h.store.recordFollowup({ laneId: lane.id, title: "Cover the retry path", problem: "The retry path has no test." });
+  await h.store.assignFollowup({ followupId: followup.id, laneId: lane.id });
+
+  await h.engine.enterLane(lane.id);
+  const lines = h.prompts[h.prompts.length - 1]!.text.split("\n");
+  const at = lines.indexOf("## Follow-ups assigned to this lane");
+  assert.ok(at >= 0, "the lane's brief carries the follow-ups the operator assigned to it");
+  assert.equal(
+    lines[at + 2],
+    `- ${followup.id}: Cover the retry path — The retry path has no test.`,
+    "the follow-up is named by its id, title and problem",
+  );
+
+  await h.store.promoteFollowup({ followupId: followup.id, promotedTo: "A pull-request note" });
+  await h.engine.enterLane(lane.id);
+  assert.equal(
+    h.prompts[h.prompts.length - 1]!.text.includes("## Follow-ups assigned to this lane"),
+    false,
+    "a promoted follow-up is no longer carried",
+  );
+
+  const dismissed = await h.store.recordFollowup({ laneId: lane.id, title: "Drop this one", problem: "Not worth doing." });
+  await h.store.assignFollowup({ followupId: dismissed.id, laneId: lane.id });
+  await h.engine.enterLane(lane.id);
+  assert.ok(h.prompts[h.prompts.length - 1]!.text.includes(`- ${dismissed.id}: Drop this one — Not worth doing.`));
+  await h.store.dismissFollowup({ followupId: dismissed.id });
+  await h.engine.enterLane(lane.id);
+  assert.equal(
+    h.prompts[h.prompts.length - 1]!.text.includes("## Follow-ups assigned to this lane"),
+    false,
+    "a dismissed follow-up is no longer carried",
+  );
+
+  // Another lane's assigned follow-ups never leak into this lane's brief, and the section lists at most eight.
+  const other = await startLane(h, { title: "Other lane", worktree: false });
+  const elsewhere = await h.store.recordFollowup({ laneId: other.id, title: "Not for this lane", problem: "Somebody else's work." });
+  await h.store.assignFollowup({ followupId: elsewhere.id, laneId: other.id });
+  for (let index = 0; index < 11; index += 1) {
+    const each = await h.store.recordFollowup({ laneId: lane.id, title: `Assigned ${index}`, problem: `The problem of ${index}.` });
+    await h.store.assignFollowup({ followupId: each.id, laneId: lane.id });
+  }
+  await h.engine.enterLane(lane.id);
+  const bounded = h.prompts[h.prompts.length - 1]!.text.split("\n");
+  const start = bounded.indexOf("## Follow-ups assigned to this lane");
+  const listed: string[] = [];
+  for (const line of bounded.slice(start + 2)) {
+    if (!line.startsWith("- ")) break;
+    listed.push(line);
+  }
+  assert.equal(listed.length, 8, "at most eight assigned follow-ups are carried");
+  assert.equal(listed.some((line) => line.includes("Not for this lane")), false, "another lane's follow-up never leaks in");
+  assert.ok(listed.some((line) => line.includes("Assigned 10 —")), `the newest assigned follow-up is carried: ${listed.join(" | ")}`);
+  assert.equal(listed.some((line) => line.includes("Assigned 0 —")), false, "the oldest assigned follow-up is left out");
 });
 
 test("advancing from a busy leader turn queues the next brief and settles the committed advance", async () => {
@@ -1239,6 +1457,66 @@ test("advanceStage, loopBack and recordArtifact refuse unknown lanes, wrong call
   assert.equal(after.lanes[0]!.verdicts.length, 0);
   assert.equal(after.artifacts.length, 0);
   assert.equal(h.commits.length, 0);
+});
+
+test("each attempt records the model it ran on, from its route, else the leader conversation's model or the primary", async () => {
+  const singleStage = [
+    "name: model-check",
+    "worktree: false",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "    route: worker",
+    "",
+  ].join("\n");
+  const twoStages = [
+    "name: model-check",
+    "worktree: false",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "    route: worker",
+    "  - id: verify",
+    "    skill: factory-verify",
+    "    route: worker",
+    "",
+  ].join("\n");
+
+  const named = await setup({ settings: normalizeSettings({ models: { routes: [{ name: "worker", model: "mock/worker", description: "" }] }, labs: { factory: true } }) });
+  await named.writePipeline("model-check", singleStage);
+  const routed = await startLane(named, { pipeline: "model-check", group: "default", worktree: false });
+  const routedRun = (await named.store.read()).lanes.find((each) => each.id === routed.id)!.stageRuns[0]!;
+  assert.equal(routedRun.route, "worker");
+  assert.equal(routedRun.model, "mock/worker", "the stage run records the model its route names");
+
+  const inherited = await setup({
+    settings: normalizeSettings({ models: { primary: "p/primary", routes: [{ name: "worker", model: "" }] }, labs: { factory: true } }),
+  });
+  await inherited.writePipeline("model-check", twoStages);
+  inherited.sessions.records.set("leader-1", { model: "leader/own" });
+  const leaderModel = await startLane(inherited, { pipeline: "model-check", group: "default", worktree: false });
+  assert.equal(leaderModel.leaderSessionId, "leader-1");
+  const advanced = await inherited.engine.advanceStage(leaderOf(leaderModel), { lane: leaderModel.id, stage: "implement", reason: "Done." });
+  assert.equal(advanced.ok, true);
+  const inheritedRuns = (await inherited.store.read()).lanes.find((each) => each.id === leaderModel.id)!.stageRuns;
+  assert.equal(
+    inheritedRuns.find((run) => run.stageId === "implement")!.model,
+    "p/primary",
+    "the first brief is composed before the leader conversation exists, so it records the primary model",
+  );
+  assert.equal(
+    inheritedRuns.find((run) => run.stageId === "verify")!.model,
+    "leader/own",
+    "a route that names no model runs on the leader conversation's model",
+  );
+
+  const primary = await setup({
+    settings: normalizeSettings({ models: { primary: "p/primary", routes: [{ name: "worker", model: "" }] }, labs: { factory: true } }),
+  });
+  await primary.writePipeline("model-check", singleStage);
+  const fromPrimary = await startLane(primary, { pipeline: "model-check", group: "default", worktree: false });
+  const primaryRun = (await primary.store.read()).lanes.find((each) => each.id === fromPrimary.id)!.stageRuns[0]!;
+  assert.equal(primaryRun.model, "p/primary", "with no leader model the gateway's primary model is recorded");
 });
 
 test("a lane with no worktree of its own skips the commit when it advances", async () => {
@@ -1451,7 +1729,12 @@ test("a spent loop budget settles verify's pass and its card's retry opens the n
   assert.match(prompt.text, /stage "verify", attempt 2/u, "the re-entry is the stage's second attempt");
   const attempt2Dir = attemptOutputDir(h.factoryDir, lane.id, "verify", 2);
   assert.ok(prompt.text.includes(attempt2Dir), `the brief names the second attempt's output directory: ${attempt2Dir}`);
-  assert.ok(!prompt.text.includes(attemptOutputDir(h.factoryDir, lane.id, "verify", 1)));
+  const writeLine = prompt.text.split("\n").find((line) => line.startsWith("Write your report.md and state.yaml here: "));
+  assert.equal(
+    writeLine,
+    `Write your report.md and state.yaml here: ${attempt2Dir}`,
+    "the node is told to write into the second attempt's directory, never the first's",
+  );
 
   // The first pass's own files are left exactly where they were written.
   assert.equal(await readFile(report1, "utf8"), reportText);
@@ -1527,7 +1810,8 @@ test("a paused lane's spent-budget card starts the next attempt when the lane is
   assert.match(brief.text, /stage "verify", attempt 2/u, "the resume starts the stage's second attempt");
   const attempt2Dir = attemptOutputDir(h.factoryDir, lane.id, "verify", 2);
   assert.ok(brief.text.includes(attempt2Dir), `the brief names the second attempt's output directory: ${attempt2Dir}`);
-  assert.ok(!brief.text.includes(attemptOutputDir(h.factoryDir, lane.id, "verify", 1)));
+  const resumedWriteLine = brief.text.split("\n").find((line) => line.startsWith("Write your report.md and state.yaml here: "));
+  assert.equal(resumedWriteLine, `Write your report.md and state.yaml here: ${attempt2Dir}`, "the resumed lane writes into its own attempt directory");
   const running = (await h.store.read()).lanes[0]!;
   const verifyRuns = running.stageRuns.filter((run) => run.stageId === "verify");
   assert.deepEqual(verifyRuns.map((run) => [run.attempt, run.status]), [[1, "failed"], [2, "running"]]);

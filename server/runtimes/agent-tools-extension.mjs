@@ -73,7 +73,7 @@ const factoryLaneStageFields = {
 
 const factoryVerdictParameters = Type.Object({
   ...factoryLaneStageFields,
-  reason: Type.String({ minLength: 1, maxLength: 300, description: "One line naming the evidence the verdict rests on." }),
+  reason: Type.String({ minLength: 1, maxLength: 2_000, description: "One line naming the evidence the verdict rests on." }),
 });
 
 const questionOption = Type.Object({
@@ -686,7 +686,7 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
     parameters: Type.Object({
       ...factoryLaneStageFields,
       attempt: Type.Integer({ minimum: 1, description: "The current attempt number named in the node brief." }),
-      summary: Type.Optional(Type.String({ maxLength: 1_000, description: "One-line summary of the evidence for the Lane Leader." })),
+      summary: Type.Optional(Type.String({ maxLength: 2_000, description: "One-line summary of the evidence for the Lane Leader." })),
     }),
     async execute(_toolCallId, params) {
       return factoryResult(await invoke("factory_node_done", params));

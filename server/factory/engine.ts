@@ -17,6 +17,10 @@
  *
  * Nothing here is a side effect of importing the module: every provider, session, git command, worktree, clock and
  * timer arrives through `FactoryEngineDeps`, so unit tests drive the engine with fakes and a temporary state root.
+ * Composing a brief reads the disk for the lane's earlier settled attempts and the repository's project memory and
+ * takes the lane's open assigned follow-ups from the ledger, each bounded and each section omitted when it has
+ * nothing to say, and the attempt records the model it ran on: its route's model, else the model the leader
+ * conversation runs on, else the primary model.
  * Refusals are settled results (`{ ok: false, code, error }`) whose code is one of the published tool refusal codes
  * (`server/factory/leader.ts`), and a refusal changes no state except the one the spec calls for: a spent loop
  * budget raises its Decision Inbox card straight away. A lane with a stored record always gets a leader or a card
@@ -45,7 +49,8 @@
  * fails the tool. Stall detection counts a live leader conversation as progress (`sessions.live`), so a long attempt
  * is never nudged or carded while its leader has a run in flight.
  */
-import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import type { Dirent } from "node:fs";
+import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 import { FACTORY_WORKERS_FILE, FACTORY_DIR } from "../paths.ts";
@@ -125,7 +130,9 @@ import {
   resolveNodeSkill,
   FactoryToolRefusal,
 } from "./leader.ts";
-import type { FactoryLoopBackContext } from "./leader.ts";
+import type { FactoryBriefEarlierAttempt, FactoryLoopBackContext } from "./leader.ts";
+import { parseMemoryEntries, readProjectMemory } from "./memory.ts";
+import type { ProjectMemory } from "./memory.ts";
 import type { FactoryGuardPort } from "./settle-guard.ts";
 
 /** The https GitHub pull request URL a `pr` artifact's `href` must be for a shepherd watcher to watch it: the same
@@ -172,10 +179,14 @@ export type FactoryLeaderSessionInput = {
   prompt: string;
 };
 
-/** What the engine reads of one HUI session registry record: who spawned it, and when it was created. */
+/** What the engine reads of one HUI session registry record: who spawned it, when it was created, and the model the
+ * conversation runs on. */
 export type FactorySessionRecord = {
   parentId?: string;
   createdAt?: string;
+  /** The model the conversation runs on, when the registry records one: a route that names no model of its own runs
+   * a node on its caller's model, which is this conversation's. */
+  model?: string;
 };
 
 /** How a conversation took one piece of text: run it now (`sent`), or queued behind the run already in flight
@@ -749,6 +760,104 @@ export function leaderSessionTitle(laneTitle: string): string {
   return title.length <= SESSION_TITLE_MAX ? title : `${title.slice(0, SESSION_TITLE_MAX - 1).trimEnd()}…`;
 }
 
+/** How many files one earlier settled attempt names in a brief, and how many settled attempts a brief lists. An
+ * attempt's `report.md` and `state.yaml` are named first, then the remaining files alphabetically, up to the bound. */
+const BRIEF_EARLIER_ATTEMPT_FILES = 8;
+const BRIEF_EARLIER_ATTEMPTS = 6;
+/** Bounds on the project-memory notes a brief carries: the newest 12, each clipped to 300 characters (a stored note
+ * is at most `FACTORY_MEMORY_NOTE_LIMIT`) and 1200 characters of notes together. */
+const BRIEF_MEMORY_NOTES = 12;
+const BRIEF_MEMORY_NOTE_CHARS = 300;
+const BRIEF_MEMORY_CHARS = 1_200;
+/** The files an earlier attempt is always listed by, in this order, because they are what the leader and the next
+ * node read. */
+const BRIEF_EARLIER_ATTEMPT_FIRST = ["report.md", "state.yaml"];
+/** Bounds on the open follow-ups assigned to the lane that a brief carries: the newest 8. */
+const BRIEF_FOLLOWUPS = 8;
+const BRIEF_FOLLOWUP_TITLE_CHARS = 120;
+const BRIEF_FOLLOWUP_PROBLEM_CHARS = 300;
+
+/** Collapse a value to one line and clip it, so a brief section stays bounded however long the value is. */
+function briefLine(text: string, limit: number): string {
+  const collapsed = text.replace(/\s+/gu, " ").trim();
+  return collapsed.length <= limit ? collapsed : `${collapsed.slice(0, limit - 1).trimEnd()}…`;
+}
+
+/**
+ * The repository's project memory as a brief carries it: the newest notes of `FACTORY_DIR/memory/<repo>.md`,
+ * at most `BRIEF_MEMORY_NOTES`, each clipped to `BRIEF_MEMORY_NOTE_CHARS` and together within `BRIEF_MEMORY_CHARS`,
+ * newest first. Undefined when the file holds no note or cannot be read: a memory read never fails a brief.
+ */
+async function briefMemoryNotes(factoryDir: string, repoDir: string): Promise<{ path: string; notes: string[] } | undefined> {
+  let memory: ProjectMemory;
+  try {
+    memory = await readProjectMemory({ dir: join(factoryDir, "memory"), repo: repoDir });
+  } catch {
+    return undefined;
+  }
+  const notes: string[] = [];
+  let chars = 0;
+  for (const entry of [...parseMemoryEntries(memory.text)].reverse()) {
+    if (notes.length >= BRIEF_MEMORY_NOTES) break;
+    const note = briefLine(entry.text, BRIEF_MEMORY_NOTE_CHARS);
+    if (note === "") continue;
+    if (chars + note.length > BRIEF_MEMORY_CHARS) break;
+    notes.push(note);
+    chars += note.length;
+  }
+  return notes.length === 0 ? undefined : { path: memory.path, notes };
+}
+
+/** The file names that exist in one attempt directory: files only, at most `BRIEF_EARLIER_ATTEMPT_FILES`. `report.md`
+ * and `state.yaml` come first, in that order, because they are what the leader and the next node read; the rest
+ * follow alphabetically. A directory that is absent or unreadable answers none, so an attempt that left nothing
+ * behind is never listed. */
+async function attemptFileNames(dir: string): Promise<string[]> {
+  let entries: Dirent[];
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const names = entries.filter((entry) => entry.isFile()).map((entry) => entry.name).sort();
+  const first = BRIEF_EARLIER_ATTEMPT_FIRST.filter((name) => names.includes(name));
+  const rest = names.filter((name) => !first.includes(name));
+  return [...first, ...rest].slice(0, BRIEF_EARLIER_ATTEMPT_FILES);
+}
+
+/**
+ * The lane's settled attempts a brief may list: runs that settled `passed` or `failed` (never the attempt being
+ * composed), in ledger order, the newest `BRIEF_EARLIER_ATTEMPTS`.
+ */
+function settledAttemptsOf(lane: FactoryLane, stageId: string, attempt: number): FactoryStageRun[] {
+  return lane.stageRuns
+    .filter((run) => (run.status === "passed" || run.status === "failed") && !(run.stageId === stageId && run.attempt === attempt))
+    .slice(-BRIEF_EARLIER_ATTEMPTS);
+}
+
+/**
+ * The settled attempts as a brief names them: only those that still hold files in their own attempt directory, each
+ * with the directory and the file names on disk. On a loop-back the failed attempt that sent the lane back comes
+ * first, so the node reads the report that failed before anything older. Undefined when none left files behind.
+ */
+async function briefEarlierAttempts(
+  factoryDir: string,
+  laneId: string,
+  settled: readonly FactoryStageRun[],
+  loopBack?: FactoryLoopBackContext,
+): Promise<FactoryBriefEarlierAttempt[] | undefined> {
+  const listed = (await Promise.all(settled.map(async (run): Promise<FactoryBriefEarlierAttempt | undefined> => {
+    const dir = attemptOutputDir(factoryDir, laneId, run.stageId, run.attempt);
+    const files = await attemptFileNames(dir);
+    if (files.length === 0) return undefined;
+    const loopBackFrom = loopBack !== undefined && run.stageId === loopBack.fromStageId && run.attempt === loopBack.fromAttempt;
+    const status: "passed" | "failed" = run.status === "passed" ? "passed" : "failed";
+    return { stageId: run.stageId, attempt: run.attempt, status, dir, files, ...(loopBackFrom ? { loopBackFrom: true } : {}) };
+  }))).filter((each): each is FactoryBriefEarlierAttempt => each !== undefined);
+  if (listed.length === 0) return undefined;
+  return [...listed.filter((each) => each.loopBackFrom === true), ...listed.filter((each) => each.loopBackFrom !== true)];
+}
+
 /** What one lane entry says about its brief, in the shape the verdict tools report as `nextBrief`. */
 function briefDeliveryOf(entry: FactoryLaneEntry): FactoryBriefDelivery {
   return {
@@ -882,20 +991,21 @@ export class FactoryEngine {
   ): Promise<{ brief: string; route?: string }> {
     const settings = await this.#deps.settings();
     const route = resolveNodeRoute(stage, settings.factory.nodeRoutes);
-    const routeEntry = route
-      ? (settings as { subagentRoutes?: readonly { name: string; model?: string }[] }).subagentRoutes?.find((entry) => entry.name === route)
-      : undefined;
+    const routeModel = route === undefined
+      ? undefined
+      : settings.models.routes.find((entry) => entry.name === route)?.model?.trim();
     const role = roleLabelForStage(stage.id, stage.skill, route);
+    // A route may name no model of its own (`model: ""`), so the node runs on its caller's model: the model the
+    // lane's leader conversation runs on, else the primary model the gateway opens a conversation on.
+    const model = routeModel !== undefined && routeModel !== "" ? routeModel : await this.#modelForBrief(lane, settings);
     await this.#store.updateStageRunAttribution({
       laneId: lane.id,
       stageId: stage.id,
       attempt,
       role,
       ...(route !== undefined ? { route } : {}),
-      ...(routeEntry?.model ? { model: routeEntry.model } : {}),
+      ...(model !== undefined ? { model } : {}),
     }).catch(() => undefined);
-    const skill = await this.#readNodeSkill(stage.skill, lane.repoDir)
-      ?? { text: `(the node skill "${stage.skill}" was not found under FACTORY_DIR/pipelines/skills, .hui/factory/skills or the bundled skills)`, path: "(missing)" };
     const currentIndex = lane.pipeline.stages.findIndex((each) => each.id === stage.id);
     const reads = (stage.reads ?? []).map((name) => {
       const kind = storeArtifactKind(name);
@@ -910,6 +1020,23 @@ export class FactoryEngine {
       return { name, ...(path !== undefined ? { path } : {}) };
     });
     const outputDir = attemptOutputDir(this.#factoryDir, lane.id, stage.id, attempt);
+    const settledAttempts = settledAttemptsOf(lane, stage.id, attempt);
+    const earlierAttempts = settledAttempts.length === 0
+      ? undefined
+      : await briefEarlierAttempts(this.#factoryDir, lane.id, settledAttempts, loopBack);
+    const memory = await briefMemoryNotes(this.#factoryDir, lane.repoDir);
+    // The newest assigned follow-ups, in ledger order, so a long-lived lane's brief keeps the latest work.
+    const followups = state.followups
+      .filter((followup) => followup.status === "open" && followup.assignedTo === lane.id)
+      .slice(-BRIEF_FOLLOWUPS)
+      .map((followup) => ({
+        id: followup.id,
+        title: briefLine(followup.title, BRIEF_FOLLOWUP_TITLE_CHARS),
+        problem: briefLine(followup.problem, BRIEF_FOLLOWUP_PROBLEM_CHARS),
+      }));
+    // The node skill is resolved after every other read, so its promise is the last thing a brief waits on.
+    const skill = await this.#readNodeSkill(stage.skill, lane.repoDir)
+      ?? { text: `(the node skill "${stage.skill}" was not found under FACTORY_DIR/pipelines/skills, .hui/factory/skills or the bundled skills)`, path: "(missing)" };
     const brief = composeNodeBrief({
       lane: { id: lane.id, title: lane.title, repoDir: lane.repoDir, cwd: lane.cwd, specPath: laneSpecPath(this.#factoryDir, lane.id) },
       stage,
@@ -919,8 +1046,27 @@ export class FactoryEngine {
       ...(route !== undefined ? { route } : {}),
       ...(loopBack ? { loopBack } : {}),
       ...(decisionAnswer !== undefined ? { decisionAnswer } : {}),
+      ...(earlierAttempts !== undefined ? { earlierAttempts } : {}),
+      ...(memory !== undefined ? { memory } : {}),
+      ...(followups.length > 0 ? { followups } : {}),
     });
     return { brief, ...(route !== undefined ? { route } : {}) };
+  }
+
+  /**
+   * The model a node runs on when its route names none: the model the lane's leader conversation runs on, else the
+   * gateway's primary model. Undefined when neither names one, so nothing is recorded. A session record the registry
+   * cannot answer leaves the primary model in its place rather than failing the brief.
+   */
+  async #modelForBrief(lane: FactoryLane, settings: Settings): Promise<string | undefined> {
+    const leaderId = lane.leaderSessionId;
+    const record = leaderId === undefined
+      ? undefined
+      : await Promise.resolve().then(() => this.#deps.sessions.sessionOf?.(leaderId)).catch(() => undefined);
+    const leaderModel = record?.model?.trim();
+    if (leaderModel !== undefined && leaderModel !== "") return leaderModel;
+    const primary = settings.models.primary.trim();
+    return primary === "" ? undefined : primary;
   }
 
   /** Record that a stage brief never reached the leader: the transition that produced it has already committed, so the

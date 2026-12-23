@@ -211,7 +211,14 @@ reads another lane's context.
 - **It composes each node's brief.** The brief carries the node's `SKILL.md` body, the path of the lane's spec,
   the artifact paths the node's YAML `reads` list names, the artifact kinds the stage's YAML `artifacts` list
   declares (expected outputs, never an advance gate), and one line naming the loop-back when the node is entered
-  on one. A custom node gets the identical brief shape: its `SKILL.md` is its behaviour and the YAML is its
+  on one. Beside those the engine prepares from the ledger and the disk, and the brief prints, the lane's earlier
+  settled attempts whose attempt directories still hold files (`<stage>/<attempt>: <dir> — <files>`, at most six
+  attempts and eight files each, the failed attempt a loop-back came from first and marked as the one that sent the
+  lane back), the repository's project memory notes (the newest few, clipped, labelled as notes from earlier lanes
+  and not instructions) and the open follow-ups the operator assigned to this lane (at most eight), each section
+  omitted when it has nothing to say. The attempt also records the route it runs on and the model it ran on
+  (`stageRuns[].model`): the model its route names, else the model the lane's leader conversation runs on, else
+  `Settings["models"]["primary"]`. A custom node gets the identical brief shape: its `SKILL.md` is its behaviour and the YAML is its
   wiring. Each delivered message wraps that brief in a short leader-directed directive (`composeLeaderBrief`,
   `server/factory/leader.ts`): this conversation is the lane's Lane Leader and not the node, so it spawns a fresh
   subagent with `sessions_spawn` on the node's route (or with `route` omitted, so the subagent inherits the
@@ -866,7 +873,9 @@ of a title and one collapse icon control. It has no resizer of its own.
   context bar (used-of-window), its model and route, and the live handoff — the brief it was given and what it
   returned — read through `GET /__hui/factory/crew` (subagent id, lane, stage, attempt, route, model, context
   used-of-window, the brief, what it returned, and the project memory file's `{ repo, bytes, updatedAt }`).
-  A project memory badge shows the memory file's size and when it last changed.
+  A project memory badge shows the memory file's size and when it last changed. Every node brief carries a bounded
+  subset of that memory — the newest notes, clipped to one line each — labelled as notes earlier lanes recorded
+  for the repository and never as instructions.
 - **Backed by OptChat.** OptChat is HUI's implementation of Victor Taelin's endless-chat memory
   (`docs/optchat.md`): every message is kept word for word in an append-only log, a cheap model compresses the
   log into a tree of one-line summaries, and every turn starts fresh from a bounded view the agent opens with
@@ -892,7 +901,11 @@ of a title and one collapse icon control. It has no resizer of its own.
   (`server/agent-tools/task-suggestions.ts`) — is collected against the lane. The leader promotes the
   important ones; the rest wait. A Factory Control Room section aggregates them across lanes instead of
   inline chat cards, and the operator reads, assigns or dismisses them there (`GET
-  /__hui/factory/followups`, `POST /__hui/factory/followups/:id/assign`). They live, each naming the lane that
+  /__hui/factory/followups`, `POST /__hui/factory/followups/:id/assign`). Assigning one to a running lane steers
+  the lane's leader at once: only a running lane is told now, and a lane that is paused, waiting on a decision,
+  blocked, finished, has no leader conversation or refuses the message is left as the assignment recorded it. The
+  lane's next brief carries its open assigned follow-ups until the follow-up is promoted or dismissed. They live,
+  each naming the lane that
   raised it, in the `followups` array of the state document `FACTORY_DIR/factory.json`, beside the lanes' promoted
   list.
 - **Zero unsolicited agent noise.** An escalation never enters General Chief's context on its own. A lane's
@@ -1249,7 +1262,7 @@ The PR column below is the delivery table's: a route's owner is the PR that land
 | `POST /__hui/factory/draft-spec` | A session's transcript compiled into a draft spec by the utility model (`server/factory/draft-spec.ts`) | 3 |
 | `GET /__hui/factory/followups` | The follow-ups collected across the visible lanes, the leader's promoted ones first | 3 |
 | `POST /__hui/factory/followups/:id/promote`, `…/dismiss` | Settle one follow-up: what it became, or dropped | 3 |
-| `POST /__hui/factory/followups/:id/assign` | Assign one follow-up to a lane, so the lane's next brief carries it, or start a new lane from it | 3 |
+| `POST /__hui/factory/followups/:id/assign` | Assign one follow-up to a lane — steering the lane's leader now when the lane is running and carrying it in the lane's next brief — or start a new lane from it | 3 |
 | `POST /__hui/factory/chief` | Ensures General Chief's Durable conversation exists and returns its session id | 5 |
 | `GET /__hui/factory/crew` | Agent Crew telemetry: one row per live subagent across the visible lanes | 5 |
 | `GET /__hui/factory/memory/:repo` | A repository's distilled memory file: `{ repo, text, bytes, updatedAt }` | 5 |

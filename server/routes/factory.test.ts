@@ -326,7 +326,7 @@ test("the state snapshot draws lanes as summaries with the decision queue and co
   assert.equal(response?.status, 200);
   expectSchema(FactoryStateResponse, response?.body);
   const state = response!.body as FactoryStateResponse;
-  assert.equal(state.revision, 6, "every committed write bumps the revision: creating and recording a leader for each lane, then two cards");
+  assert.equal(state.revision, 8, "every committed write bumps the revision: creating, attributing the first brief and recording a leader for each lane, then two cards");
   assert.equal(state.lanes.length, 2);
   const summary = state.lanes.find((lane) => lane.id === first.id)!;
   assert.equal(summary.title, "First lane");
@@ -2189,6 +2189,71 @@ test("promoting, dismissing and assigning a follow-up answer the follow-up and i
   const closable = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Closing", prompt: "Close soon.", cwd: repo, worktree: false })));
   assert.equal((await handle(request("POST", `/__hui/factory/lanes/${closable.id}/close`, {})))?.status, 200);
   refused(await handle(request("POST", `/__hui/factory/followups/${assignMe.id}/assign`, { lane: closable.id })), 409, "conflict");
+});
+
+test("assigning a follow-up to a running lane steers its leader now, and an unsteerable lane still takes the assignment", async () => {
+  let clock = Date.parse("2026-03-01T12:00:00.000Z");
+  const deliveries: Array<{ sessionId: string; text: string }> = [];
+  const { handle, store } = harness({
+    now: () => new Date((clock += 1_000)),
+    deliver: async (sessionId, text) => {
+      deliveries.push({ sessionId, text });
+      return "sent";
+    },
+  });
+  const origin = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Origin", prompt: "Do the work.", cwd: repo, worktree: false })));
+  const target = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Target", prompt: "Take more work.", cwd: repo, worktree: false })));
+  const followup = await store.recordFollowup({ laneId: origin.id, title: "Cover the retry path", problem: "The retry path has no test." });
+  const before = deliveries.length;
+
+  const response = await handle(request("POST", `/__hui/factory/followups/${followup.id}/assign`, { lane: target.id }));
+  assert.equal(response?.status, 200);
+  expectSchema(FactoryFollowupAssignResponse, response?.body);
+  const assigned = response!.body as FactoryFollowupAssignResponse;
+  assert.equal(assigned.followup.assignedTo, target.id);
+  assert.equal(deliveries.length, before + 1, "the lane's leader hears about the assignment now, not only in its next brief");
+  const steer = deliveries.at(-1)!;
+  assert.equal(steer.sessionId, target.leaderSessionId, "the steer goes into the lane's own leader conversation");
+  assert.match(steer.text, /operator/u);
+  assert.ok(steer.text.includes(target.id), `the steer names the lane: ${steer.text}`);
+  assert.ok(steer.text.includes(followup.id), `the steer names the follow-up: ${steer.text}`);
+  assert.ok(steer.text.includes("Cover the retry path"), `the steer names the follow-up's title: ${steer.text}`);
+  assert.ok(steer.text.includes("The retry path has no test."), `the steer names the follow-up's problem: ${steer.text}`);
+
+  // A lane with no leader conversation cannot be steered: the assignment is still recorded and the route answers it.
+  const leaderless = await store.createLane({ title: "Leaderless", prompt: "No leader yet.", repoDir: repo, cwd: repo, pipeline: target.pipeline });
+  const forLeaderless = await store.recordFollowup({ laneId: origin.id, title: "Hand it to the leaderless lane", problem: "Nobody is listening." });
+  const unsteerable = await handle(request("POST", `/__hui/factory/followups/${forLeaderless.id}/assign`, { lane: leaderless.id }));
+  assert.equal(unsteerable?.status, 200, "a steer that cannot reach a leader never fails the assignment");
+  expectSchema(FactoryFollowupAssignResponse, unsteerable?.body);
+  assert.equal((unsteerable!.body as FactoryFollowupAssignResponse).followup.assignedTo, leaderless.id);
+  assert.equal(deliveries.length, before + 1, "nothing was delivered for the leaderless lane");
+  assert.equal((await store.read()).followups.find((each) => each.id === forLeaderless.id)?.assignedTo, leaderless.id);
+
+  // A paused lane is not steered: the leader only hears about the assignment in the lane's next brief.
+  const pausable = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Paused target", prompt: "Pause me.", cwd: repo, worktree: false })));
+  assert.equal((await handle(request("POST", `/__hui/factory/lanes/${pausable.id}/pause`, {})))?.status, 200);
+  const forPaused = await store.recordFollowup({ laneId: origin.id, title: "Wait for the next brief", problem: "The lane is paused." });
+  const beforePaused = deliveries.length;
+  const pausedAssign = await handle(request("POST", `/__hui/factory/followups/${forPaused.id}/assign`, { lane: pausable.id }));
+  assert.equal(pausedAssign?.status, 200, "a paused lane still takes the assignment");
+  expectSchema(FactoryFollowupAssignResponse, pausedAssign?.body);
+  assert.equal((pausedAssign!.body as FactoryFollowupAssignResponse).followup.assignedTo, pausable.id);
+  assert.equal(deliveries.length, beforePaused, "a paused lane's leader is not woken by the assignment");
+  assert.equal((await store.read()).followups.find((each) => each.id === forPaused.id)?.assignedTo, pausable.id, "the assignment is recorded on the paused lane");
+
+  // A leader conversation that refuses the steer leaves the assignment as recorded too.
+  const refusing = harness({
+    now: () => new Date((clock += 1_000)),
+    deliver: async () => { throw new SessionBusyError("the leader conversation is gone"); },
+  });
+  const refusingOrigin = createdLane(await refusing.handle(request("POST", "/__hui/factory/lanes", { title: "Refusing origin", prompt: "Do the work.", cwd: repo, worktree: false })));
+  const refusingTarget = createdLane(await refusing.handle(request("POST", "/__hui/factory/lanes", { title: "Refusing target", prompt: "Take more work.", cwd: repo, worktree: false })));
+  const refusedFollowup = await refusing.store.recordFollowup({ laneId: refusingOrigin.id, title: "Still recorded", problem: "The steer will fail." });
+  const refusedSteer = await refusing.handle(request("POST", `/__hui/factory/followups/${refusedFollowup.id}/assign`, { lane: refusingTarget.id }));
+  assert.equal(refusedSteer?.status, 200, "a refused steer is swallowed rather than failing the assignment");
+  expectSchema(FactoryFollowupAssignResponse, refusedSteer?.body);
+  assert.equal((refusedSteer!.body as FactoryFollowupAssignResponse).followup.assignedTo, refusingTarget.id);
 });
 
 test("assigning a follow-up without a lane starts one from it and hands the follow-up to it", async () => {

@@ -832,12 +832,17 @@ const factorySessions: FactorySessionPort = {
     )));
     for (const record of written) if (tree.has(record.id)) liveSessions.follow(record);
   },
-  // The registry record of one session: who spawned it and when, so a node subagent of a lane is scoped to the attempt
-  // in hand and a stale attempt's subagent is refused.
+  // The registry record of one session: who spawned it, when, and the model it runs on, so a node subagent of a lane
+  // is scoped to the attempt in hand, a stale attempt's subagent is refused and a stage run records the model a node
+  // that inherits its caller's model actually ran on.
   sessionOf: async (sessionId) => {
     const record = (await readRegistry()).find((each) => each.id === sessionId);
     if (record === undefined) return undefined;
-    return { createdAt: record.createdAt, ...(record.parentId !== undefined ? { parentId: record.parentId } : {}) };
+    return {
+      createdAt: record.createdAt,
+      ...(record.parentId !== undefined ? { parentId: record.parentId } : {}),
+      ...(record.model !== undefined && record.model !== "" ? { model: record.model } : {}),
+    };
   },
   runToken: (sessionId) => liveSessions.runToken(sessionId),
 };

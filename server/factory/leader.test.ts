@@ -203,6 +203,44 @@ test("composeNodeBrief carries the skill body, spec path, reads, checkout, attem
   assert.match(looped, /- diff: \/wt\/change\.diff/u);
 });
 
+test("composeNodeBrief names the settled attempts on disk, the loop-back's failed attempt first, and omits the section when there are none", () => {
+  const base = {
+    lane: { id: "lane-1", title: "Fix the form", repoDir: "/repo", cwd: "/worktrees/lane-1", specPath: "/factory/artifacts/lane-1/spec.md" },
+    stage: { id: "implement", skill: "factory-implement", route: "worker" },
+    attempt: { number: 2, outputDir: attemptOutputDir("/factory", "lane-1", "implement", 2) },
+    skill: { text: "Implement the change.", path: "/skills/factory-implement/SKILL.md" },
+    reads: [],
+    route: "worker",
+  };
+  const plain = composeNodeBrief({ ...base });
+  assert.equal(plain.includes("## Earlier attempts in this lane (on disk)"), false, "no settled attempt on disk, no section");
+  assert.equal(plain.includes("Earlier attempts"), false);
+  const brief = composeNodeBrief({
+    ...base,
+    loopBack: { fromStageId: "verify", fromAttempt: 1, reason: "login.test.ts failed: expected 200", count: 1, max: 2 },
+    earlierAttempts: [
+      { stageId: "verify", attempt: 1, status: "failed", dir: "/factory/artifacts/lane-1/verify/1", files: ["report.md", "state.yaml"], loopBackFrom: true },
+      { stageId: "plan", attempt: 1, status: "passed", dir: "/factory/artifacts/lane-1/plan/1", files: ["plan.md", "report.md", "state.yaml"] },
+    ],
+  });
+  const lines = brief.split("\n");
+  const at = lines.indexOf("## Earlier attempts in this lane (on disk)");
+  assert.ok(at >= 0, "the brief carries the earlier-attempts section");
+  assert.equal(
+    lines[at + 1],
+    "- verify/1 (failed — the attempt that sent this lane back): /factory/artifacts/lane-1/verify/1 — report.md, state.yaml",
+  );
+  assert.equal(lines[at + 2], "- plan/1: /factory/artifacts/lane-1/plan/1 — plan.md, report.md, state.yaml");
+  const loopLine = lines.find((line) => line.startsWith("Loop-back:"))!;
+  assert.match(loopLine, /stage "verify" attempt 1 failed/u);
+  assert.equal(
+    loopLine.includes("/factory/artifacts/lane-1/verify/1"),
+    false,
+    "the earlier-attempts section, not the loop-back line, names the failed attempt's directory",
+  );
+  assert.ok(brief.indexOf("## Node skill") > at, "the earlier-attempts section comes before the node skill body");
+});
+
 test("a node whose stage names no route inherits the leader's own model and the brief says to omit the route argument", () => {
   const brief = composeNodeBrief({
     lane: { id: "lane-1", title: "Fix the form", repoDir: "/repo", cwd: "/worktrees/lane-1", specPath: "/spec.md" },
