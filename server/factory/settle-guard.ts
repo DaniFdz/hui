@@ -50,6 +50,7 @@ import {
 import { attemptOutputDir } from "./leader.ts";
 import { isTerminalLaneStatus, type FactoryLane } from "./state-machine.ts";
 import type { FactoryStore } from "./store.ts";
+import { sessionAtWork } from "./work-state.ts";
 
 /** How long a running leader or engaged node worker may sit with no runtime activity before the sweep reports it (15 minutes). */
 export const FACTORY_IDLE_BUDGET_MS = 15 * 60_000;
@@ -737,10 +738,11 @@ export class FactoryGuard implements FactoryGuardPort {
     });
   }
 
-  /** Whether `sessionId` has any active work below it (descendant starting/running/waiting, queued child, or watcher). */
+  /** Whether `sessionId` has any active work below it (descendant at work by the shared rule, or an active watcher). */
   #hasActiveWork(
     sessionId: string,
     childrenByParent: ReadonlyMap<string, SessionRecord[]>,
+    doc: FactoryGuardDocument,
     wedgedCutoffMs?: number,
   ): boolean {
     if (hasActiveWatcher(this.#deps.watchersOf, sessionId)) return true;
@@ -748,18 +750,9 @@ export class FactoryGuard implements FactoryGuardPort {
     for (const child of descendants) {
       if (hasActiveWatcher(this.#deps.watchersOf, child.id)) return true;
       const status = this.#deps.statusOf(child.id);
-      if (ACTIVE_SESSION_STATUSES.has(status)) {
-        if (wedgedCutoffMs !== undefined && this.#isWedged(child.id, wedgedCutoffMs)) continue;
-        return true;
-      }
-      if (child.runStartedAt && status !== "error" && status !== "disconnected") {
-        if (wedgedCutoffMs !== undefined && this.#isWedged(child.id, wedgedCutoffMs)) continue;
-        return true;
-      }
-      if (child.subagent && (child.subagent.status === "starting" || child.subagent.status === "running") && status === "idle") {
-        // Queued collected child (registered as starting with no live runtime entry yet).
-        return true;
-      }
+      if (!sessionAtWork({ sessionId: child.id, status, record: child, doc, now: this.#now().getTime() })) continue;
+      if (wedgedCutoffMs !== undefined && this.#isWedged(child.id, wedgedCutoffMs)) continue;
+      return true;
     }
     return false;
   }
@@ -1118,7 +1111,7 @@ export class FactoryGuard implements FactoryGuardPort {
     }
 
     // 3. Legitimately idle while worker's own helpers or watchers run.
-    if (this.#hasActiveWork(workerId, childrenByParent)) {
+    if (this.#hasActiveWork(workerId, childrenByParent, doc)) {
       await this.#deps.guardStore.update((d) => {
         d.lanes[lane.id] = { ...d.lanes[lane.id], lastActivityAt: nowMs };
       });
@@ -1280,7 +1273,7 @@ export class FactoryGuard implements FactoryGuardPort {
         d.lanes[lane.id] = { ...d.lanes[lane.id], lastActivityAt: nowMs };
       });
       // If the lane is still running with nothing active (e.g. next stage brief failed to deliver), retry re-entry once.
-      if (!this.#hasActiveWork(leaderId, childrenByParent) && !ACTIVE_SESSION_STATUSES.has(this.#deps.statusOf(leaderId))) {
+      if (!this.#hasActiveWork(leaderId, childrenByParent, doc) && !ACTIVE_SESSION_STATUSES.has(this.#deps.statusOf(leaderId))) {
         const moved = episode.stageId !== stageId || episode.attempt !== attempt;
         if (moved && this.#engine) {
           const entry = await this.#engine.enterLane(lane.id, { reason: "guard" }).catch(() => ({ prompted: false }));
@@ -1293,7 +1286,7 @@ export class FactoryGuard implements FactoryGuardPort {
     }
 
     // 3. Legitimately idle while worker, helper, Arena candidate, or shepherd watcher is running.
-    if (this.#hasActiveWork(leaderId, childrenByParent)) {
+    if (this.#hasActiveWork(leaderId, childrenByParent, doc)) {
       await this.#deps.guardStore.update((d) => {
         d.lanes[lane.id] = { ...d.lanes[lane.id], lastActivityAt: nowMs };
       });
@@ -1660,7 +1653,7 @@ export class FactoryGuard implements FactoryGuardPort {
 
       const leaderStatus = this.#deps.statusOf(leaderId);
       const leaderLive = ACTIVE_SESSION_STATUSES.has(leaderStatus) && !this.#isWedged(leaderId, wedgedCutoffMs);
-      const treeLive = leaderLive || this.#hasActiveWork(leaderId, childrenByParent, wedgedCutoffMs);
+      const treeLive = leaderLive || this.#hasActiveWork(leaderId, childrenByParent, doc, wedgedCutoffMs);
       if (treeLive) {
         await this.#deps.guardStore.update((d) => {
           d.lanes[lane.id] = { ...(d.lanes[lane.id] ?? { lastActivityAt: nowMs }), lastActivityAt: nowMs };

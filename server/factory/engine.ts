@@ -281,6 +281,11 @@ export type FactorySessionPort = {
   /** Whether the conversation's registry record still marks an interrupted run that has not been resumed or settled
    * yet, so it is still to resume rather than evidence that its worker is at work. */
   interruptedRun?(sessionId: string): Promise<boolean>;
+  /** Whether the conversation is still at work on an attempt by the shared session-work rule: a live run, an
+   * interrupted run still marked to resume, a subagent record still starting/running at an idle runtime, or a node
+   * assignment engaged before its prompt starts. Preferred over the narrower live/interrupted checks when the host
+   * offers it. */
+  atWork?(sessionId: string): Promise<boolean>;
 };
 
 /** The follow-up collector the engine calls as a lane settles: `collectFollowups` in `followups.ts` behind one call. */
@@ -1285,9 +1290,13 @@ export class FactoryEngine {
     }
   }
 
-  /** Whether a node worker is still on its attempt: its run is live, or its interrupted run is still marked to
-   * resume. The boot mark that outlives a run (the leader check in recovery) is not evidence that a worker is at work. */
+  /** Whether a node worker is still on its attempt: the host's shared work rule when offered (live run, interrupted
+   * run marked to resume, a registered/starting subagent, or a fresh node assignment before its prompt starts), else
+   * the narrower live/interrupted checks. The boot mark that outlives a run is not evidence that a worker is at work. */
   async #workerAtWork(sessionId: string): Promise<boolean> {
+    if (this.#deps.sessions.atWork !== undefined) {
+      return await this.#deps.sessions.atWork(sessionId).catch(() => false);
+    }
     if (await this.#deps.sessions.live(sessionId).catch(() => false)) return true;
     return await this.#deps.sessions.interruptedRun?.(sessionId).catch(() => false) === true;
   }

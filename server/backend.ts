@@ -45,8 +45,8 @@ let lastSweepAt = Date.now();
 
 durableHost().storeFailed = async () => reattachAfterStoreFailure(await readRegistry());
 
-function initializeSubagents(): void {
-  void subagents.initialize().catch((error: unknown) => {
+function initializeSubagents(): Promise<void> {
+  return subagents.initialize().catch((error: unknown) => {
     recordDiagnosticEvent({
       area: "session",
       level: "error",
@@ -185,7 +185,7 @@ async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
   }));
   initializeArtifacts();
   initializeWatchers();
-  initializeSubagents();
+  const subagentsReady = initializeSubagents();
   // Triggers: what waited for a cooldown across the restart goes out once its cooldown ends.
   void triggers.start().catch((error: unknown) => recordDiagnosticEvent({
     area: "session", level: "warning", action: "triggers_start_failed", summary: "Bots' triggers did not start",
@@ -243,11 +243,16 @@ async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
   recoverInterruptedSessions(await readRegistry());
   void resumeSessionsWithFailedRuns(await readRegistry());
   // Durable resumes its interrupted runs when the store opens and marks the sessions it booted; the session layer
-  // marks those whose interrupted runs it continues. Factory recovery runs after both, so a leader whose own run
-  // resumes is left to it instead of prompted a second time. A store that does not open still lets recovery run with
-  // whatever the registry and the guard hold, and a backend that began stopping starts nothing.
+  // marks those whose interrupted runs it continues, and the subagent service marks the children of the dead gateway
+  // interrupted (or resumes the ones Durable continues). Factory recovery runs after all three, so a leader whose own
+  // run resumes is left to it instead of prompted a second time and a stale starting child is never trusted as work.
+  // A store that does not open still lets recovery run with whatever the registry and the guard hold, and a backend
+  // that began stopping starts nothing.
   void startFactoryWhenReady(
-    opened.then(() => durableHost().resumed).then(() => undefined, () => undefined),
+    Promise.all([
+      opened.then(() => durableHost().resumed),
+      subagentsReady,
+    ]).then(() => undefined, () => undefined),
     () => stopping || lifecycleAtStart !== lifecycle,
   );
   // HUI's supervisor continues an Autonomous session that stopped: no bot turn, no new context. The routines #482 put
