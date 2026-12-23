@@ -1,9 +1,11 @@
-/** A lane waiting at shepherd on a merge card whose pull request closes or changes: the gateway withdraws the stale
- * GitHub-action card (`supersedePullRequestCards`, `decision.dismissed`) and returns the lane to `running`, and the
- * Control Room stops drawing the card and shows the Decision Inbox's empty state (FACTORY-022). The gateway's
- * withdrawal, transition and re-arm are proven under `server/factory/state-machine.test.ts`,
- * `server/factory/settle-guard.test.ts` and `server/factory/shepherd.test.ts`; the state route is answered here so the
- * shared suite draws the before and after snapshots. */
+/** A lane waiting at shepherd on a merge card whose pull request closes or changes: the Control Room stops drawing
+ * the card and shows the Decision Inbox's empty state, and the lane returns to `running` (FACTORY-022). This shared
+ * suite proves the Control Room drawing of the seeded before and after state through the answered state route. The
+ * lane-level card withdrawal and re-arm helpers (`withdrawStalePullRequestCards`, `rearmShepherdWatcherAfterChange`)
+ * are proven in `server/factory/shepherd.test.ts`, the card withdrawal transition in
+ * `server/factory/state-machine.test.ts` and `server/factory/store.test.ts`, and the shepherd-watcher settle guard in
+ * `server/factory/settle-guard.test.ts`; the gateway hook wiring in `server/services.ts` only delegates to those
+ * helpers and is not separately unit-tested here. */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 import type {

@@ -28,14 +28,24 @@ import {
   onPullRequestClosed,
   onPullRequestMerged,
   pullRequestLabel,
+  rearmShepherdWatcherAfterChange,
   shepherdAttentionOutcome,
   shepherdCommand,
   shepherdSettleOutcome,
+  withdrawStalePullRequestCards,
   worktreeRiskOf,
 } from "./shepherd.ts";
 import type { ShepherdMergedInput, ShepherdWatcherPort } from "./shepherd.ts";
 import { FACTORY_STATE_VERSION, FactoryNotFoundError } from "./state-machine.ts";
-import type { FactoryDecision, FactoryLane, FactoryLaneWorktree, FactoryState, RaiseDecisionInput } from "./state-machine.ts";
+import type {
+  FactoryDecision,
+  FactoryLane,
+  FactoryLaneWorktree,
+  FactoryState,
+  RaiseDecisionInput,
+  RecordArtifactInput,
+  SupersedePullRequestCardsInput,
+} from "./state-machine.ts";
 import type { FactoryLaneCloseResult } from "./engine.ts";
 import type { FactoryLaneWorktreeInspection, FactoryWorktreeRisk } from "./worktrees.ts";
 
@@ -1088,4 +1098,199 @@ test("a merged close that leaves its checkout behind reports the cleanup result 
   if (result.kind !== "closed") return;
   assert.equal(result.cleanup?.removed, false);
   assert.equal(result.cleanup?.error, "Could not delete branch");
+});
+
+/** A lane store with the pull request artifact an ensure or withdrawal looks up, recording every note and call. */
+function cardsStore(options: {
+  lane?: FactoryLane;
+  dismissed?: FactoryDecision[];
+  supersedeError?: Error;
+} = {}) {
+  const records: RecordArtifactInput[] = [];
+  const superseded: SupersedePullRequestCardsInput[] = [];
+  const lane = options.lane;
+  const state: Pick<FactoryState, "lanes" | "artifacts"> = {
+    lanes: lane !== undefined ? [lane] : [],
+    artifacts: lane !== undefined
+      ? [{ id: "a-pr", laneId: lane.id, kind: "pr", label: "PR #42", href: PR_URL, createdAt: NOW.toISOString() }]
+      : [],
+  };
+  const store = {
+    read: async () => state,
+    supersedePullRequestCards: async (input: SupersedePullRequestCardsInput) => {
+      superseded.push(input);
+      if (options.supersedeError) throw options.supersedeError;
+      return { lane: lane!, dismissed: options.dismissed ?? [] };
+    },
+    recordArtifact: async (input: RecordArtifactInput) => {
+      records.push(input);
+      return { id: `a-${records.length}` } as never;
+    },
+  };
+  return { store, records, superseded };
+}
+
+test("a settled shepherd watcher that closed without merging withdraws its lane's action cards and records both notes", async () => {
+  const lane = laneWith();
+  const card = { id: "decision-merge", laneId: lane.id, status: "dismissed" } as unknown as FactoryDecision;
+  const harness = cardsStore({ lane, dismissed: [card] });
+  const result = await withdrawStalePullRequestCards({
+    watcher: watcher({ state: "failed", exitCode: 1, lastLine: "closed without merging: CLOSED" }),
+    store: harness.store,
+  });
+  assert.equal(result.action, "withdrawn");
+  assert.equal(result.laneId, lane.id);
+  assert.equal(result.settle, "closed");
+  assert.deepEqual(result.dismissed, [card]);
+  assert.match(result.reason, /closed without merging/u);
+  assert.deepEqual(harness.superseded, [{ laneId: lane.id, reason: result.reason }]);
+  assert.deepEqual(harness.records.map((r) => r.label), ["Merge card withdrawn", "Pull request closed without merging"]);
+  assert.equal(harness.records[0]!.kind, "note");
+  assert.match(harness.records[0]!.content ?? "", /Withdrew 1 open GitHub action card \(decision-merge\)/u);
+  assert.match(harness.records[1]!.content ?? "", /The lane stays open\./u);
+});
+
+test("a shepherd watcher that reported a change withdraws its lane's action cards and records the attention note", async () => {
+  const lane = laneWith();
+  const card = { id: "decision-merge", laneId: lane.id, status: "dismissed" } as unknown as FactoryDecision;
+  const harness = cardsStore({ lane, dismissed: [card] });
+  const result = await withdrawStalePullRequestCards({
+    watcher: watcher({ state: "failed", exitCode: 3, lastLine: "change: check red" }),
+    store: harness.store,
+  });
+  assert.equal(result.action, "withdrawn");
+  assert.equal(result.settle, "changed");
+  assert.equal(result.attention, "change: check red");
+  assert.deepEqual(harness.records.map((r) => r.label), ["Merge card withdrawn"]);
+  assert.match(harness.records[0]!.content ?? "", /needs attention: change: check red/u);
+});
+
+test("a supersede failure records that the lane's cards were not withdrawn without throwing", async () => {
+  const lane = laneWith();
+  const harness = cardsStore({ lane, supersedeError: new Error("ledger locked") });
+  const result = await withdrawStalePullRequestCards({
+    watcher: watcher({ state: "failed", exitCode: 3, lastLine: "change: review" }),
+    store: harness.store,
+  });
+  assert.equal(result.action, "failed");
+  assert.equal(result.error, "ledger locked");
+  assert.deepEqual(result.dismissed, []);
+  assert.deepEqual(harness.records.map((r) => r.label), ["Pull request cards not withdrawn"]);
+  assert.match(harness.records[0]!.content ?? "", /could not be withdrawn: ledger locked/u);
+});
+
+test("a merged, non-shepherd or unmatched watcher withdraws nothing", async () => {
+  const merged = cardsStore({ lane: laneWith() });
+  const mergedResult = await withdrawStalePullRequestCards({ watcher: watcher({ state: "done", exitCode: 0 }), store: merged.store });
+  assert.deepEqual(mergedResult, { action: "ignored", reason: "not-stale" });
+  assert.deepEqual(merged.superseded, []);
+  assert.deepEqual(merged.records, []);
+
+  const other = cardsStore({ lane: laneWith() });
+  const otherResult = await withdrawStalePullRequestCards({
+    watcher: watcher({ purpose: "Wait for CI", state: "failed", exitCode: 3, lastLine: "change" }),
+    store: other.store,
+  });
+  assert.deepEqual(otherResult, { action: "ignored", reason: "not-stale" });
+  assert.deepEqual(other.superseded, []);
+  assert.deepEqual(other.records, []);
+
+  const unmatched = cardsStore();
+  const unmatchedResult = await withdrawStalePullRequestCards({
+    watcher: watcher({ state: "failed", exitCode: 1 }),
+    store: unmatched.store,
+  });
+  assert.deepEqual(unmatchedResult, { action: "ignored", reason: "no-lane" });
+  assert.deepEqual(unmatched.superseded, []);
+});
+
+test("a change settle re-arms the lane's shepherd watcher with its leader session and pull request", async () => {
+  const lane = laneWith({ leaderSessionId: "leader-9" });
+  const harness = cardsStore({ lane });
+  const calls: Array<{ lane: FactoryLane; sessionId: string; prUrl: string }> = [];
+  const result = await rearmShepherdWatcherAfterChange({
+    watcher: watcher({ state: "failed", exitCode: 3, lastLine: "change: check red" }),
+    sessionId: "watcher-session",
+    store: harness.store,
+    ensureWatcher: async (input) => {
+      calls.push(input);
+      return { ok: true, action: "rearmed", watcherId: "w1" };
+    },
+  });
+  assert.deepEqual(result, { laneId: lane.id, action: "rearmed" });
+  assert.deepEqual(calls, [{ lane, sessionId: "leader-9", prUrl: PR_URL }]);
+  assert.deepEqual(harness.records, []);
+
+  // Without a recorded leader session the settling watcher's conversation is used.
+  const noLeader = laneWith();
+  const fallbackCalls: string[] = [];
+  const fallback = await rearmShepherdWatcherAfterChange({
+    watcher: watcher({ state: "failed", exitCode: 3, lastLine: "change: review" }),
+    sessionId: "watcher-session",
+    store: cardsStore({ lane: noLeader }).store,
+    ensureWatcher: async (input) => {
+      fallbackCalls.push(input.sessionId);
+      return { ok: true, action: "started", watcherId: "w2" };
+    },
+  });
+  assert.deepEqual(fallback, { laneId: noLeader.id, action: "started" });
+  assert.deepEqual(fallbackCalls, ["watcher-session"]);
+});
+
+test("re-arming skips terminal, missing or non-change lanes and records an ensure failure without throwing", async () => {
+  let ensureCalls = 0;
+  const terminal = laneWith({ status: "closed" });
+  const terminalStore = cardsStore({ lane: terminal });
+  const skipped = await rearmShepherdWatcherAfterChange({
+    watcher: watcher({ state: "failed", exitCode: 3, lastLine: "change: check red" }),
+    sessionId: "leader-1",
+    store: terminalStore.store,
+    ensureWatcher: async () => { ensureCalls += 1; return { ok: true, action: "rearmed" }; },
+  });
+  assert.deepEqual(skipped, { laneId: terminal.id, action: "skipped" });
+  assert.equal(ensureCalls, 0);
+  assert.deepEqual(terminalStore.records, []);
+
+  const missingStore = cardsStore();
+  const missing = await rearmShepherdWatcherAfterChange({
+    watcher: watcher({ state: "failed", exitCode: 3, lastLine: "change: check red" }),
+    sessionId: "leader-1",
+    store: missingStore.store,
+    ensureWatcher: async () => { ensureCalls += 1; return { ok: true, action: "rearmed" }; },
+  });
+  assert.deepEqual(missing, { action: "skipped" });
+  assert.equal(ensureCalls, 0);
+
+  const lane = laneWith({ leaderSessionId: "leader-9" });
+  const notChange = cardsStore({ lane });
+  const other = await rearmShepherdWatcherAfterChange({
+    watcher: watcher({ state: "done", exitCode: 0 }),
+    sessionId: "leader-9",
+    store: notChange.store,
+    ensureWatcher: async () => { ensureCalls += 1; return { ok: true, action: "rearmed" }; },
+  });
+  assert.deepEqual(other, { action: "skipped" });
+  assert.equal(ensureCalls, 0);
+
+  const failing = cardsStore({ lane });
+  const failed = await rearmShepherdWatcherAfterChange({
+    watcher: watcher({ state: "failed", exitCode: 3, lastLine: "change: check red" }),
+    sessionId: "leader-9",
+    store: failing.store,
+    ensureWatcher: async () => ({ ok: false, error: "watcher service refused" }),
+  });
+  assert.deepEqual(failed, { laneId: lane.id, action: "failed", error: "watcher service refused" });
+  assert.deepEqual(failing.records.map((r) => r.label), ["Shepherd watcher not re-armed"]);
+  assert.match(failing.records[0]!.content ?? "", /change: check red/u);
+  assert.match(failing.records[0]!.content ?? "", /watcher service refused/u);
+
+  const throwing = cardsStore({ lane });
+  const threw = await rearmShepherdWatcherAfterChange({
+    watcher: watcher({ state: "failed", exitCode: 3, lastLine: "change: check red" }),
+    sessionId: "leader-9",
+    store: throwing.store,
+    ensureWatcher: async () => { throw new Error("gh unavailable"); },
+  });
+  assert.deepEqual(threw, { laneId: lane.id, action: "failed", error: "gh unavailable" });
+  assert.deepEqual(throwing.records.map((r) => r.label), ["Shepherd watcher not re-armed"]);
 });

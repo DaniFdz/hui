@@ -135,10 +135,10 @@ import { sessionAtWork } from "./factory/work-state.ts";
 import { factoryLaneRoleOf, factoryLeaderSection, laneSpecPath } from "./factory/leader.ts";
 import { createLaneWorktree, inspectLaneWorktree, removeLaneWorktree } from "./factory/worktrees.ts";
 import { compileDraftSpec } from "./factory/draft-spec.ts";
-import { FactoryNotFoundError, isTerminalLaneStatus, type FactoryDecision } from "./factory/state-machine.ts";
+import { FactoryNotFoundError } from "./factory/state-machine.ts";
 import { DEFAULT_ARENA_RUBRIC, createFactoryArena, promptArenaCandidate } from "./factory/arena.ts";
 import type { ArenaCandidateBrief, ArenaCandidateReport, ArenaGitPort } from "./factory/arena.ts";
-import { dismissShepherdWatcher, ensureShepherdWatcher, laneWithPullRequest, onPullRequestClosed, onPullRequestMerged, shepherdAttentionOutcome, shepherdSettleOutcome, type ShepherdWatcherPort } from "./factory/shepherd.ts";
+import { dismissShepherdWatcher, ensureShepherdWatcher, laneWithPullRequest, onPullRequestClosed, onPullRequestMerged, rearmShepherdWatcherAfterChange, shepherdAttentionOutcome, shepherdSettleOutcome, withdrawStalePullRequestCards, type ShepherdWatcherPort } from "./factory/shepherd.ts";
 import { createGitHubPullRequestActions } from "./factory/github-actions.ts";
 import { collectFollowups } from "./factory/followups.ts";
 import type { Watcher } from "./api/watchers.ts";
@@ -1044,44 +1044,7 @@ async function withdrawFactoryPullRequestCards(watcher: Watcher): Promise<void> 
   if (outcome !== "closed" && attention === undefined) return;
   try {
     await whenFactoryPreviewEnabled(readHuiSettings, async () => {
-      const state = await factoryStore.read();
-      const lane = laneWithPullRequest(state, watcher.target);
-      if (lane === undefined) return;
-      const reason = outcome === "closed"
-        ? `Pull request ${watcher.target} closed without merging.`
-        : `Pull request ${watcher.target} needs attention: ${attention}`;
-      let dismissed: FactoryDecision[] = [];
-      let failure: string | undefined;
-      try {
-        const result = await factoryStore.supersedePullRequestCards({ laneId: lane.id, reason });
-        dismissed = result.dismissed;
-      } catch (error) {
-        failure = error instanceof Error ? error.message : String(error);
-      }
-      if (dismissed.length > 0) {
-        const cards = dismissed.map((each) => each.id).join(", ");
-        await factoryStore.recordArtifact({
-          laneId: lane.id,
-          kind: "note",
-          label: "Merge card withdrawn",
-          content: `${reason} Withdrew ${String(dismissed.length)} open GitHub action card${dismissed.length === 1 ? "" : "s"} (${cards}).`,
-        }).catch(() => undefined);
-      } else if (failure !== undefined) {
-        await factoryStore.recordArtifact({
-          laneId: lane.id,
-          kind: "note",
-          label: "Pull request cards not withdrawn",
-          content: `${reason} Its open GitHub action cards could not be withdrawn: ${failure}`,
-        }).catch(() => undefined);
-      }
-      if (outcome === "closed") {
-        await factoryStore.recordArtifact({
-          laneId: lane.id,
-          kind: "note",
-          label: "Pull request closed without merging",
-          content: `${reason} The lane stays open.`,
-        }).catch(() => undefined);
-      }
+      await withdrawStalePullRequestCards({ watcher, store: factoryStore });
     });
   } catch {
     // Preparation never stops the settle's delivery: the watcher service still announces the settle.
@@ -1113,25 +1076,12 @@ async function settleFactoryShepherd(watcher: Watcher, sessionId: string): Promi
       return;
     }
     // One change wake does not end the watch: re-arm the same pull request's watcher for a lane still in hand.
-    const latest = await factoryStore.read();
-    const current = latest.lanes.find((each) => each.id === lane.id);
-    if (current === undefined || isTerminalLaneStatus(current.status)) return;
-    const leaderSessionId = current.leaderSessionId ?? sessionId;
-    let error: string | undefined;
-    try {
-      const result = await factoryShepherd.ensureWatcher({ lane: current, sessionId: leaderSessionId, prUrl: watcher.target });
-      if (!result.ok) error = result.error;
-    } catch (caught) {
-      error = caught instanceof Error ? caught.message : String(caught);
-    }
-    if (error !== undefined) {
-      await factoryStore.recordArtifact({
-        laneId: current.id,
-        kind: "note",
-        label: "Shepherd watcher not re-armed",
-        content: `The pull request changed (${attention ?? "attention needed"}) and its shepherd watcher on ${watcher.target} was not re-armed: ${error}`,
-      }).catch(() => undefined);
-    }
+    await rearmShepherdWatcherAfterChange({
+      watcher,
+      sessionId,
+      store: factoryStore,
+      ensureWatcher: (input) => factoryShepherd.ensureWatcher(input),
+    });
   });
 }
 /** The Arena's git work: the lane's HEAD to cut candidates from, and landing a winner's diff in the lane checkout. */

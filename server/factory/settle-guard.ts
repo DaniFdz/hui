@@ -14,9 +14,10 @@
  * Core invariants:
  * - A leader is legitimately idle while any session in its lane tree is starting/running/waiting (including queued
  *   collected children) or any watcher in its tree is active, except that at the shepherd stage a running shepherd
- *   watcher alone does not suppress the leader's settle nudge, and a leader is not stuck while a session in its tree
- *   is still printing activity or while the guard's own last message to it is younger than the idle budget: a leader
- *   waiting on `agents_wait` for a working worker is working, not hung.
+ *   watcher alone does not suppress the leader's settle nudge; a watcher with another purpose still does, and a
+ *   leader is not stuck while a session in its tree is still printing activity or while the guard's own last
+ *   message to it is younger than the idle budget: a leader waiting on `agents_wait` for a working worker is
+ *   working, not hung.
  * - A node worker (fresh spawn or `verify` reused via `sessions_send`) that settles without calling a terminal tool
  *   and with nothing active in its own subtree receives exactly one nudge; a second settle wakes the Lane Leader to
  *   inspect the transcript and decide. Worker escalations and stalls never raise an operator card directly unless
@@ -49,6 +50,7 @@ import {
   type GuardTerminalKind,
 } from "./guard-store.ts";
 import { attemptOutputDir } from "./leader.ts";
+import { SHEPHERD_PURPOSE_PREFIX } from "./pull-request-url.ts";
 import { isTerminalLaneStatus, type FactoryLane } from "./state-machine.ts";
 import type { FactoryStore } from "./store.ts";
 import { sessionAtWork } from "./work-state.ts";
@@ -66,6 +68,10 @@ const STAND_DOWN_LINE = "If you already judged this attempt, end your turn; this
 const ACTIVE_SESSION_STATUSES = new Set<SessionStatus>(["starting", "running", "waiting"]);
 const ACTIVE_WATCHER_STATES = new Set<Watcher["state"]>(["running"]);
 const MAX_LINEAGE_DEPTH = 16;
+
+/** A watcher as the guard reads it: its state, and its purpose when the source records one. Production watchers
+ * always carry the purpose; test stubs may omit it, and an omitted purpose passes as a shepherd watcher. */
+type GuardWatcher = Pick<Watcher, "state"> & { purpose?: string };
 
 export type FactoryGuardTimers = {
   setInterval(fn: () => void, ms: number): unknown;
@@ -109,7 +115,7 @@ export type FactoryGuardDeps = {
   /** HUI's own stop of a live run, resolving once that run has ended; the safety net uses it to release a leader
    * stuck inside a command before handing it the stuck nudge. */
   stopRun?: (sessionId: string) => Promise<void>;
-  watchersOf?: (sessionId: string) => readonly Pick<Watcher, "state">[];
+  watchersOf?: (sessionId: string) => readonly GuardWatcher[];
   factoryDir?: string;
   idleBudgetMs?: number;
   safetyNetMs?: number;
@@ -371,7 +377,7 @@ function collectSubtree(rootId: string, childrenByParent: ReadonlyMap<string, Se
   return out;
 }
 
-function hasActiveWatcher(watchersOf: ((id: string) => readonly Pick<Watcher, "state">[]) | undefined, id: string): boolean {
+function hasActiveWatcher(watchersOf: ((id: string) => readonly GuardWatcher[]) | undefined, id: string): boolean {
   if (!watchersOf) return false;
   return watchersOf(id).some((w) => ACTIVE_WATCHER_STATES.has(w.state));
 }
@@ -771,6 +777,21 @@ export class FactoryGuard implements FactoryGuardPort {
       return true;
     }
     return false;
+  }
+
+  /** Whether every active watcher on `sessionId` or a descendant is a Factory shepherd watcher: its purpose starts
+   * with `SHEPHERD_PURPOSE_PREFIX`, or it carries no purpose (production watchers always carry one; test stubs may
+   * omit it). Any active watcher with another explicit purpose is ordinary work, not a shepherd wait. */
+  #hasOnlyShepherdWatchers(sessionId: string, childrenByParent: ReadonlyMap<string, SessionRecord[]>): boolean {
+    const watchersOf = this.#deps.watchersOf;
+    if (!watchersOf) return true;
+    for (const id of [sessionId, ...collectSubtree(sessionId, childrenByParent).map((child) => child.id)]) {
+      for (const watcher of watchersOf(id)) {
+        if (!ACTIVE_WATCHER_STATES.has(watcher.state)) continue;
+        if (watcher.purpose !== undefined && !watcher.purpose.startsWith(SHEPHERD_PURPOSE_PREFIX)) return false;
+      }
+    }
+    return true;
   }
 
   /** Whether `sessionId` has any active work below it (descendant at work by the shared rule, or an active watcher). */
@@ -1321,13 +1342,15 @@ export class FactoryGuard implements FactoryGuardPort {
     }
 
     // 3. Legitimately idle while worker, helper, Arena candidate, or shepherd watcher is running. At the shepherd
-    // stage a running watcher alone is the stage's normal state and cannot wake the leader for a settled turn, so a
-    // leader that ended with no verdict and no open decision still gets its ordinary settle nudge.
+    // stage only a running shepherd watcher is the stage's normal state and cannot wake the leader for a settled
+    // turn, so a leader that ended with no verdict and no open decision still gets its ordinary settle nudge; an
+    // active watcher with another purpose (an ordinary wait, e.g. for CI) remains active work and suppresses it.
     const activeWork = this.#hasActiveWork(leaderId, childrenByParent, doc);
     const shepherdWatcherOnly = activeWork &&
       isShepherdStage(lane, stageId) &&
       !state.decisions.some((decision) => decision.laneId === lane.id && decision.status === "open") &&
-      !this.#hasActiveDescendantWork(leaderId, childrenByParent, doc);
+      !this.#hasActiveDescendantWork(leaderId, childrenByParent, doc) &&
+      this.#hasOnlyShepherdWatchers(leaderId, childrenByParent);
     if (activeWork && !shepherdWatcherOnly) {
       await this.#deps.guardStore.update((d) => {
         d.lanes[lane.id] = { ...d.lanes[lane.id], lastActivityAt: nowMs };

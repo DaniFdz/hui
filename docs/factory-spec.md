@@ -232,10 +232,11 @@ lane's leader model owns only what needs a model.
   worker stopped by its timeout or by the operator's Stop reports that end and is an unexpected exit that wakes
   the leader once, never a nudge to the worker; and a late settle from an assignment the lane already cleared,
   worker or helper, wakes nobody. At the shepherd stage, with no open decision, a leader that ended its turn
-  with no verdict while only its shepherd watcher is running is treated as idle rather than busy: its first
-  settle delivers `leaderShepherdNudgeText`, and a second raises the deduped **`Lane stalled`** card whose detail
-  says only its shepherd watcher is running. An active child, worker or helper still suppresses that nudge, and
-  every other stage is unchanged.
+  with no verdict while only its shepherd watcher — a running watcher whose purpose starts with `Shepherd PR` —
+  is running is treated as idle rather than busy: its first settle delivers `leaderShepherdNudgeText`, and a
+  second raises the deduped **`Lane stalled`** card whose detail says only its shepherd watcher is running. An
+  active child, worker, helper or any other active watcher (one with another purpose, such as a wait for CI)
+  still suppresses that nudge, and every other stage is unchanged.
 ### The thin lane leader
 
 A lane's leader runs in its own Pi Durable conversation (`server/runtimes/durable*.ts`, `docs/api.md`
@@ -650,11 +651,12 @@ mirror writes the same root on the worker, and the `hui doctor` check (`cli/doct
   line to the watcher's log once per outage, and a complete readable answer resets the count. Any other exit
   settles nothing, so the lane keeps its watcher. Exit 0 settles as merged; exit 1 stops and dismisses the watcher
   and leaves the lane open for the operator, recorded as a `Pull request closed without merging` lane note. Exit 3
-  is one change wake, not the end of the watch: before the leader's watcher event is delivered the gateway
-  withdraws the lane's open GitHub-action cards through `supersedePullRequestCards` (each emitting
-  `decision.dismissed`, recorded as a `Merge card withdrawn` lane note), and after the wake it re-arms the same pull
-  request's watcher for a lane still in hand, sending no extra message (a failure is recorded as `Shepherd watcher
-  not re-armed`). A watcher recorded with a command an older build produced is replaced on ensure: stopped when
+  is one change wake, not the end of the watch: before the leader's watcher event is delivered the gateway's
+  `beforeReport` hook withdraws the lane's open GitHub-action cards through `supersedePullRequestCards` (each
+  emitting `decision.dismissed`, recorded as a `Merge card withdrawn` lane note), and its `onSettled` hook re-arms
+  the same pull request's watcher for a lane still in hand only once that event was delivered (a failed delivery
+  is retried on a later poll first), sending no extra message (a failure is recorded as `Shepherd watcher not
+  re-armed`). A watcher recorded with a command an older build produced is replaced on ensure: stopped when
   running, dismissed, and a fresh one started with the current command (its action is `replaced` with `replacedId`),
   and gateway start re-arms the watcher of every lane still in hand with a recorded pull request. It handles
   mechanical work itself — a rebase, a retry — and everything else goes to the leader, which decides whether shepherd
@@ -1382,7 +1384,7 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | `server/factory/arena.ts` | Tier 2: the gateway's candidate checkouts off the lane's `HEAD`, waiting for a candidate conversation to settle and committing each candidate's work, the hidden rubric, the per-criterion comparison, the proof a split card carries and removing the candidate checkouts when it settles | 2 |
 | `server/factory/shepherd.ts` | The `shepherd` glue: the generated `/bin/sh` poll command (exit 0 merges, exit 1 closes, exit 3 reports a one-line change needing attention after a fresh readable baseline, an unreadable answer never ends it), one detached HUI watcher per pull request re-armed when found dead, re-armed after one change wake, and replaced when recorded with an older command, dismissing it when the lane ends, and what a merge or a close does to the lane | 2 |
 | `server/factory/github-actions.ts` | The GitHub writes an answered card's option can name: the lane's pull request from its `pr` artifact, `gh pr ready` and `gh pr merge --squash --delete-branch` through an argument array, and what GitHub reports after the write | 2 |
-| `server/factory/pull-request-url.ts` | The one https GitHub pull request URL shape the Factory accepts — the shepherd watcher's and the GitHub writes' — and the `owner/repo#number` label a card or lane note shows for one | 2 |
+| `server/factory/pull-request-url.ts` | The one https GitHub pull request URL shape the Factory accepts — the shepherd watcher's and the GitHub writes' — the `owner/repo#number` label a card or lane note shows for one, and the shepherd purpose prefix | 2 |
 | `server/factory/followups.ts` | Collecting a lane's follow-ups from the manifests and the `suggest_task` store, the cross-lane aggregate, promote, dismiss, assign to a lane and start a lane from one | 2 |
 | `server/factory/draft-spec.ts` | Compiling one session's transcript into a draft spec with the utility model: the bounded prompt over `sessionDigest`, the normalized answer and the typed `DraftSpecError` | 2 |
 | `server/factory/worktrees.ts` | One git checkout per lane on a `factory/` branch, its read-only inspection, and removal that refuses work at risk unless forced, with `keepBranch` for a lane that opened no pull request | 2 |

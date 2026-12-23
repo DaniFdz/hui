@@ -27,9 +27,12 @@
  * a recorded exit keeps that outcome. An optional `beforeReport(watcher, sessionId)`
  * callback runs once per settle before the settle is announced to its conversation
  * (the same guards as the announcement; a failure is ignored so delivery still
- * happens), and an optional `onSettled(watcher, sessionId)` callback is told once per
- * settle beside that announcement (never for a running watcher, never twice for one
- * settle). An oversized log is trimmed in place on a poll. */
+ * happens), and a settle whose watcher changes, stops, is replaced or is disposed
+ * while that hook awaits is not announced. An optional `onSettled(watcher, sessionId)`
+ * callback is told once per settle only after its announcement was delivered (never
+ * for a running watcher, never twice for one settle): a delivery that fails is retried
+ * on a later poll before that callback runs. An oversized log is trimmed in place on a
+ * poll. */
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
@@ -876,8 +879,10 @@ export class WatcherService {
       // only one that stays dead tells its conversation.
       const revived = view.state === "dead" && record.keepRunning ? await this.#revive(record) : false;
       if (!revived) {
-        await this.#report(record, view);
-        if (this.#records.get(record.id) === record) this.#notifySettled(record, view);
+        const reported = await this.#report(record, view);
+        if (reported && this.#records.get(record.id) === record && (this.#versions.get(record.id) ?? 0) === version) {
+          this.#notifySettled(record, view);
+        }
       }
     }
     for (const sessionId of changed) this.#onChange(sessionId);
@@ -905,10 +910,14 @@ export class WatcherService {
   }
 
   /** Tells the conversation once that this watcher ended. HUI reports a settle it
-   * sees or finds, never one the operator caused, and retries a delivery that failed. */
-  async #report(record: WatcherRecord, view: Watcher): Promise<void> {
+   * sees or finds, never one the operator caused, and retries a delivery that failed.
+   * True means this settle may be announced to `onSettled`; a settle already reported
+   * (so only `onSettled` may be owed) also answers true. */
+  async #report(record: WatcherRecord, view: Watcher): Promise<boolean> {
     // A stop in progress must not wake a conversation on its way out.
-    if (this.#disposed || record.reportedAt || !REPORTED_STATES.has(view.state) || this.#records.get(record.id) !== record) return;
+    if (this.#disposed || !REPORTED_STATES.has(view.state) || this.#records.get(record.id) !== record) return false;
+    if (record.reportedAt) return true;
+    const version = this.#versions.get(record.id) ?? 0;
     const key = this.#settleKey(view);
     if (this.#prepared.get(record.id) !== key) {
       this.#prepared.set(record.id, key);
@@ -920,11 +929,13 @@ export class WatcherService {
         }
       }
     }
-    // The hook may have taken long enough for the watcher to be removed, stopped or disposed.
-    if (this.#disposed || record.reportedAt || this.#records.get(record.id) !== record) return;
-    if (!(await this.#deliver(record.sessionId, formatWatcherEvent(view)))) return;
+    // The hook may have taken long enough for the watcher to be removed, stopped, replaced or disposed:
+    // its settle is stale and neither delivered nor allowed to run `onSettled`.
+    if (this.#disposed || record.reportedAt || this.#records.get(record.id) !== record || (this.#versions.get(record.id) ?? 0) !== version) return false;
+    if (!(await this.#deliver(record.sessionId, formatWatcherEvent(view)))) return false;
     record.reportedAt = new Date(this.#now()).toISOString();
     await this.#write().catch(() => undefined);
+    return true;
   }
 
   /** Hands one event to the session that owns the watcher, waking it when it is

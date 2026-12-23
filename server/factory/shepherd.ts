@@ -43,16 +43,27 @@
  * or a close, whether a settle reports a change that needs attention (and what changed), and the lane whose recorded
  * `pr` artifact names the watcher's target. Only the three exit codes the command answers itself mean anything —
  * 0 is a merge, 1 is a close without merging, 3 is a change needing attention, and any other exit (an error, a kill,
- * an outage) settles nothing, so the lane keeps its watcher.
+ * an outage) settles nothing, so the lane keeps its watcher. `withdrawStalePullRequestCards` and
+ * `rearmShepherdWatcherAfterChange` are the lane-level effects the gateway's `beforeReport` and `onSettled` hooks
+ * delegate to (the gateway keeps the `labs.factory` gate), so tests can prove the card withdrawal and re-arm here.
  */
 import type { WorktreeRisk, WorktreeRow } from "../api/worktrees.ts";
 import type { Watcher, WatcherState } from "../api/watchers.ts";
 import { WATCHER_LIMITS } from "../agent-tools/watchers.ts";
 import { isMergedCleanupCandidate, riskAcknowledged } from "../git/worktrees.ts";
-import { isPullRequestUrl, pullRequestLabel } from "./pull-request-url.ts";
-import { CLOSE_GUARD_HEADLINE, FactoryNotFoundError, MERGED_CLEANUP_HEADLINE } from "./state-machine.ts";
-import type { FactoryDecision, FactoryLane, FactoryLaneWorktree, FactoryState, RaiseDecisionInput } from "./state-machine.ts";
-import type { FactoryLaneCloseResult, FactoryWorktreePort } from "./engine.ts";
+import { isPullRequestUrl, pullRequestLabel, SHEPHERD_PURPOSE_PREFIX } from "./pull-request-url.ts";
+import { CLOSE_GUARD_HEADLINE, FactoryNotFoundError, isTerminalLaneStatus, MERGED_CLEANUP_HEADLINE } from "./state-machine.ts";
+import type {
+  FactoryDecision,
+  FactoryLane,
+  FactoryLaneWorktree,
+  FactoryState,
+  RaiseDecisionInput,
+  RecordArtifactInput,
+  SupersedePullRequestCardsInput,
+  SupersededPullRequestCards,
+} from "./state-machine.ts";
+import type { FactoryLaneCloseResult, FactoryShepherdWatchResult, FactoryWorktreePort } from "./engine.ts";
 import type { FactoryLaneWorktreeInspection, FactoryLaneWorktreeRemoval, FactoryWorktreeRisk } from "./worktrees.ts";
 
 export { CLOSE_GUARD_HEADLINE, MERGED_CLEANUP_HEADLINE } from "./state-machine.ts";
@@ -65,15 +76,13 @@ export const SHEPHERD_UNREADABLE_LIMIT = 5;
 /** The exit code the command answers when the pull request changed in a way its lane's leader should see: a newly
  *  red check, a new review or comment, or a merge conflict with the base branch. */
 export const SHEPHERD_CHANGE_EXIT = 3;
-/** The watcher purpose every shepherd watcher's starts with, so the lane's own watcher is recognisable. */
-export const SHEPHERD_PURPOSE_PREFIX = "Shepherd PR";
 
 /** What the shepherd glue refuses as input: anything but an https GitHub pull request URL. */
 export class ShepherdInputError extends Error {
   override name = "ShepherdInputError";
 }
 
-export { isPullRequestUrl, pullRequestLabel } from "./pull-request-url.ts";
+export { isPullRequestUrl, pullRequestLabel, SHEPHERD_PURPOSE_PREFIX } from "./pull-request-url.ts";
 
 /** Whether a watcher is a Factory shepherd watcher, by the purpose prefix `ensureShepherdWatcher` writes. */
 export function isShepherdWatcher(watcher: Pick<Watcher, "purpose">): boolean {
@@ -647,4 +656,145 @@ export async function onPullRequestClosed(input: {
     dismissed: result.watchers.every((watcher) => watcher.dismissed),
     ...(reasons.length > 0 ? { reason: reasons.join("; ") } : {}),
   };
+}
+
+/** The lane-store calls `withdrawStalePullRequestCards` needs, kept to exactly the three the gateway's `beforeReport`
+ * hook used. */
+export type WithdrawStalePullRequestCardsStore = {
+  read(): Promise<Pick<FactoryState, "lanes" | "artifacts">>;
+  supersedePullRequestCards(input: SupersedePullRequestCardsInput): Promise<SupersededPullRequestCards>;
+  recordArtifact(input: RecordArtifactInput): Promise<unknown>;
+};
+
+/** What `withdrawStalePullRequestCards` did for a settled watcher: stale GitHub-action cards withdrawn, none to
+ *  withdraw, supersede refused, or nothing applicable. */
+export type WithdrawStalePullRequestCardsResult =
+  | { action: "ignored"; reason: "not-stale" | "no-lane" }
+  | {
+    action: "withdrawn" | "unchanged" | "failed";
+    laneId: string;
+    /** The reason recorded on the dismissed cards and lane notes. */
+    reason: string;
+    settle: "closed" | "changed";
+    attention?: string;
+    dismissed: FactoryDecision[];
+    error?: string;
+  };
+
+/**
+ * The lane-level `beforeReport` effect of a settled shepherd watcher: when the pull request closed without merging
+ * (exit 1) or changed (exit 3), withdraw the lane's open merge and mark-ready cards before the leader is told and
+ * record the same lane notes the gateway wrote — `Merge card withdrawn` for cards withdrawn,
+ * `Pull request cards not withdrawn` when supersede failed, and `Pull request closed without merging` for a close.
+ * A merge (exit 0), any other settle, or a watcher whose target names no stored lane does nothing. Never throws for
+ * a store rejection; the watcher service still announces the settle.
+ */
+export async function withdrawStalePullRequestCards(input: {
+  watcher: Pick<Watcher, "purpose" | "state" | "exitCode" | "lastLine" | "target">;
+  store: WithdrawStalePullRequestCardsStore;
+}): Promise<WithdrawStalePullRequestCardsResult> {
+  const { watcher, store } = input;
+  const outcome = shepherdSettleOutcome(watcher);
+  const attention = shepherdAttentionOutcome(watcher);
+  const closed = outcome === "closed";
+  if (!closed && attention === undefined) return { action: "ignored", reason: "not-stale" };
+  const lane = laneWithPullRequest(await store.read(), watcher.target);
+  if (lane === undefined) return { action: "ignored", reason: "no-lane" };
+  const reason = closed
+    ? `Pull request ${watcher.target} closed without merging.`
+    : `Pull request ${watcher.target} needs attention: ${attention}`;
+  let dismissed: FactoryDecision[] = [];
+  let failure: string | undefined;
+  try {
+    dismissed = (await store.supersedePullRequestCards({ laneId: lane.id, reason })).dismissed;
+  } catch (error) {
+    failure = messageOf(error);
+  }
+  if (dismissed.length > 0) {
+    const cards = dismissed.map((each) => each.id).join(", ");
+    await store.recordArtifact({
+      laneId: lane.id,
+      kind: "note",
+      label: "Merge card withdrawn",
+      content: `${reason} Withdrew ${String(dismissed.length)} open GitHub action card${dismissed.length === 1 ? "" : "s"} (${cards}).`,
+    }).catch(() => undefined);
+  } else if (failure !== undefined) {
+    await store.recordArtifact({
+      laneId: lane.id,
+      kind: "note",
+      label: "Pull request cards not withdrawn",
+      content: `${reason} Its open GitHub action cards could not be withdrawn: ${failure}`,
+    }).catch(() => undefined);
+  }
+  if (closed) {
+    await store.recordArtifact({
+      laneId: lane.id,
+      kind: "note",
+      label: "Pull request closed without merging",
+      content: `${reason} The lane stays open.`,
+    }).catch(() => undefined);
+  }
+  return {
+    action: failure !== undefined ? "failed" : dismissed.length > 0 ? "withdrawn" : "unchanged",
+    laneId: lane.id,
+    reason,
+    settle: closed ? "closed" : "changed",
+    ...(attention !== undefined ? { attention } : {}),
+    dismissed,
+    ...(failure !== undefined ? { error: failure } : {}),
+  };
+}
+
+/** The lane-store calls `rearmShepherdWatcherAfterChange` needs, kept to the two the gateway's re-arm branch used. */
+export type RearmShepherdWatcherStore = {
+  read(): Promise<Pick<FactoryState, "lanes" | "artifacts">>;
+  recordArtifact(input: RecordArtifactInput): Promise<unknown>;
+};
+
+/** What `rearmShepherdWatcherAfterChange` did: re-armed (or left a live watcher) on a lane still in hand, skipped, or
+ *  recorded why the watcher was not re-armed. */
+export type RearmShepherdWatcherResult = {
+  laneId?: string;
+  action?: "started" | "rearmed" | "replaced" | "left_alone" | "failed" | "skipped";
+  error?: string;
+};
+
+/**
+ * The lane-level `onSettled` effect of a shepherd watcher that reported a change (exit 3): re-arm the same pull
+ * request's watcher for a lane still in hand, using the lane's current leader session (falling back to the settling
+ * watcher's conversation when it names none). A lane that is missing or terminal, or a watcher that is not an exit-3
+ * change, does nothing. When ensuring the watcher fails (an error answer or a throw), records the
+ * `Shepherd watcher not re-armed` lane note and answers `action: "failed"` with the error; never throws.
+ */
+export async function rearmShepherdWatcherAfterChange(input: {
+  watcher: Pick<Watcher, "purpose" | "state" | "exitCode" | "lastLine" | "target">;
+  sessionId: string;
+  store: RearmShepherdWatcherStore;
+  ensureWatcher: (input: { lane: FactoryLane; sessionId: string; prUrl: string }) => Promise<FactoryShepherdWatchResult>;
+}): Promise<RearmShepherdWatcherResult> {
+  const attention = shepherdAttentionOutcome(input.watcher);
+  if (attention === undefined) return { action: "skipped" };
+  const lane = laneWithPullRequest(await input.store.read(), input.watcher.target);
+  if (lane === undefined) return { action: "skipped" };
+  if (isTerminalLaneStatus(lane.status)) return { laneId: lane.id, action: "skipped" };
+  const leaderSessionId = lane.leaderSessionId ?? input.sessionId;
+  let action: RearmShepherdWatcherResult["action"];
+  let error: string | undefined;
+  try {
+    const result = await input.ensureWatcher({ lane, sessionId: leaderSessionId, prUrl: input.watcher.target });
+    if (result.ok) action = result.action;
+    else error = result.error;
+  } catch (caught) {
+    error = messageOf(caught);
+  }
+  if (error !== undefined) {
+    await input.store.recordArtifact({
+      laneId: lane.id,
+      kind: "note",
+      label: "Shepherd watcher not re-armed",
+      content: `The pull request changed (${attention}) and its shepherd watcher on ${input.watcher.target} was not re-armed: ${error}`,
+    }).catch(() => undefined);
+    return { laneId: lane.id, action: "failed", error };
+  }
+  return { laneId: lane.id, action };
 }

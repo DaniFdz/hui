@@ -1373,3 +1373,116 @@ test("onSettled is told once per settle and never for a running or stopped watch
     { id: third.id, sessionId: "alpha", state: "done", exitCode: 0 },
   ]);
 });
+
+test("a failed delivery is retried before onSettled runs, and onSettled runs once when it succeeds", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "hui-watchers-settled-retry-"));
+  const delivered: Conversation[] = [];
+  let attempts = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const sessions = {
+    ensure: () => true,
+    booted: async () => {},
+    status: () => "idle",
+    prompt: async (sessionId: string, text: string) => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("runtime is booting");
+      await gate;
+      delivered.push({ sessionId, text, via: "prompt" });
+    },
+    steer: async () => {},
+    followUp: async () => {},
+  } as unknown as Pick<LiveSessions, "ensure" | "booted" | "status" | "prompt" | "steer" | "followUp">;
+  const readRegistry = async () => [{ id: "alpha" }] as never[];
+  let beforeCalls = 0;
+  const settled: Array<{ id: string; sessionId: string; state: string }> = [];
+  const service = new WatcherService({
+    file: join(dir, "watchers.json"), logDir: join(dir, "logs"), pollMs: 20,
+    sessions, readRegistry,
+    beforeReport: () => { beforeCalls += 1; },
+    onSettled: (watcher, sessionId) => { settled.push({ id: watcher.id, sessionId, state: watcher.state }); },
+  });
+  t.onTestFinished(async () => { await service.dispose(); await rm(dir, { recursive: true, force: true }); });
+  await service.initialize();
+  const watcher = await service.start("alpha", { purpose: "Retried", command: "printf 'ok\\n'" });
+  // The first delivery throws; the next poll retries and waits for the gate to release the successful delivery.
+  await waitFor(() => attempts >= 2);
+  assert.equal(beforeCalls, 1, "a failed delivery does not run beforeReport again");
+  assert.deepEqual(settled, [], "onSettled is not told while delivery keeps failing");
+  release();
+  await waitFor(() => settled.length >= 1);
+  assert.deepEqual(settled, [{ id: watcher.id, sessionId: "alpha", state: "done" }]);
+  assert.equal(delivered.length, 1);
+  // A later watcher's own settle proves the retried settle was announced to onSettled exactly once.
+  const later = await service.start("alpha", { purpose: "Later", command: "printf 'ok\\n'" });
+  await waitFor(() => settled.length >= 2);
+  assert.deepEqual(settled, [
+    { id: watcher.id, sessionId: "alpha", state: "done" },
+    { id: later.id, sessionId: "alpha", state: "done" },
+  ]);
+  assert.equal(attempts, 3, "two attempts for the retried settle and one for the later watcher");
+});
+
+test("a watcher replaced while beforeReport awaits does not deliver its stale settle or call onSettled", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "hui-watchers-before-report-stale-"));
+  const logDir = join(dir, "logs");
+  const delivered: Conversation[] = [];
+  const settled: string[] = [];
+  let next = 0;
+  let alive = 0;
+  let launch = 0;
+  let hookEntered = false;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const sessions = {
+    ensure: () => true,
+    booted: async () => {},
+    status: () => "idle",
+    prompt: async (sessionId: string, text: string) => { delivered.push({ sessionId, text, via: "prompt" }); },
+    steer: async () => {},
+    followUp: async () => {},
+  } as unknown as Pick<LiveSessions, "ensure" | "booted" | "status" | "prompt" | "steer" | "followUp">;
+  const readRegistry = async () => [{ id: "alpha" }] as never[];
+  const service = new WatcherService({
+    file: join(dir, "watchers.json"), logDir, pollMs: 20,
+    uuid: () => `w-${++next}`,
+    launch: () => { launch += 1; alive = 100 + launch; return alive; },
+    ownsProcess: async (pid) => pid === alive,
+    signalGroup: () => {},
+    sessions, readRegistry,
+    beforeReport: async (watcher) => {
+      if (watcher.id !== "w-1" || hookEntered) return;
+      hookEntered = true;
+      await gate;
+    },
+    onSettled: (watcher) => { settled.push(watcher.id); },
+  });
+  t.onTestFinished(async () => { await service.dispose(); await rm(dir, { recursive: true, force: true }); });
+  await service.initialize();
+  const first = await service.start("alpha", { purpose: "First settle", command: "true" });
+  assert.equal(first.id, "w-1");
+  await writeFile(join(logDir, "w-1.exit"), "0\n");
+  await waitFor(() => hookEntered);
+
+  // The watcher is restarted while beforeReport awaits: its old settle is stale.
+  alive = 0;
+  const restarted = await service.restart("alpha", first.id);
+  assert.equal(restarted.state, "running");
+  // A second watcher settles; its delivery is the observable point past the stale report.
+  const second = await service.start("alpha", { purpose: "Second settle", command: "true" });
+  await writeFile(join(logDir, `${second.id}.exit`), "0\n");
+  release();
+  await waitFor(() => settled.length >= 1);
+  assert.deepEqual(settled, [second.id], "the stale settle never reached onSettled");
+  assert.deepEqual(announced(delivered), [[second.id, "Second settle", "done"]]);
+
+  // A third watcher's settle proves a later poll still does not revive the stale settle.
+  const third = await service.start("alpha", { purpose: "Third settle", command: "true" });
+  await writeFile(join(logDir, `${third.id}.exit`), "0\n");
+  await waitFor(() => settled.length >= 2);
+  assert.deepEqual(settled, [second.id, third.id]);
+  assert.deepEqual(announced(delivered), [
+    [second.id, "Second settle", "done"],
+    [third.id, "Third settle", "done"],
+  ]);
+});
