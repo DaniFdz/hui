@@ -143,6 +143,18 @@ export type FactoryGuardPort = {
   clearLane(laneId: string): Promise<void>;
   clearAttempt(laneId: string, stageId: string, attempt: number): Promise<void>;
   noteActivity(laneId: string): Promise<void>;
+  /** The lane's engaged workers for the stage/attempt it last engaged, each with its recorded terminal kind when the
+   * worker's episode matches that engagement. */
+  attemptWork(laneId: string): Promise<{
+    stageId: string;
+    attempt: number;
+    workers: readonly { sessionId: string; terminal?: GuardTerminalKind }[];
+  } | undefined>;
+  /** Deliver the wake for an engaged worker's recorded `done` or `escalate` report to the lane's leader, even when that
+   * signal was already delivered before (resume after pause needs it judged). Answers whether it reached the leader. */
+  deliverReport(laneId: string, stageId: string, attempt: number): Promise<boolean>;
+  /** Point every undelivered leader-targeted signal of the lane at a replacement leader conversation. */
+  reassignLeader(laneId: string, sessionId: string): Promise<void>;
 };
 
 export type FactoryRunEnd = {
@@ -636,6 +648,84 @@ export class FactoryGuard implements FactoryGuardPort {
       const nowMs = this.#now().getTime();
       await this.#deps.guardStore.update((doc) => {
         doc.lanes[laneId] = { ...doc.lanes[laneId], lastActivityAt: nowMs };
+      });
+    });
+  }
+
+  async attemptWork(laneId: string): Promise<{
+    stageId: string;
+    attempt: number;
+    workers: readonly { sessionId: string; terminal?: GuardTerminalKind }[];
+  } | undefined> {
+    const doc = await this.#deps.guardStore.read();
+    const engagement = doc.engagements[laneId];
+    if (!engagement) return undefined;
+    const workers = Object.keys(engagement.workers).map((sessionId) => {
+      const episode = doc.sessions[sessionId];
+      const terminal = episode && episode.stageId === engagement.stageId && episode.attempt === engagement.attempt
+        ? episode.terminal?.kind
+        : undefined;
+      return { sessionId, ...(terminal !== undefined ? { terminal } : {}) };
+    });
+    return { stageId: engagement.stageId, attempt: engagement.attempt, workers };
+  }
+
+  async deliverReport(laneId: string, stageId: string, attempt: number): Promise<boolean> {
+    const chosen = await this.#serializeLane(laneId, async () => {
+      const doc = await this.#deps.guardStore.read();
+      const engagement = doc.engagements[laneId];
+      if (!engagement || engagement.stageId !== stageId || engagement.attempt !== attempt) return undefined;
+      let found: { workerId: string; terminal: NonNullable<GuardSessionState["terminal"]> } | undefined;
+      for (const workerId of Object.keys(engagement.workers)) {
+        const episode = doc.sessions[workerId];
+        if (!episode || episode.stageId !== stageId || episode.attempt !== attempt) continue;
+        const terminal = episode.terminal;
+        if (!terminal || (terminal.kind !== "done" && terminal.kind !== "escalate")) continue;
+        if (!found || terminal.at > found.terminal.at) found = { workerId, terminal };
+      }
+      if (!found) return undefined;
+      const picked = found;
+      const state = await this.#deps.store.read();
+      const lane = state.lanes.find((l) => l.id === laneId);
+      if (!lane || lane.leaderSessionId === undefined) return undefined;
+      const sigId = signalKey(laneId, picked.workerId, stageId, attempt, picked.terminal.runToken, picked.terminal.kind);
+      const nowIso = this.#now().toISOString();
+      const leaderSessionId = lane.leaderSessionId;
+      await this.#deps.guardStore.update((d) => {
+        const existing = d.signals[sigId];
+        if (!existing) {
+          d.signals[sigId] = {
+            id: sigId,
+            laneId,
+            sessionId: picked.workerId,
+            stageId,
+            attempt,
+            runToken: picked.terminal.runToken,
+            kind: picked.terminal.kind,
+            detail: picked.terminal.detail ?? {},
+            createdAt: nowIso,
+            target: { type: "leader", sessionId: leaderSessionId },
+          };
+        } else if (existing.target.type === "leader" && existing.target.sessionId !== leaderSessionId) {
+          existing.target = { type: "leader", sessionId: leaderSessionId };
+        }
+      });
+      const records = await this.#deps.registry();
+      const workerTitle = records.find((r) => r.id === picked.workerId)?.title || picked.workerId;
+      return { sigId, lane, workerTitle };
+    });
+    if (!chosen) return false;
+    return this.#deliverSignal(chosen.sigId, chosen.lane, chosen.workerTitle, { redeliver: true });
+  }
+
+  async reassignLeader(laneId: string, sessionId: string): Promise<void> {
+    await this.#serializeLane(laneId, async () => {
+      await this.#deps.guardStore.update((doc) => {
+        for (const signal of Object.values(doc.signals)) {
+          if (signal.laneId !== laneId || signal.delivery?.deliveredAt) continue;
+          if (signal.target.type !== "leader") continue;
+          signal.target = { type: "leader", sessionId };
+        }
       });
     });
   }
@@ -1265,11 +1355,17 @@ export class FactoryGuard implements FactoryGuardPort {
     );
   }
 
-  async #deliverSignal(sigId: string, lane: FactoryLane, workerTitle: string): Promise<void> {
+  async #deliverSignal(
+    sigId: string,
+    lane: FactoryLane,
+    workerTitle: string,
+    options: { redeliver?: boolean } = {},
+  ): Promise<boolean> {
     const doc = await this.#deps.guardStore.read();
     const signal = doc.signals[sigId];
-    if (!signal || signal.delivery?.deliveredAt) return;
-    if (signal.target.type !== "leader") return;
+    if (!signal) return false;
+    if (signal.delivery?.deliveredAt && !options.redeliver) return false;
+    if (signal.target.type !== "leader") return false;
 
     const outputDir = attemptOutputDir(this.#factoryDir, lane.id, signal.stageId, signal.attempt);
     let text: string;
@@ -1304,7 +1400,7 @@ export class FactoryGuard implements FactoryGuardPort {
         text = nodeExitedWakeText(lane, signal.stageId, signal.attempt, workerTitle, signal.sessionId, signal.kind);
         break;
       default:
-        return;
+        return false;
     }
 
     const messageId = signal.delivery?.messageId ?? randomUUID();
@@ -1321,6 +1417,7 @@ export class FactoryGuard implements FactoryGuardPort {
         const deliveredMs = this.#now().getTime();
         d.lanes[lane.id] = { ...(d.lanes[lane.id] ?? { lastActivityAt: deliveredMs }), lastDeliveredAt: deliveredMs };
       });
+      return true;
     } catch (error) {
       const errMsg = error instanceof Error ? error.message : String(error);
       await this.#deps.guardStore.update((d) => {
@@ -1339,6 +1436,7 @@ export class FactoryGuard implements FactoryGuardPort {
           if (s) s.delivery = { messageId, attempts, deliveredAt: this.#now().toISOString(), cardId, lastError: errMsg };
         });
       }
+      return false;
     }
   }
 

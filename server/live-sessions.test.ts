@@ -3758,3 +3758,15 @@ test("deleting a parent closes descendant runtimes and blocks stale child opens"
   closedTerminals.mockRestore();
   manager.disposeAll();
 });
+
+test("a session whose interrupted run was resumed at boot stays marked until the manager is disposed", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  const id = `boot-resumed-${crypto.randomUUID()}`;
+  assert.equal(manager.wasBootResumed(id), false);
+  manager.markBootResumed(id);
+  assert.equal(manager.wasBootResumed(id), true);
+  assert.equal(manager.wasBootResumed(`${id}-other`), false, "another session is not marked by it");
+  await manager.disposeAll();
+  assert.equal(manager.wasBootResumed(id), false, "disposal forgets the marks of the boot it described");
+});

@@ -2114,14 +2114,25 @@ not want. The document keeps the newest 100 pending drafts and the newest 100 se
 
 **A paused lane, and who leads it.** A lane's status is `queued`, `running`, `waiting_decision`, `blocked`, `paused`,
 `completed`, `failed` or `closed`. Pausing a `running` or `waiting_decision` lane sets `paused` and `pausedAt` and
-keeps its stage run and the card it waits on; resuming clears `pausedAt` and puts the lane back to `waiting_decision`
-while that card is still open and to `running` otherwise, re-entering its leader from the ledger with a fresh stage
-brief: the brief runs now when the leader conversation is idle and queues behind the run in flight when it is busy, and
-a brief no conversation would take is recorded as a `Stage brief not delivered` lane note while the resumed lane stays
-running; resuming a lane back to `running` whose pass already settled starts the stage's next attempt, a new `stageRuns`
-row with `stageVisits` one higher and `currentStageStartedAt` moved to it. Every lane records `leaderSessionId`, the Pi
-Durable conversation that leads it: it is the caller the validated tools compare against, the conversation a steer and
-a stage brief are delivered into and the session a takeover opens. Steering writes no lane state at all.
+keeps its stage run, the card it waits on and the settle guard's engagement of its workers, so a worker finishing
+while the lane is paused is recorded and judged on resume; resuming clears `pausedAt` and puts the lane back to
+`waiting_decision` while that card is still open and to `running` otherwise, re-entering its leader from the ledger.
+When the current attempt has an engaged worker, the leader is told what is true instead of receiving another delegate
+brief: a still-running worker means wait for its completion, a finished worker's report is delivered to be judged, and
+only with nothing in hand does the stage brief go out (running now when the leader conversation is idle and queuing
+behind the run in flight when it is busy). A brief no conversation would take is recorded as a `Stage brief not
+delivered` lane note while the resumed lane stays running; resuming a lane back to `running` whose pass already settled
+starts the stage's next attempt, a new `stageRuns` row with `stageVisits` one higher and `currentStageStartedAt` moved
+to it. Every lane records `leaderSessionId`, the Pi Durable conversation that leads it: it is the caller the validated
+tools compare against, the conversation a steer and a stage brief are delivered into and the session a takeover opens.
+A recorded leader conversation that no longer exists is treated as missing when the lane is entered (resume, an answered
+card or recovery): a new one is created automatically, recorded and given the message. Recovery replaces a missing
+leader the same way and raises a `Lane has no leader` card only when a new one cannot be created; it skips a leader
+whose own interrupted run the session layer resumed at boot, even after that run has finished and cleared the
+registry's `runStartedAt` marker. A lane whose current attempt has an engaged worker whose conversation still exists
+is left to that worker instead of the generic recovery prompt: recovery delivers its recorded `done` or `escalate`
+report to the leader, or a wait message naming the worker, and a report that does not reach the leader reports
+`reentry_failed` rather than falling back to that prompt. Steering writes no lane state at all.
 
 **The Factory's own sessions.** A lane's leader session (its record carries `factoryLane`), the worker subagents below
 it and General Chief's conversation (the one session record `factoryChief` marks) are the Factory page's: the session
@@ -2259,19 +2270,24 @@ lane.
 ### `POST /__hui/factory/lanes/:id/pause`
 
 Pause a lane: an empty body, or `{}`. A `running` or `waiting_decision` lane becomes `paused` with `pausedAt` saying
-when, keeping its stage run and the card it waits on; nothing else is started or prompted. Answers `{ lane, decisions,
-artifacts }` with the lane's full detail, exactly as `GET /__hui/factory/lanes/:id` returns it. 404 for an unknown
-lane; 409 when the lane is not pausable (a queued, blocked, paused or terminal one).
+when, keeping its stage run, the card it waits on and the settle guard's engagement of its workers (a worker finishing
+while paused is recorded); nothing else is started or prompted. Answers `{ lane, decisions, artifacts }` with the
+lane's full detail, exactly as `GET /__hui/factory/lanes/:id` returns it. 404 for an unknown lane; 409 when the lane is
+not pausable (a queued, blocked, paused or terminal one).
 
 ### `POST /__hui/factory/lanes/:id/resume`
 
 Resume a paused lane: an empty body, or `{}`. It goes back to `waiting_decision` while it still holds the card it waits
-on and to `running` otherwise, `pausedAt` is cleared, and a lane back at `running` re-enters its leader from the ledger:
-the fresh stage brief runs now when the leader conversation is idle and queues behind the run in flight when it is busy,
-and a brief no conversation would take is recorded as a `Stage brief not delivered` lane note rather than failing the
-resume. A lane resumed back to `running` whose pass already settled starts the stage's next attempt, so the brief names
-that attempt and its own output directory. Answers `{ lane, decisions, artifacts }`. 404 for an unknown lane; 409 when
-the lane is not paused, so a resume never restarts a lane that is already at work or finished.
+on and to `running` otherwise, `pausedAt` is cleared, and a lane back at `running` re-enters its leader from the ledger.
+An engaged worker of the current attempt makes the message state what is true: a still-running worker tells the leader
+to wait for its completion instead of spawning another, a finished worker's report is delivered to be judged, and
+nothing in hand sends the stage brief (running now when the leader conversation is idle and queuing behind the run in
+flight when it is busy); a brief no conversation would take is recorded as a `Stage brief not delivered` lane note
+rather than failing the resume. A leader conversation that no longer exists is replaced automatically and the message
+delivered to the new session. A lane resumed back to `running` whose pass already settled starts the stage's next
+attempt, so the brief names that attempt and its own output directory. Answers `{ lane, decisions, artifacts }`. 404
+for an unknown lane; 409 when the lane is not paused, so a resume never restarts a lane that is already at work or
+finished.
 
 ### `POST /__hui/factory/lanes/:id/steer`
 

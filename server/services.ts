@@ -874,6 +874,15 @@ const factorySessions: FactorySessionPort = {
   stopRun: async (sessionId) => {
     if (liveSessions.isLive(sessionId)) await liveSessions.stopRun(sessionId);
   },
+  // The registry's persisted run marker, or the mark the session layer leaves on every conversation whose run it
+  // resumed at boot, says this conversation's interrupted run is driven by the session layer itself after a gateway
+  // restart: recovery leaves it alone instead of double-driving it, even once that run has settled and cleared the
+  // marker.
+  resumesRun: async (sessionId) => {
+    const record = (await readRegistry()).find((each) => each.id === sessionId);
+    if (record === undefined) return false;
+    return record.runStartedAt !== undefined || liveSessions.wasBootResumed(sessionId);
+  },
 };
 
 const factoryGit: FactoryGitPort = {
