@@ -136,7 +136,7 @@ import { factoryLaneRoleOf, factoryLeaderSection, laneSpecPath } from "./factory
 import { createLaneWorktree, inspectLaneWorktree, removeLaneWorktree } from "./factory/worktrees.ts";
 import { compileDraftSpec } from "./factory/draft-spec.ts";
 import { FactoryNotFoundError } from "./factory/state-machine.ts";
-import { DEFAULT_ARENA_RUBRIC, createFactoryArena } from "./factory/arena.ts";
+import { DEFAULT_ARENA_RUBRIC, createFactoryArena, promptArenaCandidate } from "./factory/arena.ts";
 import type { ArenaCandidateBrief, ArenaCandidateReport, ArenaGitPort } from "./factory/arena.ts";
 import { dismissShepherdWatcher, ensureShepherdWatcher, laneWithPullRequest, onPullRequestClosed, onPullRequestMerged, shepherdSettleOutcome, type ShepherdWatcherPort } from "./factory/shepherd.ts";
 import { createGitHubPullRequestActions } from "./factory/github-actions.ts";
@@ -1056,10 +1056,11 @@ const factoryArenaGit: ArenaGitPort = {
     if (result.code !== 0) throw new Error(`git rev-parse HEAD failed: ${result.stderr.trim() || `exit ${result.code}`}`);
     return result.stdout.trim();
   },
+  commitAll: factoryGit.commitAll,
   apply: async ({ laneCwd, candidatePath, candidateBranch, base }) => {
     const diff = await runGit(candidatePath, ["diff", "--binary", `${base}..${candidateBranch}`]);
     if (diff.code !== 0) throw new Error(`git diff ${base}..${candidateBranch} failed: ${diff.stderr.trim() || `exit ${diff.code}`}`);
-    if (diff.stdout.trim() === "") return;
+    if (diff.stdout.trim() === "") return { changed: false };
     const patch = join(FACTORY_DIR, "runs", `arena-${randomUUID()}.patch`);
     await mkdir(dirname(patch), { recursive: true });
     await writeFile(patch, diff.stdout, { mode: 0o600 });
@@ -1069,6 +1070,7 @@ const factoryArenaGit: ArenaGitPort = {
     } finally {
       await rm(patch, { force: true }).catch(() => undefined);
     }
+    return { changed: true };
   },
 };
 
@@ -1083,32 +1085,6 @@ function firstJsonRecord(text: string): Record<string, unknown> | undefined {
   } catch {
     return undefined;
   }
-}
-
-/** Prompt a candidate conversation with its brief and wait for the settle that ends the turn; answers its reply. */
-async function promptArenaCandidate(sessionId: string, text: string, timeoutMs: number): Promise<string> {
-  let settle!: () => void;
-  let fail!: (error: Error) => void;
-  const done = new Promise<void>((resolve, reject) => { settle = resolve; fail = reject; });
-  done.catch(() => undefined);
-  const watched = liveSessions.watch(sessionId, (message) => {
-    if (message.kind === "event" && message.event.type === "settled") settle();
-    else if (message.kind === "status" && message.status === "error") fail(new Error("The Arena candidate's runtime failed."));
-    else if (message.kind === "closed") fail(new Error("The Arena candidate's runtime exited."));
-  });
-  const timer = setTimeout(() => fail(new Error("The Arena candidate did not finish in time.")), timeoutMs);
-  timer.unref();
-  try {
-    const status = liveSessions.status(sessionId);
-    if (status === "idle") await liveSessions.prompt(sessionId, text);
-    else if (status === "running" || status === "waiting") await liveSessions.followUp(sessionId, text);
-    else throw new Error(`The Arena candidate's conversation is ${status}, so it cannot take its brief.`);
-    await done;
-  } finally {
-    clearTimeout(timer);
-    watched.unsubscribe();
-  }
-  return lastAssistantOf(sessionId) ?? "";
 }
 
 /**
@@ -1169,7 +1145,13 @@ async function runArenaCandidate(input: ArenaCandidateBrief): Promise<ArenaCandi
     await updateRegistry((records) => records.map((current) => current.id === record.id ? { ...current, parentId: lane.leaderSessionId } : current));
   }
   await waitForSessionReady(record.id, 120_000);
-  const reply = await promptArenaCandidate(record.id, input.brief, 20 * 60_000);
+  const reply = await promptArenaCandidate({
+    status: (id) => liveSessions.status(id),
+    prompt: async (id, text) => { await liveSessions.prompt(id, text); },
+    followUp: async (id, text) => { await liveSessions.followUp(id, text); },
+    watch: (id, subscriber) => liveSessions.watch(id, subscriber),
+    transcript: (id) => liveSessions.transcript(id),
+  }, record.id, input.brief, 20 * 60_000);
   return gradeArenaCandidate(input, reply);
 }
 
