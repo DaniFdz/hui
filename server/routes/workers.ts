@@ -26,7 +26,7 @@ const ROUTE = /^\/__hui\/workers(?:\/([0-9a-f-]{36})(?:\/(connect|sync|disconnec
 
 type Deps = {
   service: WorkerService;
-  readRegistry(): Promise<SessionRecord[]>;
+  readRegistry(): Promise<readonly Readonly<SessionRecord>[]>;
 };
 
 export function createWorkerRoutes(deps: Deps) {

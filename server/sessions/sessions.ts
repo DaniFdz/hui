@@ -6,8 +6,8 @@
  *
  *   ~/.config/hui/sessions.json
  */
-import { constants } from "node:fs";
-import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { closeSync, constants, mkdirSync, openSync, statSync, writev, type BigIntStats } from "node:fs";
+import { copyFile, mkdir, readFile, rename } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 
@@ -403,6 +403,11 @@ function storedGoal(raw: unknown): SessionGoal | undefined {
   };
 }
 
+/** Records and groups already normalized, so a cache fill after a write reuses
+ * them and normalizes only what the batch changed. */
+const normalizedRecords = new WeakSet<object>();
+const normalizedGroups = new WeakSet<object>();
+
 /** Every field is checked, because the file is hand-editable and predates any
  * schema we might add. */
 function toRecord(raw: unknown): SessionRecord | undefined {
@@ -452,7 +457,7 @@ function toRecord(raw: unknown): SessionRecord | undefined {
   const progress = parseProgressCard(raw["progress"]);
   const investigation = toInvestigation(raw["investigation"]);
   const connectors = toConnectorOverrides(raw["connectors"]);
-  return {
+  const record: SessionRecord = {
     id,
     title: str(raw["title"]).trim() || id,
     group: str(raw["group"]).trim(),
@@ -491,6 +496,8 @@ function toRecord(raw: unknown): SessionRecord | undefined {
     updatedAt: str(raw["updatedAt"]),
     ...(source === "hui" ? { source } : {}),
   };
+  normalizedRecords.add(record);
+  return record;
 }
 
 /** Reads an investigation marker, dropping one whose target or range cannot be meant. */
@@ -570,12 +577,14 @@ function toGroupConfig(raw: unknown): SessionGroupConfig | undefined {
   if (autonomousMode !== undefined && typeof autonomousMode !== "string") return undefined;
   if (supervisorMode !== undefined && !isGroupSupervisorMode(supervisorMode)) return undefined;
   if (factory === null) return undefined;
-  return { label, ...(cwd ? { cwd } : {}),
+  const group: SessionGroupConfig = { label, ...(cwd ? { cwd } : {}),
     ...(workspaceMode ? { workspaceMode } : {}), ...(baseRef ? { baseRef } : {}),
     ...(worker ? { worker } : {}), ...(connectors ? { connectors } : {}),
     ...(autonomousMode !== undefined ? { autonomousMode: storedAutonomousMode(autonomousMode) } : {}),
     ...(supervisorMode ? { supervisorMode } : {}),
     ...(factory ? { factory } : {}) };
+  normalizedGroups.add(group);
+  return group;
 }
 
 function normalizeGroups(
@@ -592,17 +601,41 @@ function normalizeGroups(
   return [...byLabel.values()];
 }
 
-async function readRegistryState(): Promise<Registry> {
-  let source: string;
-  try {
-    source = await readFile(REGISTRY_FILE, "utf8");
-  } catch (error) {
-    if (isRecord(error) && error["code"] === "ENOENT") {
-      return { version: REGISTRY_VERSION, sessions: [], groups: [] };
-    }
-    throw new SessionRegistryError("HUI's session registry could not be read.", { cause: error });
-  }
+/** What identifies one version of the registry file on disk. */
+type FileIdentity = string;
 
+/** The identity of a path that does not exist yet. */
+const MISSING_FILE: FileIdentity = "missing";
+
+/**
+ * The validated registry last read or written by this process, paired with the
+ * identity of the file that produced it. `readRegistry`,
+ * `readSessionGroups` and `readSessionRegistry` return this snapshot as
+ * readonly arrays of readonly records and groups: it is shared between reads
+ * and is never mutated here.
+ */
+let registryCache: { identity: FileIdentity; registry: Registry } | null = null;
+
+function fileIdentity(stats: BigIntStats): FileIdentity {
+  return `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}`;
+}
+
+/**
+ * The identity probe runs synchronously: it is one constant-time metadata
+ * syscall on a local file, and a cached read should not wait on a threadpool
+ * round-trip for it. The file's bytes are still read asynchronously on a miss.
+ */
+function statIdentity(path: string): FileIdentity {
+  return fileIdentity(statSync(path, { bigint: true }));
+}
+
+function emptyRegistry(): Registry {
+  return { version: REGISTRY_VERSION, sessions: [], groups: [] };
+}
+
+/** Parses and validates a registry document into the normalized state every
+ * reader sees; every failure is a SessionRegistryError with its own message. */
+function parseRegistry(source: string): Registry {
   let parsed: unknown;
   try {
     parsed = JSON.parse(source);
@@ -621,14 +654,112 @@ async function readRegistryState(): Promise<Registry> {
     throw new SessionRegistryError("HUI's session registry contains an invalid group record.");
   }
   const sessions = records as SessionRecord[];
-  return {
-    version: REGISTRY_VERSION,
-    sessions,
-    groups: normalizeGroups(rawGroups as SessionGroupConfig[], sessions),
-  };
+  // Groups `toGroupConfig` built are tagged there. A group `normalizeGroups`
+  // synthesizes from a session's label is not validated yet: the write that
+  // caches it validates it as the reader would, so a label the reader refuses
+  // ("ungrouped") never reaches the cache through an unvalidated object.
+  const groups = normalizeGroups(rawGroups as SessionGroupConfig[], sessions);
+  return { version: REGISTRY_VERSION, sessions, groups };
 }
 
-export async function readRegistry(): Promise<SessionRecord[]> {
+/**
+ * The normalized state a reader sees after parsing the bytes just written,
+ * built from the in-memory registry without serializing or parsing it again:
+ * only records and groups this process has not already normalized go through
+ * their normalizer once. A record or group a reader would refuse leaves
+ * nothing cached, so the next read validates the file from disk as before.
+ */
+function normalizeRegistryForCache(registry: Registry): Registry | null {
+  const sessions: SessionRecord[] = [];
+  for (const session of registry.sessions) {
+    if (normalizedRecords.has(session)) {
+      sessions.push(session);
+      continue;
+    }
+    const normalized = toRecord(session);
+    if (normalized === undefined) return null;
+    sessions.push(normalized);
+  }
+  const groups: SessionGroupConfig[] = [];
+  for (const group of registry.groups) {
+    if (normalizedGroups.has(group)) {
+      groups.push(group);
+      continue;
+    }
+    const normalized = toGroupConfig(group);
+    if (normalized === undefined) return null;
+    groups.push(normalized);
+  }
+  // `normalizeGroups` can synthesize a group from a session's label; a
+  // synthetic group no normalizer has accepted yet is validated here, so a
+  // group a reader would refuse leaves nothing cached.
+  const normalizedGroupList: SessionGroupConfig[] = [];
+  for (const group of normalizeGroups(groups, sessions)) {
+    if (normalizedGroups.has(group)) {
+      normalizedGroupList.push(group);
+      continue;
+    }
+    const normalized = toGroupConfig(group);
+    if (normalized === undefined) return null;
+    normalizedGroupList.push(normalized);
+  }
+  return { version: REGISTRY_VERSION, sessions, groups: normalizedGroupList };
+}
+
+async function readRegistryState(): Promise<Registry> {
+  let before: FileIdentity;
+  try {
+    before = statIdentity(REGISTRY_FILE);
+  } catch (error) {
+    if (isRecord(error) && error["code"] === "ENOENT") {
+      const empty = emptyRegistry();
+      registryCache = { identity: MISSING_FILE, registry: empty };
+      return empty;
+    }
+    throw new SessionRegistryError("HUI's session registry could not be read.", { cause: error });
+  }
+  if (registryCache?.identity === before) {
+    return registryCache.registry;
+  }
+
+  let source: string;
+  try {
+    source = await readFile(REGISTRY_FILE, "utf8");
+  } catch (error) {
+    if (isRecord(error) && error["code"] === "ENOENT") {
+      const empty = emptyRegistry();
+      registryCache = { identity: MISSING_FILE, registry: empty };
+      return empty;
+    }
+    registryCache = null;
+    throw new SessionRegistryError("HUI's session registry could not be read.", { cause: error });
+  }
+
+  let registry: Registry;
+  try {
+    registry = parseRegistry(source);
+  } catch (error) {
+    registryCache = null;
+    throw error;
+  }
+  // Cache only when the file did not change while it was being read; another
+  // process may have replaced it between the first stat and the read, and the
+  // next read retries instead of trusting a mismatched identity.
+  let after: FileIdentity | null = null;
+  try {
+    after = statIdentity(REGISTRY_FILE);
+  } catch {
+    after = null;
+  }
+  if (after === before) {
+    registryCache = { identity: before, registry };
+  } else {
+    registryCache = null;
+  }
+  return registry;
+}
+
+export async function readRegistry(): Promise<readonly Readonly<SessionRecord>[]> {
   return (await readRegistryState()).sessions;
 }
 
@@ -648,13 +779,13 @@ export function isBackgroundSession(record: Pick<SessionRecord, "parentId" | "bo
   return Boolean(record?.parentId || record?.bot || record?.factoryLane !== undefined);
 }
 
-export async function readSessionGroups(): Promise<SessionGroupConfig[]> {
+export async function readSessionGroups(): Promise<readonly Readonly<SessionGroupConfig>[]> {
   return (await readRegistryState()).groups;
 }
 
 export async function readSessionRegistry(): Promise<{
-  sessions: SessionRecord[];
-  groups: SessionGroupConfig[];
+  sessions: readonly Readonly<SessionRecord>[];
+  groups: readonly Readonly<SessionGroupConfig>[];
 }> {
   const registry = await readRegistryState();
   return { sessions: registry.sessions, groups: registry.groups };
@@ -668,23 +799,228 @@ export function sessionRegistryWrites(): number {
   return writes;
 }
 
+const REGISTRY_INDENT = "    ";
+const EMPTY_JSON_ARRAY = Buffer.from("[]", "utf8");
+const ARRAY_OPEN = Buffer.from("[\n", "utf8");
+const ARRAY_CLOSE = Buffer.from("\n  ]", "utf8");
+const ITEM_SEPARATOR = Buffer.from(",\n", "utf8");
+const GROUPS_PREFIX = Buffer.from(",\n  \"groups\": ", "utf8");
+const REGISTRY_SUFFIX = Buffer.from("\n}\n", "utf8");
+const MAX_WRITE_BUFFERS = 256;
+/** Records or groups per cached render chunk. */
+const REGISTRY_CHUNK_ITEMS = 64;
+
+type RegistryChunk = {
+  items: readonly unknown[];
+  buffer: Buffer;
+};
+
+/** Contiguous rendered chunks of the sessions and groups arrays. Records and
+ * groups are read-only, so a chunk whose object references are unchanged is
+ * reused instead of serializing its items again. */
+const sessionChunks: RegistryChunk[] = [];
+const groupChunks: RegistryChunk[] = [];
+
+function renderFragment(value: unknown): Buffer {
+  const pretty = JSON.stringify(value, null, 2) ?? "null";
+  return Buffer.from(
+    `${REGISTRY_INDENT}${pretty.replaceAll("\n", `\n${REGISTRY_INDENT}`)}`,
+    "utf8",
+  );
+}
+
+function renderChunk(items: readonly unknown[]): Buffer {
+  const fragments: Buffer[] = [];
+  for (let index = 0; index < items.length; index += 1) {
+    if (index > 0) fragments.push(ITEM_SEPARATOR);
+    fragments.push(renderFragment(items[index]));
+  }
+  return Buffer.concat(fragments);
+}
+
+function chunkMatches(
+  cached: readonly unknown[],
+  items: readonly unknown[],
+  start: number,
+  end: number,
+): boolean {
+  if (cached.length !== end - start) return false;
+  for (let index = 0; index < cached.length; index += 1) {
+    if (cached[index] !== items[start + index]) return false;
+  }
+  return true;
+}
+
+function renderedChunks(cache: RegistryChunk[], items: readonly unknown[]): Buffer[] {
+  const buffers: Buffer[] = [];
+  let chunkIndex = 0;
+  for (let start = 0; start < items.length; start += REGISTRY_CHUNK_ITEMS) {
+    const end = Math.min(start + REGISTRY_CHUNK_ITEMS, items.length);
+    const cached = cache[chunkIndex];
+    if (cached !== undefined && chunkMatches(cached.items, items, start, end)) {
+      buffers.push(cached.buffer);
+    } else {
+      const slice = items.slice(start, end);
+      const buffer = renderChunk(slice);
+      cache[chunkIndex] = { items: slice, buffer };
+      buffers.push(buffer);
+    }
+    chunkIndex += 1;
+  }
+  if (cache.length > chunkIndex) cache.length = chunkIndex;
+  return buffers;
+}
+
+function appendRegistryArray(
+  chunks: Buffer[],
+  cache: RegistryChunk[],
+  items: readonly unknown[],
+): void {
+  if (items.length === 0) {
+    cache.length = 0;
+    chunks.push(EMPTY_JSON_ARRAY);
+    return;
+  }
+  chunks.push(ARRAY_OPEN);
+  const rendered = renderedChunks(cache, items);
+  for (let index = 0; index < rendered.length; index += 1) {
+    if (index > 0) chunks.push(ITEM_SEPARATOR);
+    chunks.push(rendered[index]!);
+  }
+  chunks.push(ARRAY_CLOSE);
+}
+
+/** The document's bytes in the exact order and indentation `JSON.stringify(document, null, 2)`
+ * produces with a trailing newline: `{ version, sessions, groups }` in that key order. */
+function registryChunks(registry: Registry): Buffer[] {
+  const chunks: Buffer[] = [
+    Buffer.from(`{\n  "version": ${JSON.stringify(registry.version)},\n  "sessions": `, "utf8"),
+  ];
+  appendRegistryArray(chunks, sessionChunks, registry.sessions);
+  chunks.push(GROUPS_PREFIX);
+  appendRegistryArray(chunks, groupChunks, registry.groups);
+  chunks.push(REGISTRY_SUFFIX);
+  return chunks;
+}
+
+function writevAsync(fd: number, buffers: Buffer[], position: number): Promise<number> {
+  return new Promise((resolve, reject) => {
+    writev(fd, buffers, position, (error, bytesWritten) => {
+      if (error) reject(error);
+      else resolve(bytesWritten);
+    });
+  });
+}
+
+/** Writes every buffer in order, handling partial writes, with bounded writev batches. */
+async function writeBuffers(fd: number, buffers: readonly Buffer[]): Promise<void> {
+  let index = 0;
+  let offset = 0;
+  let position = 0;
+  for (;;) {
+    while (index < buffers.length && offset >= buffers[index]!.length) {
+      index += 1;
+      offset = 0;
+    }
+    if (index >= buffers.length) return;
+    const batch: Buffer[] = [];
+    let cursor = index;
+    let cursorOffset = offset;
+    while (cursor < buffers.length && batch.length < MAX_WRITE_BUFFERS) {
+      const buffer = buffers[cursor]!;
+      if (cursorOffset < buffer.length) {
+        batch.push(cursorOffset === 0 ? buffer : buffer.subarray(cursorOffset));
+        cursorOffset = 0;
+      }
+      cursor += 1;
+    }
+    if (batch.length === 0) return;
+    const bytesWritten = await writevAsync(fd, batch, position);
+    if (bytesWritten <= 0) {
+      throw new Error("HUI's registry write made no progress.");
+    }
+    position += bytesWritten;
+    let remaining = bytesWritten;
+    while (remaining > 0) {
+      while (index < buffers.length && offset >= buffers[index]!.length) {
+        index += 1;
+        offset = 0;
+      }
+      if (index >= buffers.length) {
+        remaining = 0;
+        break;
+      }
+      const available = buffers[index]!.length - offset;
+      if (remaining < available) {
+        offset += remaining;
+        remaining = 0;
+      } else {
+        remaining -= available;
+        index += 1;
+        offset = 0;
+      }
+    }
+  }
+}
+
+/**
+ * Writes buffers to one new uniquely named temporary file beside the registry
+ * and renames it over `REGISTRY_FILE` in one atomic step, so a crash mid-write
+ * cannot leave a truncated registry behind. The committed path always names
+ * either the previous complete document or the new complete one. Returns the
+ * identity the renamed file has when the write succeeded: the temporary is
+ * statted before the rename, which preserves dev, ino, size and mtimeNs, so
+ * the destination needs no additional stat afterwards.
+ */
+async function writeRegistryBuffers(buffers: readonly Buffer[]): Promise<FileIdentity | null> {
+  mkdirSync(dirname(REGISTRY_FILE), { recursive: true });
+  const temporary = `${REGISTRY_FILE}.${process.pid}-${randomUUID().slice(0, 8)}.tmp`;
+  const fd = openSync(temporary, "w");
+  try {
+    await writeBuffers(fd, buffers);
+  } finally {
+    closeSync(fd);
+  }
+  let written: BigIntStats | null = null;
+  try {
+    written = statSync(temporary, { bigint: true });
+  } catch {
+    // The write still stands without the temporary identity; the caller
+    // leaves the cache invalid so the next read reloads from disk.
+  }
+  await rename(temporary, REGISTRY_FILE);
+  if (written === null) return null;
+  return fileIdentity(written);
+}
+
 /**
  * Writes the registry file's document through a temporary file and a rename, so a crash mid-write cannot leave a
  * truncated registry behind. `hui doctor --fix` uses it to rewrite the file's raw records.
  */
 export async function writeRegistryDocument(document: unknown): Promise<void> {
-  await mkdir(dirname(REGISTRY_FILE), { recursive: true });
-  // A unique temporary name: two writers (a boot racing a rename, or two HUI
-  // instances) must not clobber each other and fail the rename.
-  const temporary = `${REGISTRY_FILE}.${process.pid}-${randomUUID().slice(0, 8)}.tmp`;
-  await writeFile(temporary, `${JSON.stringify(document, null, 2)}\n`, "utf8");
-  await rename(temporary, REGISTRY_FILE);
+  const source = `${JSON.stringify(document, null, 2)}\n`;
+  await writeRegistryBuffers([Buffer.from(source, "utf8")]);
+  // A raw doctor document may be unnormalized: never cache it, let the next read validate from disk.
+  registryCache = null;
 }
 
 async function writeRegistryState(registry: Registry): Promise<void> {
   try {
-    await writeRegistryDocument(registry);
+    const identity = await writeRegistryBuffers(registryChunks(registry));
     writes += 1;
+    // Only after the rename succeeded, so no read can see uncommitted state.
+    // Cache what a reader will parse from the bytes just written, not the raw
+    // working object: a record field the reader normalizes away must not
+    // survive in the cache.
+    let validated: Registry | null = null;
+    if (identity !== null) {
+      try {
+        validated = normalizeRegistryForCache(registry);
+      } catch {
+        validated = null;
+      }
+    }
+    registryCache = validated === null || identity === null ? null : { identity, registry: validated };
   } catch (error) {
     throw new SessionRegistryError("HUI's session registry could not be written.", {
       cause: error,
@@ -712,38 +1048,133 @@ export async function writeRegistry(sessions: readonly SessionRecord[]): Promise
 /**
  * Serialises every in-process read/modify/write of the registry.
  *
- * A unique temporary filename prevents two writes from clobbering the same
- * temp file, but it does not prevent a slower writer from replacing a newer
- * snapshot. Session boot, rename and prompt activity can all write at once, so
- * callers that mutate existing state must use this function rather than pair
- * `readRegistry` and `writeRegistry` themselves.
+ * A unique temporary filename keeps two processes from clobbering the same
+ * temporary file, but it does not prevent a slower writer from replacing a
+ * newer snapshot. Session boot, rename and prompt activity can all
+ * write at once, so callers that mutate existing state must use this function
+ * rather than pair `readRegistry` and `writeRegistry` themselves.
+ *
+ * Mutations that pile up while one write is in flight — or are enqueued in the
+ * same turn before the drain starts — are applied in order to one working
+ * snapshot and committed by a single atomic write. Every caller is answered
+ * only after the write carrying its change has succeeded.
  */
-let registryMutation = Promise.resolve();
+type PendingRegistryMutation =
+  | {
+    kind: "sessions";
+    mutate: (sessions: readonly SessionRecord[]) => readonly SessionRecord[];
+    resolve: (sessions: SessionRecord[]) => void;
+    reject: (error: unknown) => void;
+  }
+  | {
+    kind: "state";
+    mutate: (registry: Readonly<Registry>) => Registry;
+    resolve: (registry: Registry) => void;
+    reject: (error: unknown) => void;
+  };
+
+let pendingMutations: PendingRegistryMutation[] = [];
+let registryDrain: Promise<void> | null = null;
 
 /** Registry writes enqueued in this process. A settle compares it across its wait:
  * a write that joined the queue while it waited has to be waited for too. */
 let registryEnqueues = 0;
 
+function enqueueMutation(mutation: PendingRegistryMutation): void {
+  pendingMutations.push(mutation);
+  registryEnqueues += 1;
+  // Start the drain in a microtask so mutations issued in the same turn (for
+  // example one Promise.all) land in the first shared write.
+  if (!registryDrain) {
+    registryDrain = Promise.resolve().then(drainRegistryMutations);
+  }
+}
+
+async function drainRegistryMutations(): Promise<void> {
+  try {
+    while (pendingMutations.length > 0) {
+      const batch = pendingMutations.splice(0);
+      try {
+        await commitRegistryBatch(batch);
+      } catch (error) {
+        // An unexpected failure outside the batch's own write handling rejects
+        // that batch, keeps the last committed cache, and leaves later
+        // mutations to drain.
+        for (const mutation of batch) mutation.reject(error);
+      }
+    }
+  } finally {
+    // No await between the loop leaving and here: a new mutation either joined
+    // the next batch above or sees `registryDrain` null and starts a new drain.
+    registryDrain = null;
+  }
+}
+
+async function commitRegistryBatch(batch: PendingRegistryMutation[]): Promise<void> {
+  let current: Registry;
+  try {
+    current = await readRegistryState();
+  } catch (error) {
+    for (const mutation of batch) mutation.reject(error);
+    return;
+  }
+  // A copy the mutators cannot reach the cached committed state through; the
+  // cache swaps to `working` only after the rename succeeds.
+  let working: Registry = {
+    version: REGISTRY_VERSION,
+    sessions: [...current.sessions],
+    groups: [...current.groups],
+  };
+  const accepted: Array<{ resolve: () => void; reject: (error: unknown) => void }> = [];
+  for (const mutation of batch) {
+    try {
+      if (mutation.kind === "sessions") {
+        const next = [...mutation.mutate([...working.sessions])];
+        working = {
+          version: REGISTRY_VERSION,
+          sessions: next,
+          groups: normalizeGroups(working.groups, next),
+        };
+        accepted.push({ resolve: () => mutation.resolve(next), reject: mutation.reject });
+      } else {
+        const input: Registry = {
+          version: REGISTRY_VERSION,
+          sessions: [...working.sessions],
+          groups: [...working.groups],
+        };
+        const next = mutation.mutate(input);
+        const normalized: Registry = {
+          version: REGISTRY_VERSION,
+          sessions: [...next.sessions],
+          groups: normalizeGroups(next.groups, next.sessions),
+        };
+        working = normalized;
+        accepted.push({ resolve: () => mutation.resolve(normalized), reject: mutation.reject });
+      }
+    } catch (error) {
+      // A refused mutation rejects only its own caller and leaves `working` at
+      // the last good state for the mutations queued after it.
+      mutation.reject(error);
+    }
+  }
+  if (accepted.length === 0) return;
+  try {
+    await writeRegistryState(working);
+  } catch (error) {
+    // Every change in the batch is uncommitted: reject them all and leave the
+    // cache at the last committed state so later mutations retry from it.
+    for (const { reject } of accepted) reject(error);
+    return;
+  }
+  for (const { resolve } of accepted) resolve();
+}
+
 export function updateRegistry(
   mutate: (sessions: readonly SessionRecord[]) => readonly SessionRecord[],
 ): Promise<SessionRecord[]> {
-  const operation = registryMutation.then(async () => {
-    const current = await readRegistryState();
-    const next = [...mutate(current.sessions)];
-    await writeRegistryState({
-      version: REGISTRY_VERSION,
-      sessions: next,
-      groups: normalizeGroups(current.groups, next),
-    });
-    return next;
+  return new Promise<SessionRecord[]>((resolve, reject) => {
+    enqueueMutation({ kind: "sessions", mutate, resolve, reject });
   });
-  // A failed mutation must not poison the queue for all later requests.
-  registryMutation = operation.then(
-    () => undefined,
-    () => undefined,
-  );
-  registryEnqueues += 1;
-  return operation;
 }
 
 /**
@@ -759,7 +1190,10 @@ export function updateRegistry(
 export async function settleRegistryWrites(): Promise<void> {
   let enqueued = registryEnqueues;
   for (;;) {
-    await registryMutation;
+    // Always yield before looking: with no drain in flight the queue is idle
+    // right now, and a caller that enqueues in this same turn (after calling
+    // settle) must not have its write slip past this wait.
+    await (registryDrain ?? Promise.resolve());
     if (registryEnqueues === enqueued) return;
     enqueued = registryEnqueues;
   }
@@ -768,23 +1202,9 @@ export async function settleRegistryWrites(): Promise<void> {
 function updateRegistryState(
   mutate: (registry: Readonly<Registry>) => Registry,
 ): Promise<Registry> {
-  const operation = registryMutation.then(async () => {
-    const current = await readRegistryState();
-    const next = mutate(current);
-    const normalized = {
-      version: REGISTRY_VERSION,
-      sessions: [...next.sessions],
-      groups: normalizeGroups(next.groups, next.sessions),
-    };
-    await writeRegistryState(normalized);
-    return normalized;
+  return new Promise<Registry>((resolve, reject) => {
+    enqueueMutation({ kind: "state", mutate, resolve, reject });
   });
-  registryMutation = operation.then(
-    () => undefined,
-    () => undefined,
-  );
-  registryEnqueues += 1;
-  return operation;
 }
 
 /** Creates the group together with its New session defaults in one registry

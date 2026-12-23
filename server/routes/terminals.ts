@@ -14,7 +14,7 @@ import { terminals, TerminalError } from "../terminals/terminals.ts";
 
 const TERMINAL_ROUTE = /^\/__hui\/sessions\/([^/]+)\/terminals(?:\/([^/]+))?(?:\/(connect))?$/u;
 
-export function createTerminalRoutes(deps: { readRegistry(): Promise<SessionRecord[]>; workers: { get(id: string): Promise<{ command: string[] }> } }) {
+export function createTerminalRoutes(deps: { readRegistry(): Promise<readonly Readonly<SessionRecord>[]>; workers: { get(id: string): Promise<{ command: string[] }> } }) {
   async function handle(request: RouteRequest): Promise<JsonResult | undefined> {
     const terminalRoute = request.path.match(TERMINAL_ROUTE);
     if (!terminalRoute) return undefined;

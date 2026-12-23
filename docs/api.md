@@ -2635,11 +2635,32 @@ while Settings → Labs holds `labs.factory` off, every `/__hui/factory/…` req
 | `~/.hui/factory/memory/<repo>.md` | HUI | One repository's distilled project memory, keyed by the repository's identity: a `<!-- repo: … -->` header then one `- [<id8>] <text> (YYYY-MM-DD)` line per entry, mode 0600, atomic rename, at most 16384 bytes with the oldest entries dropped first. Written only from the `memory_notes` an accepted node manifest carries. See [Software Factory](#software-factory). |
 | `~/.hui/factory/runs/chief.json` | HUI | General Chief's conversation record `{ sessionId, createdAt, updatedAt, memoryEnabled? }`, mode 0600, atomic rename; `memoryEnabled` records that OptChat was turned on for the conversation so a failed enable is retried by the next `POST /__hui/factory/chief`. See [Software Factory](#software-factory). |
 
-Registry mutations are serialized inside the gateway and written with an
-atomic rename. This prevents a boot-time `piSessionFile` save, a rename and a
+Registry mutations are serialized inside the gateway and written through one
+fresh unique temporary file beside `sessions.json` followed by a single atomic
+rename. Mutations already waiting while one write is in flight, or enqueued in
+the same turn, are applied in order to one working snapshot and committed by a
+single write; each caller is answered only after the write carrying its change
+is on disk. A mutation that throws rejects only its own caller, leaving the
+batch's other changes and the queue working, while a failed physical write
+rejects that batch and leaves the last committed state for the next retry. This prevents a boot-time `piSessionFile` save, a rename and a
 prompt timestamp update from replacing one another with stale snapshots. Group
 catalog/default mutations use the same queue and registry write, so a group
 rename cannot split its catalog entry from its member sessions.
+
+Registry reads reuse the last validated readonly snapshot in memory while the
+file's identity (`dev`, `ino`, `size`, `mtimeNs`) from `stat` is unchanged, so
+an unchanged `sessions.json` is not read or parsed again; the shared snapshot
+is readonly so readers never mutate it. A missing file
+reads as the empty registry and may be cached as missing; an external rewrite,
+replacement or deletion changes the identity and forces a fresh read, and a
+file that changes during the read is not cached. A parse or validation failure
+is never cached and keeps its `SessionRegistryError`. Writes swap the cache only
+after their atomic rename succeeds, so a pending or failed write never appears
+in a read. Writes emit the exact pretty-printed registry bytes from cached
+per-chunk array fragments, reusing a chunk whose records or groups are
+unchanged. `writeRegistryDocument` (used by `hui doctor --fix`) invalidates the
+cache instead of caching a raw document, and the next read validates it from
+disk.
 
 ## PI session coordination tools
 

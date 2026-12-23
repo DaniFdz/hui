@@ -1445,6 +1445,15 @@ Every path below is relative to the state root `FACTORY_DIR` (`~/.hui/factory`, 
   through a temporary file and a rename, exactly as `server/coordination/store.ts` documents, so a crash
   mid-write cannot leave half a document. Gateway start reads it and reconciles it with the worktrees and the
   Durable conversations that exist.
+- **The session registry reads cheaply and commits waiting writes together.** `~/.config/hui/sessions.json` is
+  owned by `server/sessions/sessions.ts`. A read reuses its validated readonly cached snapshot while the file's
+  identity (`dev`, `ino`, `size`, `mtimeNs`) is unchanged; an external rewrite or deletion invalidates it, and a
+  parse or validation failure is never cached. Registry mutations share one queue: changes waiting behind a write
+  (or enqueued in the same turn) apply in order to one working snapshot and commit through one fresh unique
+  temporary file and a single atomic rename, and each caller is answered only after that write is on disk.
+  Writes emit the exact pretty-printed bytes from cached per-chunk array fragments, reusing unchanged chunks. A
+  throwing mutator rejects only its own caller, and a failed write rejects its batch while leaving the last
+  committed state and the queue working for the next retry.
 - **State an upgrade leaves behind is a doctor check.** `cli/doctor-factory.ts`, registered in `doctorChecks`
   (`cli/doctor.ts`), reports what a build cannot read or reconcile: a `factory.json` it cannot parse or does not know
   the version of, a decision still stored in the previous format, a lane still in hand (`queued`, `running`,

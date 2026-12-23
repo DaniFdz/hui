@@ -83,7 +83,7 @@ export function createBrowserRoutes(deps: {
   managedBrowser: ManagedBrowser;
   secrets: SiteSecrets;
   browserStatus(): Promise<BrowserStatus>;
-  readRegistry(): Promise<SessionRecord[]>;
+  readRegistry(): Promise<readonly Readonly<SessionRecord>[]>;
 }) {
   async function connect(request: RouteRequest): Promise<JsonResult | undefined> {
     const browserViewRoute = request.path.match(BROWSER_VIEW_ROUTE);

@@ -37,7 +37,7 @@ export function parseWorktreeRemoval(body: unknown): { paths: string[]; mode: "s
   return { paths: [...new Set(paths as string[])], mode, acknowledged: acknowledged as WorktreeRisk[] };
 }
 
-export function createWorktreeRoutes(deps: { worktreeService: WorktreeService; readRegistry(): Promise<SessionRecord[]> }) {
+export function createWorktreeRoutes(deps: { worktreeService: WorktreeService; readRegistry(): Promise<readonly Readonly<SessionRecord>[]> }) {
   async function handle(request: RouteRequest): Promise<JsonResult | undefined> {
     const { method, path } = request;
     const { worktreeService, readRegistry } = deps;

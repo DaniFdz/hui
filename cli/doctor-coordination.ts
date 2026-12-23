@@ -82,7 +82,7 @@ function answerable(sessions: readonly Session[]): Set<string> {
   return new Set(sessions.filter((session) => !session.archived).map((session) => session.id));
 }
 
-async function find(): Promise<Found & { sessions: Session[]; removeRoutines: ((ids: ReadonlySet<string>) => Promise<void>) | undefined }> {
+async function find(): Promise<Found & { sessions: readonly Session[]; removeRoutines: ((ids: ReadonlySet<string>) => Promise<void>) | undefined }> {
   const [state, sessions, automation] = await Promise.all([
     new CoordinationStore({ file: COORDINATION_FILE }).read(),
     readRegistry(),

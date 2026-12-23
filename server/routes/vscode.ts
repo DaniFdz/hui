@@ -15,7 +15,7 @@ import type { VscodeAction } from "../api/vscode.ts";
 
 const VSCODE_CONNECT_ROUTE = /^\/__hui\/sessions\/([^/]+)\/vscode\/connect$/u;
 
-export function createVscodeRoutes(deps: { vscode: VscodeService; readRegistry(): Promise<SessionRecord[]> }) {
+export function createVscodeRoutes(deps: { vscode: VscodeService; readRegistry(): Promise<readonly Readonly<SessionRecord>[]> }) {
   async function handle(request: RouteRequest): Promise<JsonResult | undefined> {
     const { vscode } = deps;
     const vscodeRoute = request.path.match(VSCODE_CONNECT_ROUTE);
