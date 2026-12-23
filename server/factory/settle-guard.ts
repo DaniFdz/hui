@@ -143,16 +143,17 @@ export type FactoryGuardPort = {
   clearLane(laneId: string): Promise<void>;
   clearAttempt(laneId: string, stageId: string, attempt: number): Promise<void>;
   noteActivity(laneId: string): Promise<void>;
-  /** The lane's engaged workers for the stage/attempt it last engaged, each with its recorded terminal kind when the
-   * worker's episode matches that engagement. */
+  /** The lane's engaged workers for the stage/attempt it last engaged, each with its recorded terminal kind and time
+   * when the worker's episode matches that engagement. */
   attemptWork(laneId: string): Promise<{
     stageId: string;
     attempt: number;
-    workers: readonly { sessionId: string; terminal?: GuardTerminalKind }[];
+    workers: readonly { sessionId: string; terminal?: GuardTerminalKind; terminalAt?: string }[];
   } | undefined>;
   /** Deliver the wake for an engaged worker's recorded `done` or `escalate` report to the lane's leader, even when that
-   * signal was already delivered before (resume after pause needs it judged). Answers whether it reached the leader. */
-  deliverReport(laneId: string, stageId: string, attempt: number): Promise<boolean>;
+   * signal was already delivered before (resume after pause needs it judged), optionally appending text that must ride
+   * with it (an operator's answer). Answers whether it reached the leader. */
+  deliverReport(laneId: string, stageId: string, attempt: number, options?: { extra?: string }): Promise<boolean>;
   /** Point every undelivered leader-targeted signal of the lane at a replacement leader conversation. */
   reassignLeader(laneId: string, sessionId: string): Promise<void>;
 };
@@ -655,22 +656,25 @@ export class FactoryGuard implements FactoryGuardPort {
   async attemptWork(laneId: string): Promise<{
     stageId: string;
     attempt: number;
-    workers: readonly { sessionId: string; terminal?: GuardTerminalKind }[];
+    workers: readonly { sessionId: string; terminal?: GuardTerminalKind; terminalAt?: string }[];
   } | undefined> {
     const doc = await this.#deps.guardStore.read();
     const engagement = doc.engagements[laneId];
     if (!engagement) return undefined;
     const workers = Object.keys(engagement.workers).map((sessionId) => {
       const episode = doc.sessions[sessionId];
-      const terminal = episode && episode.stageId === engagement.stageId && episode.attempt === engagement.attempt
-        ? episode.terminal?.kind
+      const matched = episode && episode.stageId === engagement.stageId && episode.attempt === engagement.attempt
+        ? episode.terminal
         : undefined;
-      return { sessionId, ...(terminal !== undefined ? { terminal } : {}) };
+      return {
+        sessionId,
+        ...(matched !== undefined ? { terminal: matched.kind, terminalAt: matched.at } : {}),
+      };
     });
     return { stageId: engagement.stageId, attempt: engagement.attempt, workers };
   }
 
-  async deliverReport(laneId: string, stageId: string, attempt: number): Promise<boolean> {
+  async deliverReport(laneId: string, stageId: string, attempt: number, options: { extra?: string } = {}): Promise<boolean> {
     const chosen = await this.#serializeLane(laneId, async () => {
       const doc = await this.#deps.guardStore.read();
       const engagement = doc.engagements[laneId];
@@ -715,7 +719,10 @@ export class FactoryGuard implements FactoryGuardPort {
       return { sigId, lane, workerTitle };
     });
     if (!chosen) return false;
-    return this.#deliverSignal(chosen.sigId, chosen.lane, chosen.workerTitle, { redeliver: true });
+    return this.#deliverSignal(chosen.sigId, chosen.lane, chosen.workerTitle, {
+      redeliver: true,
+      ...(options.extra !== undefined ? { extra: options.extra } : {}),
+    });
   }
 
   async reassignLeader(laneId: string, sessionId: string): Promise<void> {
@@ -1359,7 +1366,7 @@ export class FactoryGuard implements FactoryGuardPort {
     sigId: string,
     lane: FactoryLane,
     workerTitle: string,
-    options: { redeliver?: boolean } = {},
+    options: { redeliver?: boolean; extra?: string } = {},
   ): Promise<boolean> {
     const doc = await this.#deps.guardStore.read();
     const signal = doc.signals[sigId];
@@ -1403,6 +1410,7 @@ export class FactoryGuard implements FactoryGuardPort {
         return false;
     }
 
+    if (options.extra !== undefined && options.extra !== "") text = `${text}\n\n${options.extra}`;
     const messageId = signal.delivery?.messageId ?? randomUUID();
     const attempts = (signal.delivery?.attempts ?? 0) + 1;
     try {

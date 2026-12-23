@@ -611,6 +611,17 @@ export function composeResumeWaitPrompt(
   ].join("\n");
 }
 
+/** The operator's answer and the card's own context, carried in any message an answered card sends the leader. */
+function decisionAnswerBlock(decision: FactoryDecision): string {
+  const answer = decision.answer === undefined ? "" : formatDecisionAnswer(decision, decision.answer).trim();
+  return [
+    `Operator's answer to decision ${decision.id} ("${decision.impact.headline}"): ${answer !== "" ? answer : "(recorded)"}`,
+    `What changed: ${decision.whatChanged.trim()}`,
+    `Why blocked: ${decision.whyBlocked.trim()}`,
+    `Recommended: ${decision.recommendation.trim()}`,
+  ].join("\n");
+}
+
 /** The message a new or replacement lane leader receives in recovery when the current attempt's engaged worker has
  * ended without reporting: the guard reconciles it, so the leader is not told to spawn another worker. */
 export function composeRecoveryEndedWorkerPrompt(
@@ -1052,10 +1063,12 @@ export class FactoryEngine {
     }
   }
 
-  #requireCurrentStage(lane: FactoryLane, stageParam: unknown, options: { allowPaused?: boolean } = {}): string {
+  #requireCurrentStage(lane: FactoryLane, stageParam: unknown, options: { allowPaused?: boolean; allowWaiting?: boolean } = {}): string {
     const stageId = trimmed(stageParam);
     if (!stageId) throw new FactoryToolRefusal("stale_stage", "A stage is required.");
-    const statusAllows = lane.status === "running" || (options.allowPaused === true && lane.status === "paused");
+    const statusAllows = lane.status === "running"
+      || (options.allowPaused === true && lane.status === "paused")
+      || (options.allowWaiting === true && lane.status === "waiting_decision");
     if (!statusAllows || lane.currentStageId !== stageId) {
       throw new FactoryToolRefusal("stale_stage", `Stage "${stageId}" is not the lane's current running stage ("${lane.currentStageId ?? "none"}", lane ${lane.status}).`);
     }
@@ -1378,13 +1391,14 @@ export class FactoryEngine {
       return { prompted: false, error: sent.error, sessionId };
     };
 
-    // On resume, recovery or an answered guard recovery card the leader is told what is true of an engaged worker of
-    // this attempt: a finished report is delivered to be judged, a still-running worker is waited for, and only with
-    // nothing in hand does the stage brief go out. Any other answered card keeps carrying its operator answer in the
-    // stage brief, because a worker's already-recorded report may be what the leader asked the operator about.
+    // On resume, recovery or an answered card the leader is told what is true of an engaged worker of this attempt:
+    // a finished report is delivered to be judged, a still-running worker is waited for, and only with nothing in hand
+    // does the stage brief go out. An answered card's operator answer always rides in whatever message the leader gets:
+    // appended to the report wake or the wait message, and inside the stage brief when that is what goes out.
     const answeredDecision = options.reason === "decision" && options.decisionId !== undefined
       ? state.decisions.find((decision) => decision.id === options.decisionId && decision.answer !== undefined)
       : undefined;
+    const answerBlock = answeredDecision === undefined ? undefined : decisionAnswerBlock(answeredDecision);
     const decisionHeadline = answeredDecision?.impact.headline ?? "";
     const guardRecoveryCard = decisionHeadline === "Lane stalled"
       || decisionHeadline === "Lane has no leader"
@@ -1393,8 +1407,13 @@ export class FactoryEngine {
     const work = consultWork && guard !== undefined ? await guard.attemptWork(lane.id).catch(() => undefined) : undefined;
     const attemptWork = work !== undefined && work.stageId === stageId && work.attempt === attempt ? work : undefined;
     const reportedWorkers = attemptWork?.workers.filter((worker) => worker.terminal === "done" || worker.terminal === "escalate") ?? [];
+    const cardOpenedAt = answeredDecision?.createdAt;
+    const reportedDuringCard = answeredDecision !== undefined
+      && reportedWorkers.some((worker) => cardOpenedAt !== undefined
+        && worker.terminalAt !== undefined
+        && Date.parse(worker.terminalAt) >= Date.parse(cardOpenedAt));
     const reported = options.reason === "decision"
-      ? guardRecoveryCard && reportedWorkers.length > 0
+      ? guardRecoveryCard && reportedWorkers.length > 0 || reportedDuringCard
       : reportedWorkers.length > 0;
     if (reported && guard !== undefined) {
       const opening = leaderOpeningPrompt(lane, stageId, attempt);
@@ -1405,7 +1424,8 @@ export class FactoryEngine {
         return { prompted: false, error: ensured.error };
       }
       let sessionId = ensured.sessionId;
-      let delivered = await guard.deliverReport(lane.id, stageId, attempt).catch(() => false);
+      const reportOptions = answerBlock !== undefined ? { extra: answerBlock } : {};
+      let delivered = await guard.deliverReport(lane.id, stageId, attempt, reportOptions).catch(() => false);
       if (!delivered && !ensured.created && !(await this.#sessionExists(sessionId))) {
         const replaced = await this.#startLeader(lane, opening, { replace: sessionId });
         if ("stopped" in replaced) return { prompted: false, sessionId };
@@ -1415,7 +1435,7 @@ export class FactoryEngine {
         }
         sessionId = replaced.sessionId;
         await guard.reassignLeader(lane.id, sessionId).catch(() => undefined);
-        delivered = await guard.deliverReport(lane.id, stageId, attempt).catch(() => false);
+        delivered = await guard.deliverReport(lane.id, stageId, attempt, reportOptions).catch(() => false);
       }
       if (!delivered) return { prompted: false, sessionId, error: "The node worker's report did not reach the lane's leader conversation." };
       await guard.beginAssignment({ sessionId, laneId: lane.id, role: "leader", stageId, attempt, via }).catch(() => undefined);
@@ -1429,7 +1449,8 @@ export class FactoryEngine {
       }
     }
     if (runningWorkerIds.length > 0) {
-      return await deliverText(composeResumeWaitPrompt(lane, stageId, attempt, runningWorkerIds), leaderOpeningPrompt(lane, stageId, attempt));
+      const wait = composeResumeWaitPrompt(lane, stageId, attempt, runningWorkerIds);
+      return await deliverText(answerBlock !== undefined ? `${wait}\n\n${answerBlock}` : wait, leaderOpeningPrompt(lane, stageId, attempt));
     }
     if (options.reason === "recovery" && attemptWork !== undefined) {
       const endedWorkerIds: string[] = [];
@@ -2211,7 +2232,8 @@ export class FactoryEngine {
         throw new FactoryToolRefusal("wrong_caller", "Only an engaged node worker of this lane's current attempt may call factory_node_done.");
       }
 
-      if ((lane.status !== "running" && lane.status !== "paused") || lane.currentStageId !== stageId) {
+      const openForFinish = lane.status === "running" || lane.status === "paused" || lane.status === "waiting_decision";
+      if (!openForFinish || lane.currentStageId !== stageId) {
         throw new FactoryToolRefusal("stale_stage", `Stage "${stageId}" is not the lane's current stage ("${lane.currentStageId ?? "none"}", lane ${lane.status}).`);
       }
       const currentAttempt = this.#currentAttempt(lane, stageId);
@@ -2292,7 +2314,9 @@ export class FactoryEngine {
         evidence: { report: report.real, state: manifestFile.real },
         message: lane.status === "paused"
           ? "Done recorded while the lane is paused. End your turn now; the Lane Leader will judge the evidence when the lane resumes."
-          : "Done recorded. End your turn now; the Lane Leader will be woken when this run settles and will judge the evidence.",
+          : lane.status === "waiting_decision"
+            ? "Done recorded while the lane waits on a card. End your turn now; the Lane Leader will judge the evidence when the card is answered."
+            : "Done recorded. End your turn now; the Lane Leader will be woken when this run settles and will judge the evidence.",
       };
     });
   }
@@ -2311,7 +2335,7 @@ export class FactoryEngine {
     return this.#settle(async () => {
       const { lane } = await this.#laneNamed(params["lane"]);
       const isLeader = lane.leaderSessionId !== undefined && callerSessionId === lane.leaderSessionId;
-      const stageId = this.#requireCurrentStage(lane, params["stage"], { allowPaused: !isLeader });
+      const stageId = this.#requireCurrentStage(lane, params["stage"], { allowPaused: !isLeader, allowWaiting: !isLeader });
       const attempt = this.#currentAttempt(lane, stageId);
       if (!isLeader) {
         const nodeAuthorized = this.#deps.guard !== undefined

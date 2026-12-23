@@ -2288,7 +2288,10 @@ on and to `running` otherwise, `pausedAt` is cleared, and a lane back at `runnin
 An engaged worker of the current attempt makes the message state what is true: a still-running worker tells the leader
 to wait for its completion instead of spawning another, a finished worker's report is delivered to be judged, and
 nothing in hand sends the stage brief (running now when the leader conversation is idle and queuing behind the run in
-flight when it is busy); a brief no conversation would take is recorded as a `Stage brief not delivered` lane note
+flight when it is busy); an answered card's operator words always ride in whichever message is sent. A worker may
+finish (`factory_node_done`) or escalate (`factory_escalate`) while the lane waits on a card: the record is kept
+quietly until the card is answered, and the answer's message then carries both the words and the report wake (or the
+wait instruction), while the leader's own advance, loop-back or escalation stays refused until the card is answered; a brief no conversation would take is recorded as a `Stage brief not delivered` lane note
 rather than failing the resume. A leader conversation that no longer exists is replaced automatically and the message
 delivered to the new session. A lane resumed back to `running` whose pass already settled starts the stage's next
 attempt, so the brief names that attempt and its own output directory. Answers `{ lane, decisions, artifacts }`. 404

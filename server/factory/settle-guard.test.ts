@@ -1109,7 +1109,7 @@ test("pausing keeps a node worker's engagement, records a finish while paused, a
   const work = await h.guard.attemptWork(h.lane.id);
   assert.equal(work?.stageId, "plan");
   assert.equal(work?.attempt, 1);
-  assert.deepEqual(work?.workers, [{ sessionId: "worker-1", terminal: "done" }], "the engagement and recorded finish survive the pause");
+  assert.deepEqual(work?.workers, [{ sessionId: "worker-1", terminal: "done", terminalAt: h.now().toISOString() }], "the engagement and recorded finish survive the pause");
 
   const resumed = await h.engine.resumeLane(h.lane.id);
   assert.equal(resumed.status, "running");
@@ -1373,6 +1373,172 @@ test("recovery does not raise a false Lane has no leader card when a replaced le
   assert.equal(state.decisions.some((decision) => decision.impact.headline === "Lane has no leader"), false);
 });
 
+test("an answered card while its worker still runs carries the operator's words in the wait message", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  const escalated = await h.engine.escalate(h.leaderId, {
+    lane: h.lane.id,
+    stage: "plan",
+    tier: 3,
+    title: "Which colour?",
+    question: "Which colour?",
+    whatChanged: "Nothing yet.",
+    whyBlocked: "The spec does not say.",
+    recommendation: "Blue.",
+    options: [{ id: "blue", label: "Blue", recommended: true }, { id: "zebra", label: "Zebra" }],
+  });
+  assert.equal(escalated.ok, true);
+  const card = (await h.store.read()).decisions.find((decision) => decision.status === "open")!;
+  h.deliveries.length = 0;
+
+  const answered = await h.engine.answerDecision(card.id, { text: "Make it ZEBRA blue" });
+  assert.equal(answered.lane.status, "running");
+  assert.equal(h.deliveries.length, 1);
+  const message = h.deliveries[0]!.text;
+  assert.match(message, /Make it ZEBRA blue/u, "the operator's words reach the leader");
+  assert.match(message, /still running this attempt/u, "the leader is told to wait for the worker");
+  assert.equal(message.includes("# Lane Leader: delegate stage"), false, "no second worker is delegated");
+});
+
+test("finishing while the leader's card is open stays quiet, and the answer carries the words and the report", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  const escalated = await h.engine.escalate(h.leaderId, {
+    lane: h.lane.id,
+    stage: "plan",
+    tier: 3,
+    title: "Which colour?",
+    question: "Which colour?",
+    whatChanged: "Nothing yet.",
+    whyBlocked: "The spec does not say.",
+    recommendation: "Blue.",
+    options: [{ id: "blue", label: "Blue", recommended: true }, { id: "zebra", label: "Zebra" }],
+  });
+  assert.equal(escalated.ok, true);
+  await writeEvidence(h.factoryDir, h.lane.id, "plan", 1);
+  h.runTokens.set("worker-1", "r:1");
+  const done = await h.engine.nodeDone("worker-1", { lane: h.lane.id, stage: "plan", attempt: 1, summary: "Plan ready." });
+  assert.equal(done.ok, true, "a finish is recorded while the leader's card is open");
+  assert.equal(done.verdict, "accepted");
+  await h.guard.onRunEnd({ id: "worker-1", failed: false, runToken: "r:1", reason: "settled", autoResumePending: false, at: h.now().getTime() });
+  assert.equal(h.deliveries.length, 0, "nothing is delivered while the card is open");
+  const refused = await h.engine.advanceStage(h.leaderId, { lane: h.lane.id, stage: "plan", reason: "too early" });
+  assert.equal(refused.ok, false, "the leader's advance stays refused while the card is open");
+  assert.equal(refused.code, "stale_stage");
+
+  const card = (await h.store.read()).decisions.find((decision) => decision.status === "open")!;
+  const answered = await h.engine.answerDecision(card.id, { text: "Make it ZEBRA blue" });
+  assert.equal(answered.lane.status, "running");
+  assert.equal(h.deliveries.length, 1);
+  const message = h.deliveries[0]!.text;
+  assert.match(message, /Make it ZEBRA blue/u, "the operator's words reach the leader");
+  assert.match(message, /finished stage "plan", attempt 1/u, "the leader is pointed at the finished report");
+  assert.equal(message.includes("# Lane Leader: delegate stage"), false, "no second worker is delegated");
+});
+
+test("a guard recovery card answered in the operator's own words carries them with the wait for a running worker", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  const escalated = await h.engine.escalate(h.leaderId, {
+    lane: h.lane.id,
+    stage: "plan",
+    tier: 3,
+    title: "Lane stalled",
+    question: "What should the lane do?",
+    whatChanged: "A worker is still running.",
+    whyBlocked: "The leader could not be reached.",
+    recommendation: "Keep waiting.",
+    options: [{ id: "retry", label: "Retry the stage", recommended: true }, { id: "hold", label: "Hold" }],
+  });
+  assert.equal(escalated.ok, true);
+  const card = (await h.store.read()).decisions.find((decision) => decision.status === "open")!;
+  h.deliveries.length = 0;
+
+  await h.engine.answerDecision(card.id, { text: "Use the ZEBRA path" });
+  assert.equal(h.deliveries.length, 1);
+  const message = h.deliveries[0]!.text;
+  assert.match(message, /Use the ZEBRA path/u);
+  assert.match(message, /still running this attempt/u);
+  assert.equal(message.includes("# Lane Leader: delegate stage"), false);
+});
+
+test("a guard recovery card answered in the operator's own words carries them with the reported wake", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  await writeEvidence(h.factoryDir, h.lane.id, "plan", 1);
+  h.runTokens.set("worker-1", "r:1");
+  assert.equal((await h.engine.nodeDone("worker-1", { lane: h.lane.id, stage: "plan", attempt: 1, summary: "Plan ready." })).ok, true);
+  const escalated = await h.engine.escalate(h.leaderId, {
+    lane: h.lane.id,
+    stage: "plan",
+    tier: 3,
+    title: "Lane stalled",
+    question: "What should the lane do?",
+    whatChanged: "A worker reported.",
+    whyBlocked: "The report did not reach the leader.",
+    recommendation: "Judge the report.",
+    options: [{ id: "retry", label: "Retry the stage", recommended: true }, { id: "hold", label: "Hold" }],
+  });
+  assert.equal(escalated.ok, true);
+  const card = (await h.store.read()).decisions.find((decision) => decision.status === "open")!;
+  h.deliveries.length = 0;
+
+  await h.engine.answerDecision(card.id, { text: "Use the ZEBRA path" });
+  assert.equal(h.deliveries.length, 1);
+  const message = h.deliveries[0]!.text;
+  assert.match(message, /Use the ZEBRA path/u);
+  assert.match(message, /finished stage "plan", attempt 1/u);
+  assert.equal(message.includes("# Lane Leader: delegate stage"), false);
+});
+
+test("a node worker's escalation is recorded while the leader's card is open and carried with the answer", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  const escalated = await h.engine.escalate(h.leaderId, {
+    lane: h.lane.id,
+    stage: "plan",
+    tier: 3,
+    title: "Which colour?",
+    question: "Which colour?",
+    whatChanged: "Nothing yet.",
+    whyBlocked: "The spec does not say.",
+    recommendation: "Blue.",
+    options: [{ id: "blue", label: "Blue", recommended: true }, { id: "zebra", label: "Zebra" }],
+  });
+  assert.equal(escalated.ok, true);
+  const nodeEscalation = await h.engine.escalate("worker-1", {
+    lane: h.lane.id,
+    stage: "plan",
+    tier: 2,
+    title: "Which file?",
+    question: "Which file should change?",
+    whatChanged: "Nothing.",
+    whyBlocked: "Two candidates.",
+    recommendation: "src/feature.txt",
+    options: [{ id: "a", label: "src/feature.txt", recommended: true }],
+  });
+  assert.equal(nodeEscalation.ok, true, "a node escalation is recorded while the leader's card is open");
+  assert.equal(h.deliveries.length, 0);
+  const card = (await h.store.read()).decisions.find((decision) => decision.status === "open")!;
+  const answered = await h.engine.answerDecision(card.id, { text: "Make it ZEBRA blue" });
+  assert.equal(answered.lane.status, "running");
+  assert.equal(h.deliveries.length, 1);
+  const message = h.deliveries[0]!.text;
+  assert.match(message, /Make it ZEBRA blue/u);
+  assert.match(message, /escalated on lane/u, "the leader is pointed at the worker escalation");
+  assert.equal(message.includes("# Lane Leader: delegate stage"), false);
+});
+
 test("deliverReport re-delivers a recorded report to the leader and reassignLeader repoints undelivered signals", async () => {
   const h = await setup();
   h.registerWorker("worker-1", h.leaderId);
@@ -1386,7 +1552,7 @@ test("deliverReport re-delivers a recorded report to the leader and reassignLead
   assert.equal(h.deliveries[0]!.sessionId, h.leaderId);
 
   const work = await h.guard.attemptWork(h.lane.id);
-  assert.deepEqual(work?.workers, [{ sessionId: "worker-1", terminal: "done" }]);
+  assert.deepEqual(work?.workers, [{ sessionId: "worker-1", terminal: "done", terminalAt: h.now().toISOString() }]);
   assert.equal(await h.guard.deliverReport(h.lane.id, "plan", 1), true, "the report is re-delivered to be judged on resume");
   assert.equal(h.deliveries.length, 2);
   assert.equal(h.deliveries[1]!.sessionId, h.leaderId);
