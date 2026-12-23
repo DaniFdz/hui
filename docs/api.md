@@ -7647,14 +7647,18 @@ what it reported, never as a user turn. `stopped` (an operator stop) and `dismis
 announce nothing. A settle found at the next gateway start is
 announced only when the record was marked `interrupted`: it was still running
 when the last gateway stopped, or it had settled with its event not yet
-delivered; a settle already announced is not repeated. Before a settle's event
-is delivered, an optional `beforeReport` gateway hook runs once per settle (its
-failure is ignored so the message still arrives); Factory uses it to withdraw
-stale GitHub-action cards before the leader is woken. A settle whose watcher
-changes, stops, is replaced or has its service disposed while that hook or its
-delivery awaits is not marked reported and fires no `onSettled`. An optional
-`onSettled` gateway hook is told once per settle only after the event was
-delivered: a delivery that fails is retried on a later poll before it runs.
+delivered; a settle already announced is not repeated, and a successful delivery
+clears `interrupted` so a later gateway does not announce it again. Before a
+settle's event is delivered, an optional `beforeReport` gateway hook runs once
+per settle (its failure is ignored so the message still arrives); Factory uses
+it to withdraw stale GitHub-action cards before the leader is woken. A settle
+whose watcher is relaunched, removed, or stopped with a recorded stop while
+that hook or its delivery awaits is not marked reported and fires no
+`onSettled`; disposal while the hook awaits does the same, while a stop that
+keeps an already settled watcher's outcome does not suppress a successful
+delivery. An optional `onSettled` gateway hook is told once per settle only
+after the event was delivered: a delivery that fails is retried on a later poll
+before it runs.
 Factory uses it to re-arm a changed pull request's shepherd watcher.
 
 Operator routes (all require `x-hui`, scoped to the owning session; unknown

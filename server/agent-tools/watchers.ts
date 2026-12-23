@@ -27,9 +27,13 @@
  * a recorded exit keeps that outcome. An optional `beforeReport(watcher, sessionId)`
  * callback runs once per settle before the settle is announced to its conversation
  * (the same guards as the announcement; a failure is ignored so delivery still
- * happens), and a settle whose watcher changes, stops, is replaced or is disposed
- * while that hook or its delivery awaits is not marked reported and fires no
- * `onSettled`. An optional `onSettled(watcher, sessionId)`
+ * happens), and a settle whose watcher is relaunched, removed or stopped with a
+ * recorded stop while that hook or its delivery awaits is not marked reported
+ * and fires no `onSettled`; disposing while the hook awaits does the same, while
+ * a stop that keeps an already settled watcher's outcome does not suppress the
+ * successful delivery. A successful delivery clears the record's `interrupted`
+ * marker so a later gateway does not announce that settle again. An optional
+ * `onSettled(watcher, sessionId)`
  * callback is told once per settle only after its announcement was delivered (never
  * for a running watcher, never twice for one settle): a delivery that fails is retried
  * on a later poll before that callback runs. An oversized log is trimmed in place on a
@@ -484,6 +488,9 @@ export class WatcherService {
   /** Bumped by every mutation; a poll whose generation changed meanwhile
    * discards its stale view instead of overwriting the mutation's. */
   #versions = new Map<string, number>();
+  /** Bumped each time a watcher's process is launched again; a report whose
+   * launch changed is stale, while a benign stop of a settled watcher is not. */
+  #launches = new Map<string, number>();
   #mutation = Promise.resolve();
   #timer: ReturnType<typeof setInterval> | undefined;
   /** The poll in flight, so a stop waits for it before its last write. */
@@ -737,6 +744,7 @@ export class WatcherService {
   }
 
   async #relaunch(record: WatcherRecord): Promise<void> {
+    this.#launches.set(record.id, (this.#launches.get(record.id) ?? 0) + 1);
     await rm(this.#exitPath(record.id), { force: true });
     this.#prepared.delete(record.id);
     this.#settled.delete(record.id);
@@ -761,6 +769,7 @@ export class WatcherService {
       this.#records.delete(id);
       this.#views.delete(id);
       this.#versions.delete(id);
+      this.#launches.delete(id);
       this.#prepared.delete(id);
       this.#settled.delete(id);
       this.#retries.delete(id);
@@ -801,6 +810,7 @@ export class WatcherService {
         this.#records.delete(record.id);
         this.#views.delete(record.id);
         this.#versions.delete(record.id);
+        this.#launches.delete(record.id);
         this.#prepared.delete(record.id);
         this.#settled.delete(record.id);
         this.#retries.delete(record.id);
@@ -871,6 +881,7 @@ export class WatcherService {
     const changed = new Set<string>();
     for (const record of [...this.#records.values()]) {
       const version = this.#versions.get(record.id) ?? 0;
+      const launch = this.#launches.get(record.id) ?? 0;
       const before = this.#views.get(record.id);
       await this.#trimLog(record);
       const view = await this.#refresh(record);
@@ -886,7 +897,7 @@ export class WatcherService {
       const revived = view.state === "dead" && record.keepRunning ? await this.#revive(record) : false;
       if (!revived) {
         const reported = await this.#report(record, view);
-        if (reported && this.#records.get(record.id) === record && (this.#versions.get(record.id) ?? 0) === version) {
+        if (reported && this.#records.get(record.id) === record && (this.#launches.get(record.id) ?? 0) === launch) {
           this.#notifySettled(record, view);
         }
       }
@@ -923,7 +934,7 @@ export class WatcherService {
     // A stop in progress must not wake a conversation on its way out.
     if (this.#disposed || !REPORTED_STATES.has(view.state) || this.#records.get(record.id) !== record) return false;
     if (record.reportedAt) return true;
-    const version = this.#versions.get(record.id) ?? 0;
+    const launch = this.#launches.get(record.id) ?? 0;
     const key = this.#settleKey(view);
     if (this.#prepared.get(record.id) !== key) {
       this.#prepared.set(record.id, key);
@@ -935,14 +946,16 @@ export class WatcherService {
         }
       }
     }
-    // The hook may have taken long enough for the watcher to be removed, stopped, replaced or disposed:
+    // The hook may have taken long enough for the watcher to be relaunched, removed, stopped or disposed:
     // its settle is stale and neither delivered nor allowed to run `onSettled`.
-    if (this.#disposed || record.reportedAt || this.#records.get(record.id) !== record || (this.#versions.get(record.id) ?? 0) !== version) return false;
+    if (this.#disposed || this.#records.get(record.id) !== record || record.reportedAt || record.stoppedAt !== undefined || (this.#launches.get(record.id) ?? 0) !== launch) return false;
     if (!(await this.#deliver(record.sessionId, formatWatcherEvent(view)))) return false;
-    // Delivery can also await: a restart, stop or removal while it was in flight must not stamp its settle
-    // onto the new, stopped or removed watcher or run `onSettled` for it.
-    if (this.#disposed || record.reportedAt || this.#records.get(record.id) !== record || (this.#versions.get(record.id) ?? 0) !== version) return false;
+    // Delivery can also await: a relaunch, removal or recorded stop while it was in flight must not stamp
+    // its settle onto the new or stopped watcher or run `onSettled` for it. A benign stop of an already
+    // settled watcher changes neither, so the successful delivery still stands.
+    if (this.#records.get(record.id) !== record || record.reportedAt || record.stoppedAt !== undefined || (this.#launches.get(record.id) ?? 0) !== launch) return false;
     record.reportedAt = new Date(this.#now()).toISOString();
+    delete record.interrupted;
     await this.#write().catch(() => undefined);
     return true;
   }
