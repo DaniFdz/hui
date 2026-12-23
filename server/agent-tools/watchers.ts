@@ -16,14 +16,15 @@
  * nothing: the watcher keeps reading running, marked unconfirmed on its card,
  * because a wait cut short by a question HUI could not ask is worse than one
  * that keeps waiting. A watcher started with `keepRunning` starts again once its
- * death is proven; one whose launches keep ending at once is retried with a
- * growing delay, reads failing, and is not announced as a settle while it is
- * being retried. A watcher that ends by itself, or is found dead, writes one
- * automated event into its conversation so the agent that waits for it learns
- * the wait is over. A stop ends a keep-running watcher whose process is gone
- * with no exit status even inside the settle window that still reads running,
- * so nothing relaunches it when its retry falls due; a stop that races a
- * recorded exit keeps that outcome. An optional `onSettled(watcher, sessionId)`
+ * death is proven; the first launch that ends at once is relaunched at once and
+ * the watcher still reads running, while a relaunch that also ends at once is
+ * retried with a growing delay, reads failing, and is not announced as a settle
+ * while it is being retried. A watcher that ends by itself, or is found dead,
+ * writes one automated event into its conversation so the agent that waits for
+ * it learns the wait is over. A stop ends a keep-running watcher whose process is
+ * gone with no exit status even inside the settle window that still reads
+ * running, so nothing relaunches it when its retry falls due; a stop that races
+ * a recorded exit keeps that outcome. An optional `onSettled(watcher, sessionId)`
  * callback is told once per settle beside that announcement (never for a running
  * watcher, never twice for one settle). An oversized log is trimmed in place on
  * a poll. */
@@ -966,9 +967,11 @@ export class WatcherService {
     if (retry && retry.retryAt === undefined && state === "running" && owns === true && now - Date.parse(record.startedAt) >= INSTANT_EXIT_MS) {
       this.#retries.delete(record.id);
     }
-    // A keep-running watcher in instant-exit retry says failing whether its
-    // process is just gone or has already been relaunched and may fail again.
-    if (!record.stoppedAt && !exit && this.#retries.has(record.id)) liveness = "failing";
+    // A keep-running watcher reads failing once a relaunch also ended at once,
+    // whether its process is just gone awaiting the backoff or has already been
+    // relaunched and may fail again. The first instant exit is relaunched at
+    // once and its entry (one failure) says nothing to the page: it reads running.
+    if (!record.stoppedAt && !exit && (this.#retries.get(record.id)?.failures ?? 0) > 1) liveness = "failing";
     return {
       id: record.id,
       purpose: record.purpose,

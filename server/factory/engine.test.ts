@@ -2761,7 +2761,10 @@ test("closing a lane stops and dismisses its shepherd watcher; a failed dismissa
   assert.ok(note, "a watcher that could not be dismissed is recorded as a lane note");
   assert.match(note!.content ?? "", /left running/u);
   assert.match(note!.content ?? "", /refused the stop/u);
-  assert.ok((note!.content ?? "").includes(PR_URL));
+  assert.equal(
+    note!.content,
+    `The lane ended but its shepherd watcher on ${PR_URL} was left running: the watcher service refused the stop`,
+  );
 
   const h3 = await setup();
   const noPr = await startLane(h3, { worktree: false });

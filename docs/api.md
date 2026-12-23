@@ -7603,8 +7603,8 @@ The session snapshot/SSE `snapshot` event carries an optional `watchers: Watcher
 logPath, state, pid, exitCode?, startedAt, endedAt?, lastLine, liveness?,
 keepRunning? }`; `state` is `running`, `done`, `failed`, `stopped` or `dead`.
 `liveness: "unconfirmed"` qualifies a running watcher HUI could not check;
-`liveness: "failing"` marks a `keepRunning` watcher whose launches keep ending
-at once, whether its process is just gone awaiting a retry or it has been
+`liveness: "failing"` marks a `keepRunning` watcher whose relaunch also ended
+at once: whether its process is just gone awaiting a retry or it has been
 relaunched and may fail again. The registry is
 `~/.config/hui/watchers.json` (records carry `keepRunning: true` when set);
 logs and exit records live under `~/.config/hui/watchers/`. State is derived on
@@ -7622,13 +7622,16 @@ A `keepRunning` watcher read `dead` on a poll, the first of which runs ten
 seconds after the gateway starts, starts again in place with a new PID and
 start time once its death is proven, then its log gets `[HUI] Started again at
 <time>: its processes were gone with no exit status.` The first relaunch after
-a launch that exited within 15 seconds of starting is immediate; after a second
-consecutive such instant exit the wait before the next relaunch doubles from one
-poll interval (10 seconds) each time, capped at 5 minutes, and a launch that
-lasts at least 15 seconds resets the count. This retry state is in memory only,
+a launch that exited within 15 seconds of starting is immediate, and the
+watcher still reads `running` with no `liveness`: one instant exit says nothing
+to the page. `liveness: "failing"` on the card (`Failing · restarting`) begins
+once a relaunch also ends at once, and lasts while the retry waits out its
+backoff and through the next launch until a refresh confirms it alive past the
+threshold. After a second consecutive such instant exit the wait before the next
+relaunch doubles from one poll interval (10 seconds) each time, capped at 5
+minutes, and a launch that lasts at least 15 seconds resets the count. This retry state is in memory only,
 never persisted in `watchers.json`; while a retry is waiting, the poll neither
-relaunches the watcher nor reports or announces a settle, and its view carries
-`liveness: "failing"` on the card (`Failing · restarting`) so a crash loop does
+relaunches the watcher nor reports or announces a settle, so a crash loop does
 not read as running. `done`, `failed` and `stopped` watchers, and one whose
 working directory is gone, are left as they are. On a poll, a watcher's log file
 larger than 256 KiB is rewritten in place at the same path (never renamed, since

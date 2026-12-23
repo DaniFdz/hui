@@ -3080,10 +3080,12 @@ chose restarting it automatically.
   (after a reboot), it starts the recorded command again in the same watcher
   and log, then adds `[HUI] Started again at <time>: its processes were gone
   with no exit status.` A launch that ends within 15 seconds of starting is
-  relaunched at once the first time; after a second consecutive instant end the
-  wait doubles from 10 seconds up to 5 minutes, the watcher's view reads
-  `liveness: "failing"` while it waits or while the relaunched process may fail
-  again, and a launch that lasts 15 seconds resets the count. A log over
+  relaunched at once the first time, and the watcher still reads running with no
+  failing mark: one instant end says nothing to the page. Once a relaunch also
+  ends at once, the wait doubles from 10 seconds up to 5 minutes, the watcher's
+  view reads `liveness: "failing"` while it waits out that delay and while the
+  relaunched process may fail again, and a launch that lasts 15 seconds resets
+  the count. A log over
   256 KiB is trimmed in place on a poll, keeping its last half. A watcher that
   ends by itself (`done` or `failed`) or
   that the operator stops stays as it is, and one whose directory is gone
