@@ -568,9 +568,11 @@ const server = createServer(async (request, response) => {
   // A fixture provider whose x-client-session-id header interpolates `${PI_CLIENT_SESSION_ID}`
   // logs the identity HUI resolved for the request.
   const clientSessionId = request.headers["x-client-session-id"];
-  // And one with an x-e2e-token header logs that, e.g. to prove a remote worker got it.
+  // And one with an x-e2e-token header logs that, e.g. to prove a remote worker got it, and the Anthropic beta
+  // header records the betas the request actually carried.
   const header = request.headers["x-e2e-token"];
-  await appendFile(logFile, `${JSON.stringify({ ...body, ...(clientSessionId === undefined ? {} : { clientSessionId }), ...(header === undefined ? {} : { header }), ...(opencodeSession === undefined ? {} : { opencodeSession }) })}\n`, "utf8");
+  const anthropicBeta = request.headers["anthropic-beta"];
+  await appendFile(logFile, `${JSON.stringify({ ...body, ...(clientSessionId === undefined ? {} : { clientSessionId }), ...(header === undefined ? {} : { header }), ...(anthropicBeta === undefined ? {} : { anthropicBeta }), ...(opencodeSession === undefined ? {} : { opencodeSession }) })}\n`, "utf8");
   const source = flattenedText(withoutView(body.messages?.at(-1)));
   const latestToolResult = toolResultFrom(body.messages?.at(-1));
   const naming = source.includes("Generate a concise session title") || source.includes("Name this coding-agent session");

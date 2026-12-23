@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { fitThinking, modelControls, piThinking, withFastMode } from "./model-controls.ts";
+import { fitThinking, modelControls, piThinking, withFastMode, withThinkingBinding } from "./model-controls.ts";
 
 const claude = (id: string) => ({ api: "anthropic-messages", id, reasoning: true });
 const openai = (id: string) => ({ api: "openai-responses", id, reasoning: true });
@@ -30,6 +30,38 @@ test("fast mode adds Anthropic's speed and beta, or OpenAI's priority tier, and 
   assert.deepEqual(withFastMode({ model: "m", service_tier: "flex" }, openai("gpt-6-luna")), { model: "m", service_tier: "flex" });
   const untouched = { model: "m" };
   assert.equal(withFastMode(untouched, claude("claude-sonnet-5")), untouched);
+});
+
+test("thinking block binding adds Anthropic's drop_block and beta for adaptive Claude models that support it", () => {
+  const adaptive = (extra: Record<string, unknown> = {}) => ({ model: "m", thinking: { type: "adaptive", display: "summarized" }, ...extra });
+  const bound = { type: "adaptive", display: "summarized", block_binding: { prefix_mismatch_behavior: "drop_block" } };
+  for (const id of [
+    "vendor/claude-opus-5-6", "anthropic/claude-opus-5-5", "claude-opus-5", "claude-opus-4-7", "claude-opus-4.8@20260101",
+    "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2",
+  ]) {
+    assert.deepEqual(withThinkingBinding(adaptive({ betas: ["context-1m-2025-08-07"] }), claude(id)), {
+      model: "m", thinking: bound, betas: ["context-1m-2025-08-07", "thinking-binding-controls-2026-08-01"],
+    }, id);
+  }
+  assert.deepEqual(withThinkingBinding(adaptive(), { ...claude("my-anthropic-model"), name: "Claude Opus 5.6" }), {
+    model: "m", thinking: bound, betas: ["thinking-binding-controls-2026-08-01"],
+  }, "a custom model id still matches by its name");
+  assert.deepEqual(withThinkingBinding(adaptive({ betas: ["thinking-binding-controls-2026-08-01"] }), claude("claude-opus-5-6")), {
+    model: "m", thinking: bound, betas: ["thinking-binding-controls-2026-08-01"],
+  }, "the beta is not repeated");
+  assert.deepEqual(withThinkingBinding({ ...adaptive(), thinking: { ...bound, block_binding: { prefix_mismatch_behavior: "error", note: "kept" } } }, claude("claude-opus-5-6")), {
+    model: "m", thinking: { ...bound, block_binding: { prefix_mismatch_behavior: "drop_block", note: "kept" } }, betas: ["thinking-binding-controls-2026-08-01"],
+  }, "drop_block is ensured and other binding fields are kept");
+  for (const [payload, model] of [
+    [adaptive(), claude("claude-opus-4-6")],
+    [adaptive(), claude("claude-sonnet-50")],
+    [adaptive(), openai("gpt-6-luna")],
+    [{ model: "m", thinking: { type: "enabled", budget_tokens: 1024 } }, claude("claude-opus-5-6")],
+    [{ model: "m", thinking: { type: "disabled" } }, claude("claude-opus-5-6")],
+    [{ model: "m" }, claude("claude-opus-5-6")],
+  ] as const) {
+    assert.equal(withThinkingBinding(payload, model), payload, JSON.stringify(payload));
+  }
 });
 
 test("HUI's ultra is sent as the model's highest level", () => {

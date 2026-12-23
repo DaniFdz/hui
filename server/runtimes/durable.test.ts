@@ -61,7 +61,7 @@ type DurableHost = import("./durable-host.ts").DurableHost;
 
 const settings = normalizeSettings(undefined);
 
-async function fixture(t: TestContext, options: { contextWindow?: number; settings?: Record<string, unknown>; extensions?: Record<string, string>; models?: readonly string[]; thinkingLevelMaps?: Record<string, object> } = {}) {
+async function fixture(t: TestContext, options: { contextWindow?: number; settings?: Record<string, unknown>; extensions?: Record<string, string>; models?: readonly string[]; thinkingLevelMaps?: Record<string, object>; compat?: Record<string, object>; providerHeaders?: Record<string, string> } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "hui-durable-test-"));
   const agentDir = join(dir, "agent");
   const cwd = join(dir, "workspace");
@@ -90,10 +90,11 @@ async function fixture(t: TestContext, options: { contextWindow?: number; settin
   assert(baseUrl, String(ready));
   await writeFile(join(agentDir, "models.json"), JSON.stringify({ providers: { "hui-e2e": {
     // Requires the provider identity HUI gives every PI request (docs/api.md).
-    baseUrl, api: "anthropic-messages", headers: { "x-client-session-id": "${PI_CLIENT_SESSION_ID}" }, apiKey: "fixture-key", models: (options.models ?? ["fixture", "group/second"]).map((id) => ({
+    baseUrl, api: "anthropic-messages", headers: { "x-client-session-id": "${PI_CLIENT_SESSION_ID}", ...options.providerHeaders }, apiKey: "fixture-key", models: (options.models ?? ["fixture", "group/second"]).map((id) => ({
       id, name: id, reasoning: true, input: ["text", "image"], contextWindow: options.contextWindow ?? 32000, maxTokens: 4096,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       ...(options.thinkingLevelMaps?.[id] ? { thinkingLevelMap: options.thinkingLevelMaps[id] } : {}),
+      ...(options.compat?.[id] ? { compat: options.compat[id] } : {}),
     })),
   } } }));
   await writeFile(join(agentDir, "settings.json"), JSON.stringify({
@@ -195,7 +196,7 @@ function userEntryId(session: DurableSession, prefix: string): string {
   return entry.entryId;
 }
 
-type ProviderRequest = { system?: unknown; messages?: unknown; speed?: unknown; model?: string; thinking?: unknown };
+type ProviderRequest = { system?: unknown; messages?: unknown; speed?: unknown; model?: string; thinking?: unknown; anthropicBeta?: string };
 async function providerRequests(log: string): Promise<ProviderRequest[]> {
   return completeLines(await readFile(log, "utf8")).map((line) => JSON.parse(line) as ProviderRequest);
 }
@@ -366,6 +367,23 @@ test("fast mode asks a Claude Opus model for speed: fast, while the session has 
   await session.setFast(false);
   await turns(session, ["hello standard"]);
   assert.deepEqual(await speeds(), ["fast", "standard", "standard"]);
+});
+
+test("an adaptive-thinking Claude model asks Anthropic to drop thinking blocks whose prompt or tools changed", { timeout: 45_000 }, async (t) => {
+  const f = await fixture(t, {
+    models: ["claude-opus-5-6"], compat: { "claude-opus-5-6": { forceAdaptiveThinking: true } },
+    providerHeaders: { "anthropic-beta": "context-1m-2025-08-07" }, contextWindow: 200_000,
+  });
+  const session = await startDurable({ cwd: f.cwd, huiSessionId: "durable-thinking-binding", model: "hui-e2e/claude-opus-5-6", thinking: "high" }, f.host());
+  await session.setFast(true);
+  await turns(session, ["hello adaptive"]);
+  const request = (await providerRequests(f.log)).filter((item) => !summarizing(item)).findLast((item) => JSON.stringify(item.messages).includes("hello adaptive"));
+  assert.equal(request?.speed, "fast");
+  assert.deepEqual(request?.thinking, { type: "adaptive", display: "summarized", block_binding: { prefix_mismatch_behavior: "drop_block" } });
+  const betas = (request?.anthropicBeta ?? "").split(",").map((value) => value.trim());
+  for (const beta of ["context-1m-2025-08-07", "fast-mode-2026-02-01", "thinking-binding-controls-2026-08-01"]) {
+    assert.ok(betas.includes(beta), `missing ${beta} in ${JSON.stringify(betas)}`);
+  }
 });
 
 test("a model, an effort and a speed chosen while a tool runs reach the turn's next request", { timeout: 45_000 }, async (t) => {

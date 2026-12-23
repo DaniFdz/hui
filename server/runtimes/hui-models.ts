@@ -1,7 +1,7 @@
 /** HUI connections overlay PI's runtime without writing PI configuration, its models.json `!command` keys run
  * without blocking the process, a request for a local model server waits while a manual start is in progress, a
- * gateway request says HUI rather than the terminal agent the shared models.json names, and the model catalog follows
- * pi.dev without a new HUI release. */
+ * gateway request says HUI rather than the terminal agent the shared models.json names, Anthropic-compatible Claude
+ * models ask for stale thinking blocks to be dropped, and the model catalog follows pi.dev without a new HUI release. */
 import { exec } from "node:child_process";
 import { readFile, mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import { ModelsError } from "@earendil-works/pi-ai";
 import { ModelRuntime, type ModelRuntimeAuthOverrides } from "@earendil-works/pi-coding-agent";
 import { credentialStore, type CredentialStore, ProviderAccounts } from "../pi/provider-accounts.ts";
 import { accountRouting } from "./provider-account-routing.ts";
+import { withThinkingBinding } from "./model-controls.ts";
 import { PROVIDERS_DIR } from "../paths.ts";
 import { localProviders, type LocalModelGate } from "../pi/local-providers.ts";
 import { allowCatalogRestore, catalogBaseUrl, catalogStore, refreshModelCatalog } from "./model-catalog.ts";
@@ -184,6 +185,23 @@ export function withLocalModelGate(runtime: ModelRuntime, gate: LocalModelGate =
   }) as ModelRuntime;
 }
 
+/** Custom Anthropic-compatible providers lack PI's compatibility flags, so a system prompt or tool list change while
+ * a turn runs (a bot's `request_access` grant, say) would leave older thinking blocks bound to the previous prefix
+ * and fail every retry with a 400. Ask Anthropic to drop those blocks instead. */
+function withThinkingBindingRequests(runtime: ModelRuntime): ModelRuntime {
+  const wrap = (original: ModelRuntime["streamSimple"]): ModelRuntime["streamSimple"] => (model, context, options) =>
+    original(model, context, {
+      ...options,
+      onPayload: async (payload, currentModel) => {
+        const replaced = options?.onPayload === undefined ? payload : await options.onPayload(payload, currentModel);
+        return withThinkingBinding(replaced === undefined ? payload : replaced, currentModel ?? model);
+      },
+    });
+  runtime.streamSimple = wrap(runtime.streamSimple.bind(runtime));
+  runtime.stream = wrap(runtime.stream.bind(runtime) as ModelRuntime["streamSimple"]) as ModelRuntime["stream"];
+  return runtime;
+}
+
 /** Compose the already-resolved PI providers with managed built-ins in a clean
  * registry. Re-registering into PI's original registry would reapply models.json
  * overrides, potentially routing HUI credentials to the wrong endpoint. */
@@ -203,7 +221,7 @@ export async function createSessionModelRuntime(
   });
   if (!Object.keys(selections).length) {
     if (modelsJson) refreshModelCatalog(pi, modelsJson.providers, dir);
-    return withLocalModelGate(tagGatewayRequests(runKeyCommandsAsync(pi, commands)), gate);
+    return withLocalModelGate(tagGatewayRequests(withThinkingBindingRequests(runKeyCommandsAsync(pi, commands))), gate);
   }
   const managed = await buildHuiModelRuntime(dir);
   const accounts = new ProviderAccounts(dir);
@@ -237,5 +255,5 @@ export async function createSessionModelRuntime(
   // The pass runs on the runtime that holds HUI's accounts, PI's store and the environment keys at once, and that may
   // restore what it saves.
   if (modelsJson) refreshModelCatalog(combined, modelsJson.providers, dir);
-  return withLocalModelGate(tagGatewayRequests(runKeyCommandsAsync(combined, commands)), gate);
+  return withLocalModelGate(tagGatewayRequests(withThinkingBindingRequests(runKeyCommandsAsync(combined, commands))), gate);
 }
