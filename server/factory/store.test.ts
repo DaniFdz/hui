@@ -797,6 +797,45 @@ test("a verdict, a node manifest and a follow-up survive a reload, and their eve
   }
 });
 
+test("a queued lane and its launch request survive a reload, and starting it clears the request", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const store = new FactoryStore({ file, ...clock() });
+    const queued = await store.createLane({
+      ...laneInput("Queued lane"),
+      status: "queued",
+      workerPool: "default",
+      launch: { worker: "local", worktree: true, baseRef: "origin/main", branchName: "factory/queued" },
+    });
+    assert.equal(queued.status, "queued");
+    assert.equal(queued.worker, undefined);
+    assert.deepEqual(queued.stageRuns, []);
+
+    const reopened = new FactoryStore({ file, ...clock() });
+    const read = (await reopened.read()).lanes[0]!;
+    assert.equal(read.status, "queued");
+    assert.equal(read.worker, undefined);
+    assert.equal(read.workerPool, "default");
+    assert.deepEqual(read.launch, { worker: "local", worktree: true, baseRef: "origin/main", branchName: "factory/queued" });
+    assert.deepEqual(read.stageRuns, []);
+
+    const started = await reopened.startQueuedLane({
+      laneId: read.id,
+      worker: "local",
+      workerPool: "default",
+      cwd: "/worktrees/hui",
+      worktree: { path: "/worktrees/hui", branch: "factory/queued", repository: "/repos/hui" },
+    });
+    assert.equal(started.status, "running");
+    assert.equal(started.launch, undefined, "the launch request is cleared once the lane starts");
+    assert.equal(started.worker, "local");
+    assert.equal(started.worktree?.branch, "factory/queued");
+    assert.equal(started.currentStageId, "plan");
+  } finally {
+    await cleanup();
+  }
+});
+
 test("a document written before verdicts, visits, transitions and follow-ups existed reads with them empty", () => {
   const lane = {
     id: "old-lane",

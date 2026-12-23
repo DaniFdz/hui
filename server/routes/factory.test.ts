@@ -1114,8 +1114,8 @@ test("a store that refuses the close leaves the worktree and branch untouched an
   assert.equal(await exists(worktree.path), false);
 });
 
-test("a named worker still needs its named pool to exist, and a pool's lane cap refuses a second lane", async () => {
-  const { handle, store } = harness();
+test("a named worker still needs its named pool to exist, and a pool's lane cap queues a second lane until a slot frees", async () => {
+  const { handle, store, engine, leaderPrompts, leaderTitles } = harness();
   refused(await handle(request("POST", "/__hui/factory/lanes", {
     title: "No such pool",
     prompt: "Run on the local machine through a pool that is not there.",
@@ -1138,15 +1138,30 @@ test("a named worker still needs its named pool to exist, and a pool's lane cap 
     worker: "local",
   })));
   assert.equal(first.worker, "local");
-  const capped = refused(await handle(request("POST", "/__hui/factory/lanes", {
+  assert.equal(first.status, "running");
+  const leadersBefore = leaderTitles.length;
+  const promptsBefore = leaderPrompts.length;
+
+  // The cap does not refuse the second lane: it waits in the pool's queue with no worker, checkout or leader yet.
+  const queuedResponse = await handle(request("POST", "/__hui/factory/lanes", {
     title: "One too many",
     prompt: "Run here too.",
     cwd: repo,
     worktree: false,
     worker: "local",
-  })), 503, "worker-pool-unavailable");
-  assert.match(capped.error, /already runs 1 lane/u);
-  assert.equal((await store.read()).lanes.length, 1);
+  }));
+  assert.equal(queuedResponse?.status, 200);
+  expectSchema(FactoryLaneResponse, queuedResponse?.body);
+  const queued = (queuedResponse!.body as FactoryLaneResponse).lane;
+  assert.equal(queued.status, "queued");
+  assert.equal(queued.worker, undefined);
+  assert.equal(queued.worktree, undefined);
+  assert.equal(queued.currentStageId, undefined);
+  assert.deepEqual(queued.stageRuns, []);
+  assert.equal(queued.launch?.worker, "local");
+  assert.equal(queued.launch?.worktree, false);
+  assert.equal(leaderTitles.length, leadersBefore, "a queued lane starts no leader conversation yet");
+  assert.equal(leaderPrompts.length, promptsBefore);
 
   // The same cap holds inside the store's serialized transition, where a concurrent creation cannot slip past it.
   await assert.rejects(
@@ -1162,7 +1177,81 @@ test("a named worker still needs its named pool to exist, and a pool's lane cap 
     }),
     /at its lane cap \(1\)/u,
   );
-  assert.equal((await store.read()).lanes.length, 1);
+  assert.equal((await store.read()).lanes.length, 2, "the queued lane and the lane holding the machine");
+
+  // A lane waiting on the operator holds no slot: escalating the lane that holds the machine starts the queued one
+  // as soon as the queue drains, with its launch record cleared and its first stage in hand.
+  await store.escalate({ laneId: first.id, reason: "Needs the operator." });
+  await engine.drainQueue();
+  const started = (await handle(request("GET", `/__hui/factory/lanes/${queued.id}`)))!.body as FactoryLaneResponse;
+  assert.equal(started.lane.status, "running", "the queued lane started when the slot freed");
+  assert.equal(started.lane.worker, "local");
+  assert.equal(started.lane.launch, undefined, "the queued launch record clears once the lane starts");
+  assert.equal(started.lane.currentStageId, "plan");
+  assert.equal(started.lane.stageRuns.length, 1);
+  assert.equal(leaderTitles.length, leadersBefore + 1);
+  assert.equal(leaderPrompts.length, promptsBefore + 1, "the started lane's leader got its first brief");
+});
+
+test("saving a higher worker cap starts a lane queued behind it", async () => {
+  const { handle, store, engine } = harness();
+  await handle(request("PUT", "/__hui/factory/worker-pools", {
+    pools: [{ name: "default", workers: ["local"], strategy: "pinned", maxLanesPerWorker: 1 }],
+  }));
+  const first = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Holds", prompt: "Run.", cwd: repo, worktree: false })));
+  const second = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Waits", prompt: "Run too.", cwd: repo, worktree: false })));
+  assert.equal(first.status, "running");
+  assert.equal(second.status, "queued");
+  // Let any pass the lane creations asked for settle first, so only the route's own kick can start the lane.
+  await engine.settleQueue();
+  assert.equal((await store.read()).lanes.find((lane) => lane.id === second.id)!.status, "queued");
+
+  const saved = await handle(request("PUT", "/__hui/factory/worker-pools", {
+    pools: [{ name: "default", workers: ["local"], strategy: "pinned", maxLanesPerWorker: 2 }],
+  }));
+  assert.equal(saved?.status, 200);
+  await engine.settleQueue();
+  const started = (await handle(request("GET", `/__hui/factory/lanes/${second.id}`)))!.body as FactoryLaneResponse;
+  assert.equal(started.lane.status, "running", "the saved cap opened a slot the queue used at once");
+  assert.equal(started.lane.worker, "local");
+});
+
+test("a draft launched or a follow-up started while the pool is full queues the lane and still settles its record", async () => {
+  const { handle, store, engine } = harness();
+  await handle(request("PUT", "/__hui/factory/worker-pools", {
+    pools: [{ name: "default", workers: ["local"], strategy: "pinned", maxLanesPerWorker: 1 }],
+  }));
+  const holding = createdLane(await handle(request("POST", "/__hui/factory/lanes", {
+    title: "Holds the machine", prompt: "Run here.", cwd: repo, worktree: false,
+  })));
+  assert.equal(holding.status, "running");
+
+  // A pending draft launched at the cap becomes a queued lane, and the draft is still claimed.
+  const draft = await store.createDraft({ title: "Queued draft", spec: "Do the drafted work.", group: "default" });
+  const launchedResponse = await handle(request("POST", "/__hui/factory/lanes", { draftId: draft.id, cwd: repo, worktree: false }));
+  assert.equal(launchedResponse?.status, 200);
+  const launched = launchedResponse!.body as FactoryLaneCreateResponse;
+  assert.equal(launched.lane.status, "queued");
+  assert.equal(launched.lane.title, "Queued draft");
+  assert.equal(launched.draft?.status, "claimed");
+
+  // A follow-up started as a lane at the cap queues too, and is assigned and promoted to it.
+  const followup = await store.recordFollowup({ laneId: holding.id, title: "Follow-up at the cap", problem: "Do this next." });
+  const assignedResponse = await handle(request("POST", `/__hui/factory/followups/${followup.id}/assign`, {}));
+  assert.equal(assignedResponse?.status, 200);
+  const assigned = assignedResponse!.body as FactoryFollowupAssignResponse;
+  assert.ok(assigned.lane);
+  assert.equal(assigned.lane.status, "queued");
+  assert.equal(assigned.followup.status, "promoted");
+  assert.equal(assigned.followup.assignedTo, assigned.lane.id);
+  const followupLaneId = assigned.lane.id;
+
+  // Freeing the slot starts the queued lanes oldest first: the draft lane takes the slot, the follow-up lane waits.
+  await store.escalate({ laneId: holding.id, reason: "Needs the operator." });
+  await engine.drainQueue();
+  const state = await store.read();
+  assert.equal(state.lanes.find((lane) => lane.id === launched.lane.id)!.status, "running");
+  assert.equal(state.lanes.find((lane) => lane.id === followupLaneId)!.status, "queued", "the second queued lane waits for the slot the first took");
 });
 
 test("an optional body that is too large is refused instead of read as empty", async () => {

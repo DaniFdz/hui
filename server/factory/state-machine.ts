@@ -435,10 +435,25 @@ export const FACTORY_TERMINAL_LANE_STATUSES: readonly FactoryLaneStatus[] = ["co
 /** Whether a lane has finished for good: completed, failed or closed. */
 export const isTerminalLaneStatus = (status: FactoryLaneStatus): boolean => FACTORY_TERMINAL_LANE_STATUSES.includes(status);
 
-/** The statuses that still hold work in hand: a lane in one of them occupies its worker and the lane cap never prunes
- * it. `paused` is one of them — a paused lane keeps its worker, its checkout and its stage run. */
+/** The statuses of a lane still in hand: every non-terminal status. The lane cap never prunes a lane in one of them,
+ * and the gateway's own checks (shepherd re-arming, watcher and pull-request upkeep) read a lane in this list.
+ * Holding a worker slot is a narrower question, `FACTORY_SLOT_LANE_STATUSES`. */
 export const FACTORY_ACTIVE_LANE_STATUSES: readonly FactoryLaneStatus[] =
   ["queued", "running", "waiting_decision", "blocked", "paused"];
+
+/** The statuses that hold a worker's lane slot: only a lane at work (`running`) counts against `max_lanes_per_worker`.
+ * A lane waiting on a decision, blocked, paused or queued for a slot needs no machine and holds no slot. */
+export const FACTORY_SLOT_LANE_STATUSES: readonly FactoryLaneStatus[] = ["running"];
+
+/** What a launch request asked for while its lane waits in a worker pool's queue: the worker the request pinned, the
+ * worktree choice it resolved, and the base ref and branch name it named. The lane resolves its worker and cuts its
+ * checkout from the newest base when it leaves the queue, then clears this record. */
+export type FactoryLaneLaunch = {
+  worker?: string;
+  worktree: boolean;
+  baseRef?: string;
+  branchName?: string;
+};
 
 /** The worktree checkout a lane runs its stages in. */
 export type FactoryLaneWorktree = {
@@ -478,6 +493,8 @@ export type FactoryLane = {
   /** When the operator paused the lane, while its status is `paused`. A paused lane keeps its stage run and waiting
    * card; resuming clears this. */
   pausedAt?: string;
+  /** What the launch request asked for while the lane is `queued`; cleared once the lane starts. */
+  launch?: FactoryLaneLaunch;
   worker?: string;
   workerPool?: string;
   worktree?: FactoryLaneWorktree;
@@ -564,12 +581,28 @@ export type CreateLaneInput = {
   repoDir: string;
   cwd: string;
   pipeline: FactoryPipeline;
+  /** `running` starts the first stage now; `queued` waits for a slot and holds no worker, worktree or stage run. */
+  status?: "running" | "queued";
   worker?: string;
   workerPool?: string;
   worktree?: FactoryLaneWorktree;
-  /** The most active lanes the named worker may hold, checked inside the transition so a race cannot pass it. */
+  /** What the launch request asked for, kept while the lane is queued and cleared once it starts. */
+  launch?: FactoryLaneLaunch;
+  /** The most running lanes the named worker may hold, checked inside the transition so a race cannot pass it. */
   maxLanesPerWorker?: number;
 };
+
+export type StartQueuedLaneInput = {
+  laneId: string;
+  worker: string;
+  workerPool?: string;
+  cwd: string;
+  worktree?: FactoryLaneWorktree;
+  /** The most running lanes the named worker may hold, checked inside the transition so a race cannot pass it. */
+  maxLanesPerWorker?: number;
+};
+
+export type FailQueuedLaneInput = { laneId: string; failure: string };
 
 export type CompleteStageInput = {
   laneId: string;
@@ -1511,8 +1544,9 @@ export function capArtifacts(state: FactoryState): void {
 }
 
 /**
- * Create a lane and start its pipeline's first stage. The lane is `running` with attempt 1 of stage one already in
- * hand, and emits `lane.created` then `stage.started`.
+ * Create a lane. A `running` lane starts its pipeline's first stage at once with attempt 1 already in hand, and emits
+ * `lane.created` then `stage.started`. A `queued` lane holds no worker, checkout or stage run yet: a slot frees and
+ * `startQueuedLane` puts it to work, and creation emits `lane.created` alone.
  */
 export function createLane(state: FactoryState, input: CreateLaneInput, ctx: FactoryContext): FactoryResult<FactoryLane> {
   const title = clip(requiredText(input.title, "title"), FACTORY_TITLE_LIMIT);
@@ -1522,14 +1556,17 @@ export function createLane(state: FactoryState, input: CreateLaneInput, ctx: Fac
   const pipeline = validatePipeline(input.pipeline);
   const first = pipeline.stages[0];
   if (!first) throw new FactoryValidationError("A pipeline needs at least one stage");
+  const status = input.status === "queued" ? "queued" : "running";
   const worker = optionalClip(input.worker, "worker", 100);
   const workerPool = optionalClip(input.workerPool, "workerPool", 100);
   const worktree = input.worktree ? laneWorktree(input.worktree) : undefined;
+  const launch = input.launch === undefined ? undefined : laneLaunch(input.launch);
   // The lane cap is checked here, inside the serialized transition: the route's own pre-check reads state that a
-  // concurrent lane creation could already have changed. A refused lane consumes no id and no clock tick.
+  // concurrent lane creation could already have changed. A refused lane consumes no id and no clock tick. A queued
+  // lane holds no slot, so it is never refused for one.
   const maxLanes = input.maxLanesPerWorker;
-  if (worker !== undefined && maxLanes !== undefined) {
-    const active = state.lanes.filter((lane) => lane.worker === worker && FACTORY_ACTIVE_LANE_STATUSES.includes(lane.status)).length;
+  if (status === "running" && worker !== undefined && maxLanes !== undefined) {
+    const active = state.lanes.filter((lane) => lane.worker === worker && FACTORY_SLOT_LANE_STATUSES.includes(lane.status)).length;
     if (active >= maxLanes) throw new FactoryConflictError(`Worker ${worker} is at its lane cap (${maxLanes}).`);
   }
   const at = ctx.now().toISOString();
@@ -1542,8 +1579,8 @@ export function createLane(state: FactoryState, input: CreateLaneInput, ctx: Fac
     repoDir,
     cwd,
     pipeline,
-    status: "running",
-    currentStageId: first.id,
+    status,
+    ...(status === "running" ? { currentStageId: first.id } : {}),
     stageRuns: [],
     loopEvents: [],
     loopCounts: {},
@@ -1551,6 +1588,7 @@ export function createLane(state: FactoryState, input: CreateLaneInput, ctx: Fac
     stageVisits: {},
     stageTimeMs: {},
     transitions: [],
+    ...(launch !== undefined ? { launch } : {}),
     ...(worker !== undefined ? { worker } : {}),
     ...(workerPool !== undefined ? { workerPool } : {}),
     ...(worktree !== undefined ? { worktree } : {}),
@@ -1558,6 +1596,9 @@ export function createLane(state: FactoryState, input: CreateLaneInput, ctx: Fac
     updatedAt: at,
   };
   state.lanes.push(lane);
+  if (status === "queued") {
+    return { value: lane, events: [{ type: "lane.created", at, laneId: id, lane: structuredClone(lane) }] };
+  }
   const stageRun = beginStageRun(lane, first, at, ctx);
   return {
     value: lane,
@@ -1565,6 +1606,69 @@ export function createLane(state: FactoryState, input: CreateLaneInput, ctx: Fac
       { type: "lane.created", at, laneId: id, lane: structuredClone(lane) },
       { type: "stage.started", at, laneId: id, stageId: first.id, stageRunId: stageRun.id, attempt: 1, ...(worker !== undefined ? { worker } : {}) },
     ],
+  };
+}
+
+/**
+ * Start a queued lane on the worker a slot just freed: the worker cap is checked again inside the serialized
+ * transition (a concurrent start could have taken the slot), the lane gets its worker, checkout and first stage run,
+ * its queued launch record is cleared and it emits `stage.started`.
+ */
+export function startQueuedLane(state: FactoryState, input: StartQueuedLaneInput, ctx: FactoryContext): FactoryResult<FactoryLane> {
+  const lane = findLane(state, input.laneId);
+  if (lane.status !== "queued") throw new FactoryConflictError(`Lane is ${lane.status}; only a queued lane can start.`);
+  const first = lane.pipeline.stages[0];
+  if (!first) throw new FactoryValidationError("A pipeline needs at least one stage");
+  const worker = clip(requiredText(input.worker, "worker"), 100);
+  const workerPool = optionalClip(input.workerPool, "workerPool", 100);
+  const cwd = requiredText(input.cwd, "cwd");
+  const worktree = input.worktree ? laneWorktree(input.worktree) : undefined;
+  const maxLanes = input.maxLanesPerWorker;
+  if (maxLanes !== undefined) {
+    const active = state.lanes.filter((lane) => lane.id !== input.laneId && lane.worker === worker && FACTORY_SLOT_LANE_STATUSES.includes(lane.status)).length;
+    if (active >= maxLanes) throw new FactoryConflictError(`Worker ${worker} is at its lane cap (${maxLanes}).`);
+  }
+  const at = ctx.now().toISOString();
+  lane.status = "running";
+  lane.worker = worker;
+  if (workerPool !== undefined) lane.workerPool = workerPool;
+  lane.cwd = cwd;
+  if (worktree !== undefined) lane.worktree = worktree;
+  delete lane.launch;
+  lane.currentStageId = first.id;
+  lane.updatedAt = at;
+  const stageRun = beginStageRun(lane, first, at, ctx);
+  return {
+    value: lane,
+    events: [{
+      type: "stage.started", at, laneId: lane.id, stageId: first.id, stageRunId: stageRun.id, attempt: stageRun.attempt, worker,
+    }],
+  };
+}
+
+/** Fail a lane still waiting in the queue, when the start it needed (its checkout or its worker) could not happen. The
+ * lane leaves the queue with the reason recorded and emits `lane.failed`. */
+export function failQueuedLane(state: FactoryState, input: FailQueuedLaneInput, ctx: FactoryContext): FactoryResult<FactoryLane> {
+  const lane = findLane(state, input.laneId);
+  if (lane.status !== "queued") throw new FactoryConflictError(`Lane is ${lane.status}; only a queued lane can fail before it starts.`);
+  const at = ctx.now().toISOString();
+  lane.status = "failed";
+  lane.failure = clip(requiredText(input.failure, "failure"), FACTORY_SUMMARY_LIMIT);
+  lane.updatedAt = at;
+  delete lane.launch;
+  capLanes(state, lane.id);
+  return { value: lane, events: [{ type: "lane.failed", at, laneId: lane.id, failure: lane.failure }] };
+}
+
+function laneLaunch(value: FactoryLaneLaunch): FactoryLaneLaunch {
+  const worker = typeof value.worker === "string" ? optionalClip(value.worker, "launch.worker", 100) : undefined;
+  const baseRef = typeof value.baseRef === "string" ? optionalClip(value.baseRef, "launch.baseRef", FACTORY_ARTIFACT_TEXT_LIMIT) : undefined;
+  const branchName = typeof value.branchName === "string" ? optionalClip(value.branchName, "launch.branchName", FACTORY_ARTIFACT_TEXT_LIMIT) : undefined;
+  return {
+    worktree: value.worktree === true,
+    ...(worker !== undefined ? { worker } : {}),
+    ...(baseRef !== undefined ? { baseRef } : {}),
+    ...(branchName !== undefined ? { branchName } : {}),
   };
 }
 

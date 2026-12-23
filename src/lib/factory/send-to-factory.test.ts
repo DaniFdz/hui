@@ -62,6 +62,9 @@ test("the notice keeps the gateway's sentence, and undo drops only a draft a lau
   assert.deepEqual(sendLaunchedNotice(" Ship it "), {
     kind: "launched", message: "Lane started: Ship it", undoLabel: "Undo", dismissLabel: "Dismiss",
   });
+  assert.deepEqual(sendLaunchedNotice(" Ship it ", "queued"), {
+    kind: "launched", message: "Lane queued: Ship it", undoLabel: "Undo", dismissLabel: "Dismiss",
+  });
   assert.deepEqual(sendFailedNotice("  Could not draft: no transcript yet  "), {
     kind: "failed", message: "Could not draft: no transcript yet", retryLabel: "Retry", undoLabel: "Back to draft", dismissLabel: "Dismiss",
   });

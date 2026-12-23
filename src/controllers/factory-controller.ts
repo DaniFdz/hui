@@ -575,7 +575,9 @@ export class FactoryController implements ReactiveController {
       const response = await this.#deps.createLane(request);
       this.#mergeLane(response.lane);
       for (const decision of response.decisions) this.#mergeDecision(decision);
-      this.actionNotice = `Lane started: ${response.lane.title}`;
+      this.actionNotice = response.lane.status === "queued"
+        ? `Lane queued: ${response.lane.title}`
+        : `Lane started: ${response.lane.title}`;
       this.newLaneOpen = false;
       this.newLanePrefill = undefined;
       if (this.active) void this.#readState();
@@ -786,7 +788,7 @@ export class FactoryController implements ReactiveController {
     this.#host.requestUpdate();
     try {
       const response = await this.#deps.createLane(laneRequestFromSendForm(this.sendDraft));
-      const launched = sendLaunchedNotice(response.lane.title);
+      const launched = sendLaunchedNotice(response.lane.title, response.lane.status === "queued" ? "queued" : "running");
       this.#mergeLane(response.lane);
       for (const decision of response.decisions) this.#mergeDecision(decision);
       if (response.draft?.status === "claimed") {

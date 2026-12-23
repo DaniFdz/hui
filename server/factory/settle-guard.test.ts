@@ -534,6 +534,17 @@ test("turning the preview on arms the guard's recovery and sweep timers, and off
   assert.equal(handles.size, 0, "starting while the preview is off arms nothing");
 });
 
+test("the safety-net sweep gives the lane queue a kick, unless labs.factory is off", async () => {
+  const h = await setup();
+  let kicks = 0;
+  h.guard.attachEngine({ enterLane: async () => ({ prompted: false }), kickQueue: () => { kicks += 1; } });
+  await h.guard.checkSafetyNet();
+  assert.equal(kicks, 1, "each sweep gives the queue a pass");
+  h.setFactoryEnabled(false);
+  await h.guard.checkSafetyNet();
+  assert.equal(kicks, 1, "the sweep is dormant while the preview is off");
+});
+
 test("startup reconciliation delivers persisted undelivered signals and wakes leader for interrupted workers", async () => {
   const h = await setup();
   h.registerWorker("worker-1", h.leaderId, { subagentStatus: "interrupted" });

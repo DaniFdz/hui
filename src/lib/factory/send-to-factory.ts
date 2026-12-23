@@ -104,12 +104,14 @@ export type SendNotice =
   | { kind: "launched"; message: string; undoLabel: string; dismissLabel: string }
   | { kind: "failed"; message: string; retryLabel: string; undoLabel: string; dismissLabel: string };
 
-/** The notice after a lane started: what the operator sees, with Undo going back to the form. */
-export function sendLaunchedNotice(title: string): SendNotice {
+/** The notice after a lane started: what the operator sees, with Undo going back to the form. A lane that waits in a
+ * worker pool's queue says it is queued instead of started. */
+export function sendLaunchedNotice(title: string, status: "running" | "queued" = "running"): SendNotice {
   const named = title.trim();
+  const verb = status === "queued" ? "Lane queued" : "Lane started";
   return {
     kind: "launched",
-    message: named ? `Lane started: ${named}` : "Lane started",
+    message: named ? `${verb}: ${named}` : verb,
     undoLabel: "Undo",
     dismissLabel: "Dismiss",
   };

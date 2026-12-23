@@ -24,6 +24,9 @@ export const LANE_ID = "lane-e2e";
 /** The finished lane the Control Room's Finished list offers to close. */
 export const FINISHED_LANE_ID = "lane-e2e-finished";
 
+/** The queued lane past its worker's cap: no worker, checkout or stage run yet. */
+export const QUEUED_LANE_ID = "lane-e2e-queued";
+
 /** The pending drafts the fixture seeds: one the test reviews and launches, and one it dismisses. */
 export const DRAFT_LAUNCH_ID = "draft-e2e-launch";
 export const DRAFT_DISMISS_ID = "draft-e2e-dismiss";
@@ -227,6 +230,56 @@ export function factoryFinishedLaneSummary(overrides: Partial<FactoryLaneSummary
     createdAt: lane.createdAt,
     updatedAt: lane.updatedAt,
     ...(lane.closedAt !== undefined ? { closedAt: lane.closedAt } : {}),
+    ...overrides,
+  };
+}
+
+/** The queued lane past its worker's cap: no worker, checkout, stage run or leader conversation yet. */
+export function factoryQueuedLane(overrides: Partial<FactoryLane> = {}): FactoryLane {
+  return factoryLane({
+    id: QUEUED_LANE_ID,
+    title: "Wait for the worker",
+    status: "queued",
+    currentStageId: undefined,
+    stageRuns: [],
+    loopEvents: [],
+    loopCounts: {},
+    verdicts: [],
+    stageVisits: {},
+    stageTimeMs: {},
+    transitions: [],
+    waitingDecisionId: undefined,
+    leaderSessionId: undefined,
+    worker: undefined,
+    workerPool: "default",
+    worktree: undefined,
+    launch: { worktree: true },
+    createdAt: ago(2),
+    updatedAt: ago(2),
+    ...overrides,
+  });
+}
+
+/** The queued lane as `GET /__hui/factory/state` lists it: no timeline, worker or checkout yet. */
+export function factoryQueuedLaneSummary(overrides: Partial<FactoryLaneSummary> = {}): FactoryLaneSummary {
+  const lane = factoryQueuedLane();
+  return {
+    id: lane.id,
+    title: lane.title,
+    group: lane.group,
+    repoDir: lane.repoDir,
+    cwd: lane.cwd,
+    pipelineName: lane.pipeline.name,
+    status: "queued",
+    stageCount: lane.pipeline.stages.length,
+    loopCount: 0,
+    stageVisits: {},
+    stageTimeMs: {},
+    transitions: [],
+    timeline: [],
+    workerPool: "default",
+    createdAt: lane.createdAt,
+    updatedAt: lane.updatedAt,
     ...overrides,
   };
 }

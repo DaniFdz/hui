@@ -86,9 +86,11 @@ export type FactoryFollowupListResponse = { "followups": Array<FactoryFollowupEn
 
 export type FactoryFollowupResponse = { "followup": FactoryFollowup; };
 
-export type FactoryLane = { "id": string; "title": string; "prompt": string; "group": string; "repoDir": string; "cwd": string; "pipeline": FactoryPipeline; "status": FactoryLaneStatus; "currentStageId"?: string; "stageRuns": Array<FactoryStageRun>; "loopEvents": Array<FactoryLoopEvent>; "loopCounts": Record<string, number>; "verdicts": Array<FactoryVerdict>; "stageVisits": Record<string, number>; "stageTimeMs": Record<string, number>; "transitions": Array<FactoryTransition>; "currentStageStartedAt"?: string; "waitingDecisionId"?: string; "leaderSessionId"?: string; "pausedAt"?: string; "worker"?: string; "workerPool"?: string; "worktree"?: FactoryWorktreeRef; "costUsd"?: number; "leaderCostUsd"?: number; "subagentCostUsd"?: number; "totalTokens"?: number; "createdAt": string; "updatedAt": string; "closedAt"?: string; "failure"?: string; };
+export type FactoryLane = { "id": string; "title": string; "prompt": string; "group": string; "repoDir": string; "cwd": string; "pipeline": FactoryPipeline; "status": FactoryLaneStatus; "currentStageId"?: string; "stageRuns": Array<FactoryStageRun>; "loopEvents": Array<FactoryLoopEvent>; "loopCounts": Record<string, number>; "verdicts": Array<FactoryVerdict>; "stageVisits": Record<string, number>; "stageTimeMs": Record<string, number>; "transitions": Array<FactoryTransition>; "currentStageStartedAt"?: string; "waitingDecisionId"?: string; "leaderSessionId"?: string; "pausedAt"?: string; "launch"?: FactoryLaneLaunch; "worker"?: string; "workerPool"?: string; "worktree"?: FactoryWorktreeRef; "costUsd"?: number; "leaderCostUsd"?: number; "subagentCostUsd"?: number; "totalTokens"?: number; "createdAt": string; "updatedAt": string; "closedAt"?: string; "failure"?: string; };
 
 export type FactoryLaneCreateResponse = { "lane": FactoryLane; "decisions": Array<FactoryDecision>; "artifacts": Array<FactoryArtifact>; "draft"?: FactoryDraft; };
+
+export type FactoryLaneLaunch = { "worker"?: string; "worktree": boolean; "baseRef"?: string; "branchName"?: string; };
 
 export type FactoryLaneListResponse = { "lanes": Array<FactoryLaneSummary>; };
 

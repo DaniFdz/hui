@@ -1,6 +1,6 @@
 /**
  * The reworked Factory Task View (`/factory?lane=<id>`): a minimal header (Back button, task title, status pill, the
- * Close lane control of a finished lane, and group/branch subtitle), the Take over row of the lane's conversations —
+ * Close lane control of a finished or queued lane, and group/branch subtitle), the Take over row of the lane's conversations —
  * its leader's and each worker session it still has at work — followed by Task Decisions (the questionnaire-backed
  * Decisions card, rendered only when open decisions exist for this task), the non-wrapping Agent Loop state machine
  * (labelled hand-off and loop-back transitions, horizontal scroll on landscape/desktop, vertical scroll on
@@ -48,6 +48,13 @@ const sendIcon = html`<svg width="15" height="15" viewBox="0 0 24 24" fill="none
  * in, since the gateway refuses a steer into any terminal lane status. */
 const laneEnded = (lane: FactoryLane): boolean => laneFinished(lane.status) || lane.status === "closed";
 
+/** Whether the Task View offers Close lane: a finished lane, or a queued one the operator drops before it starts. */
+const laneClosable = (lane: FactoryLane): boolean => laneFinished(lane.status) || lane.status === "queued";
+
+/** Whether the Leader Prompt rests: a lane that finished or closed cannot be steered, and a queued lane has no leader
+ * conversation to steer yet. */
+const laneUnsteerable = (lane: FactoryLane): boolean => laneEnded(lane) || lane.status === "queued";
+
 /** A worker session's live status as the takeover row writes it: the session statuses the gateway reports, named for an
  * operator, and anything else as it arrived. */
 function workerStatusLabel(status: string): string {
@@ -91,8 +98,8 @@ function renderTakeoverBar(props: FactoryLaneDetailProps, lane: FactoryLane): Te
   </section>`;
 }
 
-/** Minimal Task View header: Back button, task title, status chip, total spend, Close lane for a finished lane, and
- * group/branch meta. A lane in any other status draws no Close control. */
+/** Minimal Task View header: Back button, task title, status chip, total spend, Close lane for a finished or queued
+ * lane, and group/branch meta. A lane in any other status draws no Close control. */
 function renderMinimalHeader(props: FactoryLaneDetailProps, lane: FactoryLane): TemplateResult {
   const worktree = laneWorktreeLabel(lane);
   const stageCost = lane.stageRuns.reduce((sum, run) => sum + (typeof run.costUsd === "number" && Number.isFinite(run.costUsd) ? run.costUsd : 0), 0);
@@ -114,7 +121,7 @@ function renderMinimalHeader(props: FactoryLaneDetailProps, lane: FactoryLane): 
       ${lane.status === "paused" && props.handlers.onResumeLane ? html`<button type="button" class="btn btn--sm btn--primary" data-testid="factory-lane-resume"
         ?disabled=${props.busyLaneIds.has(lane.id)}
         @click=${() => props.handlers.onResumeLane?.(lane.id)}>Resume lane</button>` : nothing}
-      ${laneFinished(lane.status) ? html`<button type="button" class="btn btn--sm" data-testid="factory-lane-close"
+      ${laneClosable(lane) ? html`<button type="button" class="btn btn--sm" data-testid="factory-lane-close"
         ?disabled=${props.busyLaneIds.has(lane.id)}
         @click=${() => props.handlers.onRequestCloseLane(lane.id)}>Close lane</button>` : nothing}
     </div>
@@ -138,7 +145,7 @@ function renderMinimalHeader(props: FactoryLaneDetailProps, lane: FactoryLane): 
 export async function submitLeaderPrompt(props: FactoryLaneDetailProps, lane: FactoryLane, form: HTMLFormElement): Promise<void> {
   const field = form.querySelector<HTMLTextAreaElement>("textarea[name=leaderPrompt]");
   const text = field?.value.trim() ?? "";
-  if (!text || props.busyLaneIds.has(lane.id) || laneEnded(lane)) return;
+  if (!text || props.busyLaneIds.has(lane.id) || laneUnsteerable(lane)) return;
   const taken = await props.handlers.onSteerLane(lane.id, text);
   if (!taken) return;
   const current = form.querySelector<HTMLTextAreaElement>("textarea[name=leaderPrompt]");
@@ -148,7 +155,10 @@ export async function submitLeaderPrompt(props: FactoryLaneDetailProps, lane: Fa
 /** Compact inline HUI-styled composer bar for prompting the lane leader directly from Task View. */
 function renderLeaderPromptBar(props: FactoryLaneDetailProps, lane: FactoryLane): TemplateResult {
   const busy = props.busyLaneIds.has(lane.id);
-  const disabled = busy || laneEnded(lane);
+  const disabled = busy || laneUnsteerable(lane);
+  const placeholder = lane.status === "queued"
+    ? "This task is queued."
+    : disabled && !busy ? "This task is finished." : "Prompt the lane leader… (Enter or ⌘↵ to send)";
   const submit = (form: HTMLFormElement) => void submitLeaderPrompt(props, lane, form);
   return html`<section class="factory-task__prompt" data-testid="factory-leader-prompt" aria-label="Prompt lane leader">
     <form class="agent-chat__composer-shell factory-task__composer" @submit=${(event: SubmitEvent) => {
@@ -157,7 +167,7 @@ function renderLeaderPromptBar(props: FactoryLaneDetailProps, lane: FactoryLane)
     }}>
       <label class="sr-only" for="factory-leader-prompt-input">Prompt the lane leader</label>
       <textarea id="factory-leader-prompt-input" name="leaderPrompt" class="factory-task__composer-input" rows="2"
-        placeholder=${disabled && !busy ? "This task is finished." : "Prompt the lane leader… (Enter or ⌘↵ to send)"}
+        placeholder=${placeholder}
         ?disabled=${disabled}
         @keydown=${(event: KeyboardEvent) => {
           if (event.key === "Enter" && (!event.shiftKey || event.metaKey || event.ctrlKey)) {

@@ -248,6 +248,17 @@ export const FactoryWorktreeRef = Type.Object({
 }, { $id: "FactoryWorktreeRef" });
 export type FactoryWorktreeRef = Static<typeof FactoryWorktreeRef>;
 
+/** What a queued lane's launch request asked for while it waits for a worker slot; absent once the lane starts. */
+export const FactoryLaneLaunch = Type.Object({
+  /** The worker the request pinned; absent lets the pool pick one when the lane starts. */
+  worker: Type.Optional(Type.String()),
+  /** Whether the lane gets its own worktree, cut when it starts. */
+  worktree: Type.Boolean(),
+  baseRef: Type.Optional(Type.String()),
+  branchName: Type.Optional(Type.String()),
+}, { $id: "FactoryLaneLaunch" });
+export type FactoryLaneLaunch = Static<typeof FactoryLaneLaunch>;
+
 /** Everything a lane has done so far: what it was asked, the pipeline it runs, its stage runs, its worktree and its
  * failure. The state snapshot carries lanes without it. */
 export const FactoryLane = Type.Object({
@@ -277,6 +288,8 @@ export const FactoryLane = Type.Object({
   leaderSessionId: Type.Optional(Type.String()),
   /** When the operator paused the lane, while its status is `paused`. */
   pausedAt: Type.Optional(Type.String()),
+  /** What the launch request asked for while the lane is `queued`; cleared once it starts. */
+  launch: Type.Optional(FactoryLaneLaunch),
   worker: Type.Optional(Type.String()),
   workerPool: Type.Optional(Type.String()),
   worktree: Type.Optional(FactoryWorktreeRef),

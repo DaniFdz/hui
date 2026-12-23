@@ -50,6 +50,7 @@ import {
   dismissFollowup,
   emptyFactoryState,
   escalate,
+  failQueuedLane,
   isReservedStateKey,
   loopTo,
   normalizeDecision,
@@ -61,6 +62,7 @@ import {
   recordVerdict,
   resumeLane,
   setLeaderSession,
+  startQueuedLane,
   updateLaneWorktree,
   updateStageRunAttribution,
 } from "./state-machine.ts";
@@ -75,6 +77,7 @@ import type {
   DismissDraftInput,
   DismissFollowupInput,
   EscalateInput,
+  FailQueuedLaneInput,
   FactoryArtifact,
   FactoryContext,
   FactoryDecision,
@@ -95,6 +98,7 @@ import type {
   RecordVerdictInput,
   ResumeLaneInput,
   SetLeaderSessionInput,
+  StartQueuedLaneInput,
   UpdateLaneWorktreeInput,
   UpdateStageRunAttributionInput,
 } from "./state-machine.ts";
@@ -144,6 +148,20 @@ function laneValue(value: unknown): FactoryLane | undefined {
   else lane.leaderSessionId = lane.leaderSessionId.trim().slice(0, FACTORY_LEADER_SESSION_ID_LIMIT);
   // A lane read back carrying no pause string was never paused, and one whose pause cannot be named is not paused either.
   if (typeof lane.pausedAt !== "string" || lane.pausedAt === "") delete lane.pausedAt;
+  // A queued lane's launch request is kept as the fields a start reads; a malformed one is dropped rather than carried.
+  if (isRecord(lane.launch)) {
+    const launch = lane.launch as Record<string, unknown>;
+    const text = (key: string): string | undefined => (typeof launch[key] === "string" && launch[key] !== "" ? launch[key] as string : undefined);
+    const worker = text("worker");
+    const baseRef = text("baseRef");
+    const branchName = text("branchName");
+    lane.launch = {
+      worktree: launch["worktree"] === true,
+      ...(worker !== undefined ? { worker } : {}),
+      ...(baseRef !== undefined ? { baseRef } : {}),
+      ...(branchName !== undefined ? { branchName } : {}),
+    };
+  } else delete lane.launch;
   return lane;
 }
 
@@ -410,6 +428,14 @@ export class FactoryStore {
 
   async createLane(input: CreateLaneInput): Promise<FactoryLane> {
     return this.update((state, ctx) => createLane(state, input, ctx));
+  }
+
+  async startQueuedLane(input: StartQueuedLaneInput): Promise<FactoryLane> {
+    return this.update((state, ctx) => startQueuedLane(state, input, ctx));
+  }
+
+  async failQueuedLane(input: FailQueuedLaneInput): Promise<FactoryLane> {
+    return this.update((state, ctx) => failQueuedLane(state, input, ctx));
   }
 
   async completeStage(input: CompleteStageInput): Promise<FactoryLane> {
