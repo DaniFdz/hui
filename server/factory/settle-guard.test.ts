@@ -1186,6 +1186,20 @@ test("stopping the guard clears its cached preview state so it no longer claims 
   assert.equal(h.guard.isPreviewEnabledSync(), false, "a stopped guard claims nothing");
 });
 
+test("a gateway shutdown stops the guard's timers without handing its guard-owned completions back", async () => {
+  const h = await setup();
+  await h.guard.checkSafetyNet();
+  assert.equal(h.guard.isPreviewEnabledSync(), true, "a sweep records that the preview is on");
+
+  // Subagents disposed after this settle as interrupted: the guard must still recognise its own node workers.
+  h.engine.stop({ forShutdown: true });
+  assert.equal(h.guard.isPreviewEnabledSync(), true, "a gateway shutdown keeps claiming its worker completions");
+
+  // A later default stop (the preview was turned off) does clear it.
+  h.engine.stop();
+  assert.equal(h.guard.isPreviewEnabledSync(), false, "a default stop clears the preview state");
+});
+
 test("pausing keeps a node worker's engagement, records a finish while paused, and resume delivers its report to the leader", async () => {
   const h = await setup();
   h.registerWorker("worker-1", h.leaderId);

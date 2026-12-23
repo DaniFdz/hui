@@ -17,6 +17,7 @@ import { normalizeSettings } from "../hui-settings.ts";
 import type { DurableSession } from "./durable.ts";
 import type { AgentToolInvocation } from "../agent-tools/bridge.ts";
 import type { RuntimeEvent, TranscriptEntry } from "./types.ts";
+import { RuntimeBusyError } from "./types.ts";
 import { SecretFiles, SecretRequests } from "../agent-tools/secret-requests.ts";
 import { completeLines } from "../test-support/json-lines.ts";
 import { waitFor } from "../test-support/wait-for.ts";
@@ -872,6 +873,24 @@ test("steering and follow-ups queue in the Durable inbox while a tool runs", { t
   assert.deepEqual(users, ["E2E_COMMAND_RUNNING hold the command", "Steer note for the running turn", "Follow-up note for later"]);
   assert.deepEqual(session.pendingQueue(), { steering: [], followUp: [] });
   assert.equal(await host.busy(), false, "an open store with nothing to run lets a worker host stop");
+});
+
+test("a busy Durable conversation's prompt rejects with HUI's runtime busy error", { timeout: 45_000 }, async (t) => {
+  const f = await fixture(t);
+  const session = await startDurable({ cwd: f.cwd, huiSessionId: "durable-busy-prompt" }, f.host());
+  await session.prompt("E2E_COMMAND_RUNNING hold the command");
+  assert.equal((await f.control("/control/wait-replay-ready")).status, 200, "bash is running the held command");
+  await assert.rejects(
+    () => session.prompt("second"),
+    (error: unknown) => {
+      assert.ok(error instanceof RuntimeBusyError, `expected RuntimeBusyError, got ${String(error)}`);
+      assert.equal(error.name, "RuntimeBusyError");
+      assert.match(error.message, /busy|Conversation/u);
+      return true;
+    },
+  );
+  await f.control("/control/release-replay", "POST");
+  await transcriptWhere(session, (entries) => !session.isStreaming && answered("Tool complete")(entries));
 });
 
 test("a tracked follow-up to a run in flight runs as the next user message once that turn ends", { timeout: 45_000 }, async (t) => {

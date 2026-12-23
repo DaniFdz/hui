@@ -435,7 +435,7 @@ async function stopBackendOnce(): Promise<void> {
     await triggers.stop();
     automation.dispose();
     automationClockBinding.reset();
-    factoryEngine.stop();
+    factoryEngine.stop({ forShutdown: true });
     subagents.dispose();
     await watchers.dispose();
     secretRequests.dispose();
