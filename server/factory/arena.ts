@@ -8,16 +8,21 @@
  * and a rubric of three to six gradeable criteria the candidates do not see, runs each candidate through the
  * injected `runCandidate`, scores the reports per criterion and settles one of three ways:
  *
- * - a **clear winner** (the rubric's rule: strictly the highest total and strictly leading more than half of the
- *   criteria) has its diff applied to the lane's checkout through the injected `apply`, its comparison recorded as a
- *   lane artifact, and the engine then records the winner and re-enters the lane;
+ * - a **clear winner** (the rubric's rule: strictly the highest total and either strictly leading more than half of
+ *   the criteria or behind on no criterion) has its diff applied to the lane's checkout through the injected `apply`,
+ *   its comparison recorded as a lane artifact, and the engine then records the winner and re-enters the lane; each
+ *   candidate's work is committed in its own checkout before the comparison runs, and a winner whose diff changes
+ *   nothing is an error rather than a recorded win;
  * - a **split** records the same comparison and answers one option per candidate carrying the proof a Decision
  *   Inbox option already holds — a metrics table of the per-criterion scores, `diffSize`, `openRisk`, the
  *   comparison's `artifactIds` and a self-contained, fully escaped `previewHtml` (candidate text is never trusted as
  *   HTML) — for the engine to raise as the tier-3 card;
- * - an **error** (no lane checkout, an unknown lane, fewer than two options, a candidate that could not run, an apply
- *   that failed) is returned as `{ kind: "error" }` so the engine falls back to its tier-3 card carrying the
- *   escalation content verbatim.
+ * - an **error** (no lane checkout, an unknown lane, fewer than two options, a candidate that could not run or whose
+ *   work could not be committed, a winner whose diff changed nothing, an apply that failed) is returned as
+ *   `{ kind: "error" }` so the engine falls back to its tier-3 card carrying the escalation content verbatim.
+ *
+ * This module also owns `promptArenaCandidate`: waiting for one candidate conversation's turn to settle and
+ * classifying how it ended (its assistant answer, or the runtime, timeout or failure reason that ended it).
  *
  * Every candidate checkout is removed again and its candidate branch deleted as soon as the Arena settles, whether
  * it chose a winner, split or failed. Cleanup never decides an outcome: a checkout that cannot be removed is kept in
@@ -26,6 +31,10 @@
  * artifact recorder all arrive through `FactoryArenaDeps`, so unit tests drive the whole Arena with fakes.
  */
 import type { FactoryArenaPort, FactoryArenaRequest, FactoryArenaResult, FactoryWorktreePort } from "./engine.ts";
+import type { SessionStatus } from "../api/sessions.ts";
+import type { SessionStreamMessage } from "../sessions/live-sessions.ts";
+import type { TranscriptEntry } from "../runtimes/types.ts";
+import { classifySubagentEnd } from "../agent-tools/subagent-completion.ts";
 import {
   FACTORY_ARTIFACT_CONTENT_LIMIT,
   FACTORY_DECISION_OPTION_ARTIFACT_ID_LIMIT,
@@ -57,6 +66,8 @@ export const ARENA_CRITERION_ID_LIMIT = 40;
 export const ARENA_CRITERION_LABEL_LIMIT = 60;
 /** The whole candidate brief's bound: one brief, the same for every candidate. */
 export const ARENA_BRIEF_LIMIT = 2_400;
+/** The commit message bound for a candidate's work, matching the lane settle commit message. */
+const ARENA_COMMIT_MESSAGE_LIMIT = 200;
 /** A candidate's own prose in the comparison: its summary and its open risk. */
 export const ARENA_SUMMARY_LIMIT = 600;
 export const ARENA_OPEN_RISK_LIMIT = 300;
@@ -143,12 +154,14 @@ export type ArenaComparison = {
   reason: string;
 };
 
-/** The git work the Arena needs injected: the base commit to cut from and the port that lands a winner's diff. */
+/** The git work the Arena needs injected: the base commit to cut from, committing each candidate, and landing a winner's diff. */
 export type ArenaGitPort = {
   /** The commit the lane's checkout is at; every candidate is cut from it. */
   head(cwd: string): Promise<string>;
-  /** Land the winning candidate's work in the lane's checkout: `git cherry-pick`, or `git diff base..branch | git apply`. */
-  apply(input: { laneCwd: string; candidatePath: string; candidateBranch: string; base: string }): Promise<void>;
+  /** Commit all of a candidate's work in its checkout, so its diff is on the branch before the comparison. */
+  commitAll(cwd: string, message: string): Promise<{ commit?: string; error?: string }>;
+  /** Land the winning candidate's work in the lane's checkout and report whether its diff changed anything. */
+  apply(input: { laneCwd: string; candidatePath: string; candidateBranch: string; base: string }): Promise<{ changed: boolean }>;
 };
 
 /** Everything the Arena is handed: no provider, git command, worktree or store is reached any other way. */
@@ -166,6 +179,60 @@ export type FactoryArenaDeps = {
   /** Candidate count override; a stage's `fanout` hint still wins over it. */
   candidates?: number;
 };
+
+/** What prompting one Arena candidate's conversation needs: its status, brief delivery, the stream to wait on and
+ * its transcript. The gateway's live session manager satisfies it; unit tests fake it. */
+export type ArenaCandidateSession = {
+  status(id: string): SessionStatus;
+  prompt(id: string, text: string): Promise<void>;
+  followUp(id: string, text: string): Promise<void>;
+  watch(id: string, subscriber: (message: SessionStreamMessage) => void): { unsubscribe(): void };
+  transcript(id: string): readonly TranscriptEntry[];
+};
+
+/**
+ * Prompt a candidate conversation with its brief and wait for the settle that ends the turn; answers its final
+ * assistant text. A runtime failure, a closed runtime, a timeout or a run that ended failed (an error entry after the
+ * last answer, or no answer at all) rejects with the reason, so the Arena falls back to its tier-3 card.
+ */
+export async function promptArenaCandidate(
+  sessions: ArenaCandidateSession,
+  sessionId: string,
+  text: string,
+  timeoutMs: number,
+): Promise<string> {
+  let settle!: () => void;
+  let fail!: (error: Error) => void;
+  const done = new Promise<void>((resolve, reject) => { settle = resolve; fail = reject; });
+  done.catch(() => undefined);
+  // A Durable run's error lives in the history only until settling refreshes it, and a run that answers after one
+  // has recovered: this holds the run's latest error for the settle that needs it.
+  let runtimeError: string | undefined;
+  const watched = sessions.watch(sessionId, (message) => {
+    if (message.kind === "event" && message.event.type === "error") runtimeError = message.event.message;
+    else if (message.kind === "event" && message.event.type === "text" && message.event.delta.trim()) {
+      // The run kept answering after that error, so it recovered.
+      runtimeError = undefined;
+    } else if (message.kind === "event" && message.event.type === "settled") settle();
+    else if (message.kind === "status" && message.status === "error") fail(new Error("The Arena candidate's runtime failed."));
+    else if (message.kind === "closed") fail(new Error("The Arena candidate's runtime exited."));
+  });
+  const timer = setTimeout(() => fail(new Error("The Arena candidate did not finish in time.")), timeoutMs);
+  timer.unref();
+  try {
+    const status = sessions.status(sessionId);
+    if (status === "idle") await sessions.prompt(sessionId, text);
+    else if (status === "running" || status === "waiting") await sessions.followUp(sessionId, text);
+    else throw new Error(`The Arena candidate's conversation is ${status}, so it cannot take its brief.`);
+    await done;
+  } finally {
+    clearTimeout(timer);
+    watched.unsubscribe();
+  }
+  const end = classifySubagentEnd(sessions.transcript(sessionId), runtimeError);
+  if (end.status === "failed") throw new Error(`The Arena candidate's run failed: ${end.error}`);
+  return end.summary;
+}
 
 /** The arena over the engine's port: `run`, plus the candidate registry its close and tests read. */
 export type FactoryArena = FactoryArenaPort & {
@@ -318,8 +385,9 @@ function boundedReport(report: ArenaCandidateReport | undefined): {
  * every artifact: every candidate is scored on each criterion on the scale `ARENA_SCORE_MIN`..`ARENA_SCORE_MAX`; a
  * candidate **leads** a criterion when its score is strictly higher than every other candidate's, and a criterion
  * nobody strictly leads is awarded to none. One candidate is a **clear winner** when it is strictly the highest
- * total and strictly leads more than half of the rubric's criteria; anything else is a **split**, which is the
- * operator's to choose.
+ * total and either strictly leads more than half of the rubric's criteria or is behind on no criterion (its score is
+ * at least every other candidate's on every criterion); anything else is a **split**, which is the operator's to
+ * choose.
  */
 export function compareArenaCandidates(
   rubric: readonly ArenaCriterion[],
@@ -355,8 +423,12 @@ export function compareArenaCandidates(
   const sorted = [...scored].sort((left, right) => right.total - left.total || right.criteriaWon - left.criteriaWon || left.candidate.id.localeCompare(right.candidate.id));
   const top = sorted[0];
   const runnerUp = sorted[1];
-  const rule = `highest total and more than half of the ${rubric.length} criteria led`;
-  if (top !== undefined && (runnerUp === undefined || top.total > runnerUp.total) && top.criteriaWon > majority) {
+  const rule = `highest total and either more than half of the ${rubric.length} criteria led or behind on no criterion`;
+  const clear = top !== undefined
+    && (runnerUp === undefined || top.total > runnerUp.total)
+    && (top.criteriaWon > majority || scored.every((other) => other.candidate.id === top.candidate.id
+      || rubric.every((criterion) => (top.scores[criterion.id] ?? ARENA_SCORE_MIN) >= (other.scores[criterion.id] ?? ARENA_SCORE_MIN))));
+  if (clear) {
     return {
       kind: "winner",
       candidates: scored,
@@ -630,6 +702,14 @@ class GatewayArena implements FactoryArena {
         // An incomplete comparison is not a comparison: fall back to the tier-3 card with the reason.
         return { kind: "error", message: `Candidate ${record.id} could not run: ${messageOf(error)}` };
       }
+      // Commit the candidate's own work before comparing, so a candidate that did not commit is not lost.
+      const committed = await this.#deps.git.commitAll(
+        candidate.cwd,
+        clip(`factory: lane ${request.laneId} arena ${request.stageId} candidate ${candidate.id}`, ARENA_COMMIT_MESSAGE_LIMIT),
+      ).catch((error: unknown) => ({ error: messageOf(error) }));
+      if (committed.error !== undefined) {
+        return { kind: "error", message: `Candidate ${record.id}'s work could not be committed: ${committed.error}` };
+      }
       entries.push({
         candidate,
         ...(option?.label !== undefined ? { label: option.label } : {}),
@@ -639,8 +719,9 @@ class GatewayArena implements FactoryArena {
     const comparison = compareArenaCandidates(rubric, entries);
     if (comparison.kind === "winner") {
       const winner = comparison.candidates.find((each) => each.candidate.id === comparison.winnerId)!;
+      let landed: { changed: boolean };
       try {
-        await this.#deps.git.apply({
+        landed = await this.#deps.git.apply({
           laneCwd,
           candidatePath: winner.candidate.path,
           candidateBranch: winner.candidate.branch,
@@ -648,6 +729,9 @@ class GatewayArena implements FactoryArena {
         });
       } catch (error) {
         return { kind: "error", message: `Candidate ${winner.candidate.id} won but its diff did not apply to the lane's checkout: ${messageOf(error)}` };
+      }
+      if (landed.changed === false) {
+        return { kind: "error", message: `Candidate ${winner.candidate.id} won but produced no change against ${base} to land in the lane's checkout.` };
       }
       // The winner has landed: a failure to record the comparison is reported as a note, never as a failed winner,
       // because replaying the Arena would apply the diff twice.

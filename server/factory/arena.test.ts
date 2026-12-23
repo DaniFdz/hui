@@ -1,7 +1,7 @@
 /** The Tier 2 Arena against fakes: the rubric and brief, the scoring rule, the candidate checkouts it cuts and always
  * removes, the winning diff it lands, and the proof fields a split's Decision Inbox options carry. */
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 
 import {
   ARENA_BRIEF_LIMIT,
@@ -21,9 +21,13 @@ import {
   compareArenaCandidates,
   createFactoryArena,
   escapeHtml,
+  promptArenaCandidate,
 } from "./arena.ts";
-import type { ArenaCandidateBrief, ArenaCandidateReport, ArenaCriterion, FactoryArenaDeps } from "./arena.ts";
+import type { ArenaCandidateBrief, ArenaCandidateReport, ArenaCandidateSession, ArenaCriterion, FactoryArenaDeps } from "./arena.ts";
 import type { FactoryArenaRequest, FactoryWorktreePort } from "./engine.ts";
+import type { SessionStatus } from "../api/sessions.ts";
+import type { SessionStreamMessage } from "../sessions/live-sessions.ts";
+import type { TranscriptEntry } from "../runtimes/types.ts";
 import { FACTORY_DECISION_OPTION_PREVIEW_LIMIT } from "./state-machine.ts";
 import type { FactoryArtifact, FactoryLane, RecordArtifactInput } from "./state-machine.ts";
 import type { FactoryLaneWorktreeInspection, FactoryWorktreeRisk } from "./worktrees.ts";
@@ -73,6 +77,8 @@ type SetupOptions = {
   reports?: Record<string, ArenaCandidateReport | Error>;
   head?: string;
   applyError?: Error;
+  applyChanged?: boolean;
+  commitError?: (cwd: string, message: string) => string | undefined;
   removeError?: (branch: string) => Error | undefined;
   removeRefused?: (branch: string) => boolean;
   artifactError?: Error;
@@ -87,6 +93,8 @@ async function setup(options: SetupOptions = {}) {
   const briefs: ArenaCandidateBrief[] = [];
   const artifacts: RecordArtifactInput[] = [];
   const removals: string[] = [];
+  const commits: Array<{ cwd: string; message: string }> = [];
+  const events: string[] = [];
   let candidateSeq = 0;
   let removeRefused: ((branch: string) => boolean) | undefined = options.removeRefused;
 
@@ -134,12 +142,22 @@ async function setup(options: SetupOptions = {}) {
         heads.push(cwd);
         return options.head ?? "abc1234";
       },
+      commitAll: async (cwd, message) => {
+        commits.push({ cwd, message });
+        events.push("commit");
+        const error = options.commitError?.(cwd, message);
+        if (error !== undefined) return { error };
+        return { commit: "def5678" };
+      },
       apply: async (input) => {
         applied.push(input);
+        events.push("apply");
         if (options.applyError) throw options.applyError;
+        return { changed: options.applyChanged !== false };
       },
     },
     runCandidate: async (input) => {
+      events.push(`run:${input.candidate.id}`);
       briefs.push(input);
       const scripted = options.reports?.[input.candidate.id];
       if (scripted instanceof Error) throw scripted;
@@ -173,6 +191,8 @@ async function setup(options: SetupOptions = {}) {
     briefs,
     artifacts,
     removals,
+    commits,
+    events,
     refusedRemovals(branch: string | undefined): void {
       removeRefused = branch === undefined
         ? undefined
@@ -274,7 +294,7 @@ test("a score is clamped to the rubric's scale and a missing score earns the flo
   assert.equal(arenaScore(3.4), 3);
 });
 
-test("the comparison names a clear winner only for a strict total leader that leads more than half the criteria", () => {
+test("the comparison names a clear winner only for a strict total leader that leads more than half the criteria or is behind on none", () => {
   const rubric = arenaRubric();
   const candidate = (id: string, optionId: string) => ({ id, path: `/p/${id}`, cwd: `/p/${id}`, branch: `factory-arena/${id}`, base: "abc", optionId });
   const clear = compareArenaCandidates(rubric, [
@@ -320,6 +340,183 @@ test("the comparison names a clear winner only for a strict total leader that le
   assert.equal(tied.candidates.find((each) => each.candidate.id === "c2")!.total, 10);
   assert.equal(tied.kind, "split", "leading the criteria without a strictly higher total is a split");
   assert.match(tied.reason, /totals c2=10, c1=10|totals c1=10, c2=10/u);
+
+  // Strictly the highest total and behind on no criterion wins without a majority of criteria led.
+  const unbeaten = compareArenaCandidates(rubric, [
+    { candidate: candidate("c1", "a"), report: { scores: { correctness: 5, simplicity: 4, evidence: 4, risk: 4 } } },
+    { candidate: candidate("c2", "b"), report: { scores: { correctness: 5, simplicity: 4, evidence: 3, risk: 4 } } },
+  ]);
+  assert.equal(unbeaten.kind, "winner");
+  assert.equal(unbeaten.winnerId, "c1");
+  assert.equal(unbeaten.candidates.find((each) => each.candidate.id === "c1")!.criteriaWon, 1);
+  assert.match(unbeaten.reason, /behind on no criterion/u);
+
+  // A strict total leader behind on a criterion, without a majority led, stays split.
+  const behind = compareArenaCandidates(rubric, [
+    { candidate: candidate("c1", "a"), report: { scores: { correctness: 5, simplicity: 5, evidence: 3, risk: 2 } } },
+    { candidate: candidate("c2", "b"), report: { scores: { correctness: 4, simplicity: 3, evidence: 5, risk: 2 } } },
+  ]);
+  assert.equal(behind.candidates.find((each) => each.candidate.id === "c1")!.total, 15);
+  assert.equal(behind.candidates.find((each) => each.candidate.id === "c2")!.total, 14);
+  assert.equal(behind.candidates.find((each) => each.candidate.id === "c1")!.criteriaWon, 2);
+  assert.equal(behind.kind, "split", "a total leader behind on evidence and without a majority led is a split");
+});
+
+test("every candidate is committed before comparison, and a no-change winner or commit failure is an error", async () => {
+  const h = await setup({ reports: winnerScores });
+  const winner = await h.arena.run(request());
+  assert.equal(winner.kind, "winner");
+  assert.equal(h.commits.length, 2, "each candidate's work is committed in its own checkout before comparison");
+  assert.deepEqual(h.commits.map((each) => each.cwd), ["/tmp/arena/factory-arena/candidate-1", "/tmp/arena/factory-arena/candidate-2"]);
+  assert.equal(h.commits[0]!.message, "factory: lane lane-1 arena implement candidate c1");
+  assert.equal(h.commits[1]!.message, "factory: lane lane-1 arena implement candidate c2");
+  assert.deepEqual(h.events, ["run:c1", "commit", "run:c2", "commit", "apply"], "candidates commit as they finish, before the winner is applied");
+
+  const noChange = await setup({ reports: winnerScores, applyChanged: false });
+  const empty = await noChange.arena.run(request());
+  assert.equal(empty.kind, "error");
+  if (empty.kind === "error") {
+    assert.equal(empty.message, "Candidate c1 won but produced no change against abc1234 to land in the lane's checkout.");
+  }
+  assert.equal(noChange.applied.length, 1);
+  assert.equal(noChange.artifacts.length, 0, "a no-change winner records no comparison or win");
+  assert.equal(noChange.removed.length, 2);
+
+  const commitFailed = await setup({
+    reports: winnerScores,
+    commitError: (cwd) => (cwd.endsWith("candidate-2") ? "index is locked" : undefined),
+  });
+  const failed = await commitFailed.arena.run(request());
+  assert.equal(failed.kind, "error");
+  if (failed.kind === "error") assert.equal(failed.message, "Candidate c2's work could not be committed: index is locked");
+  assert.equal(commitFailed.applied.length, 0, "nothing is applied after a commit failure");
+  assert.equal(commitFailed.artifacts.length, 0, "no comparison is recorded after a commit failure");
+  assert.equal(commitFailed.removed.length, 2, "every candidate checkout is still removed");
+});
+
+test("promptArenaCandidate answers on a normal settle, holds a Durable error for it and rejects a failed or answerless run", async () => {
+  const settled: SessionStreamMessage = { kind: "event", event: { type: "settled" } };
+  const make = (options: { entries?: readonly TranscriptEntry[]; status?: SessionStatus; messages?: readonly SessionStreamMessage[] } = {}) => {
+    const prompts: string[] = [];
+    const followUps: string[] = [];
+    let subscriber: ((message: SessionStreamMessage) => void) | undefined;
+    let unsubscribed = 0;
+    const emit = () => {
+      for (const message of options.messages ?? [settled]) subscriber?.(message);
+    };
+    const session: ArenaCandidateSession = {
+      status: () => options.status ?? "idle",
+      prompt: async (_id, text) => {
+        prompts.push(text);
+        emit();
+      },
+      followUp: async (_id, text) => {
+        followUps.push(text);
+        emit();
+      },
+      watch: (_id, next) => {
+        subscriber = next;
+        return { unsubscribe: () => { unsubscribed += 1; } };
+      },
+      transcript: () => options.entries ?? [
+        { kind: "message", role: "user", text: "brief" },
+        { kind: "message", role: "assistant", text: "Worker retries." },
+      ],
+    };
+    return { session, prompts, followUps, unsubscribed: () => unsubscribed };
+  };
+
+  const normal = make();
+  assert.equal(await promptArenaCandidate(normal.session, "s1", "brief", 5_000), "Worker retries.");
+  assert.deepEqual(normal.prompts, ["brief"]);
+  assert.equal(normal.unsubscribed(), 1);
+
+  const busy = make({ status: "running" });
+  assert.equal(await promptArenaCandidate(busy.session, "s2", "brief", 5_000), "Worker retries.");
+  assert.deepEqual(busy.followUps, ["brief"]);
+  assert.equal(busy.unsubscribed(), 1);
+
+  const failed = make({
+    entries: [
+      { kind: "message", role: "user", text: "brief" },
+      { kind: "message", role: "assistant", text: "Partial answer." },
+      { kind: "error", message: "runtime died" },
+    ],
+  });
+  await assert.rejects(() => promptArenaCandidate(failed.session, "s3", "brief", 5_000), /The Arena candidate's run failed: runtime died/u);
+  assert.equal(failed.unsubscribed(), 1);
+
+  const silent = make({ entries: [{ kind: "message", role: "user", text: "brief" }] });
+  await assert.rejects(
+    () => promptArenaCandidate(silent.session, "s4", "brief", 5_000),
+    /The Arena candidate's run failed: The subagent finished without a reply\./u,
+  );
+  assert.equal(silent.unsubscribed(), 1);
+
+  // Durable drops the error entry when settling refreshes the history: the error event the stream carried is the
+  // only proof the run died, so it outranks the partial answer the transcript still holds.
+  const durableFailed = make({
+    messages: [
+      { kind: "event", event: { type: "error", message: "rate limit exceeded" } },
+      settled,
+    ],
+    entries: [
+      { kind: "message", role: "user", text: "brief" },
+      { kind: "message", role: "assistant", text: "Partial answer." },
+    ],
+  });
+  await assert.rejects(
+    () => promptArenaCandidate(durableFailed.session, "s5", "brief", 5_000),
+    /The Arena candidate's run failed: rate limit exceeded/u,
+  );
+  assert.equal(durableFailed.unsubscribed(), 1);
+
+  // A run that answers after an error recovered: the later text clears the error and the answer stands.
+  const recovered = make({
+    messages: [
+      { kind: "event", event: { type: "error", message: "rate limit exceeded" } },
+      { kind: "event", event: { type: "text", delta: "Worker retries." } },
+      settled,
+    ],
+    entries: [
+      { kind: "message", role: "user", text: "brief" },
+      { kind: "message", role: "assistant", text: "Worker retries." },
+    ],
+  });
+  assert.equal(await promptArenaCandidate(recovered.session, "s6", "brief", 5_000), "Worker retries.");
+  assert.equal(recovered.unsubscribed(), 1);
+
+  const closed = make({ messages: [{ kind: "closed" }] });
+  await assert.rejects(() => promptArenaCandidate(closed.session, "s7", "brief", 5_000), /The Arena candidate's runtime exited\./u);
+  assert.equal(closed.unsubscribed(), 1);
+
+  const errored = make({ messages: [{ kind: "status", status: "error" }] });
+  await assert.rejects(() => promptArenaCandidate(errored.session, "s8", "brief", 5_000), /The Arena candidate's runtime failed\./u);
+  assert.equal(errored.unsubscribed(), 1);
+
+  const starting = make({ status: "starting" });
+  await assert.rejects(() => promptArenaCandidate(starting.session, "s9", "brief", 5_000), /conversation is starting/u);
+  assert.deepEqual(starting.prompts, []);
+  assert.deepEqual(starting.followUps, []);
+  assert.equal(starting.unsubscribed(), 1);
+
+  vi.useFakeTimers();
+  try {
+    let unsubscribed = 0;
+    const never: ArenaCandidateSession = {
+      status: () => "idle",
+      prompt: async () => {},
+      followUp: async () => {},
+      watch: () => ({ unsubscribe: () => { unsubscribed += 1; } }),
+      transcript: () => [],
+    };
+    const rejection = assert.rejects(promptArenaCandidate(never, "s10", "brief", 50), /did not finish in time/u);
+    await vi.advanceTimersByTimeAsync(50);
+    await rejection;
+    assert.equal(unsubscribed, 1);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("the preview escapes every candidate-supplied text and stays inside the option's bound", () => {

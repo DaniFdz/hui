@@ -2436,6 +2436,10 @@ test("factory_escalate tier 2 uses the Arena port for a winner, a split card, an
   assert.equal(failed.fallback, "arena_failed");
   assert.equal((await h4.store.read()).lanes[0]!.status, "waiting_decision");
   assert.equal((await h4.store.read()).decisions.length, 1);
+  const failedCard = (await h4.store.read()).decisions[0]!;
+  assert.deepEqual(failedCard.options.map((option) => option.id), ["a", "b"], "the fallback card keeps the leader's original options");
+  assert.equal(failedCard.options.find((option) => option.id === "a")!.recommended, true);
+  assert.match(failedCard.whyBlocked, /the arena provider refused/u, "the card names the Arena's reason");
   assert.match(h.arenaCalls[0]!.recommendation, /Shape A/u);
 });
 
