@@ -19,10 +19,10 @@ test("resource reader is a responsive native modal", () => {
   assert.match(source, /class="hui-modal-dialog pi-resource-reader-modal"/);
   assert.match(source, /aria-labelledby="pi-resource-reader-title"/);
   assert.match(css, /\.pi-resource-reader-modal\s*\{[^}]*width:\s*min\(920px/s);
-  assert.match(css, /\.pi-resource-reader-modal\s*\{[^}]*--openclaw-modal-height-limit:\s*calc\(100dvh - 48px\)/s);
+  assert.match(css, /\.pi-resource-reader-modal\s*\{[^}]*--openclaw-modal-height-limit:\s*calc\(100dvh - 48px - var\(--safe-area-top, 0px\) - var\(--safe-area-bottom, 0px\)\)/s);
   assert.match(css, /\.pi-resource-reader-modal \.md-preview-dialog__title\s*\{[^}]*margin:\s*0/s);
   assert.match(css, /\.pi-resource-reader-modal \.md-preview-dialog__meta\s*\{[^}]*padding-block:\s*12px/s);
-  assert.match(css, /@media \(max-width: 640px\)[\s\S]*\.pi-resource-reader-modal\s*\{[^}]*calc\(100vw - 16px\)/s);
-  assert.match(css, /@media \(max-width: 640px\)[\s\S]*\.pi-resource-reader-modal\s*\{[^}]*--openclaw-modal-height-limit:\s*90dvh/s);
+  assert.match(css, /@media \(max-width: 640px\)[\s\S]*\.pi-resource-reader-modal\s*\{[^}]*calc\(100vw - 16px - var\(--safe-area-left, 0px\) - var\(--safe-area-right, 0px\)\)/s);
+  assert.match(css, /@media \(max-width: 640px\)[\s\S]*\.pi-resource-reader-modal\s*\{[^}]*--openclaw-modal-height-limit:\s*min\(90dvh, calc\(100dvh - 32px - var\(--safe-area-top, 0px\) - var\(--safe-area-bottom, 0px\)\)\)/s);
   assert.match(css, /@media \(max-width: 768px\)[\s\S]*\.pi-resource-reader-modal \.md-preview-dialog__header\s*\{[^}]*flex-direction:\s*row/s);
 });

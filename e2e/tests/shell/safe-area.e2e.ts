@@ -1,7 +1,8 @@
 /**
  * SHELL-050: the header, tappable menu and composer clear the display's unsafe bands on every target, and so do the
- * phone's fixed side menus: the navigation drawer and a bot panel's sheet. SHELL-053: the composer sits on the phone's
- * soft keyboard, with the native backdrop following the page.
+ * phone's fixed drawers and top-layer dialogs: the navigation drawer, a bot panel's sheet, the connector details
+ * drawer and its add dialog. SHELL-053: the composer sits on the phone's soft keyboard, with the native backdrop
+ * following the page.
  * Browsers retain exact synthetic 47/34 CSS insets; Android uses a real system cutout overlay and independently
  * measured system-bar bounds and native WebView origin. Native page tokens stay shell-owned (zero), not injected.
  * Effective before/after bounds account for Android's already-fitted bars and its unchanged navigation-bar inset.
@@ -68,7 +69,7 @@ test("the phone's status bar and home indicator never cover HUI's header or comp
   expect(await hui.reachable(composer)).toBe(true);
 });
 
-test("the phone's navigation drawer and a bot's side sheet clear the status bar, cutout and home indicator", { tags: ["SHELL-050"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("the phone's navigation drawer, bot side sheet, connector drawer and add dialog clear the status bar, cutout and home indicator", { tags: ["SHELL-050"], platforms: ["web"] }, async ({ screen, hui }) => {
   const bot = (await hui.api<{ bot: { id: string } }>("POST", "/__hui/bots", { name: "Solo", title: "Fixture helper", soul: "# Who I am\nA fixture bot.\n" })).bot;
   await hui.phoneScreen();
   await hui.open("/");
@@ -101,6 +102,24 @@ test("the phone's navigation drawer and a bot's side sheet clear the status bar,
   await contained(sheetArea, panel.getByTestId("side-panel-header"));
   await contained(sheetArea, panel.getByRole("button", { name: "Close the bot panel" }));
   await contained(sheetArea, panel.getByLabel("About Solo"));
+
+  // The Connectors page's slide-over detail drawer and its top-layer add dialog keep their controls off the same
+  // bands: a bottom sheet on a phone, the full-height drawer in landscape, and a modal in both.
+  await hui.open("/connectors");
+  const connectorsArea = await hui.safeDisplay({ top: TOP, bottom: BOTTOM });
+  await screen.getByText("Atlassian", { exact: true }).tap();
+  const details = screen.getByRole("dialog", { name: "Connector details" });
+  await expect(details).toBeVisible();
+  await contained(connectorsArea, details.getByRole("button", { name: "Close connector details" }));
+  await contained(connectorsArea, details.getByRole("heading", { name: "Atlassian" }));
+  await contained(connectorsArea, details.getByRole("button", { name: "Edit config" }));
+  await details.getByRole("button", { name: "Close connector details" }).tap();
+  await expect(details).toBeHidden();
+  await screen.getByRole("button", { name: "Add connector" }).first().tap();
+  const connectorDialog = screen.getByRole("dialog", { name: "Add connector" });
+  await expect(connectorDialog).toBeVisible();
+  await contained(connectorsArea, connectorDialog);
+  await contained(connectorsArea, connectorDialog.getByRole("button", { name: "Close connector dialog" }));
   expect(await hui.overflowsSideways()).toBe(false);
 });
 
