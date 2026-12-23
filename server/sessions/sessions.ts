@@ -642,6 +642,12 @@ export function resolveAutonomousMode(record: Pick<SessionRecord, "autonomous" |
   return record.autonomousMode === undefined ? "off" : storedAutonomousMode(record.autonomousMode);
 }
 
+/** A background conversation: a subagent child, a bot's own chat, or a Factory lane leader (no parent and no bot,
+ * but carrying `factoryLane`). Used where automatic model fallback or resilience would interrupt an operator chat. */
+export function isBackgroundSession(record: Pick<SessionRecord, "parentId" | "bot" | "factoryLane"> | undefined): boolean {
+  return Boolean(record?.parentId || record?.bot || record?.factoryLane !== undefined);
+}
+
 export async function readSessionGroups(): Promise<SessionGroupConfig[]> {
   return (await readRegistryState()).groups;
 }

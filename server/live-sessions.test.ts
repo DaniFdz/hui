@@ -934,7 +934,7 @@ test("a run end is announced once nothing else will run, and is failed when it e
   manager.disposeAll();
 });
 
-test("a run end names the message that started its run, through recoveries and subagent results, and Stop announces none", async () => {
+test("a run end names the message that started its run, through recoveries and subagent results, and Stop announces a stopped end", async () => {
   const started: FakeSession[] = [];
   const manager = new LiveSessions(factory(started));
   const ends: import("./sessions/live-sessions.ts").RunEnd[] = [];
@@ -961,14 +961,20 @@ test("a run end names the message that started its run, through recoveries and s
   await manager.prompt("origins", "stop me");
   await manager.abort("origins");
   runtime.emit({ type: "settled" });
+  await waitFor("the stopped run to announce its end", () => ends.length === 5, { state: () => ends });
+  assert.deepEqual(
+    { id: ends[4]!.id, failed: ends[4]!.failed, prompt: ends[4]!.prompt, reason: ends[4]!.reason, stopped: ends[4]!.stopped, cancelled: ends[4]!.cancelled },
+    { id: "origins", failed: false, prompt: "stop me", reason: "settled", stopped: true, cancelled: undefined },
+    "the stopped run announces a stopped end, not a failure",
+  );
   await manager.prompt("origins", "fails after the stop");
   runtime.emit({ type: "error", message: "provider failed" });
   runtime.emit({ type: "settled" });
-  await waitFor("the failed run to end", () => ends.length === 5);
+  await waitFor("the failed run to end", () => ends.length === 6, { state: () => ends });
   assert.deepEqual(
-    { id: ends[4]!.id, failed: ends[4]!.failed, prompt: ends[4]!.prompt, reason: ends[4]!.reason },
-    { id: "origins", failed: true, prompt: "fails after the stop", reason: "settled" },
-    "the stopped run sent nothing, and an error the history drops still fails the run",
+    { id: ends[5]!.id, failed: ends[5]!.failed, prompt: ends[5]!.prompt, reason: ends[5]!.reason, stopped: ends[5]!.stopped, error: ends[5]!.error },
+    { id: "origins", failed: true, prompt: "fails after the stop", reason: "settled", stopped: undefined, error: "provider failed" },
+    "an error the history drops still fails the run and names its error",
   );
   manager.disposeAll();
 });
@@ -1381,6 +1387,32 @@ test("background sessions fail over stickily through ordered fallbacks without d
   manager.disposeAll();
 });
 
+test("a Factory lane leader fails over like a background session", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started), undefined, async () => ({
+    ...DEFAULT_SETTINGS,
+    models: { primary: "openai/gpt", fallback: "anthropic/sonnet", fallbacks: ["anthropic/sonnet"], utility: "openai/tiny", thinking: "", retryAttempts: 3, routes: [] },
+  }));
+  manager.ensure({ ...recordFor("lane-leader-fallback"), factoryLane: "lane-1" });
+  await waitForBoot(manager, "lane-leader-fallback");
+  const session = started[0]!;
+  await session.setModel("openai", "gpt");
+  session.switched = [];
+  await manager.prompt("lane-leader-fallback", "keep working");
+  session.history = [
+    { kind: "message", role: "user", text: "keep working" },
+    { kind: "error", message: "provider unavailable" },
+  ];
+  session.emit({ type: "settled" });
+  await waitFor("the leader to switch and continue on its fallback", () => session.switched.length === 1 && session.continuations === 1, {
+    state: () => ({ switched: session.switched, continuations: session.continuations }),
+  });
+  assert.deepEqual(session.switched, ["anthropic/sonnet"]);
+  assert.deepEqual(session.prompts, ["keep working"], "no duplicate prompt sent on fallback");
+  session.emit({ type: "settled" });
+  manager.disposeAll();
+});
+
 test("a primary failure whose fallback is the same model retries nothing and says nothing", async () => {
   const started: FakeSession[] = [];
   const runtime = factory(started);
@@ -1627,6 +1659,410 @@ test("release defers runtime cleanup until the last browser reader leaves", asyn
   watched.unsubscribe();
   assert.equal(manager.isLive(record.id), false);
   assert.equal(session.disposed, true);
+});
+
+test("release during a running turn keeps the runtime and its listener, and closes it once the run ends", async () => {
+  const session = new FakeSession();
+  let markDisposed!: () => void;
+  const disposed = new Promise<void>((resolve) => { markDisposed = resolve; });
+  const originalDispose = session.dispose.bind(session);
+  session.dispose = () => {
+    originalDispose();
+    markDisposed();
+  };
+  const manager = new LiveSessions({ id: "pi", start: async () => session });
+  const record = recordFor("release-during-run");
+  manager.ensure(record);
+  await waitForBoot(manager, record.id);
+
+  await manager.prompt(record.id, "keep going");
+  manager.release(record.id);
+  assert.equal(manager.isLive(record.id), true, "an active run is not disposed");
+  assert.equal(session.disposed, false);
+  assert.equal(session.listenerCount, 2, "its runtime listener and exit listener stay attached");
+
+  session.emit({ type: "text", delta: "done" });
+  session.emit({ type: "settled" });
+  await disposed;
+  assert.equal(manager.isLive(record.id), false);
+  assert.equal(session.disposed, true);
+  assert.equal(session.listenerCount, 0);
+});
+
+test("a run end carries only its own failure, never an older error row left in the transcript", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  const ends: import("./sessions/live-sessions.ts").RunEnd[] = [];
+  manager.watchRunEnds((end) => ends.push(end));
+  const id = `own-error-${crypto.randomUUID()}`;
+  manager.ensure(recordFor(id));
+  await waitForBoot(manager, id);
+  const runtime = started[0]!;
+
+  await manager.prompt(id, "first run fails");
+  runtime.history = [
+    { kind: "message", role: "user", text: "first run fails" },
+    { kind: "error", message: "provider failed" },
+  ];
+  runtime.emit({ type: "error", message: "provider failed" });
+  runtime.emit({ type: "settled" });
+  await waitFor("the failed run end", () => ends.length === 1, { state: () => ends });
+  assert.deepEqual({ failed: ends[0]!.failed, error: ends[0]!.error }, { failed: true, error: "provider failed" });
+
+  // The failed run's error row stays in the conversation history; the next run succeeds and must not inherit it.
+  runtime.history = [
+    { kind: "message", role: "user", text: "first run fails" },
+    { kind: "error", message: "provider failed" },
+    { kind: "message", role: "user", text: "second run succeeds" },
+    { kind: "message", role: "assistant", text: "all green" },
+  ];
+  await manager.prompt(id, "second run succeeds");
+  assert.equal(manager.transcript(id).some((entry) => entry.kind === "error"), true, "the old error row is still in history");
+  runtime.emit({ type: "settled" });
+  await waitFor("the successful run end", () => ends.length === 2, { state: () => ends });
+  assert.equal(manager.transcript(id).some((entry) => entry.kind === "error"), true, "the old error row is still in history");
+  assert.deepEqual({ failed: ends[1]!.failed, error: ends[1]!.error }, { failed: false, error: undefined });
+  manager.disposeAll();
+});
+
+test("a failed or exited background session closes when released, while a running one still defers", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+
+  // 1. Release asked mid-run: the run fails, and the released session closes instead of staying live for ever.
+  const failedId = `release-after-failure-${crypto.randomUUID()}`;
+  const failedRecord = { ...recordFor(failedId), parentId: "parent-1" };
+  manager.ensure(failedRecord);
+  await waitForBoot(manager, failedId);
+  const failedRun = started[0]!;
+  await manager.prompt(failedId, "work that fails");
+  manager.release(failedId);
+  assert.equal(manager.isLive(failedId), true, "a running background session keeps its runtime");
+  failedRun.emit({ type: "error", message: "provider failed" });
+  failedRun.emit({ type: "settled" });
+  await waitFor("the failed background session to close", () => !manager.isLive(failedId), {
+    state: () => ({ live: manager.isLive(failedId), status: manager.status(failedId), disposed: failedRun.disposed }),
+  });
+  assert.equal(failedRun.disposed, true, "its runtime is disposed once nothing is in flight");
+
+  // 2. A background session whose runtime exited mid-run closes on release rather than waiting on a run no runtime
+  // can end.
+  const exitedId = `release-after-exit-${crypto.randomUUID()}`;
+  const exitedRecord = { ...recordFor(exitedId), parentId: "parent-1" };
+  manager.ensure(exitedRecord);
+  await waitForBoot(manager, exitedId);
+  const exitedRun = started[1]!;
+  await manager.prompt(exitedId, "work whose runtime dies");
+  exitedRun.exit();
+  assert.equal(manager.status(exitedId), "error");
+  manager.release(exitedId);
+  assert.equal(manager.isLive(exitedId), false, "a session with no runtime has no work left in flight");
+
+  // 3. A running background session released with nothing failing keeps its runtime until the run ends.
+  const runningId = `release-while-running-${crypto.randomUUID()}`;
+  manager.ensure({ ...recordFor(runningId), parentId: "parent-1" });
+  await waitForBoot(manager, runningId);
+  const runningRun = started[2]!;
+  await manager.prompt(runningId, "work in flight");
+  manager.release(runningId);
+  assert.equal(manager.isLive(runningId), true, "a run in flight defers the release");
+  assert.equal(runningRun.disposed, false);
+  runningRun.emit({ type: "settled" });
+  await waitFor("the released background session to close once its run ended", () => !manager.isLive(runningId), {
+    state: () => ({ live: manager.isLive(runningId), status: manager.status(runningId), disposed: runningRun.disposed }),
+  });
+  assert.equal(runningRun.disposed, true);
+  manager.disposeAll();
+});
+
+test("stopRun aborts a live run as a cancellation, resolves after its run end, and leaves the session usable", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  const ends: import("./sessions/live-sessions.ts").RunEnd[] = [];
+  manager.watchRunEnds((end) => ends.push(end));
+  const id = `stop-run-${crypto.randomUUID()}`;
+  manager.ensure(recordFor(id));
+  await waitForBoot(manager, id);
+  const runtime = started[0]!;
+  // A real runtime answers an abort with its own settle; the fake needs the test to say so.
+  const abort = runtime.abort.bind(runtime);
+  runtime.abort = async () => {
+    await abort();
+    runtime.emit({ type: "settled" });
+  };
+
+  await manager.prompt(id, "stuck in a command that never ends");
+  await manager.stopRun(id);
+  assert.equal(runtime.aborts, 1, "the run was aborted");
+  assert.equal(ends.length, 1, "the stopped run ended before stopRun resolved");
+  assert.deepEqual(
+    { id: ends[0]!.id, stopped: ends[0]!.stopped, cancelled: ends[0]!.cancelled, failed: ends[0]!.failed },
+    { id, stopped: true, cancelled: true, failed: false },
+  );
+
+  // Nothing in flight: stopRun resolves at once and aborts nothing.
+  await manager.stopRun(id);
+  assert.equal(runtime.aborts, 1);
+  // A session that is not live at all resolves at once too.
+  await manager.stopRun("not-a-live-session");
+
+  // The stopped conversation still takes the next prompt.
+  await manager.prompt(id, "carry on");
+  assert.deepEqual(runtime.prompts, ["stuck in a command that never ends", "carry on"]);
+  manager.disposeAll();
+});
+
+/** Whether a promise has settled by the end of this event-loop turn, so a stop that would wait for ever fails fast. */
+function settlesThisTurn(promise: Promise<unknown>): Promise<boolean> {
+  return Promise.race([
+    promise.then(() => true, () => true),
+    new Promise<boolean>((resolve) => {
+      setImmediate(() => resolve(false));
+    }),
+  ]);
+}
+
+test("stopRun on an idle session with a queued follow-up returns once the abort has answered", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  const id = `stop-run-queued-${crypto.randomUUID()}`;
+  manager.ensure(recordFor(id));
+  await waitForBoot(manager, id);
+  const runtime = started[0]!;
+
+  // A message queued behind a run, and a runtime that has stopped streaming without settling: nothing is streaming and
+  // no prompt is being accepted, so there is no run end to wait for. The fake's abort reports none, as one that
+  // already stopped does not.
+  await manager.prompt(id, "first run");
+  await manager.followUp(id, "queued behind it");
+  runtime.emit({ type: "turn_end" });
+  assert.equal(manager.status(id), "idle");
+
+  const stopping = manager.stopRun(id);
+  await waitFor("the run to be aborted", () => runtime.aborts === 1, { state: () => ({ aborts: runtime.aborts }) });
+  assert.equal(await settlesThisTurn(stopping), true, "the stop resolves as soon as the abort has answered");
+  // The queued message is still there, and the stop does not become its turn.
+  assert.equal(manager.snapshot(id).queue.followUp.length, 1, "the queue is not drained by a stop");
+  assert.deepEqual(runtime.prompts, ["first run"], "the queued message did not run");
+  manager.disposeAll();
+});
+
+test("a prompt the stop refused releases whatever waits for that run to end", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  const id = `stop-run-refused-${crypto.randomUUID()}`;
+  manager.ensure(recordFor(id));
+  await waitForBoot(manager, id);
+  const runtime = started[0]!;
+  // A runtime still admitting the prompt: the abort makes it refuse.
+  let refusePrompt!: (error: unknown) => void;
+  let promptCalled!: () => void;
+  const reachedPrompt = new Promise<void>((resolve) => { promptCalled = resolve; });
+  runtime.prompt = () => {
+    promptCalled();
+    return new Promise<void>((_resolve, reject) => { refusePrompt = reject; });
+  };
+  runtime.abort = async () => {
+    runtime.aborts += 1;
+    refusePrompt(new Error("The run was stopped while its prompt was being admitted."));
+  };
+
+  const prompted = manager.prompt(id, "slow to be admitted").catch((error: unknown) => error);
+  await reachedPrompt;
+  const stopping = manager.stopRun(id);
+  await waitFor("the refused prompt to leave the session idle", () => manager.status(id) === "idle", {
+    state: () => ({ status: manager.status(id), aborts: runtime.aborts }),
+  });
+  assert.equal(await settlesThisTurn(stopping), true, "a refused prompt ends the wait");
+  assert.equal(runtime.aborts, 1);
+  const refused = await prompted;
+  assert.ok(refused instanceof Error, "the refused prompt is reported to its caller");
+  manager.disposeAll();
+});
+
+test("stopRun carries on after 30 s when a runtime never reports its run's end", async (t) => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  t.onTestFinished(() => { vi.useRealTimers(); manager.disposeAll(); });
+  const id = `stop-run-silent-${crypto.randomUUID()}`;
+  manager.ensure(recordFor(id));
+  await waitForBoot(manager, id);
+  const runtime = started[0]!;
+  // Streaming, and an abort that answers without ever settling the run.
+  runtime.abort = async () => { runtime.aborts += 1; };
+
+  await manager.prompt(id, "stuck in a runtime that never settles");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let stopped = false;
+  const stopping = manager.stopRun(id).then(() => { stopped = true; });
+  await waitFor("the runtime to be aborted", () => runtime.aborts === 1, { state: () => ({ aborts: runtime.aborts }) });
+  await vi.advanceTimersByTimeAsync(29_000);
+  assert.equal(stopped, false, "the stop waits for the run end inside its limit");
+  await vi.advanceTimersByTimeAsync(1_000);
+  assert.equal(stopped, true, "a runtime that never reports its end does not hold the stop");
+  await stopping;
+});
+
+test("a stopped background run is neither continued on a fallback nor drained into its queued message", async () => {
+  const started: FakeSession[] = [];
+  const ends: import("./sessions/live-sessions.ts").RunEnd[] = [];
+  const manager = new LiveSessions(factory(started), undefined, async () => ({
+    ...DEFAULT_SETTINGS,
+    models: { primary: "openai/gpt", fallback: "anthropic/sonnet", fallbacks: ["anthropic/sonnet"], utility: "openai/tiny", thinking: "", retryAttempts: 3, routes: [] },
+  }));
+  manager.watchRunEnds((end) => ends.push(end));
+  const id = `stopped-background-${crypto.randomUUID()}`;
+  manager.ensure({ ...recordFor(id), parentId: "parent-1" });
+  await waitForBoot(manager, id);
+  const runtime = started[0]!;
+  await runtime.setModel("openai", "gpt");
+  runtime.switched = [];
+
+  await manager.prompt(id, "work");
+  await manager.followUp(id, "queued behind it");
+  // The run would fail over to the fallback model on a provider error if the stop had not taken it.
+  runtime.history = [
+    { kind: "message", role: "user", text: "work" },
+    { kind: "error", message: "provider unavailable" },
+  ];
+  await manager.abort(id, { cancelled: true });
+  runtime.emit({ type: "settled" });
+  await waitFor("the stopped run's end", () => ends.length === 1, { state: () => ends });
+  assert.deepEqual(
+    { stopped: ends[0]!.stopped, cancelled: ends[0]!.cancelled, failed: ends[0]!.failed, error: ends[0]!.error },
+    { stopped: true, cancelled: true, failed: true, error: "provider unavailable" },
+    "the stopped run announces its own end and the error it left",
+  );
+  assert.deepEqual(runtime.switched, [], "a stopped background run never fails over to another model");
+  assert.deepEqual(runtime.prompts, ["work"], "the queued message does not become the stopped run's next turn");
+  manager.disposeAll();
+});
+
+test("stopping an ordinary chat with a queued message lets the queued message run next", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  const id = `chat-stop-queued-${crypto.randomUUID()}`;
+  manager.ensure(recordFor(id));
+  await waitForBoot(manager, id);
+  const runtime = started[0]!;
+
+  await manager.prompt(id, "first run");
+  await manager.followUp(id, "queued behind it");
+  await manager.abort(id);
+  runtime.emit({ type: "settled" });
+
+  await waitFor("the queued message to run after Stop", () => runtime.prompts.includes("queued behind it"), {
+    state: () => runtime.prompts,
+  });
+  assert.deepEqual(runtime.prompts, ["first run", "queued behind it"]);
+  manager.disposeAll();
+});
+
+test("a message sent to an idle ordinary chat after Stop runs", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  const id = `chat-stopped-then-message-${crypto.randomUUID()}`;
+  manager.ensure(recordFor(id));
+  await waitForBoot(manager, id);
+  const runtime = started[0]!;
+
+  await manager.prompt(id, "first run");
+  await manager.abort(id);
+  assert.equal(manager.status(id), "idle", "the stopped chat is idle");
+  await manager.followUp(id, "after the stop");
+
+  await waitFor("the message sent after Stop to run", () => runtime.prompts.includes("after the stop"), {
+    state: () => runtime.prompts,
+  });
+  assert.deepEqual(runtime.prompts, ["first run", "after the stop"]);
+  manager.disposeAll();
+});
+
+test("a cancelled worker with a message left queued still closes when it is released", async () => {
+  const started: FakeSession[] = [];
+  const ends: import("./sessions/live-sessions.ts").RunEnd[] = [];
+  const manager = new LiveSessions(factory(started));
+  manager.watchRunEnds((end) => ends.push(end));
+  const id = `cancelled-worker-queued-${crypto.randomUUID()}`;
+  manager.ensure({ ...recordFor(id), parentId: "parent-1" });
+  await waitForBoot(manager, id);
+  const runtime = started[0]!;
+
+  await manager.prompt(id, "work");
+  await manager.followUp(id, "queued behind it");
+  await manager.abort(id, { cancelled: true });
+  runtime.emit({ type: "settled" });
+  await waitFor("the cancelled run's end", () => ends.length === 1, { state: () => ends });
+  assert.deepEqual(ends[0]?.cancelled, true);
+  assert.equal(manager.snapshot(id).queue.followUp.length, 1, "the stop holds the queued message for this settle");
+  assert.deepEqual(runtime.prompts, ["work"], "the held message did not become the stopped run's next turn");
+
+  manager.release(id);
+  assert.equal(manager.isLive(id), false, "the stopped worker's runtime closes despite the leftover queue");
+  assert.equal(runtime.disposed, true);
+  manager.disposeAll();
+});
+
+test("a session released while it is still booting closes when the boot ends, and at once when the boot fails", async () => {
+  // 1. A boot still in flight when the release comes.
+  let releaseBoot!: (session: FakeSession) => void;
+  const boot = new Promise<FakeSession>((resolve) => { releaseBoot = resolve; });
+  const manager = new LiveSessions({ id: "pi", start: () => boot });
+  const starting = recordFor("release-while-starting");
+  manager.ensure(starting);
+  assert.equal(manager.status(starting.id), "starting");
+  manager.release(starting.id);
+  assert.equal(manager.isLive(starting.id), true, "a booting runtime is not disposed under itself");
+  const session = new FakeSession();
+  releaseBoot(session);
+  await waitFor("the released session to close once its boot ended", () => !manager.isLive(starting.id), {
+    state: () => ({ live: manager.isLive(starting.id), status: manager.status(starting.id) }),
+  });
+  assert.equal(session.disposed, true);
+
+  // 2. A boot that fails leaves the released session with nothing to keep open.
+  let failBoot!: (error: Error) => void;
+  const failing = new Promise<FakeSession>((_resolve, reject) => { failBoot = reject; });
+  const failingManager = new LiveSessions({ id: "pi", start: () => failing });
+  const errored = recordFor("release-while-boot-fails");
+  failingManager.ensure(errored);
+  failingManager.release(errored.id);
+  failBoot(new Error("the runtime did not start"));
+  await waitFor("the failed boot to close its released session", () => !failingManager.isLive(errored.id), {
+    state: () => ({ live: failingManager.isLive(errored.id), status: failingManager.status(errored.id) }),
+  });
+  manager.disposeAll();
+  failingManager.disposeAll();
+});
+
+test("aborting a running session announces a stopped run, marked cancelled when another agent stops it", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  const ends: import("./sessions/live-sessions.ts").RunEnd[] = [];
+  manager.watchRunEnds((end) => ends.push(end));
+  const id = `aborted-${crypto.randomUUID()}`;
+  manager.ensure(recordFor(id));
+  await waitForBoot(manager, id);
+  const runtime = started[0]!;
+
+  await manager.prompt(id, "operator stop");
+  await manager.abort(id);
+  runtime.emit({ type: "settled" });
+  await waitFor("the operator's stopped run end", () => ends.length === 1, { state: () => ends });
+  assert.deepEqual(
+    { id: ends[0]!.id, stopped: ends[0]!.stopped, cancelled: ends[0]!.cancelled, failed: ends[0]!.failed },
+    { id, stopped: true, cancelled: undefined, failed: false },
+  );
+
+  await manager.prompt(id, "agent stop");
+  await manager.abort(id, { cancelled: true });
+  runtime.emit({ type: "settled" });
+  await waitFor("the cancelled run end", () => ends.length === 2, { state: () => ends });
+  assert.deepEqual(
+    { id: ends[1]!.id, stopped: ends[1]!.stopped, cancelled: ends[1]!.cancelled, failed: ends[1]!.failed },
+    { id, stopped: true, cancelled: true, failed: false },
+  );
+  manager.disposeAll();
 });
 
 test("a reopened terminal subagent stays cold after reading or another turn", async () => {

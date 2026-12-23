@@ -1970,7 +1970,9 @@ exactly `true`. While it is off, every request whose path starts with `/__hui/fa
 `{ error, code: "factory-disabled" }`, the message naming `labs.factory`, whatever its method and whether or not a route
 matches: the check reads the request path before method or route handling, and reads Settings per request, so turning
 the key on takes effect on the next request. Nothing a lane stored is deleted or rewritten while the gate is closed,
-and turning the key back on restores every lane, decision, artifact and follow-up as it was.
+and turning the key back on restores every lane, decision, artifact and follow-up as it was. Turning the key on also
+recovers lanes and arms the settle guard's sweep and reconciliation immediately; turning it off disarms its timers,
+without deleting or rewriting stored lanes.
 
 **Pipelines** are an ordered, non-empty list of stages, each naming the skill that does the work and optionally the
 route it runs on, the earlier or same stage a failure loops back to (`loopTo`), its retry budget (`maxRetries`, 0..10),

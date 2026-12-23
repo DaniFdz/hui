@@ -9,9 +9,9 @@ change to this file.
 Factory is marked **Preview** in the product. A path, type or constant marked *(new; PR n)* does not exist on
 `main` yet: it lands in that PR. The PR that lands one removes its marker and updates the delivery table at
 the end of this document in the same change, so the table never drifts from the code. The markers cover
-`SessionGroupFactoryDefaults`, `FACTORY_STATE_VERSION`, `FACTORY_IDLE_BUDGET_MS`, `FACTORY_DIR` and its
-`HUI_FACTORY_DIR` override, the `factory` page id and every path written beside them; every other path and
-symbol named here exists on `main` today, except the names this document introduces — the five Factory tools,
+`SessionGroupFactoryDefaults`, `FACTORY_STATE_VERSION`, `FACTORY_DIR` and its `HUI_FACTORY_DIR` override, the
+`factory` page id and every path written beside them; every other path and symbol named here exists on `main`
+today, except the names this document introduces — the five Factory tools,
 `createFactoryRoutes`, `keepBranch`, `labs.factory`, `leaderSessionId`, `repoSlug`, `NodeStateManifest` and
 the pipeline YAML keys — which land with the module that owns them.
 
@@ -41,7 +41,9 @@ HUI offers three ways to put an agent to work. They sit side by side, each with 
   that precedent for the gate, not the outcome the later entry records.
 - **Off means dormant and lossless.** With `labs.factory` off, `/factory` resolves Home and every
   `/__hui/factory/…` route answers 409 naming the setting. Nothing a lane stored is deleted; turning the key
-  on restores every lane, decision and artifact as it was.
+  on restores every lane, decision and artifact as it was. Turning it on also recovers lanes and arms the
+  settle guard's sweep and reconciliation immediately; turning it off disarms its timers without deleting or
+  rewriting stored lanes.
 - **One Labs key, four files.** A Labs flag lands in `server/hui-settings.ts` (`DEFAULT_SETTINGS` and
   `normalizeLabs`), `server/api/settings.ts` (`Settings` and the published `labs` object), the browser copy
   `src/lib/settings/settings.ts`, and the Labs page (`renderLabs` in `src/views/hui-owned-surfaces.ts`); the
@@ -127,7 +129,7 @@ lane's leader model owns only what needs a model.
 | Recovery of every run across a gateway restart | Escalating a tier-3 decision in the operator's words |
 | Worktree creation, keeping, cleanup and the Arena's candidate checkouts | Nothing else: no state, no money, no cleanup |
 | The GitHub write an answered card's option names: marking the lane's draft pull request ready, or merging it | |
-| Stall detection and its one nudge | |
+| Stall detection, the quiet-budget watchdogs and their one nudge | |
 
 ### What the gateway enforces
 
@@ -176,10 +178,40 @@ lane's leader model owns only what needs a model.
   The Durable runtime already resumes its own conversations (`docs/api.md`, `## Durable runtime binding`); the
   ledger supplies the lane state the conversation was working on.
 - **A card's answer can do the GitHub step.** An option may carry `action: "mark-ready"` or `action: "merge"` — no other value is accepted — and answering it makes the gateway perform that write on the lane's pull request (`server/factory/github-actions.ts`). The pull request is the lane's newest `pr` artifact whose href is an https GitHub pull request URL. One run reads it (`gh pr view --json state,isDraft`), flips a draft ready (`gh pr ready`) and, for `merge`, runs `gh pr merge --squash --delete-branch`, then reads it back: only a `MERGED` answer counts as merged, and a `CLOSED` pull request is refused rather than reopened. `gh` runs through `execFile` with an argument array and `HUI_GITHUB_CLI` (else `gh`), never a shell. The answer is recorded **before** the write, so a refused write never loses the operator's decision: the response carries `action` (`ok`, `prUrl`, `pullRequest`, `state`, `draft`, `merged`, or `error`) and a lane note records what happened; the lane resumes as usual, except that a merge which went through sends no stage brief, because the shepherd watcher closes the lane when it reports the merge. The lane itself never runs `gh pr ready` or `gh pr merge`, and no card asks the operator to click on GitHub: answering the option is the click.
-- **Stalls.** A lane with no recorded progress for the idle budget — one constant, `FACTORY_IDLE_BUDGET_MS`
-  (`server/factory/engine.ts`), 15 minutes by default — gets one automated nudge into its leader's
-  conversation. A lane still without progress after the second budget raises a **`Lane stalled`** card in the
-  Decision Inbox, naming the stage, the attempt and what the gateway last saw.
+- **Stalls.** `server/factory/settle-guard.ts` owns the event-driven settle guard and its safety net, with
+  `FACTORY_IDLE_BUDGET_MS` (15 minutes) and `FACTORY_SAFETY_NET_MS` (2 hours), swept every 5 minutes. A
+  running node worker whose session has produced no runtime event for the idle budget wakes its Lane Leader
+  once, naming the worker, the tool call it is inside and how long it has been quiet; nothing is killed and
+  no operator card is raised for a worker, and long work that keeps printing keeps the runtime event clock
+  fresh and triggers nothing. A leader waiting on its own worker is not stuck: its quiet clock starts at the
+  newest of its own activity, the activity of any session in its tree that is still running, and the guard's
+  own last delivery to it (persisted on the lane and on the leader's signals), so a leader inside
+  `agents_wait` for a talking worker triggers nothing and a leader the guard has just told about a quiet
+  worker is not carded for it. A Lane Leader quiet for the same budget gets one HUI-initiated stop of its own
+  live run — never its workers' — followed by one bounded nudge naming the command that was stopped, its last
+  tool call and the quiet time, once per stage attempt: when the attempt's worker already reported, the nudge
+  points at that report's `report.md` and `state.yaml` paths and asks for a verdict instead of delegating the
+  stage again, and otherwise it asks for the attempt to be continued. A second quiet stretch in the same stage
+  and attempt raises one deduped **`Lane stalled`** Tier-3 card in the Decision Inbox, naming the leader
+  session, the stage, the attempt, the tool and the quiet time, and spends no second stop or nudge. The stop
+  is HUI's own: its run end is a cancellation, so it never counts as the leader's settle and never consumes the
+  leader's ordinary settle nudge. Answering a `Lane stalled` card with `retry` stops the leader's live run
+  through the session port (`stopRun`) before the fresh brief is delivered, so the brief runs on the now-idle
+  leader instead of queueing behind the stuck command. A lane with no live non-wedged work at all is caught by
+  the 2-hour safety net: one nudge into the leader's conversation, then a **`Lane stalled`** card after another
+  window, naming the stage, the attempt and what the gateway last saw.
+- **Settles.** A node worker that settles without reporting gets one nudge, and the Lane Leader is woken when
+  it settles again with nothing of its own running; a leader that settles twice with no verdict and no active
+  work gets one nudge and then the `Lane stalled` card, which names the provider's error message when the run
+  that ended last failed — a clean settle of the assignment clears an earlier run's error. A `done` or
+  `escalate` terminal already recorded for an assignment settles it once whichever token asks for it, a finish
+  reported for a stage or attempt the lane has already left wakes nobody, each report yields one signal to the
+  leader, and clearing an attempt drops its undelivered signals while startup reconciliation delivers only what
+  belongs to the lane's current stage and attempt. A run HUI cancelled — a worker its leader or parent stopped —
+  wakes nobody and marks its assignment spent, so reconciliation neither nudges that worker nor reopens it; a
+  worker stopped by its timeout or by the operator's Stop reports that end and is an unexpected exit that wakes
+  the leader once, never a nudge to the worker; and a late settle from an assignment the lane already cleared,
+  worker or helper, wakes nobody.
 
 ### The thin lane leader
 
@@ -195,6 +227,10 @@ reads another lane's context.
   resuming a paused lane that returns to `running` with no leader (for example after its card was answered
   while paused) — opens the leader then, from the same stage brief it would have started with, escalating
   again if it still cannot be created.
+- **It is a background session.** A lane leader (`factoryLane`, no parent and no bot) counts as a background
+  session (`isBackgroundSession`, `server/sessions/sessions.ts`): a quota pause or a failing run fails over
+  stickily through the configured fallback models instead of waiting on an operator banner, like a subagent or
+  a bot's chat.
 - **It follows a pstack-style delegation playbook.** The leader plans, delegates and judges; it never
   implements. Each node attempt spawns a fresh subagent on the brief the leader composed, and a retry spawns
   a new one rather than resuming the one that failed, so a failed attempt's context cannot leak into the
@@ -1221,7 +1257,9 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | `server/factory/state-machine.ts` | The pure lane transitions: stage runs, loop budgets, escalations, decisions and answers, artifacts, the Leader's verdict ledger, follow-ups, drafts, group bindings, the aggregated `stageVisits`/`stageTimeMs`/`transitions` a detail view draws, every cap, and the events each transition emits | 2 |
 | `server/factory/store.ts` | The ledger `factory.json`: one writer at a time behind a queue, atomic writes, committed events for subscribers, the caps applied on load, and preserving a ledger it cannot parse or does not know the version of as `factory.json.corrupt-<timestamp>` before the next write commits a fresh document | 2 |
 | `server/factory/worker-pools.ts` | `workers.yaml`: pool validation, the implicit `default` pool a missing file reads as, the deterministic strategies, the utility-model path, the fallback chain, and the `{ pool, worker, strategy, reason, candidates, fallbackUsed }` selection record | 2 |
-| `server/factory/engine.ts` | The hybrid execution engine: pipeline, pool, worker and checkout resolution (the request's `cwd`, then the group's `factory.cwd`, then the group's `cwd`), the Lane Leader conversation, entering a stage with its brief, the four validated tool handlers, the commit at each settle, stall detection under `FACTORY_IDLE_BUDGET_MS`, recovery from the ledger, the operator's pause, resume, steer and takeover, and the guarded close with the archive of the lane's leader conversation | 2 |
+| `server/factory/guard-store.ts` | `guard.json`, the settle guard's own store beside the ledger: atomic serialized writes of per-session episodes, per-attempt node worker engagements, persisted terminal signals and their deliveries, quiet-stretch markers and safety-net baselines, pruned on every write | 2 |
+| `server/factory/settle-guard.ts` | The event-driven settle guard and safety net: `FACTORY_IDLE_BUDGET_MS` (15 minutes) and `FACTORY_SAFETY_NET_MS` (2 hours) swept every 5 minutes, a quiet running worker waking its Lane Leader once with its last tool call, a quiet leader's one stop-and-nudge per stage attempt (naming the stopped command, or the report the worker already wrote) and then one deduped Tier-3 `Lane stalled` card, the 2-hour nudge-then-card fallback, assignment-scoped terminals (one signal per report; a stale stage or attempt wakes nobody), stopped and cancelled run ends, `verify` worker reuse, tree-wide liveness including queued subagents and active watchers, and startup reconciliation | 2 |
+| `server/factory/engine.ts` | The hybrid execution engine: pipeline, pool, worker and checkout resolution (the request's `cwd`, then the group's `factory.cwd`, then the group's `cwd`), the Lane Leader conversation, entering a stage with its brief, the four validated tool handlers, the commit at each settle, recovery from the ledger and arming the settle guard's sweep and reconciliation, the operator's pause, resume, steer and takeover, and the guarded close with the archive of the lane's leader conversation | 2 |
 | `server/factory/leader.ts` | The Lane Leader's prompt and prompt sections, the staff pack's `delegate` and `verify` playbooks, each node attempt's brief, the layered node-skill reader (`FACTORY_DIR/pipelines/skills/`, the repository's `.hui/factory/skills/`, the bundled `skills/`), the per-node route override (`resolveNodeRoute`) and the refusal vocabulary of the validated tools | 2 |
 | `server/factory/arena.ts` | Tier 2: the gateway's candidate checkouts off the lane's `HEAD`, the hidden rubric, the per-criterion comparison, the proof a split card carries and removing the candidate checkouts when it settles | 2 |
 | `server/factory/shepherd.ts` | The `shepherd` glue: one detached HUI watcher per pull request, re-armed when found dead, and what a merge or a close does to the lane | 2 |
@@ -1322,6 +1360,7 @@ Every path below is relative to the state root `FACTORY_DIR` (`~/.hui/factory`, 
 | `workers.yaml` | The worker pools: candidates, caps, fallback and strategy |
 | `runs/chief.json` | General Chief's conversation id (pending) |
 | `factory.json` | The ledger: `version` (`FACTORY_STATE_VERSION = 1`), lanes, node attempts, verdicts, arc counts, decisions, artifact records, collected and promoted follow-ups, drafts and group bindings. An unparseable or other-version file is preserved as `factory.json.corrupt-<timestamp>` beside the fresh document the next write commits |
+| `guard.json` | The settle guard's own state (`server/factory/guard-store.ts`): per-session episodes, per-attempt node worker engagements, persisted terminal signals and their deliveries, quiet-stretch markers and safety-net baselines. Kept beside the ledger so it never bumps a `factory.json` revision, and bounded on every write (delivered signals older than 24 hours, and beyond 500, are pruned) |
 | `memory/<repo>.md` | A repository's distilled project memory, where `<repo>` is `repoSlug(repo)` |
 | `artifacts/<lane>/<stage>/<attempt>/` | An attempt's output: `report.md`, `state.yaml` and the artifact bytes it recorded, written once |
 

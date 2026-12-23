@@ -18,7 +18,7 @@ import { createSessionWorktree } from "../git/worktrees.ts";
 import { CONTINUE_PROMPT, SUBAGENT_COMPLETION_MARKER } from "../agent-tools/subagent-completion.ts";
 import { interruptedRunPrompt } from "./interrupted-run.ts";
 import { CONTINUE_AFTER_ERROR_PROMPT, lastOperatorRequest } from "./digest.ts";
-import { resolveAutonomousMode, type SessionRecord } from "./sessions.ts";
+import { isBackgroundSession, resolveAutonomousMode, type SessionRecord } from "./sessions.ts";
 import type { TaskSuggestion } from "../api/task-suggestions.ts";
 import type { ArtifactSummary } from "../api/artifacts.ts";
 import type { Watcher } from "../api/watchers.ts";
@@ -75,6 +75,8 @@ const MAX_RECENT_MESSAGES = 10_000;
 const RECENT_MESSAGES_MS = 60_000;
 /** How long `deliver` waits for a boot already in flight before it answers that the session is still starting. */
 const DELIVER_BOOT_TIMEOUT_MS = 60_000;
+/** How long HUI's own stop of a run waits for that run to report its end before carrying on. */
+const STOP_RUN_WAIT_MS = 30_000;
 
 /** Replace runtime-internal attachment locations with opaque gateway URLs. */
 export function publicTranscript(id: string, entries: readonly TranscriptEntry[]): TranscriptEntry[] {
@@ -193,6 +195,12 @@ export type RunEnd = {
   reason?: "settled" | "exited";
   autoResumePending?: boolean;
   at?: number;
+  /** The operator stopped the run. */
+  stopped?: boolean;
+  /** HUI (or another agent) cancelled the run rather than the operator stopping it. */
+  cancelled?: boolean;
+  /** The error that ended a failed run, when it left one. */
+  error?: string;
 };
 
 type Subscriber = (message: SessionStreamMessage) => void;
@@ -206,6 +214,11 @@ function withOutput(message: string, output: string | undefined): string {
 function failureDetail(error: unknown): string {
   if (error instanceof RuntimeOutputError) return withOutput(error.message, error.output);
   return error instanceof Error ? error.message : String(error);
+}
+
+/** The last error entry in a transcript, if any. */
+function lastTranscriptError(entries: readonly TranscriptEntry[]): string | undefined {
+  return entries.findLast((entry) => entry.kind === "error")?.message;
 }
 
 /** HUI's own queued follow-up: what the browser is told about it (`id`, `text`, `mode`), plus the attachments it will
@@ -281,6 +294,10 @@ type Live = {
   /** Runtime error already logged in this run, so settlement does not log the
    * same failure twice. */
   loggedRunError?: string;
+  /** The error a failed run left, kept for the run end after settlement clears `loggedRunError`. */
+  runError?: string;
+  /** Set when HUI or another agent aborted the run as a cancellation. */
+  stopCancelled?: boolean;
   /** Retries already spent on runs that ended on a connection failure. */
   autoResumeAttempts?: number;
   /** The retry waiting for its delay; cleared by anything that takes over. */
@@ -292,6 +309,8 @@ type Live = {
   /** Terminal subagent cleanup waits until a browser displaying the child has
    * left, so its final transcript does not turn into a dead stream. */
   releaseWhenUnread?: boolean;
+  /** A caller asked for this runtime to be released while it was busy, so it closes as soon as it is idle. */
+  releaseRequested?: boolean;
   /** The current runtime attempt, settled once it is ready or has failed. */
   boot?: Promise<void>;
 };
@@ -391,6 +410,8 @@ export class LiveSessions {
   #revisions = Date.now() * 1000;
   #statusSubscribers = new Set<StatusSubscriber>();
   #runEnds = new Set<(end: RunEnd) => void>();
+  /** Resolvers waiting for a session's in-flight run to end (`stopRun`), registered before the stop is asked for. */
+  #runEndWaiters = new Map<string, Set<() => void>>();
   /** Settle continuations still running: one writes its session's unread mark
    * through `#save`, and a follow-up it drains writes that run's marker. They run
    * on after the runtimes are gone, so a stopped gateway has to wait for them. */
@@ -849,12 +870,7 @@ export class LiveSessions {
         live.subscribers.delete(subscriber);
         if (options.reader) {
           live.readers = Math.max(0, live.readers - 1);
-          if (
-            live.readers === 0 && live.releaseWhenUnread && live.followUps.length === 0 &&
-            this.#reported(live) === "idle"
-          ) {
-            this.close(id);
-          }
+          if (live.readers === 0) this.#closeIfReleased(live);
         }
       },
     };
@@ -934,6 +950,10 @@ export class LiveSessions {
     live.lastActivityAt = live.promptedAt;
     if (!text.startsWith(SUBAGENT_COMPLETION_MARKER)) live.runOrigin = recoveryPrompt;
     live.stopped = undefined;
+    live.stopCancelled = undefined;
+    live.runError = undefined;
+    // A new run begins: whoever waited for the previous one to end may go on.
+    this.#resolveRunWaiters(id);
     if (live.record.runFailedAt !== undefined) {
       live.record = { ...live.record, runFailedAt: undefined };
       void this.#save(live, { runFailedAt: undefined }, true).catch(() => undefined);
@@ -988,6 +1008,8 @@ export class LiveSessions {
         runRecoveryAttempts: previousRecoveryAttempts,
       }).catch(() => {});
       live.promptPending = false;
+      // A prompt the stop refused never became a run, so nothing will report its end.
+      if (live.stopped) this.#resolveRunWaiters(id);
       // A refused prompt never joined the conversation.
       const at = live.transcript.lastIndexOf(prompted);
       if (at >= 0) live.transcript.splice(at, 1);
@@ -1155,7 +1177,7 @@ export class LiveSessions {
     return current;
   }
 
-  async abort(id: string, options: { keepBrowserTabs?: boolean } = {}): Promise<void> {
+  async abort(id: string, options: { keepBrowserTabs?: boolean; cancelled?: boolean } = {}): Promise<void> {
     const live = this.#live.get(id);
     if (!live?.runtime) {
       throw this.#unavailable(live);
@@ -1171,6 +1193,7 @@ export class LiveSessions {
       runRecoveryAttempts: undefined,
     });
     live.stopped = true;
+    live.stopCancelled = options.cancelled === true;
     this.#recoveryHooks?.dismiss?.(id);
     if (live.recovery) this.setRecovery(id, null);
     await live.runtime.abort();
@@ -1179,6 +1202,52 @@ export class LiveSessions {
     if (!options.keepBrowserTabs) this.#aborted(id);
     live.promptPending = false;
     this.#setStatus(live, this.#reported(live));
+  }
+
+  /**
+   * HUI's own stop of a live run: abort it as a cancellation and resolve once that run has ended, so the next message
+   * lands on the idle conversation instead of queueing behind the stopped call. The run end carries `cancelled: true`,
+   * which wakes nothing (the Factory guard ignores it), so a stop is not a settle. A session with no run in flight
+   * resolves at once, and one with nothing streaming and no prompt being accepted (a queued follow-up, a leftover run
+   * marker) resolves as soon as the abort has answered. A runtime that never reports its end is waited for at most
+   * `STOP_RUN_WAIT_MS`, so a stuck runtime never holds a card's answer or a guard sweep.
+   */
+  async stopRun(id: string): Promise<void> {
+    const live = this.#live.get(id);
+    if (!live?.runtime || !this.#runInFlight(live)) return;
+    // Only a run that is streaming or accepting a prompt right now has an end to report; anything else (a queued
+    // follow-up, a leftover run marker) ends with the abort alone.
+    const awaitingRunEnd = live.promptPending || live.runtime.isStreaming === true;
+    let ended = false;
+    let finish!: () => void;
+    const runEnded = new Promise<void>((resolve) => { finish = resolve; });
+    const waiters = this.#runEndWaiters.get(id) ?? new Set<() => void>();
+    this.#runEndWaiters.set(id, waiters);
+    const waiter = (): void => {
+      ended = true;
+      finish();
+    };
+    waiters.add(waiter);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      try {
+        await this.abort(id, { cancelled: true });
+      } catch {
+        // The runtime already ended, or cannot be stopped in this build: nothing is left to wait for.
+        return;
+      }
+      // The runtime answers the stop with its own run end; wait for it before handing the conversation on.
+      if (awaitingRunEnd && !ended) {
+        const limit = new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, STOP_RUN_WAIT_MS);
+          timer.unref?.();
+        });
+        await Promise.race([runEnded, limit]);
+      }
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (waiters.delete(waiter) && waiters.size === 0) this.#runEndWaiters.delete(id);
+    }
   }
 
   async clear(id: string): Promise<SessionSnapshot> {
@@ -1794,6 +1863,7 @@ export class LiveSessions {
     live.unsubscribeExit?.();
     live.runtime?.dispose();
     this.#live.delete(id);
+    this.#resolveRunWaiters(id);
   }
 
   /** Releases a completed background runtime as soon as no browser is actively
@@ -1802,13 +1872,34 @@ export class LiveSessions {
   release(id: string): void {
     const live = this.#live.get(id);
     if (!live) return;
-    // Not mid-way through a compaction PI runs after the turn a caller waited for.
+    // Not mid-way through a run or a compaction PI runs after the turn a caller waited for.
     // One the runtime runs beside the conversation (Durable's) outlives this view.
-    if (live.readers > 0 || this.#compactionBlocks(live)) {
+    if (live.readers > 0 || this.#compactionBlocks(live) || this.#runInFlight(live)) {
       live.releaseWhenUnread = true;
+      live.releaseRequested = true;
       return;
     }
     this.close(id);
+  }
+
+  /** Work still in flight, so a released background runtime must stay open until it ends. Only statuses that carry
+   * actual work count: a failed, disconnected or reconnecting session has none, and a runtime that already exited
+   * keeps its run marker for crash recovery rather than as live work. A session still booting counts: the runtime is
+   * not ours to dispose until its boot has finished. A queue left behind by a stop is not in flight: the stopped run
+   * is over, so a released worker with one still closes. */
+  #runInFlight(live: Live): boolean {
+    const status = this.#reported(live);
+    if (status === "starting" || live.promptPending || (live.followUps.length > 0 && live.stopped !== true) || status === "running" || status === "waiting") return true;
+    if (!live.runtime) return false;
+    return live.runtime.isStreaming === true || live.record.runStartedAt !== undefined;
+  }
+
+  /** Wakes everyone waiting for `id`'s run to end, once the run really has. */
+  #resolveRunWaiters(id: string): void {
+    const waiters = this.#runEndWaiters.get(id);
+    if (!waiters) return;
+    this.#runEndWaiters.delete(id);
+    for (const waiter of [...waiters]) waiter();
   }
 
   /** Phase one of DELETE: block new opens without disturbing the live runtime
@@ -1964,7 +2055,13 @@ export class LiveSessions {
           this.#clearRunMarker(live);
           // It settled on its host while HUI was away: what waits on it (a
           // subagent, an automation) hears that now.
-          if (live.reattaching) this.#broadcast(live, { kind: "event", event: { type: "settled" } });
+          if (live.reattaching) {
+            const failed = live.transcript.at(-1)?.kind === "error";
+            live.runFailed = failed;
+            live.runError = failed ? lastTranscriptError(live.transcript) : undefined;
+            this.#endRun(live, failed, "settled");
+            this.#broadcast(live, { kind: "event", event: { type: "settled" } });
+          }
         } else await this.#recoverInterrupted(live);
       } else if (readyStatus === "idle" && retryableRunFailure(live.record)) {
         // A run this Mac cut off before HUI stopped: nobody pressed Continue for
@@ -1977,6 +2074,8 @@ export class LiveSessions {
       // Messages queued here before the runtime was lost (a worker's run that
       // settled while this gateway was away) run now.
       void this.#drainFollowUp(live);
+      // A session released while it booted closes now, unless the boot found work to do.
+      this.#closeIfReleaseRequested(live);
     } catch (error) {
       // A runtime may exit while its identity is being persisted and the caller
       // may already have started a replacement. Cleanup from the older boot
@@ -2010,6 +2109,8 @@ export class LiveSessions {
         },
       });
       this.#setStatus(live, "error");
+      // A runtime that never started leaves the released session with nothing to keep open.
+      this.#closeIfReleaseRequested(live);
     } finally {
       live.reattaching = undefined;
     }
@@ -2091,6 +2192,7 @@ export class LiveSessions {
         if (live.turnStarted) this.#logRunFailure(live);
       }
       live.runFailed = live.loggedRunError !== undefined || live.transcript.at(-1)?.kind === "error";
+      live.runError = live.runFailed ? (live.loggedRunError ?? lastTranscriptError(live.transcript)) : undefined;
       if (live.runFailed) this.#scheduleAutoResume(live);
       else live.autoResumeAttempts = undefined;
       live.turnStarted = undefined;
@@ -2218,8 +2320,19 @@ export class LiveSessions {
     if (!retried) {
       if (live.readers === 0 && !live.recovery) this.#setUnread(live, true);
       await this.#queueGoalContinuation(live);
-      const continued = await this.#drainFollowUp(live);
-      if (!continued && !live.recovery && this.#reported(live) === "idle" && live.followUps.length === 0) this.#endRun(live, live.runFailed === true, "settled");
+      // A stop HUI itself asked for (a leader's stuck run, a worker killed by its parent) or a background stop keeps the
+      // queue for this settle, so the nudge or brief that follows lands first; an ordinary chat's Stop behaves as it
+      // always has and lets its queue go on. A later message reaching the idle conversation always runs.
+      const heldQueue = live.stopped === true && (live.stopCancelled === true || isBackgroundSession(live.record));
+      const continued = heldQueue ? false : await this.#drainFollowUp(live);
+      if (
+        // A stopped run announces its stopped end even when messages stay queued behind it (they do not run: a stop is
+        // not their turn), so whoever waits on the run hears it end.
+        !continued && !live.recovery && this.#reported(live) === "idle" &&
+        (live.followUps.length === 0 || live.stopped === true)
+      ) this.#endRun(live, live.runFailed === true, "settled");
+      // The settled turn is over even when a continuation, a recovery or an open question takes over from it.
+      this.#resolveRunWaiters(live.record.id);
       this.#closeIfReleased(live);
     }
   }
@@ -2237,19 +2350,27 @@ export class LiveSessions {
 
   #closeIfReleased(live: Live): void {
     if (
-      live.releaseWhenUnread && live.readers === 0 && live.followUps.length === 0 &&
-      !live.recovery && this.#reported(live) === "idle" && this.#live.get(live.record.id) === live
+      live.releaseWhenUnread && live.readers === 0 && !live.recovery && !this.#runInFlight(live) &&
+      this.#live.get(live.record.id) === live
     ) {
       this.close(live.record.id);
     }
   }
 
-  /** Background sessions (subagents and bots) running on runtimes without Durable's request-level resilience fail over
-   * stickily through the ordered fallback list instead of dying or reverting back to the failed model. Interactive
-   * sessions never switch models silently; they offer a 1-click switch on the recovery banner instead. */
+  /** Closes a runtime a caller asked to release once it has nothing left to do, when a boot or an exit ended it. */
+  #closeIfReleaseRequested(live: Live): void {
+    if (live.releaseRequested === true) this.#closeIfReleased(live);
+  }
+
+  /** Background sessions (subagents, bots and Factory lane leaders) running on runtimes without Durable's request-level
+   * resilience fail over stickily through the ordered fallback list instead of dying or reverting back to the failed
+   * model. Interactive sessions never switch models silently; they offer a 1-click switch on the recovery banner
+   * instead. */
   async #retryBackgroundWithFallback(live: Live, runtime: RuntimeSession): Promise<boolean> {
-    const isBackground = Boolean(live.record.parentId || live.record.bot);
+    const isBackground = isBackgroundSession(live.record);
     if (
+      // A stopped run is not continued on another model: the operator (or HUI) stopped it.
+      live.stopped === true ||
       !isBackground || live.closed || live.runtime !== runtime || live.fallbackAttempted || this.#compactionBlocks(live) ||
       live.turnProducedOutput || runtime.isStreaming ||
       live.transcript.at(-1)?.kind !== "error" || !runtime.setModel
@@ -2338,16 +2459,24 @@ export class LiveSessions {
     }
     recordDiagnosticEvent({ area: "runtime", level: "error", action: "exit", summary: "Runtime process exited", sessionId: live.record.id });
     this.#setStatus(live, "error");
-    if (midTurn) this.#endRun(live, true, "exited");
+    if (midTurn) {
+      live.runError = live.loggedRunError ?? lastTranscriptError(live.transcript);
+      this.#endRun(live, true, "exited");
+    }
+    // The runtime is gone, so no run of it can end later.
+    this.#resolveRunWaiters(live.record.id);
     this.#broadcast(live, { kind: "closed" });
+    // A released background session whose runtime died has nothing left to wait on.
+    this.#closeIfReleaseRequested(live);
     // Kept, not deleted: the session list still has to show that it failed, and
     // a later open replaces it with a fresh runtime.
   }
 
   #endRun(live: Live, failed: boolean, reason: "settled" | "exited"): void {
-    if (live.stopped) return;
     const at = Date.now();
     const runToken = live.runToken ?? `r:0@${live.record.runStartedAt ?? new Date(at).toISOString()}`;
+    // Only a failed run names an error: an older error entry in the transcript is not this run's failure.
+    const error = failed ? (live.runError ?? live.loggedRunError ?? lastTranscriptError(live.transcript)) : undefined;
     const end: RunEnd = {
       id: live.record.id,
       failed,
@@ -2356,8 +2485,12 @@ export class LiveSessions {
       autoResumePending: live.autoResumeTimer !== undefined,
       at,
       ...(live.runOrigin !== undefined ? { prompt: live.runOrigin } : {}),
+      ...(live.stopped ? { stopped: true } : {}),
+      ...(live.stopCancelled ? { cancelled: true } : {}),
+      ...(error ? { error } : {}),
     };
     for (const listener of this.#runEnds) listener(end);
+    this.#resolveRunWaiters(live.record.id);
   }
 
   #setStatus(live: Live, status: SessionStatus, session = true): void {

@@ -2,7 +2,8 @@
  * The Software Factory's settle-guardrail state store: `<factory>/guard.json`, one writer at a time, written through a
  * temporary file with mode 0600 and atomic rename. Holds control-plane state that must survive gateway restarts without
  * bumping `factory.json` revisions: per-session nudge episodes, per-attempt node worker engagements, persisted terminal
- * signals and wake delivery markers, and per-lane safety-net baselines.
+ * signals and wake delivery markers, per-lane quiet-leader markers, last delivery times, cleared worker assignments
+ * and safety-net baselines.
  *
  * Bounded on every write: delivered signals older than 24 h (or beyond 500 records) are pruned, and callers may prune
  * episodes/engagements for terminal lanes or missing sessions.
@@ -43,6 +44,11 @@ export type GuardSessionState = {
   promotedAt?: string;
   terminal?: GuardTerminalRecord;
   lastHandledRunToken?: string;
+  /** Provider error from the run that ended most recently in this episode, shown on the leader's stalled card. */
+  lastRunError?: string;
+  /** When the safety net last woke the leader about this node worker's quiet stretch, and the activity value it saw. */
+  quietNotifiedAt?: string;
+  quietNotifiedActivityAt?: number;
   updatedAt: string;
 };
 
@@ -83,6 +89,22 @@ export type GuardLaneState = {
   lastActivityAt: number;
   lastSafetyWakeAt?: number;
   lastSafetyCardAt?: number;
+  /** When the guard last delivered a message to this lane's leader, so a leader that is waiting on its own guard message
+   * is not counted as stuck. */
+  lastDeliveredAt?: number;
+  /** The stage, attempt and quiet-stretch value of the one stop-and-redeliver nudge the safety net gave a stuck leader. */
+  quietLeaderNudgeStageId?: string;
+  quietLeaderNudgeAttempt?: number;
+  quietLeaderNudgeQuietAt?: number;
+  quietLeaderNudgedAt?: string;
+  /** The stage, attempt and quiet-stretch value of the deduped `Lane stalled` card raised after that nudge. */
+  quietLeaderCardStageId?: string;
+  quietLeaderCardAttempt?: number;
+  quietLeaderCardQuietAt?: number;
+  quietLeaderCardAt?: string;
+  /** Worker assignments this lane already cleared (a stage it left or an adjusted attempt). A session listed here has
+   * spent its assignment: a late settle from it wakes nobody. */
+  clearedSessions?: Record<string, { stageId: string; attempt: number; at: string }>;
 };
 
 export type FactoryGuardDocument = {

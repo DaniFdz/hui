@@ -95,6 +95,8 @@ async function setup(options: SetupOptions = {}) {
 
   const prompts: Array<{ sessionId: string; text: string; delivery: FactorySessionDelivery }> = [];
   const archived: string[] = [];
+  const stopped: string[] = [];
+  const calls: string[] = [];
   let archiveError: Error | undefined;
   const createLeaderCalls: Array<{ laneId: string; title: string; cwd: string; group: string; prompt: string }> = [];
   let leaderSeq = 0;
@@ -107,6 +109,12 @@ async function setup(options: SetupOptions = {}) {
     archived: typeof archived;
     /** Conversations with a run in flight: a delivery to one of them is queued behind that run. */
     busyIds: Set<string>;
+    /** Conversations holding a message queued from before, with no run streaming: their stop has no run to end. */
+    queuedIds: Set<string>;
+    /** Conversations HUI's own stop was asked to stop (`stopRun`). */
+    stopped: string[];
+    /** Every session-port call that reaches a conversation, in order: `stop:<id>` and `deliver:<id>`. */
+    calls: string[];
     createLeaderCalls: typeof createLeaderCalls;
     liveIds: Set<string>;
     missingIds: Set<string>;
@@ -119,6 +127,9 @@ async function setup(options: SetupOptions = {}) {
     prompts,
     archived,
     busyIds: new Set<string>(),
+    queuedIds: new Set<string>(),
+    stopped,
+    calls,
     createLeaderCalls,
     liveIds: new Set<string>(),
     missingIds: new Set<string>(),
@@ -142,11 +153,19 @@ async function setup(options: SetupOptions = {}) {
       }
       const delivery: FactorySessionDelivery = sessions.busyIds.has(sessionId) ? "queued" : "sent";
       prompts.push({ sessionId, text, delivery });
+      calls.push(`deliver:${sessionId}`);
       return delivery;
     },
     live: async (sessionId) => sessions.liveIds.has(sessionId),
     exists: async (sessionId) => !sessions.missingIds.has(sessionId),
     sessionOf: async (sessionId) => sessions.records.get(sessionId),
+    // Stopping a real conversation ends its run, so the next delivery runs now instead of queueing behind it. The
+    // message already queued on an idle conversation is not a run: it stays queued and the stop answers at once.
+    stopRun: async (sessionId) => {
+      sessions.stopped.push(sessionId);
+      sessions.calls.push(`stop:${sessionId}`);
+      sessions.busyIds.delete(sessionId);
+    },
     archive: async (sessionId) => {
       archived.push(sessionId);
       if (archiveError !== undefined) throw archiveError;
@@ -876,6 +895,77 @@ test("answering the leader-failure card with retry opens the leader from the sta
   assert.match(h.prompts[0]!.text, /stage "plan", attempt 1/u);
   assert.equal(h.sessions.createLeaderCalls.length, 3);
   assert.equal(h.sessions.createLeaderCalls[2]!.prompt, h.prompts[0]!.text, "the leader opens on the brief it was delivered");
+});
+
+test("answering Retry on a Lane stalled card stops the busy leader's run before delivering the brief", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leaderId = leaderOf(lane);
+  h.prompts.length = 0;
+  h.sessions.calls.length = 0;
+
+  // The guard's stalled card waits while the leader is still stuck inside its own run.
+  const card = await h.store.raiseDecision({
+    laneId: lane.id,
+    stageId: lane.currentStageId ?? "plan",
+    kind: "escalation",
+    priority: 10,
+    impact: { headline: "Lane stalled", detail: "The lane's leader has been quiet for 16 minutes." },
+    options: [
+      { id: "retry", label: "Retry the stage", recommended: true, description: "Re-enter the leader with the current stage's brief." },
+      { id: "abort", label: "Close the lane", description: "Stop the lane and dismiss its open cards." },
+    ],
+    whatChanged: "The lane's leader has been quiet for 16 minutes.",
+    whyBlocked: "The Lane Leader recorded no progress, so the lane is waiting on the operator.",
+    recommendation: "Inspect the leader's conversation, then retry the stage.",
+    freeText: true,
+  });
+  assert.equal((await h.store.read()).lanes.find((each) => each.id === lane.id)?.waitingDecisionId, card.id);
+  h.sessions.busyIds.add(leaderId);
+
+  const answered = await h.engine.answerDecision(card.id, { optionId: "retry" });
+  assert.deepEqual(h.sessions.stopped, [leaderId], "HUI stopped the leader's own run, once");
+  assert.deepEqual(h.sessions.calls, [`stop:${leaderId}`, `deliver:${leaderId}`], "the stop precedes the brief delivery");
+  assert.equal(answered.lane.status, "running");
+  assert.equal(answered.delivery?.delivered, true);
+  assert.equal(h.prompts.length, 1);
+  assert.equal(h.prompts[0]!.sessionId, leaderId);
+  assert.equal(h.prompts[0]!.delivery, "sent", "the brief runs on the now-idle leader instead of queueing behind the stuck command");
+  assert.match(h.prompts[0]!.text, /stage "plan", attempt 1/u);
+});
+
+test("Retry on a Lane stalled card still delivers the brief when the leader is idle with a queued message", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leaderId = leaderOf(lane);
+  h.prompts.length = 0;
+  h.sessions.calls.length = 0;
+  const card = await h.store.raiseDecision({
+    laneId: lane.id,
+    stageId: lane.currentStageId ?? "plan",
+    kind: "escalation",
+    priority: 10,
+    impact: { headline: "Lane stalled", detail: "The lane's leader has been quiet for 30 minutes." },
+    options: [
+      { id: "retry", label: "Retry the stage", recommended: true },
+      { id: "abort", label: "Close the lane" },
+    ],
+    whatChanged: "The lane's leader has been quiet for 30 minutes.",
+    whyBlocked: "The Lane Leader recorded no progress, so the lane is waiting on the operator.",
+    recommendation: "Inspect the leader's conversation, then retry the stage.",
+    freeText: true,
+  });
+  // Idle: nothing is streaming, and one message already waits in its queue.
+  h.sessions.queuedIds.add(leaderId);
+
+  const answered = await h.engine.answerDecision(card.id, { optionId: "retry" });
+  assert.deepEqual(h.sessions.stopped, [leaderId]);
+  assert.deepEqual(h.sessions.calls, [`stop:${leaderId}`, `deliver:${leaderId}`]);
+  assert.equal(answered.lane.status, "running");
+  assert.equal(answered.delivery?.delivered, true, "the brief reaches the idle leader");
+  assert.equal(h.prompts.length, 1);
+  assert.equal(h.prompts[0]!.delivery, "sent", "the brief runs now instead of queueing behind the queued message");
+  assert.equal(h.sessions.queuedIds.has(leaderId), true, "the message already queued is left where it is");
 });
 
 test("concurrent entries on a leaderless lane create one leader session and deduplicate identical failure cards", async () => {

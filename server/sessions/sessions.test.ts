@@ -13,6 +13,7 @@ const {
   createSessionGroup,
   deleteSessionGroup,
   groupSessions,
+  isBackgroundSession,
   readRegistry,
   readSessionGroups,
   reorderSessionGroups,
@@ -34,6 +35,15 @@ function record(id: string, patch: Partial<SessionRecord> = {}): SessionRecord {
 }
 
 const { recordGoalAttempt } = await import("./goals.ts");
+
+test("background sessions are subagent children, bot chats and Factory lane leaders", () => {
+  assert.equal(isBackgroundSession(undefined), false);
+  assert.equal(isBackgroundSession(record("chat")), false, "an ordinary chat is interactive");
+  assert.equal(isBackgroundSession(record("child", { parentId: "parent" })), true, "a subagent child");
+  assert.equal(isBackgroundSession(record("bot", { bot: "bot-1" })), true, "a bot's chat");
+  assert.equal(isBackgroundSession(record("leader", { factoryLane: "lane-1" })), true, "a Factory lane leader");
+  assert.equal(isBackgroundSession(record("all", { parentId: "parent", bot: "bot-1", factoryLane: "lane-1" })), true);
+});
 
 test("pinned sessions sort above more recent ones in their group", () => {
   const groups = groupSessions([

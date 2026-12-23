@@ -74,7 +74,8 @@ export function watchSessionNotifications(deps: {
   });
   for (const { id, status } of watched.statuses) statuses.set(id, status);
 
-  deps.sessions.watchRunEnds(({ id, failed, prompt }) => {
+  deps.sessions.watchRunEnds(({ id, failed, prompt, stopped }) => {
+    if (stopped) return;
     if (!startedByOperator(prompt)) return;
     void (async () => {
       try {
