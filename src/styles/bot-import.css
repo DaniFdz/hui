@@ -1,6 +1,6 @@
 /* Import bot (the roster's + → Import bot…) and Export (a bot's ⋯ → Export…): src/views/bot-import.ts. */
 
-.bot-import-dialog { width: min(760px, calc(100vw - 48px)); max-width: calc(100vw - 48px); }
+.bot-import-dialog { width: min(760px, calc(100vw - 48px - var(--safe-area-left, 0px) - var(--safe-area-right, 0px))); max-width: calc(100vw - 48px - var(--safe-area-left, 0px) - var(--safe-area-right, 0px)); }
 .bot-import { gap: 14px; overflow: hidden; }
 .bot-import__header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .bot-import__title { margin: 0; }
@@ -141,7 +141,11 @@
 .bot-roster__empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 
 @media (max-width: 640px) {
-  .bot-import-dialog { width: calc(100vw - 24px); max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); }
+  .bot-import-dialog {
+    width: calc(100vw - 24px - var(--safe-area-left, 0px) - var(--safe-area-right, 0px));
+    max-width: calc(100vw - 24px - var(--safe-area-left, 0px) - var(--safe-area-right, 0px));
+    max-height: min(90dvh, calc(100dvh - 32px - var(--safe-area-top, 0px) - var(--safe-area-bottom, 0px)));
+  }
   .bot-import { padding: 16px; }
   .bot-import__field--inline { grid-template-columns: minmax(0, 1fr); }
   .bot-import__facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }

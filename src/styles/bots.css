@@ -524,7 +524,9 @@
   letter-spacing: .08em;
   text-transform: uppercase;
 }
-/* Narrow layouts: the same panel as a sheet over the chat. */
+/* Narrow layouts: the same panel as a sheet over the chat. It is fixed to the viewport, so the shell's own phone
+ * padding does not reach it: pad the sheet by the safe areas itself (like the media viewer) and let its background
+ * stay full-bleed under the cutout and home indicator. */
 .bot-panel--sheet {
   position: fixed;
   inset: 0 0 0 auto;
@@ -533,6 +535,7 @@
   width: min(380px, 100vw);
   min-width: 0;
   max-width: none;
+  padding: var(--safe-area-top, 0px) var(--safe-area-right, 0px) var(--safe-area-bottom, 0px) var(--safe-area-left, 0px);
   box-shadow: -12px 0 32px color-mix(in oklab, black 28%, transparent);
 }
 .bot-panel__backdrop {

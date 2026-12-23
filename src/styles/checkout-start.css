@@ -2,7 +2,7 @@
  * checkout: the mode radio cards, the directory and branch-suffix fields and the
  * hints around them. The Fork dialog (`components/fork-dialog.ts`) renders it.
  * Only OpenClaw tokens; no second palette. */
-.checkout-start-dialog .exec-approval-card { display: grid; gap: var(--space-3); width: min(520px, calc(100vw - 32px)); }
+.checkout-start-dialog .exec-approval-card { display: grid; gap: var(--space-3); width: min(520px, calc(100vw - 32px - var(--safe-area-left, 0px) - var(--safe-area-right, 0px))); }
 .checkout-start__checkout {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

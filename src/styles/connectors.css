@@ -500,6 +500,8 @@
 .connector-drawer {
   width: min(500px, 100vw);
   height: 100%;
+  /* A fixed slide-over: pad it by the phone's safe areas so its header and footer clear the cutout and home indicator. */
+  padding: var(--safe-area-top, 0px) var(--safe-area-right, 0px) var(--safe-area-bottom, 0px) var(--safe-area-left, 0px);
   background: var(--surface, var(--card));
   border-left: 1px solid var(--border);
   box-shadow: -16px 0 48px rgba(0, 0, 0, 0.18);
@@ -692,8 +694,8 @@
 
 /* Add/Edit connector modal (affectUI card + quiet tray footer) */
 .connector-dialog {
-  width: min(560px, calc(100vw - 32px));
-  max-height: calc(100vh - 48px);
+  width: min(560px, calc(100vw - 32px - var(--safe-area-left, 0px) - var(--safe-area-right, 0px)));
+  max-height: calc(100dvh - 48px - var(--safe-area-top, 0px) - var(--safe-area-bottom, 0px));
   padding: 0;
   border: 0;
   background: transparent;
@@ -706,7 +708,7 @@
   background: color-mix(in srgb, var(--surface, var(--card)) 88%, var(--border));
   border: 1px solid var(--border);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
-  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px - var(--safe-area-top, 0px) - var(--safe-area-bottom, 0px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1186,6 +1188,8 @@
   .connector-drawer {
     width: 100vw;
     height: min(88vh, 720px);
+    /* The bottom sheet already starts below the top cutout; keep only the side and bottom insets. */
+    padding-top: 0;
     border-left: 0;
     border-top: 1px solid var(--border);
     border-radius: 16px 16px 0 0;

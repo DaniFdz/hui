@@ -108,7 +108,7 @@ hui-provider-settings, hui-local-provider-settings { display: block; min-width: 
 .hui-provider-loading { margin: 0; color: var(--muted); font-size: var(--control-ui-text-sm); }
 .hui-provider-empty { margin: 0; padding: var(--space-5) var(--space-4); color: var(--muted); font-size: var(--control-ui-text-sm); text-align: center; }
 
-.hui-provider-dialog { box-sizing: border-box; width: min(480px, calc(100vw - var(--space-7))); max-height: calc(100dvh - var(--space-7)); padding: var(--space-6); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); color: var(--text); box-shadow: var(--shadow-xl); overflow-y: auto; }
+.hui-provider-dialog { box-sizing: border-box; width: min(480px, calc(100vw - var(--space-7) - var(--safe-area-left, 0px) - var(--safe-area-right, 0px))); max-height: calc(100dvh - var(--space-7) - var(--safe-area-top, 0px) - var(--safe-area-bottom, 0px)); padding: var(--space-6); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); color: var(--text); box-shadow: var(--shadow-xl); overflow-y: auto; }
 .hui-provider-dialog::backdrop { background: #0009; backdrop-filter: blur(4px); }
 .hui-provider-dialog .settings-section__desc { margin: var(--space-3) 0 var(--space-5); }
 .hui-provider-choices { display: grid; gap: var(--space-2); }

@@ -23,7 +23,7 @@ let endSettle: (() => void) | undefined;
 /** The edge touch a drag may start from, kept until the browser's scroll decision. */
 let edgeTouch: { x: number; y: number } | undefined;
 
-type ClosedDrawer = { nav: HTMLElement; sidebar: HTMLElement; backdrop: HTMLElement | null; width: number };
+type ClosedDrawer = { nav: HTMLElement; sidebar: HTMLElement; backdrop: HTMLElement | null; width: number; left: number };
 
 /** The drawer this screen may drag open, or nothing while the sidebar is a column or already open. */
 function closedDrawer(shell: HTMLElement): ClosedDrawer | undefined {
@@ -33,7 +33,9 @@ function closedDrawer(shell: HTMLElement): ClosedDrawer | undefined {
     return undefined;
   }
   const width = nav.getBoundingClientRect().width;
-  return width > 0 ? { nav, sidebar, backdrop: shell.querySelector<HTMLElement>(".shell-nav-backdrop"), width } : undefined;
+  // The open drawer's left edge: the rail plus the safe-area inset its stylesheet puts the drawer beside.
+  const left = Number.parseFloat(getComputedStyle(nav).left) || 0;
+  return width > 0 ? { nav, sidebar, backdrop: shell.querySelector<HTMLElement>(".shell-nav-backdrop"), width, left } : undefined;
 }
 
 /** Remembers a touch that starts at the screen's left edge, before the browser decides to scroll. */
@@ -77,7 +79,7 @@ export function startDrawerSwipe(event: PointerEvent): void {
   if (!drawer) {
     return;
   }
-  const { nav, sidebar, backdrop, width } = drawer;
+  const { nav, sidebar, backdrop, width, left } = drawer;
   endSettle?.();
 
   const { pointerId } = event;
@@ -86,10 +88,13 @@ export function startDrawerSwipe(event: PointerEvent): void {
   const startedAt = event.timeStamp;
   let following = false;
   let finished = false;
+  // Travel from the closed position (8px offscreen) to the open one at the drawer's own left edge: the rail and the
+  // safe-area inset included, so a landscape cutout does not shift where the drag begins.
+  const travel = left + width + 8;
 
   const applyStyles = (distance: number) => {
     const progress = drawerSwipeProgress(distance, width);
-    nav.style.transform = `translateX(${-100 + progress * 100}%)`;
+    nav.style.transform = `translateX(${(progress - 1) * travel}px)`;
     // The drawer is opaque as soon as it moves; only the backdrop fades with
     // the finger, as it does when the drawer animates open on its own.
     nav.style.opacity = "1";

@@ -615,9 +615,23 @@ test("a phone drawer keeps one row control so session names fit, and hosts the e
   const css = readFileSync(new URL("../styles/openclaw-shell.css", import.meta.url), "utf8");
   const opened = css.indexOf("@media (max-width: 900px), (max-width: 932px) and (max-height: 500px) and (orientation: landscape)");
   const drawer = css.slice(opened, css.indexOf("@media (hover: none), (pointer: coarse)", opened));
-  assert.match(drawer, /width:\s*min\(calc\(100vw - var\(--shell-rail-width\) - 16px\), 300px\)/);
+  assert.match(drawer, /width:\s*min\(calc\(100vw - var\(--shell-rail-width\) - var\(--safe-area-left, 0px\) - var\(--safe-area-right, 0px\) - 16px\), 300px\)/);
   assert.match(drawer, /\.app-shell \.shell-rail \{[^}]*border-radius: 0;/u);
   assert.match(drawer, /\.app-shell \.shell-nav \{[^}]*border-radius: 0 22px 22px 0;/u);
+  // Both fixed pieces clear the phone's own safe areas through the shell's tokens: top/bottom like the floating
+  // panels, and the left band in landscape where the cutout sits on the rail's edge. Never env() directly, which
+  // would count a cutout twice wherever the native shell pads the frame and zeroes the tokens.
+  const rail = /\.app-shell \.shell-rail \{([^}]*)\}/u.exec(drawer)?.[1] ?? "";
+  const nav = /\.app-shell \.shell-nav \{([^}]*)\}/u.exec(drawer)?.[1] ?? "";
+  assert.match(rail, /top:\s*max\(8px, var\(--safe-area-top, 0px\)\)/u);
+  assert.match(rail, /bottom:\s*max\(8px, var\(--safe-area-bottom, 0px\)\)/u);
+  assert.match(rail, /left:\s*var\(--safe-area-left, 0px\)/u);
+  assert.match(rail, /transform:\s*translateX\(calc\(-100% - var\(--safe-area-left, 0px\) - 8px\)\)/u);
+  assert.match(nav, /top:\s*max\(8px, var\(--safe-area-top, 0px\)\)/u);
+  assert.match(nav, /bottom:\s*max\(8px, var\(--safe-area-bottom, 0px\)\)/u);
+  assert.match(nav, /left:\s*calc\(var\(--safe-area-left, 0px\) \+ var\(--shell-rail-width\)\)/u);
+  assert.match(nav, /transform:\s*translateX\(calc\(-100% - var\(--shell-rail-width\) - var\(--safe-area-left, 0px\) - 8px\)\)/u);
+  assert.doesNotMatch(drawer, /env\(safe-area/u, "the drawer reads the safe-area tokens, not env()");
   // The row's one trailing control is its actions menu, which carries Pin session.
   assert.match(drawer, /\.app-shell \.session-row-actions \.session-action--pin \{\s*display: none;/);
   assert.match(drawer, /\.app-shell \.sidebar-recent-session\.session-row-host \{\s*--session-row-actions-reserve: 48px;/);
@@ -680,7 +694,7 @@ test("the shell keeps reference chrome geometry and the three regions", () => {
   const multiplexer = readFileSync(new URL("../components/session-multiplexer.ts", import.meta.url), "utf8");
   assert.match(multiplexer, /rect\.left === 0 && rect\.top === 0 \? "chat-split-view__cell--origin"/);
   assert.doesNotMatch(css, /@media \(min-width: 1101px\)/);
-  assert.match(css, /width:\s*min\(calc\(100vw - var\(--shell-rail-width\) - 16px\), 300px\)/);
+  assert.match(css, /width:\s*min\(calc\(100vw - var\(--shell-rail-width\) - var\(--safe-area-left, 0px\) - var\(--safe-area-right, 0px\) - 16px\), 300px\)/);
   assert.match(source, /class="topbar"/);
   assert.match(source, /class="shell-nav"/);
   assert.match(source, /class="shell-rail"/);
