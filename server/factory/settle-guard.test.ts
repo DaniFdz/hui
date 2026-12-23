@@ -10,7 +10,7 @@ import type { SessionRecord } from "../sessions/sessions.ts";
 import type { SessionStatus } from "../api/sessions.ts";
 import type { Watcher } from "../api/watchers.ts";
 import type { runPiUtilityPrompt } from "../runtimes/pi.ts";
-import { createFactoryEngine, type FactoryEngine } from "./engine.ts";
+import { composeResumeWaitPrompt, createFactoryEngine, type FactoryEngine } from "./engine.ts";
 import { FactoryGuardStore, classifyFactoryGuard } from "./guard-store.ts";
 import { attemptOutputDir } from "./leader.ts";
 import {
@@ -20,7 +20,9 @@ import {
   FACTORY_SAFETY_NET_SWEEP_MS,
   FactoryGuard,
   type FactoryGuardTimers,
+  nodeDoneWakeText,
 } from "./settle-guard.ts";
+import { sessionAtWork } from "./work-state.ts";
 import { FactoryStore } from "./store.ts";
 
 const root = await mkdtemp(join(tmpdir(), "hui-factory-guard-"));
@@ -79,6 +81,7 @@ async function setup(options: { factoryPreview?: boolean; timers?: FactoryGuardT
   const readSettings = async () => normalizeSettings({ labs: { factory: factoryEnabled } });
 
   const records = new Map<string, SessionRecord>();
+  const bootResumed = new Set<string>();
   const statuses = new Map<string, SessionStatus>();
   const runTokens = new Map<string, string>();
   const lastActivities = new Map<string, number>();
@@ -151,6 +154,15 @@ async function setup(options: { factoryPreview?: boolean; timers?: FactoryGuardT
         return r ? { createdAt: r.createdAt, ...(r.parentId ? { parentId: r.parentId } : {}) } : undefined;
       },
       runToken: (id) => runTokens.get(id),
+      resumesRun: async (id) => records.get(id)?.runStartedAt !== undefined || bootResumed.has(id),
+      interruptedRun: async (id) => records.get(id)?.runStartedAt !== undefined,
+      atWork: async (id) => sessionAtWork({
+        sessionId: id,
+        status: statuses.get(id) ?? "idle",
+        ...(records.get(id) !== undefined ? { record: records.get(id) } : {}),
+        doc: await guardStore.read(),
+        now: now().getTime(),
+      }),
     },
     git: { commitAll: async () => ({ commit: "abc1234" }) },
     worktrees: {
@@ -180,7 +192,7 @@ async function setup(options: { factoryPreview?: boolean; timers?: FactoryGuardT
   deliveries.length = 0; // clear initial brief delivery
   guardCalls.length = 0;
 
-  function registerWorker(id: string, parentId: string, opts?: { title?: string; subagentStatus?: "starting" | "running" | "completed" | "interrupted" }) {
+  function registerWorker(id: string, parentId: string, opts?: { title?: string; subagentStatus?: "starting" | "running" | "completed" | "interrupted"; endedAt?: string }) {
     records.set(id, {
       id,
       title: opts?.title ?? `worker-${id}`,
@@ -194,6 +206,7 @@ async function setup(options: { factoryPreview?: boolean; timers?: FactoryGuardT
         status: opts?.subagentStatus ?? "running",
         startedAt: now().toISOString(),
         updatedAt: now().toISOString(),
+        ...(opts?.endedAt !== undefined ? { endedAt: opts.endedAt } : {}),
         completionDelivery: "delivered",
       },
       createdAt: now().toISOString(),
@@ -213,6 +226,7 @@ async function setup(options: { factoryPreview?: boolean; timers?: FactoryGuardT
     lane,
     leaderId,
     records,
+    bootResumed,
     statuses,
     runTokens,
     lastActivities,
@@ -1086,4 +1100,643 @@ test("stopping the guard clears its cached preview state so it no longer claims 
   h.setFactoryEnabled(false);
   h.engine.stop();
   assert.equal(h.guard.isPreviewEnabledSync(), false, "a stopped guard claims nothing");
+});
+
+test("pausing keeps a node worker's engagement, records a finish while paused, and resume delivers its report to the leader", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+
+  await h.engine.pauseLane(h.lane.id);
+  await writeEvidence(h.factoryDir, h.lane.id, "plan", 1);
+  const done = await h.engine.nodeDone("worker-1", { lane: h.lane.id, stage: "plan", attempt: 1, summary: "Plan ready." });
+  assert.equal(done.ok, true);
+  assert.equal(done.verdict, "accepted");
+  assert.equal(h.deliveries.length, 0, "nothing is delivered while the lane is paused");
+
+  const work = await h.guard.attemptWork(h.lane.id);
+  assert.equal(work?.stageId, "plan");
+  assert.equal(work?.attempt, 1);
+  assert.deepEqual(work?.workers, [{ sessionId: "worker-1", terminal: "done", terminalAt: h.now().toISOString() }], "the engagement and recorded finish survive the pause");
+
+  const resumed = await h.engine.resumeLane(h.lane.id);
+  assert.equal(resumed.status, "running");
+  assert.equal(h.deliveries.length, 1);
+  assert.equal(h.deliveries[0]!.sessionId, h.leaderId);
+  assert.match(h.deliveries[0]!.text, /finished stage "plan", attempt 1/u);
+  assert.equal(h.deliveries[0]!.text.includes("# Lane Leader: delegate stage plan"), false, "no fresh delegate brief goes out");
+});
+
+test("a boot-resumed worker whose run ended does not hold a resumed lane waiting; the stage brief goes out", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  await h.engine.pauseLane(h.lane.id);
+  // The worker's interrupted run resumed at boot and then its model refused, so its run is over with no terminal
+  // record. Its task settled after its engagement; the boot mark outlives the run and is not evidence that the
+  // worker is at work.
+  h.statuses.set("worker-1", "idle");
+  h.bootResumed.add("worker-1");
+  h.advanceClock(1_000);
+  const resumedTask = h.records.get("worker-1")!;
+  resumedTask.subagent = { ...resumedTask.subagent!, status: "completed", endedAt: h.now().toISOString(), updatedAt: h.now().toISOString() };
+
+  const resumed = await h.engine.resumeLane(h.lane.id);
+  assert.equal(resumed.status, "running");
+  assert.equal(h.deliveries.length, 1);
+  assert.equal(h.deliveries[0]!.sessionId, h.leaderId);
+  assert.match(h.deliveries[0]!.text, /# Lane Leader: delegate stage plan \(factory-plan\), attempt 1/u, "the stage brief goes out");
+  assert.equal(/still running this attempt/u.test(h.deliveries[0]!.text), false, "the dead worker is not named as still running");
+});
+
+test("an engaged worker whose interrupted run is still marked to resume is waited for on resume", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "idle");
+  h.records.get("worker-1")!.runStartedAt = h.now().toISOString();
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  await h.engine.pauseLane(h.lane.id);
+
+  await h.engine.resumeLane(h.lane.id);
+  assert.equal(h.deliveries.length, 1);
+  assert.match(h.deliveries[0]!.text, /Node worker worker-1 is still running this attempt/u);
+  assert.equal(h.deliveries[0]!.text.includes("# Lane Leader: delegate stage plan"), false);
+});
+
+test("recovery leaves an engaged worker whose run ended to the guard, which nudges it and wakes the leader", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "idle");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  // The worker's task settled after its engagement: its record is terminal and its endedAt follows the assignment.
+  h.advanceClock(1_000);
+  const settled = h.records.get("worker-1")!;
+  settled.subagent = { ...settled.subagent!, status: "completed", endedAt: h.now().toISOString(), updatedAt: h.now().toISOString() };
+
+  const recovered = await h.engine.recover();
+  assert.deepEqual(recovered, [], "recovery sends neither a wait message nor a generic prompt for a dead worker");
+  assert.equal(h.deliveries.length, 0);
+
+  // Startup reconciliation nudges the dead worker once; its next run ending without a report wakes the leader.
+  // The leader's own run is live while the sweep runs, as it is when it handed the stage to that worker.
+  h.statuses.set(h.leaderId, "running");
+  await h.guard.reconcile();
+  assert.equal(h.deliveries.length, 1);
+  assert.equal(h.deliveries[0]!.sessionId, "worker-1");
+  assert.match(h.deliveries[0]!.text, /factory_node_done/u);
+  await h.guard.onRunEnd({ id: "worker-1", failed: false, runToken: "r:2", reason: "settled", autoResumePending: false, at: h.now().getTime() });
+  assert.ok(
+    h.deliveries.some((delivery) => delivery.sessionId === h.leaderId && /ended its run after one nudge/u.test(delivery.text)),
+    "the leader is woken for the worker whose run ended without reporting",
+  );
+});
+
+test("resuming while the engaged worker is still running tells the leader to wait, never sending a delegate brief", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  await h.engine.pauseLane(h.lane.id);
+
+  const resumed = await h.engine.resumeLane(h.lane.id);
+  assert.equal(resumed.status, "running");
+  assert.equal(h.deliveries.length, 1);
+  assert.equal(h.deliveries[0]!.sessionId, h.leaderId);
+  assert.match(h.deliveries[0]!.text, /worker-1/u);
+  assert.match(h.deliveries[0]!.text, /still running/u);
+  assert.match(h.deliveries[0]!.text, /Wait for its completion/u);
+  assert.equal(h.deliveries[0]!.text.includes("# Lane Leader: delegate stage"), false);
+
+  // The worker finishes after the resume: the done signal wakes the leader once.
+  h.runTokens.set("worker-1", "r:1");
+  await writeEvidence(h.factoryDir, h.lane.id, "plan", 1);
+  const done = await h.engine.nodeDone("worker-1", { lane: h.lane.id, stage: "plan", attempt: 1, summary: "Plan ready." });
+  assert.equal(done.ok, true);
+  await h.guard.onRunEnd({ id: "worker-1", failed: false, runToken: "r:1", reason: "settled", autoResumePending: false, at: h.now().getTime() });
+  assert.equal(h.deliveries.length, 2);
+  assert.equal(h.deliveries[1]!.sessionId, h.leaderId);
+  assert.match(h.deliveries[1]!.text, /finished stage "plan", attempt 1/u);
+  await h.guard.onRunEnd({ id: "worker-1", failed: false, runToken: "r:1", reason: "settled", autoResumePending: false, at: h.now().getTime() });
+  assert.equal(h.deliveries.length, 2, "a duplicate settle does not wake the leader again");
+});
+
+test("recovery leaves a lane with an engaged worker to that worker: its report is delivered and a running worker is waited for, never a generic prompt", async () => {
+  // A worker that already reported: recovery delivers its recorded done wake to be judged, naming the worker.
+  const reported = await setup();
+  reported.registerWorker("worker-1", reported.leaderId);
+  reported.statuses.set("worker-1", "running");
+  await reported.guard.onFactoryWork({ callerSessionId: reported.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  await writeEvidence(reported.factoryDir, reported.lane.id, "plan", 1);
+  const done = await reported.engine.nodeDone("worker-1", { lane: reported.lane.id, stage: "plan", attempt: 1, summary: "Plan ready." });
+  assert.equal(done.ok, true);
+
+  const reportedOutcomes = await reported.engine.recover();
+  assert.deepEqual(reportedOutcomes, [{ laneId: reported.lane.id, action: "re-entered" }]);
+  assert.equal(reported.deliveries.length, 1);
+  assert.equal(reported.deliveries[0]!.sessionId, reported.leaderId);
+  const reportText = reported.deliveries[0]!.text;
+  assert.equal(
+    reportText,
+    nodeDoneWakeText(
+      reported.lane,
+      "plan",
+      1,
+      "worker-worker-1",
+      "worker-1",
+      attemptOutputDir(reported.factoryDir, reported.lane.id, "plan", 1),
+      "Plan ready.",
+    ),
+    "the worker's done wake is delivered, naming it, not the generic recovery prompt",
+  );
+  assert.equal(reportText.includes("resumes after its leader conversation had no live run"), false);
+  assert.equal(reportText.includes("spawn its node subagent"), false);
+  assert.equal(reportText.includes("# Lane Leader: delegate stage"), false);
+  assert.deepEqual(await reported.engine.recover(), [], "a second recovery re-enters and re-delivers nothing");
+  assert.equal(reported.deliveries.length, 1);
+
+  // A worker that did not report: recovery tells the leader to wait for it, naming it, and never delegates again.
+  const running = await setup();
+  running.registerWorker("worker-1", running.leaderId);
+  running.statuses.set("worker-1", "running");
+  await running.guard.onFactoryWork({ callerSessionId: running.leaderId, targetSessionId: "worker-1", via: "spawn" });
+
+  const runningOutcomes = await running.engine.recover();
+  assert.deepEqual(runningOutcomes, [{ laneId: running.lane.id, action: "re-entered" }]);
+  assert.equal(running.deliveries.length, 1);
+  assert.equal(running.deliveries[0]!.sessionId, running.leaderId);
+  const waitText = running.deliveries[0]!.text;
+  assert.equal(waitText, composeResumeWaitPrompt(running.lane, "plan", 1, ["worker-1"]));
+  assert.match(waitText, /worker-1/u);
+  assert.match(waitText, /Wait for its completion/u);
+  assert.equal(waitText.includes("resumes after its leader conversation had no live run"), false);
+  assert.equal(waitText.includes("spawn its node subagent"), false);
+  assert.equal(waitText.includes("# Lane Leader: delegate stage"), false);
+  assert.equal((await running.guard.attemptWork(running.lane.id))?.workers.length, 1, "the lane keeps its one engaged worker");
+  assert.deepEqual(await running.engine.recover(), [], "a second recovery is idempotent");
+  assert.equal(running.deliveries.length, 1, "and delivers no second message");
+});
+
+test("recovery reports a worker report that cannot reach its leader and never falls back to the generic prompt", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  await writeEvidence(h.factoryDir, h.lane.id, "plan", 1);
+  h.runTokens.set("worker-1", "r:1");
+  assert.equal((await h.engine.nodeDone("worker-1", { lane: h.lane.id, stage: "plan", attempt: 1 })).ok, true);
+  h.deliverErrors.set(h.leaderId, new Error("the leader conversation is busy"));
+
+  const outcomes = await h.engine.recover();
+  assert.deepEqual(outcomes, [{
+    laneId: h.lane.id,
+    action: "reentry_failed",
+    error: "The node worker's report did not reach the lane's leader conversation.",
+  }]);
+  assert.equal(h.deliveries.some((each) => each.text.includes("resumes after its leader conversation had no live run")), false);
+  // The report is never dropped on an unreachable leader: the guard's own Tier-3 card holds the lane for the operator,
+  // and it is the card rather than a second recovery prompt that keeps recovery idempotent.
+  const state = await h.store.read();
+  assert.equal(state.lanes.find((lane) => lane.id === h.lane.id)!.status, "waiting_decision");
+  assert.equal(state.decisions.filter((decision) => decision.laneId === h.lane.id && decision.impact.headline === "Lane stalled").length, 1);
+  assert.deepEqual(await h.engine.recover(), [], "a lane waiting on the card is not recovered again");
+});
+
+test("a node worker can record factory_escalate while the lane is paused and resume delivers its escalation wake", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  await h.engine.pauseLane(h.lane.id);
+
+  const escalated = await h.engine.escalate("worker-1", {
+    lane: h.lane.id,
+    stage: "plan",
+    tier: 2,
+    title: "Which shape?",
+    question: "A or B?",
+    whatChanged: "A plan.",
+    whyBlocked: "Two shapes.",
+    recommendation: "A is smaller.",
+    options: [{ id: "a", label: "Shape A", recommended: true }, { id: "b", label: "Shape B" }],
+  });
+  assert.equal(escalated.ok, true, "a paused lane accepts an engaged worker's escalation");
+  assert.equal(escalated.routedTo, "leader");
+  assert.equal(h.deliveries.length, 0);
+
+  await h.engine.resumeLane(h.lane.id);
+  assert.ok(h.deliveries.some((delivery) => delivery.sessionId === h.leaderId && /escalated on lane/u.test(delivery.text)));
+  assert.equal(h.deliveries.some((delivery) => delivery.text.includes("# Lane Leader: delegate stage")), false);
+});
+
+test("retrying a recovery card while an engaged worker has reported delivers its report instead of a delegate brief", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  await writeEvidence(h.factoryDir, h.lane.id, "plan", 1);
+  h.runTokens.set("worker-1", "r:1");
+  assert.equal((await h.engine.nodeDone("worker-1", { lane: h.lane.id, stage: "plan", attempt: 1, summary: "Plan ready." })).ok, true);
+  const escalated = await h.engine.escalate(h.leaderId, {
+    lane: h.lane.id,
+    stage: "plan",
+    tier: 3,
+    title: "Lane stalled",
+    question: "Retry the stage?",
+    whatChanged: "A worker reported.",
+    whyBlocked: "The report did not reach the leader.",
+    recommendation: "Retry the stage.",
+    options: [{ id: "retry", label: "Retry the stage", recommended: true }, { id: "hold", label: "Hold" }],
+  });
+  assert.equal(escalated.ok, true);
+  const card = (await h.store.read()).decisions.find((decision) => decision.status === "open")!;
+  h.deliveries.length = 0;
+
+  const answered = await h.engine.answerDecision(card.id, { optionId: "retry" });
+  assert.equal(answered.lane.status, "running");
+  const report = h.deliveries.find((delivery) => delivery.sessionId === h.leaderId);
+  assert.ok(report, "the recorded report reaches the leader");
+  assert.match(report.text, /finished stage "plan", attempt 1/u);
+  assert.equal(report.text.includes("# Lane Leader: delegate stage"), false, "no second worker is delegated");
+});
+
+test("recovery replacing a gone leader with a dead engaged worker tells the new leader to wait for the guard", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "idle");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  h.advanceClock(1_000);
+  const deadTask = h.records.get("worker-1")!;
+  deadTask.subagent = { ...deadTask.subagent!, status: "completed", endedAt: h.now().toISOString(), updatedAt: h.now().toISOString() };
+  const goneLeader = h.leaderId;
+  h.records.delete(goneLeader);
+
+  const outcomes = await h.engine.recover();
+  assert.deepEqual(outcomes, [{ laneId: h.lane.id, action: "re-entered" }]);
+  const newLeader = (await h.store.read()).lanes.find((lane) => lane.id === h.lane.id)!.leaderSessionId!;
+  assert.notEqual(newLeader, goneLeader);
+  assert.equal(h.deliveries.length, 1);
+  assert.equal(h.deliveries[0]!.sessionId, newLeader);
+  assert.match(h.deliveries[0]!.text, /ended this attempt without reporting/u);
+  assert.equal(h.deliveries[0]!.text.includes("# Lane Leader: delegate stage"), false, "the new leader is not sent to delegate a second worker");
+});
+
+test("recovery does not raise a false Lane has no leader card when a replaced leader was created but refused the message", async () => {
+  const h = await setup();
+  const goneLeader = h.leaderId;
+  h.records.delete(goneLeader);
+  h.deliverErrors.set("leader-2", new Error("the new conversation is busy"));
+
+  const outcomes = await h.engine.recover();
+  assert.deepEqual(outcomes, [{ laneId: h.lane.id, action: "reentry_failed", error: "the new conversation is busy" }]);
+  const state = await h.store.read();
+  assert.equal(state.lanes.find((lane) => lane.id === h.lane.id)!.leaderSessionId, "leader-2");
+  assert.equal(state.decisions.some((decision) => decision.impact.headline === "Lane has no leader"), false);
+});
+
+test("an answered card while its worker still runs carries the operator's words in the wait message", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  const escalated = await h.engine.escalate(h.leaderId, {
+    lane: h.lane.id,
+    stage: "plan",
+    tier: 3,
+    title: "Which colour?",
+    question: "Which colour?",
+    whatChanged: "Nothing yet.",
+    whyBlocked: "The spec does not say.",
+    recommendation: "Blue.",
+    options: [{ id: "blue", label: "Blue", recommended: true }, { id: "zebra", label: "Zebra" }],
+  });
+  assert.equal(escalated.ok, true);
+  const card = (await h.store.read()).decisions.find((decision) => decision.status === "open")!;
+  h.deliveries.length = 0;
+
+  const answered = await h.engine.answerDecision(card.id, { text: "Make it ZEBRA blue" });
+  assert.equal(answered.lane.status, "running");
+  assert.equal(h.deliveries.length, 1);
+  const message = h.deliveries[0]!.text;
+  assert.match(message, /Make it ZEBRA blue/u, "the operator's words reach the leader");
+  assert.match(message, /still running this attempt/u, "the leader is told to wait for the worker");
+  assert.equal(message.includes("# Lane Leader: delegate stage"), false, "no second worker is delegated");
+});
+
+test("an answered card during a worker's ready-before-prompt gap starts no second worker and carries the words", async () => {
+  const h = await setup();
+  // The child's runtime is ready while its registry save from starting to running is still in flight: live status is
+  // idle and the record still says starting.
+  h.registerWorker("worker-1", h.leaderId, { subagentStatus: "starting" });
+  h.statuses.set("worker-1", "idle");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  const escalated = await h.engine.escalate(h.leaderId, {
+    lane: h.lane.id,
+    stage: "plan",
+    tier: 3,
+    title: "Which colour?",
+    question: "Which colour?",
+    whatChanged: "Nothing yet.",
+    whyBlocked: "The spec does not say.",
+    recommendation: "Blue.",
+    options: [{ id: "blue", label: "Blue", recommended: true }, { id: "zebra", label: "Zebra" }],
+  });
+  assert.equal(escalated.ok, true);
+  const card = (await h.store.read()).decisions.find((decision) => decision.status === "open")!;
+  h.deliveries.length = 0;
+
+  const answered = await h.engine.answerDecision(card.id, { text: "Make it ZEBRA blue" });
+  assert.equal(answered.lane.status, "running");
+  assert.equal(h.deliveries.length, 1);
+  const message = h.deliveries[0]!.text;
+  assert.match(message, /Make it ZEBRA blue/u);
+  assert.match(message, /still running this attempt/u);
+  assert.equal(message.includes("# Lane Leader: delegate stage"), false, "no second worker is delegated");
+});
+
+test("a reused worker engaged by sessions_send before its prompt starts holds the lane like a fresh spawn", async () => {
+  const h = await setup();
+  h.registerWorker("impl-worker", h.leaderId, { subagentStatus: "completed", endedAt: h.now().toISOString() });
+  h.advanceClock(1_000);
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "impl-worker", via: "send" });
+  const escalated = await h.engine.escalate(h.leaderId, {
+    lane: h.lane.id,
+    stage: "plan",
+    tier: 3,
+    title: "Which colour?",
+    question: "Which colour?",
+    whatChanged: "Nothing yet.",
+    whyBlocked: "The spec does not say.",
+    recommendation: "Blue.",
+    options: [{ id: "blue", label: "Blue", recommended: true }, { id: "zebra", label: "Zebra" }],
+  });
+  assert.equal(escalated.ok, true);
+  const card = (await h.store.read()).decisions.find((decision) => decision.status === "open")!;
+  h.deliveries.length = 0;
+
+  const answered = await h.engine.answerDecision(card.id, { text: "Make it ZEBRA blue" });
+  assert.equal(answered.lane.status, "running");
+  assert.equal(h.deliveries.length, 1);
+  const message = h.deliveries[0]!.text;
+  assert.match(message, /Make it ZEBRA blue/u);
+  assert.match(message, /still running this attempt/u);
+  assert.equal(message.includes("# Lane Leader: delegate stage"), false);
+});
+
+test("an assignment whose send failed stops counting as at work after the grace window, so the answer delegates again", async () => {
+  const h = await setup();
+  h.registerWorker("impl-worker", h.leaderId, { subagentStatus: "completed", endedAt: h.now().toISOString() });
+  h.advanceClock(1_000);
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "impl-worker", via: "send" });
+  // The send fails before any run starts; a minute later the assignment is no longer evidence of work.
+  h.advanceClock(60_000);
+  const escalated = await h.engine.escalate(h.leaderId, {
+    lane: h.lane.id,
+    stage: "plan",
+    tier: 3,
+    title: "Which colour?",
+    question: "Which colour?",
+    whatChanged: "Nothing yet.",
+    whyBlocked: "The spec does not say.",
+    recommendation: "Blue.",
+    options: [{ id: "blue", label: "Blue", recommended: true }, { id: "zebra", label: "Zebra" }],
+  });
+  assert.equal(escalated.ok, true);
+  const card = (await h.store.read()).decisions.find((decision) => decision.status === "open")!;
+  h.deliveries.length = 0;
+
+  const answered = await h.engine.answerDecision(card.id, { text: "Make it ZEBRA blue" });
+  assert.equal(answered.lane.status, "running");
+  assert.equal(h.deliveries.length, 1);
+  const message = h.deliveries[0]!.text;
+  assert.match(message, /# Lane Leader: delegate stage plan/u, "the stage brief goes out again");
+  assert.match(message, /Make it ZEBRA blue/u, "the operator's words still reach the leader");
+});
+
+test("a completed terminal newer than the assignment means the worker reported for it and is not waiting to start", async () => {
+  const h = await setup();
+  h.registerWorker("impl-worker", h.leaderId, { subagentStatus: "completed", endedAt: h.now().toISOString() });
+  h.advanceClock(1_000);
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "impl-worker", via: "send" });
+  h.advanceClock(1_000);
+  await h.guard.recordTerminal({
+    sessionId: "impl-worker",
+    laneId: h.lane.id,
+    role: "node",
+    stageId: "plan",
+    attempt: 1,
+    runToken: "r:2",
+    kind: "done",
+    tool: "factory_node_done",
+    detail: { summary: "done" },
+  });
+  const escalated = await h.engine.escalate(h.leaderId, {
+    lane: h.lane.id,
+    stage: "plan",
+    tier: 3,
+    title: "Which colour?",
+    question: "Which colour?",
+    whatChanged: "Nothing yet.",
+    whyBlocked: "The spec does not say.",
+    recommendation: "Blue.",
+    options: [{ id: "blue", label: "Blue", recommended: true }, { id: "zebra", label: "Zebra" }],
+  });
+  assert.equal(escalated.ok, true);
+  const card = (await h.store.read()).decisions.find((decision) => decision.status === "open")!;
+  h.deliveries.length = 0;
+
+  const answered = await h.engine.answerDecision(card.id, { text: "Make it ZEBRA blue" });
+  assert.equal(answered.lane.status, "running");
+  assert.equal(h.deliveries.length, 1);
+  assert.match(h.deliveries[0]!.text, /finished stage "plan", attempt 1/u, "the recorded report is delivered to be judged");
+  assert.equal(h.deliveries[0]!.text.includes("# Lane Leader: delegate stage"), false);
+});
+
+test("a settled worker whose task ended after its assignment does not count as at work", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  h.advanceClock(1_000);
+  const settled = h.records.get("worker-1")!;
+  settled.subagent = { ...settled.subagent!, status: "completed", endedAt: h.now().toISOString(), updatedAt: h.now().toISOString() };
+  await h.engine.pauseLane(h.lane.id);
+  const resumed = await h.engine.resumeLane(h.lane.id);
+  assert.equal(resumed.status, "running");
+  assert.equal(h.deliveries.length, 1);
+  assert.match(h.deliveries[0]!.text, /# Lane Leader: delegate stage plan/u, "the settled worker is not waited for");
+});
+
+test("finishing while the leader's card is open stays quiet, and the answer carries the words and the report", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  const escalated = await h.engine.escalate(h.leaderId, {
+    lane: h.lane.id,
+    stage: "plan",
+    tier: 3,
+    title: "Which colour?",
+    question: "Which colour?",
+    whatChanged: "Nothing yet.",
+    whyBlocked: "The spec does not say.",
+    recommendation: "Blue.",
+    options: [{ id: "blue", label: "Blue", recommended: true }, { id: "zebra", label: "Zebra" }],
+  });
+  assert.equal(escalated.ok, true);
+  await writeEvidence(h.factoryDir, h.lane.id, "plan", 1);
+  h.runTokens.set("worker-1", "r:1");
+  const done = await h.engine.nodeDone("worker-1", { lane: h.lane.id, stage: "plan", attempt: 1, summary: "Plan ready." });
+  assert.equal(done.ok, true, "a finish is recorded while the leader's card is open");
+  assert.equal(done.verdict, "accepted");
+  await h.guard.onRunEnd({ id: "worker-1", failed: false, runToken: "r:1", reason: "settled", autoResumePending: false, at: h.now().getTime() });
+  assert.equal(h.deliveries.length, 0, "nothing is delivered while the card is open");
+  const refused = await h.engine.advanceStage(h.leaderId, { lane: h.lane.id, stage: "plan", reason: "too early" });
+  assert.equal(refused.ok, false, "the leader's advance stays refused while the card is open");
+  assert.equal(refused.code, "stale_stage");
+
+  const card = (await h.store.read()).decisions.find((decision) => decision.status === "open")!;
+  const answered = await h.engine.answerDecision(card.id, { text: "Make it ZEBRA blue" });
+  assert.equal(answered.lane.status, "running");
+  assert.equal(h.deliveries.length, 1);
+  const message = h.deliveries[0]!.text;
+  assert.match(message, /Make it ZEBRA blue/u, "the operator's words reach the leader");
+  assert.match(message, /finished stage "plan", attempt 1/u, "the leader is pointed at the finished report");
+  assert.equal(message.includes("# Lane Leader: delegate stage"), false, "no second worker is delegated");
+});
+
+test("a guard recovery card answered in the operator's own words carries them with the wait for a running worker", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  const escalated = await h.engine.escalate(h.leaderId, {
+    lane: h.lane.id,
+    stage: "plan",
+    tier: 3,
+    title: "Lane stalled",
+    question: "What should the lane do?",
+    whatChanged: "A worker is still running.",
+    whyBlocked: "The leader could not be reached.",
+    recommendation: "Keep waiting.",
+    options: [{ id: "retry", label: "Retry the stage", recommended: true }, { id: "hold", label: "Hold" }],
+  });
+  assert.equal(escalated.ok, true);
+  const card = (await h.store.read()).decisions.find((decision) => decision.status === "open")!;
+  h.deliveries.length = 0;
+
+  await h.engine.answerDecision(card.id, { text: "Use the ZEBRA path" });
+  assert.equal(h.deliveries.length, 1);
+  const message = h.deliveries[0]!.text;
+  assert.match(message, /Use the ZEBRA path/u);
+  assert.match(message, /still running this attempt/u);
+  assert.equal(message.includes("# Lane Leader: delegate stage"), false);
+});
+
+test("a guard recovery card answered in the operator's own words carries them with the reported wake", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  await writeEvidence(h.factoryDir, h.lane.id, "plan", 1);
+  h.runTokens.set("worker-1", "r:1");
+  assert.equal((await h.engine.nodeDone("worker-1", { lane: h.lane.id, stage: "plan", attempt: 1, summary: "Plan ready." })).ok, true);
+  const escalated = await h.engine.escalate(h.leaderId, {
+    lane: h.lane.id,
+    stage: "plan",
+    tier: 3,
+    title: "Lane stalled",
+    question: "What should the lane do?",
+    whatChanged: "A worker reported.",
+    whyBlocked: "The report did not reach the leader.",
+    recommendation: "Judge the report.",
+    options: [{ id: "retry", label: "Retry the stage", recommended: true }, { id: "hold", label: "Hold" }],
+  });
+  assert.equal(escalated.ok, true);
+  const card = (await h.store.read()).decisions.find((decision) => decision.status === "open")!;
+  h.deliveries.length = 0;
+
+  await h.engine.answerDecision(card.id, { text: "Use the ZEBRA path" });
+  assert.equal(h.deliveries.length, 1);
+  const message = h.deliveries[0]!.text;
+  assert.match(message, /Use the ZEBRA path/u);
+  assert.match(message, /finished stage "plan", attempt 1/u);
+  assert.equal(message.includes("# Lane Leader: delegate stage"), false);
+});
+
+test("a node worker's escalation is recorded while the leader's card is open and carried with the answer", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  const escalated = await h.engine.escalate(h.leaderId, {
+    lane: h.lane.id,
+    stage: "plan",
+    tier: 3,
+    title: "Which colour?",
+    question: "Which colour?",
+    whatChanged: "Nothing yet.",
+    whyBlocked: "The spec does not say.",
+    recommendation: "Blue.",
+    options: [{ id: "blue", label: "Blue", recommended: true }, { id: "zebra", label: "Zebra" }],
+  });
+  assert.equal(escalated.ok, true);
+  const nodeEscalation = await h.engine.escalate("worker-1", {
+    lane: h.lane.id,
+    stage: "plan",
+    tier: 2,
+    title: "Which file?",
+    question: "Which file should change?",
+    whatChanged: "Nothing.",
+    whyBlocked: "Two candidates.",
+    recommendation: "src/feature.txt",
+    options: [{ id: "a", label: "src/feature.txt", recommended: true }],
+  });
+  assert.equal(nodeEscalation.ok, true, "a node escalation is recorded while the leader's card is open");
+  assert.equal(h.deliveries.length, 0);
+  const card = (await h.store.read()).decisions.find((decision) => decision.status === "open")!;
+  const answered = await h.engine.answerDecision(card.id, { text: "Make it ZEBRA blue" });
+  assert.equal(answered.lane.status, "running");
+  assert.equal(h.deliveries.length, 1);
+  const message = h.deliveries[0]!.text;
+  assert.match(message, /Make it ZEBRA blue/u);
+  assert.match(message, /escalated on lane/u, "the leader is pointed at the worker escalation");
+  assert.equal(message.includes("# Lane Leader: delegate stage"), false);
+});
+
+test("deliverReport re-delivers a recorded report to the leader and reassignLeader repoints undelivered signals", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  await writeEvidence(h.factoryDir, h.lane.id, "plan", 1);
+  h.runTokens.set("worker-1", "r:1");
+  assert.equal((await h.engine.nodeDone("worker-1", { lane: h.lane.id, stage: "plan", attempt: 1 })).ok, true);
+  await h.guard.onRunEnd({ id: "worker-1", failed: false, runToken: "r:1", reason: "settled", autoResumePending: false, at: h.now().getTime() });
+  assert.equal(h.deliveries.length, 1);
+  assert.equal(h.deliveries[0]!.sessionId, h.leaderId);
+
+  const work = await h.guard.attemptWork(h.lane.id);
+  assert.deepEqual(work?.workers, [{ sessionId: "worker-1", terminal: "done", terminalAt: h.now().toISOString() }]);
+  assert.equal(await h.guard.deliverReport(h.lane.id, "plan", 1), true, "the report is re-delivered to be judged on resume");
+  assert.equal(h.deliveries.length, 2);
+  assert.equal(h.deliveries[1]!.sessionId, h.leaderId);
+  assert.match(h.deliveries[1]!.text, /finished stage "plan", attempt 1/u);
+  assert.equal(await h.guard.deliverReport(h.lane.id, "implement", 1), false);
+  assert.equal(await h.guard.deliverReport(h.lane.id, "plan", 2), false);
+  assert.equal(h.deliveries.length, 2);
+
+  // A new undelivered signal follows a replacement leader conversation.
+  const fresh = await setup();
+  fresh.registerWorker("worker-2", fresh.leaderId);
+  fresh.statuses.set("worker-2", "running");
+  await fresh.guard.onFactoryWork({ callerSessionId: fresh.leaderId, targetSessionId: "worker-2", via: "spawn" });
+  await writeEvidence(fresh.factoryDir, fresh.lane.id, "plan", 1);
+  fresh.runTokens.set("worker-2", "r:1");
+  assert.equal((await fresh.engine.nodeDone("worker-2", { lane: fresh.lane.id, stage: "plan", attempt: 1 })).ok, true);
+  const before = Object.values((await fresh.guardStore.read()).signals).find((signal) => signal.laneId === fresh.lane.id)!;
+  assert.deepEqual(before.target, { type: "leader", sessionId: fresh.leaderId });
+  await fresh.guard.reassignLeader(fresh.lane.id, "leader-replacement");
+  const after = (await fresh.guardStore.read()).signals[before.id]!;
+  assert.deepEqual(after.target, { type: "leader", sessionId: "leader-replacement" });
 });

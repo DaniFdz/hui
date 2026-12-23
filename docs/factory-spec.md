@@ -175,8 +175,28 @@ lane's leader model owns only what needs a model.
   do anything, so a crash never re-runs a node that already committed.
 - **Recovery.** On gateway start, a lane whose leader's Durable conversation has no live run is re-entered
   from the ledger: the attempt that committed is not repeated, and the leader is told what it last recorded.
-  The Durable runtime already resumes its own conversations (`docs/api.md`, `## Durable runtime binding`); the
-  ledger supplies the lane state the conversation was working on.
+  A lane whose current attempt still has an engaged worker whose conversation exists is left to that worker:
+  a worker that already reported has its recorded `done` or `escalate` wake delivered to the leader to be
+  judged, a worker whose run is live or still marked to resume gets a wait message naming it, and only a lane
+  with no engaged worker left gets the generic recovery prompt — so recovery never sends a leader off to
+  delegate that stage to a second worker. An engaged worker whose run ended without a report is left to the
+  guard's startup reconciliation, which nudges it and wakes the leader if its next run also ends without
+  reporting. A report that cannot reach the leader reports `reentry_failed` and never falls back to that
+  prompt. A lane whose leader conversation is missing or gone gets a new one automatically, and only a leader
+  that still cannot be created raises the `Lane has no leader` card. A leader whose own interrupted run the
+  session layer resumed at boot is left to that run, with no recovery prompt, even once that run has finished
+  and cleared the registry's run marker; that boot mark only answers the leader question and never counts as
+  evidence that a node worker is still at work. A backend that began stopping before Durable finished
+  resuming starts no Factory recovery. The Durable runtime already resumes its own conversations
+  (`docs/api.md`, `## Durable runtime binding`); the ledger supplies the lane state the conversation was
+  working on.
+- **A card open while a worker finishes.** While a lane waits on a card, an engaged node worker can still finish
+  (`factory_node_done`) or escalate (`factory_escalate`); the terminal record and its signal are kept and nothing is
+  delivered to the leader until the card is answered. Answering the card always carries the operator's words in the
+  message the leader receives: when this attempt's worker has already reported, the message delivers its report wake
+  (or escalation wake) to be judged with the answer appended; when the worker is still at work, the message tells the
+  leader to wait for it with the answer appended; otherwise the stage brief carries the answer. The leader's own
+  advance, loop-back or escalation stays refused while its card is open.
 - **A card's answer can do the GitHub step.** An option may carry `action: "mark-ready"` or `action: "merge"` — no other value is accepted — and answering it makes the gateway perform that write on the lane's pull request (`server/factory/github-actions.ts`). The pull request is the lane's newest `pr` artifact whose href is an https GitHub pull request URL. One run reads it (`gh pr view --json state,isDraft`), flips a draft ready (`gh pr ready`) and, for `merge`, runs `gh pr merge --squash --delete-branch`, then reads it back: only a `MERGED` answer counts as merged, and a `CLOSED` pull request is refused rather than reopened. `gh` runs through `execFile` with an argument array and `HUI_GITHUB_CLI` (else `gh`), never a shell. The answer is recorded **before** the write, so a refused write never loses the operator's decision: the response carries `action` (`ok`, `prUrl`, `pullRequest`, `state`, `draft`, `merged`, or `error`) and a lane note records what happened; the lane resumes as usual, except that a merge which went through sends no stage brief, because the shepherd watcher closes the lane when it reports the merge. The lane itself never runs `gh pr ready` or `gh pr merge`, and no card asks the operator to click on GitHub: answering the option is the click.
 - **Stalls.** `server/factory/settle-guard.ts` owns the event-driven settle guard and its safety net, with
   `FACTORY_IDLE_BUDGET_MS` (15 minutes) and `FACTORY_SAFETY_NET_MS` (2 hours), swept every 5 minutes. A
@@ -226,7 +246,8 @@ reads another lane's context.
   `waiting_decision` on an escalation card naming the failure, and answering that card with `retry` — or
   resuming a paused lane that returns to `running` with no leader (for example after its card was answered
   while paused) — opens the leader then, from the same stage brief it would have started with, escalating
-  again if it still cannot be created.
+  again if it still cannot be created. A lane whose recorded leader conversation no longer exists is treated the
+  same way when it is entered (resume, an answered card or recovery) and gets a new conversation automatically.
 - **It is a background session.** A lane leader (`factoryLane`, no parent and no bot) counts as a background
   session (`isBackgroundSession`, `server/sessions/sessions.ts`): a quota pause or a failing run fails over
   stickily through the configured fallback models instead of waiting on an operator banner, like a subagent or
@@ -789,8 +810,8 @@ The operator's controls:
 
 | Control | Route | Behaviour |
 |---|---|---|
-| **Pause** | `POST /__hui/factory/lanes/:id/pause` | Lets the running attempt settle and starts nothing else; a subagent's completion is recorded, and the lane stays paused |
-| **Resume** | `POST /__hui/factory/lanes/:id/resume` | Re-enters the leader from the ledger |
+| **Pause** | `POST /__hui/factory/lanes/:id/pause` | Lets the running attempt settle, keeps the guard's engagement of its workers and starts nothing else; a worker's finish while paused is recorded, and the lane stays paused |
+| **Resume** | `POST /__hui/factory/lanes/:id/resume` | Re-enters the leader from the ledger and tells it what is true of the engaged worker: wait for a still-running worker, judge a finished worker's report, or get the stage brief when nothing is in hand; a gone leader conversation is replaced automatically |
 | **Leader Prompt** (steer) | `POST /__hui/factory/lanes/:id/steer` (`{ text }`) | One message into the leader's Durable conversation, as a session's own steer or follow-up: an idle leader runs it now and one with a run in flight queues it behind that run, in order, for the end of the turn; steering is not lane state and the answer is `{ lane, queued }`. The Task View's Leader Prompt composer empties only once the gateway took the message, so a refusal (409) keeps the operator's text |
 | **Take over session** / **Take over worker** | `POST /__hui/factory/lanes/:id/takeover` (`{ sessionId? }`) → navigation target `{ kind: "session", id }` | Pauses the lane when it is at work and opens one of its conversations as an ordinary session: its leader's when the request names no `sessionId`, else the worker session it names. The Task View lists the leader beside each worker session the lane still has at work (`GET /__hui/factory/lanes/:id/workers`). The conversation's Artifacts view carries the lane's mirrored artifacts, under `factory-<artifact id>`. Once the lane closes that conversation is archived in the session registry (hidden from the session sidebar, still readable at this address), and the Control Room's Archive reopens it there |
 | **Close** | `POST /__hui/factory/lanes/:id/close` | Stops the lane (`status: "closed"`); the leader's Durable conversation is archived in the session registry — hidden from the session sidebar, still readable at its session address, never deleted — and an archive the registry refuses is recorded as a `Leader session left unarchived` lane note rather than failing the close; any open card for the lane is dismissed as superseded and the dismissal is recorded; artifacts stay readable and the ledger record stays; then the worktree cleanup path runs with its guard — where the guard refuses, a lane in hand raises a tier-3 card and nothing is removed, while a finished lane (`completed` or `failed`) stays in its status with no card. Offered for a finished lane from the Control Room's Finished list and from its Task View, both through one confirmation dialog that names the lane and, when the guard refuses (409 `worktree-risk`), keeps the dialog up with the readable lines composed from the guard's `risks` codes and the checkout inspection (`changedFiles`, `unpushedCommits`, branch, missing checkout) and offers the forced close (`{ force: true }`) that discards the checkout |

@@ -64,13 +64,15 @@ test("gateway startup eagerly opens only interrupted sessions", () => {
   const now = new Date().toISOString();
   const base: SessionRecord = { id: "idle", title: "Idle", group: "", cwd: tmpdir(), tool: "pi", createdAt: now, updatedAt: now };
   const opened: string[] = [];
+  const resumed: string[] = [];
   const count = recoverInterruptedSessions([
     base,
     { ...base, id: "interrupted", runStartedAt: now, runPrompt: "finish it" },
-  ], { ensure: (record) => { opened.push(record.id); return true; } });
+  ], { ensure: (record) => { opened.push(record.id); return true; }, markBootResumed: (id) => { resumed.push(id); } });
 
   assert.equal(count, 1);
   assert.deepEqual(opened, ["interrupted"]);
+  assert.deepEqual(resumed, ["interrupted"], "only the record whose run is retried at boot is marked as resumed");
 });
 
 test("gateway startup only retries sessions whose own runs failed recently", async () => {
@@ -90,19 +92,26 @@ test("interrupted Durable work waits for its owning sessions to open", async () 
   const now = new Date().toISOString();
   const base: SessionRecord = { id: "idle", title: "Idle", group: "", cwd: tmpdir(), tool: "durable", createdAt: now, updatedAt: now };
   const opened: string[] = [];
+  const resumed: string[] = [];
   let booted!: () => void;
   const booting = new Promise<void>((resolve) => { booted = resolve; });
   let settled = false;
   const reopening = reopenDurableSessions([7], [
     { ...base, id: "owner", piSessionFile: "durable:7" },
     { ...base, id: "other", piSessionFile: "durable:8" },
-  ], { ensure: (record) => { opened.push(record.id); return true; }, booted: () => booting }).then(() => { settled = true; });
+  ], {
+    ensure: (record) => { opened.push(record.id); return true; },
+    booted: () => booting,
+    markBootResumed: (id) => { resumed.push(id); },
+  }).then(() => { settled = true; });
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(opened, ["owner"]);
+  assert.deepEqual(resumed, [], "no record is marked before its boot settles");
   assert.equal(settled, false, "the runs wait for the owner's boot");
   booted();
   await reopening;
   assert.equal(settled, true);
+  assert.deepEqual(resumed, ["owner"], "the owner whose run the store resumes is marked, and no other record is");
 });
 
 test("before a failed store opens again, the open sessions on this machine reattach once their boots settle", async () => {

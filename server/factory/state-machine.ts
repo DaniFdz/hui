@@ -2443,15 +2443,17 @@ export function recordVerdict(state: FactoryState, input: RecordVerdictInput, ct
 }
 
 /**
- * May this lane take this node's report? The gate reads graph legality only — the lane is there and running, the stage
- * is the one in hand and belongs to the lane's pipeline — plus the manifest's own shape when one is given. It never
- * looks for an artifact: a node that proves its work with a command log alone advances, and the Leader judges the
- * evidence itself.
+ * May this lane take this node's report? The gate reads graph legality only — the lane is there and at work (running,
+ * paused or waiting on a card, so a worker finishing while either holds is still recorded), the stage is the one in
+ * hand and belongs to the lane's pipeline — plus the manifest's own shape when one is given. It never looks for an artifact: a node that
+ * proves its work with a command log alone advances, and the Leader judges the evidence itself.
  */
 export function checkAdvanceGate(state: FactoryState, input: AdvanceGateInput): AdvanceGateResult {
   const lane = state.lanes.find((each) => each.id === input.laneId);
   if (!lane) return { ok: false, reason: `Unknown lane: ${input.laneId}` };
-  if (lane.status !== "running") return { ok: false, reason: `Lane is ${lane.status}; only a running lane can advance.` };
+  if (lane.status !== "running" && lane.status !== "paused" && lane.status !== "waiting_decision") {
+    return { ok: false, reason: `Lane is ${lane.status}; only a running, paused or waiting lane can advance.` };
+  }
   const current = lane.currentStageId;
   if (current === undefined) return { ok: false, reason: "Lane has no current stage." };
   if (input.stageId !== undefined && input.stageId !== current) {

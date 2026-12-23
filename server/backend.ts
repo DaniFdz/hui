@@ -45,8 +45,8 @@ let lastSweepAt = Date.now();
 
 durableHost().storeFailed = async () => reattachAfterStoreFailure(await readRegistry());
 
-function initializeSubagents(): void {
-  void subagents.initialize().catch((error: unknown) => {
+function initializeSubagents(): Promise<void> {
+  return subagents.initialize().catch((error: unknown) => {
     recordDiagnosticEvent({
       area: "session",
       level: "error",
@@ -100,6 +100,20 @@ function initializeFactory(): void {
   });
 }
 
+/** Start Factory recovery once Durable and the session layer have finished resuming interrupted runs, unless the
+ * backend began stopping or a new lifecycle started in the meantime. Answers once the decision was made (recovery
+ * itself continues in the background). */
+export function startFactoryWhenReady(
+  ready: Promise<unknown>,
+  isStopping: () => boolean = () => stopping,
+  start: () => void = initializeFactory,
+): Promise<void> {
+  return ready.then(
+    () => { if (!isStopping()) start(); },
+    () => { if (!isStopping()) start(); },
+  );
+}
+
 /** What a start may be told: the clock the automation store keeps, and whether to seed the bots HUI ships (a
  * development server and a gateway do; a test or a tool that only needs the routes does not). */
 export type BackendOptions = { automationClock?: Clock; seedDefaults?: boolean };
@@ -108,6 +122,10 @@ export type BackendOptions = { automationClock?: Clock; seedDefaults?: boolean }
  * backend beside its own listen call, and the browser may ask for the roster before the bots HUI ships exist: a read
  * that answered then would be a list HUI is about to add to. Production awaits \`startBackend\` before it listens. */
 let starting: Promise<void> | undefined;
+/** Whether a stop began: a late startup continuation must not recover or arm the Factory in a stopped backend. */
+let stopping = false;
+/** Increments per backend start, so a start's late continuation never starts Factory recovery in a later lifecycle. */
+let lifecycle = 0;
 
 /** Resolves once the backend this process started is up, its shipped bots seeded; immediately when none has begun. */
 export function whenBackendStarted(): Promise<void> {
@@ -123,11 +141,16 @@ export async function startBackend(options: BackendOptions = {}): Promise<void> 
 }
 
 async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
+  stopping = false;
+  const lifecycleAtStart = ++lifecycle;
   automationClockBinding.bind(options.automationClock);
   // Warnings, errors and lifecycle events also go to stderr: the managed
   // gateway appends it to gateway.log and a development server prints it.
   mirrorDiagnosticLogs((line) => process.stderr.write(line));
   await ensureConfigDir();
+  // Set before any startup work can open the Durable store (seeding a bot opens it): the conversations the store
+  // resumes reopen their owning sessions and are marked as resumed first, so Factory recovery leaves them alone.
+  durableHost().beforeResume = async (conversations) => reopenDurableSessions(conversations, await readRegistry());
   // Gateway extensions (docs/api.md, "Extension routes"): the enabled ones import once, before any browser asks.
   await extensions.reconcile();
   void macPower?.start((await readHuiSettings()).power.keepAwake);
@@ -162,8 +185,7 @@ async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
   }));
   initializeArtifacts();
   initializeWatchers();
-  initializeSubagents();
-  initializeFactory();
+  const subagentsReady = initializeSubagents();
   // Triggers: what waited for a cooldown across the restart goes out once its cooldown ends.
   void triggers.start().catch((error: unknown) => recordDiagnosticEvent({
     area: "session", level: "warning", action: "triggers_start_failed", summary: "Bots' triggers did not start",
@@ -194,7 +216,6 @@ async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
   // Opening the Durable store resumes its interrupted runs, including those of
   // sessions no browser has reopened yet, once those sessions have loaded their
   // PI extensions again. Another gateway owning it is reported.
-  durableHost().beforeResume = async (conversations) => reopenDurableSessions(conversations, await readRegistry());
   const opened = durableHost().open();
   void opened.catch((error: unknown) => recordDiagnosticEvent({
     area: "runtime", level: "warning", action: "durable_open_failed",
@@ -221,6 +242,19 @@ async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
   }
   recoverInterruptedSessions(await readRegistry());
   void resumeSessionsWithFailedRuns(await readRegistry());
+  // Durable resumes its interrupted runs when the store opens and marks the sessions it booted; the session layer
+  // marks those whose interrupted runs it continues, and the subagent service marks the children of the dead gateway
+  // interrupted (or resumes the ones Durable continues). Factory recovery runs after all three, so a leader whose own
+  // run resumes is left to it instead of prompted a second time and a stale starting child is never trusted as work.
+  // A store that does not open still lets recovery run with whatever the registry and the guard hold, and a backend
+  // that began stopping starts nothing.
+  void startFactoryWhenReady(
+    Promise.allSettled([
+      opened.then(() => durableHost().resumed),
+      subagentsReady,
+    ]).then(() => undefined),
+    () => stopping || lifecycleAtStart !== lifecycle,
+  );
   // HUI's supervisor continues an Autonomous session that stopped: no bot turn, no new context. The routines #482 put
   // in bot chats are gone instead of rewritten, and `hui doctor` reports and removes the ones an older build left.
   const sweep = () => {
@@ -265,15 +299,21 @@ export async function resumeSessionsWithFailedRuns(records: readonly SessionReco
 }
 
 /** The sessions of Durable conversations with unfinished work, whose runs
- * resume once they are open (the store, not HUI's run marker, knows them all). */
+ * resume once they are open (the store, not HUI's run marker, knows them all). Each
+ * owner is marked as resumed at boot so restart recovery leaves its run alone even
+ * after that run settles and clears the registry's run marker. */
 export async function reopenDurableSessions(
   conversations: readonly unknown[],
   records: readonly SessionRecord[],
-  sessions: Pick<typeof liveSessions, "ensure" | "booted"> = liveSessions,
+  sessions: Pick<typeof liveSessions, "ensure" | "booted"> & { markBootResumed?: (id: string) => void } = liveSessions,
 ): Promise<void> {
   const references = new Set(conversations.map((id) => `durable:${String(id)}`));
   const owners = records.filter((record) => record.piSessionFile && references.has(record.piSessionFile));
-  await Promise.all(owners.map((record) => sessions.ensure(record) ? sessions.booted(record.id) : undefined));
+  await Promise.all(owners.map(async (record) => {
+    if (!sessions.ensure(record)) return;
+    await sessions.booted(record.id);
+    sessions.markBootResumed?.(record.id);
+  }));
 }
 
 /** A failed Durable store is about to open again (`DurableHost.storeFailed`): the sessions on this machine it ended
@@ -290,14 +330,18 @@ export async function reattachAfterStoreFailure(
 }
 
 /** Startup recovery is eager: interrupted work resumes even when no browser
- * has reopened that conversation yet. */
+ * has reopened that conversation yet. Every record whose run is retried is marked as
+ * resumed at boot, so restart recovery never prompts it a second time. */
 export function recoverInterruptedSessions(
   records: readonly SessionRecord[],
-  sessions: Pick<typeof liveSessions, "ensure"> = liveSessions,
+  sessions: Pick<typeof liveSessions, "ensure"> & { markBootResumed?: (id: string) => void } = liveSessions,
 ): number {
   let started = 0;
   for (const record of records) {
-    if (record.runStartedAt && sessions.ensure(record)) started += 1;
+    if (!record.runStartedAt) continue;
+    if (!sessions.ensure(record)) continue;
+    sessions.markBootResumed?.(record.id);
+    started += 1;
   }
   return started;
 }
@@ -305,6 +349,7 @@ export function recoverInterruptedSessions(
 /** Settles once the Durable store is released, so a backend started next in
  * this process (a development server restart) can open it. */
 export async function stopBackend(): Promise<void> {
+  stopping = true;
   if (supervisorTimer) clearInterval(supervisorTimer);
   supervisorTimer = undefined;
   try {

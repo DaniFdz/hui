@@ -131,6 +131,7 @@ import { appendMemoryNotes } from "./factory/memory.ts";
 import { createFactoryRoutes } from "./routes/factory.ts";
 import type { FactoryWorkerView } from "./factory/worker-pools.ts";
 import { createFactoryEngine, whenFactoryPreviewEnabled, type FactoryEngine, type FactoryGitPort, type FactorySessionPort, type FactoryShepherdPort, type FactoryWorktreePort } from "./factory/engine.ts";
+import { sessionAtWork } from "./factory/work-state.ts";
 import { factoryLaneRoleOf, factoryLeaderSection, laneSpecPath } from "./factory/leader.ts";
 import { createLaneWorktree, inspectLaneWorktree, removeLaneWorktree } from "./factory/worktrees.ts";
 import { compileDraftSpec } from "./factory/draft-spec.ts";
@@ -873,6 +874,33 @@ const factorySessions: FactorySessionPort = {
   // whose leader is not live has nothing to stop.
   stopRun: async (sessionId) => {
     if (liveSessions.isLive(sessionId)) await liveSessions.stopRun(sessionId);
+  },
+  // Only a session the session layer actually booted or continued at startup carries the boot mark; recovery leaves
+  // that conversation's interrupted run to the session layer, even once the run has settled and cleared the registry
+  // marker. A marker left by a run that was never resumed does not count.
+  resumesRun: async (sessionId) => {
+    const record = (await readRegistry()).find((each) => each.id === sessionId);
+    return record !== undefined && liveSessions.wasBootResumed(sessionId);
+  },
+  // Only the registry's own run marker says a run is still to resume; the boot mark above outlives a run that has
+  // already ended and is not evidence that its worker is still at work.
+  interruptedRun: async (sessionId) => {
+    const record = (await readRegistry()).find((each) => each.id === sessionId);
+    return record !== undefined && record.runStartedAt !== undefined;
+  },
+  // The shared session-work rule the settle guard also applies: a live run, an interrupted run marker not in error,
+  // a registered subagent still starting/running at an idle runtime, or an engaged node assignment before its prompt
+  // starts. Reads the guard state for the last case so a reused worker engaged through sessions_send counts too.
+  atWork: async (sessionId) => {
+    const record = (await readRegistry()).find((each) => each.id === sessionId);
+    const doc = await factoryGuardStore.read();
+    return sessionAtWork({
+      sessionId,
+      status: liveSessions.status(sessionId),
+      ...(record !== undefined ? { record } : {}),
+      doc,
+      now: Date.now(),
+    });
   },
 };
 

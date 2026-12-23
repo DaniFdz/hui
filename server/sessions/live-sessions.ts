@@ -406,6 +406,9 @@ export class LiveSessions {
       || live.status === "running" || live.status === "waiting" || live.followUps.length > 0);
   }
   #live = new Map<string, Live>();
+  /** Sessions whose interrupted run the runtime or this manager resumed since it started: restart recovery leaves
+   * them to that run instead of double-driving them, even once it has finished. */
+  #bootResumed = new Set<string>();
   // Clock-seeded so revisions keep rising across gateway restarts.
   #revisions = Date.now() * 1000;
   #statusSubscribers = new Set<StatusSubscriber>();
@@ -691,6 +694,18 @@ export class LiveSessions {
   /** Opaque token identifying the session's current (or most recent) admitted run. */
   runToken(id: string): string | undefined {
     return this.#live.get(id)?.runToken;
+  }
+
+  /** Records that this session's interrupted run was resumed by the runtime or by this manager since it started, so
+   * restart recovery does not prompt the conversation again while or after that run continues. */
+  markBootResumed(sessionId: string): void {
+    this.#bootResumed.add(sessionId);
+  }
+
+  /** Whether this session's interrupted run was resumed since this manager started; the mark outlives the run, whose
+   * registry marker is cleared once it settles. */
+  wasBootResumed(sessionId: string): boolean {
+    return this.#bootResumed.has(sessionId);
   }
 
   /** Wall-clock ms of the latest runtime event or run start observed on this session. */
@@ -1964,6 +1979,7 @@ export class LiveSessions {
       live.runtime?.dispose();
     }
     this.#live.clear();
+    this.#bootResumed.clear();
     // Re-read: a turn settling while this waits adds another continuation to wait for.
     while (this.#settling.size) await Promise.allSettled([...this.#settling]);
   }

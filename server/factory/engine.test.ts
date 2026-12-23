@@ -118,6 +118,8 @@ async function setup(options: SetupOptions = {}) {
     createLeaderCalls: typeof createLeaderCalls;
     liveIds: Set<string>;
     missingIds: Set<string>;
+    /** Conversations whose registry record carries `runStartedAt`, so the session layer resumes their run itself. */
+    resumesIds: Set<string>;
     records: Map<string, FactorySessionRecord>;
     setCreateLeaderError(error: Error | undefined): void;
     setCreateLeaderGate(gate: (() => Promise<void>) | undefined): void;
@@ -133,6 +135,7 @@ async function setup(options: SetupOptions = {}) {
     createLeaderCalls,
     liveIds: new Set<string>(),
     missingIds: new Set<string>(),
+    resumesIds: new Set<string>(),
     records: new Map<string, FactorySessionRecord>(),
     setCreateLeaderError(error) { createLeaderError = error; },
     setCreateLeaderGate(gate) { createLeaderGate = gate; },
@@ -158,6 +161,7 @@ async function setup(options: SetupOptions = {}) {
     },
     live: async (sessionId) => sessions.liveIds.has(sessionId),
     exists: async (sessionId) => !sessions.missingIds.has(sessionId),
+    resumesRun: async (sessionId) => sessions.resumesIds.has(sessionId),
     sessionOf: async (sessionId) => sessions.records.get(sessionId),
     // Stopping a real conversation ends its run, so the next delivery runs now instead of queueing behind it. The
     // message already queued on an idle conversation is not a run: it stays queued and the stop answers at once.
@@ -2893,32 +2897,131 @@ test("recover() reports a lane whose re-entry failed and still re-enters the lan
   assert.deepEqual(await h.engine.recover(), [], "and it is idempotent once every lane was re-entered");
 });
 
-test("recovery raises one card for a lane with no leader session or a gone conversation, and skips paused lanes", async () => {
+test("recovery replaces a leaderless lane and a gone leader automatically, skipping paused lanes", async () => {
   const h = await setup();
   const leaderless = await h.store.createLane({
     title: "Leaderless", prompt: "x", repoDir: h.repoDir, cwd: h.repoDir,
     pipeline: { name: "one", worktree: false, stages: [{ id: "plan", skill: "factory-plan", maxRetries: 1 }] },
   });
   const gone = await startLane(h, { worktree: false });
-  h.sessions.missingIds.add(leaderOf(gone));
+  const goneLeader = leaderOf(gone);
+  h.sessions.missingIds.add(goneLeader);
   const paused = await startLane(h, { worktree: false });
   await h.engine.pauseLane(paused.id);
+  const promptsBefore = h.prompts.length;
+  const createCallsBefore = h.sessions.createLeaderCalls.length;
 
   const recovered = await h.engine.recover();
   assert.deepEqual(recovered.map((outcome) => [outcome.laneId, outcome.action]), [
-    [leaderless.id, "leader_missing"],
-    [gone.id, "leader_missing"],
+    [leaderless.id, "re-entered"],
+    [gone.id, "re-entered"],
   ]);
+  assert.equal(h.sessions.createLeaderCalls.length, createCallsBefore + 2, "each missing leader is replaced");
   const state = await h.store.read();
-  const cards = state.decisions.filter((decision) => decision.impact.headline === "Lane has no leader");
-  assert.equal(cards.length, 2);
-  assert.match(cards.find((card) => card.laneId === leaderless.id)!.impact.detail, /has no leader conversation recorded/u);
-  assert.match(cards.find((card) => card.laneId === gone.id)!.impact.detail, /no longer exists/u);
-  assert.equal(h.prompts.length, 2, "only the two started lanes prompted at creation; recovery prompted none");
+  const replacedLeaderless = state.lanes.find((lane) => lane.id === leaderless.id)!;
+  const replacedGone = state.lanes.find((lane) => lane.id === gone.id)!;
+  assert.ok(replacedLeaderless.leaderSessionId, "the leaderless lane gets a leader conversation");
+  assert.ok(replacedGone.leaderSessionId, "the lane whose leader is gone gets a new one");
+  assert.notEqual(replacedGone.leaderSessionId, goneLeader, "the stale leader session id is replaced");
+  assert.equal(h.prompts.length, promptsBefore + 2, "recovery prompts only the two replaced leaders, not the paused lane");
+  const recoveryPrompts = h.prompts.slice(promptsBefore);
+  assert.equal(recoveryPrompts[0]!.sessionId, replacedLeaderless.leaderSessionId);
+  assert.equal(recoveryPrompts[1]!.sessionId, replacedGone.leaderSessionId);
+  for (const prompt of recoveryPrompts) assert.match(prompt.text, /stage "plan", attempt 1/u);
+  assert.equal(
+    state.decisions.filter((decision) => decision.impact.headline === "Lane has no leader").length,
+    0,
+    "a replaced leader needs no operator card",
+  );
 
   const again = await h.engine.recover();
-  assert.deepEqual(again, [], "a second recovery raises no second card and re-enters nothing");
-  assert.equal((await h.store.read()).decisions.filter((decision) => decision.impact.headline === "Lane has no leader").length, 2);
+  assert.deepEqual(again, [], "a second recovery re-enters nothing");
+  assert.equal(h.sessions.createLeaderCalls.length, createCallsBefore + 2);
+  assert.equal(h.prompts.length, promptsBefore + 2);
+});
+
+test("recovery raises one Lane has no leader card only when a new leader still cannot be created, and retry starts one", async () => {
+  const h = await setup();
+  const gone = await startLane(h, { worktree: false });
+  const goneLeader = leaderOf(gone);
+  h.sessions.missingIds.add(goneLeader);
+  h.sessions.setCreateLeaderError(new Error("the Durable store refused the conversation"));
+  const promptsBefore = h.prompts.length;
+
+  const recovered = await h.engine.recover();
+  assert.equal(recovered.length, 1);
+  assert.equal(recovered[0]!.laneId, gone.id);
+  assert.equal(recovered[0]!.action, "leader_missing");
+  const decisionId = recovered[0]!.decisionId;
+  assert.ok(decisionId, "the card names the decision it raised");
+  const state = await h.store.read();
+  const card = state.decisions.find((decision) => decision.id === decisionId)!;
+  assert.equal(card.impact.headline, "Lane has no leader");
+  assert.match(card.impact.detail, new RegExp(`names leader session ${goneLeader}, which no longer exists`, "u"));
+  assert.match(card.impact.detail, /a new one could not be started: the Durable store refused the conversation/u);
+  assert.deepEqual(card.options.map((option) => option.id), ["retry", "abort"]);
+  assert.match(card.options[0]!.label, /new leader conversation/u);
+  assert.match(card.options[0]!.description ?? "", /new leader conversation/u);
+  assert.equal(h.prompts.length, promptsBefore, "nothing was delivered to the gone leader");
+  assert.equal(state.lanes.find((lane) => lane.id === gone.id)!.status, "waiting_decision");
+
+  const again = await h.engine.recover();
+  assert.deepEqual(again, [], "a second recovery raises no second card");
+  assert.equal(
+    (await h.store.read()).decisions.filter((decision) => decision.laneId === gone.id && decision.impact.headline === "Lane has no leader").length,
+    1,
+  );
+
+  // Answering the card's retry replaces the missing leader once the conversation can be created again.
+  h.sessions.setCreateLeaderError(undefined);
+  const answered = await h.engine.answerDecision(decisionId, { optionId: "retry" });
+  assert.equal(answered.lane.status, "running");
+  assert.ok(answered.lane.leaderSessionId);
+  assert.notEqual(answered.lane.leaderSessionId, goneLeader);
+  assert.deepEqual(answered.delivery, { delivered: true, sessionId: answered.lane.leaderSessionId });
+  assert.equal(h.prompts.length, promptsBefore + 1);
+  assert.equal(h.prompts[h.prompts.length - 1]!.sessionId, answered.lane.leaderSessionId);
+  assert.match(h.prompts[h.prompts.length - 1]!.text, /stage "plan", attempt 1/u);
+  assert.equal(h.prompts.slice(promptsBefore).some((prompt) => prompt.sessionId === goneLeader), false, "the stale leader is never prompted");
+});
+
+test("recovery skips a leader whose own interrupted run resumes, and resume replaces a gone leader", async () => {
+  const h = await setup();
+  const resuming = await startLane(h, { worktree: false });
+  const idle = await startLane(h, { worktree: false });
+  h.sessions.resumesIds.add(leaderOf(resuming));
+  const promptsBefore = h.prompts.length;
+
+  const recovered = await h.engine.recover();
+  assert.deepEqual(recovered, [{ laneId: idle.id, action: "re-entered" }]);
+  assert.equal(h.prompts.length, promptsBefore + 1);
+  const prompt = h.prompts[h.prompts.length - 1]!;
+  assert.equal(prompt.sessionId, leaderOf(idle));
+  assert.equal(prompt.text, composeRecoveryPrompt((await h.store.read()).lanes.find((lane) => lane.id === idle.id)!));
+  assert.equal(
+    h.prompts.slice(promptsBefore).some((each) => each.sessionId === leaderOf(resuming)),
+    false,
+    "a leader whose run the session layer resumes is not prompted",
+  );
+  assert.deepEqual(await h.engine.recover(), [], "the skipped lane is not prompted by a later recovery either");
+
+  // Resuming a lane whose leader conversation is gone replaces the leader and delivers to the new session.
+  const gone = await startLane(h, { worktree: false });
+  const staleLeader = leaderOf(gone);
+  await h.engine.pauseLane(gone.id);
+  h.sessions.missingIds.add(staleLeader);
+  const createCallsBefore = h.sessions.createLeaderCalls.length;
+  const resumePromptsBefore = h.prompts.length;
+  const resumed = await h.engine.resumeLane(gone.id);
+  assert.equal(resumed.status, "running");
+  assert.ok(resumed.leaderSessionId);
+  assert.notEqual(resumed.leaderSessionId, staleLeader);
+  assert.equal(h.sessions.createLeaderCalls.length, createCallsBefore + 1);
+  assert.equal(h.prompts.length, resumePromptsBefore + 1);
+  const resumedPrompt = h.prompts[h.prompts.length - 1]!;
+  assert.equal(resumedPrompt.sessionId, resumed.leaderSessionId);
+  assert.match(resumedPrompt.text, /stage "plan", attempt 1/u);
+  assert.equal(h.prompts.slice(resumePromptsBefore).some((each) => each.sessionId === staleLeader), false);
 });
 
 test("answering the card a lane waits on resumes it, while a paused lane stays paused", async () => {
