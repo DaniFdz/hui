@@ -1669,6 +1669,47 @@ test("overlapping closes settle once the store is released, and a reopen waits f
   session.dispose();
 });
 
+test("a stopped host refuses opens until its backend starts again, and close/open still works", { timeout: 30_000 }, async (t) => {
+  const f = await fixture(t);
+  const host = f.host();
+  const lock = join(f.store, "harness.lock");
+  const harness = await host.open();
+  host.stop();
+  assert.equal(await host.open(), harness, "a stopped host hands back the store still open until close");
+  await host.close();
+  assert.equal(existsSync(lock), false, "stopping then closing releases the store");
+  await assert.rejects(() => host.open(), /stopped|closing/u);
+  assert.equal(existsSync(lock), false, "a refused open leaves the lock released");
+  host.start();
+  assert.ok(await host.open(), "starting the host opens the store again");
+  assert.equal(existsSync(lock), true);
+  // close() and open() keep working without a stop, as workers and storage recovery use them.
+  await host.close();
+  assert.equal(existsSync(lock), false);
+  assert.ok(await host.open());
+  assert.equal(existsSync(lock), true);
+});
+
+test("a stop that comes while the store is still opening releases the lock and refuses later opens", { timeout: 30_000 }, async (t) => {
+  const f = await fixture(t);
+  const host = f.host();
+  const lock = join(f.store, "harness.lock");
+  const opening = host.open();
+  const settled = opening.then(() => "opened" as const, (error: unknown) => error);
+  // #open awaits mkdir before acquiring the lock, so stop lands while the open is in flight.
+  host.stop();
+  const closing = host.close();
+  await closing;
+  const outcome = await settled;
+  assert(outcome instanceof Error && /stopped|closing/u.test(outcome.message), `the open started before the stop rejects, got ${String(outcome)}`);
+  assert.equal(existsSync(lock), false, "the stop during open released the lock");
+  await assert.rejects(() => host.open(), /stopped|closing/u);
+  assert.equal(existsSync(lock), false);
+  host.start();
+  assert.ok(await host.open(), "the started host opens the store again");
+  assert.equal(existsSync(lock), true);
+});
+
 test("Durable requests give each HUI session its own PI_CLIENT_SESSION_ID for provider headers", async (t) => {
   const inherited = process.env["PI_CLIENT_SESSION_ID"];
   delete process.env["PI_CLIENT_SESSION_ID"];

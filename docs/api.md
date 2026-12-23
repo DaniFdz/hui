@@ -382,11 +382,18 @@ The browser never connects to the harness either. New sessions use the
 `durable` runtime: one Pi Durable harness inside the gateway, over the SQLite
 store `~/.config/hui/durable/harness.sqlite` (`HUI_DURABLE_DIR` overrides the
 directory). A lock file refuses a second gateway on the same store; Durable has
-no cross-process locking of its own. Stopping the backend settles only once the
-store is closed and unlocked. The development server restarts the backend in
-its own process when a server file changes, and starts the new backend only
-after the previous one has stopped. Each HUI session is one Durable
-conversation and stores `durable:<conversationId>` in `piSessionFile`.
+no cross-process locking of its own. Once stopping the backend begins, no
+caller reopens the closed store (a refused open is an ordinary error) until the
+backend starts again; a caller arriving while the store is still open uses that
+open store (for example a trigger delivery still going out), and every open
+once the store is closing or closed is refused. Stopping still closes and
+unlocks the store after disposing its sessions, and a stop during an
+in-progress open waits for it and releases the lock. Stopping the backend
+settles only once the store is closed and unlocked. The development server
+restarts the backend in its own process when a server file changes, and starts
+the new backend only after the previous one has stopped. Each HUI session is one
+Durable conversation and stores
+`durable:<conversationId>` in `piSessionFile`.
 A storage error closes the whole harness (Durable 1.2.0): its sessions end as
 unreachable-and-reconnecting (`RuntimeUnreachableError`), the host records a
 `durable_store_failed` diagnostic and releases the store, and after a pause (1 s,

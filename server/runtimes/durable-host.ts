@@ -57,6 +57,11 @@ export const durableContext = BACKGROUND_CONTEXT;
 /** Longest interrupted runs wait for their sessions to load their PI extensions again before they resume anyway. */
 const RESUME_WAIT_MS = 30_000;
 
+/** A refused open while the gateway stops or closes the store. */
+function storeStopped(): Error {
+  return new Error("The Durable store is stopped while the gateway is closing.");
+}
+
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => { resolve = done; });
@@ -332,8 +337,10 @@ export class DurableHost implements ExtensionHost {
   /** The store failed, was released and is about to open again: the gateway reattaches the sessions it ended. */
   storeFailed: (() => Promise<void>) | undefined;
   #openedAt = 0;
-  /** Set while a failed store waits to open again; any close ends that wait. */
+  /** Set while a failed store waits to open again; any close or stop ends that wait. */
   #reopening: symbol | undefined;
+  /** The gateway is stopping: no caller opens the store again until `start()`. */
+  #stopped = false;
   /** Store failures in a row, each within a minute of the store opening again. */
   #failures = 0;
   /** Live sessions that answer for their conversation: a bot's own tools ask the operator through them. */
@@ -649,6 +656,8 @@ export class DurableHost implements ExtensionHost {
   /** PI's model runtime, current at each use, for extensions' `ctx.modelRegistry`. */
   get modelRuntime(): ModelRuntime { return this.#models.view as unknown as ModelRuntime; }
   get isOpen(): boolean { return this.#harness !== undefined; }
+  /** The gateway is stopping: the open store stays usable until close, and no new open starts. */
+  get isStopped(): boolean { return this.#stopped; }
 
   /** Whether the open store has work to do: queued input or a task that can
    * run. A background compaction, or a task this build cannot run, is not. */
@@ -787,9 +796,30 @@ export class DurableHost implements ExtensionHost {
     this.#models.target = runtime;
   }
 
+  /** Stops the host opening the store while the gateway stops; the open store stays usable
+   * until close (`stopBackend` closes it after disposing sessions). No new open after that
+   * close until `start()`. A failed store is still released. */
+  stop(): void {
+    this.#stopped = true;
+    this.#reopening = undefined;
+  }
+
+  /** Lets the host open the store again once the gateway starts. */
+  start(): void {
+    this.#stopped = false;
+  }
+
   /** Opens the store once and resumes every interrupted run in it. A close
-   * still running finishes first, so the store is released before it reopens. */
+   * still running finishes first, so the store is released before it reopens.
+   * While stopped, a store that is still open or opening is the store being
+   * closed, so callers of the shutdown's in-flight work keep using it; once
+   * close starts or the store is closed, opens are refused until `start()`. */
   open(): Promise<Harness> {
+    if (this.#stopped) {
+      const opening = this.#opening;
+      if (opening && !this.#closing) return opening;
+      return Promise.reject(storeStopped());
+    }
     if (!this.#opening) {
       const closing = this.#closing;
       const opening: Promise<Harness> = (closing ? closing.catch(() => undefined).then(() => this.#open()) : this.#open())
@@ -803,8 +833,10 @@ export class DurableHost implements ExtensionHost {
   }
 
   async #open(): Promise<Harness> {
+    if (this.#stopped) throw storeStopped();
     if (this.#bots === undefined) throw new Error("The Durable host opened before its bots were configured (configureDurableBots).");
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
+    if (this.#stopped) throw storeStopped();
     this.#release = acquireStoreLock(join(this.dir, "harness.lock"));
     try {
       const settings = SettingsManager.create(this.agentDir, this.agentDir);
@@ -862,6 +894,7 @@ export class DurableHost implements ExtensionHost {
       detail: error instanceof Error ? error.message : String(error),
     });
     await this.close().catch(() => undefined);
+    if (this.#stopped) return;
     const reopening = this.#reopening = Symbol("reopen");
     await this.#reopen(reopening);
   }
@@ -872,13 +905,15 @@ export class DurableHost implements ExtensionHost {
   async #reopen(reopening: symbol): Promise<void> {
     for (;;) {
       await new Promise((resolve) => setTimeout(resolve, Math.min(60_000, 1_000 * 2 ** (this.#failures - 1))).unref());
-      // A close since (the gateway stopping) ends it.
-      if (this.#reopening !== reopening) return;
+      // A close or stop since (the gateway stopping) ends it.
+      if (this.#stopped || this.#reopening !== reopening) return;
       try {
         await this.storeFailed?.();
+        if (this.#stopped || this.#reopening !== reopening) return;
         await this.open();
         return;
       } catch (error) {
+        if (this.#stopped || this.#reopening !== reopening) return;
         this.#failures += 1;
         recordDiagnosticEvent({
           area: "runtime", level: "warning", action: "durable_reopen_failed", summary: "The Durable store did not open again; HUI tries again",
@@ -891,10 +926,15 @@ export class DurableHost implements ExtensionHost {
   async #resumeWhenReady(harness: Harness): Promise<void> {
     try {
       const reopen = this.beforeResume;
-      const conversations = reopen ? [...new Set((await harness.inspect(durableContext)).tasks.map((task) => task.record.conversationId))] : [];
-      if (reopen && conversations.length) {
+      const conversations = reopen && !this.#stopped
+        ? [...new Set((await harness.inspect(durableContext)).tasks.map((task) => task.record.conversationId))]
+        : [];
+      if (reopen && conversations.length && !this.#stopped) {
         let timer: NodeJS.Timeout | undefined;
-        await Promise.race([reopen(conversations), new Promise((resolve) => { timer = setTimeout(resolve, RESUME_WAIT_MS); })]).finally(() => clearTimeout(timer));
+        await Promise.race([reopen(conversations), new Promise((resolve) => {
+          timer = setTimeout(resolve, RESUME_WAIT_MS);
+          timer.unref();
+        })]).finally(() => clearTimeout(timer));
       }
     } catch (error) {
       recordDiagnosticEvent({
@@ -903,7 +943,7 @@ export class DurableHost implements ExtensionHost {
         detail: error instanceof Error ? error.message : String(error),
       });
     }
-    if (this.#harness !== harness) return;
+    if (this.#harness !== harness || this.#stopped) return;
     harness.resume();
     this.#resumed.resolve();
   }
