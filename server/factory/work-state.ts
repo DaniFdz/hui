@@ -49,10 +49,17 @@ export function nodeAssignmentAwaitingStart(
     const terminalAt = Date.parse(episode.terminal.at);
     if (!Number.isFinite(terminalAt) || terminalAt >= assigned) return false;
   }
-  const endedAt = record?.subagent?.endedAt;
-  if (endedAt === undefined) return true;
-  const ended = Date.parse(endedAt);
-  return !Number.isFinite(ended) || assigned > ended;
+  const subagent = record?.subagent;
+  if (subagent !== undefined) {
+    // A task that already ended (or a settled legacy record without endedAt) belongs to the earlier task; only a task
+    // that finished before this assignment leaves the new one about to start.
+    if (subagent.status !== "starting" && subagent.status !== "running" && subagent.endedAt === undefined) return false;
+    if (subagent.endedAt !== undefined) {
+      const ended = Date.parse(subagent.endedAt);
+      if (!Number.isFinite(ended) || assigned <= ended) return false;
+    }
+  }
+  return true;
 }
 
 /** Whether a session is still at work on an attempt, reading the same rule everywhere the Factory asks. */
