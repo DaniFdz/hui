@@ -1938,6 +1938,71 @@ test("a stopped background run is neither continued on a fallback nor drained in
   manager.disposeAll();
 });
 
+test("stopping an ordinary chat with a queued message lets the queued message run next", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  const id = `chat-stop-queued-${crypto.randomUUID()}`;
+  manager.ensure(recordFor(id));
+  await waitForBoot(manager, id);
+  const runtime = started[0]!;
+
+  await manager.prompt(id, "first run");
+  await manager.followUp(id, "queued behind it");
+  await manager.abort(id);
+  runtime.emit({ type: "settled" });
+
+  await waitFor("the queued message to run after Stop", () => runtime.prompts.includes("queued behind it"), {
+    state: () => runtime.prompts,
+  });
+  assert.deepEqual(runtime.prompts, ["first run", "queued behind it"]);
+  manager.disposeAll();
+});
+
+test("a message sent to an idle ordinary chat after Stop runs", async () => {
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions(factory(started));
+  const id = `chat-stopped-then-message-${crypto.randomUUID()}`;
+  manager.ensure(recordFor(id));
+  await waitForBoot(manager, id);
+  const runtime = started[0]!;
+
+  await manager.prompt(id, "first run");
+  await manager.abort(id);
+  assert.equal(manager.status(id), "idle", "the stopped chat is idle");
+  await manager.followUp(id, "after the stop");
+
+  await waitFor("the message sent after Stop to run", () => runtime.prompts.includes("after the stop"), {
+    state: () => runtime.prompts,
+  });
+  assert.deepEqual(runtime.prompts, ["first run", "after the stop"]);
+  manager.disposeAll();
+});
+
+test("a cancelled worker with a message left queued still closes when it is released", async () => {
+  const started: FakeSession[] = [];
+  const ends: import("./sessions/live-sessions.ts").RunEnd[] = [];
+  const manager = new LiveSessions(factory(started));
+  manager.watchRunEnds((end) => ends.push(end));
+  const id = `cancelled-worker-queued-${crypto.randomUUID()}`;
+  manager.ensure({ ...recordFor(id), parentId: "parent-1" });
+  await waitForBoot(manager, id);
+  const runtime = started[0]!;
+
+  await manager.prompt(id, "work");
+  await manager.followUp(id, "queued behind it");
+  await manager.abort(id, { cancelled: true });
+  runtime.emit({ type: "settled" });
+  await waitFor("the cancelled run's end", () => ends.length === 1, { state: () => ends });
+  assert.deepEqual(ends[0]?.cancelled, true);
+  assert.equal(manager.snapshot(id).queue.followUp.length, 1, "the stop holds the queued message for this settle");
+  assert.deepEqual(runtime.prompts, ["work"], "the held message did not become the stopped run's next turn");
+
+  manager.release(id);
+  assert.equal(manager.isLive(id), false, "the stopped worker's runtime closes despite the leftover queue");
+  assert.equal(runtime.disposed, true);
+  manager.disposeAll();
+});
+
 test("a session released while it is still booting closes when the boot ends, and at once when the boot fails", async () => {
   // 1. A boot still in flight when the release comes.
   let releaseBoot!: (session: FakeSession) => void;

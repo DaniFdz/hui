@@ -1885,10 +1885,11 @@ export class LiveSessions {
   /** Work still in flight, so a released background runtime must stay open until it ends. Only statuses that carry
    * actual work count: a failed, disconnected or reconnecting session has none, and a runtime that already exited
    * keeps its run marker for crash recovery rather than as live work. A session still booting counts: the runtime is
-   * not ours to dispose until its boot has finished. */
+   * not ours to dispose until its boot has finished. A queue left behind by a stop is not in flight: the stopped run
+   * is over, so a released worker with one still closes. */
   #runInFlight(live: Live): boolean {
     const status = this.#reported(live);
-    if (status === "starting" || live.promptPending || live.followUps.length > 0 || status === "running" || status === "waiting") return true;
+    if (status === "starting" || live.promptPending || (live.followUps.length > 0 && live.stopped !== true) || status === "running" || status === "waiting") return true;
     if (!live.runtime) return false;
     return live.runtime.isStreaming === true || live.record.runStartedAt !== undefined;
   }
@@ -2319,7 +2320,11 @@ export class LiveSessions {
     if (!retried) {
       if (live.readers === 0 && !live.recovery) this.#setUnread(live, true);
       await this.#queueGoalContinuation(live);
-      const continued = await this.#drainFollowUp(live);
+      // A stop HUI itself asked for (a leader's stuck run, a worker killed by its parent) or a background stop keeps the
+      // queue for this settle, so the nudge or brief that follows lands first; an ordinary chat's Stop behaves as it
+      // always has and lets its queue go on. A later message reaching the idle conversation always runs.
+      const heldQueue = live.stopped === true && (live.stopCancelled === true || isBackgroundSession(live.record));
+      const continued = heldQueue ? false : await this.#drainFollowUp(live);
       if (
         // A stopped run announces its stopped end even when messages stay queued behind it (they do not run: a stop is
         // not their turn), so whoever waits on the run hears it end.
@@ -2697,8 +2702,7 @@ export class LiveSessions {
   }
 
   async #drainFollowUp(live: Live): Promise<boolean> {
-    // A stopped run leaves its queued messages where they are: the stop took the run, not their turn.
-    if (live.stopped === true || !live.followUps.length || this.#reported(live) !== "idle") return false;
+    if (!live.followUps.length || this.#reported(live) !== "idle") return false;
     const item = live.followUps.shift()!;
     this.#broadcastQueue(live);
     try {
