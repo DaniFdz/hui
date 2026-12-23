@@ -77,11 +77,19 @@ test("forgetting deleted sessions drops their cards", async (t) => {
   assert.equal(store.list("beta").length, 1);
 });
 
-test("suggest_task guidance covers operator-requested follow-ups", async () => {
+test("suggest_task guidance gates suggestions to agreed or serious follow-ups", async () => {
   const { huiToolDefinitions } = await import("../runtimes/hui-tools.ts");
   const tool = huiToolDefinitions().find(({ name }) => name === "suggest_task");
   const guidance = (tool?.promptGuidelines ?? []).join("\n");
-  assert.match(guidance, /asks for a follow-up/);
+  assert.match(tool?.description ?? "", /Think twice/);
+  assert.match(guidance, /Think twice/);
+  assert.match(guidance, /a follow-up the operator asked for/);
+  assert.match(guidance, /serious defect found in passing/);
+  assert.match(guidance, /cannot or should not be done in this session/);
+  assert.match(guidance, /Never suggest small nits/);
+  assert.match(guidance, /missing docs, tests or coverage/);
+  assert.match(guidance, /Discuss it with the operator before creating a card/);
+  assert.match(guidance, /wait for the operator to agree/);
   assert.match(guidance, /let's add a follow-up for this/);
   assert.match(guidance, /omit it rather than guessing/);
 });

@@ -248,15 +248,18 @@ Copy OpenClaw's Control UI layout, adapted to operating pi sessions.
   "Open in" and "Copy" submenus gain the latest linked item.
   Settings → Integrations → Jira walks the operator through creating an Atlassian
   API token; HUI verifies it and keeps it server-side only.
-- Agents record bugs or problems found along the way with `suggest_task`
-  instead of fixing them inline or burying them in prose, and when the operator
-  asks for one ("let's add a follow-up for this"). Unlike OpenClaw's
-  instruction prompt, a card describes the problem (what happens, where,
-  evidence) and a proposed fix only when one is known; otherwise the fix reads
-  "Not known yet". The open session draws one folded *Suggested task* row per
-  pending suggestion at the end of the transcript, oldest first, so every row
-  reads at once and the newest sits nearest the composer; a flag in the session
-  header counts them. Opening a row expands it in place: directory, the problem
+- Agents suggest a follow-up task with `suggest_task` only when the operator
+  asked for one ("let's add a follow-up for this"), when they found a serious
+  defect in passing, or when the current task needs a follow-up that cannot or
+  should not be done in this session — and they discuss it with the operator
+  first unless asked. Small nits, style, naming, polish, refactors, missing
+  docs, tests or coverage and vague code smells stay inline or in prose, never a
+  card. Unlike OpenClaw's instruction prompt, a card describes the problem
+  (what happens, where, evidence) and a proposed fix only when one is known;
+  otherwise the fix reads "Not known yet". The open session draws one folded
+  *Suggested task* row per pending suggestion at the end of the transcript,
+  oldest first, so every row reads at once and the newest sits nearest the
+  composer; a flag in the session header counts them. Opening a row expands it in place: directory, the problem
   and the proposed fix as Markdown (OpenClaw's problem/fix anatomy), Copy and
   Dismiss. *Start in a new session* creates a session in that directory whose
   first turn is the problem plus the fix, or a request to confirm the root
