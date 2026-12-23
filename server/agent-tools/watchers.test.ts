@@ -1274,6 +1274,72 @@ test("a settle from before this gateway started is announced again only when it 
   assert.deepEqual(announced(delivered), [["found", "found", "done"], [later.id, "Later settle", "done"]]);
 });
 
+test("an undelivered settle is announced once after a graceful restart and runs onSettled once", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "hui-watchers-undelivered-restart-"));
+  const logDir = join(dir, "logs");
+  const file = join(dir, "watchers.json");
+  let attempts = 0;
+  const failing = {
+    ensure: () => true,
+    booted: async () => {},
+    status: () => "idle",
+    prompt: async () => { attempts += 1; throw new Error("runtime is booting"); },
+    steer: async () => {},
+    followUp: async () => {},
+  } as unknown as Pick<LiveSessions, "ensure" | "booted" | "status" | "prompt" | "steer" | "followUp">;
+  const readRegistry = async () => [{ id: "alpha" }] as never[];
+  let launch = 0;
+  let alive = 0;
+  const first = new WatcherService({
+    file, logDir, pollMs: 20,
+    uuid: () => "w-1",
+    launch: () => { launch += 1; alive = 100 + launch; return alive; },
+    ownsProcess: async (pid) => pid === alive,
+    signalGroup: () => {},
+    sessions: failing, readRegistry,
+  });
+  await first.initialize();
+  const watcher = await first.start("alpha", { purpose: "Undelivered settle", command: "true" });
+  assert.equal(watcher.id, "w-1");
+  await writeFile(join(logDir, "w-1.exit"), "0\n");
+  await waitFor(() => attempts >= 1 && first.list("alpha")[0]?.state === "done");
+  await first.dispose();
+  const persisted = JSON.parse(await readFile(file, "utf8")) as { watchers: Array<Record<string, unknown>> };
+  assert.equal(persisted.watchers[0]!["reportedAt"], undefined);
+  assert.equal(persisted.watchers[0]!["interrupted"], true, "a settle whose delivery failed before shutdown is marked interrupted");
+
+  const delivered: Conversation[] = [];
+  const settled: string[] = [];
+  const succeeding = {
+    ensure: () => true,
+    booted: async () => {},
+    status: () => "idle",
+    prompt: async (sessionId: string, text: string) => { delivered.push({ sessionId, text, via: "prompt" }); },
+    steer: async () => {},
+    followUp: async () => {},
+  } as unknown as Pick<LiveSessions, "ensure" | "booted" | "status" | "prompt" | "steer" | "followUp">;
+  const second = new WatcherService({
+    file, logDir, pollMs: 20,
+    launch: () => { launch += 1; alive = 100 + launch; return alive; },
+    ownsProcess: async (pid) => pid === alive,
+    signalGroup: () => {},
+    sessions: succeeding, readRegistry,
+    onSettled: (each) => { settled.push(each.id); },
+  });
+  t.onTestFinished(async () => { await second.dispose(); await rm(dir, { recursive: true, force: true }); });
+  await second.initialize();
+  await waitFor(() => delivered.length === 1 && settled.length === 1);
+  // A later watcher's own settle proves polling ran past the retried one without announcing it again.
+  const later = await second.start("alpha", { purpose: "Later settle", command: "true" });
+  await writeFile(join(logDir, `${later.id}.exit`), "0\n");
+  await waitFor(() => settled.length >= 2 && delivered.length >= 2);
+  assert.deepEqual(settled.slice(0, 2), ["w-1", later.id], "the old settle runs onSettled once and the later settle once");
+  assert.deepEqual(announced(delivered).slice(0, 2), [["w-1", "Undelivered settle", "done"], [later.id, "Later settle", "done"]]);
+  assert.equal(delivered.filter(({ text }) => text.includes("id: w-1")).length, 1, "the restarted settle is announced once");
+  const stored = JSON.parse(await readFile(file, "utf8")) as { watchers: Array<Record<string, unknown>> };
+  assert.ok(typeof stored.watchers.find((record) => record["id"] === "w-1")!["reportedAt"] === "string", "the delivered settle is recorded as reported");
+});
+
 test("an operator stop announces nothing", async (t) => {
   const { service, delivered } = await fixture(t);
   const watcher = await service.start("alpha", { purpose: "Stopped by hand", command: "sleep 30" });
@@ -1421,6 +1487,68 @@ test("a failed delivery is retried before onSettled runs, and onSettled runs onc
     { id: later.id, sessionId: "alpha", state: "done" },
   ]);
   assert.equal(attempts, 3, "two attempts for the retried settle and one for the later watcher");
+});
+
+test("a watcher changed while its event is being delivered is not marked reported and calls no onSettled", async (t) => {
+  for (const action of ["restart", "stop", "remove"] as const) {
+    const dir = await mkdtemp(join(tmpdir(), `hui-watchers-delivering-${action}-`));
+    const logDir = join(dir, "logs");
+    const file = join(dir, "watchers.json");
+    const settled: string[] = [];
+    let launch = 0;
+    let alive = 0;
+    let entered = false;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const sessions = {
+      ensure: () => true,
+      booted: async () => {},
+      status: () => "idle",
+      prompt: async () => {
+        if (entered) return;
+        entered = true;
+        await gate;
+      },
+      steer: async () => {},
+      followUp: async () => {},
+    } as unknown as Pick<LiveSessions, "ensure" | "booted" | "status" | "prompt" | "steer" | "followUp">;
+    const readRegistry = async () => [{ id: "alpha" }] as never[];
+    const service = new WatcherService({
+      file, logDir, pollMs: 20,
+      uuid: () => "w-1",
+      launch: () => { launch += 1; alive = 100 + launch; return alive; },
+      ownsProcess: async (pid) => pid === alive,
+      signalGroup: () => {},
+      sessions, readRegistry,
+      onSettled: (each) => { settled.push(each.id); },
+    });
+    t.onTestFinished(async () => { await service.dispose(); await rm(dir, { recursive: true, force: true }); });
+    await service.initialize();
+    const watcher = await service.start("alpha", { purpose: "First settle", command: "true" });
+    await writeFile(join(logDir, `${watcher.id}.exit`), "0\n");
+    await waitFor(() => entered);
+    if (action === "restart") {
+      alive = 0;
+      assert.equal((await service.restart("alpha", watcher.id)).state, "running");
+    } else if (action === "stop") {
+      alive = 0;
+      await service.stop("alpha", watcher.id);
+    } else {
+      await service.remove("alpha", watcher.id);
+    }
+    release();
+    // Disposing waits for the in-flight poll, so the file already reflects whether the stale settle stamped reportedAt.
+    await service.dispose();
+    assert.deepEqual(settled, [], `${action} during delivery does not run onSettled for the stale settle`);
+    const stored = JSON.parse(await readFile(file, "utf8")) as { watchers: Array<Record<string, unknown>> };
+    const record = stored.watchers.find((each) => each["id"] === watcher.id);
+    if (action === "remove") {
+      assert.equal(record, undefined, "a removed watcher is not resurrected by its in-flight delivery");
+    } else {
+      assert.ok(record, `${action} keeps the watcher record`);
+      assert.equal(record["reportedAt"], undefined, `${action} while delivery awaits does not stamp reportedAt`);
+    }
+  }
 });
 
 test("a watcher replaced while beforeReport awaits does not deliver its stale settle or call onSettled", async (t) => {

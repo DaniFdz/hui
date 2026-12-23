@@ -641,17 +641,18 @@ mirror writes the same root on the worker, and the `hui doctor` check (`cli/doct
   (`server/agent-tools/watchers.ts`, `watcher-events.ts`): it outlives the gateway, proves liveness and is
   re-armed with `keepRunning` when found dead. Its generated `/bin/sh` script polls `gh pr view <url> --json
   state,mergeable,mergeStateStatus,author,statusCheckRollup,reviews,comments` and `gh api
-  repos/<owner>/<repo>/pulls/<number>/comments?per_page=100` every 60 seconds: exit 0 means the pull request merged,
+  repos/<owner>/<repo>/pulls/<number>/comments?per_page=100 --paginate` every 60 seconds: exit 0 means the pull request merged,
   exit 1 means it closed without merging, and exit 3 (`SHEPHERD_CHANGE_EXIT`) reports a newly red/failing check, a
   new review, issue comment or inline review comment not authored by the pull request's own author login, or a
   newly reported conflict with the base branch (`mergeable` `CONFLICTING` or `mergeStateStatus` `DIRTY`) as one
   single-line `change: …` output. By default a fresh process takes its first readable poll as baseline, so an
-  already-red check, review, comment or conflict never wakes the leader, and a change fires once; the gateway-start
-  re-arm asks for the `reportInitial` command variant instead, whose first readable poll reports any already
-  red/failing check, non-own-login review/comment or existing conflict once (exit 3) rather than passing it as a
-  quiet baseline, so a gateway restart surfaces state nobody handled. The shepherd skill reads the pull request
-  itself when its stage starts, before arming or reusing the watcher, and reports an already-red check in `report.md`
-  and `state.yaml` instead of waiting for a wake. An unreadable view or API
+  already-red check, review, comment or conflict never wakes the leader, and a change fires once. Gateway start's
+  `reportInitial` variant applies when it starts, replaces or re-arms a watcher: its first readable poll reports any
+  already red/failing check, non-own-login review/comment or existing conflict once (exit 3) rather than passing it
+  as a quiet baseline, while a live current-form watcher is left alone with its in-memory baseline, so a started,
+  replaced or re-armed wait surfaces state nobody handled. The shepherd skill reads the pull request
+  itself when its stage starts, including after a gateway restart, before arming or reusing the watcher, and reports
+  an already-red check in `report.md` and `state.yaml` instead of waiting for a wake. An unreadable view or API
   answer is an outage that never ends the command: after five in a row (`SHEPHERD_UNREADABLE_LIMIT`) it writes one
   line to the watcher's log once per outage, and a complete readable answer resets the count. Any other exit
   settles nothing, so the lane keeps its watcher. Exit 0 settles as merged; exit 1 stops and dismisses the watcher
@@ -665,8 +666,9 @@ mirror writes the same root on the worker, and the `hui doctor` check (`cli/doct
   form) is replaced on ensure: stopped when running, dismissed, and a fresh one started with the requested command
   (its action is `replaced` with `replacedId`); a live current watcher is never replaced because its in-memory
   baseline must persist, a settled current watcher stays settled, and only a non-running current watcher switches
-  variant. Gateway start re-arms the watcher of every lane still in hand with a recorded pull request using
-  `reportInitial`, while `hui doctor` accepts either current form and rewrites an older command to the baseline form.
+  variant. Gateway start ensures the watcher of every lane still in hand with a recorded pull request using
+  `reportInitial` — starting, replacing or re-arming it — while a live current-form watcher is left alone; `hui
+  doctor` accepts either current form and rewrites an older command to the baseline form.
   It handles
   mechanical work itself — a rebase, a retry — and everything else goes to the leader, which decides whether shepherd
   answers, resolves a comment, or a worker acts first. It escalates to the operator for a merge, design pushback or

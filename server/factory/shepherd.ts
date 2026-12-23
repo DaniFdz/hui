@@ -18,7 +18,8 @@
  * wake switches back to the baseline form. `shepherdCommand` builds the `/bin/sh`
  * script that does the waiting: on every poll it asks `gh pr view <url> --json state,mergeable,mergeStateStatus,
  * author,statusCheckRollup,reviews,comments` for the pull request's state, mergeability, checks, reviews and
- * comments, and `gh api repos/<owner>/<repo>/pulls/<number>/comments?per_page=100` for inline review comments. It
+ * comments, and `gh api repos/<owner>/<repo>/pulls/<number>/comments?per_page=100 --paginate` for every inline
+ * review comment. It
  * exits 0 on `MERGED` and exits 1 on `CLOSED` without merging. A change it detects against the state it last saw –
  * a newly red/failing check, a new review or comment not authored by the pull request's own author login, or a
  * newly reported conflict with the base branch – prints one single-line summary of what changed and exits 3
@@ -223,7 +224,7 @@ export function shepherdCommand(prUrl: string, options: ShepherdCommandOptions =
     "st=$(printf '%s\\n' \"$s\" | cut -d'|' -f2)",
     "if [ \"$st\" = MERGED ]; then echo \"merged: $st\"; exit 0; fi",
     "if [ \"$st\" = CLOSED ]; then echo \"closed without merging: $st\"; exit 1; fi",
-    `a=$(gh api ${quotedApi} --jq ${quotedApiJq} 2>/dev/null)`,
+    `a=$(gh api ${quotedApi} --paginate --jq ${quotedApiJq} 2>/dev/null)`,
     "ac=$?",
     "if [ \"$ac\" -ne 0 ]; then bad=1; fi",
     "fi",

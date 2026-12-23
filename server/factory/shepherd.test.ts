@@ -222,7 +222,7 @@ test("the generated command polls the pull request state, checks, reviews, comme
     command.includes(`gh pr view 'https://github.com/acme/hui/pull/42' --json state,mergeable,mergeStateStatus,author,statusCheckRollup,reviews,comments -q`),
     "it asks gh for the pull request state, mergeability, checks, reviews and comments",
   );
-  assert.ok(command.includes(`gh api 'repos/acme/hui/pulls/42/comments?per_page=100' --jq`), "it asks gh for inline review comments");
+  assert.ok(command.includes(`gh api 'repos/acme/hui/pulls/42/comments?per_page=100' --paginate --jq`), "it asks gh for every inline review comment across pages");
   assert.equal(command.includes("--json state -q .state"), false, "the old state-only query is gone");
   assert.match(command, /if \[ "\$st" = MERGED \]; then echo "merged: \$st"; exit 0; fi/u);
   assert.match(command, /if \[ "\$st" = CLOSED \]; then echo "closed without merging: \$st"; exit 1; fi/u);

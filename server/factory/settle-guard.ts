@@ -17,7 +17,8 @@
  *   watcher alone does not suppress the leader's settle nudge; a watcher with another purpose still does, and a
  *   leader is not stuck while a session in its tree is still printing activity or while the guard's own last
  *   message to it is younger than the idle budget: a leader waiting on `agents_wait` for a working worker is
- *   working, not hung.
+ *   working, not hung. Startup reconciliation evaluates an idle leader only when nothing is active in its tree, so
+ *   it never synthesizes a settle for a healthy leader waiting on its shepherd watcher.
  * - A node worker (fresh spawn or `verify` reused via `sessions_send`) that settles without calling a terminal tool
  *   and with nothing active in its own subtree receives exactly one nudge; a second settle wakes the Lane Leader to
  *   inspect the transcript and decide. Worker escalations and stalls never raise an operator card directly unless
@@ -1547,6 +1548,7 @@ export class FactoryGuard implements FactoryGuardPort {
     if (!(await this.#previewOn())) return;
     const state = await this.#deps.store.read();
     const records = await this.#deps.registry();
+    const childrenByParent = buildChildrenIndex(records);
     const activeLaneIds = new Set(state.lanes.filter((l) => !isTerminalLaneStatus(l.status)).map((l) => l.id));
     const existingSessionIds = new Set(records.map((r) => r.id));
     await this.#deps.guardStore.prune(activeLaneIds, existingSessionIds);
@@ -1601,7 +1603,11 @@ export class FactoryGuard implements FactoryGuardPort {
         }
 
         // 3. Idle leader with nothing active in its tree.
-        if (lane.leaderSessionId && !ACTIVE_SESSION_STATUSES.has(this.#deps.statusOf(lane.leaderSessionId))) {
+        if (
+          lane.leaderSessionId &&
+          !ACTIVE_SESSION_STATUSES.has(this.#deps.statusOf(lane.leaderSessionId)) &&
+          !this.#hasActiveWork(lane.leaderSessionId, childrenByParent, doc)
+        ) {
           await this.#evaluateLeader(lane.id, lane.leaderSessionId, `reconcile:${this.#now().toISOString()}`, "settled");
         }
       });

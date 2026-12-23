@@ -28,7 +28,8 @@
  * callback runs once per settle before the settle is announced to its conversation
  * (the same guards as the announcement; a failure is ignored so delivery still
  * happens), and a settle whose watcher changes, stops, is replaced or is disposed
- * while that hook awaits is not announced. An optional `onSettled(watcher, sessionId)`
+ * while that hook or its delivery awaits is not marked reported and fires no
+ * `onSettled`. An optional `onSettled(watcher, sessionId)`
  * callback is told once per settle only after its announcement was delivered (never
  * for a running watcher, never twice for one settle): a delivery that fails is retried
  * on a later poll before that callback runs. An oversized log is trimmed in place on a
@@ -121,8 +122,9 @@ type WatcherRecord = {
   keepRunning?: true;
   /** When the conversation was told this watcher ended; one event per settle. */
   reportedAt?: string;
-  /** Still running when the gateway stopped: a death found at the next start is
-   * reported, where a settle from before that start was reported by its own
+  /** Still running when the gateway stopped, or settled with its event not yet
+   * delivered: a death found or a settle delivered at the next start is reported,
+   * where a settle from before that start was already announced by its own
    * gateway and is not announced a second time. */
   interrupted?: true;
 };
@@ -822,8 +824,9 @@ export class WatcherService {
     await this.forget(gone);
   }
 
-  /** Stops polling. Running watchers keep running; they are marked so a gateway
-   * started later announces a death it finds instead of leaving the agent to wait. */
+  /** Stops polling. Running watchers keep running, and a settle whose event was not
+   * delivered yet is marked too, so a gateway started later announces what it finds
+   * instead of leaving the agent to wait. A settle already delivered is not repeated. */
   async dispose(): Promise<void> {
     this.#disposed = true;
     if (this.#timer) clearInterval(this.#timer);
@@ -833,7 +836,10 @@ export class WatcherService {
     this.#polling = undefined;
     let marked = false;
     for (const record of this.#records.values()) {
-      if (this.#views.get(record.id)?.state !== "running" || record.interrupted) continue;
+      if (record.interrupted) continue;
+      const state = this.#views.get(record.id)?.state;
+      const undeliveredSettle = state !== undefined && REPORTED_STATES.has(state) && !record.reportedAt;
+      if (state !== "running" && !undeliveredSettle) continue;
       record.interrupted = true;
       marked = true;
     }
@@ -933,6 +939,9 @@ export class WatcherService {
     // its settle is stale and neither delivered nor allowed to run `onSettled`.
     if (this.#disposed || record.reportedAt || this.#records.get(record.id) !== record || (this.#versions.get(record.id) ?? 0) !== version) return false;
     if (!(await this.#deliver(record.sessionId, formatWatcherEvent(view)))) return false;
+    // Delivery can also await: a restart, stop or removal while it was in flight must not stamp its settle
+    // onto the new, stopped or removed watcher or run `onSettled` for it.
+    if (this.#disposed || record.reportedAt || this.#records.get(record.id) !== record || (this.#versions.get(record.id) ?? 0) !== version) return false;
     record.reportedAt = new Date(this.#now()).toISOString();
     await this.#write().catch(() => undefined);
     return true;

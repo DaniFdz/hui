@@ -541,6 +541,17 @@ test("an active running child worker at the shepherd stage still suppresses the 
   assert.equal(h.deliveries.length, 0, "a running worker still counts as active work in shepherd");
 });
 
+test("reconcile does not synthesize a settle for an idle leader waiting on its shepherd watcher", async () => {
+  const h = await setup();
+  await advanceLaneToShepherd(h);
+  h.watchersBySession.set(h.leaderId, [{ state: "running", purpose: `Shepherd PR acme/hui#42 (lane ${h.lane.id})` }]);
+  await h.guard.reconcile();
+  assert.deepEqual(h.deliveries, [], "a healthy shepherd wait is not nudged by startup reconciliation");
+  const state = await h.store.read();
+  assert.equal(state.decisions.length, 0, "no Lane stalled card is raised for a healthy shepherd wait");
+  assert.equal(state.lanes[0]!.status, "running");
+});
+
 test("safety net ignores live active workers and watchers, catches wedged runtimes, and respects labs.factory", async () => {
   const h = await setup();
   h.registerWorker("worker-1", h.leaderId);

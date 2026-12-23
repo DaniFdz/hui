@@ -2126,16 +2126,17 @@ ledger aside first.
 
 **Shepherd watchers.** One detached HUI watcher per pull request polls `gh pr view <url> --json
 state,mergeable,mergeStateStatus,author,statusCheckRollup,reviews,comments` and `gh api
-repos/<owner>/<repo>/pulls/<number>/comments?per_page=100`: exit 0 is `MERGED`, exit 1 is `CLOSED`, and exit 3
+repos/<owner>/<repo>/pulls/<number>/comments?per_page=100 --paginate`: exit 0 is `MERGED`, exit 1 is `CLOSED`, and exit 3
 (`SHEPHERD_CHANGE_EXIT`) reports one single-line `change: …` output for a newly red/failing check, a new review,
 issue comment or inline review comment not authored by the pull request's own author login, or a newly reported
 conflict with the base (`mergeable` `CONFLICTING` or `mergeStateStatus` `DIRTY`). By default a fresh process takes
 its first readable poll as baseline so existing failures, reviews, comments and conflicts do not wake the leader, and
-a change fires once; the gateway-start re-arm asks for the `reportInitial` command variant instead, whose first
-readable poll reports any already-red check, non-own-login review/comment or existing conflict once (exit 3) rather
-than passing it as a quiet baseline, while a live current watcher is left alone so its in-memory baseline persists and
-a settled one stays settled. The shepherd skill reads the pull request itself when its stage starts, before arming or
-reusing the watcher, and reports an already-red check instead of waiting. An unreadable view or API answer is an
+a change fires once. Gateway start asks for the `reportInitial` command variant when it starts, replaces or re-arms a
+watcher, whose first readable poll reports any already-red check, non-own-login review/comment or existing conflict
+once (exit 3) rather than passing it as a quiet baseline, while a live current-form watcher is left alone so its
+in-memory baseline persists and a settled one stays settled. The shepherd skill reads the pull request itself when its
+stage starts, including after a gateway restart, before arming or reusing the watcher, and reports an already-red
+check instead of waiting. An unreadable view or API answer is an
 outage that never ends the command, warns once after
 `SHEPHERD_UNREADABLE_LIMIT` consecutive tries and resets on a complete readable answer. Before a close's or
 change's settle event is delivered, the gateway's `beforeReport` hook withdraws the lane's open GitHub-action cards
@@ -7644,16 +7645,17 @@ it; a deleted conversation is left alone. The chat projection reads the marker
 and renders the entry as a system note folded onto the wait, how it ended and
 what it reported, never as a user turn. `stopped` (an operator stop) and `dismissed`
 announce nothing. A settle found at the next gateway start is
-announced only when the record was marked `interrupted`, i.e. it was still
-running when the last gateway stopped. Before a settle's event is delivered, an
-optional `beforeReport` gateway hook runs once per settle (its failure is ignored
-so the message still arrives); Factory uses it to withdraw stale GitHub-action
-cards before the leader is woken. A settle whose watcher changes, stops, is
-replaced or has its service disposed while that hook awaits is not delivered and
-fires no `onSettled`. An optional `onSettled` gateway hook is told once per settle
-only after the event was delivered: a delivery that fails is retried on a later
-poll before it runs. Factory uses it to re-arm a changed pull request's shepherd
-watcher.
+announced only when the record was marked `interrupted`: it was still running
+when the last gateway stopped, or it had settled with its event not yet
+delivered; a settle already announced is not repeated. Before a settle's event
+is delivered, an optional `beforeReport` gateway hook runs once per settle (its
+failure is ignored so the message still arrives); Factory uses it to withdraw
+stale GitHub-action cards before the leader is woken. A settle whose watcher
+changes, stops, is replaced or has its service disposed while that hook or its
+delivery awaits is not marked reported and fires no `onSettled`. An optional
+`onSettled` gateway hook is told once per settle only after the event was
+delivered: a delivery that fails is retried on a later poll before it runs.
+Factory uses it to re-arm a changed pull request's shepherd watcher.
 
 Operator routes (all require `x-hui`, scoped to the owning session; unknown
 session or watcher → 404, a running watcher for `restart` or `DELETE` → 409):
