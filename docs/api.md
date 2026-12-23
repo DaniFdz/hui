@@ -7371,7 +7371,7 @@ Regular PI sessions also receive two HUI tools modeled on OpenClaw's
 
 | Tool | Contract |
 |---|---|
-| `suggest_task` `{ title ≤120, problem ≤12000, fix? ≤8000, cwd? }` | `problem` (Markdown) describes the bug or problem found; `fix` (Markdown) how it could be fixed, omitted when not yet known. Used proactively for problems found along the way and when the operator asks for a follow-up ("let's add a follow-up for this"). Records a pending card for the calling session and returns `{ taskId, title, cwd, status: "pending" }`. `cwd` must be an absolute existing directory and defaults to the session's `cwd`. At most 20 pending cards per session. Nothing starts |
+| `suggest_task` `{ title ≤120, problem ≤12000, fix? ≤8000, cwd? }` | `problem` (Markdown) describes the bug or problem found; `fix` (Markdown) how it could be fixed, omitted when not yet known. The tool's guidance keeps a high bar: it is used only for a follow-up the operator asked for ("let's add a follow-up for this"), a serious defect found in passing, or a follow-up the current task needs that cannot or should not be done in this session — after discussing it with the operator unless they asked. Small nits, style, naming, polish, refactors, missing docs, tests or coverage and vague code smells stay inline or in prose. Records a pending card for the calling session and returns `{ taskId, title, cwd, status: "pending" }`. `cwd` must be an absolute existing directory and defaults to the session's `cwd`. At most 20 pending cards per session. Nothing starts |
 | `dismiss_task` `{ task_id, reason? }` | Withdraws one of the calling session's pending cards; refused while the operator is starting it |
 
 Cards are gateway memory only: no registry or PI transcript format changes,
