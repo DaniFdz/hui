@@ -408,6 +408,39 @@ test("subscribers see the committed state and the transition's events, and unsub
   }
 });
 
+test("the store supersedes a lane's GitHub-action cards once and commits its dismissed events", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const store = new FactoryStore({ file, ...clock() });
+    const lane = await store.createLane(laneInput("Ship it"));
+    const decision = await store.raiseDecision({
+      laneId: lane.id,
+      whatChanged: "What changed.",
+      whyBlocked: "Why blocked.",
+      recommendation: "Merge it.",
+      impact: { headline: "Merge the pull request", detail: "Ready." },
+      options: [{ id: "merge", label: "Merge", action: "merge" }],
+    });
+    const events: string[] = [];
+    store.subscribe((update) => events.push(...update.events.map((event) => event.type)));
+    const withdrawn = await store.supersedePullRequestCards({ laneId: lane.id, reason: "Pull request closed." });
+    assert.deepEqual(withdrawn.dismissed.map((each) => each.id), [decision.id]);
+    assert.equal(withdrawn.lane.status, "running");
+    assert.equal(withdrawn.dismissed[0]!.status, "dismissed");
+    assert.deepEqual(events, ["decision.dismissed"]);
+    const persisted = JSON.parse(await readFile(file, "utf8")) as { revision: number; decisions: Array<{ id: string; status: string }> };
+    assert.equal(persisted.decisions[0]!.status, "dismissed");
+    const revision = persisted.revision;
+
+    const again = await store.supersedePullRequestCards({ laneId: lane.id });
+    assert.deepEqual(again.dismissed, []);
+    assert.equal((await store.read()).revision, revision, "a second withdraw with no matching card writes nothing");
+    assert.deepEqual(events, ["decision.dismissed"]);
+  } finally {
+    await cleanup();
+  }
+});
+
 test("a state path that cannot be read rejects instead of reading as empty, and a later read recovers", async () => {
   const { dir, file, cleanup } = await workspace();
   try {

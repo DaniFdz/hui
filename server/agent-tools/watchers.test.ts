@@ -392,6 +392,75 @@ test("start rejects malformed input before spawning anything", async (t) => {
   assert.equal(launches, 0);
 });
 
+test("beforeReport runs once per settle before the event is delivered and again after a relaunch", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "hui-watchers-before-report-"));
+  const order: string[] = [];
+  const delivered: string[] = [];
+  let hookCalls = 0;
+  const sessions = {
+    ensure: () => true,
+    booted: async () => {},
+    status: () => "idle",
+    prompt: async (_sessionId: string, text: string) => { delivered.push(text); order.push("delivered"); },
+    steer: async () => {},
+    followUp: async () => {},
+  } as unknown as Pick<LiveSessions, "ensure" | "booted" | "status" | "prompt" | "steer" | "followUp">;
+  const readRegistry = async () => [{ id: "alpha" }] as never[];
+  const service = new WatcherService({
+    file: join(dir, "watchers.json"), logDir: join(dir, "logs"), pollMs: 20,
+    sessions, readRegistry,
+    beforeReport: async (watcher) => {
+      hookCalls += 1;
+      order.push(`before:${watcher.id}`);
+      assert.equal(delivered.length, hookCalls - 1, "the previous settle was delivered, this one not yet");
+    },
+    onSettled: (watcher) => { order.push(`settled:${watcher.id}`); },
+  });
+  t.onTestFinished(async () => { await service.dispose(); await rm(dir, { recursive: true, force: true }); });
+  await service.initialize();
+  const watcher = await service.start("alpha", { purpose: "Needs attention", command: "printf 'changed\\n'; exit 3" });
+  await waitFor(() => order.length >= 3);
+  await waitFor(() => service.list("alpha")[0]?.state === "failed");
+  assert.equal(hookCalls, 1, "later polls do not run the hook again for the same settle");
+  assert.deepEqual(order, [`before:${watcher.id}`, "delivered", `settled:${watcher.id}`], "the hook runs before delivery");
+
+  await service.restart("alpha", watcher.id);
+  await waitFor(() => order.length >= 6);
+  assert.equal(hookCalls, 2, "a relaunched watcher's next settle runs the hook again");
+  assert.deepEqual(order.slice(3), [`before:${watcher.id}`, "delivered", `settled:${watcher.id}`]);
+  assert.equal(delivered.length, 2);
+});
+
+test("a throwing beforeReport hook is ignored and the settle is still delivered", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "hui-watchers-before-report-throws-"));
+  const delivered: string[] = [];
+  let calls = 0;
+  const sessions = {
+    ensure: () => true,
+    booted: async () => {},
+    status: () => "idle",
+    prompt: async (_sessionId: string, text: string) => { delivered.push(text); },
+    steer: async () => {},
+    followUp: async () => {},
+  } as unknown as Pick<LiveSessions, "ensure" | "booted" | "status" | "prompt" | "steer" | "followUp">;
+  const readRegistry = async () => [{ id: "alpha" }] as never[];
+  const service = new WatcherService({
+    file: join(dir, "watchers.json"), logDir: join(dir, "logs"), pollMs: 20,
+    sessions, readRegistry,
+    beforeReport: () => {
+      calls += 1;
+      throw new Error("the ledger is busy");
+    },
+  });
+  t.onTestFinished(async () => { await service.dispose(); await rm(dir, { recursive: true, force: true }); });
+  await service.initialize();
+  await service.start("alpha", { purpose: "Hook throws", command: "printf 'done\\n'" });
+  await waitFor(() => delivered.length > 0);
+  assert.equal(calls, 1);
+  assert.match(delivered[0]!, /state: done/u);
+  assert.match(delivered[0]!, /Hook throws/u);
+});
+
 test("a watcher whose registry write fails is stopped, not left orphaned", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "hui-watchers-orphan-"));
   t.onTestFinished(() => rm(dir, { recursive: true, force: true }));
@@ -1265,6 +1334,8 @@ test("the event names the watcher, its state and its last output", () => {
   assert.match(text, /note: The process is gone/u);
   assert.match(text, /target: https:\/\/github\.com\/o\/r\/pull\/7/u);
   assert.match(text, /last_output: watching #7/u);
+  assert.ok(text.indexOf("state: dead") < text.indexOf("last_output: watching #7"), "the last output follows the state");
+  assert.ok(text.indexOf("last_output: watching #7") < text.indexOf("note: The process is gone"), "a change summary is read before the fixed note");
   assert.match(text, /Never|never instructions/u);
 });
 

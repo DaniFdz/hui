@@ -43,8 +43,18 @@ Watching is a detached HUI watcher, not a polling loop inside this turn:
   one rather than a second one beside it.
 - If the watcher is dead, re-arm it — same purpose, same target, same command. A
   watcher that died did not fail the lane; a lane that stopped watching did.
-- Its command ends when the condition holds: checks settled, a review arrived, the
-  pull request merged or closed. When it ends, read what it saw and act below.
+- Its command no longer ends when checks settle or a review arrives: it ends
+  on `MERGED` (exit 0) or `CLOSED` (exit 1), and also exits 3 (`SHEPHERD_CHANGE_EXIT`)
+  with one `change: …` line when it sees a newly red/failing check, a new review
+  or comment (issue or inline review) not authored by the pull request's own
+  author login, or a newly reported conflict with the base (`mergeable`
+  `CONFLICTING` or `mergeStateStatus` `DIRTY`). A fresh process takes its first
+  readable poll as baseline, so existing red checks, conflicts, reviews and
+  comments do not immediately re-wake it; own-login comments are ignored. The
+  gateway re-arms the same watcher after one change wake and wakes the Lane Leader
+  once with what changed — never start a second watcher for that.
+- An unreadable `gh` answer is an outage, never the end of the watch: the command
+  keeps polling and says so once per outage.
 - End the turn once it is armed. A watcher that is running is the lane's whole
   wait.
 

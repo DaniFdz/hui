@@ -63,6 +63,7 @@ import {
   resumeLane,
   setLeaderSession,
   startQueuedLane,
+  supersedePullRequestCards,
   updateLanePipeline,
   updateLaneWorktree,
   updateStageRunAttribution,
@@ -100,6 +101,8 @@ import type {
   ResumeLaneInput,
   SetLeaderSessionInput,
   StartQueuedLaneInput,
+  SupersedePullRequestCardsInput,
+  SupersededPullRequestCards,
   UpdateLanePipelineInput,
   UpdateLaneWorktreeInput,
   UpdateStageRunAttributionInput,
@@ -503,6 +506,11 @@ export class FactoryStore {
 
   async answerDecision(input: AnswerDecisionInput): Promise<FactoryAnsweredDecision> {
     return this.update((state, ctx) => answerDecision(state, input, ctx));
+  }
+
+  /** Withdraw a lane's open GitHub-action cards before its leader hears that the pull request closed or changed. */
+  async supersedePullRequestCards(input: SupersedePullRequestCardsInput): Promise<SupersededPullRequestCards> {
+    return this.update((state, ctx) => supersedePullRequestCards(state, input, ctx));
   }
 
   async recordArtifact(input: RecordArtifactInput): Promise<FactoryArtifact> {

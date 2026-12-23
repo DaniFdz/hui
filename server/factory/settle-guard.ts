@@ -13,7 +13,8 @@
  *
  * Core invariants:
  * - A leader is legitimately idle while any session in its lane tree is starting/running/waiting (including queued
- *   collected children) or any watcher in its tree is active, and a leader is not stuck while a session in its tree
+ *   collected children) or any watcher in its tree is active, except that at the shepherd stage a running shepherd
+ *   watcher alone does not suppress the leader's settle nudge, and a leader is not stuck while a session in its tree
  *   is still printing activity or while the guard's own last message to it is younger than the idle budget: a leader
  *   waiting on `agents_wait` for a working worker is working, not hung.
  * - A node worker (fresh spawn or `verify` reused via `sessions_send`) that settles without calling a terminal tool
@@ -196,6 +197,16 @@ export function leaderNudgeText(lane: Pick<FactoryLane, "id" | "title">, stageId
   ].join("\n");
 }
 
+/** Pure bounded nudge message delivered to a Lane Leader that settled with no verdict while only its shepherd watcher
+ * is running. The watcher alone cannot wake it for an ordinary settle, so ending the turn again raises a stalled card. */
+export function leaderShepherdNudgeText(lane: Pick<FactoryLane, "id" | "title">, stageId: string, attempt: number): string {
+  return [
+    `[factory] Your run ended while lane ${lane.id} ("${lane.title}") is running at stage "${stageId}", attempt ${attempt}; only its shepherd watcher is running and no verdict was recorded.`,
+    "Continue the shepherd stage or record a verdict with factory_advance, factory_loop_back or factory_escalate.",
+    "Do not end your turn again with only the shepherd watcher running: the next settle raises a Lane stalled card for the operator.",
+  ].join("\n");
+}
+
 /** Pure bounded wake envelope delivered to the Lane Leader after a worker called `factory_node_done`. */
 export function nodeDoneWakeText(
   lane: Pick<FactoryLane, "id" | "title">,
@@ -363,6 +374,11 @@ function collectSubtree(rootId: string, childrenByParent: ReadonlyMap<string, Se
 function hasActiveWatcher(watchersOf: ((id: string) => readonly Pick<Watcher, "state">[]) | undefined, id: string): boolean {
   if (!watchersOf) return false;
   return watchersOf(id).some((w) => ACTIVE_WATCHER_STATES.has(w.state));
+}
+
+function isShepherdStage(lane: Pick<FactoryLane, "pipeline">, stageId: string): boolean {
+  const stage = lane.pipeline.stages.find((each) => each.id === stageId);
+  return stage ? stage.skill === "factory-shepherd" : stageId === "shepherd";
 }
 
 function signalKey(laneId: string, sessionId: string, stageId: string, attempt: number, runToken: string, kind: string): string {
@@ -738,6 +754,23 @@ export class FactoryGuard implements FactoryGuardPort {
         }
       });
     });
+  }
+
+  /** Whether `sessionId` has active descendant work other than watchers (descendant at work by the shared rule, or a
+   * run that has not ended). Used to keep shepherd watcher-only active work from masking a running worker or helper. */
+  #hasActiveDescendantWork(
+    sessionId: string,
+    childrenByParent: ReadonlyMap<string, SessionRecord[]>,
+    doc: FactoryGuardDocument,
+    wedgedCutoffMs?: number,
+  ): boolean {
+    for (const child of collectSubtree(sessionId, childrenByParent)) {
+      const status = this.#deps.statusOf(child.id);
+      if (!sessionAtWork({ sessionId: child.id, status, record: child, doc, now: this.#now().getTime() })) continue;
+      if (wedgedCutoffMs !== undefined && this.#isWedged(child.id, wedgedCutoffMs)) continue;
+      return true;
+    }
+    return false;
   }
 
   /** Whether `sessionId` has any active work below it (descendant at work by the shared rule, or an active watcher). */
@@ -1287,8 +1320,15 @@ export class FactoryGuard implements FactoryGuardPort {
       return;
     }
 
-    // 3. Legitimately idle while worker, helper, Arena candidate, or shepherd watcher is running.
-    if (this.#hasActiveWork(leaderId, childrenByParent, doc)) {
+    // 3. Legitimately idle while worker, helper, Arena candidate, or shepherd watcher is running. At the shepherd
+    // stage a running watcher alone is the stage's normal state and cannot wake the leader for a settled turn, so a
+    // leader that ended with no verdict and no open decision still gets its ordinary settle nudge.
+    const activeWork = this.#hasActiveWork(leaderId, childrenByParent, doc);
+    const shepherdWatcherOnly = activeWork &&
+      isShepherdStage(lane, stageId) &&
+      !state.decisions.some((decision) => decision.laneId === lane.id && decision.status === "open") &&
+      !this.#hasActiveDescendantWork(leaderId, childrenByParent, doc);
+    if (activeWork && !shepherdWatcherOnly) {
       await this.#deps.guardStore.update((d) => {
         d.lanes[lane.id] = { ...d.lanes[lane.id], lastActivityAt: nowMs };
       });
@@ -1319,7 +1359,10 @@ export class FactoryGuard implements FactoryGuardPort {
         };
         d.lanes[lane.id] = { ...d.lanes[lane.id], lastActivityAt: nowMs };
       });
-      const delivered = await this.#deps.deliver(leaderId, leaderNudgeText(lane, stageId, attempt)).then(() => true, () => false);
+      const nudge = shepherdWatcherOnly
+        ? leaderShepherdNudgeText(lane, stageId, attempt)
+        : leaderNudgeText(lane, stageId, attempt);
+      const delivered = await this.#deps.deliver(leaderId, nudge).then(() => true, () => false);
       if (delivered) {
         recordDiagnosticEvent({ area: "session", level: "info", action: "factory_guard_nudge", summary: `Nudged idle Factory leader for lane ${lane.id}`, sessionId: leaderId });
         await this.#recordLeaderDelivery(lane.id);
@@ -1353,7 +1396,9 @@ export class FactoryGuard implements FactoryGuardPort {
     await this.#raiseWedgedLeaderCard(
       lane,
       stageId,
-      `Lane "${lane.title}" leader settled twice at stage "${stageId}", attempt ${attempt}, with no active worker or watcher and no verdict recorded.${lastRunError ? `\n\nThe leader's last run ended with: ${lastRunError}` : ""}`,
+      `Lane "${lane.title}" leader settled twice at stage "${stageId}", attempt ${attempt}, ${shepherdWatcherOnly
+        ? "with only its shepherd watcher running"
+        : "with no active worker or watcher"} and no verdict recorded.${lastRunError ? `\n\nThe leader's last run ended with: ${lastRunError}` : ""}`,
     );
   }
 

@@ -91,7 +91,9 @@ repository as a fallback, and no claim says they were attached.
   --body-file <file>`. Read it back with `gh pr view <number>` before quoting its
   state, then record the number and the URL as an artifact.
 - Loop-back: find the pull request this branch already has and **update it** —
-  same branch, new commits, `gh pr edit <number> --body-file <file>`. Never open a
+  same branch, new commits, `gh pr edit <number> --body-file <file>`. The brief
+  names it as `Existing pull request: <url> — update this pull request on the same
+  branch; never open another.`, so never open a
   second pull request for the same lane, and never force-push over a review
   someone already read unless the Leader says the branch was rebuilt.
 

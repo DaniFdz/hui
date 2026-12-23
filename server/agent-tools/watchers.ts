@@ -24,10 +24,12 @@
  * it learns the wait is over. A stop ends a keep-running watcher whose process is
  * gone with no exit status even inside the settle window that still reads
  * running, so nothing relaunches it when its retry falls due; a stop that races
- * a recorded exit keeps that outcome. An optional `onSettled(watcher, sessionId)`
- * callback is told once per settle beside that announcement (never for a running
- * watcher, never twice for one settle). An oversized log is trimmed in place on
- * a poll. */
+ * a recorded exit keeps that outcome. An optional `beforeReport(watcher, sessionId)`
+ * callback runs once per settle before the settle is announced to its conversation
+ * (the same guards as the announcement; a failure is ignored so delivery still
+ * happens), and an optional `onSettled(watcher, sessionId)` callback is told once per
+ * settle beside that announcement (never for a running watcher, never twice for one
+ * settle). An oversized log is trimmed in place on a poll. */
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
@@ -155,6 +157,9 @@ export type WatcherServiceOptions = {
   sessions?: WatcherSessions;
   /** Test seam: the conversation registry, to name the session to wake. */
   readRegistry?: typeof readRegistry;
+  /** Awaited once per settle before the settle's event is delivered to the watcher's conversation, with the same
+   * guards as that delivery. A failure is ignored so the conversation is still told. */
+  beforeReport?: (watcher: Watcher, sessionId: string) => void | Promise<void>;
   /** Called once when a watcher settles (`done`, `failed` or `dead`), beside the conversation's own event: the
    * gateway's hook for what a settled wait means. Never called for a running watcher, and a failure is ignored. */
   onSettled?: (watcher: Watcher, sessionId: string) => void | Promise<void>;
@@ -458,8 +463,11 @@ export class WatcherService {
   readonly #ownsProcess: (pid: number, startedAtMs: number, script: string) => Promise<boolean | undefined>;
   readonly #sessions: WatcherSessions;
   readonly #readRegistry: typeof readRegistry;
+  readonly #beforeReport: ((watcher: Watcher, sessionId: string) => void | Promise<void>) | undefined;
   readonly #onSettled: ((watcher: Watcher, sessionId: string) => void | Promise<void>) | undefined;
   readonly #onTrimSnapshot: (() => void | Promise<void>) | undefined;
+  /** Watchers whose settle was prepared by `beforeReport`, by watcher id and the settle key: one call per settle. */
+  #prepared = new Map<string, string>();
   /** Watchers whose settle was handed to `onSettled`, by watcher id and the settle it fired for: one call per settle. */
   #settled = new Map<string, string>();
   #retries = new Map<string, WatcherRetry>();
@@ -491,6 +499,7 @@ export class WatcherService {
     this.#ownsProcess = options.ownsProcess ?? ownsProcess;
     this.#sessions = options.sessions ?? liveSessions;
     this.#readRegistry = options.readRegistry ?? readRegistry;
+    this.#beforeReport = options.beforeReport;
     this.#onSettled = options.onSettled;
     this.#onTrimSnapshot = options.onTrimSnapshot;
   }
@@ -724,6 +733,7 @@ export class WatcherService {
 
   async #relaunch(record: WatcherRecord): Promise<void> {
     await rm(this.#exitPath(record.id), { force: true });
+    this.#prepared.delete(record.id);
     this.#settled.delete(record.id);
     delete record.stoppedAt;
     delete record.reportedAt;
@@ -746,6 +756,7 @@ export class WatcherService {
       this.#records.delete(id);
       this.#views.delete(id);
       this.#versions.delete(id);
+      this.#prepared.delete(id);
       this.#settled.delete(id);
       this.#retries.delete(id);
       await Promise.all([
@@ -785,6 +796,7 @@ export class WatcherService {
         this.#records.delete(record.id);
         this.#views.delete(record.id);
         this.#versions.delete(record.id);
+        this.#prepared.delete(record.id);
         this.#settled.delete(record.id);
         this.#retries.delete(record.id);
         await Promise.all([
@@ -897,6 +909,19 @@ export class WatcherService {
   async #report(record: WatcherRecord, view: Watcher): Promise<void> {
     // A stop in progress must not wake a conversation on its way out.
     if (this.#disposed || record.reportedAt || !REPORTED_STATES.has(view.state) || this.#records.get(record.id) !== record) return;
+    const key = this.#settleKey(view);
+    if (this.#prepared.get(record.id) !== key) {
+      this.#prepared.set(record.id, key);
+      if (this.#beforeReport !== undefined) {
+        try {
+          await this.#beforeReport(view, record.sessionId);
+        } catch {
+          // A preparation failure never suppresses the settle's delivery.
+        }
+      }
+    }
+    // The hook may have taken long enough for the watcher to be removed, stopped or disposed.
+    if (this.#disposed || record.reportedAt || this.#records.get(record.id) !== record) return;
     if (!(await this.#deliver(record.sessionId, formatWatcherEvent(view)))) return;
     record.reportedAt = new Date(this.#now()).toISOString();
     await this.#write().catch(() => undefined);
