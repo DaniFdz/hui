@@ -6722,9 +6722,11 @@ disables PI's per-session `builtin:mcp` in Durable sessions.
   connectors** clears them all. The dialog scrolls its whole card, so its rows and actions
   stay inside its card background.
   Bot chats never show Connectors in `+` and configure connector tools exclusively through
-  **Bot → Tools**. Enabled connectors in `needs-auth` state render a non-model Sign-in
-  card above the composer so authorization URLs never enter model text; a seeded connector
-  that ships off never draws one, so a fresh workspace's composer asks for no sign-in.
+  **Bot → Tools**. A connector's tool call that fails for missing sign-in renders a
+  non-model Sign-in card above the composer for that connector, with its sign-in action,
+  so authorization URLs never enter model text; a connector that is merely signed out — a
+  seeded one, or one enabled in a chat that never called it — draws no card, so an idle
+  chat asks for no sign-in.
 - **Web proof first**: `/connectors` and the composer Connectors menu have no native iOS
   screen yet, so `PAGE-049` is proven on the web and excluded on iOS until the iPhone app
   adds its own Connectors screen.

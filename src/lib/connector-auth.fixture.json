@@ -1,0 +1,15 @@
+{
+  "authError": "Connector \"Datadog\" requires OAuth sign-in. Ask the operator to sign in using the Sign-in card or the Connectors page.",
+  "connector": {
+    "id": "datadog",
+    "name": "Datadog",
+    "tool": "search_logs",
+    "fullName": "mcp__datadog__search_logs"
+  },
+  "hyphenated": {
+    "id": "e2e-oauth-mcp",
+    "name": "OAuth MCP",
+    "tool": "echo",
+    "fullName": "mcp__e2e_oauth_mcp__echo"
+  }
+}

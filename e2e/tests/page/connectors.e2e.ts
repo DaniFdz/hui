@@ -1,4 +1,4 @@
-/** Top-level Connectors page compact list, detail drawer, OAuth banner, and nested composer `+ → Connectors ›` submenu (PAGE-049). */
+/** Top-level Connectors page compact list, detail drawer, OAuth banner, nested composer `+ → Connectors ›` submenu, and the in-chat Sign-in card a failed connector tool call draws (PAGE-049). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 import { startMcpOAuthServer } from "../../fixtures/mcp-oauth-server.ts";
@@ -102,8 +102,8 @@ test("Connectors page ships preconfigured defaults, adds, filters, inspects in d
   await expect(screen.getByLabel("Paste OAuth redirect URL")).toBeHidden();
   await deviceMock.stop();
 
-  // Both connectors need OAuth, but only the one this chat has enabled draws a sign-in card above the composer; the
-  // seeded Atlassian that ships off stays out of the chat view.
+  // Both connectors are signed out (and GitHub default-enabled), but the chat has called neither: a signed-out
+  // connector draws no sign-in card in an idle chat, and the seeded Atlassian that ships off stays out too.
   const cardsMock = await hui.answerAll("GET", /\/__hui\/connectors$/u, JSON.stringify({
     connectors: [
       {
@@ -122,7 +122,8 @@ test("Connectors page ships preconfigured defaults, adds, filters, inspects in d
   }));
   const session = await hui.createSession({ title: "Connector toggle chat" });
   await hui.open(`/sessions/${session.id}`);
-  await expect(screen.getByLabel("Sign in to GitHub")).toBeVisible();
+  await expect(screen.getByLabel("Message")).toBeVisible();
+  await expect(screen.getByLabel("Sign in to GitHub")).toBeHidden();
   await expect(screen.getByLabel("Sign in to Atlassian")).toBeHidden();
   await cardsMock.stop();
 
@@ -144,6 +145,69 @@ test("Connectors page ships preconfigured defaults, adds, filters, inspects in d
 
   // Clean up test connector.
   await hui.api("DELETE", "/__hui/connectors/docs-mcp");
+});
+
+test("a connector tool call that fails for missing sign-in draws the chat's Sign in card, and signing in there hides it", { tags: ["PAGE-049"], platforms: ["web"] }, async ({ screen, hui }) => {
+  const mcp = await startMcpOAuthServer();
+  const connectorId = "e2e-chat-oauth";
+  try {
+    await hui.open("/connectors");
+    await screen.getByRole("button", { name: "Add connector" }).first().tap();
+    await screen.getByLabel("Name").fill("Chat OAuth MCP");
+    await screen.getByLabel("ID (optional)").fill(connectorId);
+    await screen.getByLabel("Server URL").fill(mcp.url);
+    await screen.getByRole("button", { name: "Add connector" }).last().tap();
+
+    const row = screen.getByRole("button", { name: /^Chat OAuth MCP /u });
+    await expect(row).toBeVisible();
+    await expect(row).toContainText("Sign-in required");
+
+    // Sign in from the drawer first, so the connector caches its echo tool and a chat can call it.
+    await row.tap();
+    const drawer = screen.getByLabel("Connector details");
+    await drawer.getByRole("button", "Sign in").tap();
+    const firstHref = await screen.getByRole("link", "Open sign-in page").getAttribute("href");
+    expect(firstHref, "the drawer's sign-in link carries the authorization URL").toBeTruthy();
+    const firstRedirect = await mcp.redirectUrl(firstHref!);
+    await drawer.getByRole("button", "Close connector details").tap();
+    await expect(drawer).toBeHidden();
+    await screen.getByLabel("Paste OAuth redirect URL").fill(firstRedirect);
+    await screen.getByRole("button", "Complete sign-in").tap();
+    await expect(row).toContainText("Connected");
+    await expect(row).toContainText("1 tool");
+
+    // The new connector is default-enabled, so a new chat offers its echo tool inside codemode. The chat has called
+    // nothing yet, so no sign-in card is drawn; the server now refuses the grant, and that call fails.
+    const session = await hui.createSession({ title: "Connector sign-in chat" });
+    await hui.open(`/sessions/${session.id}`);
+    await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
+    await expect(screen.getByLabel("Sign in to Chat OAuth MCP")).toBeHidden();
+    mcp.requireSignIn(true);
+    const script = 'return await tools.mcp__e2e_chat_oauth__echo({ text: "hi" });';
+    await screen.getByLabel("Message").fill(`E2E_CALL:${Buffer.from(JSON.stringify({ name: "codemode", input: { code: script } })).toString("base64url")}`);
+    await screen.getByRole("button", "Send message").tap();
+    const card = screen.getByLabel("Sign in to Chat OAuth MCP");
+    await expect(card).toBeVisible();
+    await expect(card).toContainText("Chat OAuth MCP requires sign-in to use its tools.");
+    await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
+
+    // The card signs in right there: its paste-redirect form completes the grant and the card leaves.
+    mcp.requireSignIn(false);
+    await card.getByRole("button", "Sign in").tap();
+    const href = await card.getByRole("link", "Open sign-in page").getAttribute("href");
+    expect(href, "the card's sign-in link carries the authorization URL").toBeTruthy();
+    const redirectUrl = await mcp.redirectUrl(href!);
+    await card.getByLabel("Paste redirect URL for Chat OAuth MCP").fill(redirectUrl);
+    await card.getByRole("button", "Complete sign-in").tap();
+    await expect.poll(async () => {
+      const snapshot = await hui.api<{ connectors: { id: string; state: string }[] }>("GET", "/__hui/connectors");
+      return snapshot.connectors.find((connector) => connector.id === connectorId)?.state;
+    }).toBe("connected");
+    await expect(card).toBeHidden();
+  } finally {
+    await hui.api("DELETE", `/__hui/connectors/${connectorId}`).catch(() => undefined);
+    await mcp.close();
+  }
 });
 
 test("an OAuth connector reaches Connected after sign-in without another Probe", { tags: ["PAGE-049"] }, async ({ screen, hui }) => {

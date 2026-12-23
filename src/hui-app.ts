@@ -112,7 +112,7 @@ import { subscribeAttentionEvents, type AttentionEvent } from "./api/attention.t
 import { FactoryController } from "./controllers/factory-controller.ts";
 import { ConnectorsController } from "./controllers/connectors-controller.ts";
 import type { ConnectorInput, ConnectorLogin, ConnectorToolExposure, ConnectorView } from "./api/connectors.ts";
-import { connectorStateLabel, connectorStateTone, inheritedConnectorEnabled, nextGroupConnectorOverrides, nextSessionConnectorOverrides } from "./lib/connectors.ts";
+import { connectorAuthFailureIds, connectorStateLabel, connectorStateTone, connectorsNeedRefresh, inheritedConnectorEnabled, nextGroupConnectorOverrides, nextSessionConnectorOverrides, toolRowAuthFailureIds } from "./lib/connectors.ts";
 import { connectorDraftFromView, emptyConnectorDraft, renderConnectorTile, type ConnectorFilter, type ConnectorFormDraft, type ConnectorsPageProps } from "./views/connectors.ts";
 import { renderSettingsToggle } from "./views/settings-toggle.ts";
 import { AutomationController } from "./controllers/automation-controller.ts";
@@ -284,6 +284,8 @@ export class HuiApp extends HuiElement {
       this.composer.adoptSnapshot(snapshot);
       this.suggestions.adoptSnapshot(snapshot.suggestions);
       this.watchers.adoptSnapshot(snapshot.watchers);
+      const connectors = this.embeddedPane ? this.paneConnectors ?? [] : this.connectors.connectors;
+      this.refreshConnectorsAfterAuthFailure(connectorAuthFailureIds(connectors, this.conversation.transcript));
     },
     adoptEvent: (event) => this.adoptRunEvent(event),
     statusChanged: (id, status, interrupted) => this.followConversationStatus(id, status, interrupted),
@@ -546,6 +548,9 @@ export class HuiApp extends HuiElement {
   @property(paneCallback) onPaneConnectorRedirectDraft: ((value: string) => void) | undefined;
   @property(paneCallback) onPaneSubmitConnectorRedirect: ((loginId: string, url: string) => void) | undefined;
   @property(paneCallback) onPaneCancelConnectorOAuth: ((loginId: string) => void) | undefined;
+  /** A pane's chat saw a connector tool call fail for missing sign-in: the shell re-reads the connector list so the
+   * pane's Sign in card turns up with the gateway's `needs-auth` state. */
+  @property(paneCallback) onPaneConnectorRefresh: (() => void) | undefined;
   /** The app's calls (top-level only): the one live session, with a bot's chat or with a plain conversation, on
    * GPT-Live. A bot's call delegates to the bot; a conversation's call delegates to the conversation itself. */
   private readonly voice = new VoiceController(this, {
@@ -2019,6 +2024,15 @@ export class HuiApp extends HuiElement {
 
   private adoptRunEvent(event: RuntimeEvent) {
     if (event.type === "queue_update") this.composer.adoptQueue(event.queue);
+    if (event.type === "tool_end") {
+      const connectors = this.embeddedPane ? this.paneConnectors ?? [] : this.connectors.connectors;
+      this.refreshConnectorsAfterAuthFailure(toolRowAuthFailureIds(connectors, {
+        name: event.name,
+        ...(event.output !== undefined ? { output: event.output } : {}),
+        ...(event.details !== undefined ? { details: event.details } : {}),
+        ...(event.failed !== undefined ? { failed: event.failed } : {}),
+      }));
+    }
     if (event.type !== "notice" && event.type !== "settled" && event.type !== "error") return;
     const next = noteAfterEvent({ note: this.note, noteLevel: this.noteLevel, recoveryNotice: this.recoveryNotice }, event);
     const changed = next.note !== this.note || next.noteLevel !== this.noteLevel || next.recoveryNotice !== this.recoveryNotice;
@@ -2026,6 +2040,17 @@ export class HuiApp extends HuiElement {
     // A settle with nothing to withdraw leaves the note (and the notice it is drawn in) exactly as the operator left it:
     // re-showing it would undo a dismissal, and a new notice event re-shows the same words even when they did not change.
     if (event.type === "notice" || changed) this.showNote(next.note, next.noteLevel);
+  }
+
+  /** A connector tool call that failed for missing sign-in turns the gateway's connector to `needs-auth`; the page
+   * may have read its connector list before that, so re-read it once a failure names a connector whose snapshot does
+   * not show it signed out (a split pane asks the shell, which owns the list). */
+  private refreshConnectorsAfterAuthFailure(ids: readonly string[]): void {
+    if (!ids.length) return;
+    const connectors = this.embeddedPane ? this.paneConnectors ?? [] : this.connectors.connectors;
+    if (!connectorsNeedRefresh(connectors, ids)) return;
+    if (this.embeddedPane) this.onPaneConnectorRefresh?.();
+    else void this.connectors.load(true);
   }
 
   private followConversationStatus(id: string, status: SessionStatus, interrupted: SessionView["interrupted"]) {
@@ -4512,6 +4537,7 @@ export class HuiApp extends HuiElement {
       onConnectorRedirectDraft: (value) => { this.connectorRedirectDraft = value; },
       onSubmitConnectorRedirect: (loginId, url) => void this.submitConnectorRedirect(loginId, url),
       onCancelConnectorOAuth: (loginId) => void this.connectors.cancelOAuth(loginId),
+      onConnectorRefresh: () => void this.connectors.load(true),
       toast: this.toast,
       onClose: controls.close,
       onBrowser: () => this.work.openBrowser(pane),

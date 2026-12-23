@@ -21,7 +21,7 @@ import { unsafeHTML } from "lit/directives/unsafe-html.js";
 import { ref } from "lit/directives/ref.js";
 import { repeat } from "lit/directives/repeat.js";
 import type { ConnectorLogin, ConnectorView } from "../api/connectors.ts";
-import { connectorStateTone, effectiveSessionConnectorEnabled, sessionConnectorsNeedingAuth } from "../lib/connectors.ts";
+import { connectorStateTone, connectorsNeedingSignIn, effectiveSessionConnectorEnabled } from "../lib/connectors.ts";
 import { renderConnectorIconGlyph, resolveConnectorIcon } from "../lib/connector-icons.ts";
 import { renderPaneMoveHandle } from "./pane-move-handle.ts";
 import { renderPowerNotice, type PowerNoticeProps } from "./power-notice.ts";
@@ -2002,11 +2002,12 @@ function renderAttachmentPicker(props: HomeProps, disabled: boolean) {
   </details>`;
 }
 
-/** Non-model in-chat Sign-in card for enabled connectors that require OAuth; authorization URLs never enter model text. */
+/** Non-model in-chat Sign-in card for a connector whose own tool call in this chat failed for missing sign-in;
+ * authorization URLs never enter model text. */
 function renderConnectorAuthCards(props: HomeProps) {
   if (!props.session || !props.connectors?.length || !props.onStartConnectorOAuth) return nothing;
   const isBot = Boolean(props.session.bot || props.bot);
-  const needs = sessionConnectorsNeedingAuth(props.connectors, {
+  const needs = connectorsNeedingSignIn(props.connectors, props.transcript, {
     isBot,
     groupOverrides: isBot ? undefined : sessionGroupOverrides(props),
     sessionOverrides: isBot ? undefined : props.session.connectors,

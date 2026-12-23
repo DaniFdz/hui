@@ -2,7 +2,8 @@
  * Loopback OAuth 2.1 + Streamable HTTP MCP server for connector journeys: challenges with 401 and protected-resource
  * metadata, runs authorization-code/PKCE and dynamic client registration in-process, then serves one `echo` tool.
  * `initializeDelayMs` holds the first authenticated MCP handshake so a connector stays in its loading state long
- * enough for the UI's poll to prove it settles on its own.
+ * enough for the UI's poll to prove it settles on its own. `requireSignIn` swaps the challenge for an
+ * `insufficient_scope` 401 whose grant no refresh can satisfy, so the next tool call needs a fresh sign-in.
  */
 import { createServer, type IncomingMessage, type Server } from "node:http";
 
@@ -10,6 +11,9 @@ export type McpOAuthServer = {
   url: string;
   /** Answers the authorization URL with the loopback callback the connector's OAuth grant expects. */
   redirectUrl: (authorizeUrl: string) => Promise<string>;
+  /** When on, every later MCP request answers 401 with an `insufficient_scope` challenge, as a revoked grant does;
+   * turning it off lets a fresh sign-in connect again. */
+  requireSignIn: (on: boolean) => void;
   close: () => Promise<void>;
 };
 
@@ -27,17 +31,20 @@ function reply(response: import("node:http").ServerResponse, status: number, bod
 export async function startMcpOAuthServer(options: { initializeDelayMs?: number } = {}): Promise<McpOAuthServer> {
   const delayMs = options.initializeDelayMs ?? 0;
   const tokens = new Set<string>();
+  let insufficientScope = false;
   let origin = "";
 
   async function handleMcp(request: IncomingMessage, response: import("node:http").ServerResponse): Promise<void> {
     const authorization = request.headers.authorization;
     const token = authorization?.startsWith("Bearer ") ? authorization.slice("Bearer ".length) : undefined;
-    if (!token || !tokens.has(token)) {
+    if (!token || !tokens.has(token) || insufficientScope) {
       response.writeHead(401, {
         "content-type": "application/json",
-        "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
+        "www-authenticate": insufficientScope
+          ? `Bearer error="insufficient_scope", resource_metadata="${origin}/.well-known/oauth-protected-resource"`
+          : `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
       });
-      response.end(JSON.stringify({ error: "unauthorized" }));
+      response.end(JSON.stringify({ error: insufficientScope ? "insufficient_scope" : "unauthorized" }));
       return;
     }
     if (request.method === "GET") {
@@ -114,6 +121,9 @@ export async function startMcpOAuthServer(options: { initializeDelayMs?: number 
 
   return {
     url: `${origin}/mcp`,
+    requireSignIn(on: boolean): void {
+      insufficientScope = on;
+    },
     async redirectUrl(authorizeUrl: string): Promise<string> {
       const authorize = new URL(authorizeUrl);
       if (authorize.origin !== origin || authorize.pathname !== "/authorize") {

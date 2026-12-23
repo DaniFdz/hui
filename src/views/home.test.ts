@@ -42,19 +42,32 @@ test("the open chat draws the sleep notice in flow between its header and its tr
   assert.doesNotMatch(await renderWorkerSession("idle"), /Sleep prevention/u, "a chat handed no notice draws none");
 });
 
-test("the composer's sign-in card names only a connector the chat has enabled, never a seeded one that ships off", async () => {
+test("the composer's sign-in card waits for a failed connector tool call, and names only a connector the chat has enabled", async () => {
   const atlassian = {
     id: "atlassian", name: "Atlassian", transport: "http", url: "https://mcp.atlassian.com/v2/mcp",
     secretHeaders: [], secretEnv: [], defaultEnabled: false, exposure: "codemode", toolExposure: {},
-    timeout: 60, state: "needs-auth", authenticated: false, hasResources: false, tools: [],
+    timeout: 60, state: "needs-auth", authenticated: false, hasResources: false,
+    tools: [{ name: "get_page", fullName: "mcp__atlassian__get_page", exposure: "codemode" }],
     createdAt: "2026-12-14T00:00:00.000Z", updatedAt: "2026-12-14T00:00:00.000Z",
   };
-  const off = await renderWorkerSession("idle", { connectors: [atlassian], onStartConnectorOAuth: () => {} });
-  assert.doesNotMatch(off, /chat-connector-auth/u, "a seeded connector that ships off draws no sign-in card above the composer");
+  const idle = await renderWorkerSession("idle", { connectors: [{ ...atlassian, defaultEnabled: true }], onStartConnectorOAuth: () => {} });
+  assert.doesNotMatch(idle, /chat-connector-auth/u, "a signed-out connector the chat never called draws no sign-in card above the composer");
 
-  const on = await renderWorkerSession("idle", { connectors: [{ ...atlassian, defaultEnabled: true }], onStartConnectorOAuth: () => {} });
-  assert.match(on, /<div class="chat-connector-auth" role="region" aria-label=Sign in to Atlassian>/u, "an enabled connector needing OAuth still signs in from the chat");
+  const failed = {
+    kind: "tool", id: "t1", name: "mcp__atlassian__get_page", status: "failed", failed: true,
+    output: `Connector "Atlassian" requires OAuth sign-in. Ask the operator to sign in using the Sign-in card or the Connectors page.`,
+  };
+  const off = await renderWorkerSession("idle", { connectors: [atlassian], transcript: [failed], onStartConnectorOAuth: () => {} });
+  assert.doesNotMatch(off, /chat-connector-auth/u, "a seeded connector that ships off draws no sign-in card even after its failed call");
+
+  const on = await renderWorkerSession("idle", { connectors: [{ ...atlassian, defaultEnabled: true }], transcript: [failed], onStartConnectorOAuth: () => {} });
+  assert.match(on, /<div class="chat-connector-auth" role="region" aria-label=Sign in to Atlassian>/u, "a failed call brings the card above the composer");
   assert.match(on, /<strong>Atlassian<\/strong> requires sign-in to use its tools\./u);
+
+  const signedIn = await renderWorkerSession("idle", {
+    connectors: [{ ...atlassian, defaultEnabled: true, state: "connected" }], transcript: [failed], onStartConnectorOAuth: () => {},
+  });
+  assert.doesNotMatch(signedIn, /chat-connector-auth/u, "a connector signed in since the failed call hides the card");
 });
 
 const ADA = { id: "bot-ada", handle: "ada", name: "Ada", avatar: { emoji: "🦊" } };
