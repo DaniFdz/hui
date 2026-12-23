@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { mkdtemp, mkdir, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "vitest";
@@ -247,6 +247,42 @@ test("refuses workspace creation outside a Git repository", async () => {
     () => createSessionWorktree({ sourceDirectory: directory, title: "Task", branchPrefix: "feature/", root: join(directory, "worktrees") }),
     /requires a Git repository/,
   );
+});
+
+test("a Git command past its timeout kills its process group and answers non-zero naming the timeout", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "hui-git-timeout-"));
+  const bin = join(dir, "bin");
+  const pidFile = join(dir, "descendant.pid");
+  await mkdir(bin, { recursive: true });
+  const fakeGit = join(bin, "git");
+  await writeFile(fakeGit, "#!/bin/sh\nsleep 30 &\npid=$!\nprintf '%s\\n' \"$pid\" > \"$HUI_TEST_PID_FILE\"\nwait\n", "utf8");
+  await chmod(fakeGit, 0o755);
+  try {
+    const result = await runGit(dir, ["status"], undefined, {
+      timeoutMs: 250,
+      env: {
+        PATH: `${bin}:${process.env["PATH"] ?? ""}`,
+        HUI_TEST_PID_FILE: pidFile,
+      },
+    });
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /timed out after 250ms/u);
+    const pid = Number.parseInt((await readFile(pidFile, "utf8")).trim(), 10);
+    assert.ok(Number.isFinite(pid) && pid > 0, "the fake git recorded its backgrounded descendant");
+    let gone = false;
+    for (let attempt = 0; attempt < 200 && !gone; attempt += 1) {
+      try {
+        process.kill(pid, 0);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      } catch (error) {
+        assert.equal((error as NodeJS.ErrnoException).code, "ESRCH");
+        gone = true;
+      }
+    }
+    assert.equal(gone, true, "the backgrounded descendant was killed with git's process group");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 const fixture: { input: WorktreeRow; expected: boolean }[] = JSON.parse(readFileSync(new URL("./worktrees.fixture.json", import.meta.url), "utf8"));

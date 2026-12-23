@@ -223,6 +223,33 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "FACTORY-018",
+    title: "Refuse a New Agent Lane launch whose pipeline names a missing node skill",
+    behaviour: "A New Agent Lane launch whose resolved repository pipeline (`<repo>/.hui/factory.yaml`) names a stage node skill that resolves to no skill file is refused in the modal: submitting Folder and Prompt leaves the modal open and shows `factory-new-lane-error` with the gateway's 400 `pipeline-invalid` sentence naming the pipeline file, the stage's `skill` field and id, and the missing skill, and no lane is created.",
+    spec: ["SPEC.md#behaviour", "docs/api.md#post-__huifactorylanes"],
+    surfaces: ["page:factory", "route:POST /__hui/factory/lanes"],
+    web: "required",
+    phone: "required",
+  },
+  {
+    id: "FACTORY-019",
+    title: "Note a lane whose base branch could not be fetched in its artifacts",
+    behaviour: "A New Agent Lane launch whose base ref cannot be fetched still starts from the local ref and closes the modal; opening `/factory?lane=<id>` draws `factory-lane-artifacts` with a tile titled `Base branch could not be fetched`, and selecting it opens the artifact viewer naming the base ref, remote, branch, fetch failure, local short commit and the commit's age at launch.",
+    spec: ["SPEC.md#behaviour", "docs/api.md#post-__huifactorylanes"],
+    surfaces: ["page:factory", "route:POST /__hui/factory/lanes", "route:GET /__hui/factory/lanes/:id"],
+    web: "required",
+    phone: "required",
+  },
+  {
+    id: "FACTORY-020",
+    title: "Note a lane whose local base branch is behind its upstream in its artifacts",
+    behaviour: "A New Agent Lane launch cut from a diverged local base branch whose upstream is fetched still starts from the local branch without moving it and closes the modal; opening `/factory?lane=<id>` draws `factory-lane-artifacts` with a tile titled `Base branch is behind its upstream`, and selecting it opens the artifact viewer naming the local branch, its upstream, how many commits it is behind, the local short commit and the commit's age at launch, and that the local branch was not moved.",
+    spec: ["SPEC.md#behaviour", "docs/api.md#post-__huifactorylanes"],
+    surfaces: ["page:factory", "route:POST /__hui/factory/lanes", "route:GET /__hui/factory/lanes/:id"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;

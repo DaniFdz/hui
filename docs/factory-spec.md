@@ -143,7 +143,13 @@ lane's leader model owns only what needs a model.
   `reads` paths, or a path that is not a non-empty string of at most 500 characters. **A stage with no `route` is
   legal**: the pipeline file is accepted and the lane leader lets the node inherit the leader's own model, the way
   `sessions_spawn` does for an omitted route. `arena` and `fanout` are hints, never gates: no value of either
-  refuses a pipeline or an advance.
+  refuses a pipeline or an advance. **A stage whose `skill` resolves to nothing refuses the launch before a lane
+  exists**: after resolving the pipeline and before any worker is selected, worktree cut, spec written or lane
+  recorded, the engine resolves every stage's skill through the node-skill layers; any missing skill throws
+  `PipelineValidationError` (400 `pipeline-invalid`) naming the pipeline file (or the built-in/override label),
+  `stages[i].skill`, the stage id and skill of every missing stage in one message, and no lane, worktree or leader
+  conversation is created. A skill that disappears after launch still falls back to the missing-skill placeholder
+  when a later brief is composed, without failing the committed transition.
 - **Ordered transitions.** Only the lane's current stage may complete, and only forward to the next node or
   back along its own `loop_to` arc. Any other transition is refused (`verdict_not_allowed`), so a confused
   leader cannot skip `verify` or jump a review.
@@ -1025,7 +1031,23 @@ pools:
   when the lane is cut from the group's own directory, else the repository's remote default branch
   (`origin/<default>` for the branch `refs/remotes/origin/HEAD` advertises while that ref resolves, keeping the lane
   off the shared checkout's possibly stale local `main`; a repository that advertises no remote default, or one that
-  no longer resolves, falls back to a local `main`/`master`, the current branch or `HEAD`). Every stage's subagents
+  no longer resolves, falls back to a local `main`/`master`, the current branch or `HEAD`). A base ref that names an
+  existing local branch (`refs/heads/<baseRef>`) is decided first, so a local branch called `origin/feature` stays
+  local. A local branch with no configured remote-tracking upstream — none, a local branch, a tag or a commit — and a
+  base ref that is a tag or a commit are cut exactly as named and never fetched. A local branch that tracks a
+  configured remote branch fetches that upstream the same way and is never moved: with no commits of its own (equal
+  to or behind its upstream) the lane is cut from the fetched upstream ref (`origin/<branch>`) so it starts at the
+  remote tip, while one that carries its own commits is cut from the local branch as asked and, when it is also behind
+  its upstream, records a `Base branch is behind its upstream` lane note naming the local branch, upstream, behind
+  commit count, local short commit and age at launch. A base ref that is one of the repository's remote-tracking refs
+  (`origin/<default>`, a named remote branch such as `origin/release`, or `refs/remotes/<remote>/<branch>`) is
+  fetched from its configured remote into that remote-tracking ref (`git fetch --quiet --no-tags -- <remote>
+  +refs/heads/<branch>:refs/remotes/<remote>/<branch>`), bounded to 30 seconds, non-interactive
+  (`GIT_TERMINAL_PROMPT=0`) and serialized per real common git dir so every linked worktree shares one queue and
+  concurrent lane starts never race Git's ref/FETCH locks. A fetch that fails still cuts the lane from the local ref
+  when that local ref resolves — otherwise the unresolvable base refuses the launch as before — and records a
+  `Base branch could not be fetched` lane note naming the base ref, remote, branch, failure, local short commit and
+  how old that commit is at launch (days/hours/minutes, clamped to zero). Every stage's subagents
   work in that one checkout, so a lane leaves one worktree and one branch behind, never one per stage.
 - **`worktree: false`** runs every stage in the group's directory, on its branch. The Lane Detail says so
   plainly, because two lanes in that mode share a checkout.

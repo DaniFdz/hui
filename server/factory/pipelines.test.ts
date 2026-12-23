@@ -14,6 +14,7 @@ import {
   parsePipelineYaml,
   pipelineToYaml,
   resolvePipeline,
+  resolvePipelineWithSource,
   validatePipeline,
 } from "./pipelines.ts";
 import type { FactoryPipeline } from "./pipelines.ts";
@@ -316,6 +317,50 @@ test("an inline override patches the chosen pipeline and is validated like a fil
       () => resolvePipeline({ configDir, override: { stages: [{ id: "verify", skill: "factory-verify", maxRetries: 3, route: "ghost" }] }, routeNames: ["planner"] }),
       /unknown route "ghost"/u,
     );
+  } finally {
+    await cleanup();
+  }
+});
+
+test("the source-aware resolver names the user file, repository file, override and built-in without changing payloads", async () => {
+  const { configDir, repoDir, cleanup } = await workspace();
+  try {
+    const userFile = join(configDir, "pipelines", "quick.yaml");
+    await writeFile(userFile, [
+      "name: quick",
+      "stages:",
+      "  - id: implement",
+      "    skill: factory-implement",
+      "",
+    ].join("\n"));
+    const repoFile = join(repoDir, ".hui", "factory.yaml");
+    await mkdir(join(repoDir, ".hui"), { recursive: true });
+    await writeFile(repoFile, [
+      "name: repo-flow",
+      "stages:",
+      "  - id: plan",
+      "    skill: factory-plan",
+      "",
+    ].join("\n"));
+
+    const listed = await listPipelines({ configDir, repoDir });
+    assert.equal(listed.find((entry) => entry.source === "builtin")?.file, undefined, "the built-in carries no file");
+    assert.equal(listed.find((entry) => entry.pipeline.name === "quick")?.file, userFile);
+    assert.equal(listed.find((entry) => entry.pipeline.name === "repo-flow")?.file, repoFile);
+
+    const builtin = await resolvePipelineWithSource({ configDir });
+    assert.equal(builtin.pipeline.name, DEFAULT_PIPELINE_NAME);
+    assert.equal(builtin.source, `built-in pipeline ${DEFAULT_PIPELINE_NAME}`);
+    const user = await resolvePipelineWithSource({ configDir, name: "quick" });
+    assert.equal(user.source, userFile);
+    const repo = await resolvePipelineWithSource({ configDir, repoDir, name: "repo-flow" });
+    assert.equal(repo.source, repoFile);
+    assert.equal(repo.pipeline.name, "repo-flow");
+    const inline = await resolvePipelineWithSource({ configDir, override: { description: "Patched." } });
+    assert.equal(inline.source, `pipeline override for ${DEFAULT_PIPELINE_NAME}`);
+    assert.equal(inline.pipeline.description, "Patched.");
+    // The older resolver still answers the pipeline alone.
+    assert.equal((await resolvePipeline({ configDir, name: "quick" })).name, "quick");
   } finally {
     await cleanup();
   }

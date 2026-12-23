@@ -1,7 +1,8 @@
 /**
  * Git checkout handling for new sessions: listing branches for the checkout picker, switching the selected
  * checkout, and creating an isolated worktree on a fresh prefixed branch under HUI's worktrees directory. Git
- * enforces safety, so HUI never forces, stashes or fetches, and a created worktree comes with a rollback the
+ * enforces safety, so creating a worktree here never forces, stashes or fetches (Factory fetches a remote-tracking
+ * base before cutting a lane in `server/factory/worktrees.ts`), and a created worktree comes with a rollback the
  * caller runs if the session is never registered. Also decides which worktrees cleanup may remove and which
  * removal risks the user acknowledged. Removing a worktree deletes its branch with the checkout unless the caller
  * asks to `keepBranch`: a lane that opened no pull request removes only its checkout and keeps its local branch.
@@ -10,6 +11,7 @@ import { createHash } from "node:crypto";
 import { mkdir, realpath, stat } from "node:fs/promises";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 
 import { WORKTREES_DIR } from "../paths.ts";
 import type { WorktreeProgress } from "../api/sessions.ts";
@@ -21,10 +23,16 @@ export type { GitCheckoutInfo } from "../api/local-paths.ts";
 export { worktreeSlug };
 
 export type GitResult = { code: number; stdout: string; stderr: string };
+/** Per-command limits a caller may pass to a `GitRunner`: a shorter deadline than the default, and extra env. */
+export type GitRunOptions = {
+  timeoutMs?: number;
+  env?: Record<string, string>;
+};
 export type GitRunner = (
   cwd: string,
   args: readonly string[],
   onProgress?: (progress: WorktreeProgress) => void,
+  options?: GitRunOptions,
 ) => Promise<GitResult>;
 
 export type CreatedSessionWorktree = {
@@ -37,6 +45,8 @@ export type CreatedSessionWorktree = {
 const MAX_GIT_OUTPUT = 1_000_000;
 /** Large monorepos and corporate checkout filters can take several minutes. */
 const GIT_TIMEOUT_MS = 30 * 60_000;
+/** How long a timed-out command waits for its killed process group to close its pipes before answering anyway. */
+const TIMEOUT_CLOSE_GRACE_MS = 5_000;
 
 export class WorktreeInputError extends Error {}
 
@@ -122,25 +132,72 @@ export function parseGitWorktreeProgress(output: string): WorktreeProgress | und
   return progress;
 }
 
-export const runGit: GitRunner = (cwd, args, onProgress) => new Promise((resolveResult, reject) => {
+/** Kills a spawned git and every process in its group, so helpers it started (`ssh`, a credential manager, a
+ * backgrounded wrapper) die with it; falls back to the child alone when the group is already gone or the platform
+ * cannot signal a negative pid. */
+function killProcessGroup(child: ChildProcess): void {
+  if (child.pid !== undefined) {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+      return;
+    } catch {
+      // The group may already be gone, or negative pids may be unsupported here; kill the child itself instead.
+    }
+  }
+  try {
+    child.kill("SIGKILL");
+  } catch {
+    // Already gone.
+  }
+}
+
+export const runGit: GitRunner = (cwd, args, onProgress, options = {}) => new Promise((resolveResult, reject) => {
+  const timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
   const child = spawn("git", args, {
     cwd,
     stdio: ["ignore", "pipe", "pipe"],
-    ...(onProgress ? {
-      env: {
-        ...process.env,
+    // Its own process group, so a timeout kills git together with everything it spawned, not only the direct child.
+    detached: true,
+    env: {
+      ...process.env,
+      ...(onProgress ? {
         GIT_PROGRESS_DELAY: "0",
         LANG: "C",
         LC_ALL: "C",
-      },
-    } : {}),
+      } : {}),
+      ...options.env,
+    },
   });
   let stdout = "";
   let stderr = "";
   let progressTail = "";
   let lastProgress = "";
-  const timeout = setTimeout(() => child.kill("SIGKILL"), GIT_TIMEOUT_MS);
-  const append = (current: string, chunk: Buffer) => `${current}${chunk.toString("utf8")}`.slice(-MAX_GIT_OUTPUT);
+  let settled = false;
+  let timedOut = false;
+  let closeGrace: ReturnType<typeof setTimeout> | undefined;
+  const append = (current: string, chunk: Buffer | string) =>
+    `${current}${typeof chunk === "string" ? chunk : chunk.toString("utf8")}`.slice(-MAX_GIT_OUTPUT);
+  const settle = (action: () => void) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timeout);
+    if (closeGrace !== undefined) clearTimeout(closeGrace);
+    action();
+  };
+  const finish = (code: number) => settle(() => resolveResult({ code, stdout, stderr }));
+  const timeout = setTimeout(() => {
+    if (settled) return;
+    timedOut = true;
+    stderr = append(stderr, `\ngit ${args[0] ?? ""} timed out after ${timeoutMs}ms\n`);
+    killProcessGroup(child);
+    // Resolve after `close`, so the killed descendants are gone and their output is drained; a group that holds the
+    // pipes open regardless cannot hang the caller forever.
+    closeGrace = setTimeout(() => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+      finish(124);
+    }, TIMEOUT_CLOSE_GRACE_MS);
+  }, timeoutMs);
   child.stdout.on("data", (chunk: Buffer) => { stdout = append(stdout, chunk); });
   child.stderr.on("data", (chunk: Buffer) => {
     stderr = append(stderr, chunk);
@@ -155,12 +212,10 @@ export const runGit: GitRunner = (cwd, args, onProgress) => new Promise((resolve
     onProgress(progress);
   });
   child.once("error", (error) => {
-    clearTimeout(timeout);
-    reject(error);
+    settle(() => reject(error));
   });
   child.once("close", (code) => {
-    clearTimeout(timeout);
-    resolveResult({ code: code ?? 1, stdout, stderr });
+    finish(timedOut ? 124 : code ?? 1);
   });
 });
 

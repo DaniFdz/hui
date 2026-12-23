@@ -2138,7 +2138,23 @@ wait is not counted in its `durationMs`, and its retry enters the stage's next a
 
 **Worktrees.** A lane whose pipeline has `worktree: true` gets its own git checkout on a `factory/` branch off the
 requested repository, created with the same rollback contract a new session's worktree has: the rollback removes the
-checkout and branch when the lane's state write fails. Closing a lane inspects the checkout first: uncommitted changes
+checkout and branch when the lane's state write fails. A base ref that names an existing local branch
+(`refs/heads/<baseRef>`) is decided first, so a local branch called `origin/feature` stays local: with no configured
+remote-tracking upstream (none, a local branch, a tag or a commit) it is cut as named and never fetched, as are tag
+and commit bases. A local branch that tracks a configured remote branch fetches that upstream before the checkout and
+is never moved: with no commits of its own (equal to or behind its upstream) the lane is cut from the fetched
+upstream ref (`origin/<branch>`) so it starts at the remote tip, while one that carries its own commits is cut from
+the local branch as asked and, when also behind its upstream, records a `Base branch is behind its upstream` lane note
+naming the local branch, upstream, behind commit count, local short commit and age at launch. A base ref that names a
+configured remote-tracking ref (`origin/<default>`, a named remote branch such as `origin/release`, or
+`refs/remotes/<remote>/<branch>`) is fetched from that remote into its remote-tracking ref, bounded to 30 seconds,
+non-interactive (`GIT_TERMINAL_PROMPT=0`) and serialized per real common git dir so every linked worktree shares one
+queue, so concurrent lane starts never race Git's ref/FETCH locks and a lane starts at the remote tip even from a stale
+shared checkout. A fetch that fails still cuts the lane from the local ref when that local ref resolves — otherwise
+the unresolvable base refuses the launch as before — and records a `Base branch could not be fetched` note naming the
+base ref, remote, branch, failure, local short commit and the commit's age at launch (days/hours/minutes, clamped to
+zero). Closing a
+lane inspects the checkout first: uncommitted changes
 (`dirty`) or commits no remote has (`unpushed`, which is every commit in a repository with no remote) refuse the close
 with 409 and the risks, without touching the lane or the checkout, unless `force: true` is sent. The close itself is
 committed before anything is removed, so a refused or failed store write can never lose a checkout. A checkout whose
@@ -2206,20 +2222,37 @@ of the conversation stops drawing it. A start the gateway refuses removes nothin
 card that is already gone by the time the lane runs (dismissed meanwhile, or started elsewhere) never fails the
 request: the lane is running and the answer says nothing about the card.
 
-The pipeline resolves from the built-in, user files and the repository's `.hui/factory.yaml`, a worker is selected
-from the pool (or validated when the request names one, which still requires the named pool to exist), and a
-`worktree: true` pipeline checks out a worktree unless `worktree: false` is sent. That checkout is cut from the
-request's `baseRef` when it names one, else from the group's stored `baseRef` when the group stored one and the lane
-is cut from the group's own directory (a group's Git choices describe its own directory, as `groupSessionDefaults`
-applies them), else from the repository's remote default branch — `origin/<default>` for the branch
-`refs/remotes/origin/HEAD` advertises while that ref resolves, which keeps the lane off the shared checkout's
-possibly stale local `main`; a repository that advertises no remote default, or advertises one that no longer
-resolves (a remote default branch deleted or renamed and pruned), falls back to a local `main`/`master`, the current
-branch or `HEAD`. Answers `{ lane, decisions: [],
+The pipeline resolves from the built-in, user files and the repository's `.hui/factory.yaml`. Every stage's `skill`
+resolves through the node-skill layers before any worker is selected, worktree cut, spec written or lane recorded; a
+stage whose skill resolves to nothing refuses the lane with 400 `pipeline-invalid` naming the pipeline file (or the
+built-in/override label), `stages[i].skill`, the stage id and the skill — every missing stage in one message — and no
+lane, worktree or leader conversation exists. Then a worker is selected from the pool (or validated when the request
+names one, which still requires the named pool to exist), and a `worktree: true` pipeline checks out a worktree unless
+`worktree: false` is sent. That checkout is cut from the request's `baseRef` when it names one, else from the group's
+stored `baseRef` when the group stored one and the lane is cut from the group's own directory (a group's Git choices
+describe its own directory, as `groupSessionDefaults` applies them), else from the repository's remote default branch
+— `origin/<default>` for the branch `refs/remotes/origin/HEAD` advertises while that ref resolves, which keeps the
+lane off the shared checkout's possibly stale local `main`; a repository that advertises no remote default, or
+advertises one that no longer resolves (a remote default branch deleted or renamed and pruned), falls back to a local
+`main`/`master`, the current branch or `HEAD`. A chosen base ref that names an existing local branch
+(`refs/heads/<baseRef>`) is decided first: with no configured remote-tracking upstream (none, a local branch, a tag or
+a commit) the lane is cut from it and nothing is fetched, as for a tag or commit base; when it tracks a configured
+remote branch that upstream is fetched just before the checkout and the local branch is never moved — cut from the
+fetched upstream ref when the local branch has no commits of its own (equal to or behind), else from the local branch,
+recording a `Base branch is behind its upstream` lane note (local branch, upstream, behind commit count, local short
+commit and age at launch) when it is also behind. When the chosen base ref is a configured remote-tracking ref (the
+default `origin/<default>`, a named remote branch such as `origin/release`, or `refs/remotes/<remote>/<branch>`) it
+is fetched from that remote into its remote-tracking ref just before the checkout is cut, non-interactively and
+bounded to 30 seconds. A fetch that fails still starts the lane from the local ref when it resolves — otherwise the
+unresolvable base refuses the launch as before — and records a `Base branch could not be fetched` lane note naming the
+base ref, remote, branch, fetch failure, local short commit and the commit's age at launch (days/hours/minutes,
+clamped to zero).
+Answers `{ lane, decisions: [],
 artifacts: [], draft? }` with the lane's full detail, and `draft` only when the request named one. 400 for a refused
 body (including a non-string or blank `cwd` or `prompt`, and a `draftId` over 200 characters), an invalid pipeline
-name, an unreadable repository or a worktree that cannot be made; 404 for an unknown draft; 409 for a draft that is not
-pending; 503 when the pool is unknown or no worker can take the lane.
+name, a pipeline stage whose node skill does not resolve, an unreadable repository or a worktree that cannot be made;
+404 for an unknown draft; 409 for a draft that is not pending; 503 when the pool is unknown or no worker can take the
+lane.
 
 ### `POST /__hui/factory/lanes/:id/pause`
 
