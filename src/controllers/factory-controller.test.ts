@@ -454,6 +454,41 @@ test("a resend of the same answer reuses its request id, a different answer gets
   await other;
 });
 
+test("answering with the keepalive option forwards it and keeps the same request id for the same answer", async () => {
+  const h = harness();
+  const answering = h.controller.answerDecision("d1", { optionId: "approve" }, { keepalive: true });
+  assert.equal(h.answer.calls.length, 1);
+  const first = arg<FactoryAnswerDecisionRequest>(h.answer.calls[0]!, 1);
+  assert.deepEqual(arg<{ keepalive?: boolean } | undefined>(h.answer.calls[0]!, 2), { keepalive: true });
+  h.answer.calls[0]!.reject(new Error("Could not deliver the answer."));
+  await answering;
+
+  const retry = h.controller.answerDecision("d1", { optionId: "approve" });
+  assert.equal(h.answer.calls.length, 2);
+  assert.equal(arg<FactoryAnswerDecisionRequest>(h.answer.calls[1]!, 1).requestId, first.requestId, "a normal retry resends the keepalive answer's request id");
+  assert.equal(arg<{ keepalive?: boolean } | undefined>(h.answer.calls[1]!, 2), undefined, "a normal answer forwards no keepalive option");
+  h.answer.calls[1]!.resolve({ decision: card("d1", "l1", { status: "answered" }), lane: lane("l1") });
+  await retry;
+});
+
+test("a keepalive flush answers even once the page is gone, while an ordinary answer stays gated", async () => {
+  const h = harness();
+  h.flags.shown = false;
+  await h.controller.answerDecision("d1", { optionId: "approve" });
+  assert.equal(h.answer.calls.length, 0, "an ordinary answer on a hidden page asks the gateway nothing");
+
+  const flushed = h.controller.answerDecision("d1", { optionId: "approve" }, { keepalive: true });
+  assert.equal(h.answer.calls.length, 1, "the teardown flush still forwards the pending answer");
+  assert.deepEqual(arg<{ keepalive?: boolean } | undefined>(h.answer.calls[0]!, 2), { keepalive: true });
+  await h.controller.answerDecision("d1", { optionId: "approve" }, { keepalive: true });
+  assert.equal(h.answer.calls.length, 1, "busyDecisionIds still guards a second keepalive flush");
+
+  h.answer.calls[0]!.resolve({ decision: card("d1", "l1", { status: "answered" }), lane: lane("l1") });
+  await flushed;
+  assert.equal(h.controller.busyDecisionIds.size, 0);
+  assert.equal(h.controller.decisions[0]?.status, "answered", "the flushed answer still merges its card");
+});
+
 test("the lane in front is read again when the snapshot's revision moved, and a slower answer for a lane left is dropped", async () => {
   const h = harness();
   h.controller.refresh();
@@ -735,6 +770,191 @@ test("taking over a worker names its session, and the lane's detail reads its li
   await flush();
   assert.deepEqual(h.controller.laneWorkers, []);
   assert.equal(h.controller.laneError, "");
+});
+
+test("a worker a leader spawns appears on the next poll, without the lane's detail being read again", async () => {
+  const h = harness();
+  h.controller.refresh();
+  h.state.calls[0]!.resolve(snapshot(1, { lanes: [laneSummary("l1")] }));
+  await flush();
+  h.controller.selectLane("l1");
+  h.laneRead.calls[0]!.resolve({ lane: lane("l1"), decisions: [], artifacts: [] });
+  await flush();
+  assert.equal(h.laneRead.calls.length, 1);
+  h.laneWorkers.calls[0]!.resolve({ workers: [] });
+  await flush();
+  assert.deepEqual(h.controller.laneWorkers, []);
+
+  // The leader spawns a worker and nothing else moves: the ledger revision is the one the last poll already read.
+  h.controller.refresh();
+  h.state.calls[1]!.resolve(snapshot(1, { lanes: [laneSummary("l1")] }));
+  await flush();
+  assert.equal(h.laneRead.calls.length, 1, "an unmoved revision reads no lane detail again");
+  assert.equal(h.laneWorkers.calls.length, 2, "the worker sessions are read with the poll");
+  assert.deepEqual(arg<string>(h.laneWorkers.calls[1]!, 0), "l1");
+  h.laneWorkers.calls[1]!.resolve({ workers: [{ id: "w-late", title: "Audit the retry path", status: "running", updatedAt: NOW }] });
+  await flush();
+  assert.deepEqual(h.controller.laneWorkers.map(({ id }) => id), ["w-late"], "the worker row appears without a reload");
+
+  // The same workers on the next poll are assigned to nothing and redraw nothing.
+  const redraws = h.host.updates;
+  h.controller.refresh();
+  h.state.calls[2]!.resolve(snapshot(1, { lanes: [laneSummary("l1")] }));
+  await flush();
+  h.laneWorkers.calls[2]!.resolve({ workers: [{ id: "w-late", title: "Audit the retry path", status: "running", updatedAt: NOW }] });
+  await flush();
+  assert.equal(h.host.updates, redraws, "a poll that answered the workers already drawn redraws nothing");
+
+  // A workers read that fails keeps the row already drawn, and leaves the lane's own detail alone.
+  h.controller.refresh();
+  h.state.calls[3]!.resolve(snapshot(1, { lanes: [laneSummary("l1")] }));
+  await flush();
+  h.laneWorkers.calls[3]!.reject(new Error("workers unavailable"));
+  await flush();
+  assert.deepEqual(h.controller.laneWorkers.map(({ id }) => id), ["w-late"], "a failed worker read keeps the rows last known");
+  assert.equal(h.controller.laneError, "");
+
+  // An answer that arrives for a lane the operator left names nothing on the lane in front.
+  h.controller.refresh();
+  h.state.calls[4]!.resolve(snapshot(1, { lanes: [laneSummary("l1")] }));
+  await flush();
+  h.controller.selectLane(null);
+  h.laneWorkers.calls[4]!.resolve({ workers: [{ id: "w-stale", title: "Stale read", status: "running", updatedAt: NOW }] });
+  await flush();
+  assert.deepEqual(h.controller.laneWorkers, [], "a stale worker answer is dropped");
+});
+
+test("the lane in front takes the liveness its poll's summary carries, without reading the lane again", async () => {
+  const h = harness();
+  h.controller.refresh();
+  h.state.calls[0]!.resolve(snapshot(1, { lanes: [laneSummary("l1", { working: true })] }));
+  await flush();
+  h.controller.selectLane("l1");
+  h.laneRead.calls[0]!.resolve({ lane: lane("l1", { working: true }), decisions: [], artifacts: [] });
+  await flush();
+  h.laneWorkers.calls[0]!.resolve({ workers: [] });
+  await flush();
+  assert.equal(h.controller.lane?.working, true);
+
+  // The last session stops working without the ledger revision moving: the lane in front goes quiet on the poll's own
+  // summary, with no second read of its detail.
+  h.controller.refresh();
+  h.state.calls[1]!.resolve(snapshot(1, { lanes: [laneSummary("l1", { working: false, lastActivityAt: NOW })] }));
+  await flush();
+  assert.equal(h.laneRead.calls.length, 1, "the lane's detail is not read again for a revision that did not move");
+  assert.equal(h.controller.lane?.working, false);
+  assert.equal(h.controller.lane?.lastActivityAt, NOW);
+
+  // A poll that says the same thing reassigns nothing and redraws nothing.
+  const quiet = h.controller.lane;
+  const redraws = h.host.updates;
+  h.controller.refresh();
+  h.state.calls[2]!.resolve(snapshot(1, { lanes: [laneSummary("l1", { working: false, lastActivityAt: NOW })] }));
+  await flush();
+  assert.equal(h.controller.lane, quiet, "the lane in front is the same object when the poll says nothing new");
+  assert.equal(h.host.updates, redraws);
+
+  // A summary that carries no liveness leaves the lane's own values alone.
+  h.controller.refresh();
+  h.state.calls[3]!.resolve(snapshot(2, { lanes: [laneSummary("l1")] }));
+  await flush();
+  h.laneRead.calls[1]!.resolve({ lane: lane("l1", { working: false, lastActivityAt: NOW }), decisions: [], artifacts: [] });
+  await flush();
+  assert.equal(h.controller.lane?.working, false);
+  assert.equal(h.controller.lane?.lastActivityAt, NOW);
+});
+
+test("the lane in front takes what a poll says it waits on, and drops it when the watcher ends", async () => {
+  const h = harness();
+  h.controller.refresh();
+  h.state.calls[0]!.resolve(snapshot(1, { lanes: [laneSummary("l1", { working: false })] }));
+  await flush();
+  h.controller.selectLane("l1");
+  h.laneRead.calls[0]!.resolve({ lane: lane("l1", { working: false }), decisions: [], artifacts: [] });
+  await flush();
+  h.laneWorkers.calls[0]!.resolve({ workers: [] });
+  await flush();
+  assert.equal(h.controller.lane?.waitingOn, undefined);
+
+  // A watcher starts without the ledger revision moving: the lane in front names what it waits on, with no second
+  // read of its detail.
+  h.controller.refresh();
+  h.state.calls[1]!.resolve(snapshot(1, { lanes: [laneSummary("l1", { working: false, waitingOn: "pull request #12" })] }));
+  await flush();
+  assert.equal(h.laneRead.calls.length, 1, "the lane's detail is not read again for a revision that did not move");
+  assert.equal(h.controller.lane?.working, false);
+  assert.equal(h.controller.lane?.waitingOn, "pull request #12");
+
+  // A poll that says the same thing reassigns nothing and redraws nothing.
+  const waiting = h.controller.lane;
+  const redraws = h.host.updates;
+  h.controller.refresh();
+  h.state.calls[2]!.resolve(snapshot(1, { lanes: [laneSummary("l1", { working: false, waitingOn: "pull request #12" })] }));
+  await flush();
+  assert.equal(h.controller.lane, waiting, "the lane in front is the same object when the poll says nothing new");
+  assert.equal(h.host.updates, redraws);
+
+  // The watcher ends and nothing takes its place: the lane stops naming a wait on the same poll.
+  h.controller.refresh();
+  h.state.calls[3]!.resolve(snapshot(1, { lanes: [laneSummary("l1", { working: false })] }));
+  await flush();
+  assert.equal(h.controller.lane?.waitingOn, undefined, "a lane with no running watcher names no wait");
+});
+
+test("an older poll does not overwrite liveness a newer action answer merged into the lane in front", async () => {
+  const h = harness();
+  h.controller.refresh();
+  h.state.calls[0]!.resolve(snapshot(1, { lanes: [laneSummary("l1", { working: true })] }));
+  await flush();
+  h.controller.selectLane("l1");
+  h.laneRead.calls[0]!.resolve({ lane: lane("l1", { working: true }), decisions: [], artifacts: [] });
+  await flush();
+  h.laneWorkers.calls[0]!.resolve({ workers: [] });
+  await flush();
+
+  // A poll starts while the lane is still working; before it answers, an action answer merges the lane the gateway
+  // reports as no longer working and waiting on its watcher.
+  h.controller.refresh();
+  const poll = h.state.calls[1]!;
+  const answering = h.controller.answerDecision("d1", { optionId: "approve" });
+  h.answer.calls[0]!.resolve({
+    decision: card("d1", "l1", { status: "answered" }),
+    lane: lane("l1", { working: false, waitingOn: "pull request #12", lastActivityAt: NOW }),
+  });
+  await answering;
+  assert.equal(h.controller.lane?.working, false);
+  assert.equal(h.controller.lane?.waitingOn, "pull request #12");
+
+  // The older poll lands with its stale summary: it must not revert the fresher lane.
+  poll.resolve(snapshot(1, { lanes: [laneSummary("l1", { working: true })] }));
+  await flush();
+  assert.equal(h.controller.lane?.working, false, "the older poll does not overwrite the fresher liveness");
+  assert.equal(h.controller.lane?.waitingOn, "pull request #12");
+  assert.equal(h.controller.lane?.lastActivityAt, NOW);
+});
+
+test("an older lane detail read does not overwrite a newer action answer", async () => {
+  const h = harness();
+  h.controller.refresh();
+  h.state.calls[0]!.resolve(snapshot(1, { lanes: [laneSummary("l1", { working: true })] }));
+  await flush();
+  h.controller.selectLane("l1");
+  const staleRead = h.laneRead.calls[0]!;
+
+  // An action answer merges a fresher lane while the detail read is still in flight.
+  const answering = h.controller.answerDecision("d1", { optionId: "approve" });
+  h.answer.calls[0]!.resolve({
+    decision: card("d1", "l1", { status: "answered" }),
+    lane: lane("l1", { working: false, waitingOn: "pull request #12", lastActivityAt: NOW }),
+  });
+  await answering;
+  assert.equal(h.controller.lane?.working, false);
+
+  staleRead.resolve({ lane: lane("l1", { working: true }), decisions: [], artifacts: [] });
+  await flush();
+  assert.equal(h.controller.lane?.working, false, "the older lane read is dropped");
+  assert.equal(h.controller.lane?.waitingOn, "pull request #12");
+  assert.equal(h.controller.laneLoading, false, "the dropped read settles the loading flag");
 });
 
 test("follow-ups promote, dismiss and assign in place, and an assignment reads the snapshot again", async () => {

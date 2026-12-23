@@ -8960,6 +8960,15 @@
         "status": {
           "$ref": "#/$defs/FactoryLaneStatus"
         },
+        "working": {
+          "type": "boolean"
+        },
+        "waitingOn": {
+          "type": "string"
+        },
+        "lastActivityAt": {
+          "type": "string"
+        },
         "currentStageId": {
           "type": "string"
         },
@@ -9253,6 +9262,15 @@
         },
         "status": {
           "$ref": "#/$defs/FactoryLaneStatus"
+        },
+        "working": {
+          "type": "boolean"
+        },
+        "waitingOn": {
+          "type": "string"
+        },
+        "lastActivityAt": {
+          "type": "string"
         },
         "currentStageId": {
           "type": "string"

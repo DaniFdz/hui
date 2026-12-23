@@ -4,10 +4,12 @@
  * (Prev / Next / Skip, hidden in `single` mode), shows the strict three-part agent brief above the questionnaire, a
  * decision-level shared proof pane that gives way to an option's own preview on hover, focus or selection, and a
  * link to open the lane; answering queues a 5-second Undo before committing the structured answer to the gateway,
- * and an unmount flushes every pending commit.
+ * and an unmount, a hidden page or a pagehide flushes every pending commit with `keepalive` so a navigation off the
+ * page does not lose the answer.
  */
 import { html, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
+import type { FactoryAnswerOptions } from "../api/factory.ts";
 import type { FactoryDecision } from "../api/schema/factory.ts";
 import type { QuestionResponse } from "../api/sessions.ts";
 import { HuiElement } from "../lit/hui-element.ts";
@@ -35,7 +37,7 @@ type PendingUndo = {
 export class FactoryReviewCenterElement extends HuiElement {
   @property({ attribute: false }) decisions: readonly FactoryDecision[] = [];
   @property({ attribute: false }) busyIds: ReadonlySet<string> = new Set();
-  @property({ attribute: false }) onCommitAnswer?: (decisionId: string, answer: ReviewCommitAnswer) => void;
+  @property({ attribute: false }) onCommitAnswer?: (decisionId: string, answer: ReviewCommitAnswer, options?: FactoryAnswerOptions) => void;
   @property({ attribute: false }) onOpenLane?: (laneId: string) => void;
   @property({ type: String }) override title = "Decisions";
   /** Single-decision mode (used on Lane Detail): omits the stepper and draws just the card. */
@@ -55,13 +57,31 @@ export class FactoryReviewCenterElement extends HuiElement {
   /** The focusId last applied to the selection: a poll that redraws the list must not pull the operator back to it. */
   #appliedFocus = "";
 
-  override disconnectedCallback(): void {
-    super.disconnectedCallback();
-    this.flushPending();
+  /** Flushes pending answers as the page goes away, with the browser keeping the write alive past teardown. */
+  #onPageHide = (): void => {
+    this.flushPending({ keepalive: true });
+  };
+
+  /** A hidden page (a locked phone, a backgrounded tab) commits its pending answers before the browser may freeze it. */
+  #onVisibilityChange = (): void => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") this.flushPending({ keepalive: true });
+  };
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    if (typeof window !== "undefined") window.addEventListener("pagehide", this.#onPageHide);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.#onVisibilityChange);
   }
 
-  /** Commit every pending undo immediately (unmount): each answer still reaches the gateway once. */
-  flushPending(): void {
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    if (typeof window !== "undefined") window.removeEventListener("pagehide", this.#onPageHide);
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.#onVisibilityChange);
+    this.flushPending({ keepalive: true });
+  }
+
+  /** Commit every pending undo immediately (unmount or teardown): each answer still reaches the gateway once. */
+  flushPending(options?: FactoryAnswerOptions): void {
     const entries = [...this.#pending.values()];
     this.#pending.clear();
     this.pendingOrder = [];
@@ -70,7 +90,7 @@ export class FactoryReviewCenterElement extends HuiElement {
     for (const entry of entries) {
       clearTimeout(entry.timer);
       committed.add(entry.decisionId);
-      this.onCommitAnswer?.(entry.decisionId, entry.answer);
+      this.onCommitAnswer?.(entry.decisionId, entry.answer, options);
     }
     this.committedIds = committed;
   }

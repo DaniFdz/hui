@@ -4,7 +4,11 @@
  * idle lanes (a lane that finished belongs to the Control Room's Finished list instead), total spend ($ USD across
  * leader + workers/subagents), spaced role blocks (Worker → Reviewer → Worker) with dashed hand-offs, hover tooltips,
  * inline Approve/Reject popovers on waiting blocks, a bounded vertical scroll container when many lanes exist, and the
- * "+ New Agent Lane" action in its header.
+ * "+ New Agent Lane" action in its header. A lane the gateway reports as not working while its ledger still reads
+ * `running` is drawn at rest: `data-at-rest` stops its motion. A lane a running watcher holds keeps the running
+ * avatar and badge tone and says what it waits on, counting as running; one with nothing behind it is `data-quiet`
+ * too, reads muted, says nothing is running with the time since it last showed activity, and is counted apart — the
+ * row clock keeps the relative time live.
  */
 import { html, nothing, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
@@ -174,14 +178,15 @@ export class FactoryTaskLanesElement extends HuiElement {
 
   #renderRow(row: TaskLaneRow): TemplateResult {
     const spent = formatUsd(row.costUsd);
-    return html`<div class="factory-tl__row" data-testid="factory-lane-row" data-lane-id=${row.laneId}
-      data-status=${row.status} data-badge=${row.badge}
+    return html`<div class="factory-tl__row ${row.quiet ? "factory-tl__row--quiet" : ""} ${row.waitingOn !== undefined ? "factory-tl__row--waiting" : ""}" data-testid="factory-lane-row"
+      data-lane-id=${row.laneId} data-status=${row.status} data-badge=${row.badge} ?data-quiet=${row.quiet}
+      ?data-at-rest=${row.atRest} ?data-waiting=${row.waitingOn !== undefined}
       @click=${() => this.onOpenLane?.(row.laneId)}>
       <button type="button" class="factory-tl__identity" @click=${(e: MouseEvent) => {
         e.stopPropagation();
         this.onOpenLane?.(row.laneId);
       }}>
-        <span class="factory-tl__avatar factory-tl__avatar--${row.badge}" aria-hidden="true">${taskInitials(row.title)}</span>
+        <span class="factory-tl__avatar factory-tl__avatar--${row.quiet ? "quiet" : row.badge}" aria-hidden="true">${taskInitials(row.title)}</span>
         <span class="factory-tl__identity-text">
           <span class="factory-tl__identity-top">
             <span class="factory-tl__task-name">${row.title}</span>
@@ -193,6 +198,12 @@ export class FactoryTaskLanesElement extends HuiElement {
             <span>${row.groupLabel} · ${row.currentStageLabel ?? row.pipelineName}</span>
             ${spent ? html`<span class="factory-tl__cost" data-testid="factory-lane-cost" data-hui-tooltip=${costTooltip(row)}>${spent}</span>` : nothing}
           </span>
+          ${row.quietLabel
+            ? html`<span class="factory-tl__quiet" data-testid="factory-lane-quiet">${row.quietLabel}</span>`
+            : nothing}
+          ${row.waitingLabel
+            ? html`<span class="factory-tl__waiting" data-testid="factory-lane-waiting">${row.waitingLabel}</span>`
+            : nothing}
         </span>
       </button>
       <div class="factory-tl__track" role="list" aria-label=${`${row.title} timeline`}>
@@ -214,6 +225,7 @@ export class FactoryTaskLanesElement extends HuiElement {
           <h2 class="factory-tl__head-title">Agent Lanes</h2>
           <span class="factory-tl__counts" aria-live="polite">
             ${model.runningCount > 0 ? html`<span class="factory-tl__count factory-tl__count--running"><i></i>${model.runningCount} running</span>` : nothing}
+            ${model.quietCount > 0 ? html`<span class="factory-tl__count factory-tl__count--quiet" data-testid="factory-lanes-quiet"><i></i>${model.quietCount} not running</span>` : nothing}
             ${model.waitingCount > 0 ? html`<span class="factory-tl__count factory-tl__count--waiting"><i></i>${model.waitingCount} needs you</span>` : nothing}
             ${model.queuedCount > 0 ? html`<span class="factory-tl__count factory-tl__count--queued" data-testid="factory-tl-queued-count"><i></i>${model.queuedCount} queued</span>` : nothing}
             ${model.idleCount > 0 ? html`<span class="factory-tl__count factory-tl__count--idle"><i></i>${model.idleCount} idle</span>` : nothing}

@@ -21,6 +21,7 @@ import type {
   FactoryStageRun,
 } from "../api/schema/factory.ts";
 import { renderFactoryPage, type FactoryProps } from "./factory.ts";
+import { AGENT_LOOP_STEP_GAP_PX, AGENT_LOOP_STEP_WIDTH_PX, agentLoopStripWidth } from "../lib/factory/agent-loop.ts";
 import { submitLeaderPrompt, renderFactoryLaneDetail, type FactoryLaneDetailProps } from "./factory-detail.ts";
 import {
   bindChiefEscape,
@@ -562,8 +563,9 @@ test("the reworked Task View has a minimal header, optional Task Decisions, Agen
   assert.match(withDecision, /<hui-factory-review-center/u);
   assert.match(withDecision, /<hui-factory-agent-loop/u);
   assert.match(withDecision, /data-testid=factory-leader-prompt/u);
-  assert.doesNotMatch(withDecision, /factory-lane-pause/u, "minimal Task View omits Pause");
-  assert.doesNotMatch(withDecision, /data-testid=factory-lane-close /u, "a lane waiting on a decision has nothing to close");
+  assert.match(withDecision, /data-testid=factory-lane-pause/u, "a lane waiting on a decision can be paused");
+  assert.match(withDecision, /data-testid=factory-lane-close/u, "a lane waiting on a decision can also be closed");
+  assert.doesNotMatch(withDecision, /data-testid=factory-lane-resume/u, "a waiting lane is not paused");
 
   const withoutDecision = draw({
     selectedLaneId: "lane-1",
@@ -644,21 +646,35 @@ test("the Task View draws no takeover bar for a lane with no leader session and 
   assert.doesNotMatch(markup(view), /data-testid=factory-lane-takeover/u);
 });
 
-test("the Task View offers Close lane to a finished or queued lane, and the Control Room hands it the same confirmation", () => {
-  const view = (status: FactoryLane["status"]): string => draw({ selectedLaneId: "lane-1", lane: lane({ status }), laneDecisions: [], laneArtifacts: [] });
+test("the Task View offers Pause and Close for live lanes, Resume and Close for paused ones, and Close only once finished", () => {
+  const view = (status: FactoryLane["status"], extras: Partial<FactoryProps> = {}): string =>
+    draw({ selectedLaneId: "lane-1", lane: lane({ status }), laneDecisions: [], laneArtifacts: [], ...extras });
+  const headerOf = (html: string): string => html.slice(html.indexOf("factory-task__title-row"), html.indexOf("factory-task__meta"));
 
-  const completed = view("completed");
-  const header = completed.slice(completed.indexOf("factory-task__title-row"), completed.indexOf("factory-task__meta"));
-  assert.match(header, /data-testid=factory-lane-close \?disabled= @click=[\s\S]{0,80}?>Close lane</u);
-  assert.match(view("failed"), /data-testid=factory-lane-close/u, "a failed lane is finished as well");
-  assert.match(view("queued"), /data-testid=factory-lane-close/u, "a queued lane can be closed before it starts");
-  for (const status of ["running", "waiting_decision", "blocked", "paused", "closed"] as const) {
-    assert.doesNotMatch(view(status), /data-testid=factory-lane-close/u, `a ${status} lane draws no Close control`);
+  for (const status of ["running", "waiting_decision"] as const) {
+    const header = headerOf(view(status, { onResumeLane: () => {} }));
+    assert.match(header, /data-testid=factory-lane-pause \?disabled= @click=[\s\S]{0,80}?>Pause lane</u, `a ${status} lane can be paused`);
+    assert.match(header, /data-testid=factory-lane-close \?disabled= @click=[\s\S]{0,80}?>Close lane</u, `a ${status} lane can be closed`);
+    assert.doesNotMatch(header, /data-testid=factory-lane-resume/u, `a ${status} lane is not paused`);
   }
-  const busy = draw({ selectedLaneId: "lane-1", lane: lane({ status: "completed" }), busyLaneIds: new Set(["lane-1"]) });
-  assert.match(busy, /data-testid=factory-lane-close \?disabled=true/u);
+  for (const status of ["blocked", "queued"] as const) {
+    const header = headerOf(view(status, { onPauseLane: () => {}, onResumeLane: () => {} }));
+    assert.doesNotMatch(header, /data-testid=factory-lane-pause/u, `a ${status} lane cannot be paused`);
+    assert.doesNotMatch(header, /data-testid=factory-lane-resume/u, `a ${status} lane cannot be resumed`);
+    assert.match(header, /data-testid=factory-lane-close \?disabled= @click=[\s\S]{0,80}?>Close lane</u, `a ${status} lane can be closed`);
+  }
+  const closed = headerOf(view("closed", { onPauseLane: () => {}, onResumeLane: () => {} }));
+  assert.doesNotMatch(closed, /data-testid=factory-lane-(?:pause|resume|close)/u, "a closed lane offers no lane control");
+  for (const status of ["completed", "failed"] as const) {
+    const header = headerOf(view(status, { onPauseLane: () => {}, onResumeLane: () => {} }));
+    assert.doesNotMatch(header, /data-testid=factory-lane-(?:pause|resume)/u, `a ${status} lane is ended`);
+    assert.match(header, /data-testid=factory-lane-close \?disabled= @click=[\s\S]{0,80}?>Close lane</u, `a ${status} lane can be closed`);
+  }
+  const busy = headerOf(view("running", { busyLaneIds: new Set(["lane-1"]) }));
+  assert.match(busy, /data-testid=factory-lane-pause \?disabled=true/u, "Pause rests while the lane's action is in flight");
+  assert.match(busy, /data-testid=factory-lane-close \?disabled=true/u, "Close rests while the lane's action is in flight");
 
-  // A paused lane offers Resume lane in the header, and a recorded PR artifact renders a direct PR link.
+  // A paused lane offers Resume lane and Close lane in the header, and a recorded PR artifact renders a direct PR link.
   const pausedView = draw({
     selectedLaneId: "lane-1",
     lane: lane({ status: "paused" }),
@@ -672,9 +688,13 @@ test("the Task View offers Close lane to a finished or queued lane, and the Cont
       href: "https://github.com/DaniFdz/hui/pull/782",
       createdAt: "2026-12-22T13:10:00.000Z",
     }],
+    onPauseLane: () => {},
     onResumeLane: () => {},
   });
-  assert.match(pausedView, /data-testid=factory-lane-resume/u);
+  const pausedHeader = headerOf(pausedView);
+  assert.match(pausedHeader, /data-testid=factory-lane-resume/u);
+  assert.match(pausedHeader, /data-testid=factory-lane-close/u);
+  assert.doesNotMatch(pausedHeader, /data-testid=factory-lane-pause/u);
   assert.match(pausedView, /data-testid=factory-lane-pr href=https:\/\/github\.com\/DaniFdz\/hui\/pull\/782/u);
   assert.doesNotMatch(draw({ selectedLaneId: "lane-1", lane: lane({ status: "running" }), laneArtifacts: [], onResumeLane: () => {} }), /data-testid=factory-lane-resume/u);
 
@@ -683,6 +703,55 @@ test("the Task View offers Close lane to a finished or queued lane, and the Cont
   const row = room.slice(room.indexOf("data-testid=factory-finished-row"), room.indexOf("data-testid=factory-followups"));
   assert.match(row, /<button type=button class=factory-finished__open @click=\(\) => props\.onOpenLane\(lane\.id\)>/u);
   assert.match(row, /@click=\(\) => props\.onRequestCloseLane\(lane\.id\)>Close<\/button>/u);
+});
+
+test("the Task View header status pill follows lane truth for a quiet or watcher-waiting lane", () => {
+  const headerOf = (overrides: Partial<FactoryLane>): string => {
+    const html = draw({ selectedLaneId: "lane-1", lane: lane(overrides), laneDecisions: [], laneArtifacts: [] });
+    return html.slice(html.indexOf("<header"), html.indexOf("factory-task__meta"));
+  };
+
+  const quiet = headerOf({ status: "running", waitingDecisionId: undefined, working: false });
+  assert.match(quiet, /data-testid=factory-lane-detail data-lane-id=lane-1 data-status=running/u, "the ledger status stays on the header");
+  assert.match(quiet, /<span class=factory-lane__status data-tone=muted>Nothing is running · Verify<\/span>/u, "a quiet lane says nothing is running in the muted tone");
+  assert.doesNotMatch(quiet, />Running<\/span>/u);
+
+  const waiting = headerOf({ status: "running", waitingDecisionId: undefined, working: false, waitingOn: "pull request #12" });
+  assert.match(waiting, /data-status=running/u, "the ledger still reads running while a watcher holds it");
+  assert.match(waiting, /<span class=factory-lane__status data-tone=accent>Waiting on pull request #12 · Verify<\/span>/u, "a waiting lane keeps the running tone and names the wait");
+  assert.doesNotMatch(waiting, /Nothing is running/u);
+
+  for (const working of [true, undefined]) {
+    const live = headerOf({ status: "running", waitingDecisionId: undefined, working });
+    assert.match(live, /<span class=factory-lane__status data-tone=accent>Running<\/span>/u, `a lane whose working reads ${String(working)} keeps the ordinary Running pill`);
+  }
+});
+
+test("the Task View Pause lane button pauses the lane through its handler", () => {
+  const paused: string[] = [];
+  const view = renderFactoryLaneDetail({
+    lane: lane({ status: "running" }),
+    laneId: "lane-1",
+    decisions: [],
+    artifacts: [],
+    workers: [],
+    busyDecisionIds: new Set(),
+    focusedDecisionId: null,
+    busyLaneIds: new Set(),
+    loading: false,
+    error: "",
+    handlers: {
+      onBack: () => undefined,
+      onSteerLane: async () => false,
+      onTakeOver: () => undefined,
+      onPauseLane: (id) => paused.push(id),
+      onAnswerDecision: () => undefined,
+      onRequestCloseLane: () => undefined,
+    },
+  });
+  assert.match(markup(view).replace(/\s+/gu, " ").replaceAll("\"", ""), /data-testid=factory-lane-pause/u);
+  for (const click of clickHandlers(view)) click();
+  assert.deepEqual(paused, ["lane-1"]);
 });
 
 test("a finished lane's Leader Prompt rests, since the gateway refuses a steer into any terminal status", () => {
@@ -1108,4 +1177,21 @@ test("the Factory stylesheet uses the theme tokens, blurs nothing behind a card,
   assert.match(css, /prefers-reduced-motion: reduce/u);
   const fixed = [...css.matchAll(/(?<!max-|min-)width:\s*(\d{3,})px/gu)].map((match) => Number(match[1]));
   assert.deepEqual(fixed.filter((value) => value > 375), [], "no fixed column is wider than a phone");
+});
+
+test("the Agent Loop strip draws cards narrow enough for six stages to fit the lane column, and long titles wrap", () => {
+  const css = readFileSync(new URL("../styles/factory.css", import.meta.url), "utf8");
+  // The stylesheet's card and hand-off gap are the ones the model's geometry draws the arcs and computes the reveal
+  // scroll with, so the pills stay centred over their hand-offs and the strip is measured as it is drawn.
+  const cards = [...css.matchAll(/\.factory-al__card \{[^}]*?\bwidth: (\d+)px;/gu)].map((match) => Number(match[1]));
+  assert.deepEqual(cards, [AGENT_LOOP_STEP_WIDTH_PX, AGENT_LOOP_STEP_WIDTH_PX], "both card rules draw the strip's card width");
+  const edge = /\.factory-al__edge--h \{\s*\n\s*width: (\d+)px;/u.exec(css);
+  assert.equal(Number(edge?.[1]), AGENT_LOOP_STEP_GAP_PX, "the hand-off gap is the room the labels are drawn in");
+  assert.ok(agentLoopStripWidth(6) + 36 <= 1126, "six stages and the scroller's 18px of padding on each side fit the 1126px scroller at a 1280px window");
+  // A lane nothing is working in draws no motion, and a long unbroken title wraps instead of running off a phone.
+  assert.match(css, /\.factory-al\[data-quiet\] \.factory-al__card--running/u, "a quiet stage card does not breathe");
+  assert.match(css, /\.factory-al\[data-quiet\] \.factory-al__bar-fill/u, "and its progress fill does not sweep");
+  assert.match(css, /\.factory-task__title \{[^}]*overflow-wrap: anywhere;/u, "a long unbroken title wraps inside the page");
+  assert.match(css, /\.factory-tl__row\[data-at-rest\] \.factory-tl__block/u, "a lane at rest draws no motion, whether a watcher holds it or nothing does");
+  assert.match(css, /\.factory-tl__row\[data-quiet\] \.factory-tl__avatar/u, "only a lane with nothing behind it drops the running styling");
 });

@@ -12,9 +12,16 @@
  * Polling. One read is in flight at a time and the next timer is scheduled only after the previous read settles, so a
  * gateway that is slow to answer is never asked twice and a reader on a phone over a slow link is never queued behind
  * itself. A snapshot is assigned — and the host asked to redraw — only when its `revision` or its content changed; an
- * unchanged poll redraws nothing. A failed read keeps the last snapshot with `stateError` until one succeeds, and still
- * schedules the next poll while the controller stays enabled and shown. `stop()` and `hostDisconnected()` clear the
- * timer and abort the reads in flight, whose rejections are then ignored rather than reported as errors.
+ * unchanged poll redraws nothing. The lane in front rides that same poll: its detail is read again only when the
+ * snapshot's revision moved, while the liveness its summary carries (`working`, `lastActivityAt`, `waitingOn`) is
+ * merged into it and its worker sessions are read on every poll — a worker a leader spawns moves no revision — each
+ * on its own abort controller so an answer for a lane the operator left is dropped, and a list that did not change
+ * redraws nothing. A full lane merged from an action, an answer or a lane detail read bumps a lane-state generation,
+ * so a poll or detail read that started before it cannot overwrite the fresher lane with older liveness. A failed
+ * read keeps the last snapshot with `stateError` until one succeeds, and still schedules the next poll while the
+ * controller stays enabled and shown; a failed worker read keeps the workers last known. `stop()` and
+ * `hostDisconnected()` clear the timer and abort the reads in flight, whose rejections are then ignored rather than
+ * reported as errors.
  *
  * Actions. One action at a time per lane (`busyLaneIds`) and per card (`busyDecisionIds`, `answeringIds`), each
  * action's failure kept in `actionError` and its outcome in `actionNotice`. Answering a card whose option names a
@@ -39,6 +46,7 @@ import {
   fetchFactoryDraft, fetchFactoryLane, fetchFactoryLaneWorkers, fetchFactoryMemory, fetchFactoryPipelines,
   fetchFactoryState, fetchFactoryWorkerPools, pauseFactoryLane, promoteFactoryFollowup, resumeFactoryLane,
   saveFactoryWorkerPools, selectFactoryWorker, steerFactoryLane, takeoverFactoryLane,
+  type FactoryAnswerOptions,
 } from "../api/factory.ts";
 import { GatewayHttpError } from "../api/gateway-error.ts";
 import type {
@@ -79,7 +87,7 @@ export type FactoryControllerDeps = {
   takeoverLane: (id: string, request?: { sessionId?: string }) => Promise<FactoryLaneTakeoverResponse>;
   /** The worker sessions a lane still has at work: the node subagents its leader spawned. */
   fetchLaneWorkers: (id: string, signal?: AbortSignal) => Promise<{ workers: FactoryLaneWorker[] }>;
-  answerDecision: (id: string, request: FactoryAnswerDecisionRequest) => Promise<FactoryAnswerDecisionResponse>;
+  answerDecision: (id: string, request: FactoryAnswerDecisionRequest, options?: FactoryAnswerOptions) => Promise<FactoryAnswerDecisionResponse>;
   compileDraftSpec: (request: { sessionId: string }) => Promise<{ title: string; spec: string; group?: string }>;
   fetchDraft: (id: string, signal?: AbortSignal) => Promise<FactoryDraftResponse>;
   dismissDraft: (id: string) => Promise<FactoryDraftResponse>;
@@ -100,6 +108,17 @@ const MESSAGE = (error: unknown) => (error instanceof Error ? error.message : St
 /** Whether a read stopped because the controller aborted it, which is not a failure to show the operator. */
 const aborted = (signal: AbortSignal, error: unknown): boolean =>
   signal.aborted || (error instanceof DOMException && error.name === "AbortError");
+
+/** Whether two worker-session lists say the same thing, so a poll that answered the workers already shown redraws
+ * nothing. */
+function sameWorkers(one: readonly FactoryLaneWorker[], other: readonly FactoryLaneWorker[]): boolean {
+  if (one.length !== other.length) return false;
+  return one.every((worker, index) => {
+    const each = other[index];
+    return each !== undefined && worker.id === each.id && worker.title === each.title &&
+      worker.status === each.status && worker.updatedAt === each.updatedAt;
+  });
+}
 
 /** A request id the gateway can deduplicate an answer on; an identifier only, so the platform's own is enough. */
 const requestId = (): string =>
@@ -229,6 +248,15 @@ export class FactoryController implements ReactiveController {
   /** The reads in flight, aborted by `stop`: a new controller is made for the next start. */
   #abort = new AbortController();
   #laneAbort: AbortController | undefined;
+  /** The worker-session read in flight for the lane in front: its own controller, aborted when the operator moves to
+   * another lane or the controller stops, so a stale answer never names another lane's workers. */
+  #workersAbort: AbortController | undefined;
+  /** The worker-session read in flight and the lane it asks for, so a lane detail read and a state poll for the same
+   * lane share one read instead of aborting each other. */
+  #workersInFlight: { id: string; promise: Promise<void> } | undefined;
+  /** Bumped whenever a full lane is merged from an action/answer or a lane detail read resolves, so a poll or detail
+   * read that started before it cannot overwrite the fresher lane with older liveness. */
+  #laneGeneration = 0;
   #pendingState: Promise<void> | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #started = false;
@@ -314,6 +342,9 @@ export class FactoryController implements ReactiveController {
     this.#abort = new AbortController();
     this.#laneAbort?.abort();
     this.#laneAbort = undefined;
+    this.#workersAbort?.abort();
+    this.#workersAbort = undefined;
+    this.#workersInFlight = undefined;
     this.#pendingState = undefined;
     this.laneLoading = false;
     this.memoryLoading = false;
@@ -340,6 +371,9 @@ export class FactoryController implements ReactiveController {
     this.followupDismissedId = "";
     this.#laneAbort?.abort();
     this.#laneAbort = undefined;
+    this.#workersAbort?.abort();
+    this.#workersAbort = undefined;
+    this.#workersInFlight = undefined;
     this.lane = undefined;
     this.laneDecisions = [];
     this.laneArtifacts = [];
@@ -399,9 +433,11 @@ export class FactoryController implements ReactiveController {
 
   // ---- Decision Inbox ---------------------------------------------------------------------------------------------
 
-  /** Answers one card in place; the same answer resent reuses its request id, so a retry is the same decision. */
-  answerDecision = async (id: string, answer: DecisionAnswer): Promise<void> => {
-    if (!this.active || this.busyDecisionIds.has(id)) return;
+  /** Answers one card in place; the same answer resent reuses its request id, so a retry is the same decision. The
+   * optional `keepalive` rides the Decisions card's teardown flush through to the write and is allowed while the
+   * controller is inactive (a flush triggered as the page goes away), still guarded by `busyDecisionIds`. */
+  answerDecision = async (id: string, answer: DecisionAnswer, options?: FactoryAnswerOptions): Promise<void> => {
+    if ((!this.active && options?.keepalive !== true) || this.busyDecisionIds.has(id)) return;
     const payload = answerDecisionPayload(answer.optionId, answer.text, answer.answers);
     if (!payload) {
       this.actionError = "Pick an option or type an answer.";
@@ -415,7 +451,7 @@ export class FactoryController implements ReactiveController {
     this.actionNotice = "";
     this.#host.requestUpdate();
     try {
-      const response = await this.#deps.answerDecision(id, { ...payload, requestId: request });
+      const response = await this.#deps.answerDecision(id, { ...payload, requestId: request }, options);
       this.#answerRequests.delete(id);
       this.#mergeDecision(response.decision);
       this.#mergeLane(response.lane);
@@ -1098,9 +1134,10 @@ export class FactoryController implements ReactiveController {
     if (!this.active) return Promise.resolve();
     if (this.#pendingState) return this.#pendingState;
     const signal = this.#abort.signal;
+    const laneGeneration = this.#laneGeneration;
     const read = this.#deps.fetchState(signal).then((state) => {
       if (signal.aborted) return;
-      this.#applyState(state);
+      this.#applyState(state, laneGeneration);
     }, (error: unknown) => {
       if (aborted(signal, error)) return;
       const failure = MESSAGE(error);
@@ -1115,8 +1152,8 @@ export class FactoryController implements ReactiveController {
     return read;
   }
 
-  /** Assigns the snapshot only when it changed; a lane in front is read again when the snapshot's revision moved. */
-  #applyState(state: FactoryStateResponse): void {
+  /** Assigns the snapshot only when it changed; the lane in front rides the same poll. */
+  #applyState(state: FactoryStateResponse, laneGeneration: number): void {
     const digest = JSON.stringify(state);
     const revisionMoved = state.revision !== this.revision;
     const changed = digest !== this.#stateDigest || !this.stateLoaded || Boolean(this.stateError);
@@ -1133,7 +1170,49 @@ export class FactoryController implements ReactiveController {
       this.#host.requestUpdate();
       this.#scrollToFocusedDraft();
     }
-    if (this.selectedLaneId && revisionMoved && this.active) void this.#readLane(this.selectedLaneId);
+    if (!this.selectedLaneId || !this.active) return;
+    // A lane in front is read again when the ledger revision moved, and only then.
+    if (revisionMoved) void this.#readLane(this.selectedLaneId);
+    // The liveness the poll's own summary carries: a lane whose session tree stopped working goes quiet here, without
+    // waiting for a ledger revision the stopping did not move. A full lane merged while the poll was in flight is
+    // fresher than this summary, so its liveness is left alone.
+    if (laneGeneration === this.#laneGeneration) {
+      this.#mergeLaneLiveness(state.lanes.find((each) => each.id === this.selectedLaneId));
+    }
+    // A worker a leader spawns moves no revision, so the worker sessions are read on every poll beside the snapshot.
+    void this.#readLaneWorkers(this.selectedLaneId);
+  }
+
+  /**
+   * Merges the liveness one poll's summary carries into the lane in front — whether anything in its session tree is
+   * working, what a running watcher holds it for, and when it last showed activity — so the Task View stops drawing a
+   * stage at work, or a watcher that ended, the moment the gateway says so. Nothing is assigned and nothing redrawn
+   * when the two already agree, and a summary the gateway answered without those fields leaves the lane's own values
+   * alone.
+   */
+  #mergeLaneLiveness(summary: FactoryLaneSummary | undefined): void {
+    const lane = this.lane;
+    if (!summary || !lane || summary.id !== lane.id) return;
+    const { working, lastActivityAt, waitingOn } = summary;
+    // A summary that reports the lane working (or not) also settles what it waits on: a working lane waits on
+    // nothing, and one with nothing working waits on its watcher only while the gateway names it.
+    const nextWaitingOn = working === true ? undefined : waitingOn;
+    const waitingKnown = working !== undefined || waitingOn !== undefined;
+    const workingChanged = working !== undefined && working !== lane.working;
+    const activityChanged = lastActivityAt !== undefined && lastActivityAt !== lane.lastActivityAt;
+    const waitingChanged = waitingKnown && nextWaitingOn !== lane.waitingOn;
+    if (!workingChanged && !activityChanged && !waitingChanged) return;
+    const merged: FactoryLane = {
+      ...lane,
+      ...(working === undefined ? {} : { working }),
+      ...(lastActivityAt === undefined ? {} : { lastActivityAt }),
+    };
+    if (waitingChanged) {
+      if (nextWaitingOn === undefined) delete merged.waitingOn;
+      else merged.waitingOn = nextWaitingOn;
+    }
+    this.lane = merged;
+    this.#host.requestUpdate();
   }
 
   /** Schedules the next poll once the last read settled, and only while the factory is live. */
@@ -1164,18 +1243,27 @@ export class FactoryController implements ReactiveController {
     const controller = new AbortController();
     this.#laneAbort = controller;
     const signal = controller.signal;
+    const laneGeneration = this.#laneGeneration;
     this.laneLoading = true;
     this.laneError = "";
     this.#host.requestUpdate();
     return this.#deps.fetchLane(id, signal).then((response) => {
       if (signal.aborted || this.selectedLaneId !== id) return;
+      // A newer full lane (an action answer) already settled what this read started for: keep it instead of letting
+      // the older detail overwrite it.
+      if (laneGeneration !== this.#laneGeneration) {
+        this.laneLoading = false;
+        this.#host.requestUpdate();
+        return;
+      }
       this.lane = response.lane;
+      this.#laneGeneration += 1;
       this.laneDecisions = response.decisions;
       this.laneArtifacts = response.artifacts;
       this.laneLoading = false;
       this.laneError = "";
       this.#host.requestUpdate();
-      void this.#readLaneWorkers(id, signal);
+      void this.#readLaneWorkers(id);
     }, (error: unknown) => {
       if (signal.aborted || this.selectedLaneId !== id) return;
       this.laneLoading = false;
@@ -1184,24 +1272,39 @@ export class FactoryController implements ReactiveController {
     });
   }
 
-  /** Reads the lane's live worker sessions beside its detail; a read that fails leaves the leader's own takeover alone
-   * instead of failing the lane, and an answer for a lane the operator left is dropped. */
-  #readLaneWorkers(id: string, signal: AbortSignal): Promise<void> {
-    return this.#deps.fetchLaneWorkers(id, signal).then((response) => {
+  /**
+   * Reads the lane's live worker sessions: read beside its detail and again on every poll of the snapshot, since a
+   * worker a leader spawns moves no ledger revision. A read that fails keeps the workers last known and leaves the
+   * leader's own takeover alone instead of failing the lane, an answer for a lane the operator left is dropped by its
+   * own abort controller, and a list that did not change redraws nothing.
+   */
+  #readLaneWorkers(id: string): Promise<void> {
+    if (this.#workersInFlight?.id === id) return this.#workersInFlight.promise;
+    this.#workersAbort?.abort();
+    const controller = new AbortController();
+    this.#workersAbort = controller;
+    const signal = controller.signal;
+    const entry: { id: string; promise: Promise<void> } = { id, promise: Promise.resolve() };
+    entry.promise = this.#deps.fetchLaneWorkers(id, signal).then((response) => {
       if (signal.aborted || this.selectedLaneId !== id) return;
+      if (sameWorkers(this.laneWorkers, response.workers)) return;
       this.laneWorkers = response.workers;
       this.#host.requestUpdate();
     }, () => {
-      if (signal.aborted || this.selectedLaneId !== id) return;
-      this.laneWorkers = [];
-      this.#host.requestUpdate();
+      // A failed read keeps the workers last known instead of emptying the row on a gateway hiccup, and leaves the
+      // lane's own detail and error alone; the next poll asks again.
+    }).finally(() => {
+      if (this.#workersInFlight === entry) this.#workersInFlight = undefined;
     });
+    this.#workersInFlight = entry;
+    return entry.promise;
   }
 
   // ---- Merges -----------------------------------------------------------------------------------------------------
 
   /** Merges one full lane into the list and, when it is the lane in front, into the detail. */
   #mergeLane(lane: FactoryLane): void {
+    this.#laneGeneration += 1;
     const summary = laneSummaryOf(lane);
     const known = this.lanes.some((each) => each.id === lane.id);
     this.lanes = known ? this.lanes.map((each) => (each.id === lane.id ? summary : each)) : [...this.lanes, summary];

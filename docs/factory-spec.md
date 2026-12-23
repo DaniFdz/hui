@@ -868,7 +868,7 @@ The operator's controls:
 | **Resume** | `POST /__hui/factory/lanes/:id/resume` | Re-enters the leader from the ledger and tells it what is true of the engaged worker: wait for a still-running worker, judge a finished worker's report, or get the stage brief when nothing is in hand; a gone leader conversation is replaced automatically |
 | **Leader Prompt** (steer) | `POST /__hui/factory/lanes/:id/steer` (`{ text }`) | One message into the leader's Durable conversation, as a session's own steer or follow-up: an idle leader runs it now and one with a run in flight queues it behind that run, in order, for the end of the turn; steering is not lane state and the answer is `{ lane, queued }`. The Task View's Leader Prompt composer empties only once the gateway took the message, so a refusal (409) keeps the operator's text |
 | **Take over session** / **Take over worker** | `POST /__hui/factory/lanes/:id/takeover` (`{ sessionId? }`) → navigation target `{ kind: "session", id }` | Pauses the lane when it is at work and opens one of its conversations as an ordinary session: its leader's when the request names no `sessionId`, else the worker session it names. The Task View lists the leader beside each worker session the lane still has at work (`GET /__hui/factory/lanes/:id/workers`). The conversation's Artifacts view carries the lane's mirrored artifacts, under `factory-<artifact id>`. Once the lane closes that conversation is archived in the session registry (hidden from the session sidebar, still readable at this address), and the Control Room's Archive reopens it there |
-| **Close** | `POST /__hui/factory/lanes/:id/close` | Stops the lane (`status: "closed"`); the leader's Durable conversation is archived in the session registry — hidden from the session sidebar, still readable at its session address, never deleted — and an archive the registry refuses is recorded as a `Leader session left unarchived` lane note rather than failing the close; any open card for the lane is dismissed as superseded and the dismissal is recorded; artifacts stay readable and the ledger record stays; then the worktree cleanup path runs with its guard — where the guard refuses, a lane in hand raises a tier-3 card and nothing is removed, while a finished lane (`completed` or `failed`) stays in its status with no card. Offered for a finished lane from the Control Room's Finished list and from its Task View, and for a queued lane from its Task View, all through one confirmation dialog that names the lane and, when the guard refuses (409 `worktree-risk`), keeps the dialog up with the readable lines composed from the guard's `risks` codes and the checkout inspection (`changedFiles`, `unpushedCommits`, branch, missing checkout) and offers the forced close (`{ force: true }`) that discards the checkout. Closing a queued lane removes it from the queue, so it never starts |
+| **Close** | `POST /__hui/factory/lanes/:id/close` | Stops the lane (`status: "closed"`); the leader's Durable conversation is archived in the session registry — hidden from the session sidebar, still readable at its session address, never deleted — and an archive the registry refuses is recorded as a `Leader session left unarchived` lane note rather than failing the close; any open card for the lane is dismissed as superseded and the dismissal is recorded; artifacts stay readable and the ledger record stays; then the worktree cleanup path runs with its guard — where the guard refuses, a lane in hand raises a tier-3 card and nothing is removed, while a finished lane (`completed` or `failed`) stays in its status with no card. Offered from the Control Room's Finished list for a lane that ended and from the Task View header for any lane that is not `closed` — a lane in hand included, behind the same guard — both through one confirmation dialog that names the lane and, when the guard refuses (409 `worktree-risk`), keeps the dialog up with the readable lines composed from the guard's `risks` codes and the checkout inspection (`changedFiles`, `unpushedCommits`, branch, missing checkout) and offers the forced close (`{ force: true }`) that discards the checkout. Closing a queued lane removes it from the queue, so it never starts |
 
 **Close** stops the lane, records the dismissal of its open cards as superseded, archives its leader conversation in the
 session registry — never deleted, hidden from the session sidebar and still readable at its session address — and then
@@ -880,13 +880,15 @@ card: it has no stage waiting on the operator and no option the card could offer
 local branch. Answering an escalation card with its `abort` option takes the same guarded close and archive, so closing
 a lane from the Decision Inbox never skips the guard.
 
-The browser offers Close for a finished lane in two places — the Control Room's **Finished** list and the **Close lane**
-control of its Task View — and for a queued lane in its Task View; a running, waiting, blocked or paused lane draws no
-Close control. All open the same confirmation dialog: it names the lane, says what closing does, and holds the guard's
-refusal (the `worktree-risk` 409 with its `risks` and the checkout inspection) as readable lines composed from those
-codes and that inspection — the changed files, the commits no remote has and their branch, a checkout that is gone, or
-the codes written out when there is nothing to inspect — so the operator sees what would be lost before the forced close
-posts `{ force: true }`. A queued lane's Task View also rests its Leader Prompt (`This task is queued.`), because a
+The browser offers Close in two places — the Control Room's **Finished** list, which lists only the lanes that ended
+(`completed` or `failed`, never `closed` and never a lane in hand), and the **Close lane** control of the Task View
+header, which is drawn for any lane that is not yet closed, a lane at work, queued or paused included: closing one of those is
+the same guarded close, whose refusal raises the lane's tier-3 card. Both open the same confirmation dialog: it names the
+lane, says what closing does, and holds the guard's refusal (the `worktree-risk` 409 with its `risks` and the checkout
+inspection) as readable lines composed from those codes and that inspection — the changed files, the commits no remote
+has and their branch, a checkout that is gone, or the codes written out when there is nothing to inspect — so the
+operator sees what would be lost before the forced close posts `{ force: true }`.
+A queued lane's Task View also rests its Leader Prompt (`This task is queued.`), because a
 queued lane has no leader conversation to steer yet.
 
 **Take over session** is a real handover, not a viewer. The lane's leader is a session record in the registry,
@@ -969,6 +971,11 @@ bundle: a card never needs the chat behind it, the terminal beside it or another
   withdrawn card has it cleared: a `waiting_decision` lane and its stage run return to `running`, a paused lane
   stays paused with its waiting run restored, and a missing run starts the stage's next attempt. No card matches
   changes nothing and emits nothing, and answering a dismissed card is 409.
+- **A pending undo commits when the page goes away.** An answer waits out its 5-second Undo window inside
+  `hui-factory-review-center`, which commits every pending answer — exactly once, under the same `requestId` — when the
+  page hides or is torn down (`pagehide`, or `visibilitychange` to hidden, as a locked phone or a closed tab gives it),
+  with a `keepalive` request that needs no build preflight, and on unmount as before. A body past the browser's
+  keepalive budget takes the ordinary request instead.
 - **A card's GitHub action runs once, on the first answer.** An option carrying `action: "mark-ready"` or
   `action: "merge"` runs that write on the lane's pull request after the answer is recorded, and the answer carries
   what GitHub said (`action`). A resend of an already-recorded answer performs nothing twice, the Control Room's one
@@ -1253,7 +1260,7 @@ pools:
   — each on a fixed rolling thirty-minute track of `Plan -> Impl -> Verify -> Review -> PR -> Shepherd` blocks with the
   role that worked each span (Worker → Reviewer → Worker), the lane's live status, its total spend, and a click that
   opens the lane's Task View. A queued lane draws the `Queued` badge and the header's `<n> queued` count with no stage
-  blocks until it starts. A lane that ended (`completed`, `failed` or `closed`) draws no row here, however recently it
+  blocks until it starts.  A lane that ended (`completed`, `failed` or `closed`) draws no row here, however recently it
   finished.
 - **Finished**, next (drawn only while at least one lane awaits a close): the lanes that ended and have not been closed
   yet — `completed` or `failed`, never `closed` and never a lane in hand — newest first by `updatedAt`, under the
@@ -1278,7 +1285,8 @@ pools:
   `/sessions/<leaderSessionId>`.
 
 **Closing a finished lane** starts from one of two places — the Finished list's **Close** or the **Close lane** control
-in a finished lane's Task View — and both open the same confirmation dialog, which names the lane and says what closing
+in a lane's Task View, which any lane that is not yet closed carries — and both open the same confirmation dialog, which
+names the lane and says what closing
 does before anything is sent: it stops the lane, dismisses its open decision cards as superseded, removes its checkout
 when nothing would be lost, keeps the branch of a lane that never opened a pull request, keeps its artifacts and its
 ledger record, and archives its leader conversation in the session registry. *Cancel* closes the dialog and posts
@@ -1293,6 +1301,14 @@ starts.
 
 ### Lane Detail
 
+- **Header:** back to the Control Room, the task's title — a long unbroken title wraps inside the page on a narrow
+  screen instead of running off it — the status pill, total spend, the group and branch, and the lane's controls:
+  **Pause lane** while it is `running` or `waiting_decision`, **Resume lane** when it is `paused`, and **Close lane**
+  for any lane that is not `closed`, each sending its existing route and the close opening the one confirmation dialog
+  the Finished list opens.
+- **Take over row:** the lane leader's conversation and one **Take over worker** control per worker session the lane
+  still has at work, read from `GET /__hui/factory/lanes/:id/workers` on every state poll so a worker the leader spawns
+  appears without a reload; a read that fails keeps the rows last known and leaves the lane's own detail alone.
 - **Agent Lanes timeline:** a Lit port of affectUI's Agent Lanes drawn above the state machine from the lane's own
   `stageRuns`: one lane per agent (the Lane Leader and each stage that ran), one block per attempt placed by its real
   `startedAt` and `endedAt` with a running or waiting attempt reaching `now`, a hand-off curve from a settled attempt to
@@ -1325,7 +1341,18 @@ starts.
   `src/views/factory*.ts` renders.
   - **States.** One card per pipeline node, showing its stage label, status mark, summary (or model pill), cost,
     tokens and `% ctx`. A running card glows blue, a waiting card amber, a failed card red, and a queued card rests
-    muted. The card's `% ctx` opens the AffectUI Context Window cell-field popover with its cost breakdown.
+    muted. A lane the gateway reports as not working while its ledger still reads `running` draws at rest: no breathing
+    card, no pulsing dot, no sweeping progress fill and no travelling hand-off light, the stage it is at says
+    `Nothing is running · last activity 48s ago` in place of `Working on this stage…` — or `Waiting on pull request #12 ·
+    last activity 14m ago` when a watcher of the lane's is still running, with the same watcher-name fallback as the
+    Agent Lanes row — and the Task View header's status pill reads `Nothing is running · <stage>` in the muted tone
+    while the Agent Loop's own status pill ticks with its clock and carries the same `Nothing is running · last
+    activity 48s ago` line. A lane waiting on a running watcher instead keeps the running/accent tone: the header pill
+    reads `Waiting on … · <stage>` (for example `Waiting on pull request #12 · Verify`) and the loop's pill reads
+    `Waiting on … · last activity 14m ago`, never the quiet `Nothing is running` wording or muted tone. A quiet or
+    watcher-waiting lane's stage summary is drawn in its card even when that stage run recorded a model, so the
+    inactivity or waiting line is never hidden by the model pill. The card's `% ctx` opens the AffectUI Context Window cell-field
+    popover with its cost breakdown.
   - **Transitions.** Every forward hand-off between adjacent nodes is a labelled transition (built-in pipelines:
     *plan ready*, *change ready*, *verified*, *reviewed*, *PR open*, *handed off*; custom stages: *advance*) with the
     number of times it was taken and its last recorded detail. Loop-backs and same-stage retries are counted arcs
@@ -1343,17 +1370,23 @@ starts.
     card restores focus to its opener, and Esc closes the open card from anywhere in the diagram.
   - **Layout and responsiveness.** A non-wrapping single row on desktop and landscape scrolls horizontally, with the
     arc stack underneath; on a portrait phone it stacks vertically with the arcs on the right and a wrapped loop list
-    below. The viewport carries padding around the cards so their hover lift, focus ring and running glow are never
+    below. The strip's geometry is the stylesheet's: six cards at 122px with 68px labelled hand-offs between them take
+    1072px, which with the scroller's 18px of padding on each side fits the 1126px scroller the lane page has at a
+    1280px window with the navigation collapsed, and the 1180px column at a 1600px window with the navigation docked
+    open; a narrower window scrolls the strip so the stage the lane is at is fully in view: on render, on a stage change
+    and on a resize, with only that strip moving and never the page around it. The viewport carries padding
+    around the cards so their hover lift, focus ring and running glow are never
     clipped, the whole diagram is drawn with the tokens in `src/styles/tokens.css`, and no diagram card uses
     `backdrop-filter`.
   - **Payload.** The lane payload exposes per-stage `visits` and cumulative `timeMs`, the attempt `manifest` and
-    Leader `verdicts`, the counted `transitions` (`from`, `to`, `label`, `count`, `lastDetail?`, `lastAt?`) and
-    `loopCounts`, so nothing is inferred in the browser.
+    Leader `verdicts`, the counted `transitions` (`from`, `to`, `label`, `count`, `lastDetail?`, `lastAt?`), `loopCounts`
+    and the live `working`, `lastActivityAt` and `waitingOn` every lane payload carries, so nothing is inferred in the
+    browser.
 - **Artifacts:** screenshots, diffs, logs and the pull request link for the selected attempt — the same
   evidence the Decision Inbox shows, browsable, drawn through the shared Artifacts presentation
   (`src/components/artifact-content.ts`, `renderArtifactBody`): a staged screenshot opens in the media viewer, a
   GitHub link embeds, and a Markdown body renders like the Artifacts Work view.
-- **Steer input** and **Pause/Resume**, then **Take over session**.
+- **Leader Prompt**, the inline composer that steers the lane's leader.
 
 ### The collapsible right sidebar
 
@@ -1460,9 +1493,9 @@ The PR column below is the delivery table's: a route's owner is the PR that land
 | Route | Purpose | PR |
 |---|---|---|
 | `POST /__hui/factory/lanes` | Start a lane from a confirmed spec, or from a Quick Task prompt | 2 |
-| `GET /__hui/factory/lanes` | Every lane the ledger holds, for the Control Room, each with its per-stage `visits`, cumulative `timeMs` and counted `transitions` | 2 |
+| `GET /__hui/factory/lanes` | Every lane the ledger holds, for the Control Room, each with its per-stage `visits`, cumulative `timeMs`, counted `transitions` and the live `working`, `lastActivityAt` and `waitingOn` | 2 |
 | `GET /__hui/factory/lanes/:id` | One lane: its states, transitions, attempts, arc counts, artifacts, follow-ups and usage | 2 |
-| `GET /__hui/factory/state` | The Agent State Machine payload the Lane Detail draws: per-stage `visits` and `timeMs`, the counted `transitions` and the live `current` state | 2 |
+| `GET /__hui/factory/state` | The Agent State Machine payload the Lane Detail draws: per-stage `visits` and `timeMs`, the counted `transitions` and the live `current` state, with the lane summaries carrying `working`, `lastActivityAt` and `waitingOn` | 2 |
 | `POST /__hui/factory/lanes/:id/pause`, `…/resume`, `…/steer`, `…/takeover`, `…/close` | The operator's controls on a lane | 2 |
 | `GET /__hui/factory/decisions` | The Decision Inbox, priority-sorted | 2 |
 | `POST /__hui/factory/decisions/:id/answer` | Answer a card; commits before delivery, then resumes the lane | 2 |

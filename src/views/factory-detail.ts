@@ -1,6 +1,8 @@
 /**
  * The reworked Factory Task View (`/factory?lane=<id>`): a minimal header (Back button, task title, status pill, the
- * Close lane control of a finished or queued lane, and group/branch subtitle), the Take over row of the lane's conversations —
+ * Pause lane control while the lane is running or waiting on a decision, Resume lane when it is paused, the Close lane
+ * control for any lane that is not closed (a queued lane included), and group/branch subtitle), the Take over row of
+ * the lane's conversations —
  * its leader's and each worker session it still has at work — followed by Task Decisions (the questionnaire-backed
  * Decisions card, rendered only when open decisions exist for this task), the non-wrapping Agent Loop state machine
  * (labelled hand-off and loop-back transitions, horizontal scroll on landscape/desktop, vertical scroll on
@@ -8,8 +10,10 @@
  * underneath, and an inline HUI-styled prompt bar to message the lane leader directly.
  */
 import { html, nothing, type TemplateResult } from "lit";
+import type { FactoryAnswerOptions } from "../api/factory.ts";
 import type { FactoryArtifact, FactoryDecision, FactoryDecisionAnswerEntry, FactoryLane, FactoryLaneWorker } from "../api/schema/factory.ts";
-import { groupLabel, laneFinished, laneStatusLabel, laneStatusTone, laneWorktreeLabel } from "../lib/factory/control-room.ts";
+import { groupLabel, laneFinished, laneStageLabel, laneStatusLabel, laneStatusTone, laneWorktreeLabel } from "../lib/factory/control-room.ts";
+import { restingLanePill } from "../lib/factory/agent-loop.ts";
 import { formatUsd } from "../lib/factory/task-lanes.ts";
 import "../components/factory-review-center.ts";
 import "../components/factory-agent-loop.ts";
@@ -19,9 +23,11 @@ export type FactoryLaneDetailHandlers = {
   onSteerLane: (id: string, text: string) => Promise<boolean>;
   /** Takes one of the lane's conversations over: its leader's when no `sessionId` is named, else that worker's. */
   onTakeOver: (id: string, sessionId?: string) => void;
+  /** Pauses a running or waiting lane, keeping its stage run and the card it waits on. */
+  onPauseLane?: (id: string) => void;
   /** Resumes a paused lane and re-enters its leader conversation. */
   onResumeLane?: (id: string) => void;
-  onAnswerDecision: (decisionId: string, answer: { optionId?: string; text?: string; answers?: FactoryDecisionAnswerEntry[] }) => void;
+  onAnswerDecision: (decisionId: string, answer: { optionId?: string; text?: string; answers?: FactoryDecisionAnswerEntry[] }, options?: FactoryAnswerOptions) => void;
   /** Asks to close the lane: the controller's one close dialog says what that does and holds the guard's answer. */
   onRequestCloseLane: (id: string) => void;
 };
@@ -48,8 +54,8 @@ const sendIcon = html`<svg width="15" height="15" viewBox="0 0 24 24" fill="none
  * in, since the gateway refuses a steer into any terminal lane status. */
 const laneEnded = (lane: FactoryLane): boolean => laneFinished(lane.status) || lane.status === "closed";
 
-/** Whether the Task View offers Close lane: a finished lane, or a queued one the operator drops before it starts. */
-const laneClosable = (lane: FactoryLane): boolean => laneFinished(lane.status) || lane.status === "queued";
+/** Whether the Task View offers Close lane: any lane that is not closed, a queued one included (the guard still rules). */
+const laneClosable = (lane: FactoryLane): boolean => lane.status !== "closed";
 
 /** Whether the Leader Prompt rests: a lane that finished or closed cannot be steered, and a queued lane has no leader
  * conversation to steer yet. */
@@ -98,8 +104,8 @@ function renderTakeoverBar(props: FactoryLaneDetailProps, lane: FactoryLane): Te
   </section>`;
 }
 
-/** Minimal Task View header: Back button, task title, status chip, total spend, Close lane for a finished or queued
- * lane, and group/branch meta. A lane in any other status draws no Close control. */
+/** Minimal Task View header: Back button, task title, status chip, total spend, Pause lane while running or waiting on
+ * a decision, Resume lane when paused, Close lane for any lane not yet closed (queued included), and group/branch meta. */
 function renderMinimalHeader(props: FactoryLaneDetailProps, lane: FactoryLane): TemplateResult {
   const worktree = laneWorktreeLabel(lane);
   const stageCost = lane.stageRuns.reduce((sum, run) => sum + (typeof run.costUsd === "number" && Number.isFinite(run.costUsd) ? run.costUsd : 0), 0);
@@ -110,14 +116,20 @@ function renderMinimalHeader(props: FactoryLaneDetailProps, lane: FactoryLane): 
     lane.subagentCostUsd ? `Workers & subagents: ${formatUsd(lane.subagentCostUsd)}` : "",
   ].filter(Boolean).join(" · ");
   const prArtifact = [...props.artifacts].reverse().find((artifact) => artifact.kind === "pr" && typeof artifact.href === "string" && /^https?:\/\//u.test(artifact.href));
+  const resting = restingLanePill(lane, lane.currentStageId ? laneStageLabel(lane.currentStageId) : undefined);
+  const statusLabel = resting?.label ?? laneStatusLabel(lane.status);
+  const statusTone = resting?.tone ?? laneStatusTone(lane.status);
   return html`<header class="factory-task__head" data-testid="factory-lane-detail" data-lane-id=${lane.id} data-status=${lane.status}>
     <button type="button" class="factory-detail__back" data-testid="factory-lane-back" @click=${() => props.handlers.onBack()}>← Back to Factory</button>
     <div class="factory-task__title-row">
       <h2 class="factory-task__title">${lane.title}</h2>
-      <span class="factory-lane__status" data-tone=${laneStatusTone(lane.status)}>${laneStatusLabel(lane.status)}</span>
+      <span class="factory-lane__status" data-tone=${statusTone}>${statusLabel}</span>
       ${totalCost ? html`<span class="factory-task__cost" data-testid="factory-task-cost" data-hui-tooltip=${costTip}>${totalCost} spent</span>` : nothing}
       ${prArtifact?.href ? html`<a class="btn btn--sm" data-testid="factory-lane-pr" href=${prArtifact.href}
         target="_blank" rel="noopener noreferrer">${prArtifact.label || "Pull request"} ↗</a>` : nothing}
+      ${lane.status === "running" || lane.status === "waiting_decision" ? html`<button type="button" class="btn btn--sm" data-testid="factory-lane-pause"
+        ?disabled=${props.busyLaneIds.has(lane.id)}
+        @click=${() => props.handlers.onPauseLane?.(lane.id)}>Pause lane</button>` : nothing}
       ${lane.status === "paused" && props.handlers.onResumeLane ? html`<button type="button" class="btn btn--sm btn--primary" data-testid="factory-lane-resume"
         ?disabled=${props.busyLaneIds.has(lane.id)}
         @click=${() => props.handlers.onResumeLane?.(lane.id)}>Resume lane</button>` : nothing}
@@ -212,8 +224,8 @@ export function renderFactoryLaneDetail(props: FactoryLaneDetailProps): Template
             .decisions=${openDecisions}
             .busyIds=${props.busyDecisionIds}
             .focusId=${props.focusedDecisionId ?? ""}
-            .onCommitAnswer=${(decisionId: string, answer: { optionId?: string; text?: string; answers?: FactoryDecisionAnswerEntry[] }) =>
-              props.handlers.onAnswerDecision(decisionId, answer)}
+            .onCommitAnswer=${(decisionId: string, answer: { optionId?: string; text?: string; answers?: FactoryDecisionAnswerEntry[] }, options?: FactoryAnswerOptions) =>
+              props.handlers.onAnswerDecision(decisionId, answer, options)}
           ></hui-factory-review-center>
         </section>`
       : nothing}

@@ -1,9 +1,22 @@
 /** Tests for the Task View's Agent Loop pure model: step ordering, loop-back arcs and iteration counting,
- * short token/duration formatting, and step-linked artifact tiles. */
+ * short token/duration formatting, step-linked artifact tiles, the horizontal strip's geometry and reveal scroll,
+ * and the stage a lane the gateway reports as not working is drawn at rest — either waiting on a running watcher it
+ * names, or with nothing running behind it. */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { FactoryArtifact, FactoryDecision, FactoryLane } from "../../api/schema/factory.ts";
-import { buildAgentLoop, formatLoopDuration, formatShortTokens } from "./agent-loop.ts";
+import {
+  AGENT_LOOP_STEP_GAP_PX,
+  AGENT_LOOP_STEP_WIDTH_PX,
+  activityAgeLabel,
+  agentLoopRevealScrollLeft,
+  agentLoopStepLeft,
+  agentLoopStripWidth,
+  buildAgentLoop,
+  formatLoopDuration,
+  formatShortTokens,
+  laneInactivityLabel,
+} from "./agent-loop.ts";
 
 const NOW = Date.UTC(2026, 11, 17, 10, 30, 0);
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -475,4 +488,116 @@ test("a spent loop budget keeps the settled pass's time and draws the retry as t
   assert.equal(retryStep.timeMs, 283_000 + 120_000, "the settled pass's time is kept and the new attempt adds its own");
   assert.deepEqual(retryStep.attempts.map((run) => [run.attempt, run.status]), [[1, "failed"], [2, "running"]]);
   assert.deepEqual(running.loops, [], "answering the card starts the stage again, not a loop arc");
+});
+
+test("a lane the gateway reports as not working draws its stage at rest and says nothing is running", () => {
+  const base = makeLane();
+  const lane: FactoryLane = {
+    ...base,
+    // A forward hand-off into the stage the lane waits at, so the live hand-off has something to light while it works.
+    transitions: [...base.transitions, { id: "t3", from: "verify", to: "review", label: "advance", count: 1 }],
+    working: false,
+    lastActivityAt: new Date(NOW - 48_000).toISOString(),
+  };
+
+  const quiet = buildAgentLoop(lane, [], [], NOW);
+  assert.equal(quiet.quiet, true);
+  const review = quiet.steps.find((step) => step.id === "review")!;
+  assert.equal(review.status, "running", "the stage the lane is at stays identifiable");
+  assert.equal(review.summary, "Nothing is running · last activity 48s ago", "\"Working on this stage…\" would be untrue");
+  assert.equal(quiet.statusLabel, "Nothing is running · last activity 48s ago");
+  assert.deepEqual(quiet.edges.filter((edge) => edge.live), [], "no hand-off carries a moving light");
+
+  // Twelve seconds later the clock the loop already ticks has moved the relative time on.
+  const later = buildAgentLoop(lane, [], [], NOW + 12_000);
+  assert.equal(later.steps.find((step) => step.id === "review")!.summary, "Nothing is running · last activity 1m 00s ago");
+
+  // The same lane while its session tree is working keeps the moving loop.
+  const alive = buildAgentLoop({ ...lane, working: true }, [], [], NOW);
+  assert.equal(alive.quiet, false);
+  assert.equal(alive.steps.find((step) => step.id === "review")!.summary, "Working on this stage…");
+  assert.equal(alive.statusLabel, "Running · Review");
+  assert.deepEqual(alive.edges.filter((edge) => edge.live).map((edge) => edge.id), ["t3"], "the live hand-off is lit");
+
+  // A lane whose `working` the gateway did not report keeps the moving loop, and so does a finished one.
+  assert.equal(buildAgentLoop(base, [], [], NOW).quiet, false);
+  assert.equal(buildAgentLoop({ ...lane, status: "completed" }, [], [], NOW).quiet, false);
+});
+
+test("a lane a running watcher holds stays at rest but says what it waits on, with the running tone", () => {
+  const base = makeLane();
+  const lane: FactoryLane = {
+    ...base,
+    transitions: [...base.transitions, { id: "t3", from: "verify", to: "review", label: "advance", count: 1 }],
+    working: false,
+    waitingOn: "pull request #12",
+    lastActivityAt: new Date(NOW - 48_000).toISOString(),
+  };
+
+  const waiting = buildAgentLoop(lane, [], [], NOW);
+  assert.equal(waiting.quiet, true, "the lane is at rest: nothing in its session tree is moving");
+  assert.equal(waiting.waitingOn, "pull request #12");
+  const review = waiting.steps.find((step) => step.id === "review")!;
+  assert.equal(review.status, "running", "the stage the lane waits at stays identifiable");
+  assert.equal(review.summary, "Waiting on pull request #12 · last activity 48s ago", "the stage names what the lane waits on");
+  assert.equal(waiting.statusLabel, "Waiting on pull request #12 · last activity 48s ago", "the pill names the wait and when the lane last showed activity, not a dead lane");
+  assert.equal(waiting.statusTone, "accent", "a lane waiting on a watcher keeps the running tone");
+  assert.deepEqual(waiting.edges.filter((edge) => edge.live), [], "no hand-off carries a moving light while nothing moves");
+
+  // Without a stamp the line still names the wait; a working session drops it altogether.
+  assert.equal(laneInactivityLabel(undefined, NOW, "pull request #12"), "Waiting on pull request #12");
+  const alive = buildAgentLoop({ ...lane, working: true }, [], [], NOW);
+  assert.equal(alive.quiet, false);
+  assert.equal(alive.waitingOn, undefined, "a lane at work names nothing it waits on");
+  assert.equal(alive.statusLabel, "Running · Review");
+  assert.equal(alive.statusTone, "accent");
+  // A lane whose ledger no longer reads `running` is not waiting on its old watcher either.
+  assert.equal(buildAgentLoop({ ...lane, status: "completed" }, [], [], NOW).waitingOn, undefined);
+});
+
+test("the inactivity wording says nothing is running with the time since the lane last showed activity", () => {
+  assert.equal(laneInactivityLabel(NOW - 48_000, NOW), "Nothing is running · last activity 48s ago");
+  assert.equal(laneInactivityLabel(NOW - 125_000, NOW), "Nothing is running · last activity 2m 05s ago");
+  assert.equal(laneInactivityLabel(NOW - 400, NOW), "Nothing is running · last activity just now");
+  assert.equal(laneInactivityLabel(undefined, NOW), "Nothing is running", "a lane with no stamp still says nothing is running");
+  assert.equal(laneInactivityLabel(0, NOW), "Nothing is running");
+  assert.equal(laneInactivityLabel(NOW - 48_000, NOW, "pull request #12"), "Waiting on pull request #12 · last activity 48s ago");
+  assert.equal(laneInactivityLabel(undefined, NOW, "Checks of the pull request"), "Waiting on Checks of the pull request");
+  assert.equal(laneInactivityLabel(NOW - 48_000, NOW, "   "), "Nothing is running · last activity 48s ago", "a blank wait names nothing");
+  assert.equal(activityAgeLabel(undefined, NOW), undefined);
+});
+
+test("the six-stage strip fits the lane page's scroller at 1280px, and the reveal scroll only moves the strip", () => {
+  assert.equal(agentLoopStripWidth(6), 1072, "six cards and the five hand-off gaps between them");
+  assert.equal(agentLoopStripWidth(6), 6 * AGENT_LOOP_STEP_WIDTH_PX + 5 * AGENT_LOOP_STEP_GAP_PX);
+  // The horizontal scroller reports 1126px at a 1280px window and carries 18px of padding on each side.
+  assert.ok(agentLoopStripWidth(6) + 36 <= 1126, "six stages fit the scroller's content box at 1280px and up");
+  assert.equal(agentLoopStripWidth(0), 0);
+  assert.equal(agentLoopStepLeft(5), 5 * (AGENT_LOOP_STEP_WIDTH_PX + AGENT_LOOP_STEP_GAP_PX));
+
+  // A 1024px window: the lane page's ~930px column leaves a scroller 966px wide, so the strip scrolls by 142px at
+  // most, and the stage a lane waits at (Shepherd, last) is brought fully inside the scroller's content box.
+  const scroller = { stepCount: 6, viewportWidth: 966, viewportPadding: 18, margin: 18 };
+  const atShepherd = agentLoopRevealScrollLeft({ index: 5, scrollLeft: 0, ...scroller });
+  assert.equal(atShepherd, 142, "the strip scrolls as far as it has to and no further");
+  assert.equal(atShepherd, agentLoopStripWidth(6) + 36 - 966, "which is its last offset");
+  const visibleRight = 18 + agentLoopStepLeft(5) + AGENT_LOOP_STEP_WIDTH_PX - atShepherd;
+  assert.ok(visibleRight <= 966 - 18, `the current stage sits inside the scroller's content box (right edge ${visibleRight})`);
+
+  // A card already in view leaves the strip where the operator scrolled it; one behind it comes back into view.
+  assert.equal(agentLoopRevealScrollLeft({ index: 2, scrollLeft: atShepherd, ...scroller }), atShepherd);
+  assert.equal(agentLoopRevealScrollLeft({ index: 0, scrollLeft: atShepherd, ...scroller }), 0);
+
+  // A 1280px window's scroller measures 1126px: all six stages and the scroller's padding fit, so the strip stays
+  // where it is and the last card's right edge sits inside the padding.
+  const wide = agentLoopRevealScrollLeft({ index: 5, scrollLeft: 0, stepCount: 6, viewportWidth: 1126, viewportPadding: 18, margin: 18 });
+  assert.equal(wide, 0, "all six stages fit, so the strip stays where it is");
+  assert.ok(18 + agentLoopStepLeft(5) + AGENT_LOOP_STEP_WIDTH_PX <= 1126 - 18, "the last card sits inside the scroller at 1280px");
+
+  // A 1024px window's 870px scroller: a card near the end that is partly off the right edge is centred, clamped to
+  // the strip's last offset, so the stage at PR (and the Shepherd card after it) are both in view.
+  const narrow = { stepCount: 6, viewportWidth: 870, viewportPadding: 18, margin: 18 };
+  assert.equal(agentLoopRevealScrollLeft({ index: 4, scrollLeft: 0, ...narrow }), 238, "PR is brought in and the strip ends where it can");
+  assert.equal(agentLoopRevealScrollLeft({ index: 5, scrollLeft: 0, ...narrow }), 238);
+  assert.equal(agentLoopRevealScrollLeft({ index: 2, scrollLeft: 0, ...narrow }), 0, "a card already in view leaves the strip alone");
 });

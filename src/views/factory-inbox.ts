@@ -4,13 +4,14 @@
  * stay in the ledger (and its decisions API) and are not drawn here or in the Lane Detail.
  */
 import { html, type TemplateResult } from "lit";
+import type { FactoryAnswerOptions } from "../api/factory.ts";
 import type { FactoryDecision } from "../api/schema/factory.ts";
 import type { ReviewCommitAnswer } from "../lib/factory/review-center.ts";
 import "../components/factory-review-center.ts";
 
 export type FactoryInboxHandlers = {
   /** Commits an answered card to the gateway once the Decisions card's 5-second undo window finishes. */
-  onAnswer: (decisionId: string, answer: ReviewCommitAnswer) => void;
+  onAnswer: (decisionId: string, answer: ReviewCommitAnswer, options?: FactoryAnswerOptions) => void;
   /** Opens the lane a decision belongs to, from the card's header link. */
   onOpenLane?: (laneId: string) => void;
 };

@@ -1,7 +1,8 @@
 /**
  * `<hui-factory-agent-loop>` in Node: the node inspector's Decision section reads an answered card through the same
  * structured `answers` the questionnaire-backed Decisions card records, and falls back to the option or text reply of
- * a plain card. No DOM: the element's templates are read directly.
+ * a plain card, and a lane the gateway reports as not working is drawn quiet — the stage at rest, saying nothing is
+ * running, or what it waits on while a running watcher holds it. No DOM: the element's templates are read directly.
  */
 import assert from "node:assert/strict";
 import { test } from "vitest";
@@ -114,4 +115,87 @@ test("a one-question option pick without structured answers still names its opti
     answer: { answeredAt: AT, text: "Ship B." },
   }));
   assert.match(typed, /<strong>Answer<\/strong>\s*<span>Ship B\.<\/span>/u);
+});
+
+test("a lane the gateway reports as not working draws its stage at rest, with the quiet line instead of a spinner", () => {
+  const render = (lane: FactoryLane): string => {
+    const element = new FactoryAgentLoopElement();
+    element.lane = lane;
+    element.decisions = [makeDecision({ status: "open" })];
+    element.now = Date.parse(AT);
+    return markup(element.render());
+  };
+  const lane = makeLane();
+  const quiet = render({
+    ...lane,
+    status: "running",
+    waitingDecisionId: undefined,
+    working: false,
+    lastActivityAt: new Date(Date.parse(AT) - 48_000).toISOString(),
+  });
+  assert.match(quiet, /class="factory-al factory-al--quiet"/u, "the loop is marked quiet");
+  assert.match(quiet, /\?data-quiet=true/u, "so the stylesheet draws no motion");
+  assert.match(quiet, /Nothing is running · last activity 48s ago/u, "the stage says what is true instead of \"Working on this stage…\"");
+  assert.doesNotMatch(quiet, /Working on this stage…/u);
+  assert.doesNotMatch(quiet, /factory-al__bar-fill/u, "a stage nothing is working on draws no moving progress fill");
+  assert.match(quiet, /data-loop-step-id=verify\s+data-status=running/u, "the stage the lane is at stays identifiable");
+
+  const working = render({ ...lane, status: "running", waitingDecisionId: undefined, working: true });
+  assert.doesNotMatch(working, /data-quiet=true/u, "a working lane carries no quiet marker");
+  assert.doesNotMatch(working, /factory-al--quiet/u);
+  assert.match(working, /Working on this stage…/u);
+  assert.match(working, /factory-al__bar-fill/u, "a working stage keeps its moving progress fill");
+});
+
+test("a lane a running watcher holds draws no motion but names the wait with the running tone", () => {
+  const element = new FactoryAgentLoopElement();
+  element.lane = {
+    ...makeLane(),
+    status: "running",
+    waitingDecisionId: undefined,
+    working: false,
+    waitingOn: "pull request #12",
+    lastActivityAt: new Date(Date.parse(AT) - 48_000).toISOString(),
+  };
+  element.decisions = [];
+  element.now = Date.parse(AT);
+  const waiting = markup(element.render());
+  assert.match(waiting, /class="factory-al factory-al--quiet"/u, "the loop is at rest");
+  assert.match(waiting, /\?data-quiet=true/u, "so the stylesheet draws no motion");
+  assert.match(waiting, /\?data-waiting=true/u, "and the lane is marked as waiting on its watcher");
+  assert.match(waiting, /factory-al__status-pill--accent/u, "its pill keeps the running tone, not the muted one");
+  assert.match(waiting, /Waiting on pull request #12 · last activity 48s ago/u, "the pill names what it waits on and since when");
+  assert.match(waiting, /Waiting on pull request #12 · last activity 48s ago/u, "the stage says what holds it");
+  assert.doesNotMatch(waiting, /Nothing is running/u, "a lane waiting on a watcher is never called dead");
+  assert.doesNotMatch(waiting, /factory-al__bar-fill/u, "a stage nothing is moving in draws no moving progress fill");
+});
+
+test("a quiet or watcher-waiting stage draws its summary in the card even when the stage run recorded a model", () => {
+  const render = (extras: Partial<FactoryLane> = {}): string => {
+    const lane = makeLane();
+    const element = new FactoryAgentLoopElement();
+    element.lane = {
+      ...lane,
+      status: "running",
+      waitingDecisionId: undefined,
+      working: false,
+      lastActivityAt: new Date(Date.parse(AT) - 48_000).toISOString(),
+      stageRuns: [{
+        id: "r-verify", laneId: "lane-1", stageId: "verify", skill: "factory-verify", role: "Verifier",
+        model: "claude-sonnet-4-5", attempt: 1, status: "running", startedAt: AT,
+      }] as unknown as FactoryLane["stageRuns"],
+      ...extras,
+    };
+    element.decisions = [];
+    element.now = Date.parse(AT);
+    return markup(element.render());
+  };
+
+  const quiet = render();
+  assert.match(quiet, /Nothing is running · last activity 48s ago/u, "the inactivity line is drawn even with a model");
+  assert.doesNotMatch(quiet, /factory-al__model-pill/u, "the summary replaces the model pill in the quiet card");
+
+  const waiting = render({ waitingOn: "pull request #12" });
+  assert.match(waiting, /Waiting on pull request #12 · last activity 48s ago/u, "the waiting line is drawn even with a model");
+  assert.doesNotMatch(waiting, /factory-al__model-pill/u);
 });

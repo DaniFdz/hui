@@ -270,6 +270,14 @@ export const FactoryLane = Type.Object({
   cwd: Type.String(),
   pipeline: FactoryPipeline,
   status: FactoryLaneStatus,
+  /** Whether any session of the lane — its leader or a non-archived descendant — is starting, running or waiting.
+   * Always answered by the routes, optional so a stored fixture stays valid. */
+  working: Type.Optional(Type.Boolean()),
+  /** What the lane waits on while it is not working and a running watcher holds it (`pull request #12`, or the
+   * watcher's own purpose): absent while a session works and when no watcher runs. */
+  waitingOn: Type.Optional(Type.String()),
+  /** Newest activity across the lane's sessions and its own ledger stamps (ISO), when any stamp exists. */
+  lastActivityAt: Type.Optional(Type.String()),
   currentStageId: Type.Optional(Type.String()),
   stageRuns: Type.Array(FactoryStageRun),
   loopEvents: Type.Array(FactoryLoopEvent),
@@ -334,6 +342,13 @@ export const FactoryLaneSummary = Type.Object({
   cwd: Type.String(),
   pipelineName: Type.String(),
   status: FactoryLaneStatus,
+  /** Whether any session of the lane — its leader or a non-archived descendant — is starting, running or waiting. */
+  working: Type.Optional(Type.Boolean()),
+  /** What the lane waits on while it is not working and a running watcher holds it (`pull request #12`, or the
+   * watcher's own purpose): absent while a session works and when no watcher runs. */
+  waitingOn: Type.Optional(Type.String()),
+  /** Newest activity across the lane's sessions and its own ledger stamps (ISO), when any stamp exists. */
+  lastActivityAt: Type.Optional(Type.String()),
   currentStageId: Type.Optional(Type.String()),
   stageCount: Type.Number(),
   loopCount: Type.Number(),

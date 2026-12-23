@@ -2264,6 +2264,16 @@ in the ledger, so the stored ledger figures a lane already carries remain its fl
 counted stays counted from the reader's cached scan until its record or history identity changes or the gateway
 restarts, when a history that is gone contributes nothing fresh.
 
+Every lane payload — a summary, a full lane and every control answer carrying a lane —
+also carries `working`, true while its `leaderSessionId` or a non-archived descendant session is `starting`, `running`
+or `waiting` (false when it has no leader session), and `lastActivityAt`, the newest ISO stamp among those sessions'
+live activity and registry `updatedAt`, the lane's `currentStageStartedAt`, its stage runs' `startedAt`/`endedAt` and
+its own `updatedAt`, omitted only when no stamp exists. `waitingOn` names what a lane that is not working still waits
+for: when `working` is false and a watcher on the lane's `leaderSessionId` or a non-archived descendant session is
+`running`, it carries `pull request #<number>` for an https GitHub pull request target, otherwise the watcher's own
+purpose, then its clipped target, then `a watcher` (each bounded to 120 characters), and it is omitted when nothing is
+running on the lane's behalf.
+
 ### `GET /__hui/factory/state`
 
 The whole factory as a list draws it: `{ revision, lanes, decisions, followups, drafts, counts }`. `lanes` holds the
@@ -2281,14 +2291,15 @@ the store's write counter, so a client that holds a snapshot knows when it is st
 
 Every lane the ledger holds, in the ledger's own order: `{ lanes }` of the same summaries `GET /__hui/factory/state`
 carries, each with its `stageVisits`, `stageTimeMs`, `transitions`, its status (`paused` included), `leaderSessionId`
-and `pausedAt`, the same accumulated `costUsd`/`leaderCostUsd`/`subagentCostUsd`/`totalTokens` when known, and never
-its prompt, its stage runs or its artifacts. Other methods return 405.
+and `pausedAt`, the same accumulated `costUsd`/`leaderCostUsd`/`subagentCostUsd`/`totalTokens` when known, the live
+`working`, `lastActivityAt` and `waitingOn`, and never its prompt, its stage runs or its artifacts. Other methods return 405.
 
 ### `GET /__hui/factory/lanes/:id`
 
 One lane in full: `{ lane, decisions, artifacts }`. The lane carries its prompt, its pipeline snapshot, every stage
 run (with `durationMs` and, when the node wrote one, its `manifest`), its loop events and counts, its Leader `verdicts`,
-its `stageVisits`, `stageTimeMs` and `transitions`, its worker, pool and worktree, and its accumulated
+its `stageVisits`, `stageTimeMs` and `transitions`, its worker, pool and worktree, the live `working`, `lastActivityAt` and `waitingOn`
+every lane payload carries, and its accumulated
 `costUsd`/`leaderCostUsd`/`subagentCostUsd`/`totalTokens` when known; a queued lane carries `launch` (the
 pinned `worker?`, `worktree`, `baseRef?` and `branchName?`) and no worker, worktree or stage run yet. Each stage run also carries the cost and tokens
 attributed to it from the non-leader sessions created while that attempt was running (the latest attempt started at or
@@ -2391,8 +2402,9 @@ Steer a lane's leader: `{ text }`, trimmed and non-empty, at most 16000 bytes, d
 leader's Pi Durable conversation. The message runs now when the leader conversation is idle and queues behind the run in
 flight when it is busy, so steering a leader that is working never fails and never interrupts its turn. Steering is not
 lane state, so nothing is written to the ledger and the answer's
-`lane` is the lane as every lane response draws it — the stored record with its projected cost: `{ lane, queued }`,
-where `queued` is true when the text waited for the
+`lane` is the lane as every lane response draws it — the stored record with its projected cost and the live
+`working`, `lastActivityAt` and `waitingOn` every lane payload carries: `{ lane, queued }`, where `queued` is true
+when the text waited for the
 end of the leader's turn instead of running at once. 400 for a blank or missing `text` or one over its bound,
 404 for an unknown lane, and 409 for a finished lane, one with no leader session yet, or a leader conversation that
 cannot take the message right now (no runtime for it, still starting, disconnected or reconnecting, or sending a

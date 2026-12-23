@@ -149,6 +149,12 @@ type HarnessOptions = {
   usage?: FactoryRouteDeps["usage"];
   /** A directory this harness shares with another, so a second harness reads the same store like a gateway restart. */
   dir?: string;
+  /** One live session's status; absent falls back to the session record's `status`. */
+  statusOf?: FactoryRouteDeps["statusOf"];
+  /** One live session's last activity in ms; absent falls back to the session record's `updatedAt`. */
+  lastActivityAt?: FactoryRouteDeps["lastActivityAt"];
+  /** One session's watchers; absent leaves the gateway with no watcher waiting on any lane. */
+  watchersOf?: FactoryRouteDeps["watchersOf"];
   /** Whether a recorded General Chief session still exists; by default every conversation this harness created is
    * still there, and one a test forgot is replaced by the next ensure. */
   sessionExists?: (sessionId: string) => Promise<boolean>;
@@ -262,6 +268,9 @@ function harness(options: HarnessOptions = {}) {
     ...(options.readSessions !== undefined ? { readSessions: options.readSessions } : {}),
     ...(options.sessionCosts !== undefined ? { sessionCosts: options.sessionCosts } : {}),
     ...(options.usage !== undefined ? { usage: options.usage } : {}),
+    ...(options.statusOf !== undefined ? { statusOf: options.statusOf } : {}),
+    ...(options.lastActivityAt !== undefined ? { lastActivityAt: options.lastActivityAt } : {}),
+    ...(options.watchersOf !== undefined ? { watchersOf: options.watchersOf } : {}),
     ...(options.removeSuggestion !== undefined ? { removeSuggestion: options.removeSuggestion } : {}),
   });
   return { handle, store, dir, worktrees, prompts, leaderPrompts, leaderTitles, engine, conversations, memoryDir };
@@ -386,6 +395,298 @@ test("the state snapshot stays bounded however many lanes were closed", async ()
   assert.equal(state.counts.closed, FACTORY_TERMINAL_LANE_LIMIT);
   assert.equal(state.counts.lanes, FACTORY_TERMINAL_LANE_LIMIT + 1);
   assert.ok(state.lanes.some((lane) => lane.id === open.id), "the open lane is still there");
+});
+
+test("a lane whose leader is idle and has no active descendant is not working, and its summary carries the same facts", async () => {
+  let clock = Date.parse("2026-03-01T12:00:00.000Z");
+  const { handle, store } = harness({
+    now: () => new Date((clock += 1_000)),
+    readSessions: async () => [{
+      id: "leader-1",
+      cwd: repo,
+      status: "idle",
+      updatedAt: "2026-03-01T13:00:10.000Z",
+    }],
+    lastActivityAt: (sessionId) => (sessionId === "leader-1" ? Date.parse("2026-03-01T13:00:20.000Z") : undefined),
+  });
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Quiet lane", prompt: "Sit idle.", cwd: repo, worktree: false })));
+  assert.equal(lane.leaderSessionId, "leader-1");
+  assert.equal(lane.working, false);
+  assert.equal(lane.lastActivityAt, "2026-03-01T13:00:20.000Z");
+
+  const detail = await handle(request("GET", `/__hui/factory/lanes/${lane.id}`));
+  assert.equal(detail?.status, 200);
+  expectSchema(FactoryLaneResponse, detail?.body);
+  const view = detail!.body as FactoryLaneResponse;
+  assert.equal(view.lane.working, false, "an idle leader with no active descendant is not working");
+  assert.equal(view.lane.lastActivityAt, "2026-03-01T13:00:20.000Z", "the leader's live activity is the newest stamp");
+
+  const stateResponse = await handle(request("GET", "/__hui/factory/state"));
+  assert.equal(stateResponse?.status, 200);
+  expectSchema(FactoryStateResponse, stateResponse?.body);
+  const state = stateResponse!.body as FactoryStateResponse;
+  const summary = state.lanes.find((each) => each.id === lane.id)!;
+  assert.equal(summary.working, view.lane.working);
+  assert.equal(summary.lastActivityAt, view.lane.lastActivityAt);
+
+  const listResponse = await handle(request("GET", "/__hui/factory/lanes"));
+  assert.equal(listResponse?.status, 200);
+  expectSchema(FactoryLaneListResponse, listResponse?.body);
+  assert.deepEqual((listResponse!.body as FactoryLaneListResponse).lanes, state.lanes,
+    "the list carries the same liveness facts as the state snapshot");
+  assert.equal((await store.read()).lanes.find((each) => each.id === lane.id)!.leaderSessionId, "leader-1");
+});
+
+test("a lane whose leader session is running is working", async () => {
+  let clock = Date.parse("2026-03-01T12:00:00.000Z");
+  const { handle } = harness({
+    now: () => new Date((clock += 1_000)),
+    readSessions: async () => [{
+      id: "leader-1",
+      cwd: repo,
+      status: "idle",
+      updatedAt: "2026-03-01T13:00:00.000Z",
+    }],
+    statusOf: (sessionId) => (sessionId === "leader-1" ? "running" : "idle"),
+  });
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Working lane", prompt: "Do it now.", cwd: repo, worktree: false })));
+  const detail = await handle(request("GET", `/__hui/factory/lanes/${lane.id}`));
+  assert.equal(detail?.status, 200);
+  expectSchema(FactoryLaneResponse, detail?.body);
+  const view = detail!.body as FactoryLaneResponse;
+  assert.equal(view.lane.working, true, "the live status lookup wins over the record's stale status");
+  assert.equal(view.lane.lastActivityAt, "2026-03-01T13:00:00.000Z", "without a live activity lookup the record's updatedAt counts");
+});
+
+test("a lane whose leader is idle but a descendant worker is at work is working, and the descendant's latest activity wins", async () => {
+  let clock = Date.parse("2026-03-01T12:00:00.000Z");
+  const statuses = new Map<string, string>([["worker-1", "running"], ["archived-worker", "running"]]);
+  const activity = new Map<string, number>([
+    ["leader-1", Date.parse("2026-03-01T13:00:05.000Z")],
+    ["worker-1", Date.parse("2026-03-01T13:00:30.000Z")],
+    ["archived-worker", Date.parse("2026-03-01T13:09:00.000Z")],
+  ]);
+  const { handle } = harness({
+    now: () => new Date((clock += 1_000)),
+    readSessions: async () => [
+      { id: "leader-1", cwd: repo, status: "idle", updatedAt: "2026-03-01T13:00:00.000Z" },
+      { id: "worker-1", parentId: "leader-1", cwd: repo, status: "idle", updatedAt: "2026-03-01T13:00:10.000Z" },
+      { id: "nested-1", parentId: "worker-1", cwd: repo, status: "idle", updatedAt: "2026-03-01T13:00:20.000Z" },
+      { id: "archived-worker", parentId: "leader-1", cwd: repo, status: "running", updatedAt: "2026-03-01T13:08:00.000Z", archived: true },
+    ],
+    statusOf: (sessionId) => statuses.get(sessionId) ?? "idle",
+    lastActivityAt: (sessionId) => activity.get(sessionId),
+  });
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Delegating lane", prompt: "Delegate it.", cwd: repo, worktree: false })));
+  const detail = await handle(request("GET", `/__hui/factory/lanes/${lane.id}`));
+  assert.equal(detail?.status, 200);
+  expectSchema(FactoryLaneResponse, detail?.body);
+  const view = detail!.body as FactoryLaneResponse;
+  assert.equal(view.lane.working, true, "a live descendant keeps the lane working while its leader is idle");
+  assert.equal(view.lane.lastActivityAt, "2026-03-01T13:00:30.000Z", "the worker's live activity is newest; the archived record stays out");
+
+  const state = ((await handle(request("GET", "/__hui/factory/state")))!.body as FactoryStateResponse);
+  const summary = state.lanes.find((each) => each.id === lane.id)!;
+  assert.equal(summary.working, true);
+  assert.equal(summary.lastActivityAt, view.lane.lastActivityAt);
+});
+
+test("a lane with no leader session is not working and dates its last activity from its own ledger", async () => {
+  let clock = Date.parse("2026-03-01T12:00:00.000Z");
+  const { handle, store, dir } = harness({
+    now: () => new Date((clock += 1_000)),
+    readSessions: async () => [
+      { id: "leader-99", cwd: repo, status: "running", updatedAt: "2026-03-01T13:00:00.000Z" },
+      { id: "worker-99", parentId: "leader-99", cwd: repo, status: "running", updatedAt: "2026-03-01T13:00:01.000Z" },
+    ],
+    statusOf: () => "running",
+    lastActivityAt: () => Date.parse("2026-03-01T13:00:02.000Z"),
+  });
+  const leaderless = await store.createLane({
+    title: "Leaderless", prompt: "No leader yet.", group: "default", repoDir: repo, cwd: repo,
+    pipeline: await resolvePipeline({ configDir: dir, routeNames: [] }),
+  });
+  const detail = await handle(request("GET", `/__hui/factory/lanes/${leaderless.id}`));
+  assert.equal(detail?.status, 200);
+  expectSchema(FactoryLaneResponse, detail?.body);
+  const view = detail!.body as FactoryLaneResponse;
+  assert.equal(view.lane.leaderSessionId, undefined);
+  assert.equal(view.lane.working, false, "a lane with no leader session is not working");
+  const stored = (await store.read()).lanes.find((each) => each.id === leaderless.id)!;
+  assert.equal(view.lane.lastActivityAt, stored.updatedAt, "unrelated live sessions never stamp a leaderless lane");
+});
+
+test("a lane with nothing working and a running watcher on its leader waits on that pull request", async () => {
+  let clock = Date.parse("2026-03-01T12:00:00.000Z");
+  const { handle } = harness({
+    now: () => new Date((clock += 1_000)),
+    readSessions: async () => [{ id: "leader-1", cwd: repo, status: "idle", updatedAt: "2026-03-01T13:00:10.000Z" }],
+    statusOf: () => "idle",
+    lastActivityAt: (sessionId) => (sessionId === "leader-1" ? Date.parse("2026-03-01T13:00:20.000Z") : undefined),
+    watchersOf: (sessionId) => (sessionId === "leader-1"
+      ? [{ state: "running", target: "https://github.com/acme/repo/pull/12", purpose: "Checks of the pull request" }]
+      : []),
+  });
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Shepherding lane", prompt: "Wait for the checks.", cwd: repo, worktree: false })));
+  assert.equal(lane.leaderSessionId, "leader-1");
+  assert.equal(lane.working, false, "the shepherd ended its turn on the watcher: no session is working");
+  assert.equal(lane.waitingOn, "pull request #12", "the lane names the pull request its watcher waits on");
+
+  const detail = await handle(request("GET", `/__hui/factory/lanes/${lane.id}`));
+  assert.equal(detail?.status, 200);
+  expectSchema(FactoryLaneResponse, detail?.body);
+  const view = detail!.body as FactoryLaneResponse;
+  assert.equal(view.lane.working, false);
+  assert.equal(view.lane.waitingOn, "pull request #12");
+
+  const stateResponse = await handle(request("GET", "/__hui/factory/state"));
+  assert.equal(stateResponse?.status, 200);
+  expectSchema(FactoryStateResponse, stateResponse?.body);
+  const summary = (stateResponse!.body as FactoryStateResponse).lanes.find((each) => each.id === lane.id)!;
+  assert.equal(summary.working, false);
+  assert.equal(summary.waitingOn, "pull request #12", "the summary says what the lane waits on too");
+
+  const listResponse = await handle(request("GET", "/__hui/factory/lanes"));
+  assert.equal(listResponse?.status, 200);
+  expectSchema(FactoryLaneListResponse, listResponse?.body);
+  assert.equal((listResponse!.body as FactoryLaneListResponse).lanes.find((each) => each.id === lane.id)?.waitingOn, "pull request #12");
+});
+
+test("a running watcher on a descendant worker session holds its lane, and an archived descendant never does", async () => {
+  let clock = Date.parse("2026-03-01T12:00:00.000Z");
+  const { handle } = harness({
+    now: () => new Date((clock += 1_000)),
+    readSessions: async () => [
+      { id: "leader-1", cwd: repo, status: "idle", updatedAt: "2026-03-01T13:00:00.000Z" },
+      { id: "worker-1", parentId: "leader-1", cwd: repo, status: "idle", updatedAt: "2026-03-01T13:00:10.000Z" },
+      { id: "archived-worker", parentId: "leader-1", cwd: repo, status: "idle", updatedAt: "2026-03-01T13:00:20.000Z", archived: true },
+    ],
+    statusOf: () => "idle",
+    watchersOf: (sessionId) => {
+      if (sessionId === "worker-1") {
+        return [{ state: "running", target: "https://github.com/acme/repo/pull/12", purpose: "Checks of the pull request" }];
+      }
+      if (sessionId === "archived-worker") {
+        return [{ state: "running", target: "https://github.com/acme/repo/pull/99", purpose: "An archived worker's watcher" }];
+      }
+      return [];
+    },
+  });
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Delegated shepherd", prompt: "Wait on the worker.", cwd: repo, worktree: false })));
+  const detail = await handle(request("GET", `/__hui/factory/lanes/${lane.id}`));
+  assert.equal(detail?.status, 200);
+  expectSchema(FactoryLaneResponse, detail?.body);
+  const view = detail!.body as FactoryLaneResponse;
+  assert.equal(view.lane.working, false, "an idle leader and idle descendant are not working");
+  assert.equal(view.lane.waitingOn, "pull request #12", "the descendant's running watcher holds the lane, never the archived one's");
+
+  const stateResponse = await handle(request("GET", "/__hui/factory/state"));
+  const summary = (stateResponse!.body as FactoryStateResponse).lanes.find((each) => each.id === lane.id)!;
+  assert.equal(summary.working, false);
+  assert.equal(summary.waitingOn, "pull request #12");
+
+  // A watcher running on an archived descendant alone holds nothing: the archived session is out of the lane's tree.
+  const onlyArchived = harness({
+    now: () => new Date((clock += 1_000)),
+    readSessions: async () => [
+      { id: "leader-1", cwd: repo, status: "idle", updatedAt: "2026-03-01T13:00:00.000Z" },
+      { id: "archived-worker", parentId: "leader-1", cwd: repo, status: "idle", updatedAt: "2026-03-01T13:00:20.000Z", archived: true },
+    ],
+    statusOf: () => "idle",
+    watchersOf: (sessionId) => (sessionId === "archived-worker"
+      ? [{ state: "running", target: "https://github.com/acme/repo/pull/99", purpose: "An archived worker's watcher" }]
+      : []),
+  });
+  const archivedLane = createdLane(await onlyArchived.handle(request("POST", "/__hui/factory/lanes", { title: "Archived watcher", prompt: "Nothing waits.", cwd: repo, worktree: false })));
+  assert.equal(archivedLane.working, false);
+  assert.equal(archivedLane.waitingOn, undefined, "a watcher on an archived descendant waits for nothing");
+});
+
+test("a watcher that is done, failed, stopped or dead is not something a lane waits on", async () => {
+  let clock = Date.parse("2026-03-01T12:00:00.000Z");
+  const states = ["done", "failed", "stopped", "dead"] as const;
+  const { handle } = harness({
+    now: () => new Date((clock += 1_000)),
+    readSessions: async () => states.map((_state, index) => ({
+      id: `leader-${index + 1}`,
+      cwd: repo,
+      status: "idle",
+      updatedAt: "2026-03-01T13:00:00.000Z",
+    })),
+    statusOf: () => "idle",
+    watchersOf: (sessionId) => {
+      const index = Number(/^leader-(\d+)$/u.exec(sessionId)?.[1] ?? "0") - 1;
+      const state = states[index];
+      return state === undefined
+        ? []
+        : [{ state, target: "https://github.com/acme/repo/pull/12", purpose: "Checks of the pull request" }];
+    },
+  });
+  for (const state of states) {
+    const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: `Settled ${state} watcher`, prompt: "Nothing waits.", cwd: repo, worktree: false })));
+    assert.equal(lane.working, false, `a lane whose watcher is ${state} is not working`);
+    assert.equal(lane.waitingOn, undefined, `a ${state} watcher waits for nothing`);
+  }
+  const stateResponse = await handle(request("GET", "/__hui/factory/state"));
+  const lanes = (stateResponse!.body as FactoryStateResponse).lanes;
+  assert.deepEqual(lanes.map((lane) => lane.waitingOn), states.map(() => undefined), "no summary names a settled watcher");
+});
+
+test("a watcher without a pull request target is named by its purpose, bounded to one line, and by its target when it has none", async () => {
+  let clock = Date.parse("2026-03-01T12:00:00.000Z");
+  const longPurpose = "Checking the pull request ".repeat(20);
+  const watchers = new Map<string, { state: "running"; target: string; purpose: string }>([
+    ["leader-1", { state: "running", target: "https://ci.example.test/builds/42", purpose: "Checks of the pull request" }],
+    ["leader-2", { state: "running", target: "https://ci.example.test/builds/43", purpose: `  ${longPurpose}\n  second   line ` }],
+    ["leader-3", { state: "running", target: "https://ci.example.test/builds/44", purpose: "   " }],
+  ]);
+  const { handle } = harness({
+    now: () => new Date((clock += 1_000)),
+    readSessions: async () => [1, 2, 3].map((index) => ({
+      id: `leader-${index}`,
+      cwd: repo,
+      status: "idle",
+      updatedAt: "2026-03-01T13:00:00.000Z",
+    })),
+    statusOf: () => "idle",
+    watchersOf: (sessionId) => {
+      const watcher = watchers.get(sessionId);
+      return watcher === undefined ? [] : [watcher];
+    },
+  });
+  const byPurpose = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Purpose lane", prompt: "Wait for CI.", cwd: repo, worktree: false })));
+  assert.equal(byPurpose.working, false);
+  assert.equal(byPurpose.waitingOn, "Checks of the pull request", "a target that is no pull request is named by the watcher's purpose");
+
+  const long = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Long purpose lane", prompt: "Wait for CI.", cwd: repo, worktree: false })));
+  assert.equal(long.waitingOn?.length, 120, "a long purpose is cut to one bounded line, ellipsis included");
+  assert.match(long.waitingOn ?? "", /…$/u);
+  assert.doesNotMatch(long.waitingOn ?? "", /\s{2,}|\n/u, "its whitespace is collapsed to single spaces");
+
+  const byTarget = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Target lane", prompt: "Wait for CI.", cwd: repo, worktree: false })));
+  assert.equal(byTarget.waitingOn, "https://ci.example.test/builds/44", "a blank purpose falls back to the watcher's target");
+});
+
+test("a lane whose session is working keeps working and names nothing it waits on", async () => {
+  let clock = Date.parse("2026-03-01T12:00:00.000Z");
+  const { handle } = harness({
+    now: () => new Date((clock += 1_000)),
+    readSessions: async () => [{ id: "leader-1", cwd: repo, status: "idle", updatedAt: "2026-03-01T13:00:00.000Z" }],
+    statusOf: (sessionId) => (sessionId === "leader-1" ? "running" : "idle"),
+    watchersOf: (sessionId) => (sessionId === "leader-1"
+      ? [{ state: "running", target: "https://github.com/acme/repo/pull/12", purpose: "Checks of the pull request" }]
+      : []),
+  });
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Working lane with a watcher", prompt: "Work while it watches.", cwd: repo, worktree: false })));
+  assert.equal(lane.working, true, "a working session decides the lane's liveness, whatever a watcher does");
+  assert.equal(lane.waitingOn, undefined, "a lane at work names nothing it waits on");
+
+  const detail = await handle(request("GET", `/__hui/factory/lanes/${lane.id}`));
+  expectSchema(FactoryLaneResponse, detail?.body);
+  assert.equal((detail!.body as FactoryLaneResponse).lane.waitingOn, undefined);
+  const summary = ((await handle(request("GET", "/__hui/factory/state")))!.body as FactoryStateResponse).lanes.find((each) => each.id === lane.id)!;
+  assert.equal(summary.working, true);
+  assert.equal(summary.waitingOn, undefined);
 });
 
 test("a lane in full carries its prompt, stage runs, decisions and newest artifacts first", async () => {

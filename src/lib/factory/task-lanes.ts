@@ -3,7 +3,11 @@
  * one task/lane and each block along the rolling 30-minute track shows which agent role worked during that span — e.g.
  * Worker → Reviewer → Worker). It draws the lanes in hand only — queued, running, waiting on a decision, blocked or
  * paused — and never a terminal one: a finished lane (`completed`, `failed` or `closed`) leaves the timeline, and the
- * Control Room's Finished list is where a finished one is closed.
+ * Control Room's Finished list is where a finished one is closed. A lane whose ledger still reads `running` while the
+ * gateway reports nothing working in its session tree is drawn at rest: no motion, and its row says what holds it —
+ * `Waiting on <what a running watcher waits for>` when a watcher runs on one of its sessions, or nothing is running
+ * when nothing is behind it, both with the time since the lane last showed activity. Only a lane with nothing working
+ * and no watcher running is quiet: the muted tone and the `not running` count belong to it alone.
  */
 import type {
   FactoryDecision,
@@ -12,6 +16,7 @@ import type {
   FactoryLaneTimelineBlock,
 } from "../../api/schema/factory.ts";
 import { groupLabel, laneStageLabel, stageRunRoleLabel } from "./control-room.ts";
+import { laneInactivityLabel } from "./agent-loop.ts";
 
 /** Fixed rolling 30-minute window for the Control Room's Agent Lanes timeline. */
 export const TASK_LANES_SPAN_MS = 30 * 60_000;
@@ -50,6 +55,17 @@ export type TaskLaneRow = {
   status: FactoryLaneStatus;
   badge: TaskLaneRowBadge;
   badgeLabel: string;
+  /** The ledger reads `running` while nothing in the lane's session tree is working and no watcher holds it: the row
+   * draws no motion, keeps the muted tone and says nothing is running. */
+  quiet: boolean;
+  /** The row draws no motion: nothing is working, whether a running watcher holds the lane or nothing does. */
+  atRest: boolean;
+  /** What the lane waits on while a running watcher holds it (`pull request #12`), when it is waiting. */
+  waitingOn: string | undefined;
+  /** The honest inactivity line a quiet row draws (`Nothing is running · last activity 48s ago`), when it is quiet. */
+  quietLabel: string | undefined;
+  /** The line a watcher-waiting row draws (`Waiting on pull request #12 · last activity 48s ago`), when it waits. */
+  waitingLabel: string | undefined;
   currentStageLabel: string | undefined;
   waitingDecisionId: string | undefined;
   costUsd: number | undefined;
@@ -83,6 +99,8 @@ export type TaskLanesModel = {
   waitingCount: number;
   queuedCount: number;
   idleCount: number;
+  /** Lanes whose ledger still reads `running` with nothing working in them and no watcher running. */
+  quietCount: number;
 };
 
 /** The statuses of a lane still in hand: the only ones the Agent Lanes timeline draws. */
@@ -105,6 +123,9 @@ function blockStatus(raw: FactoryLaneTimelineBlock["status"]): TaskLaneBlockStat
 }
 
 function latestLaneActivityMs(lane: FactoryLaneSummary): number {
+  // The gateway's own answer already took the newest of the lane's sessions and its own ledger stamps.
+  const reported = parseStamp(lane.lastActivityAt);
+  if (reported !== undefined) return reported;
   let latest = parseStamp(lane.updatedAt) ?? parseStamp(lane.createdAt) ?? 0;
   for (const run of lane.timeline ?? []) {
     const end = parseStamp(run.endedAt) ?? parseStamp(run.startedAt);
@@ -113,6 +134,13 @@ function latestLaneActivityMs(lane: FactoryLaneSummary): number {
   const currentStart = parseStamp(lane.currentStageStartedAt);
   if (currentStart !== undefined && currentStart > latest) latest = currentStart;
   return latest;
+}
+
+/** Whether the ledger still calls this lane `running` while the gateway answered that nothing in it is working: such a
+ * lane is at rest, either waiting on a running watcher or dead. A lane whose `working` was not reported keeps the
+ * moving row. */
+function isRestingLane(lane: FactoryLaneSummary): boolean {
+  return lane.status === "running" && lane.working === false;
 }
 
 /**
@@ -247,6 +275,12 @@ export function buildTaskLanes(
     }
 
     const { badge, label } = deriveRowBadge(lane, blocks, openDecision?.status === "open" ? openDecision : undefined);
+    const lastActivityMs = latestLaneActivityMs(lane);
+    // A lane a running watcher holds is at rest but alive-looking: it keeps the running tone and count and says what
+    // it waits on. Only a lane with nothing working and no watcher running is quiet.
+    const atRest = isRestingLane(lane);
+    const waitingOn = atRest ? (lane.waitingOn?.trim() || undefined) : undefined;
+    const quiet = atRest && waitingOn === undefined;
     return {
       laneId: lane.id,
       title: lane.title,
@@ -256,6 +290,11 @@ export function buildTaskLanes(
       status: lane.status,
       badge,
       badgeLabel: label,
+      quiet,
+      atRest,
+      waitingOn,
+      quietLabel: quiet ? laneInactivityLabel(lastActivityMs, nowMs) : undefined,
+      waitingLabel: waitingOn ? laneInactivityLabel(lastActivityMs, nowMs, waitingOn) : undefined,
       currentStageLabel: lane.currentStageId ? laneStageLabel(lane.currentStageId) : undefined,
       waitingDecisionId: openDecision?.status === "open" ? openDecision.id : undefined,
       costUsd: typeof lane.costUsd === "number" && Number.isFinite(lane.costUsd) ? lane.costUsd : undefined,
@@ -263,7 +302,7 @@ export function buildTaskLanes(
       subagentCostUsd: typeof lane.subagentCostUsd === "number" && Number.isFinite(lane.subagentCostUsd) ? lane.subagentCostUsd : undefined,
       totalTokens: typeof lane.totalTokens === "number" && Number.isFinite(lane.totalTokens) ? lane.totalTokens : undefined,
       blocks,
-      lastActivityMs: latestLaneActivityMs(lane),
+      lastActivityMs,
     };
   });
 
@@ -283,10 +322,11 @@ export function buildTaskLanes(
     return right.lastActivityMs - left.lastActivityMs;
   });
 
-  const runningCount = rows.filter((row) => row.badge === "running").length;
+  const runningCount = rows.filter((row) => row.badge === "running" && !row.quiet).length;
   const waitingCount = rows.filter((row) => row.badge === "needs_you").length;
   const queuedCount = rows.filter((row) => row.badge === "queued").length;
   const idleCount = rows.filter((row) => row.badge === "idle").length;
+  const quietCount = rows.filter((row) => row.quiet).length;
 
   return {
     windowStartMs,
@@ -298,5 +338,6 @@ export function buildTaskLanes(
     waitingCount,
     queuedCount,
     idleCount,
+    quietCount,
   };
 }
