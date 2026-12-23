@@ -14,6 +14,7 @@ import {
   chooseLaneWorktree,
   composeRecoveryPrompt,
   createFactoryEngine,
+  formatCommitAge,
   leaderSessionTitle,
   storeArtifactKind,
   whenFactoryPreviewEnabled,
@@ -41,7 +42,8 @@ import { GROUP_PROJECT_MISSING } from "../sessions/group-session-defaults.ts";
 import { SessionBusyError } from "../sessions/live-sessions.ts";
 import type { FactoryLane } from "./state-machine.ts";
 import { FactoryValidationError, FACTORY_TITLE_LIMIT } from "./state-machine.ts";
-import type { FactoryLaneWorktreeInspection, FactoryWorktreeRisk } from "./worktrees.ts";
+import type { FactoryLaneBaseFetch, FactoryLaneWorktreeInspection, FactoryWorktreeRisk } from "./worktrees.ts";
+import { PipelineValidationError } from "./pipelines.ts";
 import { normalizeSettings, type Settings } from "../hui-settings.ts";
 import type { SessionGroupConfig } from "../sessions/sessions.ts";
 import { SESSION_TITLE_MAX } from "../sessions/sessions.ts";
@@ -71,6 +73,8 @@ type SetupOptions = {
   /** Stages a recorded screenshot's file: the real `stagePresentedMedia` under a temporary media store unless a test
    * injects its own port. */
   stageMedia?: (root: string, paths: readonly string[]) => Promise<PresentedMedia[]>;
+  /** What the fake worktree port reports for the base fetch a lane's creation made. */
+  baseFetch?: FactoryLaneBaseFetch;
 };
 
 let harnesses = 0;
@@ -184,17 +188,18 @@ async function setup(options: SetupOptions = {}) {
     setInspect(result) { inspectResult = result; },
     setRemoveError(error) { removeError = error; },
     inspectOptions: cleanInspection,
-    create: async (options) => {
-      created.push({ ...options });
+    create: async (input) => {
+      created.push({ ...input });
       wtSeq += 1;
       const path = join(worktreesDir, `wt-${wtSeq}`);
       await mkdir(path, { recursive: true });
       return {
-        repository: options.repository,
-        branch: options.branchName ?? `factory/${options.title.toLowerCase().replace(/[^a-z0-9]+/gu, "-")}`,
+        repository: input.repository,
+        branch: input.branchName ?? `factory/${input.title.toLowerCase().replace(/[^a-z0-9]+/gu, "-")}`,
         path,
         cwd: path,
         rollback: async () => { rolledBack.push(path); },
+        ...(options.baseFetch !== undefined ? { baseFetch: options.baseFetch } : {}),
       };
     },
     inspect: async (options) => inspectResult ?? cleanInspection(options),
@@ -526,6 +531,214 @@ test("a lane's worktree base is the request's, else the group's for its own dire
     false,
     "neither layer naming one leaves the base to the worktrees layer, which cuts the lane from the remote default",
   );
+});
+
+test("commit age formatting reports days, hours and minutes and clamps future dates to zero", () => {
+  const now = new Date("2026-03-01T12:00:00.000Z");
+  assert.equal(formatCommitAge("2026-02-27T09:00:00.000Z", now), "2 days 3 hours");
+  assert.equal(formatCommitAge("2026-03-01T11:05:00.000Z", now), "55 minutes");
+  assert.equal(formatCommitAge("2026-03-02T00:00:00.000Z", now), "0 minutes");
+  assert.equal(formatCommitAge("not a date", now), undefined);
+});
+
+test("a failed base fetch is recorded as a lane note with the local commit and its age", async () => {
+  const h = await setup({
+    baseFetch: {
+      attempted: true,
+      ok: false,
+      baseRef: "origin/main",
+      remote: "origin",
+      branch: "main",
+      error: "fatal: unable to access remote",
+      commit: "abc1234",
+      committedAt: "2026-02-27T09:00:00.000Z",
+    },
+  });
+  const started = await startLane(h, { worktree: undefined });
+  assert.equal(started.status, "running");
+  assert.equal(h.worktrees.created.length, 1, "the worktree port's baseFetch reached the engine through the created lane");
+  const note = (await h.store.read()).artifacts.find(
+    (artifact) => artifact.kind === "note" && artifact.label === "Base branch could not be fetched",
+  );
+  assert.ok(note, "the failed fetch is noted in the lane");
+  const content = note!.content ?? "";
+  assert.match(content, /origin\/main/u);
+  assert.match(content, /remote origin/u);
+  assert.match(content, /branch main/u);
+  assert.match(content, /fatal: unable to access remote/u);
+  assert.match(content, /commit abc1234/u);
+  assert.match(content, /2026-02-27T09:00:00\.000Z/u);
+  assert.match(content, /2 days 3 hours old/u, "the age is relative to the engine clock");
+  assert.equal(h.now().toISOString(), "2026-03-01T12:00:00.000Z");
+});
+
+test("a local base branch behind its upstream records a behind note naming the branch, commit and age", async () => {
+  const h = await setup({
+    baseFetch: {
+      attempted: true,
+      ok: true,
+      baseRef: "main",
+      remote: "origin",
+      branch: "main",
+      localBranch: "main",
+      behind: { localBranch: "main", upstream: "origin/main", commits: 3 },
+      commit: "abc1234",
+      committedAt: "2026-02-27T09:00:00.000Z",
+    },
+  });
+  const started = await startLane(h, { worktree: undefined, baseRef: "main" });
+  assert.equal(started.status, "running");
+  assert.equal(h.worktrees.created.length, 1, "the lane cut a worktree and its baseFetch reached the engine");
+  const artifacts = (await h.store.read()).artifacts;
+  const note = artifacts.find((artifact) => artifact.kind === "note" && artifact.label === "Base branch is behind its upstream");
+  assert.ok(note, "the divergence is noted in the lane");
+  const content = note!.content ?? "";
+  assert.match(content, /Local branch main/u);
+  assert.match(content, /3 commits behind its upstream origin\/main/u);
+  assert.match(content, /commit abc1234/u);
+  assert.match(content, /2026-02-27T09:00:00\.000Z/u);
+  assert.match(content, /2 days 3 hours old/u, "the age is relative to the engine clock");
+  assert.match(content, /local branch was not moved/u);
+  assert.equal(artifacts.some((artifact) => artifact.label === "Base branch could not be fetched"), false);
+  assert.equal(h.now().toISOString(), "2026-03-01T12:00:00.000Z");
+});
+
+test("a lane with no base fetch note records none for a lane without a worktree, a clean fetch, an ahead local base or a clean cut from its upstream", async () => {
+  const baseNotes = async (harness: Harness) => (await harness.store.read()).artifacts.filter(
+    (artifact) => artifact.kind === "note" && (artifact.label === "Base branch could not be fetched" || artifact.label === "Base branch is behind its upstream"),
+  );
+  const plain = await setup();
+  await startLane(plain, { worktree: false });
+  assert.equal(plain.worktrees.created.length, 0, "the no-worktree lane cuts no checkout");
+  assert.deepEqual(await baseNotes(plain), []);
+
+  const fetched = await setup({
+    baseFetch: { attempted: true, ok: true, baseRef: "origin/main", remote: "origin", branch: "main" },
+  });
+  await startLane(fetched, { worktree: undefined });
+  assert.equal(fetched.worktrees.created.length, 1, "a successful baseFetch reaches the engine through a created worktree");
+  assert.equal((await fetched.store.read()).artifacts.some((artifact) => artifact.kind === "note"), false);
+  assert.deepEqual(await baseNotes(fetched), []);
+
+  const ahead = await setup({
+    baseFetch: { attempted: true, ok: true, baseRef: "main", remote: "origin", branch: "main", localBranch: "main" },
+  });
+  await startLane(ahead, { worktree: undefined, baseRef: "main" });
+  assert.equal(ahead.worktrees.created.length, 1);
+  assert.deepEqual(await baseNotes(ahead), [], "an ahead-only local base branch earns no note");
+
+  const cleanBehind = await setup({
+    baseFetch: {
+      attempted: true,
+      ok: true,
+      baseRef: "main",
+      remote: "origin",
+      branch: "main",
+      localBranch: "main",
+      usedRef: "origin/main",
+    },
+  });
+  await startLane(cleanBehind, { worktree: undefined, baseRef: "main" });
+  assert.equal(cleanBehind.worktrees.created.length, 1);
+  assert.deepEqual(await baseNotes(cleanBehind), [], "a local branch with no commits of its own cut from its upstream earns no note");
+});
+
+test("a base fetch note that cannot be recorded never fails the started lane", async () => {
+  const h = await setup({
+    baseFetch: {
+      attempted: true,
+      ok: false,
+      baseRef: "origin/main",
+      remote: "origin",
+      branch: "main",
+      error: "fatal: unable to access remote",
+      commit: "abc1234",
+      committedAt: "2026-02-27T09:00:00.000Z",
+    },
+  });
+  const record = h.store.recordArtifact.bind(h.store);
+  h.store.recordArtifact = async (input) => {
+    if (input.kind === "note" && input.label === "Base branch could not be fetched") throw new Error("store offline");
+    return record(input);
+  };
+  const started = await startLane(h, { worktree: undefined });
+  assert.equal(started.status, "running");
+  assert.equal((await h.store.read()).lanes.length, 1);
+});
+
+test("a lane whose pipeline names a missing node skill is refused before any lane, worktree or leader exists", async () => {
+  const h = await setup();
+  const file = join(h.repoDir, ".hui", "factory.yaml");
+  await mkdir(join(h.repoDir, ".hui"), { recursive: true });
+  await writeFile(file, [
+    "name: default-sdlc",
+    "worktree: false",
+    "stages:",
+    "  - id: a",
+    "    skill: factory-typo",
+    "",
+  ].join("\n"));
+  h.setSkills((skill) => skill === "factory-typo" ? undefined : { text: `SKILL BODY ${skill}`, path: `/skills/${skill}/SKILL.md` });
+  await assert.rejects(
+    () => h.engine.startLane({ title: "Typo skill", prompt: "Do it.", cwd: h.repoDir, group: "default", worktree: true }),
+    (error: unknown) => {
+      assert.ok(error instanceof PipelineValidationError);
+      assert.equal(error.name, "PipelineValidationError");
+      assert.ok(error.message.includes(file), `the refusal names the pipeline file: ${error.message}`);
+      assert.match(error.message, /stages\[0\]\.skill names unknown node skill "factory-typo" for stage "a"/u);
+      return true;
+    },
+  );
+  const state = await h.store.read();
+  assert.equal(state.lanes.length, 0, "no lane is recorded");
+  assert.equal(h.worktrees.created.length, 0, "no worktree is cut");
+  assert.equal(h.sessions.createLeaderCalls.length, 0, "no leader conversation opens");
+  assert.equal(h.prompts.length, 0, "nothing is delivered");
+});
+
+test("several missing stage skills are listed in one launch refusal", async () => {
+  const h = await setup();
+  const file = join(h.repoDir, ".hui", "factory.yaml");
+  await mkdir(join(h.repoDir, ".hui"), { recursive: true });
+  await writeFile(file, [
+    "name: default-sdlc",
+    "worktree: false",
+    "stages:",
+    "  - id: a",
+    "    skill: factory-typo",
+    "  - id: b",
+    "    skill: another-typo",
+    "",
+  ].join("\n"));
+  h.setSkills((skill) => skill.endsWith("-typo")
+    ? undefined
+    : { text: `SKILL BODY ${skill}`, path: `/skills/${skill}/SKILL.md` });
+  await assert.rejects(
+    () => h.engine.startLane({ title: "Two typos", prompt: "Do it.", cwd: h.repoDir, group: "default", worktree: false }),
+    (error: unknown) => {
+      assert.ok(error instanceof PipelineValidationError);
+      assert.ok(error.message.includes(file));
+      assert.match(error.message, /stages\[0\]\.skill names unknown node skill "factory-typo" for stage "a"/u);
+      assert.match(error.message, /stages\[1\]\.skill names unknown node skill "another-typo" for stage "b"/u);
+      return true;
+    },
+  );
+  assert.equal((await h.store.read()).lanes.length, 0);
+});
+
+test("a stage skill that vanishes after launch still falls back in a later brief", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  h.setSkills((skill) => skill === "factory-implement"
+    ? undefined
+    : { text: `SKILL BODY ${skill}`, path: `/skills/${skill}/SKILL.md` });
+  const result = await h.engine.advanceStage(leader, { lane: lane.id, stage: "plan", reason: "The plan is sound." });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.nextBrief, { delivered: true, delivery: "sent" });
+  const delivered = h.prompts.at(-1)!;
+  assert.equal(delivered.sessionId, leader);
+  assert.match(delivered.text, /the node skill "factory-implement" was not found under FACTORY_DIR\/pipelines\/skills/u);
 });
 
 test("starting a lane cuts a worktree by default and rolls it back when the store refuses the lane", async () => {

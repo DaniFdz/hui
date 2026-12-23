@@ -453,7 +453,7 @@ test("creating a lane resolves its pipeline, picks a worker and checks out a fac
   assert.equal(await exists(pinned.worktree!.path), true);
 });
 
-test("a lane with no baseRef is cut from origin/main, and a request baseRef still wins", async () => {
+test("a lane with no baseRef is cut from origin/main, and a local request baseRef behind its upstream follows the fetched upstream", async () => {
   const { handle } = harness();
   const { repository, localMain, originMain } = await staleMainRepository();
 
@@ -467,7 +467,8 @@ test("a lane with no baseRef is cut from origin/main, and a request baseRef stil
   assert.equal(head, originMain, "a lane the request gave no base ref starts at origin/main");
   assert.notEqual(head, localMain, "and not at the stale local main");
 
-  // A base ref the request names still wins over the gateway's default.
+  // A request baseRef naming a local branch that tracks origin/main and is behind cuts from the fetched upstream,
+  // leaving the local branch itself untouched.
   const pinned = createdLane(await handle(request("POST", "/__hui/factory/lanes", {
     title: "Pinned to the local branch",
     prompt: "Cut this one from the local main.",
@@ -476,8 +477,13 @@ test("a lane with no baseRef is cut from origin/main, and a request baseRef stil
   })));
   assert.equal(
     (await runGit(pinned.worktree!.path, ["rev-parse", "HEAD"])).stdout.trim(),
+    originMain,
+    "the request's own tracked local baseRef cuts from the fetched upstream",
+  );
+  assert.equal(
+    (await runGit(repository, ["rev-parse", "refs/heads/main"])).stdout.trim(),
     localMain,
-    "the request's own baseRef is honoured",
+    "the local branch is never moved",
   );
 });
 
@@ -612,6 +618,35 @@ test("a lane's pipeline comes from its request, its group's binding or the built
   const plain = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Plain", prompt: "No worktree at all.", cwd: repo, worktree: false })));
   assert.equal(plain.pipeline.name, "default-sdlc");
   assert.equal(plain.cwd, repo);
+});
+
+test("a lane whose pipeline names a missing node skill is refused 400 pipeline-invalid before a lane exists", async () => {
+  const { handle, store } = harness();
+  const dir = await mkdtemp(join(root, "factory-missing-skill-"));
+  const file = join(dir, ".hui", "factory.yaml");
+  await mkdir(join(dir, ".hui"), { recursive: true });
+  await writeFile(file, [
+    "name: default-sdlc",
+    "worktree: false",
+    "stages:",
+    "  - id: a",
+    "    skill: factory-typo",
+    "",
+  ].join("\n"), "utf8");
+  try {
+    const refusedLaunch = refused(
+      await handle(request("POST", "/__hui/factory/lanes", { title: "Missing skill", prompt: "Do the work.", cwd: dir, worktree: false })),
+      400,
+      "pipeline-invalid",
+    );
+    assert.ok(refusedLaunch.error.includes(file), `the refusal names the pipeline file: ${refusedLaunch.error}`);
+    assert.match(refusedLaunch.error, /stages\[0\]\.skill/u);
+    assert.match(refusedLaunch.error, /factory-typo/u);
+    assert.match(refusedLaunch.error, /stage "a"/u);
+    assert.deepEqual((await store.read()).lanes, [], "no lane was created");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("a lane request the factory refuses is a 400 naming the reason", async () => {

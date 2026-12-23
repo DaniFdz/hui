@@ -1,6 +1,9 @@
 /**
- * The Software Factory's hybrid execution engine: the gateway side of one lane's life. It resolves the pipeline,
- * the worker pool and the worker a lane starts on, cuts its checkout, creates its Lane Leader conversation and
+ * The Software Factory's hybrid execution engine: the gateway side of one lane's life. It resolves the pipeline and
+ * every stage's node skill (refusing a missing skill with `PipelineValidationError` before any worker, worktree or
+ * lane exists), the worker pool and the worker a lane starts on, cuts its checkout (noting a base ref that could not
+ * be fetched, and a local base branch that carries its own commits behind its upstream, as lane notes naming the
+ * local commit and its age), creates its Lane Leader conversation and
  * delivers each stage brief into it, and owns every deterministic transition around the leader: entering a stage
  * with its brief, recording the four validated tool calls (`factory_advance`, `factory_loop_back`,
  * `factory_record_artifact`, `factory_escalate`), the operator's pause, resume, steer, takeover and guarded close,
@@ -71,7 +74,7 @@ import {
 import type { FactoryActiveLane, FactoryWorkerPool, FactoryWorkerView } from "./worker-pools.ts";
 import {
   PipelineValidationError,
-  resolvePipeline,
+  resolvePipelineWithSource,
 } from "./pipelines.ts";
 import type { FactoryPipeline, FactoryStage } from "./pipelines.ts";
 import {
@@ -120,7 +123,7 @@ import type { FactoryGitHubPort, FactoryGitHubActionResult } from "./github-acti
 import { lanePullRequestUrl } from "./github-actions.ts";
 import { pullRequestLabel } from "./pull-request-url.ts";
 import type { FactoryStore } from "./store.ts";
-import type { FactoryLaneWorktreeCreation, FactoryLaneWorktreeInspection, FactoryLaneWorktreeRemoval, FactoryWorktreeRisk } from "./worktrees.ts";
+import type { FactoryLaneBaseFetch, FactoryLaneWorktreeCreation, FactoryLaneWorktreeInspection, FactoryLaneWorktreeRemoval, FactoryWorktreeRisk } from "./worktrees.ts";
 import {
   attemptOutputDir,
   composeLeaderBrief,
@@ -164,6 +167,50 @@ export function storeArtifactKind(kind: string): FactoryArtifactKind | undefined
     case "pr": return "pr";
     default: return undefined;
   }
+}
+
+/** How old a commit's committer date is at `now`, in days, hours and minutes; a future date clamps to 0. */
+export function formatCommitAge(committedAt: string, now: Date): string | undefined {
+  const committed = Date.parse(committedAt);
+  if (!Number.isFinite(committed)) return undefined;
+  const elapsedMs = Math.max(0, now.getTime() - committed);
+  const totalMinutes = Math.floor(elapsedMs / 60_000);
+  const days = Math.floor(totalMinutes / (24 * 60));
+  const hours = Math.floor((totalMinutes % (24 * 60)) / 60);
+  const minutes = totalMinutes % 60;
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days} ${days === 1 ? "day" : "days"}`);
+  if (hours > 0) parts.push(`${hours} ${hours === 1 ? "hour" : "hours"}`);
+  if (minutes > 0 || parts.length === 0) parts.push(`${minutes} ${minutes === 1 ? "minute" : "minutes"}`);
+  return parts.join(" ");
+}
+
+/** The lane note a lane's base fetch earns, or undefined when there is nothing to report: a fetch that failed, or a
+ * local base branch that carries its own commits and is also behind its upstream (the lane started from the local
+ * branch and it was not moved). */
+export function baseFetchNote(
+  fetch: FactoryLaneBaseFetch,
+  now: Date,
+): { label: string; content: string } | undefined {
+  const startedAt = `commit ${fetch.commit ?? "(unknown)"}${fetch.committedAt !== undefined ? (() => {
+    const age = formatCommitAge(fetch.committedAt, now);
+    return ` committed ${fetch.committedAt}${age !== undefined ? ` (${age} old)` : ""}`;
+  })() : ""}`;
+  if (!fetch.ok) {
+    const source = fetch.localBranch !== undefined ? `local branch ${fetch.localBranch}` : "the local ref";
+    return {
+      label: "Base branch could not be fetched",
+      content: `Could not fetch base ref ${fetch.baseRef} from remote ${fetch.remote} (branch ${fetch.branch}): ${fetch.error ?? "unknown error"}. The lane started from ${source} at ${startedAt}.`,
+    };
+  }
+  if (fetch.behind !== undefined) {
+    const { localBranch, upstream, commits } = fetch.behind;
+    return {
+      label: "Base branch is behind its upstream",
+      content: `Local branch ${localBranch} has its own commits and is ${commits} ${commits === 1 ? "commit" : "commits"} behind its upstream ${upstream}. The lane started from the local branch at ${startedAt}, and the local branch was not moved.`,
+    };
+  }
+  return undefined;
 }
 
 /** What the engine needs of a lane leader's Durable conversation: create it, deliver text into it, and ask whether it
@@ -980,6 +1027,21 @@ export class FactoryEngine {
     }
   }
 
+  /** Refuse a pipeline at launch when any stage's node skill does not resolve through the skill layers, naming the
+   * pipeline source, stage and skill before any worker, worktree or lane exists. */
+  async #validateStageSkills(pipeline: FactoryPipeline, source: string, repoDir: string): Promise<void> {
+    const missing: string[] = [];
+    for (const [index, stage] of pipeline.stages.entries()) {
+      const skill = await this.#readNodeSkill(stage.skill, repoDir);
+      if (skill === undefined) {
+        missing.push(`stages[${index}].skill names unknown node skill "${stage.skill}" for stage "${stage.id}"`);
+      }
+    }
+    if (missing.length > 0) {
+      throw new PipelineValidationError(`${source}: ${missing.join("; ")}`);
+    }
+  }
+
   /** Resolve the current stage's brief for one running lane, with the route it resolved the node runs on. */
   async #composeBriefFor(
     lane: FactoryLane,
@@ -1258,12 +1320,14 @@ export class FactoryEngine {
       repoDir,
     });
     const pipelineName = chooseLanePipeline({ ...(input.pipeline ? { request: input.pipeline } : {}), ...(groupFactory?.pipeline ? { groupFactory: groupFactory.pipeline } : {}), ...(binding?.pipeline ? { binding: binding.pipeline } : {}) });
-    const pipeline: FactoryPipeline = await resolvePipeline({
+    const resolvedPipeline = await resolvePipelineWithSource({
       ...(pipelineName !== undefined ? { name: pipelineName } : {}),
       repoDir,
       configDir: this.#factoryDir,
       routeNames: settings.models.routes.map((route) => route.name),
     });
+    const pipeline: FactoryPipeline = resolvedPipeline.pipeline;
+    await this.#validateStageSkills(pipeline, resolvedPipeline.source, repoDir);
     const stats = await this.#deps.workerStats();
     const activeLanes = occupiedLanes(state, stats.activeLanes);
     const poolName = chooseLanePool({
@@ -1329,6 +1393,16 @@ export class FactoryEngine {
     } catch (error) {
       if (created) await created.rollback().catch(() => undefined);
       throw error;
+    }
+    if (created?.baseFetch !== undefined) {
+      const note = baseFetchNote(created.baseFetch, this.#now());
+      if (note !== undefined) {
+        try {
+          await this.#store.recordArtifact({ laneId: lane.id, kind: "note", ...note });
+        } catch {
+          // A lane note that cannot be recorded never fails the started lane.
+        }
+      }
     }
     // The lane's spec file lives beside its artifacts so every brief and conversation names a real path.
     try {

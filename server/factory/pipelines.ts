@@ -7,8 +7,9 @@
  * repository's `.hui/factory.yaml` overrides both, and a group binding or per-run override chooses what one lane
  * actually runs. `arena` and `fanout` are hints for the Leader's judgment, never gates: the state machine does not
  * read them, and a node decides for itself whether a fork is real. Everything here is agent-only: no browser
- * payload, no routes. YAML is snake_case on disk and camelCase in memory, and validation is strict so a typo in a
- * pipeline file is an error naming the file instead of a stage that silently does nothing.
+ * payload, no routes (a resolved entry carries its file for server-side refusals, never a route's payload). YAML is
+ * snake_case on disk and camelCase in memory, and validation is strict so a typo in a pipeline file is an error
+ * naming the file instead of a stage that silently does nothing.
  */
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -77,10 +78,12 @@ export type FactoryPipeline = {
 /** Where a pipeline definition came from, lowest precedence first. */
 export type FactoryPipelineSource = "builtin" | "user" | "repo";
 
-/** A pipeline definition together with the layer that supplied it. */
+/** A pipeline definition together with the layer that supplied it and, for a file, the file it came from. */
 export type FactoryPipelineEntry = {
   pipeline: FactoryPipeline;
   source: FactoryPipelineSource;
+  /** The user or repository file that supplied this definition; absent for the built-in. */
+  file?: string;
 };
 
 /** Options every validator and loader shares: the file a bad definition came from, and the routes settings knows. */
@@ -367,7 +370,7 @@ async function definitions(options: {
   for (const entry of entries) {
     const file = join(directory, entry);
     const pipeline = parsePipelineYaml(await readFile(file, "utf8"), { source: file, routeNames });
-    found.set(pipeline.name, { pipeline, source: "user" });
+    found.set(pipeline.name, { pipeline, source: "user", file });
   }
 
   if (options.repoDir) {
@@ -380,7 +383,7 @@ async function definitions(options: {
     }
     if (source !== undefined) {
       const pipeline = parsePipelineYaml(source, { source: file, routeNames });
-      found.set(pipeline.name, { pipeline, source: "repo" });
+      found.set(pipeline.name, { pipeline, source: "repo", file });
     }
   }
   return found;
@@ -416,11 +419,49 @@ function applyPartial(base: FactoryPipeline, partial: Partial<FactoryPipeline>):
   return merged;
 }
 
+/** A resolved pipeline plus the file or label a refusal names as its source. */
+export type ResolvedFactoryPipeline = {
+  pipeline: FactoryPipeline;
+  /** A user/repository file path, `pipeline override for <chosen>`, or `built-in pipeline <chosen>`. */
+  source: string;
+};
+
 /**
  * The pipeline one lane runs, chosen by the highest layer that speaks: a per-run override (a pipeline name or an
  * inline partial), then the group's binding, then an explicit name, then `default-sdlc`. Every layer is validated, so
- * an override can never produce a pipeline the factory would not have accepted from a file.
+ * an override can never produce a pipeline the factory would not have accepted from a file. The result also carries
+ * the source label for a later refusal (such as a stage naming a missing node skill) without changing the browser
+ * pipeline payload.
  */
+export async function resolvePipelineWithSource(options: {
+  name?: string;
+  configDir?: string;
+  repoDir?: string;
+  routeNames?: readonly string[];
+  groupBinding?: string;
+  override?: string | Partial<FactoryPipeline>;
+} = {}): Promise<ResolvedFactoryPipeline> {
+  const { routeNames } = options;
+  const found = await definitions(options);
+  const inline = options.override !== undefined && typeof options.override !== "string" ? options.override : undefined;
+  const named = typeof options.override === "string" ? options.override : undefined;
+  const chosen = named ?? options.groupBinding ?? options.name ?? DEFAULT_PIPELINE_NAME;
+  const entry = found.get(chosen);
+  if (!entry) throw new PipelineValidationError(`Unknown pipeline: ${chosen}`);
+  if (inline) {
+    const source = `pipeline override for ${chosen}`;
+    return {
+      pipeline: validatePipeline(applyPartial(entry.pipeline, inline), {
+        ...(routeNames ? { routeNames } : {}),
+        source,
+      }),
+      source,
+    };
+  }
+  return { pipeline: structuredClone(entry.pipeline), source: entry.file ?? `built-in pipeline ${chosen}` };
+}
+
+/** The pipeline alone, for callers that do not need to name where it came from. */
 export async function resolvePipeline(options: {
   name?: string;
   configDir?: string;
@@ -429,16 +470,5 @@ export async function resolvePipeline(options: {
   groupBinding?: string;
   override?: string | Partial<FactoryPipeline>;
 } = {}): Promise<FactoryPipeline> {
-  const { routeNames } = options;
-  const found = await definitions(options);
-  const inline = options.override !== undefined && typeof options.override !== "string" ? options.override : undefined;
-  const named = typeof options.override === "string" ? options.override : undefined;
-  const chosen = named ?? options.groupBinding ?? options.name ?? DEFAULT_PIPELINE_NAME;
-  const entry = found.get(chosen);
-  if (!entry) throw new PipelineValidationError(`Unknown pipeline: ${chosen}`);
-  if (!inline) return structuredClone(entry.pipeline);
-  return validatePipeline(applyPartial(entry.pipeline, inline), {
-    ...(routeNames ? { routeNames } : {}),
-    source: `pipeline override for ${chosen}`,
-  });
+  return (await resolvePipelineWithSource(options)).pipeline;
 }
