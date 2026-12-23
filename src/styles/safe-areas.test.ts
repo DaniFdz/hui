@@ -96,10 +96,9 @@ test("overlay menus and drawers pad or offset themselves by the safe-area tokens
   assert.match(rule(factory, ".factory-new-lane-dialog"), new RegExp(`${escape(left)}`, "u"));
 
   const files = sheet("files-view.css");
-  assert.match(
-    rule(files, ".hui-files--narrow .hui-files-nav"),
-    new RegExp(`padding:\\s*0 ${escape(right)} ${escape(bottom)} ${escape(left)};`, "u"),
-  );
+  const filesNav = rule(files, ".hui-files--narrow .hui-files-nav");
+  assert.match(filesNav, new RegExp(`left:\\s*${escape(left)};`, "u"));
+  assert.match(filesNav, new RegExp(`bottom:\\s*${escape(bottom)};`, "u"));
 
   const botImport = sheet("bot-import.css");
   assert.match(rule(botImport, ".bot-import-dialog"), new RegExp(`${escape(left)}`, "u"));

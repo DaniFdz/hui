@@ -241,14 +241,14 @@ hui-files-view {
   position: absolute;
   z-index: 3;
   top: 0;
-  bottom: 0;
-  left: 0;
+  /* A side drawer over the editor: offset it out of the landscape cutout and above the home indicator without shrinking
+     the column's own content. */
+  bottom: var(--safe-area-bottom, 0px);
+  left: var(--safe-area-left, 0px);
   flex: 0 0 auto;
   width: min(86%, 320px);
   min-width: 0;
   max-width: none;
-  /* A side drawer over the editor: clear the landscape cutout and the home indicator under its scrolling tree. */
-  padding: 0 var(--safe-area-right, 0px) var(--safe-area-bottom, 0px) var(--safe-area-left, 0px);
   box-shadow: var(--shadow-lg, 0 8px 32px rgb(0 0 0 / 25%));
 }
 .hui-files-backdrop {
