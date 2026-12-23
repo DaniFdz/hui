@@ -13,7 +13,7 @@ const ITEM = /^\/__hui\/sessions\/([^/]+)\/artifacts\/([^/]+)$/u;
 
 export type ArtifactRouteDeps = {
   artifacts: ArtifactStore;
-  readRegistry: () => Promise<SessionRecord[]>;
+  readRegistry: () => Promise<readonly Readonly<SessionRecord>[]>;
 };
 
 export function createArtifactRoutes(deps: ArtifactRouteDeps) {
