@@ -177,13 +177,17 @@ lane's leader model owns only what needs a model.
   from the ledger: the attempt that committed is not repeated, and the leader is told what it last recorded.
   A lane whose current attempt still has an engaged worker whose conversation exists is left to that worker:
   a worker that already reported has its recorded `done` or `escalate` wake delivered to the leader to be
-  judged, a worker still on the attempt gets a wait message naming it, and only a lane with no engaged worker
-  left gets the generic recovery prompt — so recovery never sends a leader off to delegate that stage to a
-  second worker. A report that cannot reach the leader reports `reentry_failed` and never falls back to that
+  judged, a worker whose run is live or still marked to resume gets a wait message naming it, and only a lane
+  with no engaged worker left gets the generic recovery prompt — so recovery never sends a leader off to
+  delegate that stage to a second worker. An engaged worker whose run ended without a report is left to the
+  guard's startup reconciliation, which nudges it and wakes the leader if its next run also ends without
+  reporting. A report that cannot reach the leader reports `reentry_failed` and never falls back to that
   prompt. A lane whose leader conversation is missing or gone gets a new one automatically, and only a leader
   that still cannot be created raises the `Lane has no leader` card. A leader whose own interrupted run the
   session layer resumed at boot is left to that run, with no recovery prompt, even once that run has finished
-  and cleared the registry's run marker. The Durable runtime already resumes its own conversations
+  and cleared the registry's run marker; that boot mark only answers the leader question and never counts as
+  evidence that a node worker is still at work. A backend that began stopping before Durable finished
+  resuming starts no Factory recovery. The Durable runtime already resumes its own conversations
   (`docs/api.md`, `## Durable runtime binding`); the ledger supplies the lane state the conversation was
   working on.
 - **A card's answer can do the GitHub step.** An option may carry `action: "mark-ready"` or `action: "merge"` — no other value is accepted — and answering it makes the gateway perform that write on the lane's pull request (`server/factory/github-actions.ts`). The pull request is the lane's newest `pr` artifact whose href is an https GitHub pull request URL. One run reads it (`gh pr view --json state,isDraft`), flips a draft ready (`gh pr ready`) and, for `merge`, runs `gh pr merge --squash --delete-branch`, then reads it back: only a `MERGED` answer counts as merged, and a `CLOSED` pull request is refused rather than reopened. `gh` runs through `execFile` with an argument array and `HUI_GITHUB_CLI` (else `gh`), never a shell. The answer is recorded **before** the write, so a refused write never loses the operator's decision: the response carries `action` (`ok`, `prUrl`, `pullRequest`, `state`, `draft`, `merged`, or `error`) and a lane note records what happened; the lane resumes as usual, except that a merge which went through sends no stage brief, because the shepherd watcher closes the lane when it reports the merge. The lane itself never runs `gh pr ready` or `gh pr merge`, and no card asks the operator to click on GitHub: answering the option is the click.

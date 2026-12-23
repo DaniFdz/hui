@@ -100,6 +100,22 @@ function initializeFactory(): void {
   });
 }
 
+/** Whether a stop began: a late startup continuation must not recover or arm the Factory in a stopped backend. */
+let stopping = false;
+
+/** Start Factory recovery once Durable has finished resuming its interrupted runs, unless the backend began stopping
+ * in the meantime. Answers once the decision was made (recovery itself continues in the background). */
+export function startFactoryWhenReady(
+  ready: Promise<unknown>,
+  isStopping: () => boolean = () => stopping,
+  start: () => void = initializeFactory,
+): Promise<void> {
+  return ready.then(
+    () => { if (!isStopping()) start(); },
+    () => { if (!isStopping()) start(); },
+  );
+}
+
 /** What a start may be told: the clock the automation store keeps, and whether to seed the bots HUI ships (a
  * development server and a gateway do; a test or a tool that only needs the routes does not). */
 export type BackendOptions = { automationClock?: Clock; seedDefaults?: boolean };
@@ -123,6 +139,7 @@ export async function startBackend(options: BackendOptions = {}): Promise<void> 
 }
 
 async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
+  stopping = false;
   automationClockBinding.bind(options.automationClock);
   // Warnings, errors and lifecycle events also go to stderr: the managed
   // gateway appends it to gateway.log and a development server prints it.
@@ -207,11 +224,9 @@ async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
   }));
   // Durable resumes its interrupted runs when the store opens and marks the sessions it resumed; the Factory recovers
   // after that so a leader whose own run resumes is left to it instead of prompted a second time. A store that does
-  // not open still lets recovery run with whatever the registry and the guard hold.
-  void opened.then(() => durableHost().resumed).then(
-    () => initializeFactory(),
-    () => initializeFactory(),
-  );
+  // not open still lets recovery run with whatever the registry and the guard hold, and a backend that began stopping
+  // meanwhile starts nothing.
+  void startFactoryWhenReady(opened.then(() => durableHost().resumed));
   // HUI's own bots, once per machine: their chat is a Durable conversation, so they wait for the store, and the start
   // waits for them. A roster read the moment a gateway answers must not be a list HUI is still about to add a bot to:
   // the app's first stream frame, the launcher's readiness and every test that drains a roster then read one list.
@@ -339,6 +354,7 @@ export function recoverInterruptedSessions(
 /** Settles once the Durable store is released, so a backend started next in
  * this process (a development server restart) can open it. */
 export async function stopBackend(): Promise<void> {
+  stopping = true;
   if (supervisorTimer) clearInterval(supervisorTimer);
   supervisorTimer = undefined;
   try {

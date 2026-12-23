@@ -80,6 +80,7 @@ async function setup(options: { factoryPreview?: boolean; timers?: FactoryGuardT
   const readSettings = async () => normalizeSettings({ labs: { factory: factoryEnabled } });
 
   const records = new Map<string, SessionRecord>();
+  const bootResumed = new Set<string>();
   const statuses = new Map<string, SessionStatus>();
   const runTokens = new Map<string, string>();
   const lastActivities = new Map<string, number>();
@@ -152,6 +153,8 @@ async function setup(options: { factoryPreview?: boolean; timers?: FactoryGuardT
         return r ? { createdAt: r.createdAt, ...(r.parentId ? { parentId: r.parentId } : {}) } : undefined;
       },
       runToken: (id) => runTokens.get(id),
+      resumesRun: async (id) => records.get(id)?.runStartedAt !== undefined || bootResumed.has(id),
+      interruptedRun: async (id) => records.get(id)?.runStartedAt !== undefined,
     },
     git: { commitAll: async () => ({ commit: "abc1234" }) },
     worktrees: {
@@ -214,6 +217,7 @@ async function setup(options: { factoryPreview?: boolean; timers?: FactoryGuardT
     lane,
     leaderId,
     records,
+    bootResumed,
     statuses,
     runTokens,
     lastActivities,
@@ -1113,6 +1117,61 @@ test("pausing keeps a node worker's engagement, records a finish while paused, a
   assert.equal(h.deliveries[0]!.sessionId, h.leaderId);
   assert.match(h.deliveries[0]!.text, /finished stage "plan", attempt 1/u);
   assert.equal(h.deliveries[0]!.text.includes("# Lane Leader: delegate stage plan"), false, "no fresh delegate brief goes out");
+});
+
+test("a boot-resumed worker whose run ended does not hold a resumed lane waiting; the stage brief goes out", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  await h.engine.pauseLane(h.lane.id);
+  // The worker's interrupted run resumed at boot and then its model refused, so its run is over with no terminal
+  // record. The boot mark outlives the run and is not evidence that the worker is at work.
+  h.statuses.set("worker-1", "idle");
+  h.bootResumed.add("worker-1");
+
+  const resumed = await h.engine.resumeLane(h.lane.id);
+  assert.equal(resumed.status, "running");
+  assert.equal(h.deliveries.length, 1);
+  assert.equal(h.deliveries[0]!.sessionId, h.leaderId);
+  assert.match(h.deliveries[0]!.text, /# Lane Leader: delegate stage plan \(factory-plan\), attempt 1/u, "the stage brief goes out");
+  assert.equal(/still running this attempt/u.test(h.deliveries[0]!.text), false, "the dead worker is not named as still running");
+});
+
+test("an engaged worker whose interrupted run is still marked to resume is waited for on resume", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "idle");
+  h.records.get("worker-1")!.runStartedAt = h.now().toISOString();
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  await h.engine.pauseLane(h.lane.id);
+
+  await h.engine.resumeLane(h.lane.id);
+  assert.equal(h.deliveries.length, 1);
+  assert.match(h.deliveries[0]!.text, /Node worker worker-1 is still running this attempt/u);
+  assert.equal(h.deliveries[0]!.text.includes("# Lane Leader: delegate stage plan"), false);
+});
+
+test("recovery leaves an engaged worker whose run ended to the guard, which nudges it and wakes the leader", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "idle");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+
+  const recovered = await h.engine.recover();
+  assert.deepEqual(recovered, [], "recovery sends neither a wait message nor a generic prompt for a dead worker");
+  assert.equal(h.deliveries.length, 0);
+
+  // Startup reconciliation nudges the dead worker once; its next run ending without a report wakes the leader.
+  await h.guard.reconcile();
+  assert.equal(h.deliveries.length, 1);
+  assert.equal(h.deliveries[0]!.sessionId, "worker-1");
+  assert.match(h.deliveries[0]!.text, /factory_node_done/u);
+  await h.guard.onRunEnd({ id: "worker-1", failed: false, runToken: "r:2", reason: "settled", autoResumePending: false, at: h.now().getTime() });
+  assert.ok(
+    h.deliveries.some((delivery) => delivery.sessionId === h.leaderId && /ended its run after one nudge/u.test(delivery.text)),
+    "the leader is woken for the worker whose run ended without reporting",
+  );
 });
 
 test("resuming while the engaged worker is still running tells the leader to wait, never sending a delegate brief", async () => {

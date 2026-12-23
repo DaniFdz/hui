@@ -2120,7 +2120,9 @@ while the lane is paused is recorded and judged on resume; resuming clears `paus
 When the current attempt has an engaged worker, the leader is told what is true instead of receiving another delegate
 brief: a still-running worker means wait for its completion, a finished worker's report is delivered to be judged, and
 only with nothing in hand does the stage brief go out (running now when the leader conversation is idle and queuing
-behind the run in flight when it is busy). A brief no conversation would take is recorded as a `Stage brief not
+behind the run in flight when it is busy). A worker counts as still running only while its run is live or its registry
+interrupted-run marker is still set to resume; a worker whose boot-resumed run ended counts as nothing in hand and the
+stage brief goes out. A brief no conversation would take is recorded as a `Stage brief not
 delivered` lane note while the resumed lane stays running; resuming a lane back to `running` whose pass already settled
 starts the stage's next attempt, a new `stageRuns` row with `stageVisits` one higher and `currentStageStartedAt` moved
 to it. Every lane records `leaderSessionId`, the Pi Durable conversation that leads it: it is the caller the validated
@@ -2131,8 +2133,12 @@ leader the same way and raises a `Lane has no leader` card only when a new one c
 whose own interrupted run the session layer resumed at boot, even after that run has finished and cleared the
 registry's `runStartedAt` marker. A lane whose current attempt has an engaged worker whose conversation still exists
 is left to that worker instead of the generic recovery prompt: recovery delivers its recorded `done` or `escalate`
-report to the leader, or a wait message naming the worker, and a report that does not reach the leader reports
-`reentry_failed` rather than falling back to that prompt. Steering writes no lane state at all.
+report to the leader, or a wait message naming a worker that is live or still marked to resume, and a report that does
+not reach the leader reports `reentry_failed` rather than falling back to that prompt. An engaged worker whose run
+already ended without a report is left to the guard's startup reconciliation, which nudges it and wakes the leader if
+its next run also ends without reporting; the session layer's boot-resumed mark only keeps recovery from prompting the
+leader whose own interrupted run it resumed, never counts as evidence that a worker is at work. A backend that began
+stopping before Durable finished resuming starts no Factory recovery or guard. Steering writes no lane state at all.
 
 **The Factory's own sessions.** A lane's leader session (its record carries `factoryLane`), the worker subagents below
 it and General Chief's conversation (the one session record `factoryChief` marks) are the Factory page's: the session

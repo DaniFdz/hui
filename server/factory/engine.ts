@@ -274,10 +274,13 @@ export type FactorySessionPort = {
   /** Stop a live leader run HUI itself and resolve once it has ended, so the next brief lands on the idle leader
    * instead of queueing behind a stuck command. A session with no run in flight resolves at once. */
   stopRun?(sessionId: string): Promise<void>;
-  /** Whether the conversation records an interrupted run that the session layer resumes or continues itself after a
-   * gateway restart: the registry's persisted `runStartedAt`, or the session layer's mark that it resumed this
-   * conversation's run at boot, which outlives a resumed run that has already settled. */
+  /** Whether the session layer resumed or continued this conversation's interrupted run since the gateway booted: the
+   * registry's persisted `runStartedAt` or the session layer's boot mark, which outlives a resumed run that has already
+   * settled, so restart recovery leaves the conversation alone. */
   resumesRun?(sessionId: string): Promise<boolean>;
+  /** Whether the conversation's registry record still marks an interrupted run that has not been resumed or settled
+   * yet, so it is still to resume rather than evidence that its worker is at work. */
+  interruptedRun?(sessionId: string): Promise<boolean>;
 };
 
 /** The follow-up collector the engine calls as a lane settles: `collectFollowups` in `followups.ts` behind one call. */
@@ -1253,6 +1256,13 @@ export class FactoryEngine {
     }
   }
 
+  /** Whether a node worker is still on its attempt: its run is live, or its interrupted run is still marked to
+   * resume. The boot mark that outlives a run (the leader check in recovery) is not evidence that a worker is at work. */
+  async #workerAtWork(sessionId: string): Promise<boolean> {
+    if (await this.#deps.sessions.live(sessionId).catch(() => false)) return true;
+    return await this.#deps.sessions.interruptedRun?.(sessionId).catch(() => false) === true;
+  }
+
   /**
    * Enter the lane's current stage: compose its brief and deliver it into the leader's conversation. A terminal,
    * paused or waiting lane is never entered. A running lane with no leader conversation gets one here, from its own
@@ -1382,13 +1392,7 @@ export class FactoryEngine {
     if (attemptWork !== undefined) {
       for (const worker of attemptWork.workers) {
         if (worker.terminal !== undefined) continue;
-        if (await this.#deps.sessions.live(worker.sessionId).catch(() => false)) {
-          runningWorkerIds.push(worker.sessionId);
-          continue;
-        }
-        if (await this.#deps.sessions.resumesRun?.(worker.sessionId).catch(() => false) === true) {
-          runningWorkerIds.push(worker.sessionId);
-        }
+        if (await this.#workerAtWork(worker.sessionId)) runningWorkerIds.push(worker.sessionId);
       }
     }
     if (runningWorkerIds.length > 0) {
@@ -2893,9 +2897,7 @@ export class FactoryEngine {
         continue;
       }
       if (worker.terminal !== undefined) continue;
-      const live = await this.#deps.sessions.live(worker.sessionId).catch(() => false);
-      const resumes = !live && await this.#deps.sessions.resumesRun?.(worker.sessionId).catch(() => false) === true;
-      if (live || resumes) workers.push({ sessionId: worker.sessionId, state: "running" });
+      if (await this.#workerAtWork(worker.sessionId)) workers.push({ sessionId: worker.sessionId, state: "running" });
     }
     return workers;
   }
@@ -2984,7 +2986,11 @@ export class FactoryEngine {
           if (await this.#sessionExists(worker.sessionId)) present.push(worker);
         }
         const reported = present.some((worker) => worker.terminal === "done" || worker.terminal === "escalate");
-        const waiting = present.filter((worker) => worker.terminal === undefined).map((worker) => worker.sessionId);
+        const waiting: string[] = [];
+        for (const worker of present) {
+          if (worker.terminal !== undefined) continue;
+          if (await this.#workerAtWork(worker.sessionId)) waiting.push(worker.sessionId);
+        }
         if (reported) {
           const delivered = await this.#deps.guard?.deliverReport(lane.id, stageId, attempt).catch(() => false) === true;
           if (!delivered) {
@@ -3021,6 +3027,14 @@ export class FactoryEngine {
           }).catch(() => undefined);
           this.#recovered.add(lane.id);
           outcomes.push({ laneId: lane.id, action: "re-entered" });
+          continue;
+        }
+        if (present.length > 0) {
+          // Engaged workers exist but none is live or still marked to resume, and none reported: their runs have ended
+          // without a terminal record. Recovery sends no prompt (there is nothing to wait for and no report to judge);
+          // the guard's startup reconciliation, after its boot grace, nudges each such worker and wakes the leader if
+          // its next run also ends without reporting.
+          this.#recovered.add(lane.id);
           continue;
         }
       }

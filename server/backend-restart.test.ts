@@ -27,7 +27,7 @@ process.env["HUI_GITHUB_CLI"] = join(dir, "no-gh");
 for (const name of ["HUI_CONFIG_DIR", "HUI_DURABLE_DIR", "HUI_SESSION_RUNTIME"]) delete process.env[name];
 
 const { middleware } = await import("./hui.ts");
-const { startBackend, stopBackend } = await import("./backend.ts");
+const { startBackend, startFactoryWhenReady, stopBackend } = await import("./backend.ts");
 const { liveSessions } = await import("./sessions/live-sessions.ts");
 const { readRegistry } = await import("./sessions/sessions.ts");
 const { DURABLE_DIR } = await import("./runtimes/durable-host.ts");
@@ -119,4 +119,21 @@ test("the backend stops and restarts in-process, and its Durable sessions open a
   await route(`/__hui/sessions/${session.id}/prompt`, { text: "After the restart" });
   await sessionWhere(session.id, (snapshot) => answers(snapshot) === 2 && snapshot.status === "idle");
   await runRecorded(session.id);
+});
+
+test("a backend that began stopping before Durable resumed starts no Factory recovery", async () => {
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => { release = resolve; });
+  let started = 0;
+  const pending = startFactoryWhenReady(ready, () => true, () => { started += 1; });
+  release();
+  await pending;
+  assert.equal(started, 0, "a stopped backend never starts Factory recovery or arms its guard");
+
+  let releaseRunning!: () => void;
+  const running = new Promise<void>((resolve) => { releaseRunning = resolve; });
+  const live = startFactoryWhenReady(running, () => false, () => { started += 1; });
+  releaseRunning();
+  await live;
+  assert.equal(started, 1, "a running backend starts recovery once the ready promise settles");
 });

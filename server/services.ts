@@ -883,6 +883,12 @@ const factorySessions: FactorySessionPort = {
     if (record === undefined) return false;
     return record.runStartedAt !== undefined || liveSessions.wasBootResumed(sessionId);
   },
+  // Only the registry's own run marker says a run is still to resume; the boot mark above outlives a run that has
+  // already ended and is not evidence that its worker is still at work.
+  interruptedRun: async (sessionId) => {
+    const record = (await readRegistry()).find((each) => each.id === sessionId);
+    return record !== undefined && record.runStartedAt !== undefined;
+  },
 };
 
 const factoryGit: FactoryGitPort = {
