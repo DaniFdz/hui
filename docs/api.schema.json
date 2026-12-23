@@ -20135,8 +20135,16 @@
           "type": "string"
         },
         "liveness": {
-          "type": "string",
-          "const": "unconfirmed"
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "unconfirmed"
+            },
+            {
+              "type": "string",
+              "const": "failing"
+            }
+          ]
         },
         "keepRunning": {
           "type": "boolean",

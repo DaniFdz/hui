@@ -7,12 +7,14 @@ export const WatcherState = Type.Union([
 export type WatcherState = Static<typeof WatcherState>;
 
 /** `liveness: "unconfirmed"` is a running watcher whose process HUI could not
- * check: no answer is not a death, so the wait keeps running and its card says so. */
+ * check: no answer is not a death, so the wait keeps running and its card says so.
+ * `liveness: "failing"` is a keep-running watcher whose launches keep ending at
+ * once; it is being retried with a growing delay (or its process is gone waiting). */
 export const Watcher = Type.Object({
   id: Type.String(), purpose: Type.String(), target: Type.String(), outcome: Type.String(), command: Type.String(),
   logPath: Type.String(), state: WatcherState, pid: Type.Union([Type.Number(), Type.Null()]), exitCode: Type.Optional(Type.Number()),
   startedAt: Type.String(), endedAt: Type.Optional(Type.String()), lastLine: Type.String(),
-  liveness: Type.Optional(Type.Literal("unconfirmed")), keepRunning: Type.Optional(Type.Literal(true)),
+  liveness: Type.Optional(Type.Union([Type.Literal("unconfirmed"), Type.Literal("failing")])), keepRunning: Type.Optional(Type.Literal(true)),
 }, { $id: "Watcher" });
 export type Watcher = Static<typeof Watcher>;
 

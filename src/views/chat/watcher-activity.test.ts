@@ -77,6 +77,34 @@ test("a running watcher HUI could not check says so on its row and in its detail
   assert.doesNotMatch(opened, /recorded no exit status/u);
 });
 
+test("a failing keep-running watcher reads failing and restarts instead of looking healthy", () => {
+  const failing: Watcher = { ...running, liveness: "failing" };
+  const row = render([failing]);
+  assert.match(row, /Failing · restarting/u);
+  assert.doesNotMatch(row, /Running/u, "a watcher whose launches keep failing never reads as running");
+  assert.doesNotMatch(row, /hui-orbit/u, "its icon is not the healthy running spinner");
+  assert.match(row, /hui-subagent-status--failed/u);
+  const opened = render([failing], { expanded: new Set(["watcher:w1"]) });
+  assert.match(opened, /retries it after a delay that doubles up to 5 minutes/u);
+  const deadFailing = render([{ ...failing, state: "dead" }]);
+  assert.match(deadFailing, /Failing · restarting/u);
+  assert.doesNotMatch(deadFailing, /Dead/u);
+});
+
+test("a failing keep-running watcher offers Stop, and a plain dead one keeps Restart and Dismiss", () => {
+  const deadFailing = render([{ ...running, state: "dead", liveness: "failing", keepRunning: true }], { expanded: new Set(["watcher:w1"]) });
+  assert.match(deadFailing, /Failing · restarting/u);
+  assert.match(deadFailing, /Stop ends it\./u);
+  assert.match(deadFailing, />Stop</u, "a watcher waiting for its retry can still be stopped for good");
+  assert.doesNotMatch(deadFailing, />Restart</u);
+  assert.doesNotMatch(deadFailing, />Dismiss</u);
+
+  const dead = render([{ ...running, state: "dead" }], { expanded: new Set(["watcher:w1"]) });
+  assert.match(dead, />Restart</u);
+  assert.match(dead, />Dismiss</u);
+  assert.doesNotMatch(dead, />Stop</u);
+});
+
 test("every watcher keeps its own row, and none means nothing", () => {
   const rows = render([running, { ...running, id: "w2", purpose: "Post /merge", state: "done" }]);
   assert.equal(rows.match(/class="chat-watcher"/gu)?.length, 2);

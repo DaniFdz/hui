@@ -1,15 +1,23 @@
 /** The shepherd glue against fakes: the detached watcher ensured once per pull request and re-armed when dead, the
- * generated `/bin/sh` wait, and the merged cleanup that removes a checkout only when the guard approves it. */
+ * generated `/bin/sh` wait run for real under `/bin/sh` with a stub `gh`, and the merged cleanup that removes a
+ * checkout only when the guard approves it. */
 import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "vitest";
 
 import { WATCHER_LIMITS } from "../agent-tools/watchers.ts";
 import type { Watcher, WatcherState } from "../api/watchers.ts";
 import {
+  CLOSE_GUARD_HEADLINE,
+  MERGED_CLEANUP_HEADLINE,
   SHEPHERD_POLL_SECONDS,
   SHEPHERD_PURPOSE_PREFIX,
   SHEPHERD_UNREADABLE_LIMIT,
   ShepherdInputError,
+  dismissShepherdWatcher,
   ensureShepherdWatcher,
   isPullRequestUrl,
   isShepherdWatcher,
@@ -23,9 +31,9 @@ import {
   shepherdSettleOutcome,
   worktreeRiskOf,
 } from "./shepherd.ts";
-import type { ShepherdWatcherPort } from "./shepherd.ts";
+import type { ShepherdMergedInput, ShepherdWatcherPort } from "./shepherd.ts";
 import { FACTORY_STATE_VERSION, FactoryNotFoundError } from "./state-machine.ts";
-import type { FactoryLane, FactoryLaneWorktree, FactoryState, RaiseDecisionInput } from "./state-machine.ts";
+import type { FactoryDecision, FactoryLane, FactoryLaneWorktree, FactoryState, RaiseDecisionInput } from "./state-machine.ts";
 import type { FactoryLaneCloseResult } from "./engine.ts";
 import type { FactoryLaneWorktreeInspection, FactoryWorktreeRisk } from "./worktrees.ts";
 
@@ -39,7 +47,7 @@ function watcher(overrides: Partial<Watcher> = {}): Watcher {
     purpose: `${SHEPHERD_PURPOSE_PREFIX} acme/hui#42 (lane lane-1)`,
     target: PR_URL,
     outcome: "Says whether the pull request merged or closed.",
-    command: "true",
+    command: shepherdCommand(PR_URL),
     logPath: "/tmp/w1.log",
     state: "running",
     pid: 100,
@@ -56,29 +64,34 @@ function watcherPort(options: { existing?: Watcher[]; restartError?: Error; star
   const restarts: Array<{ sessionId: string; id: string }> = [];
   const stops: Array<{ sessionId: string; id: string }> = [];
   const removes: Array<{ sessionId: string; id: string }> = [];
+  const events: string[] = [];
   const port: ShepherdWatcherPort = {
     list: async () => listed,
     start: async (sessionId, params, cwd) => {
+      events.push(`start:${String(params["target"])}`);
       starts.push({ sessionId, params, ...(cwd !== undefined ? { cwd } : {}) });
       if (options.startError) throw options.startError;
-      return watcher({ id: "started", state: "running", ...(typeof params["target"] === "string" ? { target: params["target"] } : {}) });
+      return watcher({ id: "started", state: "running", command: String(params["command"] ?? shepherdCommand(PR_URL)), ...(typeof params["target"] === "string" ? { target: params["target"] } : {}) });
     },
     restart: async (sessionId, id) => {
+      events.push(`restart:${id}`);
       restarts.push({ sessionId, id });
       if (options.restartError) throw options.restartError;
       return watcher({ id, state: "running" });
     },
     stop: async (sessionId, id) => {
+      events.push(`stop:${id}`);
       stops.push({ sessionId, id });
       if (options.stopError) throw options.stopError;
       return watcher({ id, state: "stopped" });
     },
     remove: async (sessionId, id) => {
+      events.push(`remove:${id}`);
       removes.push({ sessionId, id });
       if (options.removeError) throw options.removeError;
     },
   };
-  return { port, starts, restarts, stops, removes };
+  return { port, starts, restarts, stops, removes, events };
 }
 
 function pipeline() {
@@ -190,18 +203,196 @@ function mergedHarness(options: {
   return harness;
 }
 
-test("the generated command waits on gh for one pull request and exits 0 on merge, 1 on close, 2 when gh cannot read it", () => {
+test("the generated command polls gh for one pull request, exits 0 on merge and 1 on close, and never exits on an unreadable answer", () => {
   const command = shepherdCommand(PR_URL);
-  assert.equal(command.includes("\n"), false, "one line");
-  assert.match(command, /gh pr view 'https:\/\/github\.com\/acme\/hui\/pull\/42' --json state -q \.state/u);
-  assert.match(command, /if \[ "\$s" = MERGED \]; then .*exit 0; fi/u);
-  assert.match(command, /if \[ "\$s" = CLOSED \]; then .*exit 1; fi/u);
-  assert.match(command, new RegExp(`exit 2`, "u"));
+  assert.equal(
+    command.includes("gh pr view 'https://github.com/acme/hui/pull/42' --json state -q .state 2>/dev/null | tr -d '\\r\\n'"),
+    true,
+    "it asks gh for the state alone and strips the line ending",
+  );
+  assert.match(command, /if \[ "\$s" = MERGED \]; then echo "merged: \$s"; exit 0; fi/u);
+  assert.match(command, /if \[ "\$s" = CLOSED \]; then echo "closed without merging: \$s"; exit 1; fi/u);
+  assert.equal(command.includes("exit 2"), false, "an answer gh cannot give never ends the watcher");
   assert.match(command, new RegExp(`-ge ${String(SHEPHERD_UNREADABLE_LIMIT)}`, "u"));
-  assert.match(command, new RegExp(`sleep ${String(SHEPHERD_POLL_SECONDS)}`, "u"));
+  assert.match(command, /still watching/u);
+  assert.match(command, new RegExp(`^sleep ${String(SHEPHERD_POLL_SECONDS)}$`, "mu"));
   assert.ok(command.length <= WATCHER_LIMITS.command, "a watcher accepts the command");
   assert.equal(pullRequestLabel(PR_URL), "acme/hui#42");
   assert.equal(pullRequestLabel("not a url"), "not a url");
+});
+
+test("the production shepherd command is a valid /bin/sh script that sleeps 60 seconds", () => {
+  const command = shepherdCommand(PR_URL);
+  assert.match(command, /^sleep 60$/mu, "the production command holds its own sleep, never a test");
+  const syntax = spawnSync("/bin/sh", ["-n"], { input: command, encoding: "utf8" });
+  assert.equal(syntax.status, 0, `/bin/sh -n refused the command: ${syntax.stderr}`);
+  assert.match(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), /^sleep 0\.2$/mu, "a test runs the same command faster");
+  assert.throws(() => shepherdCommand(PR_URL, { pollSeconds: 0 }), ShepherdInputError);
+  assert.throws(() => shepherdCommand(PR_URL, { pollSeconds: Number.NaN }), ShepherdInputError);
+});
+
+/** Polls the state the command under test produces until it answers, failing at the deadline instead of waiting out
+ *  the clock. */
+async function waitFor<T>(read: () => T | undefined | Promise<T | undefined>, what: string, timeoutMs = 30_000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    const value = await read();
+    if (value !== undefined) return value;
+    if (Date.now() > deadline) throw new Error(`timed out after ${String(timeoutMs)} ms waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+function occurrences(text: string, needle: string): number {
+  return text.split(needle).length - 1;
+}
+
+/** A stub of `gh pr view <url> --json state -q .state` on PATH: it counts every call in a file and answers one line
+ *  of a plan per call the way real gh does — the bare state (`MERGED`) for `-q .state`, gh's own compact JSON
+ *  (`{"state":"MERGED"}`) otherwise — so a test can script an outage and the recovery after it. `fail` is a gh that
+ *  exits 1 with no output, and a line the plan no longer has falls back to the file's default answer. */
+function stubGhSource(paths: { counter: string; plan: string; fallback: string }): string {
+  return [
+    "#!/bin/sh",
+    `c=$(cat '${paths.counter}' 2>/dev/null || echo 0)`,
+    "c=$((c + 1))",
+    `printf '%s\\n' "$c" > '${paths.counter}'`,
+    `line=$(sed -n "\${c}p" '${paths.plan}' 2>/dev/null)`,
+    `if [ -z "$line" ]; then line=$(cat '${paths.fallback}' 2>/dev/null); fi`,
+    "if [ \"$line\" = fail ]; then exit 1; fi",
+    "case \" $* \" in *\" -q .state \"*) printf '%s\\n' \"$line\";; *) printf '{\"state\":\"%s\"}\\n' \"$line\";; esac",
+    "",
+  ].join("\n");
+}
+
+async function ghStub(plan: readonly string[], fallback: string) {
+  const dir = await mkdtemp(join(tmpdir(), "hui-shepherd-gh-"));
+  const bin = join(dir, "bin");
+  await mkdir(bin, { recursive: true });
+  const counter = join(dir, "calls");
+  const planPath = join(dir, "plan");
+  const fallbackPath = join(dir, "fallback");
+  await writeFile(planPath, `${plan.join("\n")}\n`);
+  await writeFile(fallbackPath, `${fallback}\n`);
+  await writeFile(join(bin, "gh"), stubGhSource({ counter, plan: planPath, fallback: fallbackPath }), { mode: 0o755 });
+  return {
+    env: { ...process.env, PATH: `${bin}:${process.env["PATH"] ?? ""}` },
+    /** How many times the stub was asked, read from the counter file it writes. */
+    calls: async (): Promise<number> => Number((await readFile(counter, "utf8").catch(() => "0")).trim() || "0"),
+    cleanup: () => rm(dir, { recursive: true, force: true }),
+  };
+}
+
+type ShellExit = { code: number | null; signal: NodeJS.Signals | null; output: string };
+
+/** Runs one generated command under the real `/bin/sh`, the way the watcher runs the script it writes. */
+function runInShell(command: string, env: NodeJS.ProcessEnv) {
+  const child = spawn("/bin/sh", ["-c", command], { env, stdio: ["ignore", "pipe", "pipe"] });
+  let output = "";
+  let exit: ShellExit | undefined;
+  for (const stream of [child.stdout, child.stderr]) {
+    stream?.setEncoding("utf8");
+    stream?.on("data", (chunk: string) => {
+      output += chunk;
+    });
+  }
+  child.on("close", (code, signal) => {
+    exit = { code: signal === null ? code : null, signal, output };
+  });
+  return {
+    output: () => output,
+    exit: () => exit,
+    done: () => waitFor(() => exit, "the shepherd command to exit"),
+    stop: () => {
+      if (exit === undefined) child.kill();
+    },
+  };
+}
+
+test("the generated command under /bin/sh exits 0 and names the merge when gh reports MERGED", async () => {
+  const stub = await ghStub([], "MERGED");
+  const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
+  try {
+    const ended = await run.done();
+    assert.equal(ended.code, 0);
+    assert.match(ended.output, /merged: MERGED$/mu);
+  } finally {
+    run.stop();
+    await stub.cleanup();
+  }
+});
+
+test("the generated command under /bin/sh exits 1 when gh reports CLOSED", async () => {
+  const stub = await ghStub([], "CLOSED");
+  const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
+  try {
+    const ended = await run.done();
+    assert.equal(ended.code, 1);
+    assert.match(ended.output, /closed without merging: CLOSED$/mu);
+  } finally {
+    run.stop();
+    await stub.cleanup();
+  }
+});
+
+test("an unreadable gh never ends the shepherd command: it says so once and keeps watching until a merge", async () => {
+  const stub = await ghStub(Array.from({ length: SHEPHERD_UNREADABLE_LIMIT + 2 }, () => "fail"), "MERGED");
+  const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
+  try {
+    // Past the unreadable limit the command is still polling: an outage is not a pull request that closed.
+    await waitFor(
+      async () => ((await stub.calls()) > SHEPHERD_UNREADABLE_LIMIT ? true : undefined),
+      `gh to be asked more than ${String(SHEPHERD_UNREADABLE_LIMIT)} times`,
+    );
+    assert.equal(run.exit(), undefined, "the command keeps watching after an outage");
+    assert.equal(occurrences(run.output(), "could not read the pull request"), 1, "the outage is reported once, not once per poll");
+
+    const ended = await run.done();
+    assert.equal(ended.code, 0, "the command settles only when gh answers MERGED");
+    assert.match(ended.output, new RegExp(`gh could not read the pull request after ${String(SHEPHERD_UNREADABLE_LIMIT)} tries; still watching`, "u"));
+    assert.equal(occurrences(ended.output, "could not read the pull request"), 1);
+    assert.match(ended.output, /merged: MERGED$/mu);
+  } finally {
+    run.stop();
+    await stub.cleanup();
+  }
+});
+
+test("a second outage after a readable answer is reported once again, still without ending the command", async () => {
+  const outage = Array.from({ length: SHEPHERD_UNREADABLE_LIMIT }, () => "fail");
+  const stub = await ghStub([...outage, "OPEN", ...outage], "MERGED");
+  const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
+  try {
+    const ended = await run.done();
+    assert.equal(ended.code, 0);
+    assert.equal(occurrences(ended.output, "could not read the pull request"), 2, "one line per outage, and a readable answer resets the count");
+  } finally {
+    run.stop();
+    await stub.cleanup();
+  }
+});
+
+test("a readable answer that is neither MERGED nor CLOSED keeps watching and resets the unreadable count", async () => {
+  const outage = Array.from({ length: SHEPHERD_UNREADABLE_LIMIT }, () => "fail");
+  // An answer the command does not act on is still a readable answer: it ends nothing, and the unreadable answers
+  // after it count from zero again, so one short of the limit they stay quiet instead of reporting another outage.
+  const stub = await ghStub([...outage, "OPEN", ...outage.slice(1)], "MERGED");
+  const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
+  try {
+    const ended = await run.done();
+    assert.equal(ended.code, 0, "the command settles only when gh answers MERGED");
+    assert.equal(ended.output.includes("closed without merging"), false, "a state it does not act on never ends the watcher");
+    assert.equal(
+      occurrences(ended.output, "could not read the pull request"),
+      1,
+      "only the first outage is reported: OPEN reset the count and the unreadable answers after it stay quiet",
+    );
+    assert.match(ended.output, /merged: MERGED$/mu);
+    assert.ok((await stub.calls()) > SHEPHERD_UNREADABLE_LIMIT + 1, "the command kept polling across the readable answer");
+  } finally {
+    run.stop();
+    await stub.cleanup();
+  }
 });
 
 test("the command refuses anything but an https GitHub pull request URL and quotes what it gets", () => {
@@ -254,12 +445,21 @@ test("a live watcher is left alone, a dead or stopped one is re-armed, and a set
     assert.equal(fakes.starts.length, 0, "re-arming re-runs the recorded command rather than starting a second watcher");
   }
 
-  for (const state of ["done", "failed"] as WatcherState[]) {
-    const fakes = watcherPort({ existing: [watcher({ state })] });
+  for (const [state, exitCode] of [["done", 0], ["failed", 1]] as const) {
+    const fakes = watcherPort({ existing: [watcher({ state, exitCode })] });
     const result = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: fakes.port, now: () => NOW });
     assert.equal(result.action, "left_alone");
     if (result.action === "left_alone") assert.equal(result.reason, "settled");
     assert.equal(fakes.starts.length + fakes.restarts.length, 0, "a settled wait is not restarted");
+  }
+
+  // A done or failed watcher whose exit code settles nothing is not settled: the lane keeps its watcher by re-arming it.
+  for (const [state, exitCode] of [["failed", 2], ["failed", 137], ["done", 3]] as const) {
+    const fakes = watcherPort({ existing: [watcher({ state, exitCode })] });
+    const result = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: fakes.port, now: () => NOW });
+    assert.equal(result.action, "rearmed", `a ${state} watcher with exit ${String(exitCode)} is re-armed`);
+    assert.deepEqual(fakes.restarts, [{ sessionId: "leader-1", id: "w1" }]);
+    assert.equal(fakes.starts.length + fakes.removes.length, 0, "the recorded watcher is re-armed, not replaced or duplicated");
   }
 });
 
@@ -285,6 +485,109 @@ test("one watcher per pull request: a watcher of another pull request does not s
   assert.equal(result.action, "started");
   assert.equal(fakes.starts.length, 1);
   assert.equal(fakes.restarts.length, 0);
+});
+
+test("another agent's watcher on the same pull request is left untouched and a shepherd watcher starts beside it", async () => {
+  const manual = watcher({ id: "w-manual", purpose: "Wait for #42 approval", target: PR_URL, state: "running" });
+  const fakes = watcherPort({ existing: [manual] });
+  const result = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: fakes.port, now: () => NOW });
+  assert.equal(result.action, "started");
+  assert.equal(fakes.starts.length, 1);
+  assert.equal(fakes.starts[0]!.params["target"], PR_URL);
+  assert.equal(fakes.stops.length + fakes.removes.length + fakes.restarts.length, 0, "a non-shepherd watcher is not a candidate to replace, re-arm or settle");
+});
+
+test("an existing watcher recorded with an older command is stopped, dismissed and replaced with a current one", async () => {
+  const broken = "while :; do; sleep 5; done";
+  for (const state of ["running", "dead"] as const) {
+    const fakes = watcherPort({ existing: [watcher({ state, command: broken })] });
+    const result = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: fakes.port, now: () => NOW });
+    assert.equal(result.action, "replaced", `a ${state} watcher with an old command is replaced`);
+    if (result.action === "replaced") {
+      assert.equal(result.watcher.id, "started");
+      assert.equal(result.watcher.command, shepherdCommand(PR_URL), "the new watcher carries the current command");
+      assert.equal(result.replacedId, "w1");
+    }
+    assert.deepEqual(fakes.removes, [{ sessionId: "leader-1", id: "w1" }], "the old watcher's record is dismissed");
+    if (state === "running") {
+      assert.deepEqual(fakes.stops, [{ sessionId: "leader-1", id: "w1" }], "a running old watcher is stopped before it is dismissed");
+    } else {
+      assert.equal(fakes.stops.length, 0, "a dead watcher has nothing to stop");
+    }
+    assert.equal(fakes.starts.length, 1);
+    assert.equal(fakes.starts[0]!.params["command"], shepherdCommand(PR_URL));
+    assert.equal(fakes.restarts.length, 0);
+    assert.deepEqual(fakes.events, state === "running"
+      ? ["stop:w1", "remove:w1", `start:${PR_URL}`]
+      : ["remove:w1", `start:${PR_URL}`], "the old watcher is gone before the replacement starts");
+  }
+});
+
+test("a watcher whose command already matches is left alone, re-armed or settled exactly as before", async () => {
+  const current = watcherPort({ existing: [watcher({ state: "running", command: shepherdCommand(PR_URL) })] });
+  const live = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: current.port, now: () => NOW });
+  assert.equal(live.action, "left_alone");
+  assert.equal(current.stops.length + current.removes.length + current.starts.length + current.restarts.length, 0);
+
+  const settled = watcherPort({ existing: [watcher({ state: "done", exitCode: 0, command: shepherdCommand(PR_URL) })] });
+  const settledResult = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: settled.port, now: () => NOW });
+  assert.equal(settledResult.action, "left_alone");
+  if (settledResult.action === "left_alone") assert.equal(settledResult.reason, "settled");
+  assert.equal(settled.starts.length, 0);
+
+  const dead = watcherPort({ existing: [watcher({ state: "dead", command: shepherdCommand(PR_URL) })] });
+  const rearmed = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: dead.port, now: () => NOW });
+  assert.equal(rearmed.action, "rearmed");
+  assert.deepEqual(dead.restarts, [{ sessionId: "leader-1", id: "w1" }]);
+  assert.equal(dead.starts.length + dead.removes.length + dead.stops.length, 0, "the current command re-arms through restart");
+});
+
+test("dismissing a pull request's shepherd watchers stops and removes only matching shepherd watchers", async () => {
+  const calls: string[] = [];
+  const port: ShepherdWatcherPort = {
+    list: async (sessionId) => {
+      calls.push(`list:${sessionId}`);
+      return [
+        watcher({ id: "w-shepherd", target: PR_URL, state: "running", purpose: `${SHEPHERD_PURPOSE_PREFIX} acme/hui#42 (lane lane-1)` }),
+        watcher({ id: "w-settled", target: PR_URL, state: "done", purpose: `${SHEPHERD_PURPOSE_PREFIX} acme/hui#42 (lane lane-1)` }),
+        watcher({ id: "w-other-pr", target: OTHER_PR_URL, state: "running" }),
+        watcher({ id: "w-not-shepherd", target: PR_URL, state: "running", purpose: "Debug Shepherd PR job" }),
+      ];
+    },
+    start: async () => { throw new Error("not used"); },
+    restart: async () => { throw new Error("not used"); },
+    stop: async (sessionId, id) => {
+      calls.push(`stop:${sessionId}:${id}`);
+      return watcher({ id, state: "stopped" });
+    },
+    remove: async (sessionId, id) => {
+      calls.push(`remove:${sessionId}:${id}`);
+    },
+  };
+  const result = await dismissShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: port });
+  assert.equal(result.laneId, "lane-1");
+  assert.deepEqual(result.watchers.map((entry) => [entry.watcherId, entry.stopped, entry.dismissed]), [
+    ["w-shepherd", true, true],
+    ["w-settled", false, true],
+  ]);
+  assert.deepEqual(calls, ["list:leader-1", "stop:leader-1:w-shepherd", "remove:leader-1:w-shepherd", "remove:leader-1:w-settled"]);
+});
+
+test("a watcher that cannot be stopped or dismissed is reported instead of throwing", async () => {
+  const fakes = watcherPort({ existing: [watcher({ command: shepherdCommand(PR_URL) })], removeError: new Error("the watcher service is read-only") });
+  const result = await dismissShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: fakes.port });
+  assert.equal(result.watchers.length, 1);
+  assert.equal(result.watchers[0]!.stopped, true);
+  assert.equal(result.watchers[0]!.dismissed, false);
+  assert.match(result.watchers[0]!.reason ?? "", /read-only/u);
+
+  const noStop = watcherPort({ existing: [watcher({ command: shepherdCommand(PR_URL) })] });
+  delete noStop.port.stop;
+  const unstoppable = await dismissShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: noStop.port });
+  assert.equal(unstoppable.watchers[0]!.stopped, false);
+  assert.equal(unstoppable.watchers[0]!.dismissed, false, "a running watcher that cannot be stopped is not dismissed either");
+  assert.match(unstoppable.watchers[0]!.reason ?? "", /cannot stop/u);
+  assert.equal(noStop.removes.length, 0);
 });
 
 test("the merged cleanup approves only a managed, merged, archived, clean and riskless checkout", () => {
@@ -370,6 +673,7 @@ test("a merged lane whose checkout holds work removes nothing and raises one tie
   if (result.kind === "refused") {
     assert.deepEqual(result.risks, ["dirty"]);
     assert.equal(result.decisionId, "decision-1");
+    assert.equal(result.card, MERGED_CLEANUP_HEADLINE);
     assert.match(result.reason, /left alone/u);
   }
   assert.equal(h.closes.length, 0, "the lane is not closed while its checkout holds work, and nothing is removed");
@@ -393,6 +697,7 @@ test("a lane without its own checkout closes without any cleanup, and a race the
   if (refused.kind === "refused") {
     assert.deepEqual(refused.risks, ["dirty"]);
     assert.equal(refused.decisionId, undefined, "the close port raised its own card, so no second one is raised");
+    assert.equal(refused.card, CLOSE_GUARD_HEADLINE, "the race refusal names the close guard's card");
   }
   assert.equal(raced.cards.length, 0);
   assert.equal(raced.closes.length, 1, "the close was tried once and refused it");
@@ -464,11 +769,15 @@ test("an ensured watcher is recognisable as a Factory shepherd by its purpose", 
   assert.equal(isShepherdWatcher(watcher({ purpose: "Debug Shepherd PR job" })), false);
 });
 
-test("a settled shepherd watcher reads as a merge on zero exit and a close otherwise, and nothing else settles", () => {
+test("only exit 0 reads as a merge and only exit 1 as a close; any other exit settles nothing", () => {
   assert.equal(shepherdSettleOutcome(watcher({ state: "done", exitCode: 0 })), "merged");
   assert.equal(shepherdSettleOutcome(watcher({ state: "failed", exitCode: 1 })), "closed");
-  assert.equal(shepherdSettleOutcome(watcher({ state: "failed", exitCode: 2 })), "closed");
+  assert.equal(shepherdSettleOutcome(watcher({ state: "failed", exitCode: 2 })), undefined, "an exit the command never answers settles nothing");
+  assert.equal(shepherdSettleOutcome(watcher({ state: "failed", exitCode: 3 })), undefined);
+  assert.equal(shepherdSettleOutcome(watcher({ state: "failed", exitCode: 137 })), undefined, "a killed watcher leaves the lane its watcher");
+  assert.equal(shepherdSettleOutcome(watcher({ state: "failed", exitCode: 143 })), undefined, "a terminated watcher leaves the lane its watcher");
   assert.equal(shepherdSettleOutcome(watcher({ state: "done", exitCode: 0, purpose: "Wait for something" })), undefined);
+  assert.equal(shepherdSettleOutcome(watcher({ state: "done", exitCode: 1, purpose: "Debug Shepherd PR job" })), undefined, "a purpose that only starts like a shepherd's settles nothing either");
   assert.equal(shepherdSettleOutcome(watcher({ state: "running" })), undefined, "a running watcher settles nothing");
   assert.equal(shepherdSettleOutcome(watcher({ state: "dead" })), undefined, "a death has no exit code to read");
   assert.equal(shepherdSettleOutcome(watcher({ state: "stopped" })), undefined, "an operator stop settles nothing");
@@ -494,4 +803,71 @@ test("the lane with a pull request artifact naming the watcher's target is the l
   assert.equal(laneWithPullRequest(state, "https://github.com/acme/hui/pull/999"), undefined);
   assert.equal(laneWithPullRequest(state, ""), undefined);
   assert.equal(laneWithPullRequest({ ...state, artifacts: [{ id: "a5", laneId: "lane-1", kind: "note", label: "Note", href: PR_URL, createdAt: NOW.toISOString() }] }, PR_URL), undefined, "only a pr artifact names the lane's pull request");
+});
+
+test("a second merged settle while the cleanup card is open raises no second card and names the open one", async () => {
+  const lane = laneWith();
+  const dirty = cleanInspection(lane.worktree!, { dirty: true, changedFiles: ["src/a.ts"], risks: ["dirty"] });
+  const raised: RaiseDecisionInput[] = [];
+  let decisions: FactoryDecision[] = [];
+  const deps: ShepherdMergedInput = {
+    laneId: lane.id,
+    store: { read: async () => ({ ...stateWith([lane]), decisions: [...decisions] }) },
+    close: async () => { throw new Error("the lane is not closed while the checkout holds work"); },
+    cleanup: { inspect: async () => dirty },
+    raise: async (input) => {
+      raised.push(input);
+      const decision = {
+        id: "decision-open",
+        laneId: input.laneId,
+        stageId: input.stageId ?? "shepherd",
+        loop: 0,
+        kind: input.kind ?? "escalation",
+        priority: input.priority ?? 10,
+        header: { project: "hui", lane: input.laneId, stage: input.stageId ?? "shepherd", loop: 0 },
+        impact: input.impact,
+        whatChanged: input.whatChanged,
+        whyBlocked: input.whyBlocked,
+        recommendation: input.recommendation,
+        questions: [],
+        options: input.options,
+        status: "open",
+        createdAt: NOW.toISOString(),
+      } satisfies FactoryDecision;
+      decisions = [decision];
+      return decision;
+    },
+    now: () => NOW,
+  };
+  const first = await onPullRequestMerged(deps);
+  assert.equal(first.kind, "refused");
+  if (first.kind === "refused") {
+    assert.equal(first.decisionId, "decision-open");
+    assert.equal(first.card, MERGED_CLEANUP_HEADLINE);
+  }
+  assert.equal(raised.length, 1);
+
+  const second = await onPullRequestMerged(deps);
+  assert.equal(second.kind, "refused");
+  if (second.kind === "refused") {
+    assert.equal(second.decisionId, "decision-open", "the open card is reported, not a new one");
+    assert.equal(second.card, MERGED_CLEANUP_HEADLINE);
+  }
+  assert.equal(raised.length, 1, "the second settle raises nothing new");
+  assert.equal(decisions.filter((each) => each.status === "open" && each.impact.headline === MERGED_CLEANUP_HEADLINE).length, 1);
+});
+
+test("a merged close that leaves its checkout behind reports the cleanup result in the closed answer", async () => {
+  const h = mergedHarness({
+    closeResult: (lane) => ({
+      kind: "closed",
+      lane: { ...lane, status: "closed" },
+      cleanup: { removed: false, risks: [], inspection: cleanInspection(lane.worktree!), error: "Could not delete branch" },
+    }),
+  });
+  const result = await onPullRequestMerged(h.deps);
+  assert.equal(result.kind, "closed");
+  if (result.kind !== "closed") return;
+  assert.equal(result.cleanup?.removed, false);
+  assert.equal(result.cleanup?.error, "Could not delete branch");
 });

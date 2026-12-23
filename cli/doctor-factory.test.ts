@@ -1,7 +1,10 @@
-/** The state the Software Factory leaves behind under `FACTORY_DIR`: a ledger this HUI cannot parse or does not know
- * the version of is reported and moved aside by `--fix` with what was there preserved, a lane still in hand whose
- * worktree checkout is gone and a card whose lane is closed or missing are reported as blocked and never changed, and
- * pending drafts are a note rather than a problem. */
+/** The state the Software Factory leaves behind under `FACTORY_DIR` and the shepherd watchers it keeps in
+ * `watchers.json`: a ledger this HUI cannot parse or does not know the version of is reported and moved aside by
+ * `--fix` with what was there preserved, a lane still in hand whose worktree checkout is gone and a card whose lane is
+ * closed or missing are reported as blocked and never changed, pending drafts are a note rather than a problem, and a
+ * shepherd watcher with a broken command or an ended lane is repaired or removed by `--fix` while a watcher registry
+ * that cannot be read is blocked and left byte-identical, and an orphaned watcher's record stays in `watchers.json`
+ * when one of its generated files cannot be deleted so the next run retries the removal. */
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -13,27 +16,31 @@ import { afterAll, test } from "vitest";
 const root = await mkdtemp(join(tmpdir(), "hui-doctor-factory-"));
 const ledgerDir = join(root, "factory");
 const ledgerFile = join(ledgerDir, "factory.json");
+const configDir = join(root, "config");
+const watchersFile = join(configDir, "watchers.json");
+const watcherLogDir = join(configDir, "watchers");
 process.env["HOME"] = root;
 process.env["HUI_FACTORY_DIR"] = ledgerDir;
 afterAll(() => rm(root, { recursive: true, force: true }));
 
-const { factoryCheck } = await import("./doctor-factory.ts");
+const { factoryCheck, createFactoryCheck } = await import("./doctor-factory.ts");
 const { formatDoctorReport, runDoctor } = await import("./doctor.ts");
 const { parseFactoryState } = await import("../server/factory/store.ts");
+const { shepherdCommand } = await import("../server/factory/shepherd.ts");
 
-const doctor = () => runDoctor({
+const watcherCheck = createFactoryCheck({ watchersFile, watcherLogDir });
+
+const runCheck = (check: typeof factoryCheck, withFix = false) => runDoctor({
   installation: { installationRoot: root, packageRoot: root },
-  checks: [factoryCheck],
+  checks: [check],
+  ...(withFix ? { fix: true } : {}),
   gatewayStatus: async () => ({ status: "stopped" }),
   lock: (operation) => operation(),
 });
-const fix = () => runDoctor({
-  installation: { installationRoot: root, packageRoot: root },
-  checks: [factoryCheck],
-  fix: true,
-  gatewayStatus: async () => ({ status: "stopped" }),
-  lock: (operation) => operation(),
-});
+const doctor = () => runCheck(factoryCheck);
+const fix = () => runCheck(factoryCheck, true);
+const watcherDoctor = () => runCheck(watcherCheck);
+const watcherFix = () => runCheck(watcherCheck, true);
 
 const TIME = "2026-06-01T10:00:00.000Z";
 
@@ -96,11 +103,49 @@ async function writeLedger(document: unknown): Promise<void> {
   await writeFile(ledgerFile, `${JSON.stringify(document, null, 2)}\n`, "utf8");
 }
 
+const PR_URL = "https://github.com/acme/hui/pull/42";
+const OTHER_PR_URL = "https://github.com/acme/hui/pull/43";
+const THIRD_PR_URL = "https://github.com/acme/hui/pull/44";
+
+const prArtifact = (id: string, laneId: string, href: string) => ({
+  id,
+  laneId,
+  kind: "pr",
+  label: "Pull request",
+  href,
+  createdAt: TIME,
+});
+
+const watcherRecord = (id: string, target: string, command: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  sessionId: `session-${id}`,
+  cwd: root,
+  purpose: `Shepherd PR ${target} (lane live)`,
+  target,
+  outcome: "Says whether the pull request merged or closed, so the lane's leader can settle the lane.",
+  command,
+  logPath: join(watcherLogDir, `${id}.log`),
+  pid: 4321,
+  startedAt: TIME,
+  keepRunning: true,
+  ...extra,
+});
+
+/** A recorded command no form of `shepherdCommand` produces, so a watcher recorded with it is always one doctor has
+ * a command to rewrite — whichever shape today's command takes. */
+const BROKEN_COMMAND = "while :; do sleep 60; done";
+
+async function writeWatchers(document: unknown): Promise<void> {
+  await mkdir(configDir, { recursive: true });
+  await writeFile(watchersFile, `${JSON.stringify(document, null, 2)}\n`, "utf8");
+}
+
 const backups = async (): Promise<string[]> => (await readdir(ledgerDir)).filter((name) => name.startsWith("factory.json.corrupt-")).sort();
 
 /** The ledger every test starts from, holding only what the test itself writes. */
 async function reset(): Promise<void> {
   await rm(ledgerDir, { recursive: true, force: true });
+  await rm(configDir, { recursive: true, force: true });
   await rm(join(root, "checkouts"), { recursive: true, force: true });
 }
 
@@ -380,4 +425,270 @@ test("a corrupt guard.json is reported as an issue and moved aside under --fix",
   assert.equal(existsSync(guardFile), false);
   const files = (await readdir(ledgerDir)).filter((name) => name.startsWith("guard.json.corrupt-"));
   assert.equal(files.length, 1);
+});
+
+test("a shepherd watcher whose recorded command is not today's command is reported and --fix rewrites it", async () => {
+  await reset();
+  await writeLedger({
+    version: 1,
+    revision: 2,
+    lanes: [lane("live", "running")],
+    decisions: [],
+    artifacts: [prArtifact("a1", "live", PR_URL)],
+    followups: [],
+    drafts: [],
+    groupBindings: {},
+  });
+  const original = watcherRecord("w-broken", PR_URL, BROKEN_COMMAND, { customField: { keep: true } });
+  await writeWatchers({ version: 1, watchers: [original] });
+  const before = await readFile(watchersFile, "utf8");
+
+  const report = await watcherDoctor();
+  assert.equal(report.ok, false);
+  assert.equal(report.checks[0]!.status, "issue");
+  assert.deepEqual(report.checks[0]!.items.map((item) => [item.id, item.status]), [["watcher:w-broken", "issue"]]);
+  assert.match(report.checks[0]!.items[0]!.label, new RegExp(PR_URL, "u"));
+  assert.match(report.checks[0]!.items[0]!.label, /Lane live \(live\)/u);
+  assert.match(report.checks[0]!.items[0]!.detail ?? "", /command this HUI cannot run/u);
+  assert.match(report.checks[0]!.summary, /1 shepherd watcher running a command this HUI cannot run/u);
+  assert.equal(await readFile(watchersFile, "utf8"), before, "reporting writes nothing");
+
+  const fixed = await watcherFix();
+  assert.equal(fixed.ok, true);
+  assert.equal(fixed.checks[0]!.status, "fixed");
+  assert.deepEqual(fixed.checks[0]!.items.map((item) => [item.id, item.status]), [["watcher:w-broken", "fixed"]]);
+  const stored = JSON.parse(await readFile(watchersFile, "utf8")) as { version: number; watchers: Array<Record<string, unknown>> };
+  assert.equal(stored.version, 1);
+  assert.equal(stored.watchers.length, 1);
+  assert.equal(stored.watchers[0]!["command"], shepherdCommand(PR_URL));
+  assert.match(fixed.checks[0]!.items[0]!.detail ?? "", /takes effect when the watcher next starts/u, "the report says when the rewrite takes effect, because doctor stops no watcher process");
+  assert.doesNotMatch(fixed.checks[0]!.items[0]!.detail ?? "", /stopped the watcher/u);
+  const { command: _changed, ...storedRest } = stored.watchers[0]!;
+  const { command: _old, ...originalRest } = original;
+  assert.deepEqual(storedRest, originalRest, "every other field of the record is unchanged");
+  assert.equal((await stat(watchersFile)).mode & 0o777, 0o600, "the rewritten registry is readable only by the operator");
+
+  const second = await watcherDoctor();
+  assert.equal(second.ok, true);
+  assert.equal(second.checks[0]!.status, "ok");
+  assert.deepEqual(second.checks[0]!.items, []);
+});
+
+test("shepherd watchers of a closed and a completed lane are reported and --fix removes only them and their files", async () => {
+  await reset();
+  await writeLedger({
+    version: 1,
+    revision: 3,
+    lanes: [lane("live", "running"), lane("closed", "closed", { closedAt: TIME }), lane("completed", "completed", { closedAt: TIME })],
+    decisions: [],
+    artifacts: [
+      prArtifact("a-live", "live", PR_URL),
+      prArtifact("a-closed", "closed", OTHER_PR_URL),
+      prArtifact("a-completed", "completed", THIRD_PR_URL),
+    ],
+    followups: [],
+    drafts: [],
+    groupBindings: {},
+  });
+  await mkdir(watcherLogDir, { recursive: true });
+  for (const id of ["w-closed", "w-completed", "w-live", "w-other"]) {
+    for (const ext of ["log", "sh", "exit"]) await writeFile(join(watcherLogDir, `${id}.${ext}`), "x", "utf8");
+  }
+  await writeFile(join(watcherLogDir, "leave-me.txt"), "keep", "utf8");
+  const closed = watcherRecord("w-closed", OTHER_PR_URL, shepherdCommand(OTHER_PR_URL), { purpose: "Shepherd PR #43 (lane closed)" });
+  const completed = watcherRecord("w-completed", THIRD_PR_URL, shepherdCommand(THIRD_PR_URL), { purpose: "Shepherd PR #44 (lane completed)" });
+  const live = watcherRecord("w-live", PR_URL, shepherdCommand(PR_URL));
+  const other = {
+    id: "w-other",
+    sessionId: "session-other",
+    cwd: root,
+    purpose: "Wait for deploy",
+    target: OTHER_PR_URL,
+    outcome: "Waits for a deploy.",
+    command: "while :; do sleep 1; done",
+    logPath: join(watcherLogDir, "w-other.log"),
+    pid: 99,
+    startedAt: TIME,
+  };
+  await writeWatchers({ version: 1, watchers: [closed, completed, live, other] });
+
+  const report = await watcherDoctor();
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.checks[0]!.items.map((item) => [item.id, item.status]), [
+    ["watcher:w-closed", "issue"],
+    ["watcher:w-completed", "issue"],
+  ]);
+  assert.match(report.checks[0]!.items[0]!.detail ?? "", /lane Lane closed \(closed\) is closed, so the lane ended/u);
+  assert.match(report.checks[0]!.items[1]!.detail ?? "", /is completed, so the lane ended/u);
+  assert.match(report.checks[0]!.summary, /2 shepherd watchers for a lane that ended or is gone/u);
+
+  const fixed = await watcherFix();
+  assert.equal(fixed.ok, true);
+  assert.equal(fixed.checks[0]!.status, "fixed");
+  assert.deepEqual(fixed.checks[0]!.items.map((item) => [item.id, item.status]), [
+    ["watcher:w-closed", "fixed"],
+    ["watcher:w-completed", "fixed"],
+  ]);
+  const stored = JSON.parse(await readFile(watchersFile, "utf8")) as { watchers: unknown[] };
+  assert.deepEqual(stored.watchers, [live, other], "only the orphaned records are removed");
+  for (const id of ["w-closed", "w-completed"]) {
+    for (const ext of ["log", "sh", "exit"]) {
+      assert.equal(existsSync(join(watcherLogDir, `${id}.${ext}`)), false, `${id}.${ext} is deleted`);
+    }
+  }
+  for (const id of ["w-live", "w-other"]) {
+    for (const ext of ["log", "sh", "exit"]) {
+      assert.equal(existsSync(join(watcherLogDir, `${id}.${ext}`)), true, `${id}.${ext} is untouched`);
+    }
+  }
+  assert.equal(existsSync(join(watcherLogDir, "leave-me.txt")), true, "nothing else in the watcher directory is deleted");
+  assert.equal((await watcherDoctor()).ok, true);
+});
+
+test("a shepherd watcher of a lane still in hand with today's command is clean and --fix changes nothing", async () => {
+  await reset();
+  await writeLedger({
+    version: 1,
+    revision: 2,
+    lanes: [lane("live", "running")],
+    decisions: [],
+    artifacts: [prArtifact("a1", "live", PR_URL)],
+    followups: [],
+    drafts: [],
+    groupBindings: {},
+  });
+  await writeWatchers({ version: 1, watchers: [watcherRecord("w-live", PR_URL, shepherdCommand(PR_URL))] });
+  const before = await readFile(watchersFile, "utf8");
+
+  const report = await watcherDoctor();
+  assert.equal(report.ok, true);
+  assert.equal(report.checks[0]!.status, "ok");
+  assert.deepEqual(report.checks[0]!.items, []);
+  assert.equal(report.checks[0]!.summary, "no unreadable ledger, no lane missing its checkout and no card for a closed or missing lane");
+
+  const fixed = await watcherFix();
+  assert.equal(fixed.ok, true);
+  assert.equal(fixed.checks[0]!.status, "ok");
+  assert.equal(await readFile(watchersFile, "utf8"), before, "--fix changes nothing for a clean live watcher");
+});
+
+test("a watchers.json that cannot be read or has the wrong shape is blocked and --fix leaves it byte-identical", async () => {
+  for (const original of ["{\"version\": 1, \"watchers\": [", "{\"version\": 1, \"watchers\": \"nope\"}", "{\"watchers\": []}"]) {
+    await reset();
+    await writeLedger({ version: 1, revision: 1, lanes: [], decisions: [], artifacts: [], followups: [], drafts: [], groupBindings: {} });
+    await mkdir(configDir, { recursive: true });
+    await writeFile(watchersFile, original, "utf8");
+
+    const report = await watcherDoctor();
+    assert.equal(report.ok, false);
+    assert.deepEqual(report.checks[0]!.items.map((item) => [item.id, item.status]), [["watchers", "blocked"]]);
+    assert.equal(report.checks[0]!.items[0]!.label, watchersFile);
+    assert.match(report.checks[0]!.summary, /watcher registry/u);
+
+    const fixed = await watcherFix();
+    assert.equal(fixed.checks[0]!.status, "issue");
+    assert.deepEqual(fixed.checks[0]!.items.map((item) => [item.id, item.status]), [["watchers", "blocked"]]);
+    assert.equal(await readFile(watchersFile, "utf8"), original, "a registry doctor cannot read is never rewritten");
+  }
+});
+
+test("a shepherd watcher whose target is not a pull request URL is blocked and --fix leaves it untouched", async () => {
+  await reset();
+  await writeLedger({
+    version: 1,
+    revision: 2,
+    lanes: [lane("live", "running")],
+    decisions: [],
+    artifacts: [],
+    followups: [],
+    drafts: [],
+    groupBindings: {},
+  });
+  const bad = watcherRecord("w-bad", "https://example.com/pull/1", BROKEN_COMMAND);
+  await writeWatchers({ version: 1, watchers: [bad] });
+  const before = await readFile(watchersFile, "utf8");
+
+  const report = await watcherDoctor();
+  assert.deepEqual(report.checks[0]!.items.map((item) => [item.id, item.status]), [["watcher:w-bad", "blocked"]]);
+  assert.match(report.checks[0]!.items[0]!.detail ?? "", /not an https GitHub pull request URL/u);
+
+  const fixed = await watcherFix();
+  assert.equal(fixed.checks[0]!.status, "issue");
+  assert.deepEqual(fixed.checks[0]!.items.map((item) => [item.id, item.status]), [["watcher:w-bad", "blocked"]]);
+  assert.equal(await readFile(watchersFile, "utf8"), before);
+});
+
+test("--fix moves an unreadable ledger aside first and leaves watcher repairs for the next run", async () => {
+  await reset();
+  await mkdir(ledgerDir, { recursive: true });
+  await writeFile(ledgerFile, "{\"version\": 1, \"lanes\": [", "utf8");
+  const broken = watcherRecord("w-broken", PR_URL, BROKEN_COMMAND);
+  await writeWatchers({ version: 1, watchers: [broken] });
+  const beforeWatchers = await readFile(watchersFile, "utf8");
+
+  const report = await watcherDoctor();
+  assert.deepEqual(report.checks[0]!.items.map((item) => [item.id, item.status]), [
+    ["ledger", "issue"],
+    ["watcher:w-broken", "issue"],
+  ]);
+
+  const fixed = await watcherFix();
+  assert.equal(fixed.ok, false, "the watcher issue remains for the next run");
+  assert.equal(existsSync(ledgerFile), false, "the unreadable ledger is moved aside");
+  assert.ok(fixed.checks[0]!.items.some((item) => item.id === "ledger" && item.status === "fixed"));
+  assert.ok(fixed.checks[0]!.items.some((item) => item.id === "watcher:w-broken" && item.status === "issue"));
+  assert.ok(fixed.checks[0]!.notes.some((note) => /Watcher repairs were not attempted/u.test(note)));
+  assert.equal(await readFile(watchersFile, "utf8"), beforeWatchers, "watcher repairs wait for the next run");
+});
+
+test("an orphaned watcher whose generated file cannot be deleted keeps its record for a rerun, and the next run finishes the removal", async () => {
+  await reset();
+  await writeLedger({
+    version: 1,
+    revision: 3,
+    lanes: [lane("live", "running"), lane("closed", "closed", { closedAt: TIME })],
+    decisions: [],
+    artifacts: [prArtifact("a-live", "live", PR_URL), prArtifact("a-closed", "closed", OTHER_PR_URL)],
+    followups: [],
+    drafts: [],
+    groupBindings: {},
+  });
+  await mkdir(watcherLogDir, { recursive: true });
+  await writeFile(join(watcherLogDir, "w-closed.log"), "x", "utf8");
+  // A non-empty directory where the watcher's script belongs cannot be removed by the file deletion doctor does.
+  await mkdir(join(watcherLogDir, "w-closed.sh"), { recursive: true });
+  await writeFile(join(watcherLogDir, "w-closed.sh", "in-the-way"), "x", "utf8");
+  await writeFile(join(watcherLogDir, "w-closed.exit"), "x", "utf8");
+  const closed = watcherRecord("w-closed", OTHER_PR_URL, shepherdCommand(OTHER_PR_URL), { purpose: "Shepherd PR #43 (lane closed)" });
+  const broken = watcherRecord("w-broken", PR_URL, BROKEN_COMMAND);
+  await writeWatchers({ version: 1, watchers: [closed, broken] });
+
+  const fixed = await watcherFix();
+  assert.equal(fixed.ok, false, "the orphan is still there for the next run");
+  assert.equal(fixed.checks[0]!.status, "issue");
+  const orphanItem = fixed.checks[0]!.items.find((item) => item.id === "watcher:w-closed")!;
+  assert.equal(orphanItem.status, "failed");
+  assert.match(orphanItem.detail ?? "", /deleting .*w-closed\.sh failed/u, "the failure names the file it could not delete");
+  assert.match(orphanItem.detail ?? "", /left in watchers\.json/u, "the report says the record was kept");
+  assert.equal(existsSync(join(watcherLogDir, "w-closed.log")), false, "the file that could be deleted is gone");
+  assert.equal(existsSync(join(watcherLogDir, "w-closed.exit")), true, "the file left behind is not reported as deleted");
+  assert.equal((await stat(join(watcherLogDir, "w-closed.sh"))).isDirectory(), true, "the obstacle is still there");
+
+  const storedAfterFailure = JSON.parse(await readFile(watchersFile, "utf8")) as { watchers: Array<Record<string, unknown>> };
+  assert.equal(storedAfterFailure.watchers.some((record) => record["id"] === "w-closed"), true, "the record stays in watchers.json so a rerun retries the orphan");
+  assert.equal(storedAfterFailure.watchers.find((record) => record["id"] === "w-broken")!["command"], shepherdCommand(PR_URL), "the broken command is still rewritten");
+  assert.equal(fixed.checks[0]!.items.find((item) => item.id === "watcher:w-broken")!.status, "fixed", "the other repair's result stays honest");
+
+  // With the obstacle gone, a rerun finds the orphan still registered and finishes the removal.
+  await rm(join(watcherLogDir, "w-closed.sh"), { recursive: true, force: true });
+  const second = await watcherFix();
+  assert.equal(second.ok, true);
+  assert.equal(second.checks[0]!.status, "fixed");
+  assert.deepEqual(second.checks[0]!.items.map((item) => [item.id, item.status]), [["watcher:w-closed", "fixed"]]);
+  const stored = JSON.parse(await readFile(watchersFile, "utf8")) as { watchers: Array<Record<string, unknown>> };
+  assert.deepEqual(stored.watchers.map((record) => record["id"]), ["w-broken"], "only the orphaned record is removed");
+  for (const ext of ["log", "sh", "exit"]) {
+    assert.equal(existsSync(join(watcherLogDir, `w-closed.${ext}`)), false, `w-closed.${ext} is gone after the rerun`);
+  }
+  assert.equal((await watcherDoctor()).ok, true, "nothing is left for a third run");
 });

@@ -9,11 +9,14 @@
  * `factory_record_artifact`, `factory_escalate`), the operator's pause, resume, steer, takeover and guarded close,
  * stall detection under `FACTORY_IDLE_BUDGET_MS`, and crash recovery from the ledger. Recording a `pr` artifact whose
  * href is a GitHub pull request URL also ensures the lane's detached shepherd watcher through the injected shepherd
- * port; a watcher that could not be ensured is recorded as a lane note and never fails the artifact. An answered
- * decision option that names a GitHub action (`mark-ready` or `merge`) runs it once on the lane's pull request through
- * the injected GitHub port, after the answer is recorded: what GitHub reports is the answer's `action` and a lane
- * note, a merge sends no stage brief because the shepherd watcher closes the lane, and a refused write is reported
- * rather than thrown. A `screenshot` artifact recorded from a file inside the lane's checkout with no href is staged once into the presented-media store
+ * port; a watcher that could not be ensured is recorded as a lane note and never fails the artifact. `start` re-arms
+ * the shepherd watcher of every lane still in hand with a recorded pull request through that same idempotent ensure,
+ * so an older watcher command is replaced. An answered decision option that names a GitHub action (`mark-ready` or
+ * `merge`) runs it once on the lane's pull request through the injected GitHub port, after the answer is recorded:
+ * what GitHub reports is the answer's `action` and a lane note, and a refused write is reported rather than thrown. A
+ * merge the gateway itself performed settles the lane at once through the same guarded merged cleanup the watcher
+ * hook runs, sending no stage brief and answering a delivery that says whether the lane closed or stayed open on its
+ * cleanup card. A `screenshot` artifact recorded from a file inside the lane's checkout with no href is staged once into the presented-media store
  * through the injected media port, so the ledger record carries the staged `/__hui/media/…` URL beside its path and the
  * leader conversation's mirror reuses that one copy by its URL; staging that fails records the path alone, which the
  * mirror stages for itself, and never refuses the tool.
@@ -45,7 +48,10 @@
  * lane's leader conversation in the session registry once the close committed — never deleted, hidden from the session
  * sidebar and still readable at its session address — and a leader the registry would not archive is recorded as a
  * `Leader session left unarchived` lane note rather than failing the close. Answering an escalation card with `abort`
- * closes the lane through that same guard, archive and cleanup, so a card can never be the way around it.
+ * closes the lane through that same guard, archive and cleanup, so a card can never be the way around it; answering
+ * `force` on a card that offers it records the answer and closes with `force: true`. Closing, aborting or completing
+ * a lane stops and dismisses its shepherd watcher through the injected shepherd port, recording a lane note when a
+ * watcher could not be dismissed rather than failing the ending.
  *
  * `Settings → Labs → labs.factory` gates every action the engine takes on its own, not only the HTTP routes
  * (`factoryPreviewEnabled`, `whenFactoryPreviewEnabled`): `start` recovers and arms the stall timer only while the
@@ -109,6 +115,8 @@ import {
   groupBindingOf,
   isTerminalLaneStatus,
   roleLabelForStage,
+  CLOSE_GUARD_HEADLINE,
+  MERGED_CLEANUP_HEADLINE,
 } from "./state-machine.ts";
 import type {
   FactoryArtifact,
@@ -127,7 +135,7 @@ import type {
 } from "./state-machine.ts";
 import type { FactoryGitHubPort, FactoryGitHubActionResult } from "./github-actions.ts";
 import { lanePullRequestUrl } from "./github-actions.ts";
-import { pullRequestLabel } from "./pull-request-url.ts";
+import { isPullRequestUrl, pullRequestLabel } from "./pull-request-url.ts";
 import type { FactoryStore } from "./store.ts";
 import type { FactoryLaneBaseFetch, FactoryLaneWorktreeCreation, FactoryLaneWorktreeInspection, FactoryLaneWorktreeRemoval, FactoryWorktreeRisk } from "./worktrees.ts";
 import {
@@ -332,14 +340,64 @@ export type FactoryArenaPort = { run(request: FactoryArenaRequest): Promise<Fact
 
 /** What ensuring a lane's shepherd watcher answered: the action taken, or why the pull request is not watched. */
 export type FactoryShepherdWatchResult =
-  | { ok: true; action: "started" | "rearmed" | "left_alone"; watcherId?: string; reason?: string }
+  | { ok: true; action: "started" | "rearmed" | "replaced" | "left_alone"; watcherId?: string; replacedId?: string; reason?: string }
   | { ok: false; error: string };
+
+/** What stopping and dismissing a lane's shepherd watcher answered: done, or why it was left behind. */
+export type FactoryShepherdDismissResult = { ok: boolean; error?: string };
+
+/** What settling a lane whose pull request merged answered: closed with its cleanup result, refused with the card it
+ *  raised, or skipped. */
+export type FactoryMergedLaneOutcome =
+  | { kind: "closed"; laneId: string; cleanup?: { removed: boolean; error?: string } }
+  | { kind: "refused"; laneId: string; reason: string; decisionId?: string; card?: string }
+  | { kind: "skipped"; laneId: string; reason: string };
 
 /** The shepherd glue the engine ensures a pull request artifact's detached watcher with. */
 export type FactoryShepherdPort = {
   /** Ensure the lane's detached shepherd watcher on its pull request. */
   ensureWatcher(input: { lane: FactoryLane; sessionId: string; prUrl: string }): Promise<FactoryShepherdWatchResult>;
+  /** Settle one lane whose pull request merged through the gateway's guarded close and merged cleanup. */
+  merged?(input: { laneId: string }): Promise<FactoryMergedLaneOutcome>;
+  /** Stop and dismiss the lane's shepherd watcher once the lane ended. */
+  dismiss?(input: { lane: FactoryLane; sessionId: string; prUrl: string }): Promise<FactoryShepherdDismissResult | void>;
 };
+
+/** One sentence saying what settling a merged lane did, for the delivery that replaces a stage brief and the lane note. */
+function mergedSettlementSentence(outcome: FactoryMergedLaneOutcome): string {
+  if (outcome.kind === "closed") {
+    const cleanup = outcome.cleanup;
+    if (cleanup === undefined) return "The gateway closed the lane; it had no checkout to remove.";
+    if (cleanup.removed) return "The gateway closed the lane and removed its checkout.";
+    const why = cleanup.error !== undefined && cleanup.error.trim() !== "" ? `: ${cleanup.error}` : ".";
+    return `The gateway closed the lane but left its checkout behind${why}`;
+  }
+  if (outcome.kind === "refused") {
+    const cardName = outcome.card ?? MERGED_CLEANUP_HEADLINE;
+    const card = outcome.decisionId !== undefined ? ` (card ${outcome.decisionId})` : "";
+    return `The lane stayed open: the gateway raised the "${cardName}" card${card}: ${outcome.reason}`;
+  }
+  return `The lane was not closed: ${outcome.reason}`;
+}
+
+/** Whether a decision is one of the two guarded cards whose `force` option closes the lane with force. */
+function isForceCloseCard(decision: FactoryDecision): boolean {
+  return decision.kind === "escalation"
+    && (decision.impact.headline === CLOSE_GUARD_HEADLINE || decision.impact.headline === MERGED_CLEANUP_HEADLINE);
+}
+
+/** Every distinct pull request URL the lane recorded in its `pr` artifacts, so an ending lane dismisses all its
+ *  shepherd watchers. */
+function lanePullRequestUrls(state: Pick<FactoryState, "artifacts">, laneId: string): string[] {
+  const urls: string[] = [];
+  for (const artifact of state.artifacts) {
+    if (artifact.laneId !== laneId || artifact.kind !== "pr") continue;
+    const href = artifact.href?.trim();
+    if (href === undefined || !isPullRequestUrl(href) || urls.includes(href)) continue;
+    urls.push(href);
+  }
+  return urls;
+}
 
 export type FactoryWorkerStats = { workers: readonly FactoryWorkerView[]; activeLanes?: readonly FactoryActiveLane[] };
 
@@ -1034,11 +1092,13 @@ export class FactoryEngine {
   /**
    * Recovery then the settle guard's startup reconciliation and long safety-net sweep: what gateway start calls once
    * beside the other startup recovery. While `labs.factory` is off it does nothing at all and arms no timer, so
-   * turning the preview off leaves every lane record untouched.
+   * turning the preview off leaves every lane record untouched. `rearmWatchers: false` (the gateway's watcher
+   * registry could not be loaded) still recovers lanes and arms the guard but skips re-arming shepherd watchers.
    */
-  async start(): Promise<FactoryRecoveryOutcome[]> {
+  async start(options: { rearmWatchers?: boolean } = {}): Promise<FactoryRecoveryOutcome[]> {
     if (!(await this.#previewOn())) return [];
     const recovered = await this.recover();
+    if (options.rearmWatchers !== false) await this.#rearmShepherdWatchers();
     await this.#deps.guard?.start();
     return recovered;
   }
@@ -1131,14 +1191,42 @@ export class FactoryEngine {
     }
   }
 
-  /** Resolve the current stage's brief for one running lane, with the route it resolved the node runs on. */
+  /**
+   * Re-arm the shepherd watcher of every lane still in hand that has a recorded pull request URL. The watcher
+   * command can change between releases, and the ensure call is idempotent: a live or settled watcher with the
+   * current command is left alone and an older one is replaced. A lane that ended (completed, failed or closed)
+   * starts nothing.
+   */
+  async #rearmShepherdWatchers(): Promise<void> {
+    if (this.#deps.shepherd === undefined) return;
+    const state = await this.#store.read();
+    for (const lane of state.lanes) {
+      if (!FACTORY_ACTIVE_LANE_STATUSES.includes(lane.status)) continue;
+      const href = lanePullRequestUrl(state, lane.id);
+      if (href === undefined) continue;
+      const artifact = [...state.artifacts].reverse().find(
+        (each) => each.laneId === lane.id && each.kind === "pr" && each.href?.trim() === href,
+      );
+      await this.#watchPullRequest(lane, href, artifact?.stageId);
+    }
+  }
+
+  /** Resolve the current stage's brief for one running lane, with the route it resolved the node runs on and, for an
+   * answered decision, the operator's answer and what the gateway did with its GitHub action. */
   async #composeBriefFor(
     lane: FactoryLane,
     state: FactoryState,
     stage: FactoryStage,
     attempt: number,
     loopBack?: FactoryLoopBackContext,
-    decisionAnswer?: { decisionId: string; whatChanged: string; whyBlocked: string; recommendation: string; answer: string },
+    decisionAnswer?: {
+      decisionId: string;
+      whatChanged: string;
+      whyBlocked: string;
+      recommendation: string;
+      answer: string;
+      action?: FactoryDecisionActionOutcome;
+    },
   ): Promise<{ brief: string; route?: string }> {
     const settings = await this.#deps.settings();
     const route = resolveNodeRoute(stage, settings.factory.nodeRoutes);
@@ -1312,7 +1400,9 @@ export class FactoryEngine {
    * run, so a busy leader takes the brief queued behind that turn (`delivery: "queued"`); a brief no conversation
    * would take is recorded as a lane note and returned as `{ prompted: false, error }` rather than thrown, so the
    * transition that asked for it still settles — including a brief whose own composition failed, which is noted the
-   * same way rather than thrown after a committed advance. Returns the brief it composed either way.
+   * same way rather than thrown after a committed advance. An entered decision passes the operator's answer and the
+   * outcome of the GitHub action its option named into the brief, so the leader reads what the gateway did: merged,
+   * marked ready for review, or why the action did not go through. Returns the brief it composed either way.
    */
   async enterLane(
     laneId: string,
@@ -1322,6 +1412,8 @@ export class FactoryEngine {
       decisionId?: string;
       /** Whether a leader that cannot be started raises its escalation card; recovery raises its own card instead. */
       raiseUnavailableCard?: boolean;
+      /** What the answered decision's GitHub action did, carried into that decision's brief. */
+      action?: FactoryDecisionActionOutcome;
     } = {},
   ): Promise<FactoryLaneEntry> {
     let state: FactoryState;
@@ -1483,6 +1575,7 @@ export class FactoryEngine {
         whyBlocked: answeredDecision.whyBlocked,
         recommendation: answeredDecision.recommendation,
         answer: formatDecisionAnswer(answeredDecision, answeredDecision.answer),
+        ...(options.reason === "decision" && options.action !== undefined ? { action: options.action } : {}),
       };
       const composed = await this.#composeBriefFor(lane, state, stage, attempt, loopBack, decisionAnswer);
       brief = composed.brief;
@@ -1859,6 +1952,7 @@ export class FactoryEngine {
       });
       const verdict = settled.verdict;
       const updated = settled.lane;
+      if (updated.status === "completed" || updated.status === "failed") await this.#dismissLaneShepherd(updated);
       await this.#deps.guard?.recordTerminal({
         sessionId: callerSessionId,
         laneId: lane.id,
@@ -2605,7 +2699,7 @@ export class FactoryEngine {
     const checked = await this.#deps.worktrees.inspect({ repository: worktree.repository, path: worktree.path, branch: worktree.branch });
     const keptBranchAfterClose = lane.status === "closed" && checked.missing === true;
     if (checked.risks.length > 0 && !force && !keptBranchAfterClose) {
-      const headline = "Lane worktree has work to lose";
+      const headline = CLOSE_GUARD_HEADLINE;
       const already = state.decisions.some((decision) => decision.laneId === lane.id && decision.status === "open" && decision.impact.headline === headline);
       if (!already && !isTerminalLaneStatus(lane.status) && lane.currentStageId !== undefined) {
         await this.#store.raiseDecision({
@@ -2699,6 +2793,52 @@ export class FactoryEngine {
   }
 
   /**
+   * Stop and dismiss the lane's shepherd watcher when its pull request is recorded, its leader conversation is named
+   * and the shepherd port offers `dismiss`. A watcher that cannot be dismissed never fails the ending: it is
+   * recorded as a lane note saying the shepherd watcher was left running and why.
+   */
+  async #dismissLaneShepherd(lane: FactoryLane, leaderSessionId: string | undefined = lane.leaderSessionId): Promise<void> {
+    const shepherd = this.#deps.shepherd;
+    const dismiss = shepherd?.dismiss;
+    if (shepherd === undefined || dismiss === undefined || leaderSessionId === undefined) return;
+    const state = await this.#store.read().catch(() => undefined);
+    if (state === undefined) return;
+    const prUrls = lanePullRequestUrls(state, lane.id);
+    for (const prUrl of prUrls) {
+      try {
+        const result = await dismiss.call(shepherd, { lane, sessionId: leaderSessionId, prUrl });
+        if (result !== undefined && result.ok === false) {
+          await this.#noteShepherdWatcherLeftRunning(lane.id, prUrl, result.error ?? "The watcher service did not say why.");
+        }
+      } catch (error) {
+        await this.#noteShepherdWatcherLeftRunning(lane.id, prUrl, error instanceof Error ? error.message : String(error));
+      }
+    }
+  }
+
+  /** Record the note that says a closing lane left its checkout behind and why. */
+  async #noteWorktreeLeftBehind(laneId: string, cleanup: FactoryLaneWorktreeRemoval): Promise<void> {
+    const path = cleanup.inspection.path;
+    await this.#store.recordArtifact({
+      laneId,
+      kind: "note",
+      label: "Lane worktree left behind",
+      content: cleanup.error !== undefined
+        ? `The lane closed but its worktree at ${path} was left behind: ${cleanup.error}`
+        : `The lane closed but its worktree at ${path} was left behind.`,
+    }).catch(() => undefined);
+  }
+
+  async #noteShepherdWatcherLeftRunning(laneId: string, prUrl: string, reason: string): Promise<void> {
+    await this.#store.recordArtifact({
+      laneId,
+      kind: "note",
+      label: "Shepherd watcher left running",
+      content: `The lane ended but its shepherd watcher on ${prUrl} was left running: ${reason}`,
+    }).catch(() => undefined);
+  }
+
+  /**
    * Close a lane with its worktree guard: the checkout is inspected first and a dirty or unpushed risk without
    * `force` answers `{ kind: "risk" }` (the route's 409) and raises a tier-3 card for a lane in hand, removing
    * nothing; a finished lane's refusal stays that 409 alone, with no card. Otherwise the lane closes first
@@ -2718,8 +2858,10 @@ export class FactoryEngine {
     const lane = await this.#store.closeLane({ laneId: id });
     await this.#deps.guard?.clearLane(id).catch(() => undefined);
     await this.#noteLaneClosed(id, openCards);
+    await this.#dismissLaneShepherd(lane, lane.leaderSessionId ?? existing.leaderSessionId);
     await this.#archiveLaneLeader(id, lane.leaderSessionId ?? existing.leaderSessionId);
     const cleanup = await this.#removeLaneCheckout(existing, guard.checked, { force, keepBranch: guard.keepBranch });
+    if (cleanup !== undefined && !cleanup.removed) await this.#noteWorktreeLeftBehind(id, cleanup);
     return cleanup === undefined ? { kind: "closed", lane } : { kind: "closed", lane, cleanup };
   }
 
@@ -2747,19 +2889,10 @@ export class FactoryEngine {
     const answered = await this.#store.answerDecision({ decisionId, ...input });
     await this.#deps.guard?.clearLane(lane.id).catch(() => undefined);
     await this.#noteLaneClosed(lane.id, otherOpenCards);
+    await this.#dismissLaneShepherd(answered.lane, answered.lane.leaderSessionId ?? lane.leaderSessionId);
     await this.#archiveLaneLeader(lane.id, lane.leaderSessionId);
     const cleanup = await this.#removeLaneCheckout(lane, guard.checked, { force: false, keepBranch: guard.keepBranch });
-    if (cleanup !== undefined && !cleanup.removed) {
-      const path = cleanup.inspection.path;
-      await this.#store.recordArtifact({
-        laneId: lane.id,
-        kind: "note",
-        label: "Lane worktree left behind",
-        content: cleanup.error !== undefined
-          ? `The lane closed but its worktree at ${path} was left behind: ${cleanup.error}`
-          : `The lane closed but its worktree at ${path} was left behind.`,
-      }).catch(() => undefined);
-    }
+    if (cleanup !== undefined && !cleanup.removed) await this.#noteWorktreeLeftBehind(lane.id, cleanup);
     return answered;
   }
 
@@ -2817,7 +2950,9 @@ export class FactoryEngine {
    * not be delivered, with the failure noted in the lane); a brief the leader takes queued behind its own turn still
    * counts as delivered. An option may name a GitHub action (`mark-ready` or `merge`): the action runs once, on the
    * lane's pull request, after the answer is recorded — so the operator's decision stands whatever GitHub says — and
-   * is reported in `action` and as a lane note. A merge that GitHub took sends no stage brief: the pull request is
+   * is reported in `action` and as a lane note, and the stage brief that re-enters the lane carries what the gateway
+   * did with it under the operator's answer: merged, marked ready for review, or why GitHub refused it. A merge that
+   * GitHub took sends no stage brief: the pull request is
    * merged and the lane's shepherd watcher closes it when it next reports the merge, so the answer reports that wait
    * instead of a brief. An answer that closes the lane (escalation `abort`, which runs the same worktree guard and
    * cleanup the explicit close does) or a paused lane starts nothing. Any other card the operator answers leaves the
@@ -2846,6 +2981,11 @@ export class FactoryEngine {
     if (before?.status === "open" && before.kind === "escalation" && laneBefore !== undefined && resolvedOptionId === "abort" && before.options.some((option) => option.id === "abort")) {
       return await this.#abortLaneFromCard(state, laneBefore, decisionId, normalized);
     }
+    if (before?.status === "open" && isForceCloseCard(before) && laneBefore !== undefined && resolvedOptionId === "force" && before.options.some((option) => option.id === "force")) {
+      const answered = await this.#store.answerDecision({ decisionId, ...normalized });
+      await this.closeLane(laneBefore.id, { force: true });
+      return { decision: answered.decision, lane: await this.#laneAsStored(answered.lane) };
+    }
     // The option's GitHub action, read from the card as it stood open: a resend of an answer already recorded names no
     // action, so answering the same card twice never writes to GitHub twice.
     const action = before?.status === "open" && resolvedOptionId !== undefined
@@ -2853,23 +2993,43 @@ export class FactoryEngine {
       : undefined;
     const answered = await this.#store.answerDecision({ decisionId, ...normalized });
     const performed = action !== undefined && before !== undefined ? await this.#performDecisionAction(answered.lane, before, decisionId, resolvedOptionId, action) : undefined;
+    const mergedOutcome = performed?.ok === true && performed.merged === true
+      ? await this.#settleMergedLane(answered.lane)
+      : undefined;
+    if (mergedOutcome !== undefined) {
+      // The pull request is merged, so the lane's watcher has nothing left to watch even when the lane stayed open.
+      const settledLane = await this.#laneAsStored(answered.lane);
+      if (settledLane.status !== "closed") {
+        await this.#dismissLaneShepherd(settledLane, settledLane.leaderSessionId ?? answered.lane.leaderSessionId);
+      }
+    }
+    if (performed !== undefined && mergedOutcome !== undefined && before !== undefined) {
+      const note = this.#decisionActionNote(decisionId, resolvedOptionId, performed.action, performed, mergedOutcome);
+      await this.#store.recordArtifact({
+        laneId: answered.lane.id,
+        stageId: before.stageId,
+        kind: "note",
+        label: note.label,
+        content: note.content,
+      }).catch(() => undefined);
+    }
     const withAction = performed !== undefined ? { action: performed } : {};
     if (wasWaiting) {
-      if (answered.lane.status !== "running") return { ...answered, ...withAction };
-      if (performed?.ok === true && performed.merged === true) {
-        // The pull request is merged: the lane's shepherd watcher closes the lane when it reports the merge, so no
-        // stage brief is sent for work that is already done.
-        const sessionId = answered.lane.leaderSessionId;
+      if (mergedOutcome !== undefined) {
+        const lane = await this.#laneAsStored(answered.lane);
+        const sessionId = lane.leaderSessionId ?? answered.lane.leaderSessionId;
         return {
           ...answered,
           ...withAction,
+          lane,
           delivery: {
             delivered: false,
             ...(sessionId !== undefined ? { sessionId } : {}),
-            error: "The pull request merged: the lane closes when its shepherd watcher reports the merge.",
+            error: mergedSettlementSentence(mergedOutcome),
           },
         };
       }
+      if (answered.lane.status !== "running") return { ...answered, ...withAction };
       // Answering Retry on a Lane stalled card: the leader is usually stuck inside a long command, so HUI stops its
       // run itself before the fresh brief is delivered, which then runs on the now-idle leader instead of queueing
       // behind the stuck call. The cancelled run end wakes nobody, so the stop is not a settle.
@@ -2877,7 +3037,11 @@ export class FactoryEngine {
         const leaderId = answered.lane.leaderSessionId;
         if (leaderId !== undefined) await this.#deps.sessions.stopRun?.(leaderId).catch(() => undefined);
       }
-      const entered = await this.enterLane(answered.lane.id, { reason: "decision", decisionId });
+      const entered = await this.enterLane(answered.lane.id, {
+        reason: "decision",
+        decisionId,
+        ...(performed !== undefined ? { action: performed } : {}),
+      });
       // Entering the lane may have opened its leader conversation or, when that still fails, put it back on an
       // escalation card: report the lane as the ledger now holds it rather than the state the answer left behind.
       const lane = await this.#laneAsStored(answered.lane);
@@ -2899,8 +3063,63 @@ export class FactoryEngine {
     }
     // The card was already answered: the store replayed its answer and the leader was told once already.
     if (before?.status !== "open") return answered;
+    if (mergedOutcome !== undefined) {
+      const lane = await this.#laneAsStored(answered.lane);
+      const sessionId = lane.leaderSessionId ?? answered.lane.leaderSessionId;
+      return {
+        ...answered,
+        ...withAction,
+        lane,
+        delivery: {
+          delivered: false,
+          ...(sessionId !== undefined ? { sessionId } : {}),
+          error: mergedSettlementSentence(mergedOutcome),
+        },
+      };
+    }
     const delivery = await this.#deliverDecisionAnswer(answered.lane, before ?? answered.decision, normalized);
     return { ...answered, ...withAction, delivery };
+  }
+
+  /**
+   * Settle a lane whose pull request the gateway itself merged: through the injected shepherd port's same guarded
+   * merged cleanup the watcher hook runs, or without a port through the engine's own guarded `closeLane`. A port
+   * that throws or a close the guard refuses is reported rather than thrown over the recorded answer.
+   */
+  async #settleMergedLane(lane: FactoryLane): Promise<FactoryMergedLaneOutcome> {
+    const merged = this.#deps.shepherd?.merged;
+    if (merged !== undefined) {
+      try {
+        return await merged.call(this.#deps.shepherd, { laneId: lane.id });
+      } catch (error) {
+        return { kind: "refused", laneId: lane.id, reason: error instanceof Error ? error.message : String(error) };
+      }
+    }
+    try {
+      const closed = await this.closeLane(lane.id);
+      if (closed.kind === "risk") {
+        const state = await this.#store.read().catch(() => undefined);
+        const card = state?.decisions.find(
+          (decision) => decision.laneId === lane.id && decision.status === "open" && decision.impact.headline === CLOSE_GUARD_HEADLINE,
+        );
+        return {
+          kind: "refused",
+          laneId: lane.id,
+          reason: `the lane's checkout has work to lose (${closed.risks.join(" and ")})`,
+          card: CLOSE_GUARD_HEADLINE,
+          ...(card !== undefined ? { decisionId: card.id } : {}),
+        };
+      }
+      return {
+        kind: "closed",
+        laneId: lane.id,
+        ...(closed.cleanup !== undefined
+          ? { cleanup: { removed: closed.cleanup.removed, ...(closed.cleanup.error !== undefined ? { error: closed.cleanup.error } : {}) } }
+          : {}),
+      };
+    } catch (error) {
+      return { kind: "refused", laneId: lane.id, reason: error instanceof Error ? error.message : String(error) };
+    }
   }
 
   /**
@@ -2939,26 +3158,42 @@ export class FactoryEngine {
         ...(!result.ok ? { error: result.error } : {}),
       };
     }
+    // A successful merge is noted by the answer once the gateway's merged settle is known, so one note per answer
+    // says whether the lane closed or stayed open on its cleanup card.
+    if (!(outcome.ok && outcome.merged === true)) {
+      const note = this.#decisionActionNote(decisionId, optionId, action, outcome);
+      await this.#store.recordArtifact({
+        laneId: lane.id,
+        stageId: decision.stageId,
+        kind: "note",
+        label: note.label,
+        content: note.content,
+      }).catch(() => undefined);
+    }
+    return outcome;
+  }
+
+  /** The lane note text for one answered card's GitHub action, with the merged settle when the action was a merge. */
+  #decisionActionNote(
+    decisionId: string,
+    optionId: string | undefined,
+    action: FactoryDecisionOptionAction,
+    outcome: FactoryDecisionActionOutcome,
+    merged?: FactoryMergedLaneOutcome,
+  ): { label: string; content: string } {
     const verb = action === "merge" ? "merge" : "mark ready";
-    const what = pullRequest !== undefined ? `${pullRequest}` : "the lane's pull request";
+    const what = outcome.pullRequest !== undefined ? `${outcome.pullRequest}` : "the lane's pull request";
     const label = outcome.ok
       ? outcome.merged === true
-        ? `Merged ${pullRequest ?? "the pull request"} on GitHub`
+        ? `Merged ${outcome.pullRequest ?? "the pull request"} on GitHub`
         : `Marked ${what} ready for review on GitHub`
       : `GitHub action did not go through: ${verb}`;
     const content = outcome.ok
       ? outcome.merged === true
-        ? `The operator answered card ${decisionId} with "${optionId ?? ""}"; the gateway marked ${what} ready for review and merged it on GitHub. GitHub reports ${outcome.state ?? "MERGED"}. The lane closes when its shepherd watcher reports the merge.`
+        ? `The operator answered card ${decisionId} with "${optionId ?? ""}"; the gateway marked ${what} ready for review and merged it on GitHub. GitHub reports ${outcome.state ?? "MERGED"}. ${merged !== undefined ? mergedSettlementSentence(merged) : "The gateway merged the pull request."}`
         : `The operator answered card ${decisionId} with "${optionId ?? ""}"; the gateway marked ${what} ready for review on GitHub. GitHub reports ${outcome.state ?? "OPEN"}${outcome.draft === true ? " (still a draft)" : ""}.`
-      : `The operator answered card ${decisionId} with "${optionId ?? ""}"${prUrl !== undefined ? ` for ${prUrl}` : ""}, but the GitHub action did not go through: ${outcome.error ?? "unknown error"}`;
-    await this.#store.recordArtifact({
-      laneId: lane.id,
-      stageId: decision.stageId,
-      kind: "note",
-      label,
-      content,
-    }).catch(() => undefined);
-    return outcome;
+      : `The operator answered card ${decisionId} with "${optionId ?? ""}"${outcome.prUrl !== undefined ? ` for ${outcome.prUrl}` : ""}, but the GitHub action did not go through: ${outcome.error ?? "unknown error"}`;
+    return { label, content };
   }
 
   /** The current attempt's engaged workers as recovery describes them: reported when a terminal `done`/`escalate` is

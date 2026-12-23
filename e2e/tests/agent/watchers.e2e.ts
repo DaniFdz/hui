@@ -2,11 +2,11 @@
  * Stop, Restart, Dismiss, and what a gateway restart and a deleted conversation leave behind (AGENT-036 to AGENT-040,
  * AGENT-043, AGENT-044). */
 import { readFile, stat } from "node:fs/promises";
-import { expect } from "e2e";
+import { expect, type Locator } from "e2e";
 import { test } from "../../fixtures/hui.ts";
 import { openRunStatus, openSettledWatchers, openWatchers } from "./run-status.ts";
 
-const start = (input: { purpose: string; command: string }) =>
+const start = (input: { purpose: string; command: string; keepRunning?: boolean }) =>
   `E2E_CALL:${Buffer.from(JSON.stringify({ name: "watcher", input: { action: "start", ...input } })).toString("base64url")}`;
 
 const alive = (pid: number) => {
@@ -19,6 +19,11 @@ const alive = (pid: number) => {
 };
 
 const pidOf = (path: string) => Number(/^PID (\d+) · /u.exec(path)?.[1]);
+
+/** More than four rows sit behind Watcher details; open that list when the row is folded away and leave it as it is. */
+const showRows = async (watchers: Locator, row: Locator) => {
+  if (!(await row.isVisible())) await watchers.getByText(/^Watcher details/u).tap();
+};
 
 test("watchers live in the Run status popover, one row each, and keep only purpose and state on a phone", { tags: ["AGENT-036"], platforms: ["web"] }, async ({ screen, hui }) => {
   const session = await hui.createSession({ title: "Watcher rows" });
@@ -69,6 +74,9 @@ test("an opened watcher shows its target, outcome, times, log, path and controls
   await expect(watchers.getByRole("button", "Restart")).toBeVisible();
   await expect(watchers.getByRole("button", "Dismiss")).toBeVisible();
   await expect(screen.getByRole("button", "Stop")).toBeHidden();
+  // Close the row again: a later row's own PID and path are the only ones its assertions read.
+  await watchers.getByText("Post /merge when approved").tap();
+  await expect(watchers.getByLabel("Watcher log")).toBeHidden();
 
   await hui.prompt(session, start({ purpose: "Check the deploy", command: "exit 3" }));
   const failed = await openSettledWatchers(hui, screen, "Check the deploy", "Failed · ");
@@ -95,6 +103,44 @@ test("an opened watcher shows its target, outcome, times, log, path and controls
   await fifth.getByText("Wait for a review").tap();
   await expect(screen.getByLabel("Watcher log").getByText("No output yet.")).toBeVisible();
   await expect(screen.getByRole("button", "Stop")).toBeVisible();
+  // Its row is left open for its own controls; fold it again so the next row's Stop is the only one on screen.
+  await fifth.getByText("Wait for a review").tap();
+  await expect(screen.getByRole("button", "Stop")).toBeHidden();
+
+  // A keep-running watcher whose command dies the moment it starts: `sh` refuses the command before it runs anything,
+  // so every launch leaves no exit record. HUI retries it with a growing delay and reads failing meanwhile.
+  await hui.prompt(session, start({ purpose: "Keep the listener up", command: "while :; do;", keepRunning: true }));
+  const crashing = await openSettledWatchers(hui, screen, "Watcher details", "Keep the listener up");
+  await showRows(crashing, crashing.getByText("Keep the listener up"));
+  // The gateway's poll finds the first launch dead and starts it again at once; from then on its row reads failing.
+  await expect(crashing.getByText(/^Failing · restarting/u)).toBeVisible({ timeout: 90_000 });
+  await crashing.getByText("Keep the listener up").tap();
+  await expect(screen.getByText("This watcher keeps exiting at once; HUI retries it after a delay that doubles up to 5 minutes.")).toBeVisible();
+  await expect(crashing.getByText("Keeps running: HUI starts it again if it dies. Stop ends it.")).toBeVisible();
+  const crashPath = crashing.getByText(/^PID \d+ · .+\.log$/u);
+  await expect(crashPath).toBeVisible();
+  const crashLog = String(await crashPath.textContent()).replace(/^PID \d+ · /u, "");
+  const relaunches = async () => (await readFile(crashLog, "utf8")).split("[HUI] Started again").length - 1;
+  await expect.poll(relaunches, { timeout: 90_000 }).toBeGreaterThan(0);
+  const lastPid = pidOf(String(await crashPath.textContent()));
+
+  // Stop ends it: the row reads Stopped with the time it ended, and Restart replaces Stop.
+  await screen.getByRole("button", "Stop").tap();
+  await expect(crashing.getByText(/^Stopped · /u)).toBeVisible({ timeout: 90_000 });
+  await expect(crashing.getByRole("button", "Stop")).toBeHidden();
+  await expect(crashing.getByRole("button", "Restart")).toBeVisible();
+  const relaunchedAtStop = await relaunches();
+
+  // A watcher that settles now puts its end into the conversation, which only the gateway's poll does: that settle is
+  // the poll's own mark, and the stopped watcher had no part in it and was not started again.
+  await hui.prompt(session, start({ purpose: "Mark the poll", command: "printf 'polled\\n'" }));
+  await expect(screen.getByTestId("transcript").getByText("Watcher finished: Mark the poll")).toBeVisible({ timeout: 90_000 });
+  await expect(screen.getByTestId("transcript").getByText(/^Watcher (?:died|failed|finished): Keep the listener up$/u)).toBeHidden();
+  const afterPoll = await openWatchers(screen);
+  await showRows(afterPoll, afterPoll.getByText("Keep the listener up"));
+  await expect(afterPoll.getByText(/^Stopped · /u)).toBeVisible();
+  expect(await relaunches()).toBe(relaunchedAtStop);
+  expect(pidOf(String(await afterPoll.getByText(/^PID \d+ · .+\.log$/u).textContent()))).toBe(lastPid);
 });
 
 test("Stop settles a running watcher, updates the summary and offers Restart and Dismiss instead", { tags: ["AGENT-038"], platforms: ["web"] }, async ({ screen, hui }) => {

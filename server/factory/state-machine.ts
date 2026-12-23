@@ -292,6 +292,12 @@ export type FactoryArtifact = {
 export type FactoryDecisionKind = "approval" | "review" | "escalation" | "question";
 export const FACTORY_DECISION_KINDS: readonly FactoryDecisionKind[] = ["approval", "review", "escalation", "question"];
 
+/** The headline of the tier-3 card the guarded close raises when a lane's checkout holds work to lose: its
+ *  `force` option closes the lane discarding that work. */
+export const CLOSE_GUARD_HEADLINE = "Lane worktree has work to lose";
+/** The headline of the tier-3 card the merged cleanup raises when a merged lane's checkout holds work to lose. */
+export const MERGED_CLEANUP_HEADLINE = "Merged lane worktree has work to lose";
+
 export type FactoryDecisionOptionAction = "mark-ready" | "merge";
 export const FACTORY_DECISION_OPTION_ACTIONS: readonly FactoryDecisionOptionAction[] = ["mark-ready", "merge"];
 
