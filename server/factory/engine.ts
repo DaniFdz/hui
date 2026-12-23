@@ -115,6 +115,8 @@ import {
   groupBindingOf,
   isTerminalLaneStatus,
   roleLabelForStage,
+  CLOSE_GUARD_HEADLINE,
+  MERGED_CLEANUP_HEADLINE,
 } from "./state-machine.ts";
 import type {
   FactoryArtifact,
@@ -134,7 +136,6 @@ import type {
 import type { FactoryGitHubPort, FactoryGitHubActionResult } from "./github-actions.ts";
 import { lanePullRequestUrl } from "./github-actions.ts";
 import { isPullRequestUrl, pullRequestLabel } from "./pull-request-url.ts";
-import { CLOSE_GUARD_HEADLINE, MERGED_CLEANUP_HEADLINE } from "./shepherd.ts";
 import type { FactoryStore } from "./store.ts";
 import type { FactoryLaneBaseFetch, FactoryLaneWorktreeCreation, FactoryLaneWorktreeInspection, FactoryLaneWorktreeRemoval, FactoryWorktreeRisk } from "./worktrees.ts";
 import {

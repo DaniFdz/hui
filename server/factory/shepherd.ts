@@ -41,10 +41,12 @@ import type { Watcher, WatcherState } from "../api/watchers.ts";
 import { WATCHER_LIMITS } from "../agent-tools/watchers.ts";
 import { isMergedCleanupCandidate, riskAcknowledged } from "../git/worktrees.ts";
 import { isPullRequestUrl, pullRequestLabel } from "./pull-request-url.ts";
-import { FactoryNotFoundError } from "./state-machine.ts";
+import { CLOSE_GUARD_HEADLINE, FactoryNotFoundError, MERGED_CLEANUP_HEADLINE } from "./state-machine.ts";
 import type { FactoryDecision, FactoryLane, FactoryLaneWorktree, FactoryState, RaiseDecisionInput } from "./state-machine.ts";
 import type { FactoryLaneCloseResult, FactoryWorktreePort } from "./engine.ts";
 import type { FactoryLaneWorktreeInspection, FactoryLaneWorktreeRemoval, FactoryWorktreeRisk } from "./worktrees.ts";
+
+export { CLOSE_GUARD_HEADLINE, MERGED_CLEANUP_HEADLINE } from "./state-machine.ts";
 
 /** How often the generated shepherd command asks `gh` whether the pull request settled. */
 export const SHEPHERD_POLL_SECONDS = 60;
@@ -53,10 +55,6 @@ export const SHEPHERD_POLL_SECONDS = 60;
 export const SHEPHERD_UNREADABLE_LIMIT = 5;
 /** The watcher purpose every shepherd watcher's starts with, so the lane's own watcher is recognisable. */
 export const SHEPHERD_PURPOSE_PREFIX = "Shepherd PR";
-/** The headline of the tier-3 card the guarded close raises when a lane's checkout holds work to lose. */
-export const CLOSE_GUARD_HEADLINE = "Lane worktree has work to lose";
-/** The headline of the tier-3 card the merged cleanup raises when a merged lane's checkout holds work to lose. */
-export const MERGED_CLEANUP_HEADLINE = "Merged lane worktree has work to lose";
 
 /** What the shepherd glue refuses as input: anything but an https GitHub pull request URL. */
 export class ShepherdInputError extends Error {
