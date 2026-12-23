@@ -33,7 +33,7 @@ test("the preview shows every imported text as plain text, says it is untrusted,
   assert.match(css, /@media \(pointer: coarse\) \{\n\s+\.bot-import-dialog \.settings-input \{ font-size: var\(--control-ui-text-sm\) !important; \}/u, "on a phone too, over base.css's 16px floor");
   assert.match(css, /\.bot-export__row > :first-child \{[^}]*font-size: var\(--control-ui-text-sm\);/u, "a change's part and a script's name read at their picker's size");
   assert.match(css, /\.bot-export__need \{[^}]*font-size: var\(--control-ui-text-sm\);/u, "and so does each need");
-  assert.match(css, /@media \(max-width: 640px\) \{\n\s+\.bot-import-dialog \{ width: calc\(100vw - 24px\);/u, "a phone gets the whole width");
+  assert.match(css, /@media \(max-width: 640px\) \{\n\s+\.bot-import-dialog \{\n\s+width: calc\(100vw - 24px - var\(--safe-area-left, 0px\) - var\(--safe-area-right, 0px\)\);/u, "a phone gets the whole width, clear of its safe sides");
 });
 
 test("the export dialog shows the gateway's review and the files Download saves, and sends back only the picks", () => {

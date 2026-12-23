@@ -106,7 +106,7 @@ test("the model step is a radio list, and the dialog fits a phone without sidewa
   assert.match(source, /type="radio" name="hui-provider-model"/u);
   assert.match(source, /<fieldset class="hui-provider-model-list">/u);
   const styles = read("../../styles/providers.css");
-  assert.match(styles, /\.hui-provider-dialog \{[^}]*width: min\(480px, calc\(100vw - var\(--space-7\)\)\)/u);
+  assert.match(styles, /\.hui-provider-dialog \{[^}]*width: min\(480px, calc\(100vw - var\(--space-7\) - var\(--safe-area-left, 0px\) - var\(--safe-area-right, 0px\)\)\)/u);
   assert.match(styles, /\.hui-provider-device-code code \{[^}]*overflow-wrap: anywhere/u);
   assert.match(styles, /@media \(prefers-reduced-motion: reduce\) \{ \.hui-provider-spinner \{ animation: none; \} \}/u);
 });

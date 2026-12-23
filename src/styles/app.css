@@ -10,10 +10,13 @@ hui-app {
 hui-app [hidden] { display: none !important; }
 /* Native transport for ui/src/components/modal-dialog.ts. Content uses the
  * original confirmation/input card classes, not a separate HUI design. */
+/* Modal dialogs live in the top layer, outside the shell's phone padding: size them inside the `--safe-area-*`
+ * insets so a tall or wide dialog never reaches the notch, status bar or home indicator. Centring them within the
+ * smaller box leaves the safe margin on both sides (the 48px / 32px gaps cover an asymmetric notch side). */
 .hui-modal-dialog {
-  width: min(540px, calc(100vw - 48px));
-  max-width: calc(100vw - 48px);
-  max-height: calc(100dvh - 48px);
+  width: min(540px, calc(100vw - 48px - var(--safe-area-left, 0px) - var(--safe-area-right, 0px)));
+  max-width: calc(100vw - 48px - var(--safe-area-left, 0px) - var(--safe-area-right, 0px));
+  max-height: calc(100dvh - 48px - var(--safe-area-top, 0px) - var(--safe-area-bottom, 0px));
   padding: 0;
   border: 0;
   background: transparent;
@@ -48,10 +51,10 @@ hui-app [hidden] { display: none !important; }
 .hui-update-status { overflow-wrap: anywhere; }
 .hui-update-dialog .exec-approval-title { margin: 0; }
 .pi-resource-reader-modal {
-  --openclaw-modal-height-limit: calc(100dvh - 48px);
+  --openclaw-modal-height-limit: calc(100dvh - 48px - var(--safe-area-top, 0px) - var(--safe-area-bottom, 0px));
 
-  width: min(920px, calc(100vw - 48px));
-  max-width: calc(100vw - 48px);
+  width: min(920px, calc(100vw - 48px - var(--safe-area-left, 0px) - var(--safe-area-right, 0px)));
+  max-width: calc(100vw - 48px - var(--safe-area-left, 0px) - var(--safe-area-right, 0px));
   overflow: hidden;
 }
 .pi-resource-reader-modal .md-preview-dialog__title {
@@ -182,12 +185,16 @@ hui-resizable-divider > resizable-divider { display: block; width: 100%; height:
   background: var(--wa-color-overlay-modal, color-mix(in oklab, #101219 50%, transparent));
 }
 @media (max-width: 640px) {
-  .hui-modal-dialog { width: min(540px, calc(100vw - 24px)); max-width: calc(100vw - 24px); max-height: 90dvh; }
+  .hui-modal-dialog {
+    width: min(540px, calc(100vw - 24px - var(--safe-area-left, 0px) - var(--safe-area-right, 0px)));
+    max-width: calc(100vw - 24px - var(--safe-area-left, 0px) - var(--safe-area-right, 0px));
+    max-height: min(90dvh, calc(100dvh - 32px - var(--safe-area-top, 0px) - var(--safe-area-bottom, 0px)));
+  }
   .pi-resource-reader-modal {
-    --openclaw-modal-height-limit: 90dvh;
+    --openclaw-modal-height-limit: min(90dvh, calc(100dvh - 32px - var(--safe-area-top, 0px) - var(--safe-area-bottom, 0px)));
 
-    width: calc(100vw - 16px);
-    max-width: calc(100vw - 16px);
+    width: calc(100vw - 16px - var(--safe-area-left, 0px) - var(--safe-area-right, 0px));
+    max-width: calc(100vw - 16px - var(--safe-area-left, 0px) - var(--safe-area-right, 0px));
   }
 }
 @media (max-width: 768px) {
@@ -270,7 +277,7 @@ hui-resizable-divider > resizable-divider { display: block; width: 100%; height:
   }
 }
 .command-palette-dialog {
-  width: min(640px, calc(100vw - 32px));
+  width: min(640px, calc(100vw - 32px - var(--safe-area-left, 0px) - var(--safe-area-right, 0px)));
   max-width: none;
   padding: 0;
   border: 0;
@@ -284,7 +291,7 @@ hui-resizable-divider > resizable-divider { display: block; width: 100%; height:
 }
 
 @media (max-width: 520px) {
-  .command-palette-dialog { width: calc(100vw - 20px); }
+  .command-palette-dialog { width: calc(100vw - 20px - var(--safe-area-left, 0px) - var(--safe-area-right, 0px)); }
 }
 
 .automation-action-error {
@@ -336,7 +343,7 @@ hui-resizable-divider > resizable-divider { display: block; width: 100%; height:
 }
 
 /* Create Jira work item dialog. */
-.jira-create-dialog { width: min(600px, calc(100vw - 48px)); }
+.jira-create-dialog { width: min(600px, calc(100vw - 48px - var(--safe-area-left, 0px) - var(--safe-area-right, 0px))); }
 .jira-create { display: grid; gap: 14px; }
 .jira-create__header { display: flex; align-items: center; gap: 12px; }
 .jira-create__header > div { flex: 1 1 auto; min-width: 0; }

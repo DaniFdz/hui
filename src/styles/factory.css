@@ -3300,7 +3300,7 @@
 /* ── New Agent Lane Modal ("new chat" style) ────────────────────────────── */
 
 .factory-new-lane-dialog {
-  width: min(640px, calc(100vw - 32px));
+  width: min(640px, calc(100vw - 32px - var(--safe-area-left, 0px) - var(--safe-area-right, 0px)));
 }
 .factory-new-lane {
   display: flex;
@@ -3368,8 +3368,8 @@
 
 .factory-chief-widget {
   position: fixed;
-  right: 20px;
-  bottom: 20px;
+  right: calc(20px + var(--safe-area-right, 0px));
+  bottom: calc(20px + var(--safe-area-bottom, 0px));
   z-index: 45;
   display: flex;
   flex-direction: column;
@@ -3414,7 +3414,7 @@
 }
 .factory-chief-popover--fullscreen {
   position: fixed;
-  inset: 16px;
+  inset: calc(16px + var(--safe-area-top, 0px)) calc(16px + var(--safe-area-right, 0px)) calc(16px + var(--safe-area-bottom, 0px)) calc(16px + var(--safe-area-left, 0px));
   z-index: 60;
   width: auto;
   height: auto;
