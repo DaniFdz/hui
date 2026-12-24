@@ -897,11 +897,12 @@ const factorySessions: FactorySessionPort = {
   // starts. Reads the guard state for the last case so a reused worker engaged through sessions_send counts too.
   atWork: async (sessionId) => {
     const record = (await readRegistry()).find((each) => each.id === sessionId);
+    if (record === undefined) return false;
     const doc = await factoryGuardStore.read();
     return sessionAtWork({
       sessionId,
       status: liveSessions.status(sessionId),
-      ...(record !== undefined ? { record } : {}),
+      record,
       doc,
       now: Date.now(),
     });
