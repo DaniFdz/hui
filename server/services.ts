@@ -1369,6 +1369,11 @@ export const factoryRoutes = createFactoryRoutes({
     }
     return sessionSpendReader.costs(sessions, { refresh }).catch(() => new Map());
   },
+  // The lane liveness facts read a lane's leader and descendant sessions at work, their latest activity and whether a
+  // watcher is still running on one of them, as the settle guard reads the same live session and watcher lookups.
+  statusOf: (sessionId) => liveSessions.status(sessionId),
+  lastActivityAt: (sessionId) => liveSessions.lastActivityAt(sessionId),
+  watchersOf: (sessionId) => watchers.list(sessionId),
 });
 liveSessions.setTaskSuggestionProvider((id) => taskSuggestions.list(id));
 liveSessions.setArtifactProvider((id) => artifacts.summaries(id));

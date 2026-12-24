@@ -1935,6 +1935,7 @@
   background: var(--muted);
 }
 .factory-tl__count--running i { background: var(--info, var(--accent)); }
+.factory-tl__count--quiet i { background: var(--muted); }
 .factory-tl__count--waiting { color: var(--warn); font-weight: 600; }
 .factory-tl__count--waiting i { background: var(--warn); }
 
@@ -2037,6 +2038,7 @@
   font-weight: 700;
 }
 .factory-tl__avatar--running { border-color: color-mix(in srgb, var(--info, var(--accent)) 50%, var(--border)); color: var(--info, var(--accent)); }
+.factory-tl__avatar--quiet { border-color: var(--border); color: var(--muted); }
 .factory-tl__avatar--needs_you { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); color: var(--warn); }
 .factory-tl__avatar--failed { border-color: color-mix(in srgb, var(--danger) 55%, var(--border)); color: var(--danger); }
 
@@ -2054,6 +2056,7 @@
   min-width: 0;
 }
 .factory-tl__task-name {
+  min-width: 0;
   color: var(--text-strong);
   font-size: 13px;
   font-weight: 650;
@@ -2062,11 +2065,40 @@
   white-space: nowrap;
 }
 .factory-tl__task-sub {
+  min-width: 0;
   color: var(--muted);
   font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A lane whose ledger still reads `running` while the gateway reports nothing working in its session tree draws no
+ * motion: no running badge, block, dot or track animates for it. A lane a running watcher holds is at rest the same
+ * way, but it is waiting on something, so only the quiet one below drops its running tone. */
+.factory-tl__quiet,
+.factory-tl__waiting {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.factory-tl__row[data-at-rest] .factory-tl__badge,
+.factory-tl__row[data-at-rest] .factory-tl__block,
+.factory-tl__row[data-at-rest] .factory-tl__role-dot,
+.factory-tl__row[data-at-rest] .factory-tl__track {
+  animation: none;
+}
+/* Nothing is working and no watcher is running: the row reads muted and drops the running styling altogether. */
+.factory-tl__row[data-quiet] .factory-tl__avatar {
+  border-color: var(--border);
+  color: var(--muted);
+}
+.factory-tl__row[data-quiet] .factory-tl__block--running {
+  border-color: var(--border);
+  background: var(--bg-hover, color-mix(in srgb, var(--border) 35%, transparent));
+  color: var(--muted);
 }
 
 .factory-tl__badge {
@@ -2260,13 +2292,20 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
+/* A long unbroken title wraps inside the page on a phone instead of running off it: the row shrinks around it and the
+ * title breaks anywhere, so a 199-character slug is readable at 390px and at 320px. */
 .factory-task__title {
   margin: 0;
+  min-width: 0;
+  max-width: 100%;
   color: var(--text-strong);
   font-size: 19px;
   font-weight: 680;
+  overflow-wrap: anywhere;
 }
 
 .factory-task__meta {
@@ -2323,6 +2362,10 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  /* A waiting lane names what it waits on in the pill; a long unbroken watcher target wraps instead of overflowing. */
+  overflow-wrap: anywhere;
   padding: 3px 10px;
   border-radius: var(--radius-full);
   font-size: 12px;
@@ -2417,8 +2460,8 @@
 
 .factory-al__card {
   position: relative;
-  flex: 0 0 196px;
-  width: 196px;
+  flex: 0 0 122px;
+  width: 122px;
   height: 104px;
   box-sizing: border-box;
   display: flex;
@@ -3766,11 +3809,15 @@
 .factory-al__card-wrap {
   flex: none;
 }
+/* The strip's geometry: the same card and gap widths `AGENT_LOOP_STEP_WIDTH_PX` / `AGENT_LOOP_STEP_GAP_PX` hold in
+ * `lib/factory/agent-loop.ts`, which draws the arcs and scrolls the stage a lane is at into view. Six cards and five
+ * gaps take 122 × 6 + 68 × 5 = 1072px, which with the scroller's 18px of padding on each side fits the 1126px
+ * scroller the lane page has at a 1280px window. */
 .factory-al__card {
-  flex: 0 0 172px;
-  width: 172px;
+  flex: 0 0 122px;
+  width: 122px;
   height: 88px;
-  padding: 11px 12px 10px;
+  padding: 11px 9px 10px;
   border-radius: 11px;
   gap: 4px;
   transition: transform var(--duration-normal) var(--ease-out), border-color var(--duration-normal) var(--ease-out), box-shadow var(--duration-normal) var(--ease-out);
@@ -3803,12 +3850,15 @@
 .factory-al__card-line1 {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   line-height: 1;
 }
 .factory-al__card-label {
-  font-size: 12.5px;
+  min-width: 0;
+  font-size: 12px;
   line-height: 1.1;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .factory-al__status-icon {
   display: inline-flex;
@@ -3861,11 +3911,12 @@
 .factory-al__card-line3 {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 10.5px;
+  gap: 3px;
+  font-size: 9.5px;
   line-height: 1;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .factory-al__metric-cost {
   color: var(--text-strong);
@@ -3873,7 +3924,7 @@
 }
 .factory-al__metric-ctx {
   margin-left: auto;
-  padding: 2px 6px;
+  padding: 1px 4px;
   border-radius: 5px;
   background: color-mix(in srgb, var(--text) 6%, transparent);
   font-weight: 600;
@@ -3908,7 +3959,7 @@
   box-sizing: border-box;
 }
 .factory-al__edge--h {
-  width: 92px;
+  width: 68px;
   height: 88px;
 }
 .factory-al__edge--v {
@@ -3971,13 +4022,13 @@
   z-index: 1;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
+  gap: 3px;
+  padding: 2px 4px;
   border: 1px solid var(--border);
   border-radius: var(--radius-full);
   background: var(--card, var(--bg));
   color: var(--muted);
-  font-size: 10px;
+  font-size: 9.5px;
   line-height: 1.25;
   white-space: nowrap;
 }
@@ -4172,6 +4223,30 @@
   gap: 6px;
   color: var(--text-strong);
   font-variant-numeric: tabular-nums;
+}
+
+/* A lane whose ledger still reads `running` while the gateway reports nothing working in its session tree draws no
+ * motion: the stage it is at stays marked at rest, without the breathing card, the pulsing dot, the sweeping progress
+ * fill or the travelling hand-off light. */
+.factory-al[data-quiet] .factory-al__card--running,
+.factory-al[data-quiet] .factory-al__pulse,
+.factory-al[data-quiet] .factory-al__bar-fill,
+.factory-al[data-quiet] .factory-al__edge-flow,
+.factory-al[data-quiet] .factory-al__arc-flow {
+  animation: none;
+}
+.factory-al[data-quiet] .factory-al__card--running {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--muted) 30%, transparent);
+}
+.factory-al[data-quiet] .factory-al__pulse {
+  background: var(--muted);
+}
+.factory-al[data-quiet] .factory-al__bar-fill {
+  width: 55%;
+}
+.factory-al[data-quiet] .factory-al__edge-flow,
+.factory-al[data-quiet] .factory-al__arc-flow {
+  opacity: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

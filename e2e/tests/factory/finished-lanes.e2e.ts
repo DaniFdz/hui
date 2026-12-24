@@ -1,7 +1,8 @@
-/** Closing a finished lane: the Control Room's Finished list and the Task View both offer Close, one guarded dialog
- * names the lane first, a worktree guard's refusal keeps it up with the lines it was composed into and the forced close
- * that follows, the closed lane moves to the Control Room's Archive with a search and a link to its archived leader
- * conversation, a lane in hand never draws the control, and none of it scrolls sideways on a phone (FACTORY-013). */
+/** Closing a lane: the Control Room's Finished list offers Close to the lanes that ended and a lane's Task View offers
+ * Pause lane, Resume lane and Close lane by its status, one guarded dialog names the lane first, a worktree guard's
+ * refusal keeps it up with the lines it was composed into and the forced close that follows, the closed lane moves to the
+ * Control Room's Archive with a search and a link to its archived leader conversation, and none of it scrolls sideways on
+ * a phone (FACTORY-013). */
 import { expect } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
 import {
@@ -191,16 +192,22 @@ test("a close the worktree guard refuses stays in the dialog with the lines it w
   await expect(screen.getByTestId("factory-finished-row")).toHaveCount(0);
 });
 
-test("the Task View offers Close lane to a finished lane only, and closes it through the same dialog", { tags: ["FACTORY-013"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("the Task View offers Close lane to any lane that is not closed — a lane in hand behind Pause lane, a finished lane alone — and closes it through the same dialog", { tags: ["FACTORY-013"], platforms: ["web"] }, async ({ screen, hui }) => {
   await enableFactory(hui);
 
-  // A lane in hand draws no Close control at all.
+  // A lane in hand draws the close control as well, beside Pause lane, and never Resume lane: the Finished list is still
+  // the only place that lists it, and closing it is the same guarded close.
   await hui.open("/factory?lane=lane-e2e");
   const waiting = screen.getByTestId("factory-lane-detail");
   await expect(waiting).toContainText("Ship the inbox");
-  await expect(screen.getByTestId("factory-lane-close")).toHaveCount(0);
+  await expect(waiting).toHaveAttribute("data-status", "waiting_decision");
+  await expect(screen.getByRole("button", { name: "Pause lane" })).toBeVisible();
+  await expect(screen.getByRole("button", { name: "Close lane" })).toBeVisible();
+  await expect(screen.getByRole("button", { name: "Resume lane" })).toHaveCount(0);
+  await expect(screen.getByTestId("factory-lane-close")).toBeVisible();
 
-  // Clicking the Finished row opens the lane's Task View, which carries Close lane in its header.
+  // Clicking the Finished row opens the lane's Task View, which carries Close lane in its header and no Pause or Resume:
+  // a finished lane is not at work and not paused.
   await hui.open("/factory");
   const row = screen.getByTestId("factory-finished-row");
   await expect(row).toContainText("Close the old reader");
@@ -209,6 +216,9 @@ test("the Task View offers Close lane to a finished lane only, and closes it thr
   const detail = screen.getByTestId("factory-lane-detail");
   await expect(detail).toContainText("Close the old reader");
   await expect(detail.getByTestId("factory-lane-close")).toBeVisible();
+  await expect(screen.getByRole("button", { name: "Close lane" })).toBeVisible();
+  await expect(screen.getByRole("button", { name: "Pause lane" })).toHaveCount(0);
+  await expect(screen.getByRole("button", { name: "Resume lane" })).toHaveCount(0);
 
   // Hold every later read on the lane the close settles, so a poll landing mid-close cannot put the completed lane back.
   const closedLane = factoryFinishedLane({ status: "closed", closedAt: new Date().toISOString() });
@@ -232,7 +242,12 @@ test("the Task View offers Close lane to a finished lane only, and closes it thr
   await expect(screen.getByTestId("factory-close-dialog")).toHaveCount(0);
   await expect(screen.getByTestId("factory-action-notice")).toHaveText("Closed Close the old reader.");
   await expect(screen.getByTestId("factory-lane-detail")).toHaveAttribute("data-status", "closed");
+  // A closed lane draws none of the three controls.
   await expect(screen.getByTestId("factory-lane-close")).toHaveCount(0);
+  await expect(screen.getByTestId("factory-lane-pause")).toHaveCount(0);
+  await expect(screen.getByRole("button", { name: "Close lane" })).toHaveCount(0);
+  await expect(screen.getByRole("button", { name: "Pause lane" })).toHaveCount(0);
+  await expect(screen.getByRole("button", { name: "Resume lane" })).toHaveCount(0);
 });
 
 test("the Finished list and its close dialog never scroll sideways on a phone", { tags: ["FACTORY-013"], platforms: ["web"] }, async ({ screen, hui }) => {

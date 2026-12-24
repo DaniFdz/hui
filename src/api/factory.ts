@@ -45,7 +45,7 @@ import type {
   FactoryWorkerSelection,
   FactoryWorktreeInspection,
 } from "./schema/factory.ts";
-import { fetchJson } from "./request.ts";
+import { CLIENT_HEADERS, fetchJson, gatewayRequestError } from "./request.ts";
 import { GatewayHttpError } from "./gateway-error.ts";
 
 const FACTORY_URL = "/__hui/factory";
@@ -66,10 +66,69 @@ const followupUrl = (id: string, suffix = "") => `${FACTORY_URL}/followups/${enc
  * same reason. */
 const RUNTIME_WRITE_RESPONSE_MS = 10 * 60_000;
 
+/** How a decision answer is written: `keepalive` hands the request to the browser so it survives the page going away
+ * (`pagehide` / `visibilitychange`), skipping the build preflight a teardown page cannot wait for. */
+export type FactoryAnswerOptions = { keepalive?: boolean };
+
+/** The largest serialized body a keepalive write may carry: browsers cap a keepalive request near 64 KiB and the
+ * answer route caps its body at 64,000 bytes, so a body past this safe budget falls back to the ordinary fetch. */
+const KEEPALIVE_BODY_LIMIT = 60_000;
+
+/** Posts a serialized body with `keepalive`, issuing `fetch` before its first await (so a teardown page hands the
+ * write over at once) and skipping `trackedFetch`'s build preflight, which may never resolve before teardown. The
+ * whole request and its body are bounded by `timeoutMs`, so a stalled connection cannot keep the card busy forever. */
+async function postKeepalive<T>(url: string, method: "POST" | "PUT", body: string, timeoutMs: number): Promise<T> {
+  const deadline = new AbortController();
+  const timer = setTimeout(() => {
+    deadline.abort(new DOMException("The gateway did not answer in time.", "TimeoutError"));
+  }, timeoutMs);
+  const timeoutError = (cause: unknown): Error =>
+    new Error(
+      `HUI did not answer within ${Math.max(1, Math.round(timeoutMs / 1000))} s. Check the connection and try again.`,
+      { cause },
+    );
+  try {
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method,
+        headers: { ...CLIENT_HEADERS, ...JSON_HEADERS },
+        body,
+        keepalive: true,
+        cache: "no-store",
+        signal: deadline.signal,
+      });
+    } catch (error) {
+      if (deadline.signal.aborted) throw timeoutError(error);
+      throw gatewayRequestError(error, timeoutMs);
+    }
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch (error) {
+      if (!response.ok) throw new GatewayHttpError(response.status, `${url} returned HTTP ${response.status}`);
+      if (deadline.signal.aborted) throw timeoutError(error);
+      throw error;
+    }
+    if (!response.ok) {
+      const detail = payload as { error?: string } | undefined;
+      throw new GatewayHttpError(response.status, detail?.error ?? `${url} returned HTTP ${response.status}`, detail);
+    }
+    return payload as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** A write whose request body is a JSON object, sent with the JSON content type. `responseTimeoutMs` replaces the
- * generic response deadline for a write the gateway cannot answer within it. */
-function writeJson<T>(url: string, method: "POST" | "PUT", body: unknown, responseTimeoutMs?: number): Promise<T> {
-  return fetchJson<T>(url, { method, headers: JSON_HEADERS, body: JSON.stringify(body) }, undefined, responseTimeoutMs);
+ * generic response deadline for a write the gateway cannot answer within it. A keepalive write hands its serialized
+ * body straight to `fetch` while it fits the browser's keepalive budget; an oversized body uses the ordinary write. */
+function writeJson<T>(url: string, method: "POST" | "PUT", body: unknown, responseTimeoutMs?: number, options?: FactoryAnswerOptions): Promise<T> {
+  const serialized = JSON.stringify(body);
+  if (options?.keepalive && new TextEncoder().encode(serialized).byteLength <= KEEPALIVE_BODY_LIMIT) {
+    return postKeepalive<T>(url, method, serialized, responseTimeoutMs ?? RUNTIME_WRITE_RESPONSE_MS);
+  }
+  return fetchJson<T>(url, { method, headers: JSON_HEADERS, body: serialized }, undefined, responseTimeoutMs);
 }
 
 /** A write an operator's click triggers with nothing to send: no body, so the gateway reads it as the empty one. */
@@ -188,9 +247,10 @@ export function fetchFactoryDecisions(signal?: AbortSignal): Promise<FactoryDeci
 /** Answers one card with its structured questionnaire `answers` (or a legacy `optionId`/`text`); the `requestId`
  * makes a resend of the same answer idempotent at the gateway. A card the lane was waiting on also delivers the next
  * brief into the leader's conversation, which may wait for its session to boot, so the write carries its own
- * response budget. */
-export function answerFactoryDecision(id: string, request: FactoryAnswerDecisionRequest): Promise<FactoryAnswerDecisionResponse> {
-  return writeJson<FactoryAnswerDecisionResponse>(`${FACTORY_URL}/decisions/${encodeURIComponent(id)}/answer`, "POST", request, RUNTIME_WRITE_RESPONSE_MS);
+ * response budget. `keepalive` sends a teardown write straight to `fetch` while its body fits the keepalive budget,
+ * with no build preflight to wait for. */
+export function answerFactoryDecision(id: string, request: FactoryAnswerDecisionRequest, options?: FactoryAnswerOptions): Promise<FactoryAnswerDecisionResponse> {
+  return writeJson<FactoryAnswerDecisionResponse>(`${FACTORY_URL}/decisions/${encodeURIComponent(id)}/answer`, "POST", request, RUNTIME_WRITE_RESPONSE_MS, options);
 }
 
 /** Compiles one session's transcript into a draft spec with HUI's utility model; nothing starts and nothing is stored.

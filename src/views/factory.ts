@@ -8,6 +8,7 @@
  * (`/factory?lane=<id>`).
  */
 import { html, nothing, type TemplateResult } from "lit";
+import type { FactoryAnswerOptions } from "../api/factory.ts";
 import type {
   FactoryArtifact,
   FactoryChiefResponse,
@@ -101,10 +102,12 @@ export type FactoryProps = {
   onArchiveQuery: (query: string) => void;
   onRefresh: () => void;
   onOpenLane: (id: string | null) => void;
-  onAnswerDecision: (id: string, answer: FactoryAnswer) => void;
+  onAnswerDecision: (id: string, answer: FactoryAnswer, options?: FactoryAnswerOptions) => void;
   onSteerLane: (id: string, text: string) => Promise<boolean>;
   /** Takes one of a lane's conversations over: its leader's, or the worker session the id names. */
   onTakeOver: (id: string, sessionId?: string) => void;
+  /** Pauses a running or waiting lane. */
+  onPauseLane?: (id: string) => void;
   /** Resumes a paused lane and re-enters its leader conversation. */
   onResumeLane?: (id: string) => void;
   onFollowupIndex: (index: number) => void;
@@ -271,6 +274,7 @@ export function renderFactoryPage(props: FactoryProps): TemplateResult {
               onBack: () => props.onOpenLane(null),
               onSteerLane: props.onSteerLane,
               onTakeOver: props.onTakeOver,
+              ...(props.onPauseLane ? { onPauseLane: props.onPauseLane } : {}),
               ...(props.onResumeLane ? { onResumeLane: props.onResumeLane } : {}),
               onAnswerDecision: props.onAnswerDecision,
               onRequestCloseLane: (id) => props.onRequestCloseLane(id),

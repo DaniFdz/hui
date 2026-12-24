@@ -94,7 +94,8 @@ type Intercepted = {
   /** Real fetches initiated during a trusted tap's click dispatch, excluding background tasks and deferred work. */
   requestsFromTap(target: Locator): Promise<number>;
   deliver(): Promise<void>;
-  reject(status: number, error: string): Promise<void>;
+  /** Refuses the held request with a status, an `{ error }` body and any extra details the gateway body carries. */
+  reject(status: number, error: string, details?: Record<string, unknown>): Promise<void>;
   answer(json: string): Promise<void>;
   deliverAndDrop(): Promise<void>;
 };
@@ -1584,7 +1585,7 @@ function huiTest(offline: boolean) {
             return found;
           },
           deliver: () => decide((route) => route.continue()),
-          reject: (status, error) => decide((route) => route.fulfill({ status, json: { error } })),
+          reject: (status, error, details) => decide((route) => route.fulfill({ status, json: { error, ...details } })),
           answer: (json) => decide((route) => route.fulfill({ status: 200, contentType: "application/json", body: json })),
           deliverAndDrop: () => decide(async (route) => {
             await deliverBehind(method, route.request.url, route.request.postData);

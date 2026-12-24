@@ -4,7 +4,7 @@
  * templates are read and its bound handlers called directly.
  */
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { afterEach, test, vi } from "vitest";
 import type { FactoryDecision } from "../api/schema/factory.ts";
 import type { QuestionResponse } from "../api/sessions.ts";
 import { FactoryReviewCenterElement } from "./factory-review-center.ts";
@@ -69,6 +69,41 @@ function willUpdate(element: FactoryReviewCenterElement, keys: readonly string[]
     .willUpdate(new Map(keys.map((key) => [key, undefined])));
 }
 
+/** A window and document that only hold the listeners the element registers, with a visibility state to set. */
+function browserTargets(): { page: EventTarget; doc: EventTarget & { visibilityState: "visible" | "hidden" } } {
+  const page = new EventTarget();
+  const doc = Object.assign(new EventTarget(), { visibilityState: "visible" as "visible" | "hidden" });
+  vi.stubGlobal("window", page);
+  vi.stubGlobal("document", doc);
+  return { page, doc };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+function connectedElement(): FactoryReviewCenterElement {
+  const element = new FactoryReviewCenterElement();
+  // Node has no DOM for Lit to update into: these tests drive the element's own handlers and listeners directly.
+  const internal = element as unknown as { requestUpdate: () => void; enableUpdating: () => void };
+  internal.requestUpdate = () => undefined;
+  internal.enableUpdating = () => undefined;
+  element.connectedCallback();
+  return element;
+}
+
+function queueAnswer(element: FactoryReviewCenterElement): void {
+  element.decisions = [makeDecision()];
+  element.busyIds = new Set();
+  willUpdate(element, ["decisions"]);
+  onAnswerOf(element)({ answers: [{ selected: ["Go"] }] });
+  assert.match(markup(element.render()).replaceAll("\"", ""), /data-testid=factory-decision-undo/u, "the answer waits in the undo window");
+}
+
+const undoOf = (element: FactoryReviewCenterElement): (() => void) =>
+  bound(element.render(), "@click=")[0] as () => void;
+
 const onAnswerOf = (element: FactoryReviewCenterElement): ((response: QuestionResponse) => void) =>
   bound(element.render(), ".onAnswer=")[0] as (response: QuestionResponse) => void;
 
@@ -119,4 +154,79 @@ test("a settled answer stays hidden once its request finishes", () => {
   element.decisions = [makeDecision({ status: "answered" })];
   willUpdate(element, ["busyIds", "decisions"]);
   assert.doesNotMatch(markup(element.render()), /factory-decision-card/u, "an answered decision is not drawn");
+});
+
+test("pagehide commits a pending answer once with keepalive, and a later disconnect does not commit it again", () => {
+  vi.useFakeTimers();
+  const { page } = browserTargets();
+  const element = connectedElement();
+  const commits: Array<{ id: string; answer: unknown; options: unknown }> = [];
+  element.onCommitAnswer = (id, answer, options) => { commits.push({ id, answer, options }); };
+  queueAnswer(element);
+
+  page.dispatchEvent(new Event("pagehide"));
+  assert.equal(commits.length, 1, "pagehide commits the pending answer");
+  assert.deepEqual(commits[0], {
+    id: "d-1",
+    answer: { optionId: "go", answers: [{ header: "Decision", selected: ["Go"] }] },
+    options: { keepalive: true },
+  });
+  assert.equal(vi.getTimerCount(), 0, "the undo timer is cleared once the answer commits");
+
+  element.disconnectedCallback();
+  assert.equal(commits.length, 1, "a disconnect after pagehide does not send the answer twice");
+});
+
+test("a hidden page commits a pending answer once with keepalive, and a visible page leaves it queued", () => {
+  vi.useFakeTimers();
+  const { doc } = browserTargets();
+  const element = connectedElement();
+  const commits: Array<{ id: string; answer: unknown; options: unknown }> = [];
+  element.onCommitAnswer = (id, answer, options) => { commits.push({ id, answer, options }); };
+  queueAnswer(element);
+
+  doc.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(commits.length, 0, "visibilitychange while visible commits nothing");
+  assert.equal(vi.getTimerCount(), 1, "the undo timer is still waiting");
+
+  doc.visibilityState = "hidden";
+  doc.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(commits.length, 1, "a hidden page commits the pending answer");
+  assert.deepEqual(commits[0]?.options, { keepalive: true });
+  assert.equal(vi.getTimerCount(), 0, "the undo timer is cleared once the answer commits");
+
+  element.disconnectedCallback();
+  assert.equal(commits.length, 1, "a later disconnect does not send the answer again");
+});
+
+test("an undo before pagehide cancels the answer and nothing is committed on a disconnect", () => {
+  vi.useFakeTimers();
+  const { page } = browserTargets();
+  const element = connectedElement();
+  const commits: unknown[] = [];
+  element.onCommitAnswer = (id, answer) => { commits.push({ id, answer }); };
+  queueAnswer(element);
+
+  undoOf(element)();
+  assert.equal(vi.getTimerCount(), 0, "undo clears the undo timer");
+  page.dispatchEvent(new Event("pagehide"));
+  element.disconnectedCallback();
+  assert.deepEqual(commits, [], "an undone answer is never committed");
+});
+
+test("an unmount commits a pending answer once with keepalive, so leaving the page loses nothing", () => {
+  vi.useFakeTimers();
+  browserTargets();
+  const element = connectedElement();
+  const commits: Array<{ id: string; answer: unknown; options: unknown }> = [];
+  element.onCommitAnswer = (id, answer, options) => { commits.push({ id, answer, options }); };
+  queueAnswer(element);
+
+  element.disconnectedCallback();
+  assert.equal(commits.length, 1, "an unmount commits the pending answer");
+  assert.deepEqual(commits[0]?.options, { keepalive: true }, "with keepalive so the navigation does not drop it");
+  assert.equal(vi.getTimerCount(), 0, "the undo timer is cleared once the answer commits");
+
+  element.disconnectedCallback();
+  assert.equal(commits.length, 1, "a second disconnect commits nothing again");
 });

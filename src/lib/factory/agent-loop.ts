@@ -3,7 +3,11 @@
  * `FactoryLane`, its `FactoryDecision[]`, and its `FactoryArtifact[]` into ordered step cards with stage config, loop
  * budgets, verdicts and decisions; labelled forward hand-off edges and counted loop-back arcs with their details,
  * reasons, verdicts and live-edge selection; and step-linked artifact tiles. Cards keep fixed readable dimensions
- * (horizontal scroll on landscape/desktop, vertical stack on portrait/phone) with no wrapping or scale-shrinking.
+ * (horizontal scroll on landscape/desktop, vertical stack on portrait/phone) with no wrapping or scale-shrinking, and
+ * this module owns that strip's geometry: the card and gap widths the CSS matches, the strip width six stages take,
+ * where the transparent scroller scrolls to reveal the stage a lane is at, and the wording that says a lane whose
+ * ledger still reads `running` has nothing working in it — or, when a running watcher holds it, what it waits on —
+ * shared with the Agent Lanes rows.
  */
 import type {
   FactoryArtifact,
@@ -101,6 +105,11 @@ export type AgentLoopArtifactTile = {
 export type AgentLoopModel = {
   title: string;
   subtitle: string;
+  /** The ledger reads `running` while nothing in the lane's session tree is: no motion, and the stage says so. */
+  quiet: boolean;
+  /** What the lane waits on while a running watcher holds it (`pull request #12`): the lane is at rest like a quiet
+   * one, but it is waiting on something rather than dead, so its pill keeps the running tone and names the wait. */
+  waitingOn: string | undefined;
   iteration: number;
   totalTimeMs: number;
   totalTokens: number | undefined;
@@ -116,6 +125,112 @@ export type AgentLoopModel = {
 };
 
 const DEFAULT_CONTEXT_WINDOW = 200_000;
+
+/**
+ * Horizontal strip geometry: one card and the labelled hand-off gap beside it. The stylesheet keeps the same two
+ * numbers (`.factory-al__card` and `.factory-al__edge--h`) and the hand-off SVG is drawn to `gap × card height`.
+ * Six stages take `122 × 6 + 68 × 5 = 1072px`, which with the scroller's 18px of padding on each side fits the
+ * 1126px scroller the lane page has at a 1280px window; narrower windows scroll the strip instead of squeezing the
+ * cards.
+ */
+export const AGENT_LOOP_STEP_WIDTH_PX = 122;
+export const AGENT_LOOP_STEP_GAP_PX = 68;
+
+/** The width of a horizontal strip of `stepCount` cards with the hand-off gap between each pair. */
+export function agentLoopStripWidth(
+  stepCount: number,
+  stepWidthPx = AGENT_LOOP_STEP_WIDTH_PX,
+  gapPx = AGENT_LOOP_STEP_GAP_PX,
+): number {
+  if (stepCount <= 0) return 0;
+  return stepCount * stepWidthPx + (stepCount - 1) * gapPx;
+}
+
+/** Where one card starts along the horizontal strip, measured from the strip's first card. */
+export function agentLoopStepLeft(
+  index: number,
+  stepWidthPx = AGENT_LOOP_STEP_WIDTH_PX,
+  gapPx = AGENT_LOOP_STEP_GAP_PX,
+): number {
+  return Math.max(0, index) * (stepWidthPx + gapPx);
+}
+
+/** What one horizontal strip scroller looks like when a stage has to be brought into view. */
+export type AgentLoopReveal = {
+  /** The step's index along the strip. */
+  index: number;
+  stepCount: number;
+  /** The scroller's current `scrollLeft`. */
+  scrollLeft: number;
+  /** The scroller's client width, its horizontal padding included (what `clientWidth` reports). */
+  viewportWidth: number;
+  /** The scroller's horizontal padding: where its content starts inside the client box. */
+  viewportPadding?: number;
+  /** Room kept between a revealed card and the scroller's content edge. */
+  margin?: number;
+  stepWidthPx?: number;
+  gapPx?: number;
+};
+
+/**
+ * The `scrollLeft` that puts one card fully inside a horizontal strip scroller: the current offset when the card is
+ * already in view, otherwise the offset that centres it where the strip allows, clamped to the strip's own end. Only
+ * this scroller moves — the page around it is left where the operator has it.
+ */
+export function agentLoopRevealScrollLeft(reveal: AgentLoopReveal): number {
+  const stepWidthPx = reveal.stepWidthPx ?? AGENT_LOOP_STEP_WIDTH_PX;
+  const gapPx = reveal.gapPx ?? AGENT_LOOP_STEP_GAP_PX;
+  const padding = reveal.viewportPadding ?? 0;
+  const margin = reveal.margin ?? 0;
+  const stripWidth = agentLoopStripWidth(reveal.stepCount, stepWidthPx, gapPx);
+  const maxScroll = Math.max(0, stripWidth + padding * 2 - reveal.viewportWidth);
+  const left = agentLoopStepLeft(reveal.index, stepWidthPx, gapPx);
+  const right = left + stepWidthPx;
+  const clientLeft = padding + left - reveal.scrollLeft;
+  const clientRight = padding + right - reveal.scrollLeft;
+  let next = reveal.scrollLeft;
+  if (clientLeft < margin || clientRight > reveal.viewportWidth - margin) {
+    next = padding + (left + right) / 2 - reveal.viewportWidth / 2;
+  }
+  return Math.max(0, Math.min(maxScroll, Math.round(next)));
+}
+
+/** How long ago a lane last showed activity (`48s ago`, `2m 05s ago`, `1h 04m ago`), or nothing with no stamp. */
+export function activityAgeLabel(lastActivityMs: number | undefined, nowMs: number): string | undefined {
+  if (lastActivityMs === undefined || !Number.isFinite(lastActivityMs) || lastActivityMs <= 0) return undefined;
+  const ageMs = Math.max(0, nowMs - lastActivityMs);
+  if (ageMs < 1_000) return "just now";
+  const age = formatLoopDuration(ageMs);
+  return age ? `${age} ago` : undefined;
+}
+
+/**
+ * The honest line for a lane whose ledger still reads `running` while nothing in its leader tree is: what the lane page
+ * and the lane row say in place of a spinner. A lane a running watcher holds waits on it (`Waiting on pull request
+ * #12 · last activity 48s ago`); one with nothing behind it says nothing is running. The time since the lane last
+ * showed activity is added when one is known.
+ */
+export function laneInactivityLabel(lastActivityMs: number | undefined, nowMs: number, waitingOn?: string): string {
+  const age = activityAgeLabel(lastActivityMs, nowMs);
+  const waiting = waitingOn?.trim();
+  if (waiting) return age ? `Waiting on ${waiting} · last activity ${age}` : `Waiting on ${waiting}`;
+  return age ? `Nothing is running · last activity ${age}` : "Nothing is running";
+}
+
+/** The status pill a lane whose ledger still reads `running` while nothing in its session tree is working draws: a lane
+ * a running watcher holds keeps the accent tone and names what it waits on (`Waiting on pull request #12 · Verify`);
+ * one with nothing behind it is muted and says nothing is running (`Nothing is running · Verify`). Absent for every
+ * lane that is not in that state, so callers keep their own status wording. */
+export function restingLanePill(
+  lane: Pick<FactoryLane, "status" | "working" | "waitingOn">,
+  stageLabel?: string,
+): { label: string; tone: "accent" | "muted" } | undefined {
+  if (lane.status !== "running" || lane.working !== false) return undefined;
+  const suffix = stageLabel ? ` · ${stageLabel}` : "";
+  const waiting = lane.waitingOn?.trim();
+  if (waiting) return { label: `Waiting on ${waiting}${suffix}`, tone: "accent" };
+  return { label: `Nothing is running${suffix}`, tone: "muted" };
+}
 
 function partTone(id: string): AgentLoopContextPart["tone"] {
   const token = id.toLowerCase();
@@ -246,8 +361,12 @@ function deriveRunSummary(
   status: AgentLoopStepStatus,
   latest: FactoryStageRun | undefined,
   openDecision: FactoryDecision | undefined,
+  inactivity: string | undefined,
 ): string {
   if (status === "waiting" && openDecision) return openDecision.impact.headline;
+  // A lane the ledger still calls `running` with nothing working in it says so here, in place of the stage's own
+  // summary: "Working on this stage…" is the one line that would be untrue.
+  if (status === "running" && inactivity) return inactivity;
   if (latest?.summary?.trim()) return latest.summary.trim();
   if (latest?.manifest?.summary?.trim()) return latest.manifest.summary.trim();
   if (latest?.failure?.trim()) return latest.failure.trim();
@@ -431,6 +550,26 @@ function deriveArtifactStatus(artifact: FactoryArtifact): "pass" | "fail" | "inf
   return "info";
 }
 
+/** The newest stamp one lane in hand carries: the session activity the gateway reported (it already took the newest of
+ * the lane's sessions and its own ledger stamps), else its own ledger stamps and the runs it recorded. */
+function latestActivityMs(lane: FactoryLane): number | undefined {
+  const reported = lane.lastActivityAt ? Date.parse(lane.lastActivityAt) : NaN;
+  if (Number.isFinite(reported)) return reported;
+  let latest: number | undefined;
+  const consider = (value: string | undefined): void => {
+    if (!value) return;
+    const ms = Date.parse(value);
+    if (Number.isFinite(ms) && (latest === undefined || ms > latest)) latest = ms;
+  };
+  consider(lane.updatedAt);
+  for (const run of lane.stageRuns) {
+    consider(run.endedAt);
+    consider(run.startedAt);
+  }
+  consider(lane.currentStageStartedAt);
+  return latest;
+}
+
 /** Build the Task View's Agent Loop model from one full lane, its decisions, and its artifacts. */
 export function buildAgentLoop(
   lane: FactoryLane,
@@ -443,6 +582,14 @@ export function buildAgentLoop(
   const currentIndex = lane.currentStageId ? (stageIndexById.get(lane.currentStageId) ?? -1) : -1;
   const openDecision = decisions.find((decision) => decision.status === "open" && decision.id === lane.waitingDecisionId)
     ?? decisions.find((decision) => decision.status === "open");
+
+  // A lane the gateway answers with `working: false` while its ledger status is still `running` has nothing moving in
+  // it: its stage says so and nothing in the loop moves. A running watcher on one of its sessions means the lane is
+  // waiting on that watcher, not dead, so the headline names what it waits on. A lane whose `working` was not
+  // reported keeps the moving loop.
+  const quiet = lane.status === "running" && lane.working === false;
+  const waitingOn = quiet ? (lane.waitingOn?.trim() || undefined) : undefined;
+  const inactivity = quiet ? laneInactivityLabel(latestActivityMs(lane), nowMs, waitingOn) : undefined;
 
   const runsByStage = new Map<string, FactoryStageRun[]>();
   for (const run of lane.stageRuns) {
@@ -560,7 +707,7 @@ export function buildAgentLoop(
       loopTo,
       status,
       model,
-      summary: deriveRunSummary(status, latest, openDecision),
+      summary: deriveRunSummary(status, latest, openDecision, inactivity),
       timeMs,
       tokens: stageHasTokens ? stageTokens : undefined,
       costUsd: stageHasCost ? stageCostUsd : undefined,
@@ -664,7 +811,8 @@ export function buildAgentLoop(
 
   const allEdges: AgentLoopEdge[] = [...forwardEdges, ...loops];
   const currentStageId = lane.currentStageId;
-  const stageInFlight = lane.status === "running" || lane.status === "waiting_decision" || lane.status === "blocked";
+  const stageInFlight = !quiet &&
+    (lane.status === "running" || lane.status === "waiting_decision" || lane.status === "blocked");
   const liveCandidates = currentStageId && stageInFlight
     ? allEdges.filter((edge) => edge.to === currentStageId && edge.count > 0)
     : [];
@@ -690,8 +838,13 @@ export function buildAgentLoop(
 
   const statusInfo = (() => {
     switch (lane.status) {
-      case "running":
+      case "running": {
+        const resting = restingLanePill(lane, activeStep?.label);
+        // The pill ticks with the loop's clock, so the lane page shows the time since the lane last showed
+        // activity where a glance finds it even when the card's own summary line has to clip a long phrase.
+        if (resting) return inactivity ? { label: inactivity, tone: resting.tone } : resting;
         return { label: activeStep ? `Running · ${activeStep.label}` : "Running", tone: "accent" as const };
+      }
       case "waiting_decision":
         return { label: activeStep ? `Needs you · ${activeStep.label}` : "Needs you", tone: "warn" as const };
       case "completed":
@@ -745,6 +898,8 @@ export function buildAgentLoop(
   return {
     title: lane.pipeline.name,
     subtitle,
+    quiet,
+    waitingOn,
     iteration,
     totalTimeMs,
     totalTokens: lane.totalTokens ?? (hasTokens ? totalTokens : undefined),

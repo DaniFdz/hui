@@ -5,6 +5,16 @@
  * worker for a lane, drafting a spec from one session's transcript, reading and dismissing a pending draft, and the
  * follow-ups every lane raised with promoting, dismissing and assigning one.
  *
+ * Every lane payload (its summary, its full body and every control answer carrying a lane) also carries three live
+ * facts computed from the lane, the session records read once per request and the live session lookups: `working`,
+ * true while its leader session or a non-archived descendant is starting, running or waiting; `waitingOn`, what the
+ * lane waits on while `working` is false and a watcher runs on one of those sessions (`pull request #<number>` for an
+ * https GitHub pull request target, else the watcher's own purpose, then its clipped target, then `a watcher`, each
+ * bounded to 120 characters), which is how a lane
+ * whose shepherd ended its turn on a watcher is told apart from one with nothing behind it; and `lastActivityAt`,
+ * the newest stamp among those sessions and the lane's own ledger, omitted only when no stamp exists. The watcher
+ * source is the one the settle guard reads (`watchersOf`).
+ *
  * Every `/__hui/factory/…` request is gated first: while `Settings.labs.factory` is not exactly `true` the route
  * answers 409 `factory-disabled` naming the setting, before method or path is read. With the key on, these routes
  * parse and validate a request, gather the live facts a read needs (Settings, the worker stats, the lane store),
@@ -101,6 +111,8 @@ import { CREW_ACTIVE_LANE_STATUSES, CREW_MAX_LANES, buildCrew, collectCrewSessio
 import type { CrewContextWindow, CrewMemoryBadge } from "../factory/crew.ts";
 import { readProjectMemory } from "../factory/memory.ts";
 import type { FactoryChief } from "../factory/chief.ts";
+import { isPullRequestUrl } from "../factory/pull-request-url.ts";
+import type { Watcher } from "../api/watchers.ts";
 import { GROUP_PROJECT_MISSING } from "../sessions/group-session-defaults.ts";
 
 /** Every Factory route lives under this prefix, and the Labs gate runs before any of them. */
@@ -188,6 +200,14 @@ export type FactoryRouteDeps = {
   sessionCosts?: (sessions: readonly CrewSessionRecord[]) => Promise<ReadonlyMap<string, { costUsd?: number; tokens?: number }>>;
   /** The distilled project memory directory; defaults to `FACTORY_MEMORY_DIR`. */
   memoryDir?: () => string;
+  /** One session's live status, as `LiveSessions.status` reports it; absent falls back to its record's `status`. */
+  statusOf?: (sessionId: string) => string | undefined;
+  /** One live session's last activity in ms, as `LiveSessions.lastActivityAt` reports it; absent falls back to the
+   * session record's `updatedAt`. */
+  lastActivityAt?: (sessionId: string) => number | undefined;
+  /** One session's watchers, as `watchers.list(id)` reports them: a lane with nothing working in its session tree but
+   * a running watcher on one of its sessions is waiting on that watcher, never dead. Absent: no watcher waits. */
+  watchersOf?: (sessionId: string) => readonly Pick<Watcher, "state" | "target" | "purpose">[];
 };
 
 /** What the follow-up routes act through: the ledger's follow-up store, the lane starter and the suggestion lister. */
@@ -305,9 +325,139 @@ async function readOptionalBody(request: RouteRequest, maxBytes: number): Promis
   return body;
 }
 
+/** The live lookups a lane's liveness facts use; each optional, falling back to the session record. */
+type LaneSessionLookups = {
+  statusOf?: (sessionId: string) => string | undefined;
+  lastActivityAt?: (sessionId: string) => number | undefined;
+  watchersOf?: (sessionId: string) => readonly Pick<Watcher, "state" | "target" | "purpose">[];
+};
+
+/** One parent-link index over the session records a request read once, so each lane walks only its own tree. */
+type LaneSessionIndex = {
+  byId: ReadonlyMap<string, CrewSessionRecord>;
+  children: ReadonlyMap<string, readonly CrewSessionRecord[]>;
+};
+
+/** The session statuses that mean a conversation is at work now, as the settle guard reads them. */
+const LANE_ACTIVE_SESSION_STATUSES = new Set(["starting", "running", "waiting"]);
+/** The watcher states that mean a wait is still in flight, as the settle guard reads them; a done, failed, stopped or
+ * dead watcher waits for nothing. */
+const LANE_ACTIVE_WATCHER_STATES = new Set<Watcher["state"]>(["running"]);
+/** How long the `waitingOn` line may be: a watcher's purpose is a sentence, and a lane row draws it inline. */
+const FACTORY_WAITING_ON_LIMIT = 120;
+/** The pull request number an https GitHub pull request URL ends on. */
+const PULL_REQUEST_NUMBER = /\/pull\/([0-9]+)$/u;
+
+/** One line of text with its whitespace collapsed and cut to `limit` characters, ellipsis included. */
+function waitingOnText(value: string): string {
+  const clean = value.trim().replace(/\s+/gu, " ");
+  if (clean.length <= FACTORY_WAITING_ON_LIMIT) return clean;
+  return `${clippedText(clean, FACTORY_WAITING_ON_LIMIT - 1).trimEnd()}…`;
+}
+
+/**
+ * What a lane with nothing working in its session tree waits on, from the watchers running on those sessions: a GitHub
+ * pull request target first (`pull request #12`), otherwise the watcher's own purpose, otherwise its target, each cut
+ * to one bounded line. Absent when no watcher runs, so a lane with nothing behind it still reads as dead.
+ */
+function waitingOnLabel(watchers: readonly Pick<Watcher, "state" | "target" | "purpose">[]): string | undefined {
+  const running = watchers.filter((watcher) => LANE_ACTIVE_WATCHER_STATES.has(watcher.state));
+  if (running.length === 0) return undefined;
+  for (const watcher of running) {
+    const target = watcher.target.trim();
+    if (!isPullRequestUrl(target)) continue;
+    const number = PULL_REQUEST_NUMBER.exec(target)?.[1];
+    if (number !== undefined) return `pull request #${number}`;
+  }
+  for (const watcher of running) {
+    if (watcher.purpose.trim() !== "") return waitingOnText(watcher.purpose);
+  }
+  for (const watcher of running) {
+    if (watcher.target.trim() !== "") return waitingOnText(watcher.target);
+  }
+  return "a watcher";
+}
+
+/** Index one request's session records by id and by parent link, leaving archived records out of the child tree. */
+function indexLaneSessions(records: readonly CrewSessionRecord[]): LaneSessionIndex {
+  const byId = new Map<string, CrewSessionRecord>();
+  const children = new Map<string, CrewSessionRecord[]>();
+  for (const record of records) {
+    byId.set(record.id, record);
+    if (record.archived === true) continue;
+    const parentId = record.parentId;
+    if (parentId === undefined || parentId === "" || parentId === record.id) continue;
+    const list = children.get(parentId);
+    if (list) list.push(record);
+    else children.set(parentId, [record]);
+  }
+  return { byId, children };
+}
+
+/** An ISO stamp as milliseconds, or nothing when it is absent or unparseable. */
+function msOf(value: unknown): number | undefined {
+  if (typeof value !== "string" || value.trim() === "") return undefined;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+/**
+ * One lane's live liveness facts: `working` is true while its leader session or a non-archived descendant is starting,
+ * running or waiting (false with no leader); `waitingOn` is what the lane waits on while `working` is false and a
+ * running watcher sits on one of those sessions, omitted while a session works or no watcher runs; and
+ * `lastActivityAt` is the newest stamp among those sessions' live activity and registry updates and the lane's own
+ * ledger stamps, omitted only when no stamp exists. Pure: the same lane, session index and lookups always answer the
+ * same facts.
+ */
+function laneActivity(
+  lane: FactoryLane,
+  sessions: LaneSessionIndex,
+  lookups: LaneSessionLookups = {},
+): { working: boolean; waitingOn?: string; lastActivityAt?: string } {
+  let latestMs: number | undefined;
+  const note = (ms: number | undefined): void => {
+    if (ms !== undefined && (latestMs === undefined || ms > latestMs)) latestMs = ms;
+  };
+  note(msOf(lane.currentStageStartedAt));
+  for (const run of lane.stageRuns) {
+    note(msOf(run.startedAt));
+    note(msOf(run.endedAt));
+  }
+  note(msOf(lane.updatedAt));
+
+  let working = false;
+  const runningWatchers: Pick<Watcher, "state" | "target" | "purpose">[] = [];
+  const leader = lane.leaderSessionId;
+  if (leader !== undefined && leader !== "") {
+    const seen = new Set<string>([leader]);
+    const visit = (id: string, record: CrewSessionRecord | undefined, depth: number): void => {
+      const status = lookups.statusOf?.(id) ?? record?.status;
+      if (status !== undefined && LANE_ACTIVE_SESSION_STATUSES.has(status)) working = true;
+      for (const watcher of lookups.watchersOf?.(id) ?? []) {
+        if (LANE_ACTIVE_WATCHER_STATES.has(watcher.state)) runningWatchers.push(watcher);
+      }
+      note(lookups.lastActivityAt?.(id));
+      note(msOf(record?.updatedAt));
+      if (depth >= FACTORY_LANE_WORKER_DEPTH) return;
+      for (const child of sessions.children.get(id) ?? []) {
+        if (seen.has(child.id)) continue;
+        seen.add(child.id);
+        visit(child.id, child, depth + 1);
+      }
+    };
+    visit(leader, sessions.byId.get(leader), 0);
+  }
+  const waitingOn = working ? undefined : waitingOnLabel(runningWatchers);
+  return {
+    working,
+    ...(waitingOn !== undefined ? { waitingOn } : {}),
+    ...(latestMs !== undefined ? { lastActivityAt: new Date(latestMs).toISOString() } : {}),
+  };
+}
+
 /** A lane as the state snapshot draws it: no prompt, no full manifests, and the loop total + bounded recent timeline
  * already projected so the Control Room draws real role hand-offs without N+1 lane reads. */
-function laneSummary(lane: FactoryLane) {
+function laneSummary(lane: FactoryLane, activity: { working: boolean; waitingOn?: string; lastActivityAt?: string }) {
   const loops = Object.values(lane.loopCounts).reduce((total, count) => total + (Number.isFinite(count) ? count : 0), 0);
   const stageCost = lane.stageRuns.reduce((sum, run) => sum + (typeof run.costUsd === "number" && Number.isFinite(run.costUsd) ? run.costUsd : 0), 0);
   const stageTokens = lane.stageRuns.reduce((sum, run) => sum + (typeof run.tokens === "number" && Number.isFinite(run.tokens) ? run.tokens : 0), 0);
@@ -345,6 +495,9 @@ function laneSummary(lane: FactoryLane) {
     cwd: lane.cwd,
     pipelineName: lane.pipeline.name,
     status: lane.status,
+    working: activity.working,
+    ...(activity.waitingOn !== undefined ? { waitingOn: activity.waitingOn } : {}),
+    ...(activity.lastActivityAt !== undefined ? { lastActivityAt: activity.lastActivityAt } : {}),
     ...(lane.currentStageId !== undefined ? { currentStageId: lane.currentStageId } : {}),
     stageCount: lane.pipeline.stages.length,
     loopCount: loops,
@@ -568,6 +721,22 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     return rollUpLaneCosts(lanes, treeRecords, costs);
   }
 
+  /** The session records one request reads once for its lanes; absent deps answer none. */
+  async function readLaneRecords(): Promise<readonly CrewSessionRecord[]> {
+    if (deps.readSessions === undefined) return [];
+    return deps.readSessions().catch(() => []);
+  }
+
+  /** One lane with its projected cost and live liveness facts attached, for a control answer that reads lanes once. */
+  async function withLaneActivity(
+    lane: FactoryLane,
+  ): Promise<FactoryLane & { working: boolean; waitingOn?: string; lastActivityAt?: string }> {
+    const records = await readLaneRecords();
+    const sessions = indexLaneSessions(records);
+    const costed = await costedLane(lane);
+    return { ...costed, ...laneActivity(costed, sessions, deps) };
+  }
+
   /** A lane with its projected cost: the Usage-counted rollup of its session tree merged with any stored figures. Every
    * response that carries a lane passes through here, so a raw stored lane can never reach a client and wipe the cost
    * it was already showing. */
@@ -579,7 +748,8 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
   async function stateResponse() {
     const state = await deps.store.read();
     const costs = await laneCosts(state.lanes);
-    const lanes = state.lanes.map((lane) => laneSummary(mergeLaneCost(lane, costs.get(lane.id))));
+    const sessions = indexLaneSessions(await readLaneRecords());
+    const lanes = state.lanes.map((lane) => laneSummary(mergeLaneCost(lane, costs.get(lane.id)), laneActivity(lane, sessions, deps)));
     const decisions = sortDecisionQueue(state.decisions);
     const followups = sortFollowups(state.followups);
     const drafts = pendingDrafts(state);
@@ -609,9 +779,10 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const found = state.lanes.find((each) => each.id === id);
     if (!found) throw new FactoryNotFoundError(`Unknown factory lane: ${id}`);
     const lane = await costedLane(found);
+    const activity = laneActivity(lane, indexLaneSessions(await readLaneRecords()), deps);
     const decisions = sortDecisionQueue(state.decisions.filter((decision) => decision.laneId === id));
     const artifacts = state.artifacts.filter((artifact) => artifact.laneId === id).slice(-FACTORY_LANE_ARTIFACT_LIMIT).reverse();
-    return { lane, decisions, artifacts };
+    return { lane: { ...lane, ...activity }, decisions, artifacts };
   }
 
   async function laneResponse(id: string): Promise<JsonResult> {
@@ -622,7 +793,10 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
   async function laneList(): Promise<JsonResult> {
     const state = await deps.store.read();
     const costs = await laneCosts(state.lanes);
-    return reply(FactoryLaneListResponse, { lanes: state.lanes.map((lane) => laneSummary(mergeLaneCost(lane, costs.get(lane.id)))) });
+    const sessions = indexLaneSessions(await readLaneRecords());
+    return reply(FactoryLaneListResponse, {
+      lanes: state.lanes.map((lane) => laneSummary(mergeLaneCost(lane, costs.get(lane.id)), laneActivity(lane, sessions, deps))),
+    });
   }
 
   /** The Decision Inbox across every lane, priority-sorted. */
@@ -658,7 +832,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const state = await deps.store.read();
     const lane = state.lanes.find((each) => each.id === id);
     if (!lane) throw new FactoryNotFoundError(`Unknown factory lane: ${id}`);
-    return reply(FactoryLaneSteerResponse, { lane: await costedLane(lane), queued: steered.queued });
+    return reply(FactoryLaneSteerResponse, { lane: await withLaneActivity(lane), queued: steered.queued });
   }
 
   /** Pause the lane and answer the conversation the operator opens: its leader's, or the worker session the request
@@ -667,7 +841,11 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const body = await readOptionalBody(request, SMALL_BODY_BYTES);
     const sessionId = optionalText(body, "sessionId");
     const taken = await deps.engine.takeoverLane(id, sessionId === undefined ? {} : { sessionId });
-    return reply(FactoryLaneTakeoverResponse, { lane: await costedLane(taken.lane), sessionId: taken.sessionId, target: taken.target });
+    return reply(FactoryLaneTakeoverResponse, {
+      lane: await withLaneActivity(taken.lane),
+      sessionId: taken.sessionId,
+      target: taken.target,
+    });
   }
 
   /** The worker sessions one lane has at work: the node subagents below its leader session, as the takeover controls
@@ -685,7 +863,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
   async function laneWorkerSessions(lane: FactoryLane): Promise<FactoryLaneWorker[]> {
     const leader = lane.leaderSessionId;
     if (leader === undefined || leader === "" || deps.readSessions === undefined) return [];
-    const records = await deps.readSessions().catch(() => []);
+    const records = await readLaneRecords();
     const children = new Map<string, CrewSessionRecord[]>();
     for (const record of records) {
       if (record.parentId === undefined || record.parentId === "" || record.archived === true) continue;
@@ -793,7 +971,10 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
       const state = await deps.store.read();
       const lane = state.lanes.find((each) => each.id === laneId);
       await steerFollowupAssignment(followup, lane);
-      return reply(FactoryFollowupAssignResponse, { followup, ...(lane !== undefined ? { lane: await costedLane(lane) } : {}) });
+      return reply(FactoryFollowupAssignResponse, {
+        followup,
+        ...(lane !== undefined ? { lane: await withLaneActivity(lane) } : {}),
+      });
     }
     const pipeline = optionalText(body, "pipeline");
     const pool = optionalText(body, "pool");
@@ -806,7 +987,10 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
         ...(pool !== undefined ? { workerPool: pool } : {}),
       },
     });
-    return reply(FactoryFollowupAssignResponse, { followup: assigned.followup, lane: await costedLane(assigned.lane) });
+    return reply(FactoryFollowupAssignResponse, {
+      followup: assigned.followup,
+      lane: await withLaneActivity(assigned.lane),
+    });
   }
 
   /**
@@ -857,7 +1041,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const launched = draft !== undefined ? await claimDraftAfterLaunch(draft.id) : undefined;
     if (fields.suggestion !== undefined) resolveSuggestion(fields.suggestion);
     return reply(FactoryLaneCreateResponse, {
-      lane: await costedLane(started.lane),
+      lane: await withLaneActivity(started.lane),
       decisions: started.decisions,
       artifacts: started.artifacts,
       ...(launched !== undefined ? { draft: launched } : {}),
@@ -874,7 +1058,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const result = await deps.engine.closeLane(id, { force: body["force"] === true });
     if (result.kind === "risk") return worktreeRisk(result.risks, result.worktree);
     return reply(FactoryCloseLaneResponse, {
-      lane: await costedLane(result.lane),
+      lane: await withLaneActivity(result.lane),
       ...(result.cleanup !== undefined ? { cleanup: result.cleanup } : {}),
     });
   }
@@ -900,7 +1084,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     });
     return reply(FactoryAnswerDecisionResponse, {
       decision,
-      lane: await costedLane(lane),
+      lane: await withLaneActivity(lane),
       ...(delivery !== undefined ? { delivery } : {}),
       ...(action !== undefined ? { action } : {}),
     });

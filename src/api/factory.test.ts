@@ -216,6 +216,61 @@ for (const [name, write] of slowWrites) {
   });
 }
 
+test("a keepalive answer write reaches fetch at once with keepalive and no build preflight", async () => {
+  const calls = stubFetch({ decision: { id: "d1" }, lane: { id: "l1" } });
+  const request = { optionId: "approve", requestId: "req-1" };
+  const pending = answerFactoryDecision("d1", request, { keepalive: true });
+  assert.equal(calls.length, 1, "the keepalive write reaches fetch before awaiting the build check");
+  const call = calls[0]!;
+  assert.equal(call.url, "/__hui/factory/decisions/d1/answer");
+  assert.equal(call.init.method, "POST");
+  assert.equal(call.init.keepalive, true);
+  assert.equal(headers(call)["x-hui"], "1");
+  assert.equal(headers(call)["content-type"], "application/json");
+  assert.deepEqual(body(call), request);
+  assert.deepEqual(await pending, { decision: { id: "d1" }, lane: { id: "l1" } });
+});
+
+test("an ordinary answer write still waits for the build check and sends no keepalive flag", async () => {
+  const calls = stubFetch({ decision: { id: "d1" }, lane: { id: "l1" } });
+  const pending = answerFactoryDecision("d1", { optionId: "approve", requestId: "req-1" });
+  assert.equal(calls.length, 0, "the ordinary write checks the page build before fetching");
+  await pending;
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.init.keepalive, undefined);
+  assert.equal(headers(calls[0]!)["x-hui"], "1");
+});
+
+test("a keepalive answer body over the safe keepalive budget falls back to the ordinary write", async () => {
+  const calls = stubFetch({ decision: { id: "d1" }, lane: { id: "l1" } });
+  const text = "x".repeat(61_000);
+  const pending = answerFactoryDecision("d1", { text, requestId: "req-1" }, { keepalive: true });
+  assert.equal(calls.length, 0, "an oversized body does not use the keepalive path");
+  await pending;
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.init.keepalive, undefined);
+  assert.deepEqual(body(calls[0]!), { text, requestId: "req-1" });
+});
+
+test("a stalled keepalive answer write is bounded and ends with a readable deadline", async () => {
+  vi.useFakeTimers();
+  try {
+    const signals = unansweredFetch();
+    const outcome = answerFactoryDecision("d1", { optionId: "approve", requestId: "req-1" }, { keepalive: true })
+      .then(() => "answered", (error: Error) => error.message);
+    await vi.advanceTimersByTimeAsync(1_000);
+    assert.equal(signals.length, 1);
+    assert.equal(signals[0]?.aborted, false, "the keepalive write is not cut off at once");
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    assert.equal(signals[0]?.aborted, true, "the keepalive write has its own bounded deadline");
+    const message = await outcome;
+    assert.match(message, /^HUI did not answer within \d+ s\. Check the connection and try again\.$/u);
+    assert.ok(namedDeadlineSeconds(message) > RESPONSE_TIMEOUT_MS / 1_000, "the sentence names its own longer budget");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("an ordinary factory write keeps the generic response deadline", async () => {
   vi.useFakeTimers();
   try {

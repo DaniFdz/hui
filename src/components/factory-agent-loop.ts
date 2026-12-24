@@ -3,10 +3,15 @@
  * Renders a non-wrapping state machine across pipeline steps — scrolling horizontally on landscape/desktop (counted
  * labelled loop-back arcs underneath) and stacking vertically on portrait/phone (arcs along the right side with a
  * readable loop list). Every forward hand-off and loop-back is a labelled transition with its count and last detail,
- * and the current transition carries a moving light. Selecting a node opens a full inspector: stage config and loop
- * budget, its open/settled decision, the Leader's verdicts, every attempt's `state.yaml` manifest (checks, findings,
- * escalations, follow-ups, memory notes, reported artifacts), its hand-offs and step-linked artifacts. Directly below
- * sits the step-linked Artifacts grid opening HUI's shared rich artifact viewer (`components/artifact-content.ts`).
+ * and the current transition carries a moving light. The strip's card and gap widths are the ones the stylesheet
+ * draws, so the stage a lane waits at is scrolled into view inside the horizontal scroller alone when the whole strip
+ * does not fit, and a lane the gateway reports as not working (`model.quiet`) draws no motion at all — a running
+ * watcher holding the lane makes its pill and stage say what it waits on, with the running tone, instead of calling
+ * it dead. Selecting a node
+ * opens a full inspector: stage config and loop budget, its open/settled decision, the Leader's verdicts, every
+ * attempt's `state.yaml` manifest (checks, findings, escalations, follow-ups, memory notes, reported artifacts), its
+ * hand-offs and step-linked artifacts. Directly below sits the step-linked Artifacts grid opening HUI's shared rich
+ * artifact viewer (`components/artifact-content.ts`).
  */
 import { html, nothing, svg, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
@@ -20,6 +25,11 @@ import type {
 } from "../api/schema/factory.ts";
 import { HuiElement } from "../lit/hui-element.ts";
 import {
+  AGENT_LOOP_STEP_GAP_PX,
+  AGENT_LOOP_STEP_WIDTH_PX,
+  agentLoopRevealScrollLeft,
+  agentLoopStepLeft,
+  agentLoopStripWidth,
   buildAgentLoop,
   buildContextCells,
   formatLoopDuration,
@@ -35,10 +45,12 @@ import { factoryArtifactBody, safeLinkHref } from "../lib/factory/artifacts.ts";
 import { renderArtifactBody } from "./artifact-content.ts";
 
 /** Card size and the room each labelled transition gets between two cards; the arc geometry below matches the CSS. */
-const STEP_WIDTH_PX = 172;
-const STEP_GAP_PX = 92;
+const STEP_WIDTH_PX = AGENT_LOOP_STEP_WIDTH_PX;
+const STEP_GAP_PX = AGENT_LOOP_STEP_GAP_PX;
 const STEP_HEIGHT_PX = 88;
 const VERTICAL_GAP_PX = 46;
+/** The horizontal scroller's own horizontal padding, and the room kept between a revealed card and its edge. */
+const VIEWPORT_PADDING_PX = 18;
 
 /** A short local timestamp for a verdict, transition or attempt (`Dec 17, 10:30`). */
 function formatStamp(iso: string | undefined): string {
@@ -118,6 +130,10 @@ export class FactoryAgentLoopElement extends HuiElement {
   #tickTimer: ReturnType<typeof setInterval> | undefined;
   #contextHideTimer: ReturnType<typeof setTimeout> | undefined;
   #focusReturn: string | undefined;
+  /** Watches the strip for a width or orientation change, so the stage a lane is at is brought back into view. */
+  #resize: ResizeObserver | undefined;
+  /** What the strip was last scrolled for: the lane, the stage, and the scroller's own width. */
+  #revealed = "";
 
   #onMediaChange = (): void => {
     this.vertical = this.#mediaQuery?.matches ?? false;
@@ -130,6 +146,10 @@ export class FactoryAgentLoopElement extends HuiElement {
       this.vertical = this.#mediaQuery.matches;
       this.#mediaQuery.addEventListener("change", this.#onMediaChange);
     }
+    if (typeof ResizeObserver === "function") {
+      this.#resize = new ResizeObserver(() => this.#revealActiveStep());
+      this.#resize.observe(this);
+    }
     if (this.now === undefined) {
       this.#tickTimer = setInterval(() => {
         this.clock = Date.now();
@@ -141,6 +161,8 @@ export class FactoryAgentLoopElement extends HuiElement {
     super.disconnectedCallback();
     this.#mediaQuery?.removeEventListener("change", this.#onMediaChange);
     this.#mediaQuery = undefined;
+    this.#resize?.disconnect();
+    this.#resize = undefined;
     if (this.#tickTimer !== undefined) {
       clearInterval(this.#tickTimer);
       this.#tickTimer = undefined;
@@ -149,6 +171,41 @@ export class FactoryAgentLoopElement extends HuiElement {
       clearTimeout(this.#contextHideTimer);
       this.#contextHideTimer = undefined;
     }
+  }
+
+  override updated(): void {
+    this.#revealActiveStep();
+  }
+
+  /**
+   * Scrolls the horizontal strip so the stage the lane is at is fully visible, and nothing else: the page around it
+   * never moves. The offset is only written when the lane, the stage or the scroller's width changed since the last
+   * reveal, so a strip the operator scrolled by hand stays where they left it through the clock's redraws.
+   */
+  #revealActiveStep(): void {
+    if (this.vertical) {
+      this.#revealed = "";
+      return;
+    }
+    const lane = this.lane;
+    if (!lane?.currentStageId) return;
+    const index = lane.pipeline.stages.findIndex((stage) => stage.id === lane.currentStageId);
+    if (index < 0) return;
+    const viewport = this.querySelector<HTMLElement>('[data-testid="factory-al-viewport"]');
+    const width = viewport?.clientWidth ?? 0;
+    if (!viewport || width <= 0) return;
+    const key = `${lane.id}:${index}:${width}`;
+    if (this.#revealed === key) return;
+    this.#revealed = key;
+    const next = agentLoopRevealScrollLeft({
+      index,
+      stepCount: lane.pipeline.stages.length,
+      scrollLeft: viewport.scrollLeft,
+      viewportWidth: width,
+      viewportPadding: VIEWPORT_PADDING_PX,
+      margin: VIEWPORT_PADDING_PX,
+    });
+    if (next !== viewport.scrollLeft) viewport.scrollLeft = next;
   }
 
   #openContextPopover(stepId: string, anchorEl: HTMLElement): void {
@@ -319,7 +376,7 @@ export class FactoryAgentLoopElement extends HuiElement {
     </div>`;
   }
 
-  #renderStepCard(step: AgentLoopStep, steps: readonly AgentLoopStep[]): TemplateResult {
+  #renderStepCard(step: AgentLoopStep, steps: readonly AgentLoopStep[], quiet = false): TemplateResult {
     const expanded = this.selectedStepId === step.id;
     const costLabel = formatUsd(step.costUsd);
     const tokensLabel = formatShortTokens(step.tokens);
@@ -343,7 +400,7 @@ export class FactoryAgentLoopElement extends HuiElement {
           ${stepStatusIcon(step.status)}
         </div>
         <div class="factory-al__card-line2">
-          ${step.model
+          ${step.model && !(quiet && step.status === "running")
             ? html`<span class="factory-al__model-pill" data-brand=${modelBrandTone(step.model)}><i></i><span>${step.model}</span></span>`
             : step.status !== "queued"
               ? html`<span class="factory-al__card-summary">${step.summary}</span>`
@@ -358,7 +415,7 @@ export class FactoryAgentLoopElement extends HuiElement {
             @mouseleave=${() => this.#scheduleHideContextPopover(step.id)}>${ctxPct}% ctx</span>` : nothing}
           ${!hasMetrics ? html`<span class="factory-al__metric-empty">${step.status === "queued" ? "Queued" : "—"}</span>` : nothing}
         </div>
-        ${step.status === "running" ? html`<span class="factory-al__bar" aria-hidden="true"><span class="factory-al__bar-fill"></span></span>` : nothing}
+        ${step.status === "running" && !quiet ? html`<span class="factory-al__bar" aria-hidden="true"><span class="factory-al__bar-fill"></span></span>` : nothing}
       </button>
     </div>`;
   }
@@ -386,10 +443,11 @@ export class FactoryAgentLoopElement extends HuiElement {
           <path class="factory-al__edge-arrow" d="M2 34 L6 40 L10 34" />
           <line class="factory-al__edge-flow" x1="6" y1="0" x2="6" y2="38" />
         </svg>`
-      : html`<svg class="factory-al__edge-svg" viewBox="0 0 92 88" width="92" height="88" aria-hidden="true">
-          <line class="factory-al__edge-line" x1="0" y1="44" x2="84" y2="44" />
-          <path class="factory-al__edge-arrow" d="M79 39 L86 44 L79 49" />
-          <line class="factory-al__edge-flow" x1="0" y1="44" x2="84" y2="44" />
+      : html`<svg class="factory-al__edge-svg" viewBox=${`0 0 ${STEP_GAP_PX} ${STEP_HEIGHT_PX}`} width=${STEP_GAP_PX}
+          height=${STEP_HEIGHT_PX} aria-hidden="true">
+          <line class="factory-al__edge-line" x1="0" y1="44" x2=${STEP_GAP_PX - 8} y2="44" />
+          <path class="factory-al__edge-arrow" d=${`M${STEP_GAP_PX - 13} 39 L${STEP_GAP_PX - 6} 44 L${STEP_GAP_PX - 13} 49`} />
+          <line class="factory-al__edge-flow" x1="0" y1="44" x2=${STEP_GAP_PX - 8} y2="44" />
         </svg>`;
     return html`<button type="button" class=${classes}
       data-testid="factory-al-edge"
@@ -410,10 +468,10 @@ export class FactoryAgentLoopElement extends HuiElement {
 
   #renderHorizontalArcs(steps: readonly AgentLoopStep[], loops: readonly AgentLoopBack[]): TemplateResult | typeof nothing {
     if (loops.length === 0) return nothing;
-    const totalWidth = steps.length * STEP_WIDTH_PX + Math.max(0, steps.length - 1) * STEP_GAP_PX;
+    const totalWidth = agentLoopStripWidth(steps.length);
     const laneHeight = 30;
     const svgHeight = loops.length * laneHeight + 18;
-    const centerX = (idx: number) => idx * (STEP_WIDTH_PX + STEP_GAP_PX) + STEP_WIDTH_PX / 2;
+    const centerX = (idx: number) => agentLoopStepLeft(idx) + STEP_WIDTH_PX / 2;
 
     return html`<div class="factory-al__arcs-h" style=${`width:${totalWidth}px;height:${svgHeight}px`}>
       <svg class="factory-al__arcs-svg" viewBox=${`0 0 ${totalWidth} ${svgHeight}`} width=${totalWidth} height=${svgHeight} aria-hidden="true">
@@ -794,7 +852,9 @@ export class FactoryAgentLoopElement extends HuiElement {
     const totalTokens = formatShortTokens(model.totalTokens);
     const totalCost = formatUsd(model.totalCostUsd);
 
-    return html`<section class="factory-al" data-testid="factory-agent-loop" data-orientation=${this.vertical ? "vertical" : "horizontal"}
+    return html`<section class="factory-al ${model.quiet ? "factory-al--quiet" : ""}" data-testid="factory-agent-loop"
+      data-orientation=${this.vertical ? "vertical" : "horizontal"} ?data-quiet=${model.quiet}
+      ?data-waiting=${model.waitingOn !== undefined}
       @keydown=${(event: KeyboardEvent) => {
         if (event.key !== "Escape") return;
         if (!this.selectedStepId && !this.selectedEdgeId && !this.selectedArtifactId && !this.hoveredContextStepId) return;
@@ -840,7 +900,7 @@ export class FactoryAgentLoopElement extends HuiElement {
           ? html`<div class="factory-al__vertical-grid">
               <div class="factory-al__column">
                 ${model.steps.map((step, index) => html`
-                  ${this.#renderStepCard(step, model.steps)}
+                  ${this.#renderStepCard(step, model.steps, model.quiet)}
                   ${index < model.steps.length - 1 && model.edges[index]
                     ? this.#renderEdgeButton(model.edges[index]!, true)
                     : nothing}
@@ -852,7 +912,7 @@ export class FactoryAgentLoopElement extends HuiElement {
           : html`<div class="factory-al__horizontal-inner">
               <div class="factory-al__row">
                 ${model.steps.map((step, index) => html`
-                  ${this.#renderStepCard(step, model.steps)}
+                  ${this.#renderStepCard(step, model.steps, model.quiet)}
                   ${index < model.steps.length - 1 && model.edges[index]
                     ? this.#renderEdgeButton(model.edges[index]!, false)
                     : nothing}
