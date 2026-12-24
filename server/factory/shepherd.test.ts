@@ -3,9 +3,10 @@
  * checkout only when the guard approves it. */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readdirSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { test } from "vitest";
 
 import { WATCHER_LIMITS } from "../agent-tools/watchers.ts";
@@ -13,6 +14,7 @@ import type { Watcher, WatcherState } from "../api/watchers.ts";
 import {
   CLOSE_GUARD_HEADLINE,
   MERGED_CLEANUP_HEADLINE,
+  SHEPHERD_BODY_MARKER_PREFIX,
   SHEPHERD_CHANGE_EXIT,
   SHEPHERD_POLL_SECONDS,
   SHEPHERD_PURPOSE_PREFIX,
@@ -31,8 +33,10 @@ import {
   pullRequestLabel,
   rearmShepherdWatcherAfterChange,
   shepherdAttentionOutcome,
+  shepherdBodyMarker,
   shepherdCommand,
   shepherdSettleOutcome,
+  shepherdWatcherOn,
   withdrawStalePullRequestCards,
   worktreeRiskOf,
 } from "./shepherd.ts";
@@ -219,11 +223,47 @@ function mergedHarness(options: {
 test("the generated command polls the pull request state, checks, reviews, comments and mergeability", () => {
   const command = shepherdCommand(PR_URL);
   assert.ok(
-    command.includes(`gh pr view 'https://github.com/acme/hui/pull/42' --json state,mergeable,mergeStateStatus,author,statusCheckRollup,reviews,comments -q`),
-    "it asks gh for the pull request state, mergeability, checks, reviews and comments",
+    command.includes(`gh pr view 'https://github.com/acme/hui/pull/42' --json state,mergeable,mergeStateStatus,statusCheckRollup,reviews,comments -q`),
+    "it asks gh for the pull request state, mergeability, checks, reviews and comments, without the author",
   );
+  assert.equal(command.includes("--json state,mergeable,mergeStateStatus,author,"), false, "the author login is not requested in the state line");
   assert.ok(command.includes(`gh api 'repos/acme/hui/pulls/42/comments?per_page=100' --paginate --jq`), "it asks gh for every inline review comment across pages");
   assert.equal(command.includes("--json state -q .state"), false, "the old state-only query is gone");
+  assert.equal(command.includes("lg="), false, "the watcher no longer reads the pull request author's login into $lg");
+  assert.equal(command.includes('= "$lg"'), false, "no row is filtered by an own-login comparison");
+  assert.ok(
+    command.includes(`S|\\(.state // "")|\\(.mergeable // "")|\\(.mergeStateStatus // "")`),
+    "the S row carries state, mergeability and merge status only",
+  );
+  assert.equal(
+    command.includes(`|\\(.mergeStateStatus // "")|\\(.author.login // "")`),
+    false,
+    "the S row carries no author field",
+  );
+  assert.equal(
+    occurrences(command, `contains("${SHEPHERD_BODY_MARKER_PREFIX}")`),
+    3,
+    "reviews, issue comments and inline comments each test the full raw body for the lane marker",
+  );
+  const reviewsStart = command.indexOf("(.reviews[]? |");
+  const commentsStart = command.indexOf("(.comments[]? |");
+  const viewEnd = command.indexOf("] | .[]", commentsStart);
+  assert.ok(reviewsStart >= 0 && commentsStart > reviewsStart && viewEnd > commentsStart);
+  const reviewsJq = command.slice(reviewsStart, commentsStart);
+  const commentsJq = command.slice(commentsStart, viewEnd);
+  assert.ok(reviewsJq.includes(SHEPHERD_BODY_MARKER_PREFIX), "the review jq tests the marker");
+  assert.ok(reviewsJq.indexOf(SHEPHERD_BODY_MARKER_PREFIX) < reviewsJq.indexOf(".[0:160]"), "the review marker test runs on the full body before truncation");
+  assert.ok(commentsJq.includes(SHEPHERD_BODY_MARKER_PREFIX), "the issue-comment jq tests the marker");
+  assert.ok(commentsJq.indexOf(SHEPHERD_BODY_MARKER_PREFIX) < commentsJq.indexOf(".[0:160]"), "the comment marker test runs on the full body before truncation");
+  const inlineStart = command.indexOf("--paginate --jq '");
+  const inlineEnd = command.indexOf("' 2>/dev/null", inlineStart);
+  const inlineJq = command.slice(inlineStart, inlineEnd);
+  assert.ok(inlineJq.includes(SHEPHERD_BODY_MARKER_PREFIX), "the inline-comment jq tests the marker");
+  assert.ok(inlineJq.indexOf(SHEPHERD_BODY_MARKER_PREFIX) < inlineJq.indexOf(".[0:160]"), "the inline marker test runs on the full body before truncation");
+  assert.ok(
+    reviewsJq.includes(`(.state // "") == "COMMENTED"`) && reviewsJq.includes(`gsub("[ \\r\\n\\t]+"; "") == ""`),
+    "an empty or whitespace-only COMMENTED review wrapper is skipped, while APPROVED and CHANGES_REQUESTED reviews are not",
+  );
   assert.match(command, /if \[ "\$st" = MERGED \]; then echo "merged: \$st"; exit 0; fi/u);
   assert.match(command, /if \[ "\$st" = CLOSED \]; then echo "closed without merging: \$st"; exit 1; fi/u);
   assert.match(command, new RegExp(`exit ${String(SHEPHERD_CHANGE_EXIT)}`, "u"));
@@ -234,6 +274,117 @@ test("the generated command polls the pull request state, checks, reviews, comme
   assert.ok(command.length <= WATCHER_LIMITS.command, "a watcher accepts the command");
   assert.equal(pullRequestLabel(PR_URL), "acme/hui#42");
   assert.equal(pullRequestLabel("not a url"), "not a url");
+});
+
+function jqBinary(): string {
+  const common = [
+    "/run/current-system/sw/bin/jq",
+    "/usr/bin/jq",
+    "/usr/local/bin/jq",
+    "/opt/homebrew/bin/jq",
+  ];
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (dir === "") continue;
+    const candidate = join(dir, "jq");
+    if (existsSync(candidate)) return candidate;
+  }
+  for (const candidate of common) if (existsSync(candidate)) return candidate;
+  if (existsSync("/nix/store")) {
+    for (const entry of readdirSync("/nix/store")) {
+      if (!/-jq[^/]*$/u.test(entry)) continue;
+      const candidate = join("/nix/store", entry, "bin", "jq");
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  assert.fail("no jq binary found in PATH, the common system paths or /nix/store; the shepherd jq filter test needs jq (CI has jq)");
+}
+
+function jqExpressionArg(command: string, marker: string, what: string): string {
+  const start = command.indexOf(marker);
+  assert.ok(start >= 0, `the command carries ${what}`);
+  const from = start + marker.length;
+  const end = command.indexOf("' 2>/dev/null", from);
+  assert.ok(end > from, `${what} ends before the stderr redirect`);
+  return command.slice(from, end).replaceAll("'\\''", "'");
+}
+
+function runJq(jq: string, expression: string, input: unknown, what: string): string[] {
+  const result = spawnSync(jq, ["-r", "-c", expression], { input: JSON.stringify(input), encoding: "utf8" });
+  assert.equal(result.error, undefined, `${what}: jq could not run: ${String(result.error)}`);
+  assert.equal(result.status, 0, `${what}: jq refused the filter: ${result.stderr}`);
+  return result.stdout.split("\n").filter((line) => line !== "");
+}
+
+test("the generated jq filters accept raw gh JSON, skip marked and wrapper rows, and clip long bodies at 160", () => {
+  const jq = jqBinary();
+  const command = shepherdCommand(PR_URL);
+  const viewExpression = jqExpressionArg(command, " -q '", "the view jq expression");
+  const inlineExpression = jqExpressionArg(command, "--paginate --jq '", "the inline-comments jq expression");
+  const markedLong = "m".repeat(220) + " <!-- hui-factory-lane: lane-1 -->";
+  const longBody = "unmarked " + "a".repeat(220);
+  const viewInput = {
+    state: "OPEN",
+    mergeable: "MERGEABLE",
+    mergeStateStatus: "CLEAN",
+    author: { login: "afk" },
+    statusCheckRollup: [
+      { name: "ci", status: "COMPLETED", conclusion: "FAILURE" },
+      { name: "lint", status: "COMPLETED", conclusion: "SUCCESS" },
+    ],
+    reviews: [
+      { id: "r-unmarked", author: { login: "afk" }, state: "COMMENTED", body: "own review" },
+      { id: "r-marked", author: { login: "reviewer" }, state: "COMMENTED", body: markedLong },
+      { id: "r-wrapper", author: { login: "afk" }, state: "COMMENTED", body: " \n\t " },
+      { id: "r-null-wrapper", author: { login: "afk" }, state: "COMMENTED", body: null },
+      { id: "r-approved", author: { login: "afk" }, state: "APPROVED", body: "" },
+      { id: "r-changes", author: { login: "reviewer" }, state: "CHANGES_REQUESTED", body: "" },
+      { id: "r-long", author: { login: "afk" }, state: "COMMENTED", body: longBody },
+    ],
+    comments: [
+      { id: "m-marked", author: { login: "afk" }, body: markedLong },
+      { id: "m-unmarked", author: { login: "afk" }, body: "own comment" },
+    ],
+  };
+  const viewLines = runJq(jq, viewExpression, viewInput, "view filter");
+  assert.ok(viewLines.includes("S|OPEN|MERGEABLE|CLEAN"), "the state row is printed");
+  assert.ok(viewLines.includes("C|ci|FAILURE"), "the failing check is printed");
+  assert.equal(viewLines.some((line) => line.startsWith("C|lint|")), false, "the passing check is omitted");
+  const reviewRows = viewLines.flatMap((line) => {
+    const match = /^R\|([^|]*)\|([^|]*)\|([^|]*)\|(.*)$/u.exec(line);
+    return match === null ? [] : [{ id: match[1]!, author: match[2]!, state: match[3]!, body: match[4]! }];
+  });
+  assert.deepEqual(
+    reviewRows.map((review) => review.id),
+    ["r-unmarked", "r-approved", "r-changes", "r-long"],
+    "unmarked, empty-body APPROVED, CHANGES_REQUESTED and long reviews are kept; marked and wrapper reviews are dropped",
+  );
+  const longReview = reviewRows.find((review) => review.id === "r-long");
+  assert.ok(longReview, "the long unmarked review is kept");
+  assert.equal(longReview.body.length, 160, "the long review body is clipped to 160 characters");
+  assert.ok(longReview.body.startsWith("unmarked "), "the clipped review body keeps its prefix");
+  const commentRows = viewLines.flatMap((line) => {
+    const match = /^M\|([^|]*)\|([^|]*)\|(.*)$/u.exec(line);
+    return match === null ? [] : [{ id: match[1]!, author: match[2]!, body: match[3]! }];
+  });
+  assert.deepEqual(commentRows.map((comment) => comment.id), ["m-unmarked"], "the marked issue comment is dropped");
+  assert.equal(commentRows[0]!.body, "own comment");
+  assert.equal(viewLines.some((line) => line.includes("hui-factory-lane")), false, "no view output line carries the marker");
+
+  const inlineInput = [
+    { id: "i-marked", user: { login: "afk" }, body: markedLong },
+    { id: "i-unmarked", user: { login: "afk" }, body: "own inline" },
+    { id: "i-long", user: { login: "afk" }, body: longBody },
+  ];
+  const inlineLines = runJq(jq, inlineExpression, inlineInput, "inline-comments filter");
+  assert.ok(inlineLines.includes("I|i-unmarked|afk|own inline"), "the unmarked inline comment is printed");
+  const inlineRows = inlineLines.flatMap((line) => {
+    const match = /^I\|([^|]*)\|([^|]*)\|(.*)$/u.exec(line);
+    return match === null ? [] : [{ id: match[1]!, author: match[2]!, body: match[3]! }];
+  });
+  assert.deepEqual(inlineRows.map((row) => row.id), ["i-unmarked", "i-long"], "the marked inline comment is dropped");
+  assert.equal(inlineRows[1]!.body.length, 160, "the long inline body is clipped to 160 characters");
+  assert.ok(inlineRows[1]!.body.startsWith("unmarked "), "the clipped inline body keeps its prefix");
+  assert.equal(inlineLines.some((line) => line.includes("i-marked") || line.includes("hui-factory-lane")), false, "no inline output line names the marked row or its marker");
 });
 
 test("the production shepherd command is a valid /bin/sh script that sleeps 60 seconds", () => {
@@ -510,26 +661,56 @@ test("a new inline review comment from the API wakes the command with its author
   }
 });
 
-test("reviews and comments authored by the lane's own login never wake the command", async () => {
-  const stub = await ghStub({
-    views: [
-      prView(),
-      prView([reviewLine("r1", "afk", "COMMENTED", "own review"), commentLine("m1", "afk", "own comment")]),
-      prView([], { state: "MERGED" }),
-    ],
-    apis: ["", inlineLine("i1", "afk", "own inline")],
-  });
+test("an unmarked review by the pull request's own author wakes the command with exit 3", async () => {
+  const stub = await ghStub({ views: [prView(), prView([reviewLine("r1", "afk", "COMMENTED", "own review")])] });
   const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
   try {
     const ended = await run.done();
-    assert.equal(ended.code, 0);
-    assert.equal(ended.output.includes("change:"), false, "the lane's own reviews and comments are ignored");
-    assert.match(ended.output, /merged: MERGED$/mu);
-    assert.equal(await stub.viewCalls(), 3);
+    assert.equal(ended.code, SHEPHERD_CHANGE_EXIT);
+    assert.match(ended.output.trim(), /^change: .*review by afk \(COMMENTED\): own review$/u);
   } finally {
     run.stop();
     await stub.cleanup();
   }
+});
+
+test("an unmarked issue comment and inline review comment by the pull request's own author wake the command", async () => {
+  const commentStub = await ghStub({ views: [prView(), prView([commentLine("m1", "afk", "own comment")])] });
+  const commentRun = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), commentStub.env);
+  try {
+    const ended = await commentRun.done();
+    assert.equal(ended.code, SHEPHERD_CHANGE_EXIT);
+    assert.match(ended.output.trim(), /^change: .*comment by afk: own comment$/u);
+  } finally {
+    commentRun.stop();
+    await commentStub.cleanup();
+  }
+
+  const inlineStub = await ghStub({ views: [prView(), prView()], apis: ["", inlineLine("i1", "afk", "own inline")] });
+  const inlineRun = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), inlineStub.env);
+  try {
+    const ended = await inlineRun.done();
+    assert.equal(ended.code, SHEPHERD_CHANGE_EXIT);
+    assert.match(ended.output.trim(), /^change: .*inline review comment by afk: own inline$/u);
+  } finally {
+    inlineRun.stop();
+    await inlineStub.cleanup();
+  }
+});
+
+test("the marker helper returns the hidden lane marker the command filters on", () => {
+  assert.equal(shepherdBodyMarker("lane-1"), "<!-- hui-factory-lane: lane-1 -->");
+  assert.ok(shepherdBodyMarker("lane-1").startsWith(SHEPHERD_BODY_MARKER_PREFIX));
+  assert.ok(shepherdBodyMarker("lane-1").endsWith(" -->"));
+});
+
+test("shepherdWatcherOn finds only the shepherd watcher watching the trimmed pull request URL", () => {
+  const shepherd = watcher({ id: "w-shepherd", target: `  ${PR_URL}  ` });
+  const other = watcher({ id: "w-other-pr", target: OTHER_PR_URL });
+  const manual = watcher({ id: "w-manual", purpose: "Wait for #42 approval", target: PR_URL });
+  assert.equal(shepherdWatcherOn([other, manual, shepherd], PR_URL)?.id, "w-shepherd");
+  assert.equal(shepherdWatcherOn([other, manual], PR_URL), undefined);
+  assert.equal(shepherdWatcherOn([], PR_URL), undefined);
 });
 
 test("a newly reported conflict with base wakes the command naming mergeability and merge state", async () => {
@@ -680,6 +861,11 @@ test("isCurrentShepherdCommand accepts both current command forms and refuses an
   assert.equal(isCurrentShepherdCommand(PR_URL, shepherdCommand(PR_URL)), true);
   assert.equal(isCurrentShepherdCommand(PR_URL, shepherdCommand(PR_URL, { reportInitial: true })), true);
   assert.equal(isCurrentShepherdCommand(PR_URL, "while :; do sleep 5; done"), false);
+  const oldAuthorFiltered = shepherdCommand(PR_URL).replace(
+    "--json state,mergeable,mergeStateStatus,statusCheckRollup,reviews,comments -q",
+    "--json state,mergeable,mergeStateStatus,author,statusCheckRollup,reviews,comments -q",
+  );
+  assert.equal(isCurrentShepherdCommand(PR_URL, oldAuthorFiltered), false, "a watcher recorded with the old author-filtering command is not current and is replaced");
   assert.equal(isCurrentShepherdCommand(PR_URL, shepherdCommand(PR_URL, { pollSeconds: 0.2 })), false);
   assert.equal(isCurrentShepherdCommand(PR_URL, shepherdCommand(OTHER_PR_URL)), false);
   assert.equal(isCurrentShepherdCommand("not a url", shepherdCommand(PR_URL)), false);

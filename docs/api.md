@@ -2133,19 +2133,29 @@ stored decision is normalized on read into the three brief fields, a derived que
 ledger itself is never rewritten by the gateway, and `hui doctor --fix` is the explicit rewrite that copies the
 ledger aside first.
 
-**Shepherd watchers.** One detached HUI watcher per pull request polls `gh pr view <url> --json
-state,mergeable,mergeStateStatus,author,statusCheckRollup,reviews,comments` and `gh api
-repos/<owner>/<repo>/pulls/<number>/comments?per_page=100 --paginate`: exit 0 is `MERGED`, exit 1 is `CLOSED`, and exit 3
-(`SHEPHERD_CHANGE_EXIT`) reports one single-line `change: …` output for a newly red/failing check, a new review,
-issue comment or inline review comment not authored by the pull request's own author login, or a newly reported
-conflict with the base (`mergeable` `CONFLICTING` or `mergeStateStatus` `DIRTY`). By default a fresh process takes
-its first readable poll as baseline so existing failures, reviews, comments and conflicts do not wake the leader, and
-a change fires once. Gateway start asks for the `reportInitial` command variant when it starts, replaces or re-arms a
-watcher, whose first readable poll reports any already-red check, non-own-login review/comment or existing conflict
-once (exit 3) rather than passing it as a quiet baseline, while a live current-form watcher is left alone so its
-in-memory baseline persists and a settled one stays settled. The shepherd skill reads the pull request itself when its
-stage starts, including after a gateway restart, before arming or reusing the watcher, and reports an already-red
-check instead of waiting. An unreadable view or API answer is an
+**Shepherd watchers.** One detached HUI watcher per pull request, owned by the gateway in the lane's leader
+conversation, polls `gh pr view <url> --json state,mergeable,mergeStateStatus,statusCheckRollup,reviews,comments`
+and `gh api repos/<owner>/<repo>/pulls/<number>/comments?per_page=100 --paginate`: exit 0 is `MERGED`, exit 1 is
+`CLOSED`, and exit 3 (`SHEPHERD_CHANGE_EXIT`) reports one single-line `change: …` output for a newly red/failing
+check, a new unmarked review, issue comment or inline review comment, or a newly reported conflict with the base
+(`mergeable` `CONFLICTING` or `mergeStateStatus` `DIRTY`). A lane node appends the hidden marker
+`<!-- hui-factory-lane: <laneId> -->` (`shepherdBodyMarker`, with `SHEPHERD_BODY_MARKER_PREFIX`) to every review,
+issue comment and thread reply body it posts; the jq filters ignore any body whose full raw text contains the
+prefix before collapsing or truncating it, and skip an empty or whitespace-only `COMMENTED` review (GitHub's
+wrapper around inline comments) while an empty-body `APPROVED` or `CHANGES_REQUESTED` review still wakes. An
+unmarked review or comment wakes even when the pull request's own author posted it, so a forgotten marker may wake
+once and the re-armed baseline bounds it. By default a fresh process takes its first readable poll as baseline so
+existing failures, reviews, comments and conflicts do not wake the leader, and a change fires once. Gateway start
+asks for the `reportInitial` command variant when it starts, replaces or re-arms a watcher, whose first readable
+poll reports any already-red check, unmarked review/comment or existing conflict once (exit 3) rather than passing
+it as a quiet baseline, while a live current-form watcher is left alone so its in-memory baseline persists and a
+settled one stays settled. The shepherd brief names the gateway-owned watcher's id, state and pull request when
+recorded, or says none is recorded yet and the gateway will arm it, and forbids the node from listing, starting,
+restarting, stopping or dismissing a watcher or searching HUI config. A watcher is read only from the recorded
+leader conversation while it still exists, so a stale id reads none and the brief says none is recorded yet while
+the gateway arms it after recovery; the skill frontmatter says the gateway owns and re-arms the watcher. The
+shepherd skill reads the pull request itself when its stage starts, including after a gateway restart, and reports
+an already-red check instead of waiting. An unreadable view or API answer is an
 outage that never ends the command, warns once after
 `SHEPHERD_UNREADABLE_LIMIT` consecutive tries and resets on a complete readable answer. Before a close's or
 change's settle event is delivered, the gateway's `beforeReport` hook withdraws the lane's open GitHub-action cards

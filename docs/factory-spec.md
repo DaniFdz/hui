@@ -644,22 +644,34 @@ mirror writes the same root on the worker, and the `hui doctor` check (`cli/doct
   An attachment failure leaves the PR a draft and reports the gap in the lane. A loop-back updates the existing
   PR on the same branch, and its brief carries the lane's newest recorded pull request URL as `Existing pull
   request: <url> — update this pull request on the same branch; never open another.`
-- **`shepherd` is one detached HUI `watcher` per PR**, reusing the existing watcher as it is
+- **`shepherd` is one detached HUI `watcher` per PR**, owned by the gateway in the lane's leader conversation
   (`server/agent-tools/watchers.ts`, `watcher-events.ts`): it outlives the gateway, proves liveness and is
-  re-armed with `keepRunning` when found dead. Its generated `/bin/sh` script polls `gh pr view <url> --json
-  state,mergeable,mergeStateStatus,author,statusCheckRollup,reviews,comments` and `gh api
+  re-armed with `keepRunning` when found dead, and a shepherd node never lists, starts, re-arms or dismisses a
+  watcher itself. Its generated `/bin/sh` script polls `gh pr view <url> --json
+  state,mergeable,mergeStateStatus,statusCheckRollup,reviews,comments` and `gh api
   repos/<owner>/<repo>/pulls/<number>/comments?per_page=100 --paginate` every 60 seconds: exit 0 means the pull request merged,
   exit 1 means it closed without merging, and exit 3 (`SHEPHERD_CHANGE_EXIT`) reports a newly red/failing check, a
-  new review, issue comment or inline review comment not authored by the pull request's own author login, or a
-  newly reported conflict with the base branch (`mergeable` `CONFLICTING` or `mergeStateStatus` `DIRTY`) as one
-  single-line `change: …` output. By default a fresh process takes its first readable poll as baseline, so an
-  already-red check, review, comment or conflict never wakes the leader, and a change fires once. Gateway start's
-  `reportInitial` variant applies when it starts, replaces or re-arms a watcher: its first readable poll reports any
-  already red/failing check, non-own-login review/comment or existing conflict once (exit 3) rather than passing it
-  as a quiet baseline, while a live current-form watcher is left alone with its in-memory baseline, so a started,
-  replaced or re-armed wait surfaces state nobody handled. The shepherd skill reads the pull request
-  itself when its stage starts, including after a gateway restart, before arming or reusing the watcher, and reports
-  an already-red check in `report.md` and `state.yaml` instead of waiting for a wake. An unreadable view or API
+  new unmarked review, issue comment or inline review comment, or a newly reported conflict with the base branch
+  (`mergeable` `CONFLICTING` or `mergeStateStatus` `DIRTY`) as one single-line `change: …` output. A node puts the
+  hidden lane marker `<!-- hui-factory-lane: <laneId> -->` (`shepherdBodyMarker`, tested from
+  `SHEPHERD_BODY_MARKER_PREFIX`) in every review, issue comment and thread reply body it posts: the jq filters
+  ignore any body whose full raw text contains the prefix before collapsing or truncating it, and skip an empty or
+  whitespace-only `COMMENTED` review (GitHub's wrapper around inline comments) while an empty-body `APPROVED` or
+  `CHANGES_REQUESTED` review still wakes. An unmarked review or comment wakes even when the pull request's own author
+  posted it, so a node that forgets the marker may wake once and the re-armed baseline bounds it. By default a fresh
+  process takes its first readable poll as baseline, so an already-red check, review, comment or conflict never wakes
+  the leader, and a change fires once. Gateway start's `reportInitial` variant applies when it starts, replaces or
+  re-arms a watcher: its first readable poll reports any already red/failing check, unmarked review/comment or
+  existing conflict once (exit 3) rather than passing it as a quiet baseline, while a live current-form watcher is left
+  alone with its in-memory baseline, so a started, replaced or re-armed wait surfaces state nobody handled. The
+  shepherd brief names the gateway-owned watcher's id, state and pull request when recorded, or says none is recorded
+  yet and the gateway will arm it, and forbids the node from listing, starting, restarting, stopping or dismissing a
+  watcher or searching HUI config. A watcher is read only from the recorded leader conversation while it still
+  exists, so a stale id reads none and the brief says none is recorded yet while the gateway arms it after recovery;
+  the skill frontmatter says the gateway owns and re-arms the watcher. The shepherd skill reads the pull request
+  itself when its stage starts, including
+  after a gateway restart, and reports an already-red check in `report.md` and `state.yaml` instead of waiting for a
+  wake. An unreadable view or API
   answer is an outage that never ends the command: after five in a row (`SHEPHERD_UNREADABLE_LIMIT`) it writes one
   line to the watcher's log once per outage, and a complete readable answer resets the count. Any other exit
   settles nothing, so the lane keeps its watcher. Exit 0 settles as merged; exit 1 stops and dismisses the watcher

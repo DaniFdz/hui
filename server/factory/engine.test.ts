@@ -26,6 +26,7 @@ import {
   type FactorySessionPort,
   type FactorySessionDelivery,
   type FactoryShepherdPort,
+  type FactoryShepherdWatcherInfo,
   type FactoryShepherdWatchResult,
   type FactoryTimers,
   type FactoryWorktreePort,
@@ -254,11 +255,18 @@ async function setup(options: SetupOptions = {}) {
 
   const shepherdCalls: Array<{ laneId: string; sessionId: string; prUrl: string; reportInitial?: boolean }> = [];
   const shepherdResult: { value: FactoryShepherdWatchResult | Error } = { value: { ok: true, action: "started", watcherId: "w-1" } };
+  const shepherdWatcherCalls: Array<{ laneId: string; sessionId: string; prUrl: string }> = [];
+  const shepherdWatcherResult: { value: FactoryShepherdWatcherInfo | Error | undefined } = { value: undefined };
   const shepherdPort: FactoryShepherdPort = {
     ensureWatcher: async ({ lane, sessionId, prUrl, reportInitial }) => {
       shepherdCalls.push({ laneId: lane.id, sessionId, prUrl, ...(reportInitial !== undefined ? { reportInitial } : {}) });
       if (shepherdResult.value instanceof Error) throw shepherdResult.value;
       return shepherdResult.value;
+    },
+    watcherOf: async ({ lane, sessionId, prUrl }) => {
+      shepherdWatcherCalls.push({ laneId: lane.id, sessionId, prUrl });
+      if (shepherdWatcherResult.value instanceof Error) throw shepherdWatcherResult.value;
+      return shepherdWatcherResult.value;
     },
   };
 
@@ -346,7 +354,7 @@ async function setup(options: SetupOptions = {}) {
 
   return {
     engine, store, dir, factoryDir, repoDir, worktreesDir, sessions, git, worktrees, timers, intervals, cleared,
-    arenaCalls, arenaResult, shepherdCalls, shepherdResult, shepherdPort, githubCalls, githubResult, githubPort, settings, skillCalls, prompts, commits, removed, rolledBack,
+    arenaCalls, arenaResult, shepherdCalls, shepherdResult, shepherdPort, shepherdWatcherCalls, shepherdWatcherResult, githubCalls, githubResult, githubPort, settings, skillCalls, prompts, commits, removed, rolledBack,
     followupCollections, now, advanceClock, writePipeline, writeWorkers, setSkills, setFollowupError,
   };
 }
@@ -4630,6 +4638,111 @@ test("advancing out of factory-pr requires a GitHub PR URL and auto-records the 
   assert.equal(h.shepherdCalls.length, 1);
   assert.equal(h.shepherdCalls[0]!.prUrl, "https://github.com/DaniFdz/hui/pull/782");
   assert.equal(h.shepherdCalls[0]!.reportInitial, undefined, "advancing out of the pr stage keeps the default baseline command");
+});
+
+const PR_ONLY_PIPELINE = [
+  "name: pr-only",
+  "worktree: false",
+  "stages:",
+  "  - id: pr",
+  "    skill: factory-pr",
+  "  - id: shepherd",
+  "    skill: factory-shepherd",
+  "",
+].join("\n");
+
+async function advancePrToShepherd(h: Harness, pipeline = "pr-only"): Promise<{ lane: FactoryLane; leader: string; prUrl: string }> {
+  if (pipeline === "pr-only") await h.writePipeline(pipeline, PR_ONLY_PIPELINE);
+  const lane = await startLane(h, { worktree: false, pipeline });
+  const leader = leaderOf(lane);
+  const prUrl = "https://github.com/DaniFdz/hui/pull/782";
+  const advanced = await h.engine.advanceStage(leader, { lane: lane.id, stage: "pr", reason: `Opened ${prUrl} as a draft.` });
+  assert.equal(advanced.ok, true);
+  assert.equal(advanced.nextStage, "shepherd");
+  return { lane, leader, prUrl };
+}
+
+test("a shepherd-stage brief names the gateway-owned watcher id, state and pull request without arming one", async () => {
+  const h = await setup();
+  const prUrl = "https://github.com/DaniFdz/hui/pull/782";
+  h.shepherdWatcherResult.value = { id: "w-shepherd", state: "running", target: prUrl };
+  const { lane, leader } = await advancePrToShepherd(h);
+  assert.equal(h.shepherdWatcherCalls.length, 1);
+  assert.deepEqual(h.shepherdWatcherCalls[0], { laneId: lane.id, sessionId: leader, prUrl });
+  assert.equal(h.shepherdCalls.length, 1, "composing the shepherd brief reads the watcher and never calls ensureWatcher again");
+  const prompt = h.prompts.at(-1)!;
+  assert.match(prompt.text, /stage "shepherd", attempt 1/u);
+  assert.match(prompt.text, /## Shepherd watcher \(gateway-owned\)/u);
+  assert.match(prompt.text, /The gateway owns and re-arms this lane's shepherd watcher in the Lane Leader's conversation/u);
+  assert.match(prompt.text, new RegExp(`- Watching ${prUrl.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}: watcher w-shepherd, state running\\.`, "u"));
+  assert.match(prompt.text, /- Do not list watchers, search HUI config for one, or start, restart, stop or dismiss a watcher from this node; the watcher belongs to the Leader conversation\./u);
+  assert.ok(prompt.text.includes(`<!-- hui-factory-lane: ${lane.id} -->`), "the shepherd brief tells the node to mark its GitHub bodies");
+  assert.equal(h.prompts[0]!.text.includes("## Shepherd watcher"), false, "the opening non-shepherd brief carries no shepherd section");
+});
+
+test("a shepherd-stage brief without a recorded watcher still names gateway ownership and never lists watchers", async () => {
+  const h = await setup();
+  const prUrl = "https://github.com/DaniFdz/hui/pull/782";
+  const { lane, leader } = await advancePrToShepherd(h);
+  assert.deepEqual(h.shepherdWatcherCalls, [{ laneId: lane.id, sessionId: leader, prUrl }]);
+  const prompt = h.prompts.at(-1)!;
+  assert.match(prompt.text, /## Shepherd watcher \(gateway-owned\)/u);
+  assert.match(prompt.text, new RegExp(`- No shepherd watcher id\\/state was recorded for ${prUrl.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")} yet; the gateway will arm it when it can\\.`, "u"));
+  assert.match(prompt.text, /- Do not list watchers, search HUI config for one, or start, restart, stop or dismiss a watcher from this node; the watcher belongs to the Leader conversation\./u);
+  assert.equal(prompt.text.includes("- Watching "), false);
+
+  const failing = await setup();
+  failing.shepherdWatcherResult.value = new Error("watcher registry offline");
+  const failed = await advancePrToShepherd(failing);
+  const fallback = failing.prompts.at(-1)!;
+  assert.match(fallback.text, /## Shepherd watcher \(gateway-owned\)/u, "a watcher read that fails never fails brief composition");
+  assert.match(fallback.text, /- No shepherd watcher id\/state was recorded/u);
+  assert.deepEqual(failing.shepherdWatcherCalls, [{ laneId: failed.lane.id, sessionId: failed.leader, prUrl }]);
+  assert.equal(failing.shepherdCalls.length, 1, "the failed lookup never arms or re-arms a watcher");
+});
+
+test("a shepherd stage with no pull request recorded carries the gateway-owned notice and reads no watcher", async () => {
+  const h = await setup();
+  await h.writePipeline("shepherd-only", [
+    "name: shepherd-only",
+    "worktree: false",
+    "stages:",
+    "  - id: shepherd",
+    "    skill: factory-shepherd",
+    "",
+  ].join("\n"));
+  const lane = await startLane(h, { worktree: false, pipeline: "shepherd-only" });
+  assert.equal(h.shepherdWatcherCalls.length, 0, "no pull request means nothing to read a watcher for");
+  assert.equal(h.shepherdCalls.length, 0, "composing a brief never ensures a watcher");
+  const prompt = h.prompts[0]!;
+  assert.match(prompt.text, /## Shepherd watcher \(gateway-owned\)/u);
+  assert.match(prompt.text, /- No shepherd watcher id\/state was recorded yet; the gateway will arm it when it can\./u);
+  assert.match(prompt.text, /Do not list watchers, search HUI config for one, or start, restart, stop or dismiss a watcher from this node/u);
+  assert.ok(prompt.text.includes(`<!-- hui-factory-lane: ${lane.id} -->`));
+});
+
+test("a shepherd brief after recovery never reads or names the watcher of the lane's gone leader conversation", async () => {
+  const h = await setup();
+  const prUrl = "https://github.com/DaniFdz/hui/pull/782";
+  h.shepherdWatcherResult.value = { id: "w-old", state: "running", target: prUrl };
+  const { lane, leader } = await advancePrToShepherd(h);
+  assert.deepEqual(h.shepherdWatcherCalls, [{ laneId: lane.id, sessionId: leader, prUrl }]);
+  const goneLeader = leaderOf(lane);
+  h.sessions.missingIds.add(goneLeader);
+  h.shepherdWatcherCalls.length = 0;
+  const promptsBefore = h.prompts.length;
+
+  const recovered = await h.engine.recover();
+  assert.deepEqual(recovered, [{ laneId: lane.id, action: "re-entered" }]);
+  assert.deepEqual(h.shepherdWatcherCalls, [], "the gone leader's watcher is never read while replacing it");
+  const recoveredLane = (await h.store.read()).lanes.find((each) => each.id === lane.id)!;
+  assert.ok(recoveredLane.leaderSessionId);
+  assert.notEqual(recoveredLane.leaderSessionId, goneLeader, "recovery records a new leader conversation");
+  assert.equal(h.prompts.length, promptsBefore + 1);
+  const prompt = h.prompts.at(-1)!;
+  assert.equal(prompt.sessionId, recoveredLane.leaderSessionId, "the brief reaches the new leader conversation");
+  assert.match(prompt.text, /- No shepherd watcher id\/state was recorded/u);
+  assert.equal(prompt.text.includes("w-old"), false, "the stale watcher is never named in the brief");
 });
 
 test("a leader-raised escalation card that happens to offer force is delivered, not treated as the close guard", async () => {

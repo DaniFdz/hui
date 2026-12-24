@@ -17,13 +17,19 @@
  * gateway-start re-arm switches a dead baseline watcher to the initial-report form and the re-arm after a change
  * wake switches back to the baseline form. `shepherdCommand` builds the `/bin/sh`
  * script that does the waiting: on every poll it asks `gh pr view <url> --json state,mergeable,mergeStateStatus,
- * author,statusCheckRollup,reviews,comments` for the pull request's state, mergeability, checks, reviews and
+ * statusCheckRollup,reviews,comments` for the pull request's state, mergeability, checks, reviews and
  * comments, and `gh api repos/<owner>/<repo>/pulls/<number>/comments?per_page=100 --paginate` for every inline
  * review comment. It
  * exits 0 on `MERGED` and exits 1 on `CLOSED` without merging. A change it detects against the state it last saw –
- * a newly red/failing check, a new review or comment not authored by the pull request's own author login, or a
- * newly reported conflict with the base branch – prints one single-line summary of what changed and exits 3
- * (`SHEPHERD_CHANGE_EXIT`). A fresh process takes the state it first reads as its baseline, so an already-red
+ * a newly red/failing check, a new review or comment whose full raw body does not carry the lane's hidden marker
+ * (`SHEPHERD_BODY_MARKER_PREFIX`, written by the lane's own nodes with `shepherdBodyMarker`), or a newly reported
+ * conflict with the base branch – prints one single-line summary of what changed and exits 3
+ * (`SHEPHERD_CHANGE_EXIT`). Every marked body is ignored by the jq filter before its whitespace is collapsed or it is
+ * truncated, so a marker past the visible 160-character snippet still suppresses it; a review whose state is
+ * `COMMENTED` and whose body is empty or whitespace-only is skipped as GitHub's wrapper around inline comments,
+ * while an empty-body `APPROVED` or `CHANGES_REQUESTED` review still wakes. An unmarked review or comment wakes even
+ * when the pull request's own author posted it, so a node that forgets the marker may wake once; the re-armed
+ * baseline bounds that. A fresh process takes the state it first reads as its baseline, so an already-red
  * check, existing review or comment, or existing conflict never wakes immediately, and a change fires once while the
  * process compares against its last seen state. With `reportInitial: true` the command starts with `seen=1` and
  * empty base lists instead, so its first readable poll reports any of those existing bad states once as a change;
@@ -87,6 +93,17 @@ export const SHEPHERD_UNREADABLE_LIMIT = 5;
  *  red check, a new review or comment, or a merge conflict with the base branch. */
 export const SHEPHERD_CHANGE_EXIT = 3;
 
+/** The hidden marker prefix a lane node puts in every GitHub review, issue comment and thread reply body it posts,
+ *  so the lane's shepherd watcher ignores the lane's own writing as a change. */
+export const SHEPHERD_BODY_MARKER_PREFIX = "<!-- hui-factory-lane:";
+
+/** The hidden marker a lane node appends to its GitHub review, issue comment or thread reply body for `laneId`:
+ *  `<!-- hui-factory-lane: <laneId> -->`. The shepherd command ignores any body whose full raw text contains the
+ *  prefix before collapsing or truncating it. */
+export function shepherdBodyMarker(laneId: string): string {
+  return `${SHEPHERD_BODY_MARKER_PREFIX} ${laneId} -->`;
+}
+
 /** What the shepherd glue refuses as input: anything but an https GitHub pull request URL. */
 export class ShepherdInputError extends Error {
   override name = "ShepherdInputError";
@@ -97,6 +114,13 @@ export { isPullRequestUrl, pullRequestLabel, SHEPHERD_PURPOSE_PREFIX } from "./p
 /** Whether a watcher is a Factory shepherd watcher, by the purpose prefix `ensureShepherdWatcher` writes. */
 export function isShepherdWatcher(watcher: Pick<Watcher, "purpose">): boolean {
   return watcher.purpose.startsWith(SHEPHERD_PURPOSE_PREFIX);
+}
+
+/** The one Factory shepherd watcher a conversation has for `prUrl`, comparing trimmed targets and ignoring every
+ *  non-shepherd watcher, or undefined when none is recorded. Pure: the caller supplies the listed watchers. */
+export function shepherdWatcherOn(watchers: readonly Watcher[], prUrl: string): Watcher | undefined {
+  const target = prUrl.trim();
+  return watchers.find((watcher) => isShepherdWatcher(watcher) && watcher.target.trim() === target);
 }
 
 /** What a settled shepherd watcher means for its lane: exit code 0 is a merge, exit code 1 is a close without
@@ -154,18 +178,27 @@ function messageOf(error: unknown): string {
 export type ShepherdCommandOptions = {
   /** Seconds between two `gh` asks; `SHEPHERD_POLL_SECONDS` when absent. */
   pollSeconds?: number;
-  /** When true, the first readable poll reports already-red checks, non-own-login reviews/comments and existing
+  /** When true, the first readable poll reports already-red checks, unmarked reviews/comments and existing
    *  conflicts once as a change (`SHEPHERD_CHANGE_EXIT`) instead of taking them as the silent baseline. */
   reportInitial?: boolean;
 };
 
-/** The `gh pr view` jq expression: one `S|state|mergeable|mergeStateStatus|authorLogin` line, then only failing
- *  `C|check|conclusion` lines, `R|id|author|state|body` review lines and `M|id|author|body` issue-comment lines.
- *  Every field a summary prints is collapsed to a single line with `|` removed, so no name or body can break the
- *  command's `|`-separated records or its one-line wake. */
-const SHEPHERD_VIEW_JQ = `[ "S|\\(.state // "")|\\(.mergeable // "")|\\(.mergeStateStatus // "")|\\(.author.login // "")", (.statusCheckRollup[]? | select((((.status // "") == "COMPLETED") and (((.conclusion // "") | test("^(SUCCESS|SKIPPED|NEUTRAL)$") | not))) or ((.state // "") == "FAILURE") or ((.state // "") == "ERROR")) | "C|\\((.name // .context // "") | gsub("[|\\r\\n\\t]+"; " "))|\\(.conclusion // .state // "")"), (.reviews[]? | "R|\\(.id // "")|\\(.author.login // .user.login // "")|\\((.state // "") | gsub("[|\\r\\n\\t]+"; " "))|\\((.body // "") | gsub("[|\\r\\n\\t]+"; " ") | .[0:160])"), (.comments[]? | "M|\\(.id // "")|\\(.author.login // .user.login // "")|\\((.body // "") | gsub("[|\\r\\n\\t]+"; " ") | .[0:160])") ] | .[]`;
-/** The `gh api` jq expression for inline review comments: `I|id|author|body` lines, collapsed to one line. */
-const SHEPHERD_INLINE_COMMENTS_JQ = `.[]? | "I|\\(.id // "")|\\(.user.login // .author.login // "")|\\((.body // "") | gsub("[|\\r\\n\\t]+"; " ") | .[0:160])"`;
+/** The jq test that skips a review, issue comment or inline review comment whose full raw body already contains the
+ *  lane marker, applied before whitespace collapsing or the 160-character truncation so a marker past the snippet
+ *  still suppresses it. */
+const SHEPHERD_UNMARKED_BODY_JQ = `(((.body // "") | contains("${SHEPHERD_BODY_MARKER_PREFIX}")) | not)`;
+/** The jq test that skips GitHub's empty `COMMENTED` review wrapper around inline comments, while an empty-body
+ *  `APPROVED` or `CHANGES_REQUESTED` review is still reported. */
+const SHEPHERD_NON_WRAPPER_REVIEW_JQ = `(((.state // "") == "COMMENTED") and (((.body // "") | gsub("[ \\r\\n\\t]+"; "") == "")))`;
+/** The `gh pr view` jq expression: one `S|state|mergeable|mergeStateStatus` line, then only failing
+ *  `C|check|conclusion` lines, unmarked `R|id|author|state|body` review lines and unmarked `M|id|author|body`
+ *  issue-comment lines; an empty or whitespace-only `COMMENTED` review is omitted. The marker check runs on the raw
+ *  body before any field is collapsed to a single line with `|` removed or truncated, so no name or body can break
+ *  the command's `|`-separated records or its one-line wake. */
+const SHEPHERD_VIEW_JQ = `[ "S|\\(.state // "")|\\(.mergeable // "")|\\(.mergeStateStatus // "")", (.statusCheckRollup[]? | select((((.status // "") == "COMPLETED") and (((.conclusion // "") | test("^(SUCCESS|SKIPPED|NEUTRAL)$") | not))) or ((.state // "") == "FAILURE") or ((.state // "") == "ERROR")) | "C|\\((.name // .context // "") | gsub("[|\\r\\n\\t]+"; " "))|\\(.conclusion // .state // "")"), (.reviews[]? | select(${SHEPHERD_UNMARKED_BODY_JQ}) | select((${SHEPHERD_NON_WRAPPER_REVIEW_JQ}) | not) | "R|\\(.id // "")|\\(.author.login // .user.login // "")|\\((.state // "") | gsub("[|\\r\\n\\t]+"; " "))|\\((.body // "") | gsub("[|\\r\\n\\t]+"; " ") | .[0:160])"), (.comments[]? | select(${SHEPHERD_UNMARKED_BODY_JQ}) | "M|\\(.id // "")|\\(.author.login // .user.login // "")|\\((.body // "") | gsub("[|\\r\\n\\t]+"; " ") | .[0:160])") ] | .[]`;
+/** The `gh api` jq expression for inline review comments: unmarked `I|id|author|body` lines, marker checked on the
+ *  full raw body before it is collapsed to one line and clipped. */
+const SHEPHERD_INLINE_COMMENTS_JQ = `.[]? | select(${SHEPHERD_UNMARKED_BODY_JQ}) | "I|\\(.id // "")|\\(.user.login // .author.login // "")|\\((.body // "") | gsub("[|\\r\\n\\t]+"; " ") | .[0:160])"`;
 
 /**
  * The watcher command for one pull request: a `/bin/sh` script that polls `gh` for the pull request's state,
@@ -175,11 +208,13 @@ const SHEPHERD_INLINE_COMMENTS_JQ = `.[]? | "I|\\(.id // "")|\\(.user.login // .
  * watcher by default, while `reportInitial: true` starts with `seen=1` and empty base lists so the first readable
  * poll reports any of those existing bad states as a change instead (and sets the bases and watches normally when
  * none is present). On a later poll, a
- * newly red/failing check, a new review, issue comment or inline review comment not authored by the pull request's
- * own author login, or a newly reported conflict with the base branch (`mergeable` `CONFLICTING` or
- * `mergeStateStatus` `DIRTY`) prints one single-line summary naming what changed and exits 3
- * (`SHEPHERD_CHANGE_EXIT`). It never ends on an answer it cannot read: an unreadable `gh pr view` or inline-comments
- * API answer counts as an outage, and after `SHEPHERD_UNREADABLE_LIMIT` in a row it writes one line to its own
+ * newly red/failing check, a new unmarked review, issue comment or inline review comment (the lane marker is tested
+ * on the full raw body before truncation; an empty or whitespace-only `COMMENTED` review wrapper is ignored, while
+ * an empty-body `APPROVED` or `CHANGES_REQUESTED` review still wakes), or a newly reported conflict with the base
+ * branch (`mergeable` `CONFLICTING` or `mergeStateStatus` `DIRTY`) prints one single-line summary naming what
+ * changed and exits 3 (`SHEPHERD_CHANGE_EXIT`). It never ends on an answer it cannot read: an unreadable `gh pr view`
+ * or inline-comments API answer counts as an outage, and after `SHEPHERD_UNREADABLE_LIMIT` in a row it writes one
+ * line to its own
  * output — the watcher's log — and keeps polling; any complete readable answer resets the count, so a later outage
  * says so once again. The URL must be an https GitHub pull request URL: it is the only caller-supplied value, and
  * it is quoted for the shell as well as validated; the GitHub owner/repository/number borrowed for the API path
@@ -214,7 +249,7 @@ export function shepherdCommand(prUrl: string, options: ShepherdCommandOptions =
     "bm=''",
     "bf=''",
     "while :; do",
-    `v=$(gh pr view ${quoted} --json state,mergeable,mergeStateStatus,author,statusCheckRollup,reviews,comments -q ${quotedViewJq} 2>/dev/null)`,
+    `v=$(gh pr view ${quoted} --json state,mergeable,mergeStateStatus,statusCheckRollup,reviews,comments -q ${quotedViewJq} 2>/dev/null)`,
     "vc=$?",
     "s=$(printf '%s\\n' \"$v\" | sed -n '1p')",
     "ok=0",
@@ -238,7 +273,6 @@ export function shepherdCommand(prUrl: string, options: ShepherdCommandOptions =
     "w=0",
     "mg=$(printf '%s\\n' \"$s\" | cut -d'|' -f3)",
     "ms=$(printf '%s\\n' \"$s\" | cut -d'|' -f4)",
-    "lg=$(printf '%s\\n' \"$s\" | cut -d'|' -f5)",
     "cc=$(printf '%s\\n' \"$v\" | sed -n 's/^C|\\([^|]*\\)|.*/\\1/p')",
     "cr=$(printf '%s\\n' \"$v\" | sed -n 's/^R|\\([^|]*\\)|.*/\\1/p')",
     "cm=$(printf '%s\\n' \"$v\" | sed -n 's/^M|\\([^|]*\\)|.*/M:\\1/p')",
@@ -255,7 +289,7 @@ export function shepherdCommand(prUrl: string, options: ShepherdCommandOptions =
     `sleep ${String(pollSeconds)}`,
     "continue",
     "fi",
-    "chg=$(printf '%s\\n%s\\n' \"$v\" \"$a\" | while IFS='|' read -r t f1 f2 f3 f4; do case \"$t\" in C) [ -z \"$f1\" ] && continue; printf '%s\\n' \"$bc\" | grep -F -x -q -- \"$f1\" || printf 'check red/failing: %s (%s)\\n' \"$f1\" \"$f2\";; R) [ -z \"$f1\" ] && continue; [ \"$f2\" = \"$lg\" ] && continue; printf '%s\\n' \"$br\" | grep -F -x -q -- \"$f1\" || printf 'review by %s (%s): %s\\n' \"$f2\" \"$f3\" \"$f4\";; M) [ -z \"$f1\" ] && continue; [ \"$f2\" = \"$lg\" ] && continue; k=\"M:$f1\"; printf '%s\\n' \"$bm\" | grep -F -x -q -- \"$k\" || printf 'comment by %s: %s\\n' \"$f2\" \"$f3\";; I) [ -z \"$f1\" ] && continue; [ \"$f2\" = \"$lg\" ] && continue; k=\"I:$f1\"; printf '%s\\n' \"$bm\" | grep -F -x -q -- \"$k\" || printf 'inline review comment by %s: %s\\n' \"$f2\" \"$f3\";; esac; done)",
+    "chg=$(printf '%s\\n%s\\n' \"$v\" \"$a\" | while IFS='|' read -r t f1 f2 f3 f4; do case \"$t\" in C) [ -z \"$f1\" ] && continue; printf '%s\\n' \"$bc\" | grep -F -x -q -- \"$f1\" || printf 'check red/failing: %s (%s)\\n' \"$f1\" \"$f2\";; R) [ -z \"$f1\" ] && continue; printf '%s\\n' \"$br\" | grep -F -x -q -- \"$f1\" || printf 'review by %s (%s): %s\\n' \"$f2\" \"$f3\" \"$f4\";; M) [ -z \"$f1\" ] && continue; k=\"M:$f1\"; printf '%s\\n' \"$bm\" | grep -F -x -q -- \"$k\" || printf 'comment by %s: %s\\n' \"$f2\" \"$f3\";; I) [ -z \"$f1\" ] && continue; k=\"I:$f1\"; printf '%s\\n' \"$bm\" | grep -F -x -q -- \"$k\" || printf 'inline review comment by %s: %s\\n' \"$f2\" \"$f3\";; esac; done)",
     "if [ -n \"$cf\" ] && [ -z \"$bf\" ]; then chg=$(printf '%s\\n%s\\n' \"$chg\" \"merge conflict with base (mergeable=$mg mergeStateStatus=$ms)\" | sed '/^$/d'); fi",
     "sum=$(printf '%s\\n' \"$chg\" | sed '/^$/d' | paste -sd ';' - | sed 's/;/; /g')",
     "if [ -n \"$sum\" ]; then",
@@ -346,7 +380,7 @@ export async function ensureShepherdWatcher(input: EnsureShepherdWatcherInput): 
   const command = shepherdCommand(input.prUrl, input.reportInitial === true ? { reportInitial: true } : {});
   const prUrl = input.prUrl.trim();
   const listed = await input.watchers.list(input.sessionId);
-  const existing = listed.find((watcher) => isShepherdWatcher(watcher) && watcher.target === prUrl);
+  const existing = shepherdWatcherOn(listed, prUrl);
   let replacedId: string | undefined;
   if (existing !== undefined && existing.command !== command) {
     if (isCurrentShepherdCommand(prUrl, existing.command)) {

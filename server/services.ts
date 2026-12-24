@@ -138,7 +138,7 @@ import { compileDraftSpec } from "./factory/draft-spec.ts";
 import { FactoryNotFoundError } from "./factory/state-machine.ts";
 import { DEFAULT_ARENA_RUBRIC, createFactoryArena, promptArenaCandidate } from "./factory/arena.ts";
 import type { ArenaCandidateBrief, ArenaCandidateReport, ArenaGitPort } from "./factory/arena.ts";
-import { dismissShepherdWatcher, ensureShepherdWatcher, laneWithPullRequest, onPullRequestClosed, onPullRequestMerged, rearmShepherdWatcherAfterChange, shepherdAttentionOutcome, shepherdSettleOutcome, withdrawStalePullRequestCards, type ShepherdWatcherPort } from "./factory/shepherd.ts";
+import { dismissShepherdWatcher, ensureShepherdWatcher, laneWithPullRequest, onPullRequestClosed, onPullRequestMerged, rearmShepherdWatcherAfterChange, shepherdAttentionOutcome, shepherdSettleOutcome, shepherdWatcherOn, withdrawStalePullRequestCards, type ShepherdWatcherPort } from "./factory/shepherd.ts";
 import { createGitHubPullRequestActions } from "./factory/github-actions.ts";
 import { collectFollowups } from "./factory/followups.ts";
 import type { Watcher } from "./api/watchers.ts";
@@ -1026,6 +1026,10 @@ const factoryShepherd: FactoryShepherdPort = {
       ...(result.action === "replaced" ? { replacedId: result.replacedId } : {}),
       ...(result.action === "left_alone" ? { reason: result.reason } : {}),
     };
+  },
+  watcherOf: async ({ sessionId, prUrl }) => {
+    const watcher = shepherdWatcherOn(await factoryShepherdWatchers.list(sessionId), prUrl);
+    return watcher ? { id: watcher.id, state: watcher.state, target: watcher.target } : undefined;
   },
   merged: ({ laneId }) => settleFactoryMergedLane(laneId),
   dismiss: async ({ lane, sessionId, prUrl }) => {

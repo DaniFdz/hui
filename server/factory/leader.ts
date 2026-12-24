@@ -19,7 +19,11 @@
  * is spent. Alongside those it prints the sections the engine prepared from the ledger and the disk: the lane's
  * earlier settled attempts whose directories still hold files (the failed attempt a loop-back came from first), the
  * notes of the repository's project memory and the follow-ups the operator assigned to this lane. Every one of those
- * is passed in already bounded, so the composer only formats them. A pull request stage that runs again on a lane
+ * is passed in already bounded, so the composer only formats them. Every brief instructs the node to include the
+ * lane's hidden GitHub body marker in every review, issue comment or thread reply it posts. When the caller passes
+ * the gateway-owned shepherd watcher metadata, a `factory-shepherd` brief also carries a section naming that
+ * watcher's id, state and target or saying none is recorded yet and the gateway will arm it, and forbids the node
+ * from listing, starting or re-arming a watcher itself. A pull request stage that runs again on a lane
  * that already recorded a pull request also reads one line naming that pull request URL, so the node updates it on
  * the same branch instead of opening another. `composeLeaderBrief` is the pure builder of the message that carries
  * that brief to the Lane Leader: a
@@ -149,6 +153,9 @@ export type ComposeNodeBriefInput = {
   memory?: { path: string; notes: readonly string[] };
   /** The open follow-ups the operator assigned to this lane, already bounded and clipped. */
   followups?: ReadonlyArray<{ id: string; title: string; problem: string }>;
+  /** The gateway-owned shepherd watcher context for a `factory-shepherd` node: its pull request and, when one is
+   *  recorded, the watcher's id, state and target. The node never lists, starts or re-arms watchers itself. */
+  shepherd?: { prUrl?: string; watcher?: { id: string; state: string; target: string } };
 };
 
 /** The one-line loop-back note a node entered on an arc carries. */
@@ -186,11 +193,15 @@ export function decisionActionLine(action: FactoryBriefDecisionAction): string {
  * and `state.yaml` into, the route it runs on and, on a loop-back, the one line naming where it came back from.
  * Beside those it prints the sections the caller prepared: the follow-ups assigned to the lane, the lane's settled
  * attempts that still hold files on disk (the failed attempt a loop-back came from first) and the repository's
- * project memory notes, labelled as notes from earlier lanes and never as instructions. Every section is omitted
- * when it has nothing to say. An existing pull request URL adds one line naming it so the node updates that pull
- * request instead of opening another. An operator's answer that re-entered the lane adds its section, with one more
- * line saying what the gateway did with the answered option's GitHub action when it named one. Pure: every value is
- * named by the caller.
+ * project memory notes, labelled as notes from earlier lanes and never as instructions; those sections are omitted
+ * when they have nothing to say. Every brief tells the node to put the hidden lane marker in every GitHub review,
+ * issue comment or thread reply body it posts. When the caller passes the gateway-owned shepherd watcher metadata
+ * (`shepherd`: the pull request URL and, when recorded, the watcher's id, state and target), the brief adds a
+ * section naming that watcher or saying none is recorded yet and the gateway will arm it, and forbids the node from
+ * listing, starting or re-arming a watcher itself. An existing pull request URL adds one line naming it so the node
+ * updates that pull request instead of opening another. An operator's answer that re-entered the lane adds its
+ * section, with one more line saying what the gateway did with the answered option's GitHub action when it named
+ * one. Pure: every value is named by the caller.
  */
 export function composeNodeBrief(input: ComposeNodeBriefInput): string {
   const { lane, stage, attempt, skill, reads, route, loopBack, decisionAnswer, earlierAttempts, memory, followups } = input;
@@ -241,6 +252,20 @@ export function composeNodeBrief(input: ComposeNodeBriefInput): string {
       ...memory.notes.map((note) => `- ${note}`),
     );
   }
+  if (input.shepherd !== undefined) {
+    const watcher = input.shepherd.watcher;
+    const prUrl = input.shepherd.prUrl?.trim();
+    const recorded = prUrl !== undefined && prUrl !== "" ? ` for ${prUrl}` : "";
+    lines.push(
+      "",
+      "## Shepherd watcher (gateway-owned)",
+      "The gateway owns and re-arms this lane's shepherd watcher in the Lane Leader's conversation: it arms it when the pull request is recorded, and replaces or re-arms it after a death or one change wake.",
+      watcher !== undefined
+        ? `- Watching ${watcher.target}: watcher ${watcher.id}, state ${watcher.state}.`
+        : `- No shepherd watcher id/state was recorded${recorded} yet; the gateway will arm it when it can.`,
+      "- Do not list watchers, search HUI config for one, or start, restart, stop or dismiss a watcher from this node; the watcher belongs to the Leader conversation.",
+    );
+  }
   lines.push("", "## Node skill", skill.text.trim());
   if (reads.length > 0) {
     lines.push("", "## Read these artifacts first");
@@ -263,6 +288,7 @@ export function composeNodeBrief(input: ComposeNodeBriefInput): string {
     "- Record every check you ran with its command and exit status; a skipped check is recorded as skipped, never as green.",
     "- You do not decide the verdict: the Lane Leader judges your evidence and records advance, loop_back or escalate.",
     "- Work that belongs to a later lane goes in `followups`, not in this lane.",
+    `- Every GitHub review, issue comment or thread reply you post for this lane must include the hidden marker \`<!-- hui-factory-lane: ${lane.id} -->\` in its body; the lane's shepherd watcher ignores marked bodies as the lane's own and wakes on unmarked ones.`,
     "- `state.yaml`'s lists are lists: write `[]` when a list has nothing in it, and `artifacts` and `memory_notes` are lists of strings. `blocked_by` is one line of text naming what blocked you, written only with `status: blocked` and omitted otherwise.",
     "",
     "## Completion contract",

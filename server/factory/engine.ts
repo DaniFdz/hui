@@ -13,7 +13,7 @@
  * the shepherd watcher of every lane still in hand with a recorded pull request through that same idempotent ensure,
  * so an older watcher command is replaced, and asks for the `reportInitial` command variant there so the first
  * reading reports an already-red check, review, comment or conflict nobody handled once instead of passing as a
- * quiet baseline; artifact, advance and change-wake ensures keep the default baseline. An answered decision option that names a GitHub action (`mark-ready` or
+ * quiet baseline; artifact, advance and change-wake ensures keep the default baseline. A `factory-shepherd` stage brief names the lane's pull request and, through the shepherd port's read-only `watcherOf`, the gateway-owned watcher's id, state and target without arming one; it also tells the node never to list, start, re-arm or dismiss a watcher itself. An answered decision option that names a GitHub action (`mark-ready` or
  * `merge`) runs it once on the lane's pull request through the injected GitHub port, after the answer is recorded:
  * what GitHub reports is the answer's `action` and a lane note, and a refused write is reported rather than thrown. A
  * merge the gateway itself performed settles the lane at once through the same guarded merged cleanup the watcher
@@ -79,6 +79,7 @@ import { existingDirectory } from "../git/working-directories.ts";
 import { stagePresentedMedia } from "../agent-tools/presented-media.ts";
 import type { PresentedMedia } from "../agent-tools/presented-media.ts";
 import type { Settings } from "../hui-settings.ts";
+import type { WatcherState } from "../api/watchers.ts";
 import type { runPiUtilityPrompt } from "../runtimes/pi.ts";
 import type { SessionGroupConfig } from "../sessions/sessions.ts";
 import { GROUP_PROJECT_MISSING } from "../sessions/group-session-defaults.ts";
@@ -366,11 +367,16 @@ export type FactoryMergedLaneOutcome =
   | { kind: "refused"; laneId: string; reason: string; decisionId?: string; card?: string }
   | { kind: "skipped"; laneId: string; reason: string };
 
+/** The gateway-owned shepherd watcher a shepherd-stage brief names: its id, state and watched target. */
+export type FactoryShepherdWatcherInfo = { id: string; state: WatcherState; target: string };
+
 /** The shepherd glue the engine ensures a pull request artifact's detached watcher with. */
 export type FactoryShepherdPort = {
   /** Ensure the lane's detached shepherd watcher on its pull request; `reportInitial` asks for the command variant
    *  whose first readable poll reports existing bad state instead of taking it as a silent baseline. */
   ensureWatcher(input: { lane: FactoryLane; sessionId: string; prUrl: string; reportInitial?: boolean }): Promise<FactoryShepherdWatchResult>;
+  /** Read the lane's recorded shepherd watcher of a pull request without arming or changing one, for the brief. */
+  watcherOf?(input: { lane: FactoryLane; sessionId: string; prUrl: string }): Promise<FactoryShepherdWatcherInfo | undefined>;
   /** Settle one lane whose pull request merged through the gateway's guarded close and merged cleanup. */
   merged?(input: { laneId: string }): Promise<FactoryMergedLaneOutcome>;
   /** Stop and dismiss the lane's shepherd watcher once the lane ended. */
@@ -1251,7 +1257,7 @@ export class FactoryEngine {
    * Re-arm the shepherd watcher of every lane still in hand that has a recorded pull request URL. The watcher
    * command can change between releases, and the ensure call is idempotent: a live or settled watcher with a current
    * command is left alone and an older one is replaced. This re-arm passes `reportInitial: true`, so a watcher started
-   * or switched here reads existing red checks, non-own-login reviews/comments and conflicts on its first poll as a
+   * or switched here reads existing red checks, unmarked reviews/comments and conflicts on its first poll as a
    * change wake rather than a quiet baseline, letting a gateway restart surface state nobody handled; a live current
    * watcher stays left alone and keeps its in-memory baseline. A lane that ended (completed, failed or closed) or is
    * queued starts nothing.
@@ -1340,6 +1346,24 @@ export class FactoryEngine {
     // The node skill is resolved after every other read, so its promise is the last thing a brief waits on.
     const skill = await this.#readNodeSkill(stage.skill, lane.repoDir)
       ?? { text: `(the node skill "${stage.skill}" was not found under FACTORY_DIR/pipelines/skills, .hui/factory/skills or the bundled skills)`, path: "(missing)" };
+    let shepherd: { prUrl?: string; watcher?: FactoryShepherdWatcherInfo } | undefined;
+    if (stage.skill === "factory-shepherd") {
+      const prUrl = lanePullRequestUrl(state, lane.id);
+      const shepherdPort = this.#deps.shepherd;
+      const watcherOf = shepherdPort?.watcherOf;
+      let watcher: FactoryShepherdWatcherInfo | undefined;
+      const leaderId = lane.leaderSessionId;
+      if (
+        prUrl !== undefined &&
+        leaderId !== undefined &&
+        shepherdPort !== undefined &&
+        watcherOf !== undefined &&
+        await this.#sessionExists(leaderId)
+      ) {
+        watcher = await watcherOf.call(shepherdPort, { lane, sessionId: leaderId, prUrl }).catch(() => undefined);
+      }
+      shepherd = { ...(prUrl !== undefined ? { prUrl } : {}), ...(watcher !== undefined ? { watcher } : {}) };
+    }
     const brief = composeNodeBrief({
       lane: { id: lane.id, title: lane.title, repoDir: lane.repoDir, cwd: lane.cwd, specPath: laneSpecPath(this.#factoryDir, lane.id) },
       stage,
@@ -1353,6 +1377,7 @@ export class FactoryEngine {
       ...(earlierAttempts !== undefined ? { earlierAttempts } : {}),
       ...(memory !== undefined ? { memory } : {}),
       ...(followups.length > 0 ? { followups } : {}),
+      ...(shepherd !== undefined ? { shepherd } : {}),
     });
     return { brief, ...(route !== undefined ? { route } : {}) };
   }
