@@ -268,7 +268,7 @@ const cases: UseCase[] = [
   {
     id: "FACTORY-022",
     title: "Withdraw a lane's stale merge card when its pull request changes or closes",
-    behaviour: "A lane waiting at shepherd on an open decision card whose options carry `action: \"merge\"` (\"Mark ready and merge\" beside \"Keep the draft\") draws that card in the Control Room's Decisions section. When the pull request later closes or changes and the ledger marks that card `dismissed` and the lane `running` with no `waitingDecisionId`, the card disappears, the Decision Inbox draws its all-clear empty state, and the lane's Agent Lanes row reads `data-status=\"running\"`; nothing scrolls sideways on a phone.",
+    behaviour: "A lane waiting at shepherd on an open decision card whose options carry `action: \"merge\"` (\"Mark ready and merge\" beside \"Keep the draft\") draws that card in the Control Room's Decisions section. When the pull request later closes or changes — including a new unmarked review, issue comment or inline review comment even by the GitHub login that authored the pull request (the lane's own marker-carrying posts are ignored) — and the ledger marks that card `dismissed` and the lane `running` with no `waitingDecisionId`, the card disappears, the Decision Inbox draws its all-clear empty state, and the lane's Agent Lanes row reads `data-status=\"running\"`; nothing scrolls sideways on a phone.",
     spec: ["SPEC.md#behaviour", "docs/api.md#software-factory"],
     surfaces: ["page:factory", "route:GET /__hui/factory/state"],
     web: "required",

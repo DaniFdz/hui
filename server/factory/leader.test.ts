@@ -265,6 +265,67 @@ test("composeNodeBrief names an existing pull request so a second pass updates i
   assert.equal(brief("   ").includes("Existing pull request"), false, "a blank URL names no pull request");
 });
 
+test("composeNodeBrief tells every node to put the lane marker in every GitHub body it posts", () => {
+  const brief = composeNodeBrief({
+    lane: { id: "lane-9", title: "Fix the form", repoDir: "/repo", cwd: "/worktrees/lane-9", specPath: "/spec.md" },
+    stage: { id: "implement", skill: "factory-implement" },
+    attempt: { number: 1, outputDir: attemptOutputDir("/factory", "lane-9", "implement", 1) },
+    skill: { text: "Body.", path: "/skill.md" },
+    reads: [],
+  });
+  assert.ok(brief.includes("<!-- hui-factory-lane: lane-9 -->"));
+  assert.match(brief, /Every GitHub review, issue comment or thread reply you post for this lane must include the hidden marker/u);
+  assert.match(brief, /the lane's shepherd watcher ignores marked bodies as the lane's own and wakes on unmarked ones/u);
+
+  const shepherd = composeNodeBrief({
+    lane: { id: "lane-9", title: "Fix the form", repoDir: "/repo", cwd: "/worktrees/lane-9", specPath: "/spec.md" },
+    stage: { id: "shepherd", skill: "factory-shepherd" },
+    attempt: { number: 1, outputDir: attemptOutputDir("/factory", "lane-9", "shepherd", 1) },
+    skill: { text: "Body.", path: "/skill.md" },
+    reads: [],
+    shepherd: {},
+  });
+  assert.ok(shepherd.includes("<!-- hui-factory-lane: lane-9 -->"), "a shepherd node is told the marker too");
+});
+
+test("composeNodeBrief reports the gateway-owned shepherd watcher, its fallback, and omits the section for other nodes", () => {
+  const base = {
+    lane: { id: "lane-1", title: "Fix the form", repoDir: "/repo", cwd: "/worktrees/lane-1", specPath: "/spec.md" },
+    attempt: { number: 1, outputDir: attemptOutputDir("/factory", "lane-1", "shepherd", 1) },
+    skill: { text: "Body.", path: "/skill.md" },
+    reads: [],
+  };
+  const prUrl = "https://github.com/acme/hui/pull/42";
+  const watching = composeNodeBrief({
+    ...base,
+    stage: { id: "shepherd", skill: "factory-shepherd" },
+    shepherd: { prUrl, watcher: { id: "w-1", state: "running", target: prUrl } },
+  });
+  assert.match(watching, /## Shepherd watcher \(gateway-owned\)/u);
+  assert.match(watching, /The gateway owns and re-arms this lane's shepherd watcher in the Lane Leader's conversation: it arms it when the pull request is recorded, and replaces or re-arms it after a death or one change wake\./u);
+  assert.match(watching, /- Watching https:\/\/github\.com\/acme\/hui\/pull\/42: watcher w-1, state running\./u);
+  assert.match(watching, /- Do not list watchers, search HUI config for one, or start, restart, stop or dismiss a watcher from this node; the watcher belongs to the Leader conversation\./u);
+
+  const fallback = composeNodeBrief({
+    ...base,
+    stage: { id: "shepherd", skill: "factory-shepherd" },
+    shepherd: { prUrl },
+  });
+  assert.match(fallback, /- No shepherd watcher id\/state was recorded for https:\/\/github\.com\/acme\/hui\/pull\/42 yet; the gateway will arm it when it can\./u);
+  assert.equal(fallback.includes("- Watching "), false);
+  assert.equal(fallback.includes("Do not list watchers"), true, "the fallback still forbids handling a watcher from the node");
+
+  const noUrl = composeNodeBrief({ ...base, stage: { id: "shepherd", skill: "factory-shepherd" }, shepherd: {} });
+  assert.match(noUrl, /- No shepherd watcher id\/state was recorded yet; the gateway will arm it when it can\./u);
+
+  const ordinary = composeNodeBrief({
+    ...base,
+    stage: { id: "implement", skill: "factory-implement" },
+    attempt: { number: 1, outputDir: attemptOutputDir("/factory", "lane-1", "implement", 1) },
+  });
+  assert.equal(ordinary.includes("## Shepherd watcher"), false, "a non-shepherd node carries no shepherd-watcher section");
+});
+
 const decisionBrief = (action?: FactoryBriefDecisionAction): string => composeNodeBrief({
   lane: { id: "lane-1", title: "Fix the form", repoDir: "/repo", cwd: "/worktrees/lane-1", specPath: "/spec.md" },
   stage: { id: "implement", skill: "factory-implement" },

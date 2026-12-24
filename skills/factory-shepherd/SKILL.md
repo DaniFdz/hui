@@ -1,6 +1,6 @@
 ---
 name: factory-shepherd
-description: "Carry a Software Factory lane's draft pull request to merged with one detached watcher, doing the mechanical work yourself and handing every judgment to the Leader. Use for a lane's shepherd stage: keep the watcher armed, rebase and retry without asking, answer and resolve the threads whose fix is pushed, and ask for the merge only after the operator has approved the pull request through the card that carries the merge action."
+description: "Carry a Software Factory lane's draft pull request to merged with one detached watcher, doing the mechanical work yourself and handing every judgment to the Leader. Use for a lane's shepherd stage: let the gateway keep the lane's watcher armed and re-arm it, rebase and retry without asking, answer and resolve the threads whose fix is pushed, and ask for the merge only after the operator has approved the pull request through the card that carries the merge action."
 ---
 
 # Factory shepherd
@@ -36,11 +36,21 @@ The verdict is the Leader's, in the lane ledger. Never write one into
 
 ## One watcher per pull request
 
-Watching is a detached HUI watcher, not a polling loop inside this turn:
+The gateway owns this lane's detached shepherd watcher, in the Lane Leader's
+conversation, and keeps it armed; you never arm, re-arm or dismiss one yourself.
 
-- Read the pull request yourself before you arm or reuse the watcher, and whenever
-  the shepherd stage starts (including a loop-back or after a gateway restart):
-  `gh pr view <number> --json
+- The brief names the watcher's id and state and the pull request URL it watches
+  when the gateway has one recorded, or says no watcher is recorded yet and the
+  gateway will arm it when it can. The gateway arms the watcher when the pull
+  request is recorded, replaces a watcher recorded with an old command, and
+  replaces or re-arms the same watcher after a death or one change wake.
+- Do not list watchers, search HUI config for one, or start, restart, stop or
+  dismiss a watcher from this node; the watcher belongs to the Leader
+  conversation. If a watcher seems missing or dead, report that and let the
+  gateway arm it.
+- Read the pull request yourself whenever the shepherd stage starts (including a
+  loop-back or after a gateway restart), and again after every push and every
+  verdict you act on: `gh pr view <number> --json
   state,mergeable,mergeStateStatus,statusCheckRollup,reviews,comments` and
   `gh pr checks <number>`, inspecting the current checks, reviews/comments and
   mergeability. Report a check already red, or an existing review, comment or
@@ -49,49 +59,52 @@ Watching is a detached HUI watcher, not a polling loop inside this turn:
   "watching": a default baseline watcher stays silent about it, while a watcher
   the gateway starts, replaces or re-arms with the initial-report command reports
   it once.
-- Reuse the watcher this lane already has for this pull request, as it is. One
-  pull request never gets a second watcher, and each push wave deserves a re-armed
-  one rather than a second one beside it.
-- If the watcher is dead, re-arm it — same purpose, same target, same command. A
-  watcher that died did not fail the lane; a lane that stopped watching did.
 - Its command no longer ends when checks settle or a review arrives: it ends
   on `MERGED` (exit 0) or `CLOSED` (exit 1), and also exits 3 (`SHEPHERD_CHANGE_EXIT`)
-  with one `change: …` line when it sees a newly red/failing check, a new review
-  or comment (issue or inline review) not authored by the pull request's own
-  author login, or a newly reported conflict with the base (`mergeable`
-  `CONFLICTING` or `mergeStateStatus` `DIRTY`). With the default command a fresh
-  process takes its first readable poll as baseline, so existing red checks,
-  conflicts, reviews and comments do not immediately re-wake it; own-login
-  comments are ignored. Gateway start asks for the initial-report variant when it
-  starts, replaces or re-arms a watcher, so a red check, review, comment or
-  conflict nobody handled wakes the Lane Leader once instead of passing as a quiet
-  baseline; a live current-form watcher is left alone and keeps its in-memory
-  baseline. Still read the pull request yourself after a restart. The gateway
-  re-arms the same watcher after one change wake and wakes the Lane Leader once
-  with what changed — never start a second watcher for that.
+  with one `change: …` line when it sees a newly red/failing check, a new unmarked
+  review or comment (issue or inline review), or a newly reported conflict with the
+  base (`mergeable` `CONFLICTING` or `mergeStateStatus` `DIRTY`). Bodies carrying
+  the hidden lane marker `<!-- hui-factory-lane: <laneId> -->` are ignored as the
+  lane's own; an unmarked body wakes the Leader even when the pull request's own
+  author posted it, so a node that forgot the marker can wake the watcher once and
+  the re-armed baseline bounds it. With the default command a fresh process takes
+  its first readable poll as baseline, so existing red checks, conflicts, reviews
+  and comments do not immediately re-wake it. Gateway start asks for the
+  initial-report variant when it starts, replaces or re-arms a watcher, so a red
+  check, review, comment or conflict nobody handled wakes the Lane Leader once
+  instead of passing as a quiet baseline; a live current-form watcher is left
+  alone and keeps its in-memory baseline. Still read the pull request yourself
+  after a restart. The gateway re-arms the same watcher after one change wake and
+  wakes the Lane Leader once with what changed — never start a second watcher for
+  that.
 - An unreadable `gh` answer is an outage, never the end of the watch: the command
   keeps polling and says so once per outage.
-- End the turn once it is armed, after reading the pull request yourself and
-  reporting anything already red. A watcher that is running is the lane's whole
-  wait.
+- End the turn once you have read the pull request and reported anything already
+  red, naming the watched pull request and the watcher state the brief gave you.
 
 ## Read the forge, not a green list
 
 Read this yourself when the shepherd stage starts, including a loop-back and
-after a gateway restart, before arming or reusing the watcher, and again after
-every push and every verdict you act on: `gh pr view <number> --json
-state,mergeStateStatus,statusCheckRollup` and `gh pr checks <number>`. Report a
-check already red on that first reading (or an existing review, comment or
-conflict) in `report.md` and `state.yaml` and hand it to the Leader instead of
-ending the turn merely watching: a default baseline watcher stays silent about
-it, while a watcher the gateway starts, replaces or re-arms with the
-initial-report command reports it once. A green list with a pending review
-requirement is not mergeable, and a merge command that queued is not merged.
+after a gateway restart, and again after every push and every verdict you act on:
+`gh pr view <number> --json state,mergeStateStatus,statusCheckRollup` and
+`gh pr checks <number>`. Report a check already red on that first reading (or an
+existing review, comment or conflict) in `report.md` and `state.yaml` and hand it
+to the Leader instead of ending the turn merely watching: a default baseline
+watcher stays silent about it, while a watcher the gateway starts, replaces or
+re-arms with the initial-report command reports it once. A green list with a
+pending review requirement is not mergeable, and a merge command that queued is
+not merged.
 
 ## What you do yourself
 
 Mechanical, reversible, and inside the lane's own branch:
 
+- mark every GitHub review, issue comment and inline review comment or thread
+  reply you post for this lane with the hidden marker
+  `<!-- hui-factory-lane: <laneId> -->` in its body; the lane's shepherd watcher
+  treats marked bodies as the lane's own and ignores them, while an unmarked body
+  wakes the Leader (a forgotten marker may wake once, and the re-armed baseline
+  bounds it);
 - rebase onto the current base and push the result, then re-run the checks;
 - retry a check that failed for an infrastructure reason, once, keeping the log;
 - fix a merge conflict that is a rebase artifact rather than a semantic clash;
