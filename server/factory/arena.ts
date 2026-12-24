@@ -3,7 +3,7 @@
  *
  * A leader that judges a design fork real opens an Arena with `factory_escalate { tier: 2 }` and offers the designs
  * it wants compared as the request's options. `createFactoryArena(deps)` answers the `FactoryArenaPort` the engine
- * calls: it cuts one isolated candidate checkout per candidate off the lane's own HEAD commit — under the lane's
+ * calls: it cuts one isolated candidate checkout at a time off the lane's own HEAD commit — under the lane's
  * repository, on a `factory-arena/` branch, never the shared checkout — briefs every candidate with the same brief
  * and a rubric of three to six gradeable criteria the candidates do not see, runs each candidate through the
  * injected `runCandidate`, scores the reports per criterion and settles one of three ways:
@@ -17,16 +17,34 @@
  *   Inbox option already holds — a metrics table of the per-criterion scores, `diffSize`, `openRisk`, the
  *   comparison's `artifactIds` and a self-contained, fully escaped `previewHtml` (candidate text is never trusted as
  *   HTML) — for the engine to raise as the tier-3 card;
- * - an **error** (no lane checkout, an unknown lane, fewer than two options, a candidate that could not run or whose
- *   work could not be committed, a winner whose diff changed nothing, an apply that failed) is returned as
- *   `{ kind: "error" }` so the engine falls back to its tier-3 card carrying the escalation content verbatim.
+ * - an **error** (no lane checkout, an unknown lane, fewer than two options, zero candidates that could finish, a
+ *   candidate whose work could not be committed, a winner whose diff changed nothing, or an apply that failed) is
+ *   returned as `{ kind: "error" }` so the engine falls back to its tier-3 card carrying the escalation content
+ *   verbatim.
+ *
+ * A candidate that fails to run is retried in a fresh checkout cut from the same base, at most
+ * `ARENA_CANDIDATE_MAX_RETRIES` times (three attempts in all), while a finished candidate is never rerun and a
+ * timeout is never retried. The lane is read again before every side effect that follows a candidate's run — before
+ * every retry, before cutting each further candidate's checkout, and once after the last candidate has run or failed
+ * before anything is compared, recorded or landed: a lane that is missing, not `running`, or on a different stage
+ * stops the Arena there, returns an error, removes its checkouts and lands and records nothing; the engine reads the
+ * lane again after the Arena returns and refuses such a lane with `stale_stage` instead of raising a card. Only
+ * finished candidates are compared: a sole finished candidate lands as the winner with a reason naming
+ * why the others could not run (their attempt count and final error), more finished candidates compare with the
+ * failed candidates' summary appended to the winner or split reason, and none finished is an error naming each
+ * candidate's reason. Each failed retry checkout is removed before its replacement is cut; one that cannot be removed
+ * stays for the final cleanup.
  *
  * This module also owns `promptArenaCandidate`: waiting for one candidate conversation's turn to settle and
- * classifying how it ended (its assistant answer, or the runtime, timeout or failure reason that ended it).
+ * classifying how it ended (its assistant answer, or the runtime, timeout or failure reason that ended it), with a
+ * timeout rejected as `ArenaCandidateTimeoutError`. The `factory-arena/` branch prefix and the pure tie between a
+ * candidate branch and the lane whose candidate cut it live in `worktrees.ts`; this module re-exports them and uses
+ * the prefix for its candidate checkouts.
  *
- * Every candidate checkout is removed again and its candidate branch deleted as soon as the Arena settles, whether
- * it chose a winner, split or failed. Cleanup never decides an outcome: a checkout that cannot be removed is kept in
- * this arena's registry for `closeArena(laneId)` to retry and a lane note names the failure. Nothing here spawns an
+ * Every candidate checkout is removed and its candidate branch deleted before a retry replaces it and again as soon
+ * as the Arena settles, whether it chose a winner, split or failed. Cleanup never decides an outcome: a checkout
+ * that cannot be removed is kept in this arena's registry for `closeArena(laneId)` to retry and a lane note names
+ * the failure. Nothing here spawns an
  * agent, runs git or writes the store directly: the lane reader, worktree port, git port, candidate runner and
  * artifact recorder all arrive through `FactoryArenaDeps`, so unit tests drive the whole Arena with fakes.
  */
@@ -35,6 +53,8 @@ import type { SessionStatus } from "../api/sessions.ts";
 import type { SessionStreamMessage } from "../sessions/live-sessions.ts";
 import type { TranscriptEntry } from "../runtimes/types.ts";
 import { classifySubagentEnd } from "../agent-tools/subagent-completion.ts";
+import { FACTORY_ARENA_BRANCH_PREFIX } from "./worktrees.ts";
+export { arenaBranchBelongsToLane, arenaBranchLaneId, FACTORY_ARENA_BRANCH_PREFIX } from "./worktrees.ts";
 import {
   FACTORY_ARTIFACT_CONTENT_LIMIT,
   FACTORY_DECISION_OPTION_ARTIFACT_ID_LIMIT,
@@ -48,9 +68,8 @@ import {
 } from "./state-machine.ts";
 import type { FactoryArtifact, FactoryDecisionOption, FactoryLane, RecordArtifactInput } from "./state-machine.ts";
 
-/** The branch prefix every candidate checkout gets. Distinct from `factory/`, so a candidate never collides with a
- * lane's own branch and the two are told apart at a glance. */
-export const FACTORY_ARENA_BRANCH_PREFIX = "factory-arena/";
+/** How many fresh checkouts a failed candidate gets after its first attempt: at most three attempts in all. */
+export const ARENA_CANDIDATE_MAX_RETRIES = 2;
 /** An Arena compares at least two candidates; a request with fewer options is refused back to the tier-3 card. */
 export const FACTORY_ARENA_CANDIDATE_MIN = 2;
 /** At most four candidate checkouts: a stage's `fanout` is a hint, and a checkout per candidate is not free. */
@@ -190,10 +209,18 @@ export type ArenaCandidateSession = {
   transcript(id: string): readonly TranscriptEntry[];
 };
 
+/** Rejects when an Arena candidate's conversation does not settle before its timeout; the Arena never retries it. */
+export class ArenaCandidateTimeoutError extends Error {
+  override name = "ArenaCandidateTimeoutError";
+  constructor(message = "The Arena candidate did not finish in time.") {
+    super(message);
+  }
+}
+
 /**
  * Prompt a candidate conversation with its brief and wait for the settle that ends the turn; answers its final
- * assistant text. A runtime failure, a closed runtime, a timeout or a run that ended failed (an error entry after the
- * last answer, or no answer at all) rejects with the reason, so the Arena falls back to its tier-3 card.
+ * assistant text. A runtime failure, a closed runtime, a timeout (`ArenaCandidateTimeoutError`) or a run that ended
+ * failed (an error entry after the last answer, or no answer at all) rejects with the reason.
  */
 export async function promptArenaCandidate(
   sessions: ArenaCandidateSession,
@@ -217,7 +244,7 @@ export async function promptArenaCandidate(
     else if (message.kind === "status" && message.status === "error") fail(new Error("The Arena candidate's runtime failed."));
     else if (message.kind === "closed") fail(new Error("The Arena candidate's runtime exited."));
   });
-  const timer = setTimeout(() => fail(new Error("The Arena candidate did not finish in time.")), timeoutMs);
+  const timer = setTimeout(() => fail(new ArenaCandidateTimeoutError("The Arena candidate did not finish in time.")), timeoutMs);
   timer.unref();
   try {
     const status = sessions.status(sessionId);
@@ -257,6 +284,12 @@ function clip(value: string, max: number): string {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Key one candidate record in the arena's registry by its checkout identity: a retry reuses the candidate id, so a
+ *  record is told apart by where its checkout is and the branch it is on. */
+function candidateKey(record: ArenaCandidateRecord): string {
+  return `${record.repository}\u0000${record.path}\u0000${record.branch}`;
 }
 
 /** Escape a text for a self-contained HTML fragment: candidate prose is never trusted as markup. */
@@ -647,76 +680,142 @@ class GatewayArena implements FactoryArena {
     return { laneCwd: worktree.path, rubric, count, base: base.trim() };
   }
 
-  /** Cut one isolated checkout per candidate off the lane's HEAD, on a `factory-arena/` branch. */
-  async #cut(request: FactoryArenaRequest, count: number, base: string, laneCwd: string, created: ArenaCandidateRecord[]): Promise<void> {
-    for (let index = 0; index < count; index += 1) {
-      const ordinal = index + 1;
-      const option = request.options[index % request.options.length]!;
-      const candidateId = `c${String(ordinal)}`;
-      const cut = await this.#deps.worktrees.create({
-        repository: laneCwd,
-        title: `${request.laneId} arena ${request.stageId} ${candidateId}`,
-        baseRef: base,
-        branchPrefix: FACTORY_ARENA_BRANCH_PREFIX,
-      });
-      const record: ArenaCandidateRecord = {
-        id: candidateId,
-        path: cut.path,
-        cwd: cut.cwd,
-        branch: cut.branch,
-        base,
-        optionId: option.id,
-        repository: cut.repository,
-      };
-      created.push(record);
-      this.#remember(request.laneId, [record]);
-    }
+  /** Cut one isolated checkout for one candidate attempt off the lane's HEAD, on a `factory-arena/` branch. */
+  async #cutCandidate(
+    request: FactoryArenaRequest,
+    candidateId: string,
+    optionId: string,
+    base: string,
+    laneCwd: string,
+    created: ArenaCandidateRecord[],
+  ): Promise<ArenaCandidateRecord> {
+    const cut = await this.#deps.worktrees.create({
+      repository: laneCwd,
+      title: `${request.laneId} arena ${request.stageId} ${candidateId}`,
+      baseRef: base,
+      branchPrefix: FACTORY_ARENA_BRANCH_PREFIX,
+    });
+    const record: ArenaCandidateRecord = {
+      id: candidateId,
+      path: cut.path,
+      cwd: cut.cwd,
+      branch: cut.branch,
+      base,
+      optionId,
+      repository: cut.repository,
+    };
+    created.push(record);
+    this.#remember(request.laneId, [record]);
+    return record;
+  }
+
+  /**
+   * Read the lane again before any side effect that follows a candidate's run. Answers the Arena error to return
+   * when the lane is missing, not `running` or on another stage, naming in `because` what was therefore not done;
+   * `undefined` while the stage still runs.
+   */
+  async #stageLeftError(request: FactoryArenaRequest, because: string): Promise<{ kind: "error"; message: string } | undefined> {
+    const laneNow = await this.#deps.readLane(request.laneId);
+    if (laneNow !== undefined && laneNow.status === "running" && laneNow.currentStageId === request.stageId) return undefined;
+    const reason = laneNow === undefined
+      ? "the lane no longer exists"
+      : laneNow.status !== "running"
+        ? `the lane is ${laneNow.status}`
+        : `the lane is on stage "${laneNow.currentStageId ?? "none"}"`;
+    return { kind: "error", message: `Lane ${request.laneId} is no longer running stage "${request.stageId}" (${reason}), ${because}.` };
   }
 
   async #run(request: FactoryArenaRequest, created: ArenaCandidateRecord[]): Promise<FactoryArenaResult> {
     const { laneCwd, rubric, count, base } = await this.#setup(request);
-    await this.#cut(request, count, base, laneCwd, created);
-    const entries: Array<{ candidate: ArenaCandidate; label?: string; report: ArenaCandidateReport | undefined }> = [];
-    for (const record of created) {
-      const option = request.options.find((each) => each.id === record.optionId);
-      const { repository: _repository, ...candidate } = record;
-      const brief = arenaBrief({
-        laneId: request.laneId,
-        stageId: request.stageId,
-        candidate,
-        request,
-        ...(option !== undefined ? { option } : {}),
-        criteriaCount: rubric.length,
-      });
-      let report: ArenaCandidateReport;
-      try {
-        report = await this.#deps.runCandidate({
+    const entries: Array<{ candidate: ArenaCandidate; label?: string; report: ArenaCandidateReport }> = [];
+    const failures: Array<{ id: string; attempts: number; error: string }> = [];
+    for (let index = 0; index < count; index += 1) {
+      const candidateId = `c${String(index + 1)}`;
+      const option = request.options[index % request.options.length]!;
+      // No extra read before the first candidate: setup just read the lane. Before every later candidate the lane is
+      // read again, so a lane that left the stage cuts no further checkout and settles nothing.
+      if (index > 0) {
+        const stopped = await this.#stageLeftError(request, `so candidate ${candidateId} was not started`);
+        if (stopped !== undefined) return stopped;
+      }
+      let attempts = 0;
+      let lastError: string | undefined;
+      let finished = false;
+      for (let attempt = 0; attempt <= ARENA_CANDIDATE_MAX_RETRIES; attempt += 1) {
+        const record = await this.#cutCandidate(request, candidateId, option.id, base, laneCwd, created);
+        const { repository: _repository, ...candidate } = record;
+        const brief = arenaBrief({
           laneId: request.laneId,
           stageId: request.stageId,
           candidate,
-          brief,
-          ...(option !== undefined ? { option } : {}),
           request,
+          option,
+          criteriaCount: rubric.length,
         });
-      } catch (error) {
-        // An incomplete comparison is not a comparison: fall back to the tier-3 card with the reason.
-        return { kind: "error", message: `Candidate ${record.id} could not run: ${messageOf(error)}` };
+        attempts = attempt + 1;
+        let report: ArenaCandidateReport;
+        try {
+          report = await this.#deps.runCandidate({
+            laneId: request.laneId,
+            stageId: request.stageId,
+            candidate,
+            brief,
+            option,
+            request,
+          });
+        } catch (error) {
+          lastError = messageOf(error);
+          const timedOut = error instanceof ArenaCandidateTimeoutError;
+          if (!timedOut && attempt < ARENA_CANDIDATE_MAX_RETRIES) {
+            // Before every retry, read the lane again: a paused, closed, moved or missing lane starts no retry and no
+            // further candidate work, lands nothing and records nothing.
+            const stopped = await this.#stageLeftError(request, `so candidate ${candidateId} was not retried`);
+            if (stopped !== undefined) return stopped;
+            // Discard the failed checkout before cutting its replacement from the same base; one that cannot be
+            // removed stays in the list for the final cleanup.
+            const discarded = await this.#remove(request.laneId, [record]);
+            if (discarded.errors.length === 0) {
+              const at = created.indexOf(record);
+              if (at >= 0) created.splice(at, 1);
+            }
+            continue;
+          }
+          break;
+        }
+        // Commit the candidate's own work before comparing, so a candidate that did not commit is not lost.
+        const committed = await this.#deps.git.commitAll(
+          candidate.cwd,
+          clip(`factory: lane ${request.laneId} arena ${request.stageId} candidate ${candidate.id}`, ARENA_COMMIT_MESSAGE_LIMIT),
+        ).catch((error: unknown) => ({ error: messageOf(error) }));
+        if (committed.error !== undefined) {
+          return { kind: "error", message: `Candidate ${record.id}'s work could not be committed: ${committed.error}` };
+        }
+        entries.push({
+          candidate,
+          ...(option.label !== undefined ? { label: option.label } : {}),
+          report,
+        });
+        finished = true;
+        break;
       }
-      // Commit the candidate's own work before comparing, so a candidate that did not commit is not lost.
-      const committed = await this.#deps.git.commitAll(
-        candidate.cwd,
-        clip(`factory: lane ${request.laneId} arena ${request.stageId} candidate ${candidate.id}`, ARENA_COMMIT_MESSAGE_LIMIT),
-      ).catch((error: unknown) => ({ error: messageOf(error) }));
-      if (committed.error !== undefined) {
-        return { kind: "error", message: `Candidate ${record.id}'s work could not be committed: ${committed.error}` };
-      }
-      entries.push({
-        candidate,
-        ...(option?.label !== undefined ? { label: option.label } : {}),
-        report,
-      });
+      if (!finished) failures.push({ id: candidateId, attempts, error: lastError ?? "unknown error" });
+    }
+    // Once every candidate has run or failed, the lane is read once more before anything is compared, recorded or
+    // landed: a lane that left the stage while the last candidate ran settles nothing and records nothing.
+    const settledLeft = await this.#stageLeftError(request, "so the Arena settled nothing");
+    if (settledLeft !== undefined) return settledLeft;
+    const failureNote = (failure: { id: string; attempts: number; error: string }): string =>
+      `Candidate ${failure.id} could not run after ${failure.attempts} ${failure.attempts === 1 ? "attempt" : "attempts"}: ${failure.error}`;
+    if (entries.length === 0) {
+      return { kind: "error", message: `No Arena candidate could run: ${failures.map(failureNote).join("; ")}` };
     }
     const comparison = compareArenaCandidates(rubric, entries);
+    if (failures.length > 0) {
+      const failed = `${failures.map(failureNote).join("; ")}.`;
+      comparison.reason = entries.length === 1
+        ? `Candidate ${entries[0]!.candidate.id} was the only candidate that finished, so it is the winner; ${failed}`
+        : `${comparison.reason} ${failed}`;
+    }
     if (comparison.kind === "winner") {
       const winner = comparison.candidates.find((each) => each.candidate.id === comparison.winnerId)!;
       let landed: { changed: boolean };
@@ -774,12 +873,19 @@ class GatewayArena implements FactoryArena {
     });
   }
 
-  /** Remember the given candidates as outstanding for the lane. */
+  /** Remember the given candidates as outstanding for the lane. A retry reuses a candidate id, so checkouts are
+   * keyed by their repository, path and branch rather than by id. */
   #remember(laneId: string, records: readonly ArenaCandidateRecord[]): void {
     if (records.length === 0) return;
     const current = this.#candidates.get(laneId) ?? [];
-    const known = new Set(current.map((each) => each.id));
-    for (const record of records) if (!known.has(record.id)) current.push(record);
+    const known = new Set(current.map(candidateKey));
+    for (const record of records) {
+      const each = candidateKey(record);
+      if (!known.has(each)) {
+        current.push(record);
+        known.add(each);
+      }
+    }
     this.#candidates.set(laneId, current);
   }
 
@@ -791,7 +897,7 @@ class GatewayArena implements FactoryArena {
   async #remove(laneId: string, records: readonly ArenaCandidateRecord[]): Promise<ArenaCleanupOutcome> {
     const errors: string[] = [];
     let removed = 0;
-    const outstanding: ArenaCandidateRecord[] = [];
+    const gone: ArenaCandidateRecord[] = [];
     for (const record of records) {
       try {
         const result = await this.#deps.worktrees.remove({
@@ -802,22 +908,26 @@ class GatewayArena implements FactoryArena {
         });
         if (result.removed) {
           removed += 1;
+          gone.push(record);
           continue;
         }
         const reason = result.error ?? (result.risks.length > 0 ? `risks ${result.risks.join(", ")}` : "nothing was removed");
         errors.push(`${record.branch}: ${reason}`);
-        outstanding.push(record);
       } catch (error) {
         // A checkout that is already gone is what a retried cleanup finds: that is not a failure.
         if ((error as { code?: unknown }).code === "ENOENT") {
           removed += 1;
+          gone.push(record);
           continue;
         }
         errors.push(`${record.branch}: ${messageOf(error)}`);
-        outstanding.push(record);
       }
     }
-    const remaining = (this.#candidates.get(laneId) ?? []).filter((each) => outstanding.some((record) => record.id === each.id));
+    // Only the checkouts this call actually removed leave the registry: a record that could not be removed stays for
+    // a later `closeArena`, and every record this call never touched — an earlier finished candidate while a retry
+    // discards its own failed checkout — stays tracked.
+    const removedKeys = new Set(gone.map(candidateKey));
+    const remaining = (this.#candidates.get(laneId) ?? []).filter((each) => !removedKeys.has(candidateKey(each)));
     if (remaining.length === 0) this.#candidates.delete(laneId);
     else this.#candidates.set(laneId, remaining);
     return { removed, errors };

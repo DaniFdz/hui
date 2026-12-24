@@ -42,6 +42,7 @@ import { stagePresentedMedia, type PresentedMedia } from "../agent-tools/present
 import { collectFollowups } from "./followups.ts";
 import type { TaskSuggestion } from "../api/task-suggestions.ts";
 import { GROUP_PROJECT_MISSING } from "../sessions/group-session-defaults.ts";
+import { worktreeSlug } from "../git/branch-names.ts";
 import { SessionBusyError } from "../sessions/live-sessions.ts";
 import type { FactoryLane } from "./state-machine.ts";
 import { FactoryValidationError, FACTORY_TITLE_LIMIT } from "./state-machine.ts";
@@ -67,6 +68,8 @@ type SetupOptions = {
   workers?: FactoryWorkerView[];
   groups?: SessionGroupConfig[];
   arena?: FactoryArenaPort;
+  /** The worktree inventory recovery reads for leftover Arena candidate checkouts. */
+  worktreeInventory?: () => Promise<readonly { repository: string; path: string; branch: string }[]>;
   shepherd?: FactoryShepherdPort;
   /** A real GitHub port for a test that wants one; the default answers what `gh` is told to and records every call. */
   github?: FactoryGitHubPort;
@@ -315,6 +318,7 @@ async function setup(options: SetupOptions = {}) {
     },
     readSessionGroups: async () => options.groups ?? [],
     ...(options.arena !== undefined ? { arena: options.arena } : { arena: arenaPort }),
+    ...(options.worktreeInventory !== undefined ? { worktreeInventory: options.worktreeInventory } : {}),
     ...(options.shepherd !== undefined ? { shepherd: options.shepherd } : { shepherd: shepherdPort }),
     ...(options.github !== undefined ? { github: options.github } : { github: githubPort }),
     followups: followupPort,
@@ -2617,6 +2621,45 @@ test("factory_escalate tier 2 uses the Arena port for a winner, a split card, an
   assert.match(h.arenaCalls[0]!.recommendation, /Shape A/u);
 });
 
+test("factory_escalate refuses stale_stage and records nothing when the lane leaves the stage while the Arena runs", async () => {
+  for (const outcome of [
+    { kind: "error" as const, message: "the arena provider failed after the pause" },
+    { kind: "winner" as const, optionId: "a", reason: "Shape A was smaller." },
+  ]) {
+    let harness: Harness | undefined;
+    const h = await setup({
+      arena: {
+        run: async (request) => {
+          await harness!.engine.pauseLane(request.laneId);
+          return outcome;
+        },
+      },
+    });
+    harness = h;
+    const lane = await startLane(h, { worktree: false });
+    const before = await h.store.read();
+    const result = await h.engine.escalate(leaderOf(lane), {
+      lane: lane.id,
+      stage: "plan",
+      tier: 2,
+      title: "Two shapes",
+      question: "Which shape?",
+      whatChanged: "What changed.",
+      whyBlocked: "Why blocked.",
+      recommendation: "Shape A is simpler.",
+      options: [{ id: "a", label: "Shape A", recommended: true }, { id: "b", label: "Shape B" }],
+    });
+    assert.equal(result.ok, false, outcome.kind);
+    assert.equal(result.code, "stale_stage", outcome.kind);
+    assert.match(result.error ?? "", /no longer running stage "plan"/u);
+    const after = await h.store.read();
+    assert.equal(after.lanes[0]!.status, "paused");
+    assert.equal(after.decisions.length, before.decisions.length, `${outcome.kind}: no card is raised`);
+    assert.equal(after.artifacts.length, before.artifacts.length, `${outcome.kind}: no winner or comparison note is recorded`);
+    assert.equal(after.artifacts.some((artifact) => artifact.label.includes("Arena")), false);
+  }
+});
+
 test("a tier-2 Arena winner re-enters a busy leader and reports its brief as queued", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: false });
@@ -3292,6 +3335,78 @@ test("recovery skips a leader whose own interrupted run resumes, and resume repl
   assert.equal(resumedPrompt.sessionId, resumed.leaderSessionId);
   assert.match(resumedPrompt.text, /stage "plan", attempt 1/u);
   assert.equal(h.prompts.slice(resumePromptsBefore).some((each) => each.sessionId === staleLeader), false);
+});
+
+test("recovery removes leftover Arena candidate checkouts tied to a lane in the ledger and touches nothing else", async () => {
+  let rows: Array<{ repository: string; path: string; branch: string }> = [];
+  let inventoryCalls = 0;
+  let inventoryError: Error | undefined;
+  const h = await setup({
+    worktreeInventory: async () => {
+      inventoryCalls += 1;
+      if (inventoryError !== undefined) throw inventoryError;
+      return rows;
+    },
+  });
+  const running = await startLane(h, { worktree: false });
+  const paused = await startLane(h, { worktree: false });
+  await h.engine.pauseLane(paused.id);
+  const closed = await startLane(h, { worktree: false });
+  const closedResult = await h.engine.closeLane(closed.id);
+  assert.equal(closedResult.kind, "closed");
+
+  const branchFor = (laneId: string, suffix = "implement-c1"): string =>
+    `factory-arena/${worktreeSlug(`${laneId} arena`)}-${suffix}`;
+  const targets = [
+    { repository: h.repoDir, path: "/tmp/arena/running-c1", branch: branchFor(running.id) },
+    { repository: h.repoDir, path: "/tmp/arena/paused-c2", branch: branchFor(paused.id, "implement-c2-2") },
+    { repository: h.repoDir, path: "/tmp/arena/closed-c1", branch: branchFor(closed.id) },
+  ];
+  rows = [
+    ...targets,
+    // Another lane not in the ledger: its marker ties to no lane stored here.
+    { repository: h.repoDir, path: "/tmp/arena/foreign-c1", branch: branchFor("lane-not-in-ledger") },
+    // A lane's own branch and an Arena branch no lane marker ties.
+    { repository: h.repoDir, path: "/tmp/arena/lane-worktree", branch: `factory/${worktreeSlug(`${running.id} arena`)}-implement-c1` },
+    { repository: h.repoDir, path: "/tmp/arena/untied", branch: "factory-arena/someone-elses-worktree" },
+  ];
+  const targetPaths = targets.map((row) => row.path).sort();
+  const targetBranchOf = new Map(targets.map((row) => [row.path, row.branch]));
+  const assertTargetsRemoved = (removals: typeof h.removed, label: string): void => {
+    assert.deepEqual(removals.map((row) => row.path).sort(), targetPaths, label);
+    for (const removal of removals) {
+      assert.equal(removal.force, true, `${label}: a leftover Arena checkout is removed with force`);
+      assert.equal(removal.repository, h.repoDir, `${label}: the row's own repository is removed from`);
+      assert.equal(removal.branch, targetBranchOf.get(removal.path), `${label}: the row's own branch is deleted`);
+    }
+  };
+
+  // An inventory that cannot be read never fails recovery and leaves the sweep retryable.
+  inventoryError = new Error("worktree inventory is locked");
+  const first = await h.engine.recover();
+  assert.deepEqual(first.map((outcome) => [outcome.laneId, outcome.action]), [[running.id, "re-entered"]]);
+  assert.equal(inventoryCalls, 1);
+  assert.equal(h.removed.length, 0, "an unreadable inventory removes nothing");
+
+  // A failed removal never fails recovery either; only tied rows are attempted and the sweep stays retryable.
+  inventoryError = undefined;
+  h.worktrees.setRemoveError(new Error("git locked"));
+  const second = await h.engine.recover();
+  assert.deepEqual(second, [], "a lane recovery already re-entered is not entered twice");
+  assert.equal(inventoryCalls, 2, "the next recovery reads the inventory again");
+  assertTargetsRemoved(h.removed, "failed sweep");
+
+  h.worktrees.setRemoveError(undefined);
+  const beforeRetry = h.removed.length;
+  await h.engine.recover();
+  assert.equal(inventoryCalls, 3, "a failed sweep is retried by the next recovery");
+  const retried = h.removed.slice(beforeRetry);
+  assertTargetsRemoved(retried, "retried sweep");
+
+  const beforeIdle = h.removed.length;
+  await h.engine.recover();
+  assert.equal(inventoryCalls, 3, "the sweep runs once per engine lifecycle once it succeeds");
+  assert.equal(h.removed.length, beforeIdle);
 });
 
 test("answering the card a lane waits on resumes it, while a paused lane stays paused", async () => {
