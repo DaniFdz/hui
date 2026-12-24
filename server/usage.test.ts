@@ -33,7 +33,8 @@ const { durableContext, durableHost, DURABLE_DIR } = await import("./runtimes/du
 const { recordUsage } = await import(new URL("./harness/usage.js", import.meta.resolve("@earendil-works/pi-durable")).href) as {
   recordUsage(tx: unknown, conversationId: unknown, bucket: "models" | "tools", key: string, usage: unknown): Promise<void>;
 };
-const { scanUsage, sliceUsage, usageQuery } = await import("./usage.ts");
+const { scanUsage, SessionSpendReader, sessionSpendOf, sliceUsage, usageQuery } = await import("./usage.ts");
+const { mergeLaneCost, rollUpLaneCosts } = await import("./factory/cost.ts");
 
 const readUsageReport = async (sessions: readonly SessionRecord[], query: ReturnType<typeof usageQuery>) => sliceUsage(await scanUsage(sessions, query.timeZone), query);
 
@@ -363,6 +364,301 @@ test("a ledger snapshot excludes concurrent replies, retains cost-only spend and
   const refreshed = await readUsageReport(sessions, query);
   assert.equal(refreshed.sessions[0]?.metrics.totalTokens, 110, "the next report includes the concurrent reply");
   assert.deepEqual(refreshed.unplacedSpend, { totalTokens: 0, costUsd: 0.25 }, "ordinary reply spend never leaks into the remainder");
+});
+
+test("session spend counts recorded, reported and unpriced sessions the way an all-time Usage report does", async () => {
+  const reportEntry = (usd: number, asOf: number) => ({ kind: "hui.pi-entry", data: { customType: "hui.session-cost", data: { usd, source: "Billing", asOf } } });
+  const ids = await harness.commit(async (tx) => {
+    const recorded = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    await tx.appendEntry(recorded, { kind: AssistantEntry.kind, model: [assistant(T1, priced(10, 5, 20, 0.5)) as never] });
+    await tx.appendEntry(recorded, { kind: AssistantEntry.kind, model: [assistant(T2, priced(4, 1, 10, 0.25)) as never] });
+    const reported = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    await tx.appendEntry(reported, { kind: AssistantEntry.kind, model: [assistant(T1, priced(10, 5, 15, 1.5)) as never] });
+    await tx.appendEntry(reported, reportEntry(12, T3));
+    const zero = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    await tx.appendEntry(zero, { kind: AssistantEntry.kind, model: [assistant(T1, priced(4, 1, 5, 0.5)) as never] });
+    await tx.appendEntry(zero, reportEntry(0, T3));
+    const unpricedId = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    await tx.appendEntry(unpricedId, { kind: AssistantEntry.kind, model: [assistant(T1, unpriced(4, 0, 4)) as never] });
+    const quiet = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    return { recorded, reported, zero, unpriced: unpricedId, quiet };
+  }, durableContext);
+  const sessions = [
+    record("recorded", `durable:${ids.recorded}`, "2026-01-01T00:00:00.000Z"),
+    record("reported", `durable:${ids.reported}`, "2026-01-02T00:00:00.000Z"),
+    record("zero", `durable:${ids.zero}`, "2026-01-03T00:00:00.000Z"),
+    record("unpriced", `durable:${ids.unpriced}`, "2026-01-04T00:00:00.000Z"),
+    record("quiet", `durable:${ids.quiet}`, "2026-01-05T00:00:00.000Z"),
+  ];
+  const scan = await scanUsage(sessions, "UTC");
+  const report = sliceUsage(scan, usageQuery(new URLSearchParams({ timeZone: "UTC" })));
+  const byId = new Map(report.sessions.map((row) => [row.id, row]));
+  assert.deepEqual(sessionSpendOf(scan, "recorded"), { tokens: 30, costUsd: 0.75 });
+  assert.deepEqual(sessionSpendOf(scan, "recorded"), {
+    tokens: byId.get("recorded")!.metrics.totalTokens,
+    costUsd: byId.get("recorded")!.metrics.costUsd!,
+  }, "the same numbers an all-time Usage report counts");
+  assert.deepEqual(sessionSpendOf(scan, "reported"), { tokens: 15, costUsd: 12 }, "the reported whole-session cost replaces the recorded prices");
+  assert.deepEqual(sessionSpendOf(scan, "zero"), { tokens: 5, costUsd: 0 }, "a reported zero stays zero");
+  assert.deepEqual(sessionSpendOf(scan, "unpriced"), { tokens: 4 }, "an unpriced session has tokens and no cost");
+  assert.equal(sessionSpendOf(scan, "unpriced")?.costUsd, undefined);
+  assert.equal(byId.get("unpriced")?.metrics.costUsd, null);
+  assert.equal(sessionSpendOf(scan, "quiet"), undefined, "a session with no day buckets has no spend to report");
+  assert.equal(byId.has("quiet"), false);
+});
+
+test("a lane spend reader reads a finished conversation once and picks up a newly appended entry incrementally", async () => {
+  const { conversation } = await harness.commit(async (tx) => {
+    const conversation = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    await tx.appendEntry(conversation, { kind: AssistantEntry.kind, model: [assistant(T1, priced(10, 5, 20, 0.5)) as never] });
+    return { conversation };
+  }, durableContext);
+  const reader = new SessionSpendReader();
+  const reads = watchEntryReads();
+  try {
+    const records = [{ id: "finished", piSessionFile: `durable:${conversation}`, createdAt: new Date(T1).toISOString() }];
+    const first = await reader.costs(records);
+    assert.deepEqual(first.get("finished"), { tokens: 20, costUsd: 0.5 });
+    assert.equal(reads.payloads.get(conversation) ?? 0, 1, "the first read counted the conversation's one entry");
+    const second = await reader.costs(records);
+    assert.deepEqual(second.get("finished"), { tokens: 20, costUsd: 0.5 });
+    assert.equal(reads.payloads.get(conversation) ?? 0, 1, "a repeated poll of the unchanged session reads no entry payload again");
+    await harness.commit(async (tx) => {
+      await tx.appendEntry(conversation, { kind: AssistantEntry.kind, model: [assistant(T2, priced(10, 5, 10, 0.25)) as never] });
+    }, durableContext);
+    const moved = [{ ...records[0]!, updatedAt: new Date(T2).toISOString() }];
+    const third = await reader.costs(moved);
+    assert.deepEqual(third.get("finished"), { tokens: 30, costUsd: 0.75 }, "the appended answer reaches the next read");
+    assert.equal(reads.payloads.get(conversation) ?? 0, 2, "only the newly appended entry is read");
+    const beforeRestart = reads.payloads.get(conversation) ?? 0;
+    const restarted = new SessionSpendReader();
+    assert.deepEqual((await restarted.costs(moved)).get("finished"), { tokens: 30, costUsd: 0.75 }, "a restarted reader rebuilds the same cumulative spend");
+    assert.equal((reads.payloads.get(conversation) ?? 0) - beforeRestart, 2, "a restarted reader reads the finished conversation once");
+    assert.deepEqual((await restarted.costs(moved)).get("finished"), { tokens: 30, costUsd: 0.75 });
+    assert.equal((reads.payloads.get(conversation) ?? 0) - beforeRestart, 2, "and reuses it afterwards");
+  } finally {
+    reads.restore();
+  }
+});
+
+test("a lane spend reader refreshes a generating session without a registry-stamp change", async () => {
+  const { conversation } = await harness.commit(async (tx) => {
+    const conversation = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    await tx.appendEntry(conversation, { kind: AssistantEntry.kind, model: [assistant(T1, priced(10, 5, 20, 0.5)) as never] });
+    return { conversation };
+  }, durableContext);
+  const reader = new SessionSpendReader();
+  const reads = watchEntryReads();
+  try {
+    const stamp = new Date(T1).toISOString();
+    const records = [{ id: "live", piSessionFile: `durable:${conversation}`, createdAt: stamp, updatedAt: stamp }];
+    assert.deepEqual((await reader.costs(records)).get("live"), { tokens: 20, costUsd: 0.5 });
+    assert.equal(reads.payloads.get(conversation) ?? 0, 1);
+    assert.deepEqual((await reader.costs(records, { refresh: ["live"] })).get("live"), { tokens: 20, costUsd: 0.5 });
+    assert.equal(reads.payloads.get(conversation) ?? 0, 1, "a refresh with no newer entry reads no entry payload");
+    await harness.commit(async (tx) => {
+      await tx.appendEntry(conversation, { kind: AssistantEntry.kind, model: [assistant(T2, priced(10, 5, 10, 0.25)) as never] });
+    }, durableContext);
+    assert.deepEqual((await reader.costs(records)).get("live"), { tokens: 20, costUsd: 0.5 }, "without a refresh the unchanged record stays cached");
+    const refreshed = await reader.costs(records, { refresh: ["live"] });
+    assert.deepEqual(refreshed.get("live"), { tokens: 30, costUsd: 0.75 }, "the refresh returns the new cumulative spend");
+    assert.equal(reads.payloads.get(conversation) ?? 0, 2, "the refresh reads only the entry appended since the last poll");
+  } finally {
+    reads.restore();
+  }
+});
+
+test("a lane spend reader replaces cached spend when a session's history identity changes", async () => {
+  const ids = await harness.commit(async (tx) => {
+    const first = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    await tx.appendEntry(first, { kind: AssistantEntry.kind, model: [assistant(T1, priced(10, 5, 20, 0.5)) as never] });
+    const second = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    await tx.appendEntry(second, { kind: AssistantEntry.kind, model: [assistant(T2, priced(4, 1, 10, 0.25)) as never] });
+    const other = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    await tx.appendEntry(other, { kind: AssistantEntry.kind, model: [assistant(T1, priced(2, 1, 5, 0.125)) as never] });
+    return { first, second, other };
+  }, durableContext);
+  let scans = 0;
+  const reader = new SessionSpendReader(async (sessions, timeZone, previous) => {
+    scans += 1;
+    return scanUsage(sessions, timeZone, previous);
+  });
+  const stamp = new Date(T1).toISOString();
+  const untouched = { id: "other", piSessionFile: `durable:${ids.other}`, createdAt: stamp, updatedAt: stamp };
+  const rewound = { id: "rewound", piSessionFile: `durable:${ids.first}`, createdAt: stamp, updatedAt: stamp };
+  const initial = await reader.costs([rewound, untouched]);
+  assert.deepEqual(initial.get("rewound"), { tokens: 20, costUsd: 0.5 });
+  assert.deepEqual(initial.get("other"), { tokens: 5, costUsd: 0.125 });
+  const replaced = await reader.costs([{ ...rewound, piSessionFile: `durable:${ids.second}` }, untouched]);
+  assert.deepEqual(replaced.get("rewound"), { tokens: 10, costUsd: 0.25 }, "the new conversation's spend replaces the old, never adding to it");
+  assert.deepEqual(replaced.get("other"), { tokens: 5, costUsd: 0.125 }, "an unaffected session keeps its cached spend");
+
+  const remoteAt = scans;
+  const moved = { ...rewound, piSessionFile: `durable:${ids.second}`, worker: "box" };
+  const remote = await reader.costs([moved, untouched]);
+  assert.equal(remote.get("rewound"), undefined, "a session that became a remote worker drops its stale local spend");
+  assert.deepEqual(remote.get("other"), { tokens: 5, costUsd: 0.125 });
+  assert.equal(scans, remoteAt + 1, "the identity change scanned once");
+  assert.equal((await reader.costs([moved, untouched])).get("rewound"), undefined);
+  assert.equal(scans, remoteAt + 1, "a remote worker session is never rescanned on every poll");
+
+  const missingAt = scans;
+  const missing = { ...rewound, piSessionFile: "durable:999999999" };
+  const failed = await reader.costs([missing, untouched]);
+  assert.equal(failed.get("rewound"), undefined, "a changed history that could not be read leaves no old spend behind");
+  assert.equal(scans, missingAt + 1, "the changed identity was read afresh");
+  await reader.costs([missing, untouched]);
+  assert.equal(scans, missingAt + 2, "a local history that failed to read is retried on the next poll");
+});
+
+test("a lane spend reader retries a failed local history read but not a remote worker's", async () => {
+  const { conversation } = await harness.commit(async (tx) => {
+    const conversation = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    await tx.appendEntry(conversation, { kind: AssistantEntry.kind, model: [assistant(T1, priced(10, 5, 20, 0.5)) as never] });
+    return { conversation };
+  }, durableContext);
+  const records = [{ id: "flaky", piSessionFile: `durable:${conversation}`, createdAt: new Date(T1).toISOString() }];
+  const reader = new SessionSpendReader();
+  const reads = watchEntryReads();
+  const failure = vi.spyOn(host, "conversationUsage").mockRejectedValueOnce(new Error("unavailable ledger"));
+  try {
+    const first = await reader.costs(records);
+    assert.equal(first.get("flaky"), undefined, "a failed read contributes no spend yet");
+    assert.equal(reads.payloads.get(conversation) ?? 0, 0);
+  } finally {
+    failure.mockRestore();
+  }
+  try {
+    const second = await reader.costs(records);
+    assert.deepEqual(second.get("flaky"), { tokens: 20, costUsd: 0.5 }, "the unchanged record is retried on the next poll");
+    assert.equal(reads.payloads.get(conversation) ?? 0, 1, "the retry reads the conversation's entry once");
+    const third = await reader.costs(records);
+    assert.deepEqual(third.get("flaky"), { tokens: 20, costUsd: 0.5 }, "the successful read is cached");
+    assert.equal(reads.payloads.get(conversation) ?? 0, 1, "a cached success reads no entry again");
+  } finally {
+    reads.restore();
+  }
+  let scans = 0;
+  const tracking = new SessionSpendReader(async (sessions, timeZone, previous) => {
+    scans += 1;
+    return scanUsage(sessions, timeZone, previous);
+  });
+  const remote = [{ id: "remote", worker: "box", createdAt: new Date(T1).toISOString() }];
+  assert.deepEqual(await tracking.costs(remote), new Map(), "a remote worker's history has no local spend");
+  assert.deepEqual(await tracking.costs(remote), new Map());
+  assert.equal(scans, 1, "a remote worker session is never rescanned on every poll");
+});
+
+test("a closed lane's archived session tree keeps its counted spend and stage attribution", async () => {
+  const T0 = Date.UTC(2026, 6, 1, 9, 0);
+  const MINUTE = 60_000;
+  const iso = (time: number) => new Date(time).toISOString();
+  const ids = await harness.commit(async (tx) => {
+    const leader = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    await tx.appendEntry(leader, { kind: AssistantEntry.kind, model: [assistant(T0, priced(10, 5, 30, 1.5)) as never] });
+    const planWorker = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    await tx.appendEntry(planWorker, { kind: AssistantEntry.kind, model: [assistant(T0 + 5 * MINUTE, priced(4, 1, 10, 0.5)) as never] });
+    const implWorker = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    await tx.appendEntry(implWorker, { kind: AssistantEntry.kind, model: [assistant(T0 + 70 * MINUTE, priced(10, 5, 20, 0.75)) as never] });
+    const nested = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    await tx.appendEntry(nested, { kind: AssistantEntry.kind, model: [assistant(T0 + 72 * MINUTE, priced(2, 1, 5, 0.125)) as never] });
+    const unrelated = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    await tx.appendEntry(unrelated, { kind: AssistantEntry.kind, model: [assistant(T0 + 6 * MINUTE, priced(4, 1, 9, 9)) as never] });
+    return { leader, planWorker, implWorker, nested, unrelated };
+  }, durableContext);
+  const records = [
+    { id: "leader", cwd: "/tmp", tool: "pi", piSessionFile: `durable:${ids.leader}`, createdAt: iso(T0 - MINUTE), archived: true },
+    { id: "worker-plan", parentId: "leader", cwd: "/tmp", tool: "pi", piSessionFile: `durable:${ids.planWorker}`, createdAt: iso(T0 + 5 * MINUTE), archived: true },
+    { id: "worker-impl", parentId: "leader", cwd: "/tmp", tool: "pi", piSessionFile: `durable:${ids.implWorker}`, createdAt: iso(T0 + 70 * MINUTE), archived: true },
+    { id: "nested-impl", parentId: "worker-impl", cwd: "/tmp", tool: "pi", piSessionFile: `durable:${ids.nested}`, createdAt: iso(T0 + 72 * MINUTE), archived: true },
+    { id: "unrelated-child", parentId: "unrelated-root", cwd: "/tmp", tool: "pi", piSessionFile: `durable:${ids.unrelated}`, createdAt: iso(T0 + 6 * MINUTE), archived: true },
+  ];
+  const lane = {
+    id: "lane-closed",
+    leaderSessionId: "leader",
+    stageRuns: [
+      { id: "run-plan", stageId: "plan", startedAt: iso(T0), costUsd: 0.25 },
+      { id: "run-implement-1", stageId: "implement", startedAt: iso(T0 + 60 * MINUTE) },
+    ],
+    costUsd: 0.25,
+    leaderCostUsd: 0.25,
+    totalTokens: 10,
+  };
+  const reader = new SessionSpendReader();
+  const spend = await reader.costs(records);
+  const rollup = rollUpLaneCosts([lane], records, spend).get(lane.id);
+  assert.ok(rollup, "the closed lane's tree has spend");
+  assert.equal(rollup.leaderCostUsd, 1.5, "the leader spend stays the leader's");
+  assert.equal(rollup.subagentCostUsd, 1.375, "released workers and nested children make up the subagent spend");
+  assert.equal(rollup.costUsd, 2.875);
+  assert.equal(rollup.totalTokens, 65, "the unrelated parented session is outside the lane tree");
+  assert.deepEqual(rollup.stageCosts.get("run-plan"), { costUsd: 0.5, tokens: 10 }, "the plan worker is attributed by its createdAt");
+  assert.deepEqual(rollup.stageCosts.get("run-implement-1"), { costUsd: 0.875, tokens: 25 }, "the implement worker and its nested child are attributed to the run started before them");
+  assert.equal(rollup.stageCosts.size, 2, "the leader's spend never lands on a stage run");
+
+  const merged = mergeLaneCost(lane, rollup);
+  assert.equal(merged.costUsd, 2.875);
+  assert.equal(merged.leaderCostUsd, 1.5);
+  assert.equal(merged.subagentCostUsd, 1.375);
+  assert.equal(merged.totalTokens, 65);
+  const byRun = new Map(merged.stageRuns.map((run) => [run.id, run]));
+  assert.deepEqual({ costUsd: byRun.get("run-plan")?.costUsd, tokens: byRun.get("run-plan")?.tokens }, { costUsd: 0.5, tokens: 10 });
+  assert.deepEqual({ costUsd: byRun.get("run-implement-1")?.costUsd, tokens: byRun.get("run-implement-1")?.tokens }, { costUsd: 0.875, tokens: 25 });
+
+  const restarted = new SessionSpendReader();
+  const restartedRollup = rollUpLaneCosts([lane], records, await restarted.costs(records)).get(lane.id);
+  assert.deepEqual(restartedRollup, rollup, "a restarted gateway rebuilds the same closed-lane rollup from the archived histories");
+});
+
+test("a merged lane cost keeps the independent maxima consistent and an early worker on the first run", () => {
+  const lane = {
+    id: "lane-floor",
+    leaderSessionId: "leader",
+    stageRuns: [
+      { id: "run-a", stageId: "plan", startedAt: "2026-07-01T09:00:00.000Z", costUsd: 0.4, tokens: 100 },
+      { id: "run-b", stageId: "implement", startedAt: "2026-07-01T10:00:00.000Z" },
+    ],
+    costUsd: 0.5,
+    leaderCostUsd: 0.9,
+  };
+  const rollup = {
+    costUsd: 0.5,
+    leaderCostUsd: 0.2,
+    subagentCostUsd: 0.3,
+    totalTokens: 70,
+    stageCosts: new Map([["run-b", { costUsd: 0.3, tokens: 70 }]]),
+  };
+  const merged = mergeLaneCost(lane, rollup);
+  assert.equal(merged.leaderCostUsd, 0.9, "the stored leader figure wins when it is larger");
+  assert.equal(merged.subagentCostUsd, 0.4, "a stored stage-run sum is the subagent baseline when the ledger stores no subagent total");
+  assert.equal(merged.costUsd, 1.3, "the total never falls below the independent leader and subagent maxima");
+  assert.equal(merged.totalTokens, 70);
+  const runs = new Map(merged.stageRuns.map((run) => [run.id, run]));
+  assert.deepEqual({ costUsd: runs.get("run-a")?.costUsd, tokens: runs.get("run-a")?.tokens }, { costUsd: 0.4, tokens: 100 }, "stored stage figures are preserved");
+  assert.deepEqual({ costUsd: runs.get("run-b")?.costUsd, tokens: runs.get("run-b")?.tokens }, { costUsd: 0.3, tokens: 70 }, "attributed stage figures fill an empty stored run");
+
+  const early = {
+    id: "lane-early",
+    leaderSessionId: "leader",
+    stageRuns: [
+      { id: "run-1", stageId: "plan", startedAt: "2026-07-01T10:00:00.000Z" },
+      { id: "run-2", stageId: "implement", startedAt: "2026-07-01T11:00:00.000Z" },
+      { id: "run-3", stageId: "verify", startedAt: "2026-07-01T12:00:00.000Z" },
+    ],
+  };
+  const records = [
+    { id: "leader", createdAt: "2026-07-01T09:00:00.000Z" },
+    { id: "early-worker", parentId: "leader", createdAt: "2026-07-01T09:30:00.000Z" },
+    { id: "undated-worker", parentId: "leader" },
+  ];
+  const costs = new Map([
+    ["leader", { costUsd: 1 }],
+    ["early-worker", { costUsd: 0.2, tokens: 10 }],
+    ["undated-worker", { costUsd: 0.3, tokens: 20 }],
+  ]);
+  const attributed = rollUpLaneCosts([early], records, costs).get(early.id)!;
+  assert.deepEqual(attributed.stageCosts.get("run-1"), { costUsd: 0.2, tokens: 10 }, "a creation time before every run belongs to the earliest run");
+  assert.deepEqual(attributed.stageCosts.get("run-3"), { costUsd: 0.3, tokens: 20 }, "a session with no creation time falls back to the latest run");
 });
 
 test("the range rejects dates it cannot mean and time zones it does not know", () => {

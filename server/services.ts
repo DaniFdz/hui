@@ -64,7 +64,7 @@ import { ROUTINES_TOOL } from "./bots/durable-routines.ts";
 import { BotAdmin, BOT_ADMIN_TOOL } from "./bots/admin.ts";
 import { resolveWorkingDirectory } from "./git/working-directories.ts";
 import { aggregateUsage, readObservability, recordDiagnosticEvent } from "./observability.ts";
-import { scanUsage, UsageReports } from "./usage.ts";
+import { scanUsage, SessionSpendReader, UsageReports } from "./usage.ts";
 import { createUsageScanCache } from "./usage-cache.ts";
 import { createUsageInvestigation } from "./usage-investigation.ts";
 import { bundledSkillEnabled } from "./pi/bundled-skills.ts";
@@ -210,6 +210,7 @@ import { groupNamed, groupSessionDefaults, type RequestedWorker } from "./sessio
 import { claimGoalContinuation, recordGoalAttempt, updateGoalFromAgent } from "./sessions/goals.ts";
 import { SessionProgress } from "./sessions/session-progress.ts";
 import { sessionTreeIds } from "./sessions/session-tree.ts";
+import { laneTreeSessionIds } from "./factory/cost.ts";
 import { createSessionViews } from "./sessions/views.ts";
 
 const piMutations = new PiMutationService();
@@ -1301,6 +1302,9 @@ export const factoryToolHandler = dispatchFactoryTool({
   settings: readHuiSettings,
 });
 
+/** The lane cost reader: one cached Usage scan of the lane sessions, reading a finished history once. */
+const sessionSpendReader = new SessionSpendReader();
+
 export const factoryRoutes = createFactoryRoutes({
   store: factoryStore,
   engine: factoryEngine,
@@ -1319,17 +1323,18 @@ export const factoryRoutes = createFactoryRoutes({
   chief: factoryChief,
   memoryDir: () => FACTORY_MEMORY_DIR,
   // The Agent Crew joins its live facts from the session registry: its subagent sessions and the leader session each
-  // lane records, each one's status as the gateway reports it, and the context bar of its live runtime. Every other
-  // record can never join a crew row, so the registry is filtered before it is mapped: a gateway holding a long
-  // session history never builds an object per unrelated session on a crew request.
+  // lane records, each one's status as the gateway reports it, and the context bar of its live runtime. The lane cost
+  // rollup also needs every descendant of a lane's leader, archived ones included, so a closed lane keeps its tree's
+  // spend. Every other record can never join a crew row or a lane tree, so the registry is filtered before it is
+  // mapped: a gateway holding a long session history never builds an object per unrelated session on a factory read.
   readSessions: async () => {
-    const leaderIds = new Set((await factoryStore.read()).lanes
-      .map((lane) => lane.leaderSessionId)
-      .filter((id): id is string => typeof id === "string" && id !== ""));
-    return (await readRegistry())
+    const lanes = (await factoryStore.read()).lanes;
+    const registry = await readRegistry();
+    const laneTreeIds = laneTreeSessionIds(lanes, registry);
+    return registry
       .filter((record) =>
-        (typeof record.parentId === "string" && record.parentId !== "" && record.archived !== true)
-        || (leaderIds.has(record.id) && record.archived !== true))
+        laneTreeIds.has(record.id)
+        || (typeof record.parentId === "string" && record.parentId !== "" && record.archived !== true))
       .map((record) => ({
         id: record.id,
         ...(record.parentId !== undefined ? { parentId: record.parentId } : {}),
@@ -1337,8 +1342,14 @@ export const factoryRoutes = createFactoryRoutes({
         status: liveSessions.status(record.id),
         ...(record.title !== undefined ? { title: record.title } : {}),
         ...(record.model !== undefined ? { model: record.model } : {}),
+        createdAt: record.createdAt,
         ...(record.updatedAt !== undefined ? { updatedAt: record.updatedAt } : {}),
         ...(record.archived === true ? { archived: true } : {}),
+        ...(record.piSessionFile !== undefined ? { piSessionFile: record.piSessionFile } : {}),
+        ...(record.worker !== undefined ? { worker: record.worker } : {}),
+        ...(record.runStartedAt !== undefined ? { runStartedAt: record.runStartedAt } : {}),
+        group: record.group,
+        tool: record.tool,
       }));
   },
   usage: (sessionId) => {
@@ -1347,15 +1358,16 @@ export const factoryRoutes = createFactoryRoutes({
       ? { used: found.contextTokens, window: found.contextWindow }
       : undefined;
   },
-  sessionCost: (sessionId) => {
-    const found = liveSessions.currentUsage(sessionId);
-    if (!found) return undefined;
-    const costUsd = found.sessionTotal?.usd ?? found.costUsd ?? undefined;
-    const tokens = found.sessionTotal?.tokens ?? (found.inputTokens + found.outputTokens);
-    return {
-      ...(typeof costUsd === "number" && Number.isFinite(costUsd) ? { costUsd } : {}),
-      ...(typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0 ? { tokens } : {}),
-    };
+  // Every session's spend is counted the way Usage counts its history, live or released: the lane total matches the
+  // Usage page and survives a close or restart. A session whose runtime is generating now is refreshed incrementally,
+  // because its history grows without the registry record moving; every finished history reads once.
+  sessionCosts: async (sessions) => {
+    const refresh: string[] = [];
+    for (const session of sessions) {
+      const status = liveSessions.status(session.id);
+      if (status === "running" || status === "starting") refresh.push(session.id);
+    }
+    return sessionSpendReader.costs(sessions, { refresh }).catch(() => new Map());
   },
 });
 liveSessions.setTaskSuggestionProvider((id) => taskSuggestions.list(id));

@@ -2244,9 +2244,25 @@ refuse the close the same way, and otherwise the close prunes the stale worktree
 
 **Bounded payloads.** The state snapshot draws each lane as a summary (id, title, group, pipeline name, status, stage
 count, loop total, the visit/timing/transition aggregates, the current attempt's start, `leaderSessionId`, `pausedAt`,
-worker, pool, worktree and timestamps) with no prompt, no stage runs, no verdicts and no artifacts, so a snapshot's
-cost does not grow with a conversation; one lane's full detail and its newest artifacts arrive from its own route, and
-only when a page asks for it.
+worker, pool, worktree, `costUsd`/`leaderCostUsd`/`subagentCostUsd`/`totalTokens` when known, and timestamps) with no
+prompt, no stage runs, no verdicts and no artifacts, so a snapshot's cost does not grow with a conversation; one lane's
+full detail and its newest artifacts arrive from its own route, and only when a page asks for it. The gateway computes
+the cost figures in the projection from the Usage-counted session histories (cached and incremental) of the lane's
+registry tree: its leader session and every descendant session (released workers, nested subagents, Arena candidates
+and archived descendants included), with non-leader sessions attributed by creation time to the stage run and the
+result merged monotonically with any stored ledger figures in the projection. Every response that carries a lane — the
+state snapshot, the lane list, one lane, and the answers to starting, pausing, resuming, steering, taking over,
+closing, answering a lane's card and assigning a follow-up to it — carries that projected cost, never a raw stored
+lane. A lane's spend is counted the way the
+Usage report counts a session's history, live or released — every counted session, whether its runtime is still open or
+its conversation was archived — so the figures agree with Usage and do not change when a conversation closes or the
+gateway restarts; the reader rebuilds its scan once after a restart, reads a Durable session incrementally from the
+entries appended after its mark, and rereads a legacy transcript in full. Two limits carry over from Usage: a session
+on a remote worker has no history readable here, so its spend is unavailable exactly as Usage reports it unavailable,
+and a history that cannot be read contributes nothing fresh. Cost is computed from the histories rather than persisted
+in the ledger, so the stored ledger figures a lane already carries remain its floor; a session whose history was
+counted stays counted from the reader's cached scan until its record or history identity changes or the gateway
+restarts, when a history that is gone contributes nothing fresh.
 
 ### `GET /__hui/factory/state`
 
@@ -2256,22 +2272,29 @@ follow-up first and newest first, then the settled ones, `drafts` is every pendi
 descending, then `id` descending) carrying `{ id, title, preview, group, pipeline?, pool?, sourceSessionId?, createdAt }`
 with `preview` clipped to 240 characters of whitespace-collapsed text and never the full `spec` (claimed and dismissed
 drafts are never listed), and `counts` holds `lanes`, `running`, `waitingDecision`, `paused`, `openDecisions`,
-`completed`, `failed` and `closed`. `revision` is the store's write counter, so a client that holds a snapshot knows
-when it is stale. Other methods return 405.
+`completed`, `failed` and `closed`. A lane summary carries its accumulated `costUsd`, `leaderCostUsd`,
+`subagentCostUsd` and `totalTokens` when a session in its tree has counted cost or tokens or the stored lane already
+carries figures. `revision` is
+the store's write counter, so a client that holds a snapshot knows when it is stale. Other methods return 405.
 
 ### `GET /__hui/factory/lanes`
 
 Every lane the ledger holds, in the ledger's own order: `{ lanes }` of the same summaries `GET /__hui/factory/state`
 carries, each with its `stageVisits`, `stageTimeMs`, `transitions`, its status (`paused` included), `leaderSessionId`
-and `pausedAt`, and never its prompt, its stage runs or its artifacts. Other methods return 405.
+and `pausedAt`, the same accumulated `costUsd`/`leaderCostUsd`/`subagentCostUsd`/`totalTokens` when known, and never
+its prompt, its stage runs or its artifacts. Other methods return 405.
 
 ### `GET /__hui/factory/lanes/:id`
 
 One lane in full: `{ lane, decisions, artifacts }`. The lane carries its prompt, its pipeline snapshot, every stage
 run (with `durationMs` and, when the node wrote one, its `manifest`), its loop events and counts, its Leader `verdicts`,
-its `stageVisits`, `stageTimeMs` and `transitions`, its worker, pool and worktree; a queued lane carries `launch` (the
-pinned `worker?`, `worktree`, `baseRef?` and `branchName?`) and no worker, worktree or stage run yet. `decisions` are
-that lane's cards in
+its `stageVisits`, `stageTimeMs` and `transitions`, its worker, pool and worktree, and its accumulated
+`costUsd`/`leaderCostUsd`/`subagentCostUsd`/`totalTokens` when known; a queued lane carries `launch` (the
+pinned `worker?`, `worktree`, `baseRef?` and `branchName?`) and no worker, worktree or stage run yet. Each stage run also carries the cost and tokens
+attributed to it from the non-leader sessions created while that attempt was running (the latest attempt started at or
+before the session's `createdAt`, the earliest attempt when it was created before every attempt, or the lane's latest
+attempt when it carries no usable creation time), merged monotonically with any stored figures; the leader's spend
+stays on the lane and never on a stage run. `decisions` are that lane's cards in
 queue order and `artifacts` are its newest 100, newest first. 404 for an unknown lane; other methods return 405.
 
 ### `POST /__hui/factory/lanes`
@@ -2368,7 +2391,8 @@ Steer a lane's leader: `{ text }`, trimmed and non-empty, at most 16000 bytes, d
 leader's Pi Durable conversation. The message runs now when the leader conversation is idle and queues behind the run in
 flight when it is busy, so steering a leader that is working never fails and never interrupts its turn. Steering is not
 lane state, so nothing is written to the ledger and the answer's
-`lane` is the lane record as the ledger reads it: `{ lane, queued }`, where `queued` is true when the text waited for the
+`lane` is the lane as every lane response draws it — the stored record with its projected cost: `{ lane, queued }`,
+where `queued` is true when the text waited for the
 end of the leader's turn instead of running at once. 400 for a blank or missing `text` or one over its bound,
 404 for an unknown lane, and 409 for a finished lane, one with no leader session yet, or a leader conversation that
 cannot take the message right now (no runtime for it, still starting, disconnected or reconnecting, or sending a
@@ -2668,7 +2692,7 @@ while Settings → Labs holds `labs.factory` off, every `/__hui/factory/…` req
 | `~/.config/hui/datadog.json` | HUI | Datadog orgs for link previews: `{ version: 1, orgs: [{ name, site }] }`, mode 0600, atomic rename. Names and sites only; pup keeps the tokens. A file HUI cannot read, or with another `version`, is reported and never overwritten. See [Datadog orgs](#datadog-orgs). |
 | `~/.config/hui/usage-cache.json` | HUI | What the Usage report already counted, per time zone: `{ version: 1, store, zones: { [zone]: { writtenAt, sessions, readings, marks, claimed, recordedSpend, pullRequests, reportedCost, unplacedSpend, undatedRecords, unavailable, registeredSessions, readSessions } } }`, mode 0600, atomic rename, at most two zones. Counters, the registry snapshot they were counted from and created pull-request references; no transcript body. It is a cache: a file HUI cannot read, or one another store or another `version` wrote, is ignored and rebuilt. See [Usage reporting](#usage-reporting). |
 | `~/.config/hui/coordination.json` | HUI | The shared status board: `{ version: 1, revision, groups: { [label]: { revision, rows, revisions } }, asks }`, mode 0600. Serialized writes, atomic rename. Settled asks are capped at the newest 200 while every `open` and `answered` one is kept, so the file cannot grow with the gateway's history. The supervisor's counters sit in each session's row. See [Shared status board](#shared-status-board) and [The supervisor](#the-supervisor); `hui doctor` reports and, under `--fix`, expires asks whose session is gone or archived, drops a watch on a session that no longer exists and removes the `Heartbeat` routines a previous build gave chiefs. |
-| `~/.hui/factory/factory.json` | HUI | The Software Factory's lanes, decisions, artifacts, follow-ups, drafts and group bindings: `{ version: 1, revision, lanes, decisions, artifacts, followups, drafts, groupBindings }`, mode 0600. One transition at a time behind a queue, written through a temporary file and a rename, so an event a subscriber sees describes state already on disk. A missing file reads as empty, and an unparseable or other-version file reads as empty too but is preserved beside the fresh document the next write commits: the store renames it to `factory.json.corrupt-<timestamp>` (bounded and unique) before writing, so nothing it could not read is ever destroyed; a lane stored before visits, timing, transitions, verdicts or follow-ups existed reads with them empty. A lane keeps the `leaderSessionId` that leads it and, while its status is `paused`, the `pausedAt` the operator paused it at; a follow-up keeps the `assignedTo` and `assignedAt` of the lane it was handed to without that settling it, and a draft keeps its `pending`, `claimed` or `dismissed` status beside the newest 100 pending ones. `HUI_FACTORY_DIR` moves the whole state root. `hui doctor` reports a ledger it cannot parse or does not know the version of — and under `--fix` moves it aside the same way — a decision stored in the previous format (copied aside and rewritten into the current shape under `--fix`), a lane still in hand whose stored pipeline is the previous built-in `default-sdlc` snapshot (reported as `legacy-pipeline:<id>` and upgraded under `--fix` in the same `factory.json.backup-<timestamp>` copy and atomic rewrite, custom pipelines left untouched), a lane still in hand whose recorded worktree checkout is gone, and a Decision Inbox card still open for a lane that is closed or no longer stored. It also reports the shepherd watchers in `~/.config/hui/watchers.json` whose recorded command is neither current form (rewritten to the baseline under `--fix`) or whose pull request names no lane still in hand (record removed with only its own log, script and exit files under `--fix`), blocks an unreadable or wrong-shape watcher registry and an unusable target without rewriting them, and skips watcher repairs when `--fix` had to move the ledger or settle-guard file aside first. See [Software Factory](#software-factory). |
+| `~/.hui/factory/factory.json` | HUI | The Software Factory's lanes, decisions, artifacts, follow-ups, drafts and group bindings: `{ version: 1, revision, lanes, decisions, artifacts, followups, drafts, groupBindings }`, mode 0600. One transition at a time behind a queue, written through a temporary file and a rename, so an event a subscriber sees describes state already on disk. A missing file reads as empty, and an unparseable or other-version file reads as empty too but is preserved beside the fresh document the next write commits: the store renames it to `factory.json.corrupt-<timestamp>` (bounded and unique) before writing, so nothing it could not read is ever destroyed; a lane stored before visits, timing, transitions, verdicts or follow-ups existed reads with them empty. The API projection computes each lane's `costUsd`, `leaderCostUsd`, `subagentCostUsd` and `totalTokens` and each stage run's attributed cost/tokens from the Usage-counted session histories (cached and incremental) of the lane's registry tree, archived and released sessions included, rather than writing cost into this ledger: non-leader sessions are attributed by `createdAt` to the stage run and the rollup is merged monotonically with any stored ledger figures in the projection, so a closed lane and a restarted gateway keep the figures while archived conversation records and their Durable or legacy histories remain readable and the reader rebuilds once after a restart. A session on a remote worker has no history readable here, so its spend is unavailable exactly as Usage reports it; cost is computed from the histories rather than written to this ledger, so the stored ledger figures remain a lane's floor, and a session whose history was counted stays counted from the reader's cached scan until its record or history identity changes or the gateway restarts, when a history that is gone contributes nothing fresh. A lane keeps the `leaderSessionId` that leads it and, while its status is `paused`, the `pausedAt` the operator paused it at; a follow-up keeps the `assignedTo` and `assignedAt` of the lane it was handed to without that settling it, and a draft keeps its `pending`, `claimed` or `dismissed` status beside the newest 100 pending ones. `HUI_FACTORY_DIR` moves the whole state root. `hui doctor` reports a ledger it cannot parse or does not know the version of — and under `--fix` moves it aside the same way — a decision stored in the previous format (copied aside and rewritten into the current shape under `--fix`), a lane still in hand whose stored pipeline is the previous built-in `default-sdlc` snapshot (reported as `legacy-pipeline:<id>` and upgraded under `--fix` in the same `factory.json.backup-<timestamp>` copy and atomic rewrite, custom pipelines left untouched), a lane still in hand whose recorded worktree checkout is gone, and a Decision Inbox card still open for a lane that is closed or no longer stored. It also reports the shepherd watchers in `~/.config/hui/watchers.json` whose recorded command is neither current form (rewritten to the baseline under `--fix`) or whose pull request names no lane still in hand (record removed with only its own log, script and exit files under `--fix`), blocks an unreadable or wrong-shape watcher registry and an unusable target without rewriting them, and skips watcher repairs when `--fix` had to move the ledger or settle-guard file aside first. See [Software Factory](#software-factory). |
 | `~/.hui/factory/workers.yaml` | HUI | The factory's worker pools: `{ version: 1, pools: [{ name, workers, strategy, max_lanes_per_worker, fallback? }] }`, mode 0600, atomic rename. A missing file reads as the implicit `default` pool over `local` and the connected workers; a file that exists but does not validate is refused, never overwritten. See [Software Factory](#software-factory). |
 | `~/.hui/factory/pipelines/*.yaml` | HUI | The operator's pipeline files, read-only to the factory: each is one pipeline, snake_case on disk, overriding a built-in pipeline of the same name. A bad file is an error naming the file. Written by the operator, not by HUI. See [Software Factory](#software-factory). |
 | `~/.hui/factory/artifacts/`, `~/.hui/factory/memory/`, `~/.hui/factory/runs/` | HUI | A lane's own work data, one lane directory each: the logs, screenshots and diffs an artifact record points at, what a node learned that the next should inherit, and the Leader's brief beside each node's `report.md` and `state.yaml`. The state document keeps the artifact record, never its body. Under `HUI_FACTORY_DIR` when it is set. See [Software Factory](#software-factory). |
