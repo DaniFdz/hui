@@ -8,7 +8,9 @@
  * finished task also counts before its prompt starts, for at most `FACTORY_WORKER_START_GRACE_MS`: the window between
  * `sessions_send` (or a queued/manual launch) and the runtime entering its run. A terminal newer than the assignment
  * means the worker reported for it, a task that settled with `endedAt` after the assignment is over, and an assignment
- * older than the grace limit is not evidence of work (a failed send leaves no run behind).
+ * older than the grace limit is not evidence of work (a failed send leaves no run behind). A session that is no longer
+ * in the registry is never at work, even inside the grace: a spawn records its session before engaging it, so a missing
+ * record was deleted rather than waiting for its start.
  */
 import type { SessionStatus } from "../api/sessions.ts";
 import type { SessionRecord } from "../sessions/sessions.ts";
@@ -23,6 +25,7 @@ export type SessionWorkRecord = Pick<SessionRecord, "runStartedAt" | "subagent">
 
 /** Whether a session's live status, run marker or subagent task state says it is still at work. */
 export function sessionRecordAtWork(record: SessionWorkRecord | undefined, status: SessionStatus): boolean {
+  if (record === undefined) return false;
   if (ACTIVE_SESSION_STATUSES.has(status)) return true;
   if (record?.runStartedAt && status !== "error" && status !== "disconnected") return true;
   if (!record?.subagent || status !== "idle") return false;
@@ -36,6 +39,7 @@ export function nodeAssignmentAwaitingStart(
   sessionId: string,
   nowMs: number = Date.now(),
 ): boolean {
+  if (record === undefined) return false;
   const episode = doc.sessions[sessionId];
   if (!episode || episode.role !== "node") return false;
   if (episode.nudgeAttemptedAt !== undefined || episode.promotedAt !== undefined || episode.settleCount > 0) return false;
@@ -70,6 +74,7 @@ export function sessionAtWork(input: {
   doc?: FactoryGuardDocument;
   now?: number;
 }): boolean {
+  if (input.record === undefined) return false;
   if (sessionRecordAtWork(input.record, input.status)) return true;
   return input.status === "idle"
     && input.doc !== undefined

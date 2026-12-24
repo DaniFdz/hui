@@ -1480,6 +1480,33 @@ test("recovery replacing a gone leader with a dead engaged worker tells the new 
   assert.equal(h.deliveries[0]!.text.includes("# Lane Leader: delegate stage"), false, "the new leader is not sent to delegate a second worker");
 });
 
+test("recovery with the leader and its engaged worker both deleted sends the normal brief and starts one new worker", async () => {
+  const h = await setup();
+  h.registerWorker("worker-1", h.leaderId);
+  h.statuses.set("worker-1", "running");
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "worker-1", via: "spawn" });
+  const goneLeader = h.leaderId;
+  h.records.delete(goneLeader);
+  h.records.delete("worker-1");
+
+  const outcomes = await h.engine.recover();
+  assert.deepEqual(outcomes, [{ laneId: h.lane.id, action: "re-entered" }]);
+  const state = await h.store.read();
+  const newLeader = state.lanes.find((lane) => lane.id === h.lane.id)!.leaderSessionId!;
+  assert.notEqual(newLeader, goneLeader);
+  assert.equal(h.deliveries.length, 1);
+  assert.equal(h.deliveries[0]!.sessionId, newLeader);
+  assert.match(h.deliveries[0]!.text, /# Lane Leader: delegate stage plan \(factory-plan\), attempt 1/u);
+  assert.equal(h.deliveries[0]!.text.includes("still running this attempt"), false, "a deleted worker is not at work");
+
+  // The new leader delegates once: only the fresh worker exists under it.
+  h.registerWorker("worker-2", newLeader, { title: "plan attempt 1" });
+  await h.guard.onFactoryWork({ callerSessionId: newLeader, targetSessionId: "worker-2", via: "spawn" });
+  h.statuses.set("worker-2", "running");
+  const children = [...h.records.values()].filter((record) => record.parentId === newLeader && record.subagent !== undefined);
+  assert.deepEqual(children.map((record) => record.id), ["worker-2"]);
+});
+
 test("recovery does not raise a false Lane has no leader card when a replaced leader was created but refused the message", async () => {
   const h = await setup();
   const goneLeader = h.leaderId;

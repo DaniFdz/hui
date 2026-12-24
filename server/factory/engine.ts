@@ -1447,6 +1447,8 @@ export class FactoryEngine {
    * run marked to resume, a registered/starting subagent, or a fresh node assignment before its prompt starts), else
    * the narrower live/interrupted checks. The boot mark that outlives a run is not evidence that a worker is at work. */
   async #workerAtWork(sessionId: string): Promise<boolean> {
+    // A session deleted from the registry is never at work, whatever live state its old runtime left behind.
+    if (!(await this.#sessionExists(sessionId))) return false;
     if (this.#deps.sessions.atWork !== undefined) {
       return await this.#deps.sessions.atWork(sessionId).catch(() => false);
     }
