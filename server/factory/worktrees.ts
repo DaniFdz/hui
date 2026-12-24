@@ -30,21 +30,52 @@
  * already gone is still inspected: its branch may still carry commits no remote has, and removing the lane then
  * prunes the stale worktree metadata and deletes that branch instead of leaving it behind — unless the caller
  * passes `keepBranch`, which keeps the local branch for a lane that opened no pull request while still removing the
- * checkout.
+ * checkout. It also owns the `factory-arena/` candidate-branch prefix and the pure tie between such a branch and
+ * the lane whose Arena candidate cut it, which recovery's leftover-checkout sweep reads.
  */
 import { realpath, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import { createSessionWorktree, inspectGitCheckout, removeSessionWorktree, runGit } from "../git/worktrees.ts";
 import type { GitRunner } from "../git/worktrees.ts";
+import { worktreeSlug } from "../git/branch-names.ts";
 import type { FactoryLaneWorktree } from "./state-machine.ts";
 
 export { WorktreeInputError } from "../git/worktrees.ts";
 
 /** The branch prefix a lane's branch gets unless the caller names another. */
 export const FACTORY_BRANCH_PREFIX = "factory/";
+/** The branch prefix every Arena candidate checkout gets. Distinct from `factory/`, so a candidate never collides
+ * with a lane's own branch and the two are told apart at a glance. */
+export const FACTORY_ARENA_BRANCH_PREFIX = "factory-arena/";
 /** How many changed paths an inspection lists; the count itself is what `dirty` carries. */
 export const FACTORY_CHANGED_FILE_LIMIT = 20;
+
+/** Whether a `factory-arena/` branch is one of the candidate branches cut for `laneId` (or a suffixed collision or
+ * retry branch of one). */
+export function arenaBranchBelongsToLane(branch: string, laneId: string): boolean {
+  if (!branch.startsWith(FACTORY_ARENA_BRANCH_PREFIX)) return false;
+  const slug = branch.slice(FACTORY_ARENA_BRANCH_PREFIX.length);
+  const marker = worktreeSlug(`${laneId.trim()} arena`);
+  return slug === marker || slug.startsWith(`${marker}-`);
+}
+
+/** The lane a `factory-arena/` branch belongs to among `laneIds`, or undefined when no lane's marker ties it (the
+ * longest matching marker wins, so a lane id that prefixes another still ties its own branches). */
+export function arenaBranchLaneId(branch: string, laneIds: readonly string[]): string | undefined {
+  if (!branch.startsWith(FACTORY_ARENA_BRANCH_PREFIX)) return undefined;
+  let matched: string | undefined;
+  let matchedLength = -1;
+  for (const laneId of laneIds) {
+    if (!arenaBranchBelongsToLane(branch, laneId)) continue;
+    const length = worktreeSlug(`${laneId.trim()} arena`).length;
+    if (length > matchedLength) {
+      matched = laneId;
+      matchedLength = length;
+    }
+  }
+  return matched;
+}
 
 /** What could be lost by removing a lane's worktree. */
 export type FactoryWorktreeRisk = "dirty" | "unpushed";

@@ -7,7 +7,9 @@
  * delivers each stage brief into it, and owns every deterministic transition around the leader: entering a stage
  * with its brief, recording the four validated tool calls (`factory_advance`, `factory_loop_back`,
  * `factory_record_artifact`, `factory_escalate`), the operator's pause, resume, steer, takeover and guarded close,
- * stall detection under `FACTORY_IDLE_BUDGET_MS`, and crash recovery from the ledger. Recording a `pr` artifact whose
+ * stall detection under `FACTORY_IDLE_BUDGET_MS`, and crash recovery from the ledger. Recovery also sweeps the worktree
+ * inventory once per engine lifecycle for leftover Arena candidate checkouts (`factory-arena/` branches tied to a lane
+ * in the ledger) and removes each with its branch, leaving untied worktrees and everything else alone. Recording a `pr` artifact whose
  * href is a GitHub pull request URL also ensures the lane's detached shepherd watcher through the injected shepherd
  * port; a watcher that could not be ensured is recorded as a lane note and never fails the artifact. `start` re-arms
  * the shepherd watcher of every lane still in hand with a recorded pull request through that same idempotent ensure,
@@ -148,6 +150,7 @@ import type { FactoryGitHubPort, FactoryGitHubActionResult } from "./github-acti
 import { lanePullRequestUrl } from "./github-actions.ts";
 import { isPullRequestUrl, pullRequestLabel } from "./pull-request-url.ts";
 import type { FactoryStore } from "./store.ts";
+import { arenaBranchLaneId } from "./worktrees.ts";
 import type { FactoryLaneBaseFetch, FactoryLaneWorktreeCreation, FactoryLaneWorktreeInspection, FactoryLaneWorktreeRemoval, FactoryWorktreeRisk } from "./worktrees.ts";
 import {
   attemptOutputDir,
@@ -352,6 +355,9 @@ export type FactoryArenaResult =
 
 export type FactoryArenaPort = { run(request: FactoryArenaRequest): Promise<FactoryArenaResult> };
 
+/** One worktree inventory row the Arena recovery sweep reads: where the checkout is and the branch it is on. */
+export type FactoryArenaWorktreeRow = { repository: string; path: string; branch: string };
+
 /** What ensuring a lane's shepherd watcher answered: the action taken, or why the pull request is not watched. */
 export type FactoryShepherdWatchResult =
   | { ok: true; action: "started" | "rearmed" | "replaced" | "left_alone"; watcherId?: string; replacedId?: string; reason?: string }
@@ -441,6 +447,9 @@ export type FactoryEngineDeps = {
   /** A group's stored defaults; defaults to the session registry's groups. */
   readSessionGroups?: () => Promise<readonly SessionGroupConfig[]>;
   arena?: FactoryArenaPort;
+  /** The gateway's worktree inventory for recovery's leftover Arena candidate cleanup; optional so tests need not key
+   *  one, and absent means no sweep. */
+  worktreeInventory?: () => Promise<readonly FactoryArenaWorktreeRow[]>;
   /** The shepherd glue: a recorded `pr` artifact keeps a detached watcher on its pull request. */
   shepherd?: FactoryShepherdPort;
   /** The GitHub write actions an answered card's option can run: marking the lane's pull request ready, or merging it. */
@@ -1095,6 +1104,8 @@ export class FactoryEngine {
   readonly #stageMedia: (root: string, paths: readonly string[]) => Promise<PresentedMedia[]>;
   /** Lanes recovery already re-entered (or already reported leaderless), so a second recovery does nothing. */
   readonly #recovered = new Set<string>();
+  /** Whether the leftover Arena checkout sweep has succeeded this engine lifecycle. */
+  #arenaSwept = false;
   /** Per-lane in-flight leader creation so concurrent entries share one session instead of opening two. */
   readonly #startingLeaders = new Map<string, Promise<{ sessionId: string } | { stopped: true } | { error: string }>>();
   /** Per-lane tail for leader-unavailable card writes so concurrent failures deduplicate against each other. */
@@ -1167,6 +1178,7 @@ export class FactoryEngine {
 
   /** Stop the settle guard's timers. `forShutdown` keeps its preview cache for teardown settling in the same process. */
   stop(options: { forShutdown?: boolean } = {}): void {
+    this.#arenaSwept = false;
     this.#deps.guard?.stop(options);
   }
 
@@ -2761,8 +2773,9 @@ export class FactoryEngine {
    * gateway refuses any other caller with `wrong_caller`. For the Lane Leader, Tier 3 raises a Decision Inbox card and
    * moves the lane to `waiting_decision`. Tier 2 runs the injected Arena port: a clear winner records a lane note and
    * re-enters the lane, a split raises a tier-3 card, and an absent or failing Arena falls back to a tier-3 card
-   * carrying the escalation content. Every settled success carries `ok: true` and no `error`: what the Arena said lands
-   * in `reason`, and the tier-2 winner's re-entry reports its brief in `nextBrief`.
+   * carrying the escalation content. After the Arena returns, a lane that is missing, no longer `running` or on another
+   * stage is refused with `stale_stage`, recording no winner, card or note. Every settled success carries `ok: true` and
+   * no `error`: what the Arena said lands in `reason`, and the tier-2 winner's re-entry reports its brief in `nextBrief`.
    */
   async escalate(callerSessionId: string, params: Record<string, unknown>): Promise<FactoryToolResult> {
     return this.#settle(async () => {
@@ -2896,6 +2909,17 @@ export class FactoryEngine {
         outcome = await arena.run({ laneId: lane.id, stageId, title, question, recommendation, options });
       } catch (error) {
         outcome = { kind: "error", message: error instanceof Error ? error.message : String(error) };
+      }
+      // The Arena can run for minutes and the lane can move underneath it: before recording a winner, split or
+      // fallback card, re-read the stored lane so a paused, closed, moved or missing lane gets no card or landing.
+      const laneNow = (await this.#store.read()).lanes.find((each) => each.id === lane.id);
+      if (laneNow === undefined || laneNow.status !== "running" || laneNow.currentStageId !== stageId) {
+        const detail = laneNow === undefined
+          ? "the lane no longer exists"
+          : laneNow.status !== "running"
+            ? `the lane is ${laneNow.status}`
+            : `the lane is on stage "${laneNow.currentStageId ?? "none"}"`;
+        throw new FactoryToolRefusal("stale_stage", `Lane ${lane.id} is no longer running stage "${stageId}" (${detail}).`);
       }
       if (outcome.kind === "winner") {
         const winner = options.find((option) => option.id === outcome.optionId);
@@ -3526,6 +3550,42 @@ export class FactoryEngine {
     return { label, content };
   }
 
+  /** Remove leftover Arena candidate checkouts from a previous gateway process: once per engine lifecycle, a row whose
+   * `factory-arena/` branch ties to a lane in the ledger is removed with its branch, while an untied branch and every
+   * other worktree are left alone. An inventory or removal failure never fails recovery and leaves the sweep retryable
+   * on the next call. */
+  async #sweepArenaCheckouts(state: FactoryState): Promise<void> {
+    if (this.#arenaSwept) return;
+    const inventory = this.#deps.worktreeInventory;
+    if (inventory === undefined) {
+      this.#arenaSwept = true;
+      return;
+    }
+    let rows: readonly FactoryArenaWorktreeRow[];
+    try {
+      rows = await inventory();
+    } catch {
+      return;
+    }
+    const laneIds = state.lanes.map((lane) => lane.id);
+    let failed = false;
+    for (const row of rows) {
+      if (arenaBranchLaneId(row.branch, laneIds) === undefined) continue;
+      try {
+        const removal = await this.#deps.worktrees.remove({
+          repository: row.repository,
+          path: row.path,
+          branch: row.branch,
+          force: true,
+        });
+        if (!removal.removed) failed = true;
+      } catch {
+        failed = true;
+      }
+    }
+    if (!failed) this.#arenaSwept = true;
+  }
+
   /** The current attempt's engaged workers as recovery describes them: reported when a terminal `done`/`escalate` is
    * recorded, running when their session is live or its own run resumes after the restart. */
   async #recoveryWorkers(lane: FactoryLane, stageId: string, attempt: number): Promise<RecoveryWorker[]> {
@@ -3560,6 +3620,7 @@ export class FactoryEngine {
   async recover(): Promise<FactoryRecoveryOutcome[]> {
     if (!(await this.#previewOn())) return [];
     const state = await this.#store.read();
+    await this.#sweepArenaCheckouts(state);
     for (const lane of state.lanes) await this.#collectFollowups(lane.id);
     const outcomes: FactoryRecoveryOutcome[] = [];
     const liveIds = new Set(state.lanes.filter((lane) => !isTerminalLaneStatus(lane.status)).map((lane) => lane.id));

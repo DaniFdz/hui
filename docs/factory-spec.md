@@ -126,7 +126,7 @@ lane's leader model owns only what needs a model.
 | The lane, attempt, decision, artifact and follow-up ledger | Whether a node passed, failed, needs a decision or earns an Arena |
 | Committing a node's work at the leader's verdict, so `HEAD` is known when a loop-back resumes | Deciding what a node's work is, so the gateway can commit it as that node settles |
 | Every file written under `FACTORY_DIR` | Driving `verify` and scoping `review` |
-| Recovery of every run across a gateway restart | Escalating a tier-3 decision in the operator's words |
+| Recovery of every run across a gateway restart, including removing leftover Arena candidate checkouts tied to a lane | Escalating a tier-3 decision in the operator's words |
 | Worktree creation, keeping, cleanup and the Arena's candidate checkouts | Nothing else: no state, no money, no cleanup |
 | The GitHub write an answered card's option names: marking the lane's draft pull request ready, or merging it | |
 | Stall detection, the quiet-budget watchdogs and their one nudge, including a shepherd-stage turn that ended with only its watcher running | |
@@ -187,7 +187,11 @@ lane's leader model owns only what needs a model.
   session layer resumed at boot is left to that run, with no recovery prompt, even once that run has finished
   and cleared the registry's run marker; that boot mark only answers the leader question and never counts as
   evidence that a node worker is still at work. A backend that began stopping before Durable finished
-  resuming starts no Factory recovery. The Durable runtime already resumes its own conversations
+  resuming starts no Factory recovery. Recovery also removes leftover Arena candidate checkouts from a previous
+  gateway process: it reads the worktree inventory once per engine lifecycle and removes every `factory-arena/`
+  checkout whose branch ties to a lane in the ledger (paused and closed lanes included), leaving untied Arena
+  branches and every other worktree alone; an inventory or removal failure never fails recovery and leaves the sweep
+  to the next call. The Durable runtime already resumes its own conversations
   (`docs/api.md`, `## Durable runtime binding`); the ledger supplies the lane state the conversation was
   working on.
 - **A card open while a worker finishes.** While a lane waits on a card, an engaged node worker can still finish
@@ -311,7 +315,7 @@ checks the calling conversation before it reads anything else.
 | `factory_advance` | `{ lane, stage, reason }` | Records the leader's `advance` verdict. Verifies that the stage is current, that the graph allows an advance from it and that the attempt's `state.yaml` matches the manifest schema; commits the node's work and opens the next node |
 | `factory_loop_back` | `{ lane, stage, reason }` | Verifies the `loop_to` arc and the budget, counts the arc, refuses at `max_retries` with `budget_spent`, records the `loop_back` verdict and opens the new attempt from the `HEAD` the last settle left |
 | `factory_record_artifact` | `{ lane, stage, kind, label, path \| href \| text }` — `kind` is one of the six YAML artifact kinds (`spec`, `diff`, `log`, `screenshot`, `note`, `pr`), and a `path` must sit inside the lane's checkout (its worktree, or the group's directory when `worktree: false`) | For an artifact the leader itself records, such as an Arena comparison: copies or measures it, records it against the attempt, and refuses a `path` outside the lane's checkout |
-| `factory_escalate` | `{ lane, stage, tier, title, question, whatChanged, whyBlocked, recommendation, questions?, options }` — `tier` is `2` or `3`; `whatChanged`, `whyBlocked` and `recommendation` are the required three-part brief; `options` is a non-empty array of `{ id, label, description?, recommended?, preview?, previewHtml?, previewImage?, previewVideo?, previewMermaid?, action? }` with exactly one option carrying `recommended: true`; `questions` is 1–8 stepped questions, kept as small as possible (ideally 1) | Callable by the leader **and** by a node subagent of that attempt. A subagent's call bubbles to the lane's leader, which resolves it or forwards it. The leader's call validates the tier: a tier-2 call runs the Arena (`server/factory/arena.ts`), which commits candidate work before comparison, treats a no-change winner as an error and fails back to the tier-3 card carrying the original options and reason when a candidate cannot run; a clear winner proceeds and a split becomes a tier-3 card; a tier-3 call raises a Decision Inbox card |
+| `factory_escalate` | `{ lane, stage, tier, title, question, whatChanged, whyBlocked, recommendation, questions?, options }` — `tier` is `2` or `3`; `whatChanged`, `whyBlocked` and `recommendation` are the required three-part brief; `options` is a non-empty array of `{ id, label, description?, recommended?, preview?, previewHtml?, previewImage?, previewVideo?, previewMermaid?, action? }` with exactly one option carrying `recommended: true`; `questions` is 1–8 stepped questions, kept as small as possible (ideally 1) | Callable by the leader **and** by a node subagent of that attempt. A subagent's call bubbles to the lane's leader, which resolves it or forwards it. The leader's call validates the tier: a tier-2 call runs the Arena (`server/factory/arena.ts`), which commits finished candidate work before comparison; a candidate that fails to run is retried in a fresh checkout from the same base at most twice (never a timeout), re-reading the lane before every retry, before each further candidate's checkout and once before the comparison or a landing, and a lane that leaves the stage stops the Arena, removes its checkouts and lands and records nothing, while after the Arena returns the engine re-reads the lane and refuses `stale_stage` with no card, landing or note; only finished candidates are compared, a sole finished candidate wins with the others' failure reasons and attempt counts, and a clear winner proceeds while a split becomes a tier-3 card; zero finished candidates, a candidate that could not commit its work, a no-change winner or a failed apply fails back to the tier-3 card carrying the original options and reason; a tier-3 call raises a Decision Inbox card |
 
 - **The next brief is delivered, not prompted blind.** Every settled `factory_advance`, `factory_loop_back` and tier-2
   `factory_escalate` winner that opens the next attempt delivers that attempt's brief into the leader conversation and
@@ -350,8 +354,8 @@ A recorded artifact is drawn, and mirrored, without changing the ledger:
   the source of truth, and the mirror adds no field to any payload.
 
 - **A caller cannot fake an attempt.** The ledger is the record of what is current: a call naming a stage that
-  is not the lane's current one is refused with `stale_stage`, and an attempt whose `state.yaml` does not match
-  the schema is refused with `invalid_manifest`.
+  is not the lane's current one — or an Arena that returns after the lane left its stage — is refused with
+  `stale_stage`, and an attempt whose `state.yaml` does not match the schema is refused with `invalid_manifest`.
 - **Judgement stays with the leader.** The gateway does not verify the evidence the leader read and never
   refuses an advance for a missing artifact: a node may legitimately produce none, and the leader is
   accountable for the verdict it records.
@@ -762,14 +766,35 @@ reasons.
   itself** — there is no cross-judge spawn. Each candidate's work is committed in its own checkout before the
   comparison runs, so uncommitted work is never lost, and the winning diff must change the lane's checkout (an
   empty winner is an error, not a recorded win).
+  - **A failed candidate run is retried in a fresh checkout.** Any failed run — a provider or transport error, no
+    reply or a runtime exit — discards that candidate's checkout, cuts a fresh one from the same base commit for
+    the same candidate and retries it, at most twice (three attempts in all); a timeout rejects as
+    `ArenaCandidateTimeoutError` and is never retried. A candidate that already finished is never rerun. After a
+    candidate runs or fails the lane is read again before any side effect that follows it: before every retry,
+    before cutting each further candidate's checkout and once after the last candidate before anything is
+    compared, recorded or landed. A lane that is missing, not `running` or on a different stage stops the Arena
+    there, removes its checkouts and lands and records nothing. After the Arena returns, the engine re-reads the
+    lane before recording a winner, raising a split card or raising a fallback card: a lane that is missing, not
+    `running` or on another stage is refused with `stale_stage`, with no card, landing, winner note or fallback
+    card.
+  - **Only finished candidates are compared.** When some candidates finish and some still fail after their
+    retries, exactly one finished candidate lands as the winner with a result reason (also the lane note and the
+    comparison artifact) saying it was the only candidate that finished and naming each other candidate's attempt
+    count and final error; two or more finished candidates compare as usual and the failed candidates' summary is
+    appended to the winner or split reason. When no candidate finishes, the Arena returns an error naming each
+    candidate's attempts and error, falling back to the tier-3 card.
   - A **clear winner** — strictly the highest total and either strictly leading more than half of the rubric's
     criteria or behind on no criterion — has its diff applied to the lane's checkout and proceeds automatically,
     with the scores and the graft recorded as artifacts (through `factory_record_artifact`) and a lane decision.
   - A **split** becomes a tier-3 card whose options are the candidates side by side, each with rendered proof:
     screenshots, a metric table, diff size and open risk, so the operator chooses a base in one click.
-  - An **Arena that cannot settle** — a candidate that failed to run or could not commit its work, a winner whose
-    diff could not apply or changed nothing, or a malformed request — fails back to the tier-3 card carrying the
-    escalation's `whyBlocked` with the Arena's reason and the leader's original options verbatim.
+  - An **Arena that cannot settle** — zero finished candidates, a candidate whose work could not be committed, a
+    winner whose diff could not apply or changed nothing, or a malformed request — fails back to the tier-3 card
+    carrying the escalation's `whyBlocked` with the Arena's reason and the leader's original options verbatim.
+  - An **Arena whose lane leaves the stage** — missing, not `running` or on another stage before a retry, before a
+    further candidate is cut, before the comparison is recorded or a winner lands, or when the Arena returns —
+    stops the Arena, removes the candidate checkouts and lands and records nothing, and the engine refuses with
+    `stale_stage` instead of raising a card.
 - **The Decision Inbox option carries that proof natively.** `AskOption` (`server/api/coordination.ts:19`:
   `id`, `label`, `description`, `consequence`, `recommended`) has no preview field, and `previewHtml` exists
   only on a chat questionnaire's options (`QuestionnaireOption`, `server/api/sessions.ts:233`), so Factory's
@@ -876,8 +901,9 @@ global layers — and a repository file the gateway refuses is drawn in the form
   from it rather than rebuilding an earlier state. `implement` leaves its edits uncommitted for that commit.
 - **One worktree per lane.** All of a lane's node subagents work in the lane's own checkout, so a node never
   leaves a second worktree behind and the diff a verify pass proves is the diff the PR opens. Arena is the one
-  exception and it is still the gateway's: the gateway cuts each candidate's checkout and removes it when the
-  Arena settles, and the winner lands in the lane's worktree.
+  exception and it is still the gateway's: the gateway cuts each candidate's checkout (a fresh one for a retry
+  after the failed checkout is removed) and removes them when the Arena settles, and the winner lands in the
+  lane's worktree.
 
 The operator's controls:
 
@@ -1466,15 +1492,15 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | `server/factory/worker-pools.ts` | `workers.yaml`: pool validation, the implicit `default` pool a missing file reads as, the deterministic strategies, the utility-model path, the fallback chain, and the `{ pool, worker, strategy, reason, candidates, fallbackUsed }` selection record | 2 |
 | `server/factory/guard-store.ts` | `guard.json`, the settle guard's own store beside the ledger: atomic serialized writes of per-session episodes, per-attempt node worker engagements, persisted terminal signals and their deliveries, quiet-stretch markers and safety-net baselines, pruned on every write | 2 |
 | `server/factory/settle-guard.ts` | The event-driven settle guard and safety net: `FACTORY_IDLE_BUDGET_MS` (15 minutes) and `FACTORY_SAFETY_NET_MS` (2 hours) swept every 5 minutes, a quiet running worker waking its Lane Leader once with its last tool call, a quiet leader's one stop-and-nudge per stage attempt (naming the stopped command, or the report the worker already wrote) and then one deduped Tier-3 `Lane stalled` card, the 2-hour nudge-then-card fallback, assignment-scoped terminals (one signal per report; a stale stage or attempt wakes nobody), stopped and cancelled run ends, `verify` worker reuse, tree-wide liveness including queued subagents and active watchers, and startup reconciliation | 2 |
-| `server/factory/engine.ts` | The hybrid execution engine: pipeline, pool, worker and checkout resolution (the request's `cwd`, then the group's `factory.cwd`, then the group's `cwd`), upgrading lanes still in hand from the previous built-in pipeline at start, the Lane Leader conversation, entering a stage with its brief (including the existing pull request URL for a repeated `pr` pass), the four validated tool handlers, the commit at each settle, recovery from the ledger and arming the settle guard's sweep and reconciliation, the operator's pause, resume, steer and takeover, and the guarded close with the archive of the lane's leader conversation | 2 |
+| `server/factory/engine.ts` | The hybrid execution engine: pipeline, pool, worker and checkout resolution (the request's `cwd`, then the group's `factory.cwd`, then the group's `cwd`), upgrading lanes still in hand from the previous built-in pipeline at start, the Lane Leader conversation, entering a stage with its brief (including the existing pull request URL for a repeated `pr` pass), the four validated tool handlers, the commit at each settle, recovery from the ledger (including sweeping the worktree inventory once per engine lifecycle for leftover `factory-arena/` candidate checkouts tied to a lane in the ledger) and arming the settle guard's sweep and reconciliation, the operator's pause, resume, steer and takeover, and the guarded close with the archive of the lane's leader conversation | 2 |
 | `server/factory/leader.ts` | The Lane Leader's prompt and prompt sections, the staff pack's `delegate` and `verify` playbooks, each node attempt's brief (including the `Existing pull request:` line a repeated `pr` pass carries), the layered node-skill reader (`FACTORY_DIR/pipelines/skills/`, the repository's `.hui/factory/skills/`, the bundled `skills/`), the per-node route override (`resolveNodeRoute`) and the refusal vocabulary of the validated tools | 2 |
-| `server/factory/arena.ts` | Tier 2: the gateway's candidate checkouts off the lane's `HEAD`, waiting for a candidate conversation to settle and committing each candidate's work, the hidden rubric, the per-criterion comparison, the proof a split card carries and removing the candidate checkouts when it settles | 2 |
+| `server/factory/arena.ts` | Tier 2: the gateway's candidate checkouts off the lane's `HEAD`, retrying a failed candidate in a fresh checkout from the same base at most twice (never a timeout, and re-reading the lane before every retry), waiting for a candidate conversation to settle and committing each finished candidate's work, the hidden rubric, comparing only finished candidates with the failed candidates named in the reason (a sole finished candidate lands as the winner), the proof a split card carries, and removing the candidate checkouts when it settles | 2 |
 | `server/factory/shepherd.ts` | The `shepherd` glue: the generated `/bin/sh` poll command (exit 0 merges, exit 1 closes, exit 3 reports a one-line change needing attention after a fresh readable baseline, or on the first readable poll with `reportInitial`, an unreadable answer never ends it), one detached HUI watcher per pull request re-armed when found dead, re-armed after one change wake, and replaced when recorded with an older command or when a non-running current watcher switches variant, dismissing it when the lane ends, and what a merge or a close does to the lane | 2 |
 | `server/factory/github-actions.ts` | The GitHub writes an answered card's option can name: the lane's pull request from its `pr` artifact, `gh pr ready` and `gh pr merge --squash --delete-branch` through an argument array, and what GitHub reports after the write | 2 |
 | `server/factory/pull-request-url.ts` | The one https GitHub pull request URL shape the Factory accepts — the shepherd watcher's and the GitHub writes' — the `owner/repo#number` label a card or lane note shows for one, and the shepherd purpose prefix | 2 |
 | `server/factory/followups.ts` | Collecting a lane's follow-ups from the manifests and the `suggest_task` store, the cross-lane aggregate, promote, dismiss, assign to a lane and start a lane from one | 2 |
 | `server/factory/draft-spec.ts` | Compiling one session's transcript into a draft spec with the utility model: the bounded prompt over `sessionDigest`, the normalized answer and the typed `DraftSpecError` | 2 |
-| `server/factory/worktrees.ts` | One git checkout per lane on a `factory/` branch, its read-only inspection, and removal that refuses work at risk unless forced, with `keepBranch` for a lane that opened no pull request | 2 |
+| `server/factory/worktrees.ts` | One git checkout per lane on a `factory/` branch, its read-only inspection, removal that refuses work at risk unless forced, with `keepBranch` for a lane that opened no pull request, and the `factory-arena/` candidate-branch prefix with the pure tie between such a branch and its lane that the recovery sweep reads | 2 |
 | `server/agent-tools/factory.ts` | The five Factory tools' gateway dispatch: the `labs.factory` refusal before anything is touched, the argument checks, `factory_dispatch`'s pending draft through the store, and the forward of the four lane tools to the engine's handlers | 2 |
 | `server/api/factory.ts` | TypeBox payloads and `routeSchemas` for the Factory area, including `NodeStateManifest`, the Decision Inbox option's candidate proof and the draft-launching `POST /__hui/factory/lanes` request and answer | 2 |
 | `server/routes/factory.ts` | `createFactoryRoutes(deps)`: the `/__hui/factory/…` routes — state, the lane list and one lane, creating a lane (from a draft when `draftId` names one, and resolving the `suggest_task` card a `suggestion` names once the lane runs), pause, resume, steer, takeover and close, decisions and answering a card, pipelines, worker pools and the worker selector, draft-spec and one draft, and the follow-ups — all behind the `labs.factory` 409 gate | 2 |

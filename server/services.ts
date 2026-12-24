@@ -1244,6 +1244,7 @@ export const factoryEngine: FactoryEngine = createFactoryEngine({
   workerStats: readFactoryWorkerStats,
   run: runPiUtilityPrompt,
   arena: factoryArena,
+  worktreeInventory: async () => (await worktreeService.inventory(await readRegistry())).worktrees,
   shepherd: factoryShepherd,
   guard: factoryGuard,
   // The GitHub writes an answered card's option can run (mark the lane's draft ready, merge it) through the operator's

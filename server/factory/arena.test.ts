@@ -5,6 +5,7 @@ import { test, vi } from "vitest";
 
 import {
   ARENA_BRIEF_LIMIT,
+  ARENA_CANDIDATE_MAX_RETRIES,
   ARENA_CRITERIA_MAX,
   ARENA_CRITERIA_MIN,
   ARENA_SCORE_MAX,
@@ -12,6 +13,9 @@ import {
   DEFAULT_ARENA_RUBRIC,
   FACTORY_ARENA_BRANCH_PREFIX,
   FACTORY_ARENA_CANDIDATE_MAX,
+  ArenaCandidateTimeoutError,
+  arenaBranchBelongsToLane,
+  arenaBranchLaneId,
   arenaBrief,
   arenaCandidateCount,
   arenaPreviewHtml,
@@ -70,17 +74,26 @@ function laneWith(overrides: Partial<FactoryLane> = {}, fanout?: number): Factor
   };
 }
 
+type ScriptedReport =
+  | ArenaCandidateReport
+  | Error
+  | ((input: ArenaCandidateBrief, attempt: number) => ArenaCandidateReport | Error | Promise<ArenaCandidateReport>);
+
 type SetupOptions = {
   lane?: FactoryLane;
   rubric?: readonly ArenaCriterion[];
   candidates?: number;
-  reports?: Record<string, ArenaCandidateReport | Error>;
+  reports?: Record<string, ScriptedReport | readonly ScriptedReport[]>;
+  /** When given, each `readLane` call consumes the next entry (the last repeats), so a retry can see a changed lane. */
+  laneReads?: readonly (FactoryLane | undefined)[];
   head?: string;
   applyError?: Error;
   applyChanged?: boolean;
   commitError?: (cwd: string, message: string) => string | undefined;
   removeError?: (branch: string) => Error | undefined;
   removeRefused?: (branch: string) => boolean;
+  /** Called with every `remove` the Arena asks for, before it answers, so a test can snapshot what is still tracked. */
+  onRemove?: (input: { repository: string; path: string; branch: string; force?: boolean }) => void;
   artifactError?: Error;
 };
 
@@ -125,6 +138,7 @@ async function setup(options: SetupOptions = {}) {
     remove: async (input) => {
       removed.push(input);
       removals.push(input.branch);
+      options.onRemove?.(input);
       const error = options.removeError?.(input.branch);
       if (error !== undefined) throw error;
       if (removeRefused?.(input.branch) === true) {
@@ -134,8 +148,17 @@ async function setup(options: SetupOptions = {}) {
     },
   };
 
+  const candidateAttempts = new Map<string, number>();
+  let laneReadIndex = 0;
   const deps: FactoryArenaDeps = {
-    readLane: async (laneId) => (laneId === lane.id ? lane : undefined),
+    readLane: async (laneId) => {
+      if (options.laneReads !== undefined) {
+        const next = options.laneReads[Math.min(laneReadIndex, options.laneReads.length - 1)];
+        laneReadIndex += 1;
+        return next !== undefined && next.id === laneId ? next : undefined;
+      }
+      return laneId === lane.id ? lane : undefined;
+    },
     worktrees,
     git: {
       head: async (cwd) => {
@@ -159,9 +182,15 @@ async function setup(options: SetupOptions = {}) {
     runCandidate: async (input) => {
       events.push(`run:${input.candidate.id}`);
       briefs.push(input);
-      const scripted = options.reports?.[input.candidate.id];
-      if (scripted instanceof Error) throw scripted;
-      return scripted ?? { scores: {} };
+      const attempt = (candidateAttempts.get(input.candidate.id) ?? 0) + 1;
+      candidateAttempts.set(input.candidate.id, attempt);
+      const scriptedValue = options.reports?.[input.candidate.id];
+      const scripted = Array.isArray(scriptedValue)
+        ? scriptedValue[Math.min(attempt - 1, scriptedValue.length - 1)]
+        : scriptedValue as ScriptedReport | undefined;
+      const outcome = typeof scripted === "function" ? await scripted(input, attempt) : scripted;
+      if (outcome instanceof Error) throw outcome;
+      return outcome ?? { scores: {} };
     },
     recordArtifact: async (input) => {
       if (options.artifactError) throw options.artifactError;
@@ -216,10 +245,10 @@ function request(overrides: Partial<FactoryArenaRequest> = {}): FactoryArenaRequ
   };
 }
 
-const winnerScores: Record<string, ArenaCandidateReport> = {
+const winnerScores = {
   c1: { scores: { correctness: 5, simplicity: 4, evidence: 5, risk: 4 }, diffSize: "+120 −40", openRisk: "None known.", summary: "Worker retries." },
   c2: { scores: { correctness: 2, simplicity: 2, evidence: 2, risk: 3 }, diffSize: "+400 −90", openRisk: "Re-queue storm.", summary: "Gateway retries." },
-};
+} satisfies Record<string, ArenaCandidateReport>;
 
 const splitScores: Record<string, ArenaCandidateReport> = {
   c1: { scores: { correctness: 5, simplicity: 2, evidence: 4, risk: 3 }, diffSize: "+120 −40", openRisk: "Retry storm if the queue backs up.", summary: "Worker retries.", artifactIds: ["artifact-c1"] },
@@ -510,9 +539,11 @@ test("promptArenaCandidate answers on a normal settle, holds a Durable error for
       watch: () => ({ unsubscribe: () => { unsubscribed += 1; } }),
       transcript: () => [],
     };
-    const rejection = assert.rejects(promptArenaCandidate(never, "s10", "brief", 50), /did not finish in time/u);
+    const pending = promptArenaCandidate(never, "s10", "brief", 50).then(() => undefined, (error: unknown) => error);
     await vi.advanceTimersByTimeAsync(50);
-    await rejection;
+    const timeout = await pending;
+    assert.ok(timeout instanceof ArenaCandidateTimeoutError, "a timeout rejects with the non-retried timeout error");
+    assert.match(timeout.message, /did not finish in time/u);
     assert.equal(unsubscribed, 1);
   } finally {
     vi.useRealTimers();
@@ -649,15 +680,214 @@ test("a fanout hint asks for more candidates than there are options, and a split
   assert.match(a.previewHtml ?? "", /Candidate c1/u);
 });
 
-test("a candidate that cannot run, an apply that fails, no lane checkout and a one-option request all fall back with the reason", async () => {
-  const broken = await setup({ reports: { ...winnerScores, c2: new Error("the candidate subagent died") } });
-  const failure = await broken.arena.run(request());
-  assert.equal(failure.kind, "error");
-  if (failure.kind === "error") assert.match(failure.message, /Candidate c2 could not run: the candidate subagent died/u);
-  assert.equal(broken.removed.length, 2, "a candidate that failed still has its checkout removed");
-  assert.equal(broken.artifacts.length, 0, "an incomplete comparison records nothing");
-  assert.equal(broken.applied.length, 0);
+test("a failed candidate is retried in a fresh checkout from the same base, finished candidates are not rerun and the winner lands", async () => {
+  const tracked: string[][] = [];
+  const h = await setup({
+    reports: {
+      c1: [new Error("provider transport closed the stream"), winnerScores.c1],
+      c2: winnerScores.c2,
+    },
+    onRemove: () => tracked.push(h.arena.candidatesOf("lane-1").map((each) => `${each.id}:${each.branch}`)),
+  });
+  const result = await h.arena.run(request());
+  assert.equal(result.kind, "winner");
+  if (result.kind !== "winner") return;
+  assert.equal(result.optionId, "a");
+  assert.match(result.reason ?? "", /c1 .*clear winner/u);
+  assert.equal(h.created.length, 3, "c1 was cut twice and c2 once");
+  assert.equal(h.briefs.filter((each) => each.candidate.id === "c1").length, 2, "the failed candidate ran twice");
+  assert.equal(h.briefs.filter((each) => each.candidate.id === "c2").length, 1, "a finished candidate is never rerun");
+  assert.equal(h.created[0]!.title, h.created[1]!.title, "the retry keeps the candidate's title");
+  assert.equal(h.created[0]!.branchPrefix, FACTORY_ARENA_BRANCH_PREFIX);
+  assert.equal(h.created[1]!.branchPrefix, FACTORY_ARENA_BRANCH_PREFIX);
+  assert.equal(h.created[0]!.baseRef, "abc1234");
+  assert.equal(h.created[1]!.baseRef, "abc1234", "the retry is cut from the same base");
+  assert.equal(h.removed.length, 3, "the failed checkout and both retained checkouts are removed");
+  assert.equal(h.removed[0]!.path, "/tmp/arena/factory-arena/candidate-1", "the failed checkout is discarded before the retry is cut");
+  assert.deepEqual(tracked[0], ["c1:factory-arena/candidate-1"], "the failed checkout is the one tracked while it is discarded");
+  assert.deepEqual(tracked[1], ["c1:factory-arena/candidate-2", "c2:factory-arena/candidate-3"], "only the discarded checkout left the registry: the retry and the finished candidate stay tracked");
+  assert.equal(h.applied.length, 1);
+  assert.equal(h.applied[0]!.candidatePath, "/tmp/arena/factory-arena/candidate-2");
+  assert.equal(h.applied[0]!.base, "abc1234");
+  assert.equal(h.artifacts.length, 1);
+  assert.deepEqual(h.arena.candidatesOf("lane-1"), []);
+});
 
+test("discarding a later candidate's failed retry checkout keeps the earlier finished candidate registered", async () => {
+  const tracked: string[][] = [];
+  const h = await setup({
+    reports: {
+      c1: winnerScores.c1,
+      c2: [new Error("provider transport closed the stream"), winnerScores.c2],
+    },
+    onRemove: () => tracked.push(h.arena.candidatesOf("lane-1").map((each) => `${each.id}:${each.branch}`)),
+  });
+  const result = await h.arena.run(request());
+  assert.equal(result.kind, "winner");
+  if (result.kind !== "winner") return;
+  assert.equal(result.optionId, "a");
+  assert.equal(h.removed[0]!.path, "/tmp/arena/factory-arena/candidate-2", "c2's failed checkout is discarded before its retry is cut");
+  assert.deepEqual(tracked[0], ["c1:factory-arena/candidate-1", "c2:factory-arena/candidate-2"], "the earlier finished candidate stays registered while the failed checkout is discarded");
+  assert.deepEqual(tracked[1], ["c1:factory-arena/candidate-1", "c2:factory-arena/candidate-3"], "the discarded checkout left the registry and the retry's fresh checkout replaced it");
+  assert.equal(h.applied[0]!.candidatePath, "/tmp/arena/factory-arena/candidate-1");
+  assert.equal(h.removed.length, 3, "the failed checkout and both remaining checkouts are removed");
+  assert.deepEqual(h.arena.candidatesOf("lane-1"), []);
+});
+
+test("a candidate that keeps failing gets at most two retries and a sole finished candidate lands with the failures in its reason", async () => {
+  assert.equal(ARENA_CANDIDATE_MAX_RETRIES, 2);
+  const h = await setup({
+    reports: { c1: new Error("the provider refused the run"), c2: winnerScores.c2 },
+  });
+  const result = await h.arena.run(request());
+  assert.equal(result.kind, "winner");
+  if (result.kind !== "winner") return;
+  assert.equal(result.optionId, "b", "the only candidate that finished wins");
+  assert.equal(h.briefs.filter((each) => each.candidate.id === "c1").length, 3, "three attempts in all");
+  assert.equal(h.briefs.filter((each) => each.candidate.id === "c2").length, 1);
+  assert.equal(h.created.length, 4);
+  assert.equal(h.removed.length, 4, "two failed checkouts discarded during retries and both final checkouts removed");
+  assert.match(result.reason ?? "", /Candidate c2 was the only candidate that finished/u);
+  assert.match(result.reason ?? "", /Candidate c1 could not run after 3 attempts: the provider refused the run/u);
+  assert.equal(h.artifacts.length, 1);
+  assert.match(h.artifacts[0]!.content ?? "", /only candidate that finished/u);
+  assert.match(h.artifacts[0]!.content ?? "", /Candidate c1 could not run after 3 attempts/u);
+  assert.equal(h.applied.length, 1);
+  assert.equal(h.applied[0]!.candidateBranch, "factory-arena/candidate-4");
+  assert.deepEqual(h.arena.candidatesOf("lane-1"), []);
+});
+
+test("a timed-out candidate is not retried and the candidate that finished lands with the timeout reason", async () => {
+  const h = await setup({
+    reports: { c1: new ArenaCandidateTimeoutError(), c2: winnerScores.c2 },
+  });
+  const result = await h.arena.run(request());
+  assert.equal(result.kind, "winner");
+  if (result.kind !== "winner") return;
+  assert.equal(result.optionId, "b");
+  assert.equal(h.briefs.filter((each) => each.candidate.id === "c1").length, 1, "a timeout is never retried");
+  assert.equal(h.created.length, 2);
+  assert.equal(h.removed.length, 2);
+  assert.match(result.reason ?? "", /Candidate c1 could not run after 1 attempt: The Arena candidate did not finish in time\./u);
+  assert.equal(h.applied.length, 1);
+  assert.deepEqual(h.arena.candidatesOf("lane-1"), []);
+});
+
+test("no-reply and runtime-exit failures are retried like any other failed candidate run", async () => {
+  for (const message of [
+    "The Arena candidate's run failed: The subagent finished without a reply.",
+    "The Arena candidate's runtime exited.",
+  ]) {
+    const h = await setup({
+      reports: { c1: [new Error(message), winnerScores.c1], c2: winnerScores.c2 },
+    });
+    const result = await h.arena.run(request());
+    assert.equal(result.kind, "winner", message);
+    if (result.kind !== "winner") continue;
+    assert.equal(result.optionId, "a", `c1 recovers from: ${message}`);
+    assert.equal(h.briefs.filter((each) => each.candidate.id === "c1").length, 2, `retried after: ${message}`);
+    assert.equal(h.removed.length, 3);
+    assert.equal(h.applied.length, 1);
+  }
+});
+
+test("zero finished candidates return an Arena error naming each reason and record nothing", async () => {
+  const h = await setup({
+    reports: { c1: new Error("no reply came back"), c2: new ArenaCandidateTimeoutError() },
+  });
+  const result = await h.arena.run(request());
+  assert.equal(result.kind, "error");
+  if (result.kind !== "error") return;
+  assert.match(result.message, /No Arena candidate could run/u);
+  assert.match(result.message, /Candidate c1 could not run after 3 attempts: no reply came back/u);
+  assert.match(result.message, /Candidate c2 could not run after 1 attempt: The Arena candidate did not finish in time\./u);
+  assert.equal(h.applied.length, 0);
+  assert.equal(h.artifacts.length, 0, "no comparison or split artifact is recorded");
+  assert.equal(h.created.length, 4);
+  assert.equal(h.removed.length, 4, "every checkout cut is removed");
+  assert.deepEqual(h.arena.candidatesOf("lane-1"), []);
+});
+
+test("a lane that leaves the stage during a further or the last candidate's run stops before cutting the next checkout, comparing or landing", async () => {
+  // The first candidate settled and the lane left the stage before the second candidate's checkout is cut.
+  const beforeSecond = await setup({
+    laneReads: [laneWith(), laneWith({ status: "paused" })],
+    reports: winnerScores,
+  });
+  const stoppedEarlier = await beforeSecond.arena.run(request());
+  assert.equal(stoppedEarlier.kind, "error");
+  if (stoppedEarlier.kind === "error") {
+    assert.match(stoppedEarlier.message, /^Lane lane-1 is no longer running stage "implement" \(the lane is paused\), so candidate c2 was not started\./u);
+  }
+  assert.equal(beforeSecond.briefs.length, 1, "no further candidate runs");
+  assert.equal(beforeSecond.created.length, 1, "no further checkout is cut");
+  assert.equal(beforeSecond.removed.length, 1, "the one checkout is still removed");
+  assert.equal(beforeSecond.applied.length, 0, "nothing lands");
+  assert.equal(beforeSecond.artifacts.length, 0, "no comparison or winner artifact is recorded");
+  assert.deepEqual(beforeSecond.arena.candidatesOf("lane-1"), []);
+
+  // The last candidate settled and the lane was closed while it ran: nothing is compared, recorded or landed.
+  const afterLast = await setup({
+    laneReads: [laneWith(), laneWith(), laneWith({ status: "closed" })],
+    reports: winnerScores,
+  });
+  const stoppedLate = await afterLast.arena.run(request());
+  assert.equal(stoppedLate.kind, "error");
+  if (stoppedLate.kind === "error") {
+    assert.match(stoppedLate.message, /^Lane lane-1 is no longer running stage "implement" \(the lane is closed\), so the Arena settled nothing\./u);
+  }
+  assert.equal(afterLast.briefs.length, 2, "every candidate still ran");
+  assert.equal(afterLast.created.length, 2);
+  assert.equal(afterLast.removed.length, 2, "every checkout is still removed");
+  assert.equal(afterLast.applied.length, 0, "the winner's diff never lands on a lane that left the stage");
+  assert.equal(afterLast.artifacts.length, 0, "the comparison is never recorded");
+  assert.deepEqual(afterLast.arena.candidatesOf("lane-1"), []);
+
+  // The last candidate timed out and the lane moved to another stage: the post-loop read stops before the
+  // no-candidate error would have been compared or recorded.
+  const afterTimeout = await setup({
+    laneReads: [laneWith(), laneWith(), laneWith({ currentStageId: "plan" })],
+    reports: { c1: new ArenaCandidateTimeoutError(), c2: new ArenaCandidateTimeoutError() },
+  });
+  const stopped = await afterTimeout.arena.run(request());
+  assert.equal(stopped.kind, "error");
+  if (stopped.kind === "error") {
+    assert.match(stopped.message, /^Lane lane-1 is no longer running stage "implement" \(the lane is on stage "plan"\)/u);
+  }
+  assert.equal(afterTimeout.briefs.length, 2);
+  assert.equal(afterTimeout.removed.length, 2);
+  assert.equal(afterTimeout.applied.length, 0);
+  assert.equal(afterTimeout.artifacts.length, 0);
+  assert.deepEqual(afterTimeout.arena.candidatesOf("lane-1"), []);
+});
+
+test("a lane that is paused, closed, moved to another stage or missing before a retry stops the Arena with no further work and lands nothing", async () => {
+  const scenarios: Array<{ name: string; next: FactoryLane | undefined }> = [
+    { name: "paused", next: laneWith({ status: "paused" }) },
+    { name: "closed", next: laneWith({ status: "closed" }) },
+    { name: "stage changed", next: laneWith({ currentStageId: "plan" }) },
+    { name: "missing", next: undefined },
+  ];
+  for (const scenario of scenarios) {
+    const h = await setup({
+      laneReads: [laneWith(), scenario.next],
+      reports: { c1: new Error("provider blip"), c2: winnerScores.c2 },
+    });
+    const result = await h.arena.run(request());
+    assert.equal(result.kind, "error", scenario.name);
+    if (result.kind !== "error") continue;
+    assert.match(result.message, /Lane lane-1 is no longer running stage "implement"/u, scenario.name);
+    assert.equal(h.briefs.length, 1, `${scenario.name}: no retry and no later candidate runs`);
+    assert.equal(h.briefs[0]!.candidate.id, "c1");
+    assert.equal(h.created.length, 1, `${scenario.name}: no fresh checkout is cut`);
+    assert.equal(h.removed.length, 1, `${scenario.name}: the one checkout is still removed`);
+    assert.equal(h.applied.length, 0, `${scenario.name}: nothing lands`);
+    assert.equal(h.artifacts.length, 0, `${scenario.name}: no comparison or winner artifact`);
+    assert.deepEqual(h.arena.candidatesOf("lane-1"), []);
+  }
+});
+
+test("an apply that fails, no lane checkout, a one-option request and an unknown lane all fall back with the reason", async () => {
   const unapplied = await setup({ reports: winnerScores, applyError: new Error("patch does not apply") });
   const stale = await unapplied.arena.run(request());
   assert.equal(stale.kind, "error");
@@ -680,6 +910,18 @@ test("a candidate that cannot run, an apply that fails, no lane checkout and a o
   const noLane = await unknown.arena.run(request({ laneId: "lane-404" }));
   assert.equal(noLane.kind, "error");
   if (noLane.kind === "error") assert.match(noLane.message, /Unknown lane: lane-404/u);
+});
+
+test("a factory-arena branch ties to its lane's marker and no other lane's or non-arena branch", () => {
+  assert.equal(arenaBranchBelongsToLane("factory-arena/lane-1-arena-implement-c1", "lane-1"), true);
+  assert.equal(arenaBranchBelongsToLane("factory-arena/lane-1-arena", "lane-1"), true, "the exact marker ties too");
+  assert.equal(arenaBranchBelongsToLane("factory-arena/lane-1-arena-implement-c1-2", "lane-1"), true, "a collision suffix still ties");
+  assert.equal(arenaBranchBelongsToLane("factory-arena/lane-2-arena-implement-c1", "lane-1"), false, "another lane's marker does not tie");
+  assert.equal(arenaBranchBelongsToLane("factory/lane-1-arena-implement-c1", "lane-1"), false, "a non-arena branch does not tie");
+  assert.equal(arenaBranchBelongsToLane("factory-arena/lane-1-arena-other", "lane-1"), true);
+  assert.equal(arenaBranchLaneId("factory-arena/lane-2-arena-implement-c1", ["lane-1", "lane-2"]), "lane-2");
+  assert.equal(arenaBranchLaneId("factory-arena/lane-1-arena-arena-implement-c1", ["lane-1", "lane-1-arena"]), "lane-1-arena", "the longest marker wins");
+  assert.equal(arenaBranchLaneId("factory-arena/untied", ["lane-1"]), undefined);
 });
 
 test("a candidate checkout that cannot be removed keeps the outcome, names the failure and is retried by closeArena", async () => {
