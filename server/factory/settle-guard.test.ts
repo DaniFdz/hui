@@ -412,6 +412,37 @@ test("verify worker reused via sessions_send is tracked with a fresh run token a
   assert.match(h.deliveries[1]!.text, /finished stage "verify", attempt 1/u);
 });
 
+test("a failed implement attempt loops to itself as a new attempt with a fresh worker and the reason in its brief", async () => {
+  const h = await setup();
+  await writeEvidence(h.factoryDir, h.lane.id, "plan", 1);
+  await h.engine.advanceStage(h.leaderId, { lane: h.lane.id, stage: "plan", reason: "Plan ok" });
+  h.registerWorker("impl-1", h.leaderId, { title: "implement attempt 1" });
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "impl-1", via: "spawn" });
+  const firstWork = await h.guard.attemptWork(h.lane.id);
+  assert.deepEqual(firstWork?.workers.map((worker) => worker.sessionId), ["impl-1"]);
+  h.deliveries.length = 0;
+
+  const looped = await h.engine.loopBack(h.leaderId, { lane: h.lane.id, stage: "implement", reason: "tests failed after the refactor" });
+  assert.equal(looped.ok, true);
+  assert.equal(looped.from, "implement");
+  assert.equal(looped.to, "implement");
+  assert.equal(looped.attempt, 2);
+  assert.deepEqual(looped.loop, { count: 1, max: 3 });
+  const brief = h.deliveries.at(-1)?.text ?? "";
+  assert.match(brief, /Loop-back: stage "implement" attempt 1 failed/u);
+  assert.match(brief, /tests failed after the refactor/u);
+  assert.match(brief, /delegate stage implement \(factory-implement\), attempt 2/u);
+  assert.match(brief, /spawn a fresh subagent with `sessions_spawn`/u);
+  assert.equal(await h.guard.attemptWork(h.lane.id), undefined, "the failed attempt's worker is no longer engaged");
+
+  h.registerWorker("impl-2", h.leaderId, { title: "implement attempt 2" });
+  await h.guard.onFactoryWork({ callerSessionId: h.leaderId, targetSessionId: "impl-2", via: "spawn" });
+  const secondWork = await h.guard.attemptWork(h.lane.id);
+  assert.equal(secondWork?.stageId, "implement");
+  assert.equal(secondWork?.attempt, 2);
+  assert.deepEqual(secondWork?.workers.map((worker) => worker.sessionId), ["impl-2"], "the new attempt is engaged to a fresh worker only");
+});
+
 test("node factory_escalate routes to leader first and falls back to Tier-3 card only if leader is unreachable", async () => {
   const h = await setup();
   h.registerWorker("worker-1", h.leaderId);

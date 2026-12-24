@@ -10,8 +10,8 @@
  * payload, no routes (a resolved entry carries its file for server-side refusals, never a route's payload). YAML is
  * snake_case on disk and camelCase in memory, and validation is strict so a typo in a pipeline file is an error
  * naming the file instead of a stage that silently does nothing. A lane stores its own copy of the pipeline it
- * started on, so the previous built-in `default-sdlc` snapshot is kept here beside the current one:
- * `isLegacyBuiltinPipeline` and `upgradeLegacyBuiltinPipeline` compare a stored pipeline to that snapshot exactly,
+ * started on, so the previous built-in `default-sdlc` snapshots are kept here beside the current one:
+ * `isLegacyBuiltinPipeline` and `upgradeLegacyBuiltinPipeline` compare a stored pipeline to each snapshot exactly,
  * never by name, so a start-time migration or `hui doctor --fix` can upgrade a built-in lane without ever rewriting an
  * operator's own pipeline, even one that happens to be called `default-sdlc`.
  */
@@ -111,11 +111,11 @@ const BUILTIN_PIPELINE: FactoryPipeline = {
   // Each stage names the same route the staff pack offers (`staff/routes.json`: planner, worker, verifier, reviewer),
   // so a fresh install's lane leader has a valid subagent route to run every node on without configuring one first.
   stages: [
-    { id: "plan", skill: "factory-plan", route: "planner", maxRetries: DEFAULT_STAGE_MAX_RETRIES, silent: true },
-    { id: "implement", skill: "factory-implement", route: "worker", maxRetries: DEFAULT_STAGE_MAX_RETRIES },
+    { id: "plan", skill: "factory-plan", route: "planner", loopTo: "plan", maxRetries: DEFAULT_STAGE_MAX_RETRIES, silent: true },
+    { id: "implement", skill: "factory-implement", route: "worker", loopTo: "implement", maxRetries: DEFAULT_STAGE_MAX_RETRIES },
     { id: "verify", skill: "factory-verify", route: "verifier", loopTo: "implement", maxRetries: 3 },
     { id: "review", skill: "factory-review", route: "reviewer", loopTo: "implement", maxRetries: 2 },
-    { id: "pr", skill: "factory-pr", route: "worker", maxRetries: DEFAULT_STAGE_MAX_RETRIES },
+    { id: "pr", skill: "factory-pr", route: "worker", loopTo: "implement", maxRetries: DEFAULT_STAGE_MAX_RETRIES },
     // A failed shepherd pass loops back to implement instead of ending the lane: the loop-back goes to the stage that
     // fixes the work, and the lane re-verifies, re-reviews and updates its pull request on the same branch.
     { id: "shepherd", skill: "factory-shepherd", route: "reviewer", loopTo: "implement", maxRetries: DEFAULT_STAGE_MAX_RETRIES },
@@ -123,10 +123,27 @@ const BUILTIN_PIPELINE: FactoryPipeline = {
 };
 
 /**
- * The built-in `default-sdlc` exactly as earlier builds shipped it: the same stages, with a shepherd stage that named
- * no `loop_to`. A lane stores its own copy of the pipeline it started on, so every lane created before the shepherd
- * stage looped back still carries this snapshot in the ledger. It is only ever compared as a whole, never by name.
+ * The built-in `default-sdlc` as two earlier builds shipped it: one with the shepherd stage looping back to
+ * implement while plan, implement and pr named no `loop_to`, and an earlier one with a shepherd stage that named no
+ * `loop_to` either. A lane stores its own copy of the pipeline it started on, so every lane created before a later
+ * built-in still carries one of these snapshots in the ledger. They are only ever compared as a whole, never by
+ * name.
  */
+const PREVIOUS_BUILTIN_PIPELINE: FactoryPipeline = {
+  name: DEFAULT_PIPELINE_NAME,
+  description: "Plan the work, implement it, verify and review it, open the pull request and shepherd it.",
+  worktree: true,
+  stages: [
+    { id: "plan", skill: "factory-plan", route: "planner", maxRetries: DEFAULT_STAGE_MAX_RETRIES, silent: true },
+    { id: "implement", skill: "factory-implement", route: "worker", maxRetries: DEFAULT_STAGE_MAX_RETRIES },
+    { id: "verify", skill: "factory-verify", route: "verifier", loopTo: "implement", maxRetries: 3 },
+    { id: "review", skill: "factory-review", route: "reviewer", loopTo: "implement", maxRetries: 2 },
+    { id: "pr", skill: "factory-pr", route: "worker", maxRetries: DEFAULT_STAGE_MAX_RETRIES },
+    { id: "shepherd", skill: "factory-shepherd", route: "reviewer", loopTo: "implement", maxRetries: DEFAULT_STAGE_MAX_RETRIES },
+  ],
+};
+
+/** The earliest built-in `default-sdlc`: the same stages and budgets, with no early-stage or shepherd loop. */
 const LEGACY_BUILTIN_PIPELINE: FactoryPipeline = {
   name: DEFAULT_PIPELINE_NAME,
   description: "Plan the work, implement it, verify and review it, open the pull request and shepherd it.",
@@ -141,25 +158,27 @@ const LEGACY_BUILTIN_PIPELINE: FactoryPipeline = {
   ],
 };
 
+const LEGACY_BUILTIN_PIPELINES: readonly FactoryPipeline[] = [PREVIOUS_BUILTIN_PIPELINE, LEGACY_BUILTIN_PIPELINE];
+
 /** A fresh copy of the built-in `default-sdlc` pipeline, so a caller can never mutate the built-in. */
 export function defaultPipeline(): FactoryPipeline {
   return structuredClone(BUILTIN_PIPELINE);
 }
 
 /**
- * Whether a stored pipeline is exactly the previous built-in `default-sdlc` snapshot — every stage, route, loop and
- * budget alike. An operator's own pipeline named `default-sdlc` is not it, and neither is a copy of the built-in with
- * a single field changed: the comparison is exact and never by name.
+ * Whether a stored pipeline is exactly one of the previous built-in `default-sdlc` snapshots — every stage, route,
+ * loop and budget alike. An operator's own pipeline named `default-sdlc` is not one, and neither is a copy of either
+ * with a single field changed: the comparison is exact and never by name.
  */
 export function isLegacyBuiltinPipeline(pipeline: unknown): boolean {
-  return isDeepStrictEqual(pipeline, LEGACY_BUILTIN_PIPELINE);
+  return LEGACY_BUILTIN_PIPELINES.some((snapshot) => isDeepStrictEqual(pipeline, snapshot));
 }
 
 /**
- * The current built-in pipeline for a lane whose stored pipeline is exactly the previous built-in snapshot, or
- * `undefined` for any other pipeline. Pure: the caller decides what to do with the answer, and nothing is rewritten
- * here. A lane on the current built-in, a custom YAML pipeline and a pipeline named `default-sdlc` that is not the
- * built-in all answer `undefined`.
+ * The current built-in pipeline for a lane whose stored pipeline is exactly one of the previous built-in snapshots,
+ * or `undefined` for any other pipeline. Pure: the caller decides what to do with the answer, and nothing is
+ * rewritten here. A lane on the current built-in, a custom YAML pipeline and a pipeline named `default-sdlc` that is
+ * not the built-in all answer `undefined`.
  */
 export function upgradeLegacyBuiltinPipeline(pipeline: unknown): FactoryPipeline | undefined {
   return isLegacyBuiltinPipeline(pipeline) ? defaultPipeline() : undefined;

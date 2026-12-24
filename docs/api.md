@@ -1987,15 +1987,17 @@ the paths the Leader hands the node to read (`reads`, at most 64 paths of at mos
 `fanout`/`arena` hints. `arena` and `fanout` are hints for the Leader's judgment and never gates: nothing in the state
 machine reads them, the Leader opens an Arena whenever it judges a fork real, and an implement node is always one
 worker with no slice fan-out. The built-in `default-sdlc` always exists: plan, implement, verify, review, pr and
-shepherd, with verify and review looping back to implement (three and two retries) and shepherd looping back to
-implement with three retries, and each stage naming one of the routes the staff pack
+shepherd, with plan and implement looping back to themselves, pr looping back to implement, verify and review
+looping back to implement (three and two retries) and shepherd looping back to implement, each budget three except
+review's two, and each stage naming one of the routes the staff pack
 offers — `plan` on `planner`, `implement` and `pr` on `worker`, `verify` on `verifier`, `review` and `shepherd` on
 `reviewer` — so a fresh install's lane leader has a valid route to spawn every node on. A stage that names no route is
 accepted and inherits the leader's own model. A YAML file under `~/.hui/factory/pipelines/` replaces a
 built-in of the same name, and a repository's `.hui/factory.yaml` replaces both; a group's binding and a per-run choice
 pick what one lane actually runs, with the per-run choice highest. A lane keeps the pipeline snapshot it launched
-with: gateway start upgrades a lane still in hand whose stored pipeline is exactly the previous built-in
-`default-sdlc` snapshot (a shepherd stage naming no `loop_to`) to the current built-in, while a custom pipeline — even
+with: gateway start upgrades a lane still in hand whose stored pipeline is exactly one of the previous built-in
+`default-sdlc` snapshots (before the early-stage retry loops, with or without the shepherd's `loop_to`) to the
+current built-in, while a custom pipeline — even
 one named `default-sdlc` — and an ended lane are untouched, and repeated starts write nothing. YAML is snake_case on
 disk (`max_retries`, `loop_to`,
 `worker_pool`, `max_lanes_per_worker`, `reads`) and camelCase in payloads, and validation is strict, so a typo names

@@ -408,11 +408,13 @@ stages:
   - id: plan
     skill: factory-plan
     route: planner
+    loop_to: plan
     silent: true
     artifacts: [spec]
   - id: implement
     skill: factory-implement
     route: worker
+    loop_to: implement
     reads: [spec]
     artifacts: [diff]
   - id: verify
@@ -432,6 +434,7 @@ stages:
   - id: pr
     skill: factory-pr
     route: worker
+    loop_to: implement
     artifacts: [pr]
   - id: shepherd
     skill: factory-shepherd
@@ -441,9 +444,10 @@ stages:
 ```
 
 The built-in `default-sdlc` (`server/factory/pipelines.ts`) is this pipeline: the six stages above with those routes,
-`silent: true` on `plan` and the loop budgets `verify` 3, `review` 2 and `shepherd` 3 (each looping back to
-`implement`) are the whole of it — it declares no `artifacts` or `reads`, which are a file's wiring for the leader's
-brief rather than something the gateway reads.
+`silent: true` on `plan`, `loop_to` written above (plan and implement looping back to themselves, pr, verify, review
+and shepherd looping back to implement) and the loop budgets `verify` 3, `review` 2 and `shepherd` 3 are the whole
+of it — it declares no `artifacts` or `reads`, which are a file's wiring for the leader's brief rather than something
+the gateway reads; `plan`, `implement` and `pr` use the default budget of 3.
 
 | Field | Required | Meaning |
 |---|---|---|
@@ -465,8 +469,10 @@ brief rather than something the gateway reads.
   `state.yaml` checks and as a `log` artifact. This keeps the YAML a plan a model can follow and keeps every
   side effect inside a session the operator can open.
 - **Arc shape.** The forward chain is the document order of `nodes`. A failure arc is `loop_to`: an attempt
-  that fails in a node with `loop_to` returns to that node, and the arc's count is per lane. A node with no
-  `loop_to` and a failed attempt escalates instead of returning.
+  that fails in a node with `loop_to` returns to that node (or to itself for a self-retry), and the arc's count is
+  per lane. A node with no `loop_to` and a failed attempt escalates instead of returning. The built-in
+  `default-sdlc` gives `plan`, `implement` and `pr` arcs, so a failed attempt retries inside its budget instead of
+  ending the lane or raising a card.
 
 ### What a node writes
 
@@ -572,21 +578,22 @@ mirror writes the same root on the worker, and the `hui doctor` check (`cli/doct
 
 | Node | Route | Arc | Role |
 |---|---|---|---|
-| `plan` | `planner` | — | Silent internal stage: picks a runbook and writes a runbook pointer as its `plan.md` |
-| `implement` | `worker` | — | One worker session writes the change and runs verify on the leader's word |
+| `plan` | `planner` | `loop_to: plan`, 3 (default) | Silent internal stage: picks a runbook and writes a runbook pointer as its `plan.md`; a failed pass retries itself |
+| `implement` | `worker` | `loop_to: implement`, 3 (default) | One worker session writes the change and runs verify on the leader's word; a failed pass gets a fresh worker |
 | `verify` | `verifier` | `loop_to: implement`, 3 | A red check goes back to the worker, which decides real defect or flake |
 | `review` | `reviewer` | `loop_to: implement`, 2 | A separate worker the leader drives and scopes; blocks only on defects, regressions, security, spec misses and `AGENTS.md` violations |
-| `pr` | `worker` | — | Creates or updates a draft pull request with Factory's evidence attached |
+| `pr` | `worker` | `loop_to: implement`, 3 (default) | Creates or updates a draft pull request with Factory's evidence attached; a moved base, stale or incomplete change or red check loops back to implement |
 | `shepherd` | `reviewer` | `loop_to: implement`, 3 | One detached HUI watcher per PR, feeding the leader until the PR merges; a failed pass loops back to implement |
 
 - **A lane keeps the pipeline it launched with.** The ledger stores a copy of the resolved pipeline, so a lane
-  created before the shepherd stage looped back still carries the previous built-in `default-sdlc` snapshot: the
-  same six stages, routes and budgets with a shepherd stage that names no `loop_to`. Gateway start upgrades a lane
-  still in hand whose stored pipeline is exactly that snapshot to the current built-in
-  (`upgradeLegacyBuiltinPipeline` in `server/factory/pipelines.ts`), while a custom YAML pipeline — even one named
-  `default-sdlc` — and an ended lane are left as they were, and a repeated start writes nothing. `hui doctor`
-  reports every such lane as `legacy-pipeline:<id>` and `--fix` upgrades its stored pipeline in one atomic
-  `factory.json` rewrite after a `factory.json.backup-<timestamp>` copy.
+  created before the early-stage retries or the shepherd loop carries one of two previous built-in `default-sdlc`
+  snapshots: the same six stages, routes and budgets with plan, implement and pr naming no `loop_to` (and, for the
+  earliest, a shepherd stage naming no `loop_to` either). Gateway start upgrades a lane still in hand whose stored
+  pipeline is exactly one of those snapshots to the current built-in (`upgradeLegacyBuiltinPipeline` in
+  `server/factory/pipelines.ts`), while a custom YAML pipeline — even one named `default-sdlc` — and an ended lane
+  are left as they were, and a repeated start writes nothing. `hui doctor` reports every such lane as
+  `legacy-pipeline:<id>` and `--fix` upgrades its stored pipeline in one atomic `factory.json` rewrite after a
+  `factory.json.backup-<timestamp>` copy.
 - **`plan` is a poteto-mode adaptation.** SPEC.md's *A staff pack seeds one Chief of Staff* (2026-11-06)
   describes the poteto workflow HUI already ships as the staff pack, and `plan` follows it: its bundled skill
   `skills/factory-plan/SKILL.md` reads the spec, the repo map, `AGENTS.md` and the build and test commands, and

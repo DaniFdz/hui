@@ -50,6 +50,9 @@ test("the leader prompt states the delegation playbook, the four tools, the tier
   assert.match(LANE_LEADER_PROMPT, /tier-1/u);
   assert.match(LANE_LEADER_PROMPT, /tier-2/u);
   assert.match(LANE_LEADER_PROMPT, /tier-3/u);
+  assert.match(LANE_LEADER_PROMPT, /plan and implement retry themselves and pr goes back to implement/u);
+  assert.match(LANE_LEADER_PROMPT, /A base that moved, a stale or incomplete change, or a red check found at pr is a loop back to implement, not a card/u);
+  assert.match(LANE_LEADER_PROMPT, /a spent loop budget still raises its card/u);
   assert.match(LANE_LEADER_PROMPT, /never merge/u);
   // A leader that just committed a verdict is told its next brief arrives as its next user message.
   assert.match(LANE_LEADER_PROMPT, /next node's brief arrives as your next user message/u);
@@ -356,6 +359,7 @@ test("composeLeaderBrief tells the leader to delegate the attempt and carries th
   assert.match(wrapped, /`factory_loop_back` \/ `factory_escalate`/u);
   assert.match(wrapped, /End your turn once it commits/u);
   assert.match(wrapped, /never record `advance` on an attempt with no evidence/u);
+  assert.match(wrapped, /loops back to `implement`, not to a card/u);
   assert.match(wrapped, /its `Route:` line is your instruction/u);
   // The leader is woken by the completion event, so no wording may ask it to hold the turn for a verdict.
   assert.equal(wrapped.includes("in this same turn"), false, "the leader ends its turn instead of holding it");

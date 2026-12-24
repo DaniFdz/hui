@@ -83,6 +83,46 @@ test("buildAgentLoop computes steps, counted loop-back arcs with reasons, iterat
   assert.equal(model.artifacts[1]?.status, "pass");
 });
 
+test("a stage's self-retry is drawn as a retried arc back to itself with its loop budget", () => {
+  const lane = makeLane();
+  lane.pipeline = {
+    ...lane.pipeline,
+    stages: lane.pipeline.stages.map((stage) => stage.id === "implement" ? { ...stage, loopTo: "implement" } : stage),
+  };
+  lane.status = "running";
+  lane.currentStageId = "implement";
+  lane.stageRuns = [
+    ...lane.stageRuns.filter((run) => run.stageId !== "implement"),
+    { id: "r2a", laneId: "lane-1", stageId: "implement", skill: "factory-implement", role: "Worker", attempt: 1, status: "failed", startedAt: ago(19), endedAt: ago(14), durationMs: 300_000, summary: "Tests red" },
+    { id: "r2b", laneId: "lane-1", stageId: "implement", skill: "factory-implement", role: "Worker", attempt: 2, status: "running", startedAt: ago(3) },
+  ];
+  lane.loopEvents = [
+    { id: "e-self", laneId: "lane-1", fromStageId: "implement", toStageId: "implement", reason: "Tests failed after the refactor", attempt: 2, createdAt: ago(14) },
+  ];
+  lane.loopCounts = { "implement->implement": 1 };
+  lane.transitions = [
+    { id: "t-plan-impl", from: "plan", to: "implement", label: "advance", count: 1 },
+    { id: "t-self", from: "implement", to: "implement", label: "retry", count: 1, lastDetail: "Tests failed after the refactor", lastAt: ago(14) },
+  ];
+
+  const model = buildAgentLoop(lane, [], [], NOW);
+  const self = model.loops.find((loop) => loop.from === "implement" && loop.to === "implement");
+  assert.ok(self);
+  assert.equal(self.kind, "retry");
+  assert.equal(self.label, "retried");
+  assert.equal(self.fromIndex, self.toIndex);
+  assert.equal(self.planned, true);
+  assert.equal(self.count, 1);
+  assert.equal(self.maxRetries, 3);
+  assert.equal(self.lastDetail, "Tests failed after the refactor");
+  assert.deepEqual(self.reasons, ["Tests failed after the refactor"]);
+  const step = model.steps.find((each) => each.id === "implement")!;
+  assert.deepEqual(step.loopTo, { to: "implement", toLabel: "Impl", used: 1, max: 3 });
+  assert.equal(self.fromLabel, "Impl");
+  assert.equal(self.toLabel, "Impl");
+  assert.equal(model.edges.some((each) => each.id === "t-self"), false, "self-retries live in the loop arcs, not the forward hand-offs");
+});
+
 test("artifact tile badges read a verdict from the label or the log, never a keyword in prose", () => {
   const observedLog = [
     "## Verify report",

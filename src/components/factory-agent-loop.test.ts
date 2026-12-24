@@ -85,6 +85,46 @@ function inspectorFor(decision: FactoryDecision): string {
   return markup(element.render());
 }
 
+test("a stage's self-retry draws as a retried arc back to its own node with its loop pill", () => {
+  const lane = makeLane();
+  lane.pipeline = {
+    ...lane.pipeline,
+    stages: [
+      { id: "plan", skill: "factory-plan", maxRetries: 1 },
+      { id: "implement", skill: "factory-implement", loopTo: "implement", maxRetries: 3 },
+    ],
+  };
+  lane.status = "running";
+  lane.currentStageId = "implement";
+  lane.waitingDecisionId = undefined;
+  lane.stageRuns = [
+    { id: "r1", laneId: "lane-1", stageId: "plan", skill: "factory-plan", role: "Planner", attempt: 1, status: "passed", startedAt: AT, endedAt: AT },
+    { id: "r2a", laneId: "lane-1", stageId: "implement", skill: "factory-implement", role: "Worker", attempt: 1, status: "failed", startedAt: AT, endedAt: AT },
+    { id: "r2b", laneId: "lane-1", stageId: "implement", skill: "factory-implement", role: "Worker", attempt: 2, status: "running", startedAt: AT },
+  ];
+  lane.loopEvents = [
+    { id: "e-self", laneId: "lane-1", fromStageId: "implement", toStageId: "implement", reason: "Tests failed", attempt: 2, createdAt: AT },
+  ];
+  lane.loopCounts = { "implement->implement": 1 };
+  lane.transitions = [
+    { id: "t-plan-impl", from: "plan", to: "implement", label: "advance", count: 1 },
+    { id: "t-self", from: "implement", to: "implement", label: "retry", count: 1, lastDetail: "Tests failed", lastAt: AT },
+  ];
+  const element = new FactoryAgentLoopElement();
+  element.lane = lane;
+  element.decisions = [];
+  element.now = Date.parse(AT);
+  const html = markup(element.render());
+  assert.match(html, /data-testid="factory-al-loop-pill"[\s\S]*?aria-label=retried: Impl back to Impl, 1 time/u);
+  assert.match(html, /data-hui-tooltip=retried · 1× · Tests failed/u);
+  const path = /<path class="factory-al__arc-path[^"]*" d=(M [^>]+?) marker-end=/u.exec(html)?.[1];
+  assert.ok(path, "the self-retry draws an arc path");
+  const start = /^M ([0-9.]+) 0/u.exec(path)?.[1];
+  const end = /L ([0-9.]+) 4$/u.exec(path)?.[1];
+  assert.ok(start !== undefined && end !== undefined);
+  assert.equal(Number(end), Number(start) - 24, "the self-retry arc leaves and returns to the same node column");
+});
+
 test("an answered card's structured answers are drawn in the node inspector, one line per question", () => {
   const html = inspectorFor(makeDecision({
     questions: [

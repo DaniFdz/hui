@@ -44,6 +44,8 @@ The verdict is the Leader's, in the lane ledger. Never write one into
 
 When you raise a Decision Inbox card with `factory_escalate`, always supply the strict three-part brief — `whatChanged`, `whyBlocked` and `recommendation` — and keep `questions` as small as possible, ideally 1, to spare the operator's attention. A card whose options carry a GitHub action (`action: "mark-ready"` or `"merge"`) or an `abort` option takes exactly one question: `input: "options"`, no multi-select, and its option labels matching the card's options in order.
 
+A base that moved, a stale or incomplete change, or a red check found at `pr` is a failed attempt for the Leader to loop back to `implement`, never a card; only what the tier-3 rule lists goes to the operator, and a spent loop budget still raises its card.
+
 ## Prepare the branch
 
 The Leader commits the lane's work; you make sure what it committed is something

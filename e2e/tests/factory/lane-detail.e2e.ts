@@ -41,7 +41,13 @@ test("the Task View renders minimal header, Task Decisions, Agent Loop, step-lin
   await expect(handOffs).toHaveCount(5);
   await expect(handOffs.first()).toContainText("plan ready");
   await expect(handOffs.first()).toContainText("1×");
-  await expect(loop.getByTestId("factory-al-loop-pill").first()).toBeVisible();
+  const loopPills = loop.getByTestId("factory-al-loop-pill");
+  await expect(loopPills.first()).toBeVisible();
+  await expect(loopPills).toHaveCount(2);
+  const selfRetry = loopPills.filter({ hasText: "retried" });
+  await expect(selfRetry).toBeVisible();
+  await expect(selfRetry).toContainText("1×");
+  await expect(selfRetry).toHaveAttribute("aria-label", "retried: Verify back to Verify, 1 time");
 
   // Selecting a transition opens its hand-off card: what passed, how often it was taken and the recorded reasons.
   await handOffs.first().tap();
@@ -137,6 +143,7 @@ test("the Task View stacks Agent Loop vertically on a phone without sideways pag
   await expect(loop).toHaveAttribute("data-orientation", "vertical");
   await expect(loop.getByTestId("factory-al-edge").first()).toBeVisible();
   await expect(loop.getByTestId("factory-al-loop-pill").first()).toBeVisible();
+  await expect(loop.getByTestId("factory-al-loop-pill").filter({ hasText: "retried" })).toBeVisible();
   await screen.getByTestId("factory-lane-back").tap();
   await expect(screen.getByTestId("factory-control-room")).toBeVisible();
   expect(await hui.url()).toMatch(/\/factory$/u);
