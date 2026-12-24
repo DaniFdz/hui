@@ -32,6 +32,20 @@ async function waitFor(check: () => boolean, timeoutMs = 8_000): Promise<void> {
   assert.fail("condition was not reached before the timeout");
 }
 
+/** The watcher's last log line as the service's view reports it. A marker a test appends is only proved seen
+ *  once the view's last line agrees with the file, which stays true even when HUI appends its own
+ *  `[HUI] Started again at …` line after the marker. */
+function lastLogLine(path: string): string {
+  const lines = readFileSync(path, "utf8").split("\n").map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+  return (lines.at(-1) ?? "").slice(0, 500);
+}
+
+/** Waits until the view shows the process HUI just launched: `#relaunch` records the new PID's view after the
+ *  launch returns, so waiting on a launch count alone can still read the view from before that relaunch. */
+async function waitForLaunched(service: WatcherService, pid: number): Promise<void> {
+  await waitFor(() => service.list("alpha")[0]?.pid === pid);
+}
+
 /** One process's /proc files, or nothing when it exited while they were read: a
  * group whose members come and go is exactly what these tests watch. */
 function procFiles(pid: number): { stat: string; cmdline: string } | undefined {
@@ -686,12 +700,16 @@ test("a keep-running watcher killed once starts again at once and reads running 
   const observePoll = async () => {
     const line = `[HUI] killed once poll ${++marker}`;
     await writeFile(watcher.logPath, `${line}\n`, { flag: "a" });
-    await waitFor(() => service.list("alpha")[0]?.lastLine === line);
+    await waitFor(() => {
+      const text = readFileSync(watcher.logPath, "utf8");
+      return text.includes(`${line}\n`) && service.list("alpha")[0]?.lastLine === lastLogLine(watcher.logPath);
+    });
   };
   // Killed once: the relaunch is immediate and the row reads running, with no
   // failing mark and no retry backoff.
   alivePid = undefined;
   await waitFor(() => launches.length === 2);
+  await waitForLaunched(service, nextPid);
   assert.equal(launches[1], now, "the first relaunch after an instant exit is immediate");
   await observePoll();
   assert.equal(service.list("alpha")[0]?.state, "running");
@@ -706,6 +724,7 @@ test("a keep-running watcher killed once starts again at once and reads running 
   // restarts at once and still reads running.
   alivePid = undefined;
   await waitFor(() => launches.length === 3);
+  await waitForLaunched(service, nextPid);
   assert.equal(launches[2], now, "a death after a launch proved alive relaunches at once");
   await observePoll();
   assert.equal(service.list("alpha")[0]?.state, "running");
@@ -739,12 +758,16 @@ test("a keep-running watcher that keeps dying at once backs off and reads failin
   const observePoll = async () => {
     const line = `[HUI] poll ${++marker}`;
     await writeFile(watcher.logPath, `${line}\n`, { flag: "a" });
-    await waitFor(() => service.list("alpha")[0]?.lastLine === line);
+    await waitFor(() => {
+      const text = readFileSync(watcher.logPath, "utf8");
+      return text.includes(`${line}\n`) && service.list("alpha")[0]?.lastLine === lastLogLine(watcher.logPath);
+    });
   };
 
   // The first instant death relaunches immediately, once, and the row reads running.
   alivePid = undefined;
   await waitFor(() => launches.length === 2);
+  await waitForLaunched(service, nextPid);
   assert.equal(launches[1], now, "the first relaunch after an instant exit is immediate");
   await waitFor(() => service.list("alpha")[0]?.state === "running");
   assert.equal(service.list("alpha")[0]?.liveness, undefined, "a first instant exit says nothing to the page");
@@ -771,6 +794,7 @@ test("a keep-running watcher that keeps dying at once backs off and reads failin
   // At the delay the retry launches, and later waits double up to the cap.
   now += 1;
   await waitFor(() => launches.length === 3);
+  await waitForLaunched(service, nextPid);
   const waits = [RETRY_BASE_MS * 2, RETRY_BASE_MS * 4, RETRY_BASE_MS * 8, RETRY_BASE_MS * 16, MAX_RETRY_DELAY_MS, MAX_RETRY_DELAY_MS];
   for (const wait of waits) {
     alivePid = undefined;
@@ -783,6 +807,7 @@ test("a keep-running watcher that keeps dying at once backs off and reads failin
     assert.equal(service.list("alpha")[0]?.liveness, "failing");
     now += 1;
     await waitFor(() => launches.length === launched + 1);
+    await waitForLaunched(service, nextPid);
   }
   assert.equal(delivered.length, 0, "no retry ever announces a settle");
   assert.deepEqual(settled, []);
@@ -812,11 +837,15 @@ test("a relaunch confirmed running at the instant-exit threshold clears the fail
   const observePoll = async () => {
     const line = `[HUI] recover poll ${++marker}`;
     await writeFile(watcher.logPath, `${line}\n`, { flag: "a" });
-    await waitFor(() => service.list("alpha")[0]?.lastLine === line);
+    await waitFor(() => {
+      const text = readFileSync(watcher.logPath, "utf8");
+      return text.includes(`${line}\n`) && service.list("alpha")[0]?.lastLine === lastLogLine(watcher.logPath);
+    });
   };
   // The first instant death is relaunched at once, and the watcher still reads running.
   alivePid = undefined;
   await waitFor(() => launches.length === 2);
+  await waitForLaunched(service, nextPid);
   await observePoll();
   assert.equal(service.list("alpha")[0]?.state, "running");
   assert.equal(service.list("alpha")[0]?.liveness, undefined);
@@ -828,6 +857,7 @@ test("a relaunch confirmed running at the instant-exit threshold clears the fail
   // At the delay the retry launches and still reads failing while it may fail again.
   now += RETRY_BASE_MS;
   await waitFor(() => launches.length === 3);
+  await waitForLaunched(service, nextPid);
   assert.equal(service.list("alpha")[0]?.state, "running");
   assert.equal(service.list("alpha")[0]?.liveness, "failing");
   // The relaunched process stays alive and a poll confirms it past the threshold: the count resets.
@@ -836,6 +866,7 @@ test("a relaunch confirmed running at the instant-exit threshold clears the fail
   // A later death is not an instant exit any more: it relaunches at once without backoff.
   alivePid = undefined;
   await waitFor(() => launches.length === 4);
+  await waitForLaunched(service, nextPid);
   assert.equal(launches[3], now, "a launch that outlived the threshold relaunches immediately");
   await service.stop("alpha", watcher.id);
 });
@@ -862,6 +893,7 @@ test("a launch found dead after the instant-exit threshold has passed still sche
   // The first launch dies at once: the immediate relaunch keeps the failure streak, and reads running.
   alivePid = undefined;
   await waitFor(() => launches.length === 2);
+  await waitForLaunched(service, nextPid);
   await waitFor(() => service.list("alpha")[0]?.state === "running");
   assert.equal(service.list("alpha")[0]?.liveness, undefined, "a first instant exit says nothing to the page");
   // The relaunched process also died at once, but the next poll only runs after the threshold has passed.
@@ -871,7 +903,10 @@ test("a launch found dead after the instant-exit threshold has passed still sche
   const observePoll = async () => {
     const line = `[HUI] late poll ${++marker}`;
     await writeFile(watcher.logPath, `${line}\n`, { flag: "a" });
-    await waitFor(() => service.list("alpha")[0]?.lastLine === line);
+    await waitFor(() => {
+      const text = readFileSync(watcher.logPath, "utf8");
+      return text.includes(`${line}\n`) && service.list("alpha")[0]?.lastLine === lastLogLine(watcher.logPath);
+    });
   };
   await observePoll();
   assert.equal(launches.length, 2, "a death noticed past the threshold does not relaunch at once");
@@ -886,6 +921,7 @@ test("a launch found dead after the instant-exit threshold has passed still sche
   assert.equal(launches.length, 2, "still waiting out the backoff");
   now += 1;
   await waitFor(() => launches.length === 3);
+  await waitForLaunched(service, nextPid);
   await service.stop("alpha", watcher.id);
 });
 
@@ -941,11 +977,15 @@ test("stopping a keep-running watcher while it waits out its retry backoff ends 
   const observePoll = async () => {
     const line = `[HUI] stop poll ${++marker}`;
     await writeFile(watcher.logPath, `${line}\n`, { flag: "a" });
-    await waitFor(() => service.list("alpha")[0]?.lastLine === line);
+    await waitFor(() => {
+      const text = readFileSync(watcher.logPath, "utf8");
+      return text.includes(`${line}\n`) && service.list("alpha")[0]?.lastLine === lastLogLine(watcher.logPath);
+    });
   };
   // The first launch dies at once and the immediate relaunch keeps the failure streak, reading running.
   alivePid = undefined;
   await waitFor(() => launches.length === 2);
+  await waitForLaunched(service, nextPid);
   await waitFor(() => service.list("alpha")[0]?.state === "running");
   assert.equal(service.list("alpha")[0]?.liveness, undefined, "a first instant exit says nothing to the page");
   // The relaunched launch dies too: a poll schedules the first backoff and waits it out.
@@ -991,7 +1031,10 @@ test("stopping a keep-running watcher whose first launch died inside the settle 
   const observePoll = async () => {
     const line = `[HUI] settle poll ${++marker}`;
     await writeFile(watcher.logPath, `${line}\n`, { flag: "a" });
-    await waitFor(() => service.list("alpha")[0]?.lastLine === line);
+    await waitFor(() => {
+      const text = readFileSync(watcher.logPath, "utf8");
+      return text.includes(`${line}\n`) && service.list("alpha")[0]?.lastLine === lastLogLine(watcher.logPath);
+    });
   };
   // The first launch is already gone, but inside the settle window it still
   // reads running and no retry exists yet.
@@ -1038,12 +1081,16 @@ test("stopping a keep-running watcher just after its relaunch inside the settle 
   const observePoll = async () => {
     const line = `[HUI] relaunch poll ${++marker}`;
     await writeFile(watcher.logPath, `${line}\n`, { flag: "a" });
-    await waitFor(() => service.list("alpha")[0]?.lastLine === line);
+    await waitFor(() => {
+      const text = readFileSync(watcher.logPath, "utf8");
+      return text.includes(`${line}\n`) && service.list("alpha")[0]?.lastLine === lastLogLine(watcher.logPath);
+    });
   };
   // The first launch dies and its settle window passes: a poll relaunches it at once.
   alivePid = undefined;
   now += 5_000;
   await waitFor(() => launches.length === 2);
+  await waitForLaunched(service, nextPid);
   // The relaunched process is gone too, but inside its own settle window the
   // row still reads running, with no liveness to report on a first death.
   alivePid = undefined;
@@ -1087,12 +1134,16 @@ test("stopping a watcher whose relaunch recorded an exit keeps that recorded out
   const observePoll = async () => {
     const line = `[HUI] exit poll ${++marker}`;
     await writeFile(watcher.logPath, `${line}\n`, { flag: "a" });
-    await waitFor(() => service.list("alpha")[0]?.lastLine === line);
+    await waitFor(() => {
+      const text = readFileSync(watcher.logPath, "utf8");
+      return text.includes(`${line}\n`) && service.list("alpha")[0]?.lastLine === lastLogLine(watcher.logPath);
+    });
   };
   // An instant death is relaunched at once, with a retry failure counted.
   alivePid = undefined;
   now += 5_000;
   await waitFor(() => launches.length === 2);
+  await waitForLaunched(service, nextPid);
   // Its wrapper recorded status 3 before its processes were gone.
   await writeFile(watcher.logPath.replace(/\.log$/u, ".exit"), "3\n");
   alivePid = undefined;
