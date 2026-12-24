@@ -893,6 +893,35 @@ function pendingChild(id = "done", patch: Partial<SessionRecord> = {}): SessionR
   }, ...patch });
 }
 
+test("a guard-owned child interrupted by gateway shutdown is delivered, not left pending", async (t) => {
+  // During gateway shutdown the Factory guard's preview cache must still recognise its node workers: the generic
+  // completion outbox must not queue a completion for a child the guard owns.
+  const parent = record("parent", { factoryLane: "lane-1" });
+  const state = harness([parent], { manual: (id) => id === "child-1", ids: ["task-1", "child-1"] });
+  state.service.completionOwnedByGuard = (current, parentId, childId) =>
+    Boolean(current.find((item) => item.id === parentId)?.factoryLane && current.find((item) => item.id === childId)?.parentId === parentId);
+  t.onTestFinished(() => { state.manager.disposeAll(); });
+  state.manager.ensure(parent);
+  await waitForStatus(state.manager, parent.id, "idle");
+  await state.service.initialize();
+  const receipt = await state.service.handle(parent.id, "sessions_spawn", {
+    task: "Implement the change.",
+    label: "implement attempt 1",
+  }) as { childSessionKey: string };
+  await waitForTaskPrompt(state.sessions.get("child-1")!);
+
+  state.service.dispose();
+  await waitFor("the interrupted child is recorded as delivered", () => {
+    const child = state.records().find((item) => item.id === receipt.childSessionKey);
+    return child?.subagent?.status === "interrupted" && child.subagent.completionDelivery === "delivered";
+  });
+  assert.equal(
+    state.sessions.get("parent")!.prompts.filter((prompt) => prompt.startsWith("[HUI subagent completion event]")).length,
+    0,
+    "the guard owns the completion, so no generic completion event reaches the leader",
+  );
+});
+
 test("a parent's snapshot shows each child's card, not its whole task and report", async (t) => {
   const report = `Verified result. ${"Every check passed and the report goes on. ".repeat(40)}`;
   const state = harness([record("parent"), pendingChild("done", { subagent: { ...pendingChild().subagent!, task: "Review ".repeat(400), summary: report } })]);

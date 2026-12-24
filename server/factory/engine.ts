@@ -1129,7 +1129,11 @@ export class FactoryEngine {
    * registry could not be loaded) still recovers lanes and arms the guard but skips re-arming shepherd watchers.
    */
   async start(options: { rearmWatchers?: boolean } = {}): Promise<FactoryRecoveryOutcome[]> {
-    if (!(await this.#previewOn())) return [];
+    if (!(await this.#previewOn())) {
+      // The preview is off now: a cache left true by a previous shutdown must not keep claiming completions.
+      this.#deps.guard?.stop();
+      return [];
+    }
     await this.#upgradeLegacyBuiltinPipelines();
     const recovered = await this.recover();
     if (options.rearmWatchers !== false) await this.#rearmShepherdWatchers();
@@ -1155,9 +1159,9 @@ export class FactoryEngine {
     }
   }
 
-  /** Stop the settle guard's timers. */
-  stop(): void {
-    this.#deps.guard?.stop();
+  /** Stop the settle guard's timers. `forShutdown` keeps its preview cache for teardown settling in the same process. */
+  stop(options: { forShutdown?: boolean } = {}): void {
+    this.#deps.guard?.stop(options);
   }
 
   #runTokenOf(sessionId: string): string {

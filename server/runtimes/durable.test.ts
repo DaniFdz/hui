@@ -17,6 +17,7 @@ import { normalizeSettings } from "../hui-settings.ts";
 import type { DurableSession } from "./durable.ts";
 import type { AgentToolInvocation } from "../agent-tools/bridge.ts";
 import type { RuntimeEvent, TranscriptEntry } from "./types.ts";
+import { RuntimeBusyError } from "./types.ts";
 import { SecretFiles, SecretRequests } from "../agent-tools/secret-requests.ts";
 import { completeLines } from "../test-support/json-lines.ts";
 import { waitFor } from "../test-support/wait-for.ts";
@@ -874,6 +875,24 @@ test("steering and follow-ups queue in the Durable inbox while a tool runs", { t
   assert.equal(await host.busy(), false, "an open store with nothing to run lets a worker host stop");
 });
 
+test("a busy Durable conversation's prompt rejects with HUI's runtime busy error", { timeout: 45_000 }, async (t) => {
+  const f = await fixture(t);
+  const session = await startDurable({ cwd: f.cwd, huiSessionId: "durable-busy-prompt" }, f.host());
+  await session.prompt("E2E_COMMAND_RUNNING hold the command");
+  assert.equal((await f.control("/control/wait-replay-ready")).status, 200, "bash is running the held command");
+  await assert.rejects(
+    () => session.prompt("second"),
+    (error: unknown) => {
+      assert.ok(error instanceof RuntimeBusyError, `expected RuntimeBusyError, got ${String(error)}`);
+      assert.equal(error.name, "RuntimeBusyError");
+      assert.match(error.message, /busy|Conversation/u);
+      return true;
+    },
+  );
+  await f.control("/control/release-replay", "POST");
+  await transcriptWhere(session, (entries) => !session.isStreaming && answered("Tool complete")(entries));
+});
+
 test("a tracked follow-up to a run in flight runs as the next user message once that turn ends", { timeout: 45_000 }, async (t) => {
   // A context window this large keeps a compaction out of the transcript the assertions read.
   const f = await fixture(t, { contextWindow: 200_000 });
@@ -1667,6 +1686,47 @@ test("overlapping closes settle once the store is released, and a reopen waits f
   const session = await startDurable({ cwd: f.cwd }, host);
   assert.equal(session.transcript().length, 0);
   session.dispose();
+});
+
+test("a stopped host refuses opens until its backend starts again, and close/open still works", { timeout: 30_000 }, async (t) => {
+  const f = await fixture(t);
+  const host = f.host();
+  const lock = join(f.store, "harness.lock");
+  const harness = await host.open();
+  host.stop();
+  assert.equal(await host.open(), harness, "a stopped host hands back the store still open until close");
+  await host.close();
+  assert.equal(existsSync(lock), false, "stopping then closing releases the store");
+  await assert.rejects(() => host.open(), /stopped|closing/u);
+  assert.equal(existsSync(lock), false, "a refused open leaves the lock released");
+  host.start();
+  assert.ok(await host.open(), "starting the host opens the store again");
+  assert.equal(existsSync(lock), true);
+  // close() and open() keep working without a stop, as workers and storage recovery use them.
+  await host.close();
+  assert.equal(existsSync(lock), false);
+  assert.ok(await host.open());
+  assert.equal(existsSync(lock), true);
+});
+
+test("a stop that comes while the store is still opening releases the lock and refuses later opens", { timeout: 30_000 }, async (t) => {
+  const f = await fixture(t);
+  const host = f.host();
+  const lock = join(f.store, "harness.lock");
+  const opening = host.open();
+  const settled = opening.then(() => "opened" as const, (error: unknown) => error);
+  // #open awaits mkdir before acquiring the lock, so stop lands while the open is in flight.
+  host.stop();
+  const closing = host.close();
+  await closing;
+  const outcome = await settled;
+  assert(outcome instanceof Error && /stopped|closing/u.test(outcome.message), `the open started before the stop rejects, got ${String(outcome)}`);
+  assert.equal(existsSync(lock), false, "the stop during open released the lock");
+  await assert.rejects(() => host.open(), /stopped|closing/u);
+  assert.equal(existsSync(lock), false);
+  host.start();
+  assert.ok(await host.open(), "the started host opens the store again");
+  assert.equal(existsSync(lock), true);
 });
 
 test("Durable requests give each HUI session its own PI_CLIENT_SESSION_ID for provider headers", async (t) => {

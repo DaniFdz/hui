@@ -128,7 +128,8 @@ export type FactoryGuardDeps = {
 
 export type FactoryGuardPort = {
   start(): Promise<void>;
-  stop(): void;
+  /** `forShutdown` keeps the preview cache so a completion settling during gateway teardown stays guard-owned. */
+  stop(options?: { forShutdown?: boolean }): void;
   isPreviewEnabledSync(): boolean;
   isEngaged(laneId: string, stageId: string, attempt: number, sessionId: string): Promise<boolean>;
   beginAssignment(input: {
@@ -452,7 +453,7 @@ export class FactoryGuard implements FactoryGuardPort {
     }
   }
 
-  stop(): void {
+  stop(options: { forShutdown?: boolean } = {}): void {
     if (this.#bootTimer !== undefined) {
       this.#timers.clearTimeout(this.#bootTimer);
       this.#bootTimer = undefined;
@@ -461,8 +462,11 @@ export class FactoryGuard implements FactoryGuardPort {
       this.#timers.clearInterval(this.#sweepTimer);
       this.#sweepTimer = undefined;
     }
-    // Turning the preview off stops the guard: nothing may keep claiming the guard owns worker completions.
-    this.#previewEnabledCache = false;
+    // Turning the preview off stops the guard: nothing may keep claiming the guard owns worker completions. A
+    // gateway shutdown is not turning the preview off: subagents disposed after this settle as interrupted, and
+    // keeping the cache lets the guard still own its Factory node workers' completions. The guard's persisted state
+    // decides on the next boot.
+    if (options.forShutdown !== true) this.#previewEnabledCache = false;
   }
 
   #serializeLane<T>(laneId: string, fn: () => Promise<T>): Promise<T> {

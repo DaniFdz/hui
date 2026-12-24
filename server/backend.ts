@@ -43,7 +43,13 @@ let supervisorTimer: ReturnType<typeof setInterval> | undefined;
 /** When the supervisor last swept, so a tick that arrives far late can tell the Mac slept. */
 let lastSweepAt = Date.now();
 
-durableHost().storeFailed = async () => reattachAfterStoreFailure(await readRegistry());
+durableHost().storeFailed = async () => {
+  const stopped = () => durableHost().isStopped;
+  if (stopped()) return;
+  const records = await readRegistry();
+  if (stopped()) return;
+  await reattachAfterStoreFailure(records, liveSessions, stopped);
+};
 
 function initializeSubagents(): Promise<void> {
   return subagents.initialize().catch((error: unknown) => {
@@ -137,8 +143,31 @@ export function whenBackendStarted(): Promise<void> {
   return starting ?? Promise.resolve();
 }
 
-export async function startBackend(options: BackendOptions = {}): Promise<void> {
-  const run = startBackendOnce(options);
+/** Backend start and stop requests run in order; overlapping stops coalesce. */
+type Lifecycle = { kind: "start" | "stop"; promise: Promise<void> };
+let lifecycleTail: Promise<void> = Promise.resolve();
+let lastLifecycle: Lifecycle | undefined;
+/** Counts stop requests so a start queued before a later stop does not clear the stopped host after it. */
+let stopRequests = 0;
+
+function enqueueLifecycle(kind: Lifecycle["kind"], run: () => Promise<void>): Promise<void> {
+  const previous = lifecycleTail;
+  const promise = previous.catch(() => undefined).then(run);
+  lifecycleTail = promise.then(() => undefined, () => undefined);
+  const entry: Lifecycle = { kind, promise };
+  lastLifecycle = entry;
+  const clear = () => { if (lastLifecycle === entry) lastLifecycle = undefined; };
+  void promise.then(clear, clear);
+  return promise;
+}
+
+export function startBackend(options: BackendOptions = {}): Promise<void> {
+  const requested = stopRequests;
+  const run = enqueueLifecycle("start", async () => {
+    // A stop requested after this start cancels it; that stop runs next.
+    if (stopRequests !== requested) return;
+    await startBackendOnce(options);
+  });
   starting = run;
   // A settled start is no longer worth waiting for, and the next one replaces it.
   void run.catch(() => undefined).finally(() => { if (starting === run) starting = undefined; });
@@ -147,21 +176,32 @@ export async function startBackend(options: BackendOptions = {}): Promise<void> 
 
 async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
   stopping = false;
+  durableHost().start();
   const lifecycleAtStart = ++lifecycle;
   automationClockBinding.bind(options.automationClock);
   // Warnings, errors and lifecycle events also go to stderr: the managed
   // gateway appends it to gateway.log and a development server prints it.
   mirrorDiagnosticLogs((line) => process.stderr.write(line));
   await ensureConfigDir();
+  if (durableHost().isStopped) return;
   // Set before any startup work can open the Durable store (seeding a bot opens it): the conversations the store
   // resumes reopen their owning sessions and are marked as resumed first, so Factory recovery leaves them alone.
-  durableHost().beforeResume = async (conversations) => reopenDurableSessions(conversations, await readRegistry());
+  durableHost().beforeResume = async (conversations) => {
+    const host = durableHost();
+    if (host.isStopped) return;
+    const records = await readRegistry();
+    if (host.isStopped) return;
+    await reopenDurableSessions(conversations, records);
+  };
   // Gateway extensions (docs/api.md, "Extension routes"): the enabled ones import once, before any browser asks.
   await extensions.reconcile();
+  if (durableHost().isStopped) return;
   void macPower?.start((await readHuiSettings()).power.keepAwake);
   await automation.start();
+  if (durableHost().isStopped) return;
   // Session views name bots' chats from this list; a broken bots.json is reported by the bot routes.
   await botRegistry.list().catch(() => undefined);
+  if (durableHost().isStopped) return;
   // Bots from before SOUL.md: their instructions become SOUL.md once (bots.json keeps them until then).
   void bots.migrate().then((moved) => {
     if (moved.souls || moved.cleared) {
@@ -198,6 +238,7 @@ async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
   }));
   void secretFiles.sweep();
   await workers.list().catch(() => undefined);
+  if (durableHost().isStopped) return;
   // The staff pack's skills and SOUL.md in the Chief of Staff and in every group chief: seeded once, then kept current
   // except for what the operator edited. Installed before the Durable store resumes its runs, so a chief that resumes
   // cannot be editing a skill or a soul while the pack writes it.
@@ -218,35 +259,46 @@ async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
     summary: "The staff pack could not be installed; HUI tries again at its next start",
     detail: error instanceof Error ? error.message : String(error),
   }));
+  if (durableHost().isStopped) return;
   // Opening the Durable store resumes its interrupted runs, including those of
   // sessions no browser has reopened yet, once those sessions have loaded their
   // PI extensions again. Another gateway owning it is reported.
   const opened = durableHost().open();
-  void opened.catch((error: unknown) => recordDiagnosticEvent({
-    area: "runtime", level: "warning", action: "durable_open_failed",
-    summary: "The Durable session store did not open",
-    detail: error instanceof Error ? error.message : String(error),
-  }));
+  void opened.catch((error: unknown) => {
+    if (durableHost().isStopped) return;
+    recordDiagnosticEvent({
+      area: "runtime", level: "warning", action: "durable_open_failed",
+      summary: "The Durable session store did not open",
+      detail: error instanceof Error ? error.message : String(error),
+    });
+  });
+  if (durableHost().isStopped) return;
   // HUI's own bots, once per machine: their chat is a Durable conversation, so they wait for the store, and the start
   // waits for them. A roster read the moment a gateway answers must not be a list HUI is still about to add a bot to:
   // the app's first stream frame, the launcher's readiness and every test that drains a roster then read one list.
   // A start that leaves them out (a test, a tool) sets no option.
   if (options.seedDefaults) {
-    await opened.then(() => bots.seedDefaults()).then((seeded) => {
+    await opened.then(() => durableHost().isStopped ? { created: 0, adopted: 0 } : bots.seedDefaults()).then((seeded) => {
       if (seeded.created || seeded.adopted) {
         recordDiagnosticEvent({
           area: "session", level: "info", action: "bot_defaults_seeded",
           summary: `HUI's own bots: ${seeded.created} created, ${seeded.adopted} adopted from a record that was already there`,
         });
       }
-    }, (error: unknown) => recordDiagnosticEvent({
-      area: "session", level: "warning", action: "bot_defaults_seed_failed",
-      summary: "HUI's own bots were not created; HUI tries again at its next start",
-      detail: error instanceof Error ? error.message : String(error),
-    }));
+    }, (error: unknown) => {
+      if (durableHost().isStopped) return;
+      recordDiagnosticEvent({
+        area: "session", level: "warning", action: "bot_defaults_seed_failed",
+        summary: "HUI's own bots were not created; HUI tries again at its next start",
+        detail: error instanceof Error ? error.message : String(error),
+      });
+    });
   }
-  recoverInterruptedSessions(await readRegistry());
-  void resumeSessionsWithFailedRuns(await readRegistry());
+  if (durableHost().isStopped) return;
+  const records = await readRegistry();
+  if (durableHost().isStopped) return;
+  recoverInterruptedSessions(records);
+  void resumeSessionsWithFailedRuns(records);
   // Durable resumes its interrupted runs when the store opens and marks the sessions it booted; the session layer
   // marks those whose interrupted runs it continues, and the subagent service marks the children of the dead gateway
   // interrupted (or resumes the ones Durable continues). Factory recovery runs after all three, so a leader whose own
@@ -258,7 +310,7 @@ async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
       opened.then(() => durableHost().resumed),
       subagentsReady,
     ]).then(() => undefined),
-    () => stopping || lifecycleAtStart !== lifecycle,
+    () => stopping || durableHost().isStopped || lifecycleAtStart !== lifecycle,
     () => initializeFactory(watchersReady),
   );
   // HUI's supervisor continues an Autonomous session that stopped: no bot turn, no new context. The routines #482 put
@@ -276,6 +328,7 @@ async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
       detail: error instanceof Error ? error.message : String(error),
     }));
   };
+  if (durableHost().isStopped) return;
   // A started gateway opens every Autonomous session it may drive, so a run this machine lost mid-turn is recovered
   // even when nobody has that chat in front of them.
   void supervisor.boot().catch((error: unknown) => recordDiagnosticEvent({
@@ -328,9 +381,11 @@ export async function reopenDurableSessions(
 export async function reattachAfterStoreFailure(
   records: readonly SessionRecord[],
   sessions: Pick<typeof liveSessions, "ensure" | "booted" | "isLive"> = liveSessions,
+  stopped: () => boolean = () => false,
 ): Promise<void> {
   await Promise.all(records.filter((record) => !record.worker && sessions.isLive(record.id)).map(async (record) => {
     await sessions.booted(record.id);
+    if (stopped()) return;
     sessions.ensure(record, true);
   }));
 }
@@ -354,8 +409,18 @@ export function recoverInterruptedSessions(
 
 /** Settles once the Durable store is released, so a backend started next in
  * this process (a development server restart) can open it. */
-export async function stopBackend(): Promise<void> {
+export function stopBackend(): Promise<void> {
   stopping = true;
+  stopRequests += 1;
+  // Before anything is disposed: no caller opens the store again while stopping.
+  durableHost().stop();
+  if (lastLifecycle?.kind === "stop") return lastLifecycle.promise;
+  return enqueueLifecycle("stop", stopBackendOnce);
+}
+
+async function stopBackendOnce(): Promise<void> {
+  stopping = true;
+  durableHost().stop();
   if (supervisorTimer) clearInterval(supervisorTimer);
   supervisorTimer = undefined;
   try {
@@ -370,7 +435,7 @@ export async function stopBackend(): Promise<void> {
     await triggers.stop();
     automation.dispose();
     automationClockBinding.reset();
-    factoryEngine.stop();
+    factoryEngine.stop({ forShutdown: true });
     subagents.dispose();
     await watchers.dispose();
     secretRequests.dispose();

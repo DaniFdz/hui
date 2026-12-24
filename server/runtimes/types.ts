@@ -255,6 +255,14 @@ export class RuntimeUnreachableError extends Error {
   }
 }
 
+/** The runtime's underlying conversation is busy and refused the prompt; HUI maps it to `SessionBusyError`. */
+export class RuntimeBusyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RuntimeBusyError";
+  }
+}
+
 /** A runtime that failed to start, with the process output that explains why.
  * `message` is user-facing; `output` feeds diagnostics only. */
 export class RuntimeOutputError extends Error {

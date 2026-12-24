@@ -22,7 +22,7 @@ import type {
 } from "./runtimes/types.ts";
 import { DEFAULT_SETTINGS } from "./hui-settings.ts";
 import { CONTINUE_AFTER_ERROR_PROMPT } from "./sessions/digest.ts";
-import { RuntimeOutputError, RuntimeUnreachableError } from "./runtimes/types.ts";
+import { RuntimeBusyError, RuntimeOutputError, RuntimeUnreachableError } from "./runtimes/types.ts";
 import { waitFor } from "./test-support/wait-for.ts";
 
 // The registry path is read once, at import time, so the throwaway home has to
@@ -1049,6 +1049,42 @@ test("deliver runs the text now on an idle conversation and queues it behind a r
   assert.deepEqual(tracked, [{ text: "second brief", requestId: "factory-brief-2" }], "the busy delivery went to the runtime's tracked inbox");
   assert.equal(started[0]!.prompts.includes("second brief"), false, "it never started a second run on top of the first");
   assert.equal(manager.snapshot(id).queue.items, undefined, "no ephemeral queue item was created for it");
+  manager.disposeAll();
+});
+
+test("deliver queues behind an apparently idle session whose runtime rejected the prompt as busy", async () => {
+  // The status read says idle while the runtime's own conversation is busy: the delivery must fall back to the
+  // runtime's tracked inbox instead of escaping as a raw runtime error.
+  const tracked: Array<{ text: string; requestId: string | undefined }> = [];
+  const started: FakeSession[] = [];
+  const manager = new LiveSessions({
+    id: "durable",
+    start: async () => {
+      const session = Object.assign(new FakeSession(), {
+        prompt: async () => { throw new RuntimeBusyError("Conversation 7 is busy."); },
+        followUp: async (text: string, _attachments?: readonly PromptAttachment[], options?: { requestId: string }) => {
+          tracked.push({ text, requestId: options?.requestId });
+        },
+        waitForTrackedPrompt: async () => ({}),
+        cancelTrackedPrompt: async () => undefined,
+      });
+      started.push(session);
+      return session;
+    },
+  });
+  const id = "factory-deliver-busy-runtime";
+  manager.ensure({ ...recordFor(id), tool: "durable" });
+  await waitForBoot(manager, id);
+
+  assert.equal(await manager.deliver(id, "the brief", { requestId: "r1" }), "queued");
+  assert.deepEqual(tracked, [{ text: "the brief", requestId: "r1" }], "the busy runtime queued the brief in its own inbox");
+  assert.deepEqual(started[0]!.prompts, [], "no prompt started a run on top of the busy conversation");
+  assert.equal(manager.status(id), "idle");
+  assert.equal(manager.snapshot(id).queue.items, undefined, "no ephemeral queue item was created for it");
+
+  // A direct prompt on such a runtime reports the same refusal a busy session does, not the raw runtime error.
+  await assert.rejects(() => manager.prompt(id, "the brief"), SessionBusyError);
+  await assert.rejects(() => manager.prompt(id, "the brief"), (error: unknown) => error instanceof SessionBusyError && !(error instanceof RuntimeBusyError));
   manager.disposeAll();
 });
 

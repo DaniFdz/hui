@@ -10,7 +10,7 @@
 import { createHash } from "node:crypto";
 import type { ImageContent, Message, ModelThinkingLevel, SystemMessage, TextContent, Usage } from "@earendil-works/pi-ai";
 import {
-  CompactionEntry, InboxDoc, LiveDoc, ResetEntry, SystemEntry, UserEntry,
+  CompactionEntry, ConversationBusy, InboxDoc, LiveDoc, ResetEntry, SystemEntry, UserEntry,
   type AgentState, type CompactionResult, type Conversation, type ConversationId, type Cursor,
   type EntryId, type EntryRecord, type Harness, type SubmissionRecord, type TaskId, type ToolRegistration, type Tx,
 } from "@earendil-works/pi-durable";
@@ -46,8 +46,13 @@ import type {
   RuntimePromptOptions, RuntimePromptResult, RuntimeQuestionResponse, RuntimeQueue, RuntimeRewindOptions, RuntimeRewindTarget, RuntimeSession, RuntimeUsage, StartOptions,
   TranscriptEntry,
 } from "./types.ts";
-import { RuntimeUnreachableError } from "./types.ts";
+import { RuntimeBusyError, RuntimeUnreachableError } from "./types.ts";
 import type { AutonomousMode } from "../api/sessions.ts";
+
+/** Durable's raw `ConversationBusy` becomes HUI's runtime busy contract so callers can fall back to queuing. */
+function busyError(error: unknown): unknown {
+  return error instanceof ConversationBusy ? new RuntimeBusyError(error.message) : error;
+}
 
 export const DURABLE_VERSION = "1.10.0";
 const REFERENCE_PREFIX = "durable:";
@@ -1219,7 +1224,7 @@ export class DurableSession implements RuntimeSession, ExtensionSession, BotChat
       await this.#conversation.submit({ type: "input", whenBusy, content: [...content], ...(requestId === undefined ? {} : { requestId }) }, context);
     } catch (error) {
       if (whenBusy === "reject") this.#streaming = false;
-      throw error;
+      throw busyError(error);
     }
   }
 
@@ -1281,7 +1286,7 @@ export class DurableSession implements RuntimeSession, ExtensionSession, BotChat
       await this.#conversation.submit({ type: "continue" }, context);
     } catch (error) {
       this.#streaming = false;
-      throw error;
+      throw busyError(error);
     }
   }
 

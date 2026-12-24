@@ -52,7 +52,7 @@ import type {
   RuntimeUsage,
   TranscriptEntry,
 } from "../runtimes/types.ts";
-import { RuntimeOutputError, RuntimeUnreachableError } from "../runtimes/types.ts";
+import { RuntimeBusyError, RuntimeOutputError, RuntimeUnreachableError } from "../runtimes/types.ts";
 import { recordDiagnosticEvent } from "../observability.ts";
 import { localProviders } from "../pi/local-providers.ts";
 import { readHuiSettings } from "../hui-settings.ts";
@@ -1014,7 +1014,10 @@ export class LiveSessions {
       await live.runtime.prompt(text, attachments, options);
       admit();
     } catch (error) {
-      refuse(error);
+      // A runtime whose underlying conversation is busy has not started a run either: callers see the same refusal a
+      // busy session raises, so a delivery can queue behind that conversation instead of failing.
+      const refusal = error instanceof RuntimeBusyError ? new SessionBusyError(error.message) : error;
+      refuse(refusal);
       // A refused prompt never became unfinished work. Restore an older marker
       // when this was itself an attempt to continue an interrupted run.
       await this.#save(live, {
@@ -1030,7 +1033,7 @@ export class LiveSessions {
       if (at >= 0) live.transcript.splice(at, 1);
       this.#setStatus(live, this.#reported(live));
       this.#broadcastTranscript(live);
-      throw error;
+      throw refusal;
     } finally {
       live.submissions -= 1;
       if (live.promptAdmission === admission) live.promptAdmission = undefined;
