@@ -60,13 +60,20 @@ test("the built-in pipeline runs plan, implement, verify, review, pr and shepher
   );
   const plan = pipeline.stages[0]!;
   assert.equal(plan.silent, true, "planning runs without asking the operator anything");
-  assert.equal(plan.loopTo, undefined);
+  assert.equal(plan.loopTo, "plan", "a failed plan retries itself inside its budget");
+  assert.equal(plan.maxRetries, 3);
+  const implement = pipeline.stages[1]!;
+  assert.equal(implement.loopTo, "implement", "a failed implement attempt gets a fresh worker inside its budget");
+  assert.equal(implement.maxRetries, 3);
   const verify = pipeline.stages[2]!;
   assert.equal(verify.loopTo, "implement");
   assert.equal(verify.maxRetries, 3);
   const review = pipeline.stages[3]!;
   assert.equal(review.loopTo, "implement");
   assert.equal(review.maxRetries, 2);
+  const pr = pipeline.stages[4]!;
+  assert.equal(pr.loopTo, "implement", "a moved base, stale change or red check at pr loops back to implement");
+  assert.equal(pr.maxRetries, 3);
   const shepherd = pipeline.stages[5]!;
   assert.equal(shepherd.route, "reviewer", "the shepherd keeps the reviewer route");
   assert.equal(shepherd.loopTo, "implement", "a failed shepherd pass loops back to implement instead of ending the lane");
@@ -76,15 +83,37 @@ test("the built-in pipeline runs plan, implement, verify, review, pr and shepher
   assert.equal(defaultPipeline().stages[0]!.skill, "factory-plan", "each call hands back its own copy");
 });
 
-test("the previous built-in default-sdlc is matched exactly, never by name, and upgraded to the current one", () => {
-  const legacy = defaultPipeline();
-  delete legacy.stages[5]!.loopTo;
-  assert.equal(isLegacyBuiltinPipeline(legacy), true, "the snapshot earlier builds shipped is recognized");
-  assert.deepEqual(upgradeLegacyBuiltinPipeline(legacy), defaultPipeline(), "the upgrade is the current built-in pipeline");
+test("both previous built-in default-sdlc snapshots are matched exactly, never by name, and upgraded to the current one", () => {
+  // The snapshot shipped before the early-stage retries: shepherd loops back, plan/implement/pr name no loop_to.
+  const previous = defaultPipeline();
+  delete previous.stages[0]!.loopTo;
+  delete previous.stages[1]!.loopTo;
+  delete previous.stages[4]!.loopTo;
+  assert.equal(isLegacyBuiltinPipeline(previous), true, "the snapshot before the early-stage retries is recognized");
+  assert.deepEqual(upgradeLegacyBuiltinPipeline(previous), defaultPipeline(), "the upgrade is the current built-in pipeline");
 
-  assert.equal(isLegacyBuiltinPipeline(defaultPipeline()), false, "the current built-in is not the legacy snapshot");
+  // The earliest snapshot: neither early-stage retries nor the shepherd's loop_to.
+  const legacy = structuredClone(previous);
+  delete legacy.stages[5]!.loopTo;
+  assert.equal(isLegacyBuiltinPipeline(legacy), true, "the earliest built-in snapshot is recognized too");
+  assert.deepEqual(upgradeLegacyBuiltinPipeline(legacy), defaultPipeline(), "both snapshots upgrade to the current built-in");
+
+  assert.equal(isLegacyBuiltinPipeline(defaultPipeline()), false, "the current built-in is not a legacy snapshot");
   assert.equal(upgradeLegacyBuiltinPipeline(defaultPipeline()), undefined, "a current lane is left alone");
 
+  const retuned = structuredClone(legacy);
+  retuned.stages[5]!.maxRetries = 2;
+  assert.equal(upgradeLegacyBuiltinPipeline(retuned), undefined, "one changed field is no longer the snapshot");
+  const described = { ...structuredClone(legacy), description: "The operator's own default." };
+  assert.equal(upgradeLegacyBuiltinPipeline(described), undefined, "a changed description is not the snapshot either");
+  const earlyRetuned = structuredClone(previous);
+  earlyRetuned.stages[0]!.loopTo = "plan";
+  assert.equal(upgradeLegacyBuiltinPipeline(earlyRetuned), undefined, "a previous snapshot with an early loop changed is not a snapshot");
+  assert.equal(isLegacyBuiltinPipeline({ name: DEFAULT_PIPELINE_NAME }), false, "a bare name is not the snapshot");
+  assert.equal(upgradeLegacyBuiltinPipeline(undefined), undefined, "nothing stored is never the snapshot");
+});
+
+test("a custom pipeline named default-sdlc is never treated as a built-in snapshot or rewritten", () => {
   const custom = parsePipelineYaml([
     "name: default-sdlc",
     "stages:",
@@ -95,14 +124,21 @@ test("the previous built-in default-sdlc is matched exactly, never by name, and 
   assert.equal(custom.name, DEFAULT_PIPELINE_NAME);
   assert.equal(isLegacyBuiltinPipeline(custom), false, "a custom pipeline named default-sdlc is not the built-in");
   assert.equal(upgradeLegacyBuiltinPipeline(custom), undefined, "the operator's own default-sdlc is never rewritten");
+});
 
-  const retuned = structuredClone(legacy);
-  retuned.stages[5]!.maxRetries = 2;
-  assert.equal(upgradeLegacyBuiltinPipeline(retuned), undefined, "one changed field is no longer the snapshot");
-  const described = { ...structuredClone(legacy), description: "The operator's own default." };
-  assert.equal(upgradeLegacyBuiltinPipeline(described), undefined, "a changed description is not the snapshot either");
-  assert.equal(isLegacyBuiltinPipeline({ name: DEFAULT_PIPELINE_NAME }), false, "a bare name is not the snapshot");
-  assert.equal(upgradeLegacyBuiltinPipeline(undefined), undefined, "nothing stored is never the snapshot");
+test("a stage may name itself in loop_to", () => {
+  const pipeline = parsePipelineYaml([
+    "name: self-retry",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "    loop_to: implement",
+    "    max_retries: 2",
+    "",
+  ].join("\n"));
+  assert.equal(pipeline.stages[0]!.loopTo, "implement");
+  assert.equal(pipeline.stages[0]!.maxRetries, 2);
+  assert.deepEqual(parsePipelineYaml(pipelineToYaml(pipeline)), pipeline);
 });
 
 test("a minimal pipeline file parses with its defaults applied", () => {

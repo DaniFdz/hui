@@ -1898,6 +1898,113 @@ test("loopBack counts the arc, records the verdict and prompts the target brief 
   assert.equal(prompt.text.includes('`route: "'), false, "the wrapper names no route for a stage the pipeline left unrouted");
 });
 
+test("the built-in plan stage loops back to itself with its failure reason in the fresh attempt's brief", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  const promptsBefore = h.prompts.length;
+
+  const result = await h.engine.loopBack(leader, { lane: lane.id, stage: "plan", reason: "The plan missed the migration." });
+  assert.equal(result.ok, true);
+  assert.equal(result.from, "plan");
+  assert.equal(result.to, "plan");
+  assert.equal(result.attempt, 2);
+  assert.deepEqual(result.loop, { count: 1, max: 3 });
+  assert.deepEqual(result.nextBrief, { delivered: true, delivery: "sent" });
+  assert.equal(h.prompts.length, promptsBefore + 1);
+  const prompt = h.prompts[h.prompts.length - 1]!;
+  assert.match(prompt.text, /delegate stage plan \(factory-plan\), attempt 2/u);
+  assert.match(prompt.text, /Loop-back: stage "plan" attempt 1 failed/u);
+  assert.match(prompt.text, /The plan missed the migration\./u);
+  assert.match(prompt.text, /loop budget 1\/3/u);
+  assert.match(prompt.text, /spawn a fresh subagent with `sessions_spawn`/u);
+  const state = await h.store.read();
+  const updated = state.lanes[0]!;
+  assert.equal(updated.currentStageId, "plan");
+  assert.equal(updated.loopCounts["plan->plan"], 1);
+  assert.equal(updated.loopEvents.length, 1);
+  assert.deepEqual(updated.stageRuns.filter((run) => run.stageId === "plan").map((run) => [run.attempt, run.status]), [[1, "failed"], [2, "running"]]);
+  assert.deepEqual(updated.verdicts.map((verdict) => [verdict.stageId, verdict.decision]), [["plan", "loop_back"]]);
+});
+
+test("the built-in implement stage loops back to itself with its failure reason in the fresh attempt's brief", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  await h.store.completeStage({ laneId: lane.id, stageId: "plan", outcome: "passed" });
+  const promptsBefore = h.prompts.length;
+
+  const result = await h.engine.loopBack(leader, { lane: lane.id, stage: "implement", reason: "Unit tests failed after the refactor." });
+  assert.equal(result.ok, true);
+  assert.equal(result.from, "implement");
+  assert.equal(result.to, "implement");
+  assert.equal(result.attempt, 2);
+  assert.deepEqual(result.loop, { count: 1, max: 3 });
+  assert.deepEqual(result.nextBrief, { delivered: true, delivery: "sent" });
+  assert.equal(h.prompts.length, promptsBefore + 1);
+  const prompt = h.prompts[h.prompts.length - 1]!;
+  assert.match(prompt.text, /delegate stage implement \(factory-implement\), attempt 2/u);
+  assert.match(prompt.text, /Loop-back: stage "implement" attempt 1 failed/u);
+  assert.match(prompt.text, /Unit tests failed after the refactor\./u);
+  assert.match(prompt.text, /loop budget 1\/3/u);
+  assert.match(prompt.text, /spawn a fresh subagent with `sessions_spawn`/u);
+  const state = await h.store.read();
+  const updated = state.lanes[0]!;
+  assert.equal(updated.currentStageId, "implement");
+  assert.equal(updated.loopCounts["implement->implement"], 1);
+  assert.deepEqual(updated.stageRuns.filter((run) => run.stageId === "implement").map((run) => [run.attempt, run.status]), [[1, "failed"], [2, "running"]]);
+});
+
+test("the built-in pr stage loops back to implement and a later pr brief updates the same pull request", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  const leader = leaderOf(lane);
+  for (const stageId of ["plan", "implement", "verify", "review"]) {
+    await h.store.completeStage({ laneId: lane.id, stageId, outcome: "passed" });
+  }
+  assert.equal((await h.store.read()).lanes[0]!.currentStageId, "pr");
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+
+  const promptsBefore = h.prompts.length;
+  const result = await h.engine.loopBack(leader, { lane: lane.id, stage: "pr", reason: "The base moved and the change is stale." });
+  assert.equal(result.ok, true);
+  assert.equal(result.from, "pr");
+  assert.equal(result.to, "implement");
+  assert.equal(result.attempt, 2);
+  assert.deepEqual(result.loop, { count: 1, max: 3 });
+  assert.deepEqual(result.nextBrief, { delivered: true, delivery: "sent" });
+  assert.equal(h.prompts.length, promptsBefore + 1);
+  const loopPrompt = h.prompts[h.prompts.length - 1]!;
+  assert.match(loopPrompt.text, /delegate stage implement \(factory-implement\), attempt 2/u);
+  assert.match(loopPrompt.text, /Loop-back: stage "pr" attempt 1 failed/u);
+  assert.match(loopPrompt.text, /The base moved and the change is stale\./u);
+  assert.match(loopPrompt.text, /loop budget 1\/3/u);
+  let state = await h.store.read();
+  let updated = state.lanes[0]!;
+  assert.equal(updated.currentStageId, "implement");
+  assert.equal(updated.loopCounts["pr->implement"], 1);
+  assert.equal(updated.stageRuns.find((run) => run.stageId === "pr")!.status, "failed");
+
+  for (const stageId of ["implement", "verify", "review"]) {
+    await h.store.completeStage({ laneId: lane.id, stageId, outcome: "passed" });
+  }
+  state = await h.store.read();
+  updated = state.lanes[0]!;
+  assert.equal(updated.currentStageId, "pr");
+  assert.deepEqual(updated.stageRuns.filter((run) => run.stageId === "pr").map((run) => [run.attempt, run.status]), [[1, "failed"], [2, "running"]]);
+  const promptsBeforeEnter = h.prompts.length;
+  const entered = await h.engine.enterLane(lane.id, { reason: "advance" });
+  assert.equal(entered.prompted, true);
+  assert.equal(h.prompts.length, promptsBeforeEnter + 1);
+  const prPrompt = h.prompts[h.prompts.length - 1]!;
+  assert.match(prPrompt.text, /delegate stage pr \(factory-pr\), attempt 2/u);
+  assert.ok(
+    prPrompt.text.includes(`Existing pull request: ${PR_URL} \u2014 update this pull request on the same branch; never open another.`),
+    "the retried pr brief names the pull request the lane already recorded",
+  );
+  assert.equal((await h.store.read()).artifacts.filter((artifact) => artifact.kind === "pr").length, 1, "no second pull request artifact was created");
+});
+
 test("a second pr-stage brief names the lane's existing pull request so it is updated instead of opened twice", async () => {
   const h = await setup();
   await h.writePipeline("pr-loop", [
@@ -1982,7 +2089,15 @@ test("a loop-back from a busy leader turn queues the target brief and settles th
 
 test("loopBack refuses a stage with no arc as verdict_not_allowed and a spent budget as budget_spent with a card", async () => {
   const h = await setup();
-  const noArc = await startLane(h, { worktree: false });
+  await h.writePipeline("no-arc", [
+    "name: no-arc",
+    "worktree: false",
+    "stages:",
+    "  - id: plan",
+    "    skill: factory-plan",
+    "",
+  ].join("\n"));
+  const noArc = await startLane(h, { worktree: false, pipeline: "no-arc", group: "default" });
   const refused = await h.engine.loopBack(leaderOf(noArc), { lane: noArc.id, stage: "plan", reason: "Failed." });
   assert.equal(refused.ok, false);
   assert.equal(refused.code, "verdict_not_allowed");
@@ -3497,15 +3612,23 @@ test("start() recovers lanes and stop() stops cleanly", async () => {
   h.engine.stop();
 });
 
-test("start() upgrades a lane still in hand from the previous built-in pipeline and leaves a custom default-sdlc alone", async () => {
+test("start() upgrades lanes still in hand from both previous built-in snapshots and leaves a custom default-sdlc alone", async () => {
   const h = await setup();
+  const previousLane = await startLane(h, { worktree: false });
+  await h.store.pauseLane({ laneId: previousLane.id });
   const legacyLane = await startLane(h, { worktree: false });
   await h.store.pauseLane({ laneId: legacyLane.id });
 
-  // Put the previous built-in default-sdlc (whose shepherd stage names no loop_to) on disk for that lane.
-  const legacy = defaultPipeline();
+  // Put the previous built-in default-sdlc (shepherd loops, early stages name no loop_to) and the earliest one (no
+  // shepherd loop either) on disk for those lanes.
+  const previous = defaultPipeline();
+  delete previous.stages[0]!.loopTo;
+  delete previous.stages[1]!.loopTo;
+  delete previous.stages[4]!.loopTo;
+  const legacy = structuredClone(previous);
   delete legacy.stages[5]!.loopTo;
   await h.store.update((state) => {
+    state.lanes.find((lane) => lane.id === previousLane.id)!.pipeline = previous;
     state.lanes.find((lane) => lane.id === legacyLane.id)!.pipeline = legacy;
     return { value: undefined, events: [] };
   });
@@ -3525,13 +3648,19 @@ test("start() upgrades a lane still in hand from the previous built-in pipeline 
   assert.equal(customLane.pipeline.description, "The operator's own default.");
 
   const before = await h.store.read();
-  assert.equal(before.lanes.find((lane) => lane.id === legacyLane.id)!.pipeline.stages[5]!.loopTo, undefined, "the ledger starts on the previous built-in");
+  assert.equal(before.lanes.find((lane) => lane.id === previousLane.id)!.pipeline.stages[0]!.loopTo, undefined, "the ledger starts on the previous built-in");
+  assert.equal(before.lanes.find((lane) => lane.id === legacyLane.id)!.pipeline.stages[5]!.loopTo, undefined, "the earliest lane starts with no shepherd loop");
 
   await h.engine.start();
 
   const after = await h.store.read();
+  const upgradedPrevious = after.lanes.find((lane) => lane.id === previousLane.id)!;
+  assert.deepEqual(upgradedPrevious.pipeline, defaultPipeline(), "the previous snapshot lane's stored pipeline is the current built-in");
+  assert.equal(upgradedPrevious.pipeline.stages[0]!.loopTo, "plan", "plan now loops back to itself");
+  assert.equal(upgradedPrevious.pipeline.stages[1]!.loopTo, "implement", "implement now loops back to itself");
+  assert.equal(upgradedPrevious.pipeline.stages[4]!.loopTo, "implement", "pr now loops back to implement");
   const upgraded = after.lanes.find((lane) => lane.id === legacyLane.id)!;
-  assert.deepEqual(upgraded.pipeline, defaultPipeline(), "the lane's stored pipeline is the current built-in");
+  assert.deepEqual(upgraded.pipeline, defaultPipeline(), "the earliest lane's stored pipeline is the current built-in");
   assert.equal(upgraded.pipeline.stages[5]!.loopTo, "implement", "the shepherd stage now loops back to implement");
   assert.equal(upgraded.pipeline.stages[5]!.maxRetries, 3);
   const custom = after.lanes.find((lane) => lane.id === customLane.id)!;

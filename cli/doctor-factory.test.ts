@@ -99,9 +99,18 @@ const legacyDecision = (id: string, laneId: string, extra: Record<string, unknow
 
 const draft = (id: string, status: string) => ({ id, title: `Draft ${id}`, spec: "# Do it", group: "default", status, createdAt: TIME, updatedAt: TIME });
 
-/** The built-in `default-sdlc` exactly as earlier builds stored it on a lane: its shepherd stage names no `loop_to`. */
-const legacyBuiltinPipeline = () => {
+/** The built-in `default-sdlc` before the early-stage retries: only the shepherd stage names a `loop_to`. */
+const previousBuiltinPipeline = () => {
   const pipeline = defaultPipeline();
+  delete pipeline.stages[0]!.loopTo;
+  delete pipeline.stages[1]!.loopTo;
+  delete pipeline.stages[4]!.loopTo;
+  return pipeline;
+};
+
+/** The earliest built-in `default-sdlc`: neither early-stage retries nor the shepherd's `loop_to`. */
+const legacyBuiltinPipeline = () => {
+  const pipeline = previousBuiltinPipeline();
   delete pipeline.stages[5]!.loopTo;
   return pipeline;
 };
@@ -350,8 +359,9 @@ test("a decision stored in the previous format is reported and --fix rewrites it
   assert.equal((await readdir(ledgerDir)).filter((name) => name.startsWith("factory.json.backup-")).length, 1);
 });
 
-test("a lane still in hand on the previous built-in default-sdlc is reported and --fix upgrades its stored pipeline", async () => {
+test("lanes still in hand on both previous built-in default-sdlc snapshots are reported and --fix upgrades their stored pipelines", async () => {
   await reset();
+  const previous = previousBuiltinPipeline();
   const legacy = legacyBuiltinPipeline();
   const custom = {
     name: "default-sdlc",
@@ -363,6 +373,7 @@ test("a lane still in hand on the previous built-in default-sdlc is reported and
     version: 1,
     revision: 7,
     lanes: [
+      lane("recent", "running", { pipeline: previous }),
       lane("old", "running", { pipeline: legacy }),
       lane("custom", "running", { pipeline: custom }),
       lane("closed", "closed", { pipeline: legacy, closedAt: TIME }),
@@ -378,20 +389,27 @@ test("a lane still in hand on the previous built-in default-sdlc is reported and
   const report = await doctor();
   assert.equal(report.ok, false);
   assert.equal(report.checks[0]!.status, "issue");
-  assert.equal(report.checks[0]!.summary, "1 lane on the previous built-in pipeline");
-  assert.deepEqual(report.checks[0]!.items.map((item) => [item.id, item.status]), [["legacy-pipeline:old", "issue"]]);
-  assert.match(report.checks[0]!.items[0]!.label, /Lane old \(old\) \u2014 pipeline default-sdlc/u);
-  assert.match(report.checks[0]!.items[0]!.detail ?? "", /previous built-in `default-sdlc` pipeline/u);
+  assert.equal(report.checks[0]!.summary, "2 lanes on the previous built-in pipeline");
+  assert.deepEqual(report.checks[0]!.items.map((item) => [item.id, item.status]), [
+    ["legacy-pipeline:recent", "issue"],
+    ["legacy-pipeline:old", "issue"],
+  ]);
+  assert.match(report.checks[0]!.items[0]!.label, /Lane recent \(recent\) \u2014 pipeline default-sdlc/u);
+  assert.match(report.checks[0]!.items[0]!.detail ?? "", /previous built-in `default-sdlc` snapshot/u);
   assert.ok(report.checks[0]!.notes.some((note) => note.includes("previous built-in `default-sdlc`")), "the note explains the upgrade");
   assert.equal(await readFile(ledgerFile, "utf8"), original, "reporting writes nothing");
 
   const fixed = await fix();
   assert.equal(fixed.ok, true);
   assert.equal(fixed.checks[0]!.status, "fixed");
-  assert.deepEqual(fixed.checks[0]!.items.map((item) => [item.id, item.status]), [["legacy-pipeline:old", "fixed"]]);
-  assert.match(fixed.checks[0]!.summary, /upgraded 1 lane to the current built-in pipeline/u);
+  assert.deepEqual(fixed.checks[0]!.items.map((item) => [item.id, item.status]), [
+    ["legacy-pipeline:recent", "fixed"],
+    ["legacy-pipeline:old", "fixed"],
+  ]);
+  assert.match(fixed.checks[0]!.summary, /upgraded 2 lanes to the current built-in pipeline/u);
   const stored = JSON.parse(await readFile(ledgerFile, "utf8")) as { lanes: Array<{ id: string; pipeline: unknown }> };
-  assert.deepEqual(stored.lanes.find((each) => each.id === "old")!.pipeline, defaultPipeline(), "the lane is upgraded to the current built-in");
+  assert.deepEqual(stored.lanes.find((each) => each.id === "recent")!.pipeline, defaultPipeline(), "the previous snapshot lane is upgraded to the current built-in");
+  assert.deepEqual(stored.lanes.find((each) => each.id === "old")!.pipeline, defaultPipeline(), "the earliest snapshot lane is upgraded to the current built-in");
   assert.deepEqual(stored.lanes.find((each) => each.id === "custom")!.pipeline, custom, "a custom pipeline named default-sdlc is untouched");
   assert.deepEqual(stored.lanes.find((each) => each.id === "closed")!.pipeline, legacy, "a lane that is no longer in hand keeps its record as it was");
   const backups = (await readdir(ledgerDir)).filter((name) => name.startsWith("factory.json.backup-"));

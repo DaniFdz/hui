@@ -5,7 +5,7 @@
  * know the version of; a lane still in hand whose recorded worktree checkout is gone from disk; a Decision Inbox card
  * still open for a lane that is closed or no longer in the ledger; a decision still stored in the previous format
  * rather than the current three-part brief and question shape; a lane still in hand whose stored pipeline is exactly
- * the previous built-in `default-sdlc` snapshot, whose shepherd stage names no `loop_to`; drafts nobody confirmed yet,
+ * the previous built-in `default-sdlc` snapshots, before the early-stage and shepherd retry loops; drafts nobody confirmed yet,
  * which are history waiting
  * on the operator rather than a problem and are a note only; and the Software Factory shepherd watchers registered in
  * `watchers.json` that run a command this HUI cannot run, have a target no command can be built for, or belong to a
@@ -18,7 +18,7 @@
  * fresh document; rewrites a decision stored in the previous format into the current shape through
  * `normalizeDecision`, copying the ledger to a `factory.json.backup-<timestamp>` sibling first (idempotent: a second
  * run leaves the ledger and writes no backup); upgrades a lane still in hand whose stored pipeline is exactly the
- * previous built-in `default-sdlc` snapshot to the current built-in pipeline in that same rewrite after the same
+ * previous built-in `default-sdlc` snapshots to the current built-in pipeline in that same rewrite after the same
  * backup, leaving every pipeline that is not that snapshot — a custom one named `default-sdlc` included — untouched;
  * rewrites a shepherd watcher whose recorded command is not one of the command forms
  * `shepherdCommand` produces today (the baseline form or the initial-report form), writing the baseline form in
@@ -76,7 +76,7 @@ type Leftovers = {
   missing: Array<{ lane: FactoryLane; path: string }>;
   cards: Array<{ decision: FactoryDecision; lane: FactoryLane | undefined }>;
   pendingDrafts: number;
-  /** Lanes still in hand whose stored pipeline is exactly the previous built-in `default-sdlc` snapshot. */
+  /** Lanes still in hand whose stored pipeline is exactly one of the previous built-in `default-sdlc` snapshots. */
   legacyPipelines: FactoryLane[];
 };
 
@@ -370,7 +370,7 @@ async function leftovers(state: FactoryState): Promise<Leftovers> {
   const legacyPipelines: FactoryLane[] = [];
   for (const lane of state.lanes) {
     if (!LANES_IN_HAND.includes(lane.status)) continue;
-    // Only the exact previous built-in snapshot is reported: a custom pipeline named `default-sdlc` is the operator's.
+    // Only the exact previous built-in snapshots are reported: a custom pipeline named `default-sdlc` is the operator's.
     if (isLegacyBuiltinPipeline(lane.pipeline)) legacyPipelines.push(lane);
     const worktree = lane.worktree;
     if (worktree === undefined) continue;
@@ -404,12 +404,12 @@ const cardItem = (entry: Leftovers["cards"][number]): DoctorItem => ({
     : `lane ${entry.decision.laneId} is no longer in the ledger, so the card cannot be answered at all; drop it while the gateway is stopped`,
 });
 
-/** One lane still in hand whose stored pipeline is exactly the previous built-in `default-sdlc` snapshot. */
+/** One lane still in hand whose stored pipeline is exactly a previous built-in `default-sdlc` snapshot. */
 const legacyPipelineItem = (lane: FactoryLane): DoctorItem => ({
   id: `legacy-pipeline:${lane.id}`,
   label: `${laneName(lane)} — pipeline ${DEFAULT_PIPELINE_NAME}`,
   status: "issue",
-  detail: "the lane still carries the previous built-in `default-sdlc` pipeline, whose shepherd stage names no loop_to, so a failed shepherd pass ends the lane; --fix upgrades the lane's stored pipeline to the current built-in in factory.json, copying the ledger aside first",
+  detail: "the lane still carries a previous built-in `default-sdlc` snapshot, from before the early-stage and shepherd retry loops, so a failed attempt cannot use its budget; --fix upgrades the lane's stored pipeline to the current built-in in factory.json, copying the ledger aside first",
 });
 
 /** The files a ledger problem leaves behind, in the order the one sentence a clean run states. */
@@ -458,7 +458,7 @@ type Inspection = {
   legacy: LegacyDecision[];
   guard?: LedgerProblem;
   watchers: WatcherInspection;
-  /** Lanes still in hand whose stored pipeline is the previous built-in, which `--fix` may upgrade. */
+  /** Lanes still in hand whose stored pipeline is a previous built-in, which `--fix` may upgrade. */
   legacyPipelines: FactoryLane[];
 };
 
@@ -562,7 +562,7 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
             ? ["A decision stored in the previous format with no usable option cannot be rewritten without losing it; --fix leaves it untouched for the operator."]
             : []),
           ...(found.legacyPipelines.length > 0
-            ? ["A lane still in hand whose stored pipeline is exactly the previous built-in `default-sdlc` keeps ending on a failed shepherd pass; --fix upgrades that stored pipeline to the current built-in after copying the ledger aside, while the gateway is stopped, and leaves every other pipeline — a custom one named `default-sdlc` included — untouched."]
+            ? ["A lane still in hand whose stored pipeline is exactly a previous built-in `default-sdlc` snapshot cannot use the current early-stage or shepherd retry loops; --fix upgrades that stored pipeline to the current built-in after copying the ledger aside, while the gateway is stopped, and leaves every other pipeline — a custom one named `default-sdlc` included — untouched."]
             : []),
           ...watchers.notes,
           ...(items.length ? NOTES : []),
@@ -595,7 +595,7 @@ export function createFactoryCheck(options: FactoryDoctorOptions = {}): DoctorCh
   }
 
   /**
-   * Rewrite a ledger that holds decisions in the previous format or lanes still in hand on the previous built-in
+   * Rewrite a ledger that holds decisions in the previous format or lanes still in hand on a previous built-in
    * pipeline: one backup copy of the ledger is made first, then both rewrites land in one atomic write with mode 0600.
    * Only the ledger's own decision records and the named lanes' pipelines change; every other record is written back
    * as it was. A rewrite that fails touches nothing and reports every target as failed.

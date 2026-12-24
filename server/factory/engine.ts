@@ -59,8 +59,8 @@
  * (`factoryPreviewEnabled`, `whenFactoryPreviewEnabled`): `start` recovers and arms the stall timer only while the
  * preview is on, `recover` and `checkStalls` do nothing while it is off, and the gateway's shepherd settle hook runs
  * through the same gate. Before recovery, `start` upgrades the stored pipeline of every lane still in hand whose
- * pipeline is exactly the previous built-in `default-sdlc` snapshot to the current built-in one, so an older lane
- * picks up the shepherd loop-back without rewriting an operator's own pipeline. A `pr` stage's node brief names the
+ * pipeline is exactly one of the previous built-in `default-sdlc` snapshots to the current built-in one, so an older lane
+ * picks up the current retry loops without rewriting an operator's own pipeline. A `pr` stage's node brief names the
  * lane's newest recorded pull request URL, when it has one, so a second pass updates that pull request instead of
  * opening another. Follow-ups reach the ledger through the injected `followups` port after a stage settles, an
  * escalation is recorded and once per lane in recovery; a collection that throws is recorded as a lane note and never
@@ -1142,10 +1142,10 @@ export class FactoryEngine {
   }
 
   /**
-   * Upgrade the pipeline of every lane still in hand whose stored pipeline is exactly the previous built-in
-   * `default-sdlc` snapshot to the current built-in one. A lane keeps its own copy of the pipeline it started on, so
-   * a lane created before the shepherd stage looped back would otherwise keep ending on a failed shepherd pass. Only
-   * that exact snapshot is rewritten: a lane on the current built-in, a user's own pipeline called `default-sdlc`, a
+   * Upgrade the pipeline of every lane still in hand whose stored pipeline is exactly one of the previous built-in
+   * `default-sdlc` snapshots to the current built-in one. A lane keeps its own copy of the pipeline it started on, so
+   * a lane created before the early-stage or shepherd loops would otherwise keep missing its retry arcs. Only those
+   * exact snapshots are rewritten: a lane on the current built-in, a user's own pipeline called `default-sdlc`, a
    * lane no longer in hand and a changed copy are all left as they are, and a lane already upgraded writes nothing,
    * so calling `start` again changes nothing.
    */
@@ -1415,7 +1415,9 @@ export class FactoryEngine {
   #loopBackContext(lane: FactoryLane, fromStageId: string, toStageId: string): FactoryLoopBackContext | undefined {
     const event = [...lane.loopEvents].reverse().find((each) => each.fromStageId === fromStageId && each.toStageId === toStageId);
     if (!event) return undefined;
-    const leaving = [...lane.stageRuns].reverse().find((run) => run.stageId === fromStageId);
+    // A self-loop has already started the new attempt on the same stage: the brief names the failed attempt, not it.
+    const leaving = [...lane.stageRuns].reverse().find((run) => run.stageId === fromStageId && run.status === "failed")
+      ?? [...lane.stageRuns].reverse().find((run) => run.stageId === fromStageId);
     const fromStage = lane.pipeline.stages.find((each) => each.id === fromStageId);
     return {
       fromStageId,

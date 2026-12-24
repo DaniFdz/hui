@@ -265,6 +265,7 @@ test("a failed stage loops back to its loop_to and spends one retry of its budge
 
 test("a stage that declares no loop_to fails the lane", () => {
   const h = harness();
+  h.lane.pipeline = { ...h.lane.pipeline, stages: [{ id: "plan", skill: "factory-plan", maxRetries: 3 }] };
   const failed = h.fail("the planner gave up");
   assert.equal(failed.status, "failed");
   assert.equal(failed.failure, "the planner gave up");
@@ -272,8 +273,48 @@ test("a stage that declares no loop_to fails the lane", () => {
   assert.equal(h.events.at(-1)!.type, "lane.failed");
 });
 
+test("the built-in plan, implement and pr stages loop inside their budgets", () => {
+  const h = harness();
+  const planLoop = h.fail("the plan missed the migration");
+  assert.equal(planLoop.status, "running");
+  assert.equal(planLoop.currentStageId, "plan");
+  assert.equal(planLoop.loopCounts["plan->plan"], 1);
+  assert.deepEqual(
+    planLoop.stageRuns.filter((run) => run.stageId === "plan").map((run) => [run.attempt, run.status]),
+    [[1, "failed"], [2, "running"]],
+  );
+  assert.equal(planLoop.loopEvents.at(-1)!.reason, "the plan missed the migration");
+
+  h.pass("plan ok");
+  const implementLoop = h.fail("implementation checks failed");
+  assert.equal(implementLoop.status, "running");
+  assert.equal(implementLoop.currentStageId, "implement");
+  assert.equal(implementLoop.loopCounts["implement->implement"], 1);
+  assert.deepEqual(
+    implementLoop.stageRuns.filter((run) => run.stageId === "implement").map((run) => [run.attempt, run.status]),
+    [[1, "failed"], [2, "running"]],
+  );
+  assert.equal(implementLoop.loopEvents.at(-1)!.reason, "implementation checks failed");
+
+  h.pass("implement ok");
+  h.pass("verify ok");
+  h.pass("review ok");
+  assert.equal(h.lane.currentStageId, "pr");
+  const prLoop = h.fail("the base moved while the pull request was open");
+  assert.equal(prLoop.status, "running");
+  assert.equal(prLoop.currentStageId, "implement");
+  assert.equal(prLoop.loopCounts["pr->implement"], 1);
+  assert.equal(prLoop.loopEvents.at(-1)!.reason, "the base moved while the pull request was open");
+  assert.equal(prLoop.stageRuns.find((run) => run.stageId === "pr")!.status, "failed");
+  const resumed = prLoop.stageRuns.at(-1)!;
+  assert.equal(resumed.stageId, "implement");
+  assert.equal(resumed.attempt, 3, "a fresh implement attempt after two earlier implement attempts");
+  assert.equal(resumed.status, "running");
+});
+
 test("an explicit loop goes back within the stage, refuses a forward target, and escalates when spent", () => {
   const h = harness();
+  h.lane.pipeline.stages[0]!.loopTo = undefined;
   // plan declares no loop_to, so it has nothing to loop to.
   assert.throws(() => loopTo(h.state, { laneId: h.lane.id }, h.ctx), (error: unknown) =>
     error instanceof FactoryConflictError && /declares no loop_to target/u.test(error.message));
@@ -1128,12 +1169,14 @@ test("answering an escalation with abort closes its lane, while retry puts it ba
 test("a lane created at its worker's cap is refused inside the transition", () => {
   const state = emptyFactoryState();
   const ctx = context();
+  const pipeline = defaultPipeline();
+  pipeline.stages[0]!.loopTo = undefined;
   const input = (title: string, worker: string) => ({
     title,
     prompt: "Run here.",
     repoDir: "/repos/hui",
     cwd: "/worktrees/hui",
-    pipeline: defaultPipeline(),
+    pipeline,
     worker,
     workerPool: "default",
     maxLanesPerWorker: 1,
@@ -1337,6 +1380,7 @@ test("every transition reports the event types a consumer listens for", () => {
     collect(completeStage(state, { laneId: looping.id, outcome: "passed" }, ctx));
   }
   const failing = make("Fails");
+  failing.pipeline.stages[0]!.loopTo = undefined;
   collect(completeStage(state, { laneId: failing.id, outcome: "failed", failure: "no loop to take" }, ctx));
 
   const types = [...new Set(events.map((event) => event.type))].sort();
@@ -1651,6 +1695,7 @@ test("stage visits, whole-attempt timing and transitions aggregate across a lane
 
   // A lane that fails a stage with no loop records the terminal failure.
   const failing = harness();
+  failing.lane.pipeline.stages[0]!.loopTo = undefined;
   failing.fail("the planner gave up");
   const terminal = failing.lane.transitions.find((transition) => transition.label === "fail")!;
   assert.deepEqual([terminal.from, terminal.to, terminal.count], ["plan", "error", 1]);
