@@ -63,6 +63,8 @@ import {
   sortDecisionQueue,
   sortFollowups,
   startQueuedLane,
+  supersedePullRequestCards,
+  updateLanePipeline,
   updateLaneWorktree,
 } from "./state-machine.ts";
 import type { CreateLaneInput, FactoryContext, FactoryDecision, FactoryDecisionQuestion, FactoryEvent, FactoryLane, FactoryState } from "./state-machine.ts";
@@ -508,6 +510,130 @@ test("raising a decision makes its lane wait, and answering puts the lane and it
   assert.equal(h.pass("plan approved").currentStageId, "implement");
 });
 
+test("superseding pulls stale GitHub-action cards only, makes the waiting lane run again and emits one event per card", () => {
+  const h = harness();
+  const other = harness();
+  const actionCard = (laneId: string, id: string, action: "merge" | "mark-ready") => ({
+    laneId,
+    kind: "approval" as const,
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Merge it.",
+    impact: { headline: "Merge the pull request", detail: "The pull request is ready." },
+    options: [{ id, label: action === "merge" ? "Merge" : "Mark ready", action }],
+  });
+  const question = raiseDecision(h.state, {
+    laneId: h.lane.id,
+    kind: "question",
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Pick one.",
+    impact: { headline: "Name the release", detail: "A question the operator must answer." },
+    options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }],
+  }, h.ctx).value;
+  const merge = raiseDecision(h.state, actionCard(h.lane.id, "merge", "merge"), h.ctx).value;
+  const markReady = raiseDecision(h.state, actionCard(h.lane.id, "ready", "mark-ready"), h.ctx).value;
+  const otherCard = raiseDecision(other.state, actionCard(other.lane.id, "merge", "merge"), other.ctx).value;
+  assert.equal(h.lane.status, "waiting_decision");
+  const waiting = h.currentRun()!;
+  assert.equal(waiting.status, "waiting_decision");
+  assert.equal(h.lane.waitingDecisionId, markReady.id);
+  const before = h.lane.updatedAt;
+
+  const result = supersedePullRequestCards(h.state, { laneId: h.lane.id, reason: "Pull request changed: red check" }, h.ctx);
+  assert.deepEqual(result.value.dismissed.map((decision) => decision.id), [merge.id, markReady.id]);
+  assert.equal(result.value.lane.status, "running");
+  assert.equal(result.value.lane.waitingDecisionId, undefined);
+  assert.equal(result.value.lane.updatedAt, result.events[0]!.at);
+  assert.notEqual(result.value.lane.updatedAt, before);
+  assert.equal(question.status, "open", "a non-GitHub-action card is left open");
+  assert.equal(merge.status, "dismissed");
+  assert.equal(markReady.status, "dismissed");
+  assert.equal(otherCard.status, "open", "another lane's card is untouched");
+  assert.equal(waiting.status, "running", "the stage run waiting on the dismissed card resumes");
+  assert.equal(waiting.decisionId, undefined);
+  assert.deepEqual(result.events.map((event) => event.type), ["decision.dismissed", "decision.dismissed"]);
+  assert.deepEqual(result.events.map((event) => (event as Extract<FactoryEvent, { type: "decision.dismissed" }>).decisionId), [merge.id, markReady.id]);
+  assert.ok(result.events.every((event) => event.type === "decision.dismissed" && event.reason === "Pull request changed: red check"));
+
+  const again = supersedePullRequestCards(h.state, { laneId: h.lane.id }, h.ctx);
+  assert.deepEqual(again.events, []);
+  assert.deepEqual(again.value.dismissed, [], "a second withdraw changes nothing and emits nothing");
+  assert.equal(again.value.lane.updatedAt, result.value.lane.updatedAt);
+});
+
+test("superseding keeps another waited-on card and pauses a paused lane without resuming it", () => {
+  const h = harness();
+  const action = raiseDecision(h.state, {
+    laneId: h.lane.id,
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Merge it.",
+    impact: { headline: "Merge", detail: "Ready." },
+    options: [{ id: "merge", label: "Merge", action: "merge" }],
+  }, h.ctx).value;
+  const waited = raiseDecision(h.state, {
+    laneId: h.lane.id,
+    kind: "question",
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Pick one.",
+    impact: { headline: "Question", detail: "Still waiting." },
+    options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }],
+  }, h.ctx).value;
+  const waitingRun = h.currentRun()!;
+  const kept = supersedePullRequestCards(h.state, { laneId: h.lane.id }, h.ctx);
+  assert.equal(action.status, "dismissed");
+  assert.equal(waited.status, "open");
+  assert.equal(h.lane.status, "waiting_decision", "the lane still waits on the other card");
+  assert.equal(h.lane.waitingDecisionId, waited.id);
+  assert.equal(waitingRun.status, "waiting_decision");
+  assert.equal(waitingRun.decisionId, waited.id);
+  assert.deepEqual(kept.value.dismissed.map((decision) => decision.id), [action.id]);
+
+  const paused = harness();
+  const card = raiseDecision(paused.state, {
+    laneId: paused.lane.id,
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Merge it.",
+    impact: { headline: "Merge", detail: "Ready." },
+    options: [{ id: "merge", label: "Merge", action: "merge" }],
+  }, paused.ctx).value;
+  pauseLane(paused.state, { laneId: paused.lane.id }, paused.ctx);
+  const pausedRun = paused.currentRun()!;
+  const withdrew = supersedePullRequestCards(paused.state, { laneId: paused.lane.id }, paused.ctx);
+  assert.equal(card.status, "dismissed");
+  assert.equal(paused.lane.status, "paused", "a paused lane stays paused");
+  assert.ok(paused.lane.pausedAt);
+  assert.equal(paused.lane.waitingDecisionId, undefined);
+  assert.equal(pausedRun.status, "running", "its waiting run is re-armed for resume");
+  assert.equal(pausedRun.decisionId, undefined);
+  assert.equal(withdrew.events.length, 1);
+});
+
+test("superseding a waited-on card starts a running attempt when the waiting run is gone", () => {
+  const h = harness();
+  const card = raiseDecision(h.state, {
+    laneId: h.lane.id,
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Merge it.",
+    impact: { headline: "Merge", detail: "Ready." },
+    options: [{ id: "merge", label: "Merge", action: "merge" }],
+  }, h.ctx).value;
+  const waiting = h.currentRun()!;
+  waiting.status = "passed";
+  const result = supersedePullRequestCards(h.state, { laneId: h.lane.id }, h.ctx);
+  assert.equal(card.status, "dismissed");
+  assert.equal(h.lane.status, "running");
+  const live = h.currentRun();
+  assert.ok(live, "a running lane has an attempt in hand");
+  assert.equal(live!.status, "running");
+  assert.equal(live!.attempt, waiting.attempt + 1);
+  assert.deepEqual(result.events.map((event) => event.type), ["decision.dismissed"]);
+});
+
 test("the same answer twice is idempotent; a different one conflicts; a dismissed card cannot be answered", () => {
   const h = harness();
   const decision = raiseDecision(h.state, {
@@ -820,6 +946,41 @@ test("closing a lane is final and idempotent, and a worktree can be attached to 
     worktree: { path: "/tmp/other", branch: "factory/other", repository: "/repos/hui" },
   }, h.ctx), FactoryConflictError);
   assert.throws(() => closeLane(h.state, { laneId: "ghost" }, h.ctx), FactoryNotFoundError);
+});
+
+test("a lane's pipeline can be replaced, and setting the pipeline it already carries moves nothing", () => {
+  const h = harness();
+  const custom: FactoryPipeline = {
+    name: "one",
+    worktree: false,
+    stages: [{ id: "plan", skill: "factory-plan", maxRetries: 1 }],
+  };
+  const replaced = updateLanePipeline(h.state, { laneId: h.lane.id, pipeline: custom }, h.ctx);
+  assert.deepEqual(replaced.value.pipeline, custom, "the lane carries the validated pipeline it was given");
+  assert.deepEqual(replaced.events, [], "the lane row carries the pipeline, so no event is emitted");
+  const stampedAt = replaced.value.updatedAt;
+
+  const same = updateLanePipeline(h.state, { laneId: h.lane.id, pipeline: custom }, h.ctx);
+  assert.deepEqual(same.value.pipeline, custom);
+  assert.equal(same.value.updatedAt, stampedAt, "setting the pipeline the lane already carries bumps no timestamp");
+  assert.deepEqual(same.events, []);
+
+  // The start-time upgrade replaces an older built-in copy with the current one, shepherd loop-back included.
+  const upgraded = updateLanePipeline(h.state, { laneId: h.lane.id, pipeline: defaultPipeline() }, h.ctx);
+  assert.deepEqual(upgraded.value.pipeline, defaultPipeline());
+  assert.equal(upgraded.value.pipeline.stages[5]!.loopTo, "implement");
+  assert.equal(upgraded.value.pipeline.stages[5]!.maxRetries, 3);
+  assert.deepEqual(upgraded.events, []);
+
+  assert.throws(
+    () => updateLanePipeline(h.state, { laneId: h.lane.id, pipeline: { name: "Bad Name", worktree: true, stages: [] } }, h.ctx),
+    (error: unknown) => error instanceof Error && error.name === "PipelineValidationError",
+    "an unusable pipeline is refused rather than stored",
+  );
+  assert.throws(() => updateLanePipeline(h.state, { laneId: "ghost", pipeline: defaultPipeline() }, h.ctx), FactoryNotFoundError);
+
+  closeLane(h.state, { laneId: h.lane.id }, h.ctx);
+  assert.throws(() => updateLanePipeline(h.state, { laneId: h.lane.id, pipeline: defaultPipeline() }, h.ctx), FactoryConflictError);
 });
 
 test("closing many lanes keeps every lane in hand and only the newest terminal ones, pruning what referenced the rest", () => {

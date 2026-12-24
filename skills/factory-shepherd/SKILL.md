@@ -38,22 +38,55 @@ The verdict is the Leader's, in the lane ledger. Never write one into
 
 Watching is a detached HUI watcher, not a polling loop inside this turn:
 
+- Read the pull request yourself before you arm or reuse the watcher, and whenever
+  the shepherd stage starts (including a loop-back or after a gateway restart):
+  `gh pr view <number> --json
+  state,mergeable,mergeStateStatus,statusCheckRollup,reviews,comments` and
+  `gh pr checks <number>`, inspecting the current checks, reviews/comments and
+  mergeability. Report a check already red, or an existing review, comment or
+  conflict, in `report.md` and `state.yaml` (`status: failed` or `blocked`, as the
+  node contract fits) and hand it to the Leader instead of ending the turn merely
+  "watching": a default baseline watcher stays silent about it, while a watcher
+  the gateway starts, replaces or re-arms with the initial-report command reports
+  it once.
 - Reuse the watcher this lane already has for this pull request, as it is. One
   pull request never gets a second watcher, and each push wave deserves a re-armed
   one rather than a second one beside it.
 - If the watcher is dead, re-arm it — same purpose, same target, same command. A
   watcher that died did not fail the lane; a lane that stopped watching did.
-- Its command ends when the condition holds: checks settled, a review arrived, the
-  pull request merged or closed. When it ends, read what it saw and act below.
-- End the turn once it is armed. A watcher that is running is the lane's whole
+- Its command no longer ends when checks settle or a review arrives: it ends
+  on `MERGED` (exit 0) or `CLOSED` (exit 1), and also exits 3 (`SHEPHERD_CHANGE_EXIT`)
+  with one `change: …` line when it sees a newly red/failing check, a new review
+  or comment (issue or inline review) not authored by the pull request's own
+  author login, or a newly reported conflict with the base (`mergeable`
+  `CONFLICTING` or `mergeStateStatus` `DIRTY`). With the default command a fresh
+  process takes its first readable poll as baseline, so existing red checks,
+  conflicts, reviews and comments do not immediately re-wake it; own-login
+  comments are ignored. Gateway start asks for the initial-report variant when it
+  starts, replaces or re-arms a watcher, so a red check, review, comment or
+  conflict nobody handled wakes the Lane Leader once instead of passing as a quiet
+  baseline; a live current-form watcher is left alone and keeps its in-memory
+  baseline. Still read the pull request yourself after a restart. The gateway
+  re-arms the same watcher after one change wake and wakes the Lane Leader once
+  with what changed — never start a second watcher for that.
+- An unreadable `gh` answer is an outage, never the end of the watch: the command
+  keeps polling and says so once per outage.
+- End the turn once it is armed, after reading the pull request yourself and
+  reporting anything already red. A watcher that is running is the lane's whole
   wait.
 
 ## Read the forge, not a green list
 
-`gh pr view <number> --json state,mergeStateStatus,statusCheckRollup` and
-`gh pr checks <number>`, read again after every push and every verdict you act
-on. A green list with a pending review requirement is not mergeable, and a merge
-command that queued is not merged.
+Read this yourself when the shepherd stage starts, including a loop-back and
+after a gateway restart, before arming or reusing the watcher, and again after
+every push and every verdict you act on: `gh pr view <number> --json
+state,mergeStateStatus,statusCheckRollup` and `gh pr checks <number>`. Report a
+check already red on that first reading (or an existing review, comment or
+conflict) in `report.md` and `state.yaml` and hand it to the Leader instead of
+ending the turn merely watching: a default baseline watcher stays silent about
+it, while a watcher the gateway starts, replaces or re-arms with the
+initial-report command reports it once. A green list with a pending review
+requirement is not mergeable, and a merge command that queued is not merged.
 
 ## What you do yourself
 

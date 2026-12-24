@@ -19,8 +19,10 @@
  * is spent. Alongside those it prints the sections the engine prepared from the ledger and the disk: the lane's
  * earlier settled attempts whose directories still hold files (the failed attempt a loop-back came from first), the
  * notes of the repository's project memory and the follow-ups the operator assigned to this lane. Every one of those
- * is passed in already bounded, so the composer only formats them. `composeLeaderBrief` is the pure builder of the
- * message that carries that brief to the Lane Leader: a
+ * is passed in already bounded, so the composer only formats them. A pull request stage that runs again on a lane
+ * that already recorded a pull request also reads one line naming that pull request URL, so the node updates it on
+ * the same branch instead of opening another. `composeLeaderBrief` is the pure builder of the message that carries
+ * that brief to the Lane Leader: a
  * short leader-directed directive (this conversation leads the lane and is not the node; it spawns a fresh subagent
  * with `sessions_spawn` on the node's route — or hands the brief to the lane's worker for `verify` — and ends its
  * turn so the completion event wakes it, then reads `report.md` and `state.yaml` and records the verdict in that
@@ -126,6 +128,9 @@ export type ComposeNodeBriefInput = {
    * leader's own model, so the brief tells the leader to spawn it with no `route` argument. */
   route?: string;
   loopBack?: FactoryLoopBackContext;
+  /** The pull request URL the lane already recorded, when a pull request stage runs again: the node updates that
+   * pull request on the same branch instead of opening another. Absent on a first pass. */
+  existingPullRequest?: string;
   /** The decision answer that re-entered the lane, carried into the brief so the leader sees what the operator chose
    * and, when the answered option named a GitHub action, what the gateway did with it: merged, marked ready or why
    * the action did not go through. */
@@ -182,8 +187,9 @@ export function decisionActionLine(action: FactoryBriefDecisionAction): string {
  * Beside those it prints the sections the caller prepared: the follow-ups assigned to the lane, the lane's settled
  * attempts that still hold files on disk (the failed attempt a loop-back came from first) and the repository's
  * project memory notes, labelled as notes from earlier lanes and never as instructions. Every section is omitted
- * when it has nothing to say. An operator's answer that re-entered the lane adds its section, with one more line
- * saying what the gateway did with the answered option's GitHub action when it named one. Pure: every value is
+ * when it has nothing to say. An existing pull request URL adds one line naming it so the node updates that pull
+ * request instead of opening another. An operator's answer that re-entered the lane adds its section, with one more
+ * line saying what the gateway did with the answered option's GitHub action when it named one. Pure: every value is
  * named by the caller.
  */
 export function composeNodeBrief(input: ComposeNodeBriefInput): string {
@@ -201,6 +207,10 @@ export function composeNodeBrief(input: ComposeNodeBriefInput): string {
     `Node skill: ${stage.skill} (${skill.path})`,
   ];
   if (loopBack) lines.push(loopBackLine(loopBack));
+  const existingPullRequest = input.existingPullRequest?.trim();
+  if (existingPullRequest !== undefined && existingPullRequest !== "") {
+    lines.push(`Existing pull request: ${existingPullRequest} — update this pull request on the same branch; never open another.`);
+  }
   if (decisionAnswer) {
     lines.push(
       "",

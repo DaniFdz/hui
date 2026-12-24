@@ -34,13 +34,15 @@ export function formatWatcherEvent(watcher: Watcher): string {
     `id: ${watcher.id}`,
     `purpose: ${singleLine(watcher.purpose, 200)}`,
     `state: ${watcher.state}`,
+    // The last output line sits right after the state: a settled wait that carries what changed is read before the
+    // fixed note, so a wake's own summary is the first thing a bounded preview of the event shows.
+    `last_output: ${singleLine(watcher.lastLine, 500) || "(no output)"}`,
     ...(note ? [`note: ${note}`] : []),
     ...(watcher.target ? [`target: ${singleLine(watcher.target, 500)}`] : []),
     ...(watcher.outcome ? [`outcome: ${singleLine(watcher.outcome, 200)}`] : []),
     `started_at: ${watcher.startedAt}`,
     ...(watcher.endedAt ? [`ended_at: ${watcher.endedAt}`] : []),
     ...(watcher.exitCode === undefined ? [] : [`exit_code: ${watcher.exitCode}`]),
-    `last_output: ${singleLine(watcher.lastLine, 500) || "(no output)"}`,
     `log: ${watcher.logPath}`,
     "",
     "Action:",

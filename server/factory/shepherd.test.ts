@@ -13,12 +13,14 @@ import type { Watcher, WatcherState } from "../api/watchers.ts";
 import {
   CLOSE_GUARD_HEADLINE,
   MERGED_CLEANUP_HEADLINE,
+  SHEPHERD_CHANGE_EXIT,
   SHEPHERD_POLL_SECONDS,
   SHEPHERD_PURPOSE_PREFIX,
   SHEPHERD_UNREADABLE_LIMIT,
   ShepherdInputError,
   dismissShepherdWatcher,
   ensureShepherdWatcher,
+  isCurrentShepherdCommand,
   isPullRequestUrl,
   isShepherdWatcher,
   laneWithPullRequest,
@@ -27,13 +29,24 @@ import {
   onPullRequestClosed,
   onPullRequestMerged,
   pullRequestLabel,
+  rearmShepherdWatcherAfterChange,
+  shepherdAttentionOutcome,
   shepherdCommand,
   shepherdSettleOutcome,
+  withdrawStalePullRequestCards,
   worktreeRiskOf,
 } from "./shepherd.ts";
 import type { ShepherdMergedInput, ShepherdWatcherPort } from "./shepherd.ts";
 import { FACTORY_STATE_VERSION, FactoryNotFoundError } from "./state-machine.ts";
-import type { FactoryDecision, FactoryLane, FactoryLaneWorktree, FactoryState, RaiseDecisionInput } from "./state-machine.ts";
+import type {
+  FactoryDecision,
+  FactoryLane,
+  FactoryLaneWorktree,
+  FactoryState,
+  RaiseDecisionInput,
+  RecordArtifactInput,
+  SupersedePullRequestCardsInput,
+} from "./state-machine.ts";
 import type { FactoryLaneCloseResult } from "./engine.ts";
 import type { FactoryLaneWorktreeInspection, FactoryWorktreeRisk } from "./worktrees.ts";
 
@@ -203,15 +216,17 @@ function mergedHarness(options: {
   return harness;
 }
 
-test("the generated command polls gh for one pull request, exits 0 on merge and 1 on close, and never exits on an unreadable answer", () => {
+test("the generated command polls the pull request state, checks, reviews, comments and mergeability", () => {
   const command = shepherdCommand(PR_URL);
-  assert.equal(
-    command.includes("gh pr view 'https://github.com/acme/hui/pull/42' --json state -q .state 2>/dev/null | tr -d '\\r\\n'"),
-    true,
-    "it asks gh for the state alone and strips the line ending",
+  assert.ok(
+    command.includes(`gh pr view 'https://github.com/acme/hui/pull/42' --json state,mergeable,mergeStateStatus,author,statusCheckRollup,reviews,comments -q`),
+    "it asks gh for the pull request state, mergeability, checks, reviews and comments",
   );
-  assert.match(command, /if \[ "\$s" = MERGED \]; then echo "merged: \$s"; exit 0; fi/u);
-  assert.match(command, /if \[ "\$s" = CLOSED \]; then echo "closed without merging: \$s"; exit 1; fi/u);
+  assert.ok(command.includes(`gh api 'repos/acme/hui/pulls/42/comments?per_page=100' --paginate --jq`), "it asks gh for every inline review comment across pages");
+  assert.equal(command.includes("--json state -q .state"), false, "the old state-only query is gone");
+  assert.match(command, /if \[ "\$st" = MERGED \]; then echo "merged: \$st"; exit 0; fi/u);
+  assert.match(command, /if \[ "\$st" = CLOSED \]; then echo "closed without merging: \$st"; exit 1; fi/u);
+  assert.match(command, new RegExp(`exit ${String(SHEPHERD_CHANGE_EXIT)}`, "u"));
   assert.equal(command.includes("exit 2"), false, "an answer gh cannot give never ends the watcher");
   assert.match(command, new RegExp(`-ge ${String(SHEPHERD_UNREADABLE_LIMIT)}`, "u"));
   assert.match(command, /still watching/u);
@@ -226,9 +241,15 @@ test("the production shepherd command is a valid /bin/sh script that sleeps 60 s
   assert.match(command, /^sleep 60$/mu, "the production command holds its own sleep, never a test");
   const syntax = spawnSync("/bin/sh", ["-n"], { input: command, encoding: "utf8" });
   assert.equal(syntax.status, 0, `/bin/sh -n refused the command: ${syntax.stderr}`);
+  assert.match(command, /^seen=0$/mu, "the default command takes its first readable poll as the baseline");
+  const reportInitial = shepherdCommand(PR_URL, { reportInitial: true });
+  assert.match(reportInitial, /^seen=1$/mu, "reportInitial takes the first readable poll as a report, not a baseline");
+  assert.equal(reportInitial.replace(/^seen=1$/mu, "seen=0"), command, "reportInitial changes only the initial seen flag");
+  assert.equal(spawnSync("/bin/sh", ["-n"], { input: reportInitial, encoding: "utf8" }).status, 0);
   assert.match(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), /^sleep 0\.2$/mu, "a test runs the same command faster");
   assert.throws(() => shepherdCommand(PR_URL, { pollSeconds: 0 }), ShepherdInputError);
   assert.throws(() => shepherdCommand(PR_URL, { pollSeconds: Number.NaN }), ShepherdInputError);
+  assert.throws(() => shepherdCommand(PR_URL, { reportInitial: "yes" as unknown as boolean }), ShepherdInputError);
 });
 
 /** Polls the state the command under test produces until it answers, failing at the deadline instead of waiting out
@@ -247,38 +268,61 @@ function occurrences(text: string, needle: string): number {
   return text.split(needle).length - 1;
 }
 
-/** A stub of `gh pr view <url> --json state -q .state` on PATH: it counts every call in a file and answers one line
- *  of a plan per call the way real gh does — the bare state (`MERGED`) for `-q .state`, gh's own compact JSON
- *  (`{"state":"MERGED"}`) otherwise — so a test can script an outage and the recovery after it. `fail` is a gh that
- *  exits 1 with no output, and a line the plan no longer has falls back to the file's default answer. */
-function stubGhSource(paths: { counter: string; plan: string; fallback: string }): string {
-  return [
-    "#!/bin/sh",
-    `c=$(cat '${paths.counter}' 2>/dev/null || echo 0)`,
-    "c=$((c + 1))",
-    `printf '%s\\n' "$c" > '${paths.counter}'`,
-    `line=$(sed -n "\${c}p" '${paths.plan}' 2>/dev/null)`,
-    `if [ -z "$line" ]; then line=$(cat '${paths.fallback}' 2>/dev/null); fi`,
-    "if [ \"$line\" = fail ]; then exit 1; fi",
-    "case \" $* \" in *\" -q .state \"*) printf '%s\\n' \"$line\";; *) printf '{\"state\":\"%s\"}\\n' \"$line\";; esac",
-    "",
-  ].join("\n");
-}
+/** One scripted `gh` answer as the jq-filtered lines the command reads, or `fail` for an outage. */
+type GhAnswer = string | "fail";
 
-async function ghStub(plan: readonly string[], fallback: string) {
+const stateLine = (state = "OPEN", mergeable = "MERGEABLE", mergeStateStatus = "CLEAN", login = "afk"): string =>
+  `S|${state}|${mergeable}|${mergeStateStatus}|${login}`;
+const prView = (lines: readonly string[] = [], options: { state?: string; mergeable?: string; mergeStateStatus?: string; login?: string } = {}): string =>
+  [stateLine(options.state ?? "OPEN", options.mergeable ?? "MERGEABLE", options.mergeStateStatus ?? "CLEAN", options.login ?? "afk"), ...lines].join("\n");
+const redCheck = (name: string, conclusion = "FAILURE"): string => `C|${name}|${conclusion}`;
+const reviewLine = (id: string, author: string, state = "COMMENTED", body = ""): string => `R|${id}|${author}|${state}|${body}`;
+const commentLine = (id: string, author: string, body = ""): string => `M|${id}|${author}|${body}`;
+const inlineLine = (id: string, author: string, body = ""): string => `I|${id}|${author}|${body}`;
+
+/** A stub of `gh pr view` and `gh api` on PATH: each call answers the scripted view/API output for its call number,
+ *  `fail` exits 1 with no output, and a call past the end reads the default (an open, green pull request and no
+ *  inline comments). No jq is needed: the stub answers what jq would have printed. */
+async function ghStub(plan: {
+  views?: readonly GhAnswer[];
+  apis?: readonly GhAnswer[];
+  viewDefault?: GhAnswer;
+  apiDefault?: GhAnswer;
+}) {
   const dir = await mkdtemp(join(tmpdir(), "hui-shepherd-gh-"));
   const bin = join(dir, "bin");
   await mkdir(bin, { recursive: true });
-  const counter = join(dir, "calls");
-  const planPath = join(dir, "plan");
-  const fallbackPath = join(dir, "fallback");
-  await writeFile(planPath, `${plan.join("\n")}\n`);
-  await writeFile(fallbackPath, `${fallback}\n`);
-  await writeFile(join(bin, "gh"), stubGhSource({ counter, plan: planPath, fallback: fallbackPath }), { mode: 0o755 });
+  const write = async (name: string, answer: GhAnswer) => {
+    await writeFile(join(dir, name), answer);
+  };
+  for (let index = 0; index < (plan.views ?? []).length; index += 1) await write(`view.${index + 1}`, plan.views![index]!);
+  for (let index = 0; index < (plan.apis ?? []).length; index += 1) await write(`api.${index + 1}`, plan.apis![index]!);
+  await write("view.default", plan.viewDefault ?? prView());
+  await write("api.default", plan.apiDefault ?? "");
+  const script = [
+    "#!/bin/sh",
+    "case \"$1\" in",
+    "pr) [ \"$2\" = view ] || exit 2; p='view'; cf='view.count';;",
+    "api) p='api'; cf='api.count';;",
+    "*) exit 2;;",
+    "esac",
+    `c=$(cat '${dir}/'\"$cf\" 2>/dev/null || echo 0)`,
+    "c=$((c + 1))",
+    `printf '%s\\n' \"$c\" > '${dir}/'\"$cf\"`,
+    `f='${dir}/'\"$p.$c\"`,
+    `[ -f \"$f\" ] || f='${dir}/'\"$p.default\"`,
+    "if [ \"$(cat \"$f\" 2>/dev/null)\" = fail ]; then exit 1; fi",
+    "cat \"$f\" 2>/dev/null",
+    "exit 0",
+    "",
+  ].join("\n");
+  await writeFile(join(bin, "gh"), script, { mode: 0o755 });
+  const count = async (name: string): Promise<number> => Number((await readFile(join(dir, name), "utf8").catch(() => "0")).trim() || "0");
   return {
     env: { ...process.env, PATH: `${bin}:${process.env["PATH"] ?? ""}` },
-    /** How many times the stub was asked, read from the counter file it writes. */
-    calls: async (): Promise<number> => Number((await readFile(counter, "utf8").catch(() => "0")).trim() || "0"),
+    viewCalls: () => count("view.count"),
+    apiCalls: () => count("api.count"),
+    calls: async (): Promise<number> => (await count("view.count")) + (await count("api.count")),
     cleanup: () => rm(dir, { recursive: true, force: true }),
   };
 }
@@ -310,7 +354,7 @@ function runInShell(command: string, env: NodeJS.ProcessEnv) {
 }
 
 test("the generated command under /bin/sh exits 0 and names the merge when gh reports MERGED", async () => {
-  const stub = await ghStub([], "MERGED");
+  const stub = await ghStub({ views: [prView([], { state: "MERGED" })] });
   const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
   try {
     const ended = await run.done();
@@ -323,7 +367,7 @@ test("the generated command under /bin/sh exits 0 and names the merge when gh re
 });
 
 test("the generated command under /bin/sh exits 1 when gh reports CLOSED", async () => {
-  const stub = await ghStub([], "CLOSED");
+  const stub = await ghStub({ views: [prView([], { state: "CLOSED" })] });
   const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
   try {
     const ended = await run.done();
@@ -336,17 +380,17 @@ test("the generated command under /bin/sh exits 1 when gh reports CLOSED", async
 });
 
 test("an unreadable gh never ends the shepherd command: it says so once and keeps watching until a merge", async () => {
-  const stub = await ghStub(Array.from({ length: SHEPHERD_UNREADABLE_LIMIT + 2 }, () => "fail"), "MERGED");
+  const stub = await ghStub({
+    views: [...Array.from({ length: SHEPHERD_UNREADABLE_LIMIT + 2 }, () => "fail" as const), prView([], { state: "MERGED" })],
+  });
   const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
   try {
-    // Past the unreadable limit the command is still polling: an outage is not a pull request that closed.
     await waitFor(
-      async () => ((await stub.calls()) > SHEPHERD_UNREADABLE_LIMIT ? true : undefined),
+      async () => ((await stub.viewCalls()) > SHEPHERD_UNREADABLE_LIMIT ? true : undefined),
       `gh to be asked more than ${String(SHEPHERD_UNREADABLE_LIMIT)} times`,
     );
     assert.equal(run.exit(), undefined, "the command keeps watching after an outage");
     assert.equal(occurrences(run.output(), "could not read the pull request"), 1, "the outage is reported once, not once per poll");
-
     const ended = await run.done();
     assert.equal(ended.code, 0, "the command settles only when gh answers MERGED");
     assert.match(ended.output, new RegExp(`gh could not read the pull request after ${String(SHEPHERD_UNREADABLE_LIMIT)} tries; still watching`, "u"));
@@ -359,8 +403,8 @@ test("an unreadable gh never ends the shepherd command: it says so once and keep
 });
 
 test("a second outage after a readable answer is reported once again, still without ending the command", async () => {
-  const outage = Array.from({ length: SHEPHERD_UNREADABLE_LIMIT }, () => "fail");
-  const stub = await ghStub([...outage, "OPEN", ...outage], "MERGED");
+  const outage = Array.from({ length: SHEPHERD_UNREADABLE_LIMIT }, () => "fail" as const);
+  const stub = await ghStub({ views: [...outage, prView(), ...outage, prView([], { state: "MERGED" })] });
   const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
   try {
     const ended = await run.done();
@@ -373,10 +417,8 @@ test("a second outage after a readable answer is reported once again, still with
 });
 
 test("a readable answer that is neither MERGED nor CLOSED keeps watching and resets the unreadable count", async () => {
-  const outage = Array.from({ length: SHEPHERD_UNREADABLE_LIMIT }, () => "fail");
-  // An answer the command does not act on is still a readable answer: it ends nothing, and the unreadable answers
-  // after it count from zero again, so one short of the limit they stay quiet instead of reporting another outage.
-  const stub = await ghStub([...outage, "OPEN", ...outage.slice(1)], "MERGED");
+  const outage = Array.from({ length: SHEPHERD_UNREADABLE_LIMIT }, () => "fail" as const);
+  const stub = await ghStub({ views: [...outage, prView(), ...outage.slice(1), prView([], { state: "MERGED" })] });
   const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
   try {
     const ended = await run.done();
@@ -388,11 +430,260 @@ test("a readable answer that is neither MERGED nor CLOSED keeps watching and res
       "only the first outage is reported: OPEN reset the count and the unreadable answers after it stay quiet",
     );
     assert.match(ended.output, /merged: MERGED$/mu);
-    assert.ok((await stub.calls()) > SHEPHERD_UNREADABLE_LIMIT + 1, "the command kept polling across the readable answer");
+    assert.ok((await stub.viewCalls()) > SHEPHERD_UNREADABLE_LIMIT + 1, "the command kept polling across the readable answer");
   } finally {
     run.stop();
     await stub.cleanup();
   }
+});
+
+test("a newly red check wakes the command with exit 3 and names the check", async () => {
+  const stub = await ghStub({ views: [prView(), prView([redCheck("ci", "FAILURE")])] });
+  const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
+  try {
+    const ended = await run.done();
+    assert.equal(ended.code, SHEPHERD_CHANGE_EXIT);
+    assert.match(ended.output.trim(), /^change: .*check.*red\/failing: ci \(FAILURE\)$/u);
+  } finally {
+    run.stop();
+    await stub.cleanup();
+  }
+});
+
+test("an already-red check is the baseline and does not wake until a new check turns red", async () => {
+  const stub = await ghStub({
+    views: [
+      prView([redCheck("ci")]),
+      prView([redCheck("ci")]),
+      prView([redCheck("ci"), redCheck("lint", "TIMED_OUT")]),
+    ],
+  });
+  const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
+  try {
+    const ended = await run.done();
+    assert.equal(ended.code, SHEPHERD_CHANGE_EXIT);
+    assert.equal(await stub.viewCalls(), 3, "the first two polls did not wake");
+    assert.match(ended.output.trim(), /^change: .*check.*red\/failing: lint \(TIMED_OUT\)$/u);
+    assert.equal(ended.output.includes("ci (FAILURE)"), false, "the already-red check is not reported again");
+  } finally {
+    run.stop();
+    await stub.cleanup();
+  }
+});
+
+test("a new review wakes the command with its author and body", async () => {
+  const stub = await ghStub({ views: [prView(), prView([reviewLine("r1", "bob", "APPROVED", "looks good")])] });
+  const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
+  try {
+    const ended = await run.done();
+    assert.equal(ended.code, SHEPHERD_CHANGE_EXIT);
+    assert.match(ended.output.trim(), /^change: .*review by bob \(APPROVED\): looks good$/u);
+  } finally {
+    run.stop();
+    await stub.cleanup();
+  }
+});
+
+test("a new issue comment wakes the command with its author and body", async () => {
+  const stub = await ghStub({ views: [prView(), prView([commentLine("m1", "bob", "please fix this")])] });
+  const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
+  try {
+    const ended = await run.done();
+    assert.equal(ended.code, SHEPHERD_CHANGE_EXIT);
+    assert.match(ended.output.trim(), /^change: .*comment by bob: please fix this$/u);
+  } finally {
+    run.stop();
+    await stub.cleanup();
+  }
+});
+
+test("a new inline review comment from the API wakes the command with its author and body", async () => {
+  const stub = await ghStub({ views: [prView(), prView()], apis: ["", inlineLine("i1", "bob", "inline body")] });
+  const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
+  try {
+    const ended = await run.done();
+    assert.equal(ended.code, SHEPHERD_CHANGE_EXIT);
+    assert.match(ended.output.trim(), /^change: .*inline review comment by bob: inline body$/u);
+  } finally {
+    run.stop();
+    await stub.cleanup();
+  }
+});
+
+test("reviews and comments authored by the lane's own login never wake the command", async () => {
+  const stub = await ghStub({
+    views: [
+      prView(),
+      prView([reviewLine("r1", "afk", "COMMENTED", "own review"), commentLine("m1", "afk", "own comment")]),
+      prView([], { state: "MERGED" }),
+    ],
+    apis: ["", inlineLine("i1", "afk", "own inline")],
+  });
+  const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
+  try {
+    const ended = await run.done();
+    assert.equal(ended.code, 0);
+    assert.equal(ended.output.includes("change:"), false, "the lane's own reviews and comments are ignored");
+    assert.match(ended.output, /merged: MERGED$/mu);
+    assert.equal(await stub.viewCalls(), 3);
+  } finally {
+    run.stop();
+    await stub.cleanup();
+  }
+});
+
+test("a newly reported conflict with base wakes the command naming mergeability and merge state", async () => {
+  const stub = await ghStub({
+    views: [prView(), prView([], { mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" })],
+  });
+  const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
+  try {
+    const ended = await run.done();
+    assert.equal(ended.code, SHEPHERD_CHANGE_EXIT);
+    assert.match(ended.output.trim(), /^change: .*conflict with base \(mergeable=CONFLICTING mergeStateStatus=DIRTY\)$/u);
+  } finally {
+    run.stop();
+    await stub.cleanup();
+  }
+});
+
+test("a baseline conflict does not wake immediately and a resolved conflict that returns wakes once", async () => {
+  const conflict = prView([], { mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" });
+  const clean = prView();
+  const stub = await ghStub({ views: [conflict, conflict, clean, conflict] });
+  const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
+  try {
+    const ended = await run.done();
+    assert.equal(ended.code, SHEPHERD_CHANGE_EXIT);
+    assert.equal(await stub.viewCalls(), 4, "the baseline conflict and its resolution did not wake; only the reappearance did");
+    assert.match(ended.output.trim(), /^change: .*conflict with base/u);
+  } finally {
+    run.stop();
+    await stub.cleanup();
+  }
+});
+
+test("by default an existing red check is the silent baseline and never wakes the command", async () => {
+  const stub = await ghStub({ viewDefault: prView([redCheck("ci")]) });
+  const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
+  try {
+    await waitFor(async () => ((await stub.viewCalls()) >= 3 ? true : undefined), "the baseline command to poll three times", 10_000);
+    assert.equal(run.exit(), undefined, "an already-red check alone never wakes the default command");
+    assert.equal(run.output().includes("change:"), false);
+  } finally {
+    run.stop();
+    await stub.cleanup();
+  }
+});
+
+test("reportInitial reports an already-red check, review, comment and conflict on its first readable poll", async () => {
+  const stub = await ghStub({
+    views: [prView(
+      [redCheck("ci", "FAILURE"), reviewLine("r1", "bob", "COMMENTED", "existing review"), commentLine("m1", "bob", "existing comment")],
+      { mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" },
+    )],
+    apis: [inlineLine("i1", "bob", "existing inline")],
+  });
+  const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2, reportInitial: true }), stub.env);
+  try {
+    const ended = await run.done();
+    assert.equal(ended.code, SHEPHERD_CHANGE_EXIT);
+    const line = ended.output.trim();
+    assert.equal(line.split("\n").length, 1, "one single-line summary names every existing change");
+    assert.match(line, /check.*red\/failing: ci \(FAILURE\)/u);
+    assert.match(line, /review by bob \(COMMENTED\): existing review/u);
+    assert.match(line, /comment by bob: existing comment/u);
+    assert.match(line, /inline review comment by bob: existing inline/u);
+    assert.match(line, /conflict with base \(mergeable=CONFLICTING mergeStateStatus=DIRTY\)/u);
+    assert.equal(await stub.viewCalls(), 1, "the first readable poll already reports it");
+  } finally {
+    run.stop();
+    await stub.cleanup();
+  }
+});
+
+test("reportInitial with nothing bad on its first poll sets the baseline and wakes on a later red check", async () => {
+  const stub = await ghStub({ views: [prView(), prView([redCheck("lint", "FAILURE")])] });
+  const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2, reportInitial: true }), stub.env);
+  try {
+    const ended = await run.done();
+    assert.equal(ended.code, SHEPHERD_CHANGE_EXIT);
+    assert.equal(await stub.viewCalls(), 2);
+    assert.match(ended.output.trim(), /^change: .*check.*red\/failing: lint \(FAILURE\)$/u);
+  } finally {
+    run.stop();
+    await stub.cleanup();
+  }
+});
+
+test("a fresh command takes the current state as its baseline, so re-running after a change does not wake again", async () => {
+  const changed = prView([redCheck("ci"), reviewLine("r1", "bob", "COMMENTED", "note"), commentLine("m1", "bob", "hello")], {
+    mergeable: "CONFLICTING",
+    mergeStateStatus: "DIRTY",
+  });
+  const firstStub = await ghStub({ views: [prView(), changed], apis: ["", inlineLine("i1", "bob", "inline")] });
+  const firstRun = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), firstStub.env);
+  try {
+    const ended = await firstRun.done();
+    assert.equal(ended.code, SHEPHERD_CHANGE_EXIT);
+    const line = ended.output.trim();
+    assert.equal(line.split("\n").length, 1, "one single-line summary names every change");
+    assert.match(line, /check.*red\/failing: ci/u);
+    assert.match(line, /review by bob/u);
+    assert.match(line, /comment by bob: hello/u);
+    assert.match(line, /inline review comment by bob: inline/u);
+    assert.match(line, /conflict with base/u);
+  } finally {
+    firstRun.stop();
+    await firstStub.cleanup();
+  }
+
+  const secondStub = await ghStub({
+    views: [changed, changed, prView([], { state: "MERGED" })],
+    apis: [inlineLine("i1", "bob", "inline"), inlineLine("i1", "bob", "inline")],
+  });
+  const secondRun = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), secondStub.env);
+  try {
+    const ended = await secondRun.done();
+    assert.equal(ended.code, 0);
+    assert.equal(ended.output.includes("change:"), false, "the already-seen red check, review, comment and conflict are the baseline");
+    assert.equal(await secondStub.viewCalls(), 3);
+  } finally {
+    secondRun.stop();
+    await secondStub.cleanup();
+  }
+});
+
+test("an unreadable inline-comments API is an outage, never a wake or a replayed comment", async () => {
+  const inline = inlineLine("i1", "bob", "existing inline");
+  const stub = await ghStub({
+    views: [
+      ...Array.from({ length: SHEPHERD_UNREADABLE_LIMIT + 1 }, () => prView()),
+      prView([], { state: "MERGED" }),
+    ],
+    apis: [...Array.from({ length: SHEPHERD_UNREADABLE_LIMIT }, () => "fail" as const), inline],
+  });
+  const run = runInShell(shepherdCommand(PR_URL, { pollSeconds: 0.2 }), stub.env);
+  try {
+    const ended = await run.done();
+    assert.equal(ended.code, 0);
+    assert.equal(occurrences(ended.output, "could not read the pull request"), 1, "API failures count toward the one outage warning");
+    assert.equal(ended.output.includes("change:"), false, "the recovered baseline does not replay an existing inline comment");
+    assert.equal(await stub.apiCalls(), SHEPHERD_UNREADABLE_LIMIT + 1);
+  } finally {
+    run.stop();
+    await stub.cleanup();
+  }
+});
+
+test("isCurrentShepherdCommand accepts both current command forms and refuses an older command or bad target", () => {
+  assert.equal(isCurrentShepherdCommand(PR_URL, shepherdCommand(PR_URL)), true);
+  assert.equal(isCurrentShepherdCommand(PR_URL, shepherdCommand(PR_URL, { reportInitial: true })), true);
+  assert.equal(isCurrentShepherdCommand(PR_URL, "while :; do sleep 5; done"), false);
+  assert.equal(isCurrentShepherdCommand(PR_URL, shepherdCommand(PR_URL, { pollSeconds: 0.2 })), false);
+  assert.equal(isCurrentShepherdCommand(PR_URL, shepherdCommand(OTHER_PR_URL)), false);
+  assert.equal(isCurrentShepherdCommand("not a url", shepherdCommand(PR_URL)), false);
+  assert.equal(isCurrentShepherdCommand("", ""), false);
 });
 
 test("the command refuses anything but an https GitHub pull request URL and quotes what it gets", () => {
@@ -454,7 +745,7 @@ test("a live watcher is left alone, a dead or stopped one is re-armed, and a set
   }
 
   // A done or failed watcher whose exit code settles nothing is not settled: the lane keeps its watcher by re-arming it.
-  for (const [state, exitCode] of [["failed", 2], ["failed", 137], ["done", 3]] as const) {
+  for (const [state, exitCode] of [["failed", 2], ["failed", 137], ["failed", 3], ["done", 3]] as const) {
     const fakes = watcherPort({ existing: [watcher({ state, exitCode })] });
     const result = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: fakes.port, now: () => NOW });
     assert.equal(result.action, "rearmed", `a ${state} watcher with exit ${String(exitCode)} is re-armed`);
@@ -521,6 +812,63 @@ test("an existing watcher recorded with an older command is stopped, dismissed a
       ? ["stop:w1", "remove:w1", `start:${PR_URL}`]
       : ["remove:w1", `start:${PR_URL}`], "the old watcher is gone before the replacement starts");
   }
+});
+
+test("reportInitial starts the initial-report command and never replaces a live or settled current watcher", async () => {
+  const fresh = watcherPort();
+  const started = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: fresh.port, now: () => NOW, reportInitial: true });
+  assert.equal(started.action, "started");
+  assert.equal(fresh.starts[0]!.params["command"], shepherdCommand(PR_URL, { reportInitial: true }));
+
+  const baselineCommand = shepherdCommand(PR_URL);
+  const live = watcherPort({ existing: [watcher({ state: "running", command: baselineCommand })] });
+  const liveResult = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: live.port, now: () => NOW, reportInitial: true });
+  assert.equal(liveResult.action, "left_alone");
+  if (liveResult.action === "left_alone") assert.equal(liveResult.reason, "live");
+  assert.equal(live.events.length, 0, "a live current watcher keeps its in-memory baseline and is not replaced");
+
+  const liveReport = watcherPort({ existing: [watcher({ state: "running", command: shepherdCommand(PR_URL, { reportInitial: true }) })] });
+  const liveBaselineWanted = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: liveReport.port, now: () => NOW });
+  assert.equal(liveBaselineWanted.action, "left_alone");
+  if (liveBaselineWanted.action === "left_alone") assert.equal(liveBaselineWanted.reason, "live");
+  assert.equal(liveReport.events.length, 0, "a live initial-report watcher is left alone for a baseline ensure too");
+
+  for (const [state, exitCode] of [["done", 0], ["failed", 1]] as const) {
+    const settled = watcherPort({ existing: [watcher({ state, exitCode, command: baselineCommand })] });
+    const settledResult = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: settled.port, now: () => NOW, reportInitial: true });
+    assert.equal(settledResult.action, "left_alone");
+    if (settledResult.action === "left_alone") assert.equal(settledResult.reason, "settled");
+    assert.equal(settled.events.length, 0, "a settled current watcher is not replaced or restarted");
+  }
+});
+
+test("a non-running current watcher switches command variant while an old command is replaced", async () => {
+  const baselineCommand = shepherdCommand(PR_URL);
+  const reportInitialCommand = shepherdCommand(PR_URL, { reportInitial: true });
+
+  const deadBaseline = watcherPort({ existing: [watcher({ state: "dead", command: baselineCommand })] });
+  const toReport = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: deadBaseline.port, now: () => NOW, reportInitial: true });
+  assert.equal(toReport.action, "replaced");
+  if (toReport.action === "replaced") assert.equal(toReport.replacedId, "w1");
+  assert.equal(deadBaseline.starts[0]!.params["command"], reportInitialCommand, "a dead baseline watcher is replaced with the initial-report command");
+  assert.deepEqual(deadBaseline.removes, [{ sessionId: "leader-1", id: "w1" }]);
+  assert.equal(deadBaseline.stops.length + deadBaseline.restarts.length, 0);
+
+  const deadReport = watcherPort({ existing: [watcher({ state: "dead", command: reportInitialCommand })] });
+  const toBaseline = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: deadReport.port, now: () => NOW });
+  assert.equal(toBaseline.action, "replaced");
+  assert.equal(deadReport.starts[0]!.params["command"], baselineCommand, "a dead initial-report watcher is replaced with the baseline command so a change-wake re-arm does not re-report the same state");
+
+  const deadReportAgain = watcherPort({ existing: [watcher({ state: "dead", command: reportInitialCommand })] });
+  const rearmed = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: deadReportAgain.port, now: () => NOW, reportInitial: true });
+  assert.equal(rearmed.action, "rearmed", "a dead initial-report watcher re-armed for reportInitial reuses its recorded command");
+  assert.deepEqual(deadReportAgain.restarts, [{ sessionId: "leader-1", id: "w1" }]);
+
+  const oldRunning = watcherPort({ existing: [watcher({ state: "running", command: "while :; do; sleep 5; done" })] });
+  const replaced = await ensureShepherdWatcher({ sessionId: "leader-1", prUrl: PR_URL, laneId: "lane-1", watchers: oldRunning.port, now: () => NOW, reportInitial: true });
+  assert.equal(replaced.action, "replaced", "an old-format running watcher is still replaced");
+  assert.equal(oldRunning.starts[0]!.params["command"], reportInitialCommand);
+  assert.deepEqual(oldRunning.stops, [{ sessionId: "leader-1", id: "w1" }]);
 });
 
 test("a watcher whose command already matches is left alone, re-armed or settled exactly as before", async () => {
@@ -782,6 +1130,13 @@ test("only exit 0 reads as a merge and only exit 1 as a close; any other exit se
   assert.equal(shepherdSettleOutcome(watcher({ state: "dead" })), undefined, "a death has no exit code to read");
   assert.equal(shepherdSettleOutcome(watcher({ state: "stopped" })), undefined, "an operator stop settles nothing");
   assert.equal(shepherdSettleOutcome(watcher({ state: "failed" })), undefined, "a failure without an exit code settles nothing");
+  assert.equal(shepherdAttentionOutcome(watcher({ state: "failed", exitCode: 3, lastLine: "change: check red" })), "change: check red");
+  assert.equal(shepherdAttentionOutcome(watcher({ state: "done", exitCode: 3, lastLine: "x\ny" })), "x y", "the detail is one line");
+  assert.equal(shepherdAttentionOutcome(watcher({ state: "failed", exitCode: 3, lastLine: "   " })), "The pull request changed and needs attention.");
+  for (const [state, exitCode] of [["failed", 0], ["failed", 1], ["failed", 2], ["running", 3], ["dead", 3], ["stopped", 3]] as const) {
+    assert.equal(shepherdAttentionOutcome(watcher({ state, exitCode, lastLine: "change" })), undefined, `${state} exit ${String(exitCode)} is not an attention settle`);
+  }
+  assert.equal(shepherdAttentionOutcome(watcher({ state: "failed", exitCode: 3, lastLine: "change", purpose: "Wait for something" })), undefined);
 });
 
 test("the lane with a pull request artifact naming the watcher's target is the lane the settle belongs to", () => {
@@ -870,4 +1225,199 @@ test("a merged close that leaves its checkout behind reports the cleanup result 
   if (result.kind !== "closed") return;
   assert.equal(result.cleanup?.removed, false);
   assert.equal(result.cleanup?.error, "Could not delete branch");
+});
+
+/** A lane store with the pull request artifact an ensure or withdrawal looks up, recording every note and call. */
+function cardsStore(options: {
+  lane?: FactoryLane;
+  dismissed?: FactoryDecision[];
+  supersedeError?: Error;
+} = {}) {
+  const records: RecordArtifactInput[] = [];
+  const superseded: SupersedePullRequestCardsInput[] = [];
+  const lane = options.lane;
+  const state: Pick<FactoryState, "lanes" | "artifacts"> = {
+    lanes: lane !== undefined ? [lane] : [],
+    artifacts: lane !== undefined
+      ? [{ id: "a-pr", laneId: lane.id, kind: "pr", label: "PR #42", href: PR_URL, createdAt: NOW.toISOString() }]
+      : [],
+  };
+  const store = {
+    read: async () => state,
+    supersedePullRequestCards: async (input: SupersedePullRequestCardsInput) => {
+      superseded.push(input);
+      if (options.supersedeError) throw options.supersedeError;
+      return { lane: lane!, dismissed: options.dismissed ?? [] };
+    },
+    recordArtifact: async (input: RecordArtifactInput) => {
+      records.push(input);
+      return { id: `a-${records.length}` } as never;
+    },
+  };
+  return { store, records, superseded };
+}
+
+test("a settled shepherd watcher that closed without merging withdraws its lane's action cards and records both notes", async () => {
+  const lane = laneWith();
+  const card = { id: "decision-merge", laneId: lane.id, status: "dismissed" } as unknown as FactoryDecision;
+  const harness = cardsStore({ lane, dismissed: [card] });
+  const result = await withdrawStalePullRequestCards({
+    watcher: watcher({ state: "failed", exitCode: 1, lastLine: "closed without merging: CLOSED" }),
+    store: harness.store,
+  });
+  assert.equal(result.action, "withdrawn");
+  assert.equal(result.laneId, lane.id);
+  assert.equal(result.settle, "closed");
+  assert.deepEqual(result.dismissed, [card]);
+  assert.match(result.reason, /closed without merging/u);
+  assert.deepEqual(harness.superseded, [{ laneId: lane.id, reason: result.reason }]);
+  assert.deepEqual(harness.records.map((r) => r.label), ["Merge card withdrawn", "Pull request closed without merging"]);
+  assert.equal(harness.records[0]!.kind, "note");
+  assert.match(harness.records[0]!.content ?? "", /Withdrew 1 open GitHub action card \(decision-merge\)/u);
+  assert.match(harness.records[1]!.content ?? "", /The lane stays open\./u);
+});
+
+test("a shepherd watcher that reported a change withdraws its lane's action cards and records the attention note", async () => {
+  const lane = laneWith();
+  const card = { id: "decision-merge", laneId: lane.id, status: "dismissed" } as unknown as FactoryDecision;
+  const harness = cardsStore({ lane, dismissed: [card] });
+  const result = await withdrawStalePullRequestCards({
+    watcher: watcher({ state: "failed", exitCode: 3, lastLine: "change: check red" }),
+    store: harness.store,
+  });
+  assert.equal(result.action, "withdrawn");
+  assert.equal(result.settle, "changed");
+  assert.equal(result.attention, "change: check red");
+  assert.deepEqual(harness.records.map((r) => r.label), ["Merge card withdrawn"]);
+  assert.match(harness.records[0]!.content ?? "", /needs attention: change: check red/u);
+});
+
+test("a supersede failure records that the lane's cards were not withdrawn without throwing", async () => {
+  const lane = laneWith();
+  const harness = cardsStore({ lane, supersedeError: new Error("ledger locked") });
+  const result = await withdrawStalePullRequestCards({
+    watcher: watcher({ state: "failed", exitCode: 3, lastLine: "change: review" }),
+    store: harness.store,
+  });
+  assert.equal(result.action, "failed");
+  assert.equal(result.error, "ledger locked");
+  assert.deepEqual(result.dismissed, []);
+  assert.deepEqual(harness.records.map((r) => r.label), ["Pull request cards not withdrawn"]);
+  assert.match(harness.records[0]!.content ?? "", /could not be withdrawn: ledger locked/u);
+});
+
+test("a merged, non-shepherd or unmatched watcher withdraws nothing", async () => {
+  const merged = cardsStore({ lane: laneWith() });
+  const mergedResult = await withdrawStalePullRequestCards({ watcher: watcher({ state: "done", exitCode: 0 }), store: merged.store });
+  assert.deepEqual(mergedResult, { action: "ignored", reason: "not-stale" });
+  assert.deepEqual(merged.superseded, []);
+  assert.deepEqual(merged.records, []);
+
+  const other = cardsStore({ lane: laneWith() });
+  const otherResult = await withdrawStalePullRequestCards({
+    watcher: watcher({ purpose: "Wait for CI", state: "failed", exitCode: 3, lastLine: "change" }),
+    store: other.store,
+  });
+  assert.deepEqual(otherResult, { action: "ignored", reason: "not-stale" });
+  assert.deepEqual(other.superseded, []);
+  assert.deepEqual(other.records, []);
+
+  const unmatched = cardsStore();
+  const unmatchedResult = await withdrawStalePullRequestCards({
+    watcher: watcher({ state: "failed", exitCode: 1 }),
+    store: unmatched.store,
+  });
+  assert.deepEqual(unmatchedResult, { action: "ignored", reason: "no-lane" });
+  assert.deepEqual(unmatched.superseded, []);
+});
+
+test("a change settle re-arms the lane's shepherd watcher with its leader session and pull request", async () => {
+  const lane = laneWith({ leaderSessionId: "leader-9" });
+  const harness = cardsStore({ lane });
+  const calls: Array<{ lane: FactoryLane; sessionId: string; prUrl: string }> = [];
+  const result = await rearmShepherdWatcherAfterChange({
+    watcher: watcher({ state: "failed", exitCode: 3, lastLine: "change: check red" }),
+    sessionId: "watcher-session",
+    store: harness.store,
+    ensureWatcher: async (input) => {
+      calls.push(input);
+      return { ok: true, action: "rearmed", watcherId: "w1" };
+    },
+  });
+  assert.deepEqual(result, { laneId: lane.id, action: "rearmed" });
+  assert.deepEqual(calls, [{ lane, sessionId: "leader-9", prUrl: PR_URL }]);
+  assert.deepEqual(harness.records, []);
+
+  // Without a recorded leader session the settling watcher's conversation is used.
+  const noLeader = laneWith();
+  const fallbackCalls: string[] = [];
+  const fallback = await rearmShepherdWatcherAfterChange({
+    watcher: watcher({ state: "failed", exitCode: 3, lastLine: "change: review" }),
+    sessionId: "watcher-session",
+    store: cardsStore({ lane: noLeader }).store,
+    ensureWatcher: async (input) => {
+      fallbackCalls.push(input.sessionId);
+      return { ok: true, action: "started", watcherId: "w2" };
+    },
+  });
+  assert.deepEqual(fallback, { laneId: noLeader.id, action: "started" });
+  assert.deepEqual(fallbackCalls, ["watcher-session"]);
+});
+
+test("re-arming skips terminal, missing or non-change lanes and records an ensure failure without throwing", async () => {
+  let ensureCalls = 0;
+  const terminal = laneWith({ status: "closed" });
+  const terminalStore = cardsStore({ lane: terminal });
+  const skipped = await rearmShepherdWatcherAfterChange({
+    watcher: watcher({ state: "failed", exitCode: 3, lastLine: "change: check red" }),
+    sessionId: "leader-1",
+    store: terminalStore.store,
+    ensureWatcher: async () => { ensureCalls += 1; return { ok: true, action: "rearmed" }; },
+  });
+  assert.deepEqual(skipped, { laneId: terminal.id, action: "skipped" });
+  assert.equal(ensureCalls, 0);
+  assert.deepEqual(terminalStore.records, []);
+
+  const missingStore = cardsStore();
+  const missing = await rearmShepherdWatcherAfterChange({
+    watcher: watcher({ state: "failed", exitCode: 3, lastLine: "change: check red" }),
+    sessionId: "leader-1",
+    store: missingStore.store,
+    ensureWatcher: async () => { ensureCalls += 1; return { ok: true, action: "rearmed" }; },
+  });
+  assert.deepEqual(missing, { action: "skipped" });
+  assert.equal(ensureCalls, 0);
+
+  const lane = laneWith({ leaderSessionId: "leader-9" });
+  const notChange = cardsStore({ lane });
+  const other = await rearmShepherdWatcherAfterChange({
+    watcher: watcher({ state: "done", exitCode: 0 }),
+    sessionId: "leader-9",
+    store: notChange.store,
+    ensureWatcher: async () => { ensureCalls += 1; return { ok: true, action: "rearmed" }; },
+  });
+  assert.deepEqual(other, { action: "skipped" });
+  assert.equal(ensureCalls, 0);
+
+  const failing = cardsStore({ lane });
+  const failed = await rearmShepherdWatcherAfterChange({
+    watcher: watcher({ state: "failed", exitCode: 3, lastLine: "change: check red" }),
+    sessionId: "leader-9",
+    store: failing.store,
+    ensureWatcher: async () => ({ ok: false, error: "watcher service refused" }),
+  });
+  assert.deepEqual(failed, { laneId: lane.id, action: "failed", error: "watcher service refused" });
+  assert.deepEqual(failing.records.map((r) => r.label), ["Shepherd watcher not re-armed"]);
+  assert.match(failing.records[0]!.content ?? "", /change: check red/u);
+  assert.match(failing.records[0]!.content ?? "", /watcher service refused/u);
+
+  const throwing = cardsStore({ lane });
+  const threw = await rearmShepherdWatcherAfterChange({
+    watcher: watcher({ state: "failed", exitCode: 3, lastLine: "change: check red" }),
+    sessionId: "leader-9",
+    store: throwing.store,
+    ensureWatcher: async () => { throw new Error("gh unavailable"); },
+  });
+  assert.deepEqual(threw, { laneId: lane.id, action: "failed", error: "gh unavailable" });
+  assert.deepEqual(throwing.records.map((r) => r.label), ["Shepherd watcher not re-armed"]);
 });

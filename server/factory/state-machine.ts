@@ -8,7 +8,9 @@
  * back to work. An option of a card may name the GitHub action answering it runs (`mark-ready` or `merge` on the
  * lane's pull request): the option only records the operator's go-ahead, and the engine performs the write. Nothing
  * here touches disk or the clock: `now` and `uuid` arrive in the context, so a transition is
- * deterministic and `store.ts` owns persistence, ordering and subscribers. Strings are clipped to their caps rather
+ * deterministic and `store.ts` owns persistence, ordering and subscribers. When a pull request closes or changes,
+ * `supersedePullRequestCards` withdraws the open cards whose options carry those GitHub actions and puts a lane
+ * that was waiting on one back to work. Strings are clipped to their caps rather
  * than refused, so a long summary never loses a transition. A name that would reach an object's prototype instead of
  * becoming one of its own entries (`__proto__`, `constructor`, `prototype`) is refused rather than dropped: a metric
  * or a group binding that silently vanished is the worse failure.
@@ -26,9 +28,12 @@
  * work. The document also holds drafts of a lane's spec — what a session's model wrote with `factory_dispatch` — as
  * their own records, never lanes: drafting touches no lane, and claiming or dismissing a draft settles only itself.
  * And a follow-up may be handed to a lane (`assignedTo`), which says where the work should run without changing
- * whether it is still open.
+ * whether it is still open. A lane stores its own copy of the pipeline it started on; `updateLanePipeline` replaces
+ * that copy — the start-time upgrade of a lane still in hand whose pipeline is the previous built-in uses it — and,
+ * like `updateLaneWorktree`, emits no event of its own because the lane row carries the pipeline.
  */
 import { basename } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { validateNodeManifest } from "./manifest.ts";
 import type { NodeManifest, NodeManifestInput } from "./manifest.ts";
@@ -547,6 +552,7 @@ export type FactoryEvent =
   | { type: "lane.escalated"; at: string; laneId: string; stageId: string; decisionId: string; reason: string }
   | { type: "decision.raised"; at: string; laneId: string; decisionId: string; stageId: string; kind: FactoryDecisionKind; decision: FactoryDecision }
   | { type: "decision.answered"; at: string; laneId: string; decisionId: string; optionId?: string; text?: string; answers?: FactoryDecisionAnswerEntry[]; decision: FactoryDecision }
+  | { type: "decision.dismissed"; at: string; laneId: string; decisionId: string; reason?: string }
   | { type: "artifact.recorded"; at: string; laneId: string; artifactId: string; stageId?: string; kind: FactoryArtifactKind }
   | { type: "verdict.recorded"; at: string; laneId: string; stageId: string; verdictId: string; decision: FactoryVerdictDecision; reason: string }
   | { type: "followup.recorded"; at: string; laneId: string; followupId: string; title: string }
@@ -743,6 +749,18 @@ export type AnswerDecisionInput = {
   requestId?: string;
 };
 
+export type SupersedePullRequestCardsInput = {
+  laneId: string;
+  /** Why the cards were withdrawn, kept on each dismissed event. */
+  reason?: string;
+};
+
+/** The lane after stale GitHub-action cards were withdrawn, and the cards it withdrew (empty when none matched). */
+export type SupersededPullRequestCards = {
+  lane: FactoryLane;
+  dismissed: FactoryDecision[];
+};
+
 export type RecordArtifactInput = {
   laneId: string;
   stageId?: string;
@@ -756,6 +774,9 @@ export type RecordArtifactInput = {
 export type CloseLaneInput = { laneId: string };
 
 export type UpdateLaneWorktreeInput = { laneId: string; worktree: FactoryLaneWorktree };
+
+/** The pipeline a lane is to carry, validated like the one a new lane is created with. */
+export type UpdateLanePipelineInput = { laneId: string; pipeline: FactoryPipeline };
 
 /** A fresh, empty state document. */
 export function emptyFactoryState(): FactoryState {
@@ -2379,6 +2400,81 @@ export function answerDecision(
   return { value: { decision, lane }, events };
 }
 
+/** Whether an option carries a GitHub write (`mark-ready` or `merge`) a superseded card must not let the
+ * operator run against a pull request that closed or changed. */
+function isPullRequestActionOption(option: FactoryDecisionOption): boolean {
+  return option.action !== undefined && FACTORY_DECISION_OPTION_ACTIONS.includes(option.action);
+}
+
+/**
+ * Withdraw the open cards on a lane whose option names a GitHub action (`mark-ready` or `merge`): a pull request
+ * that closed or changed (a red check, new review/comment or conflict) makes those go-aheads stale, while stall,
+ * budget, close-guard and every other card stays open. Matched cards become `dismissed` and each emits
+ * `decision.dismissed` (a lane that stays open has no other event saying the card went away). When the lane was
+ * waiting on one of them its `waitingDecisionId` is cleared; a `waiting_decision` lane and its stage run return to
+ * `running` (a missing run starts the stage's next attempt), and a paused lane stays paused with its waiting run
+ * restored exactly as `answerDecision` does. No matching card changes nothing and emits nothing.
+ */
+export function supersedePullRequestCards(
+  state: FactoryState,
+  input: SupersedePullRequestCardsInput,
+  ctx: FactoryContext,
+): FactoryResult<SupersededPullRequestCards> {
+  const lane = findLane(state, input.laneId);
+  const matched = state.decisions.filter((decision) =>
+    decision.laneId === lane.id
+    && decision.status === "open"
+    && decision.options.some(isPullRequestActionOption));
+  if (matched.length === 0) return { value: { lane, dismissed: [] }, events: [] };
+  const at = ctx.now().toISOString();
+  const reason = optionalClip(input.reason, "reason", FACTORY_TRANSITION_DETAIL_LIMIT);
+  const events: FactoryEvent[] = [];
+  for (const decision of matched) {
+    decision.status = "dismissed";
+    events.push({
+      type: "decision.dismissed",
+      at,
+      laneId: lane.id,
+      decisionId: decision.id,
+      ...(reason !== undefined ? { reason } : {}),
+    });
+  }
+  const waitingId = lane.waitingDecisionId;
+  const waited = waitingId === undefined ? undefined : matched.find((decision) => decision.id === waitingId);
+  if (waited !== undefined) {
+    delete lane.waitingDecisionId;
+    const waiting = currentRun(lane, waited.stageId);
+    if (waiting !== undefined) {
+      waiting.status = "running";
+      delete waiting.decisionId;
+    }
+    lane.currentStageId = waited.stageId;
+    if (lane.status === "waiting_decision") {
+      recordTransition(lane, {
+        from: "waiting",
+        to: waited.stageId,
+        label: "resume",
+        ...(reason !== undefined ? { detail: reason } : {}),
+      }, at, ctx);
+      lane.status = "running";
+      if (waiting === undefined) beginStageRun(lane, findStage(lane, waited.stageId), at, ctx);
+    } else if (lane.status === "paused") {
+      recordTransition(lane, {
+        from: "waiting",
+        to: waited.stageId,
+        label: "resume",
+        ...(reason !== undefined ? { detail: reason } : {}),
+      }, at, ctx);
+      // A paused lane keeps its pause; resume puts it back to work and starts an attempt if one was not restored.
+    } else if (lane.status === "running" && waiting === undefined) {
+      beginStageRun(lane, findStage(lane, waited.stageId), at, ctx);
+    }
+  }
+  lane.updatedAt = at;
+  capDecisions(state);
+  return { value: { lane, dismissed: matched }, events };
+}
+
 /** Record an artifact a stage produced. Content and text are clipped; newest artifacts are kept, 100 per lane, 500
  * in the whole document. */
 export function recordArtifact(state: FactoryState, input: RecordArtifactInput, ctx: FactoryContext): FactoryResult<FactoryArtifact> {
@@ -2434,6 +2530,22 @@ export function updateLaneWorktree(state: FactoryState, input: UpdateLaneWorktre
   const lane = findLane(state, input.laneId);
   if (lane.status === "closed") throw new FactoryConflictError("That lane is closed.");
   lane.worktree = laneWorktree(input.worktree);
+  lane.updatedAt = ctx.now().toISOString();
+  return { value: lane, events: [] };
+}
+
+/**
+ * Replace the pipeline a lane carries, validated exactly as a new lane's pipeline is. A lane keeps its own copy of
+ * the pipeline it started on, so the start-time migration can upgrade a lane still in hand without touching another
+ * lane or the operator's own pipeline files. Setting the pipeline the lane already carries moves nothing and bumps no
+ * timestamp, so a repeated migration writes nothing. Emits no event of its own: the lane row carries the pipeline.
+ */
+export function updateLanePipeline(state: FactoryState, input: UpdateLanePipelineInput, ctx: FactoryContext): FactoryResult<FactoryLane> {
+  const lane = findLane(state, input.laneId);
+  if (lane.status === "closed") throw new FactoryConflictError("That lane is closed.");
+  const pipeline = validatePipeline(input.pipeline);
+  if (isDeepStrictEqual(lane.pipeline, pipeline)) return { value: lane, events: [] };
+  lane.pipeline = pipeline;
   lane.updatedAt = ctx.now().toISOString();
   return { value: lane, events: [] };
 }

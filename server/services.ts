@@ -138,7 +138,7 @@ import { compileDraftSpec } from "./factory/draft-spec.ts";
 import { FactoryNotFoundError } from "./factory/state-machine.ts";
 import { DEFAULT_ARENA_RUBRIC, createFactoryArena, promptArenaCandidate } from "./factory/arena.ts";
 import type { ArenaCandidateBrief, ArenaCandidateReport, ArenaGitPort } from "./factory/arena.ts";
-import { dismissShepherdWatcher, ensureShepherdWatcher, laneWithPullRequest, onPullRequestClosed, onPullRequestMerged, shepherdSettleOutcome, type ShepherdWatcherPort } from "./factory/shepherd.ts";
+import { dismissShepherdWatcher, ensureShepherdWatcher, laneWithPullRequest, onPullRequestClosed, onPullRequestMerged, rearmShepherdWatcherAfterChange, shepherdAttentionOutcome, shepherdSettleOutcome, withdrawStalePullRequestCards, type ShepherdWatcherPort } from "./factory/shepherd.ts";
 import { createGitHubPullRequestActions } from "./factory/github-actions.ts";
 import { collectFollowups } from "./factory/followups.ts";
 import type { Watcher } from "./api/watchers.ts";
@@ -512,6 +512,9 @@ export const watchers = new WatcherService({
   file: WATCHERS_FILE,
   logDir: WATCHER_LOG_DIR,
   onChange: (id) => liveSessions.notifySnapshot(id),
+  // A Factory shepherd watcher that reports a closed or changed pull request withdraws stale GitHub-action cards
+  // before the leader is told, so the wake never points at a card for a pull request that is already gone or red.
+  beforeReport: (watcher) => withdrawFactoryPullRequestCards(watcher),
   // A settled watcher settles what it waited on; Factory's shepherd glue acts on its own pull-request watchers,
   // and Factory's settle guard re-evaluates any guarded lane/worker whose tree just went idle.
   onSettled: (watcher, sessionId) => {
@@ -1004,13 +1007,14 @@ async function settleFactoryMergedLaneOnce(laneId: string): Promise<FactoryMerge
 
 /** The engine's shepherd port: keep one detached watcher of the lane's leader on its pull request. */
 const factoryShepherd: FactoryShepherdPort = {
-  ensureWatcher: async ({ lane, sessionId, prUrl }) => {
+  ensureWatcher: async ({ lane, sessionId, prUrl, reportInitial }) => {
     const result = await ensureShepherdWatcher({
       sessionId,
       prUrl,
       laneId: lane.id,
       watchers: factoryShepherdWatchers,
       now: () => new Date(),
+      ...(reportInitial === true ? { reportInitial: true } : {}),
     });
     if (result.action === "failed") return { ok: false, error: result.error };
     return {
@@ -1030,14 +1034,36 @@ const factoryShepherd: FactoryShepherdPort = {
 };
 
 /**
+ * Before a settled shepherd watcher's event is delivered to its lane's leader, withdraw the lane's stale GitHub-action
+ * cards and record what happened: a pull request that closed without merging (exit 1) or changed (exit 3) must not
+ * leave an open merge or mark-ready card the operator could still answer. A merge (exit 0) leaves its cards to the
+ * guarded close. Every failure is caught; the watcher service still delivers the settle.
+ */
+async function withdrawFactoryPullRequestCards(watcher: Watcher): Promise<void> {
+  const outcome = shepherdSettleOutcome(watcher);
+  const attention = shepherdAttentionOutcome(watcher);
+  if (outcome !== "closed" && attention === undefined) return;
+  try {
+    await whenFactoryPreviewEnabled(readHuiSettings, async () => {
+      await withdrawStalePullRequestCards({ watcher, store: factoryStore });
+    });
+  } catch {
+    // Preparation never stops the settle's delivery: the watcher service still announces the settle.
+  }
+}
+
+/**
  * The watcher service's settle hook for Factory: a settled shepherd watcher settles its lane's pull request. A zero
- * exit closes the lane and runs the guarded cleanup (`onPullRequestMerged`); any other exit stops the watcher and
- * leaves the lane (`onPullRequestClosed`). Every other watcher settles nothing here, and while `labs.factory` is off
- * the hook settles nothing at all, so a watcher left over from the preview never closes or resumes a lane.
+ * exit closes the lane and runs the guarded cleanup (`onPullRequestMerged`); exit 1 stops the watcher and leaves the
+ * lane (`onPullRequestClosed`); exit 3 re-arms the same pull request's watcher for a lane still in hand so watching
+ * continues after one change wake (its event was already delivered). Every other watcher settles nothing here, and
+ * while `labs.factory` is off the hook settles nothing at all, so a watcher left over from the preview never closes
+ * or resumes a lane.
  */
 async function settleFactoryShepherd(watcher: Watcher, sessionId: string): Promise<void> {
   const outcome = shepherdSettleOutcome(watcher);
-  if (outcome === undefined) return;
+  const attention = shepherdAttentionOutcome(watcher);
+  if (outcome === undefined && attention === undefined) return;
   await whenFactoryPreviewEnabled(readHuiSettings, async () => {
     const state = await factoryStore.read();
     const lane = laneWithPullRequest(state, watcher.target);
@@ -1046,7 +1072,17 @@ async function settleFactoryShepherd(watcher: Watcher, sessionId: string): Promi
       await settleFactoryMergedLane(lane.id);
       return;
     }
-    await onPullRequestClosed({ sessionId, prUrl: watcher.target, laneId: lane.id, watchers: factoryShepherdWatchers });
+    if (outcome === "closed") {
+      await onPullRequestClosed({ sessionId, prUrl: watcher.target, laneId: lane.id, watchers: factoryShepherdWatchers });
+      return;
+    }
+    // One change wake does not end the watch: re-arm the same pull request's watcher for a lane still in hand.
+    await rearmShepherdWatcherAfterChange({
+      watcher,
+      sessionId,
+      store: factoryStore,
+      ensureWatcher: (input) => factoryShepherd.ensureWatcher(input),
+    });
   });
 }
 /** The Arena's git work: the lane's HEAD to cut candidates from, and landing a winner's diff in the lane checkout. */

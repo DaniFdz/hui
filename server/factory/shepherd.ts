@@ -1,6 +1,6 @@
 /**
  * The Software Factory's `shepherd` glue: one detached HUI watcher per pull request, and what a lane does when the
- * pull request merges or closes.
+ * pull request merges, closes or needs the leader's attention.
  *
  * `ensureShepherdWatcher` keeps exactly one shepherd watcher of the lane's leader conversation on each pull request
  * URL: a live one is left alone, a dead, stopped or failed one whose exit code settles nothing is re-armed through
@@ -9,13 +9,31 @@
  * process dies. Only shepherd watchers are its candidates, so another agent's watcher on the same URL is left
  * untouched. A shepherd watcher whose command settled — exit 0 for merged or exit 1 for closed — is left alone:
  * there is nothing left to watch, and restarting it would only wait on a pull request that is already done. A
- * watcher recorded with a different command than `shepherdCommand` produces today is replaced: stopped when
- * running, dismissed, and a fresh watcher starts with the current command. `shepherdCommand` builds the `/bin/sh`
- * script that does the waiting: it asks `gh pr view <url> --json state -q .state` for the state alone, exits 0 on
- * `MERGED` and exits 1 on `CLOSED`. An answer it cannot
+ * watcher recorded with a command that is neither current form of `shepherdCommand` (the default baseline or
+ * `reportInitial: true`) is replaced: stopped when running, dismissed, and a fresh watcher starts with the requested
+ * command. A current-form watcher that is running is never replaced even when only its variant differs, because its
+ * in-memory baseline must persist, and a current-form watcher that settled merged or closed is left alone too; a
+ * non-running current-form watcher whose command differs from the requested variant is replaced, so the
+ * gateway-start re-arm switches a dead baseline watcher to the initial-report form and the re-arm after a change
+ * wake switches back to the baseline form. `shepherdCommand` builds the `/bin/sh`
+ * script that does the waiting: on every poll it asks `gh pr view <url> --json state,mergeable,mergeStateStatus,
+ * author,statusCheckRollup,reviews,comments` for the pull request's state, mergeability, checks, reviews and
+ * comments, and `gh api repos/<owner>/<repo>/pulls/<number>/comments?per_page=100 --paginate` for every inline
+ * review comment. It
+ * exits 0 on `MERGED` and exits 1 on `CLOSED` without merging. A change it detects against the state it last saw –
+ * a newly red/failing check, a new review or comment not authored by the pull request's own author login, or a
+ * newly reported conflict with the base branch – prints one single-line summary of what changed and exits 3
+ * (`SHEPHERD_CHANGE_EXIT`). A fresh process takes the state it first reads as its baseline, so an already-red
+ * check, existing review or comment, or existing conflict never wakes immediately, and a change fires once while the
+ * process compares against its last seen state. With `reportInitial: true` the command starts with `seen=1` and
+ * empty base lists instead, so its first readable poll reports any of those existing bad states once as a change;
+ * gateway startup re-arms with it so a red state or review nobody handled wakes the leader once rather than passing
+ * as a quiet baseline, while the shepherd skill reads the pull request itself at stage start and reports an
+ * already-red check instead of waiting for a wake. An answer it cannot
  * read never ends it: a `gh` that is unreachable, broken or rate-limited is an outage,
  * not a pull request that closed, so the command keeps polling and says so once per outage (`SHEPHERD_UNREADABLE_LIMIT`
- * consecutive unreadable answers) in the watcher's log, which is the command's own output. Its `sleep` lives in the
+ * consecutive unreadable answers) in the watcher's log, which is the command's own output. An unreadable view or
+ * inline-comments API answer is an outage, and a readable complete answer resets the count. Its `sleep` lives in the
  * generated command, never in a test.
  *
  * On a merge, `onPullRequestMerged` closes the lane and cleans its checkout up — with the branch deleted, because the
@@ -30,38 +48,51 @@
  * `dismissShepherdWatcher` is the one rule both that hook and an ending lane use: it stops every running shepherd
  * watcher of the pull request and dismisses each, reporting any it could not stop or remove instead of throwing.
  *
- * `isShepherdWatcher`, `shepherdSettleOutcome` and `laneWithPullRequest` are the pure rules the gateway's watcher
- * settle hook reads: which settled watchers are Factory shepherds, whether a settle is a merge or a close, and the
- * lane whose recorded `pr` artifact names the watcher's target. Only the two exit codes the command answers itself
- * settle anything — 0 is a merge, 1 is a close, and any other exit (an error, a kill, an outage) settles nothing, so
- * the lane keeps its watcher.
+ * `isShepherdWatcher`, `shepherdSettleOutcome`, `shepherdAttentionOutcome` and `laneWithPullRequest` are the pure
+ * rules the gateway's watcher hooks read: which settled watchers are Factory shepherds, whether a settle is a merge
+ * or a close, whether a settle reports a change that needs attention (and what changed), and the lane whose recorded
+ * `pr` artifact names the watcher's target. Only the three exit codes the command answers itself mean anything —
+ * 0 is a merge, 1 is a close without merging, 3 is a change needing attention, and any other exit (an error, a kill,
+ * an outage) settles nothing, so the lane keeps its watcher. `withdrawStalePullRequestCards` and
+ * `rearmShepherdWatcherAfterChange` are the lane-level effects the gateway's `beforeReport` and `onSettled` hooks
+ * delegate to (the gateway keeps the `labs.factory` gate), so tests can prove the card withdrawal and re-arm here.
  */
 import type { WorktreeRisk, WorktreeRow } from "../api/worktrees.ts";
 import type { Watcher, WatcherState } from "../api/watchers.ts";
 import { WATCHER_LIMITS } from "../agent-tools/watchers.ts";
 import { isMergedCleanupCandidate, riskAcknowledged } from "../git/worktrees.ts";
-import { isPullRequestUrl, pullRequestLabel } from "./pull-request-url.ts";
-import { CLOSE_GUARD_HEADLINE, FactoryNotFoundError, MERGED_CLEANUP_HEADLINE } from "./state-machine.ts";
-import type { FactoryDecision, FactoryLane, FactoryLaneWorktree, FactoryState, RaiseDecisionInput } from "./state-machine.ts";
-import type { FactoryLaneCloseResult, FactoryWorktreePort } from "./engine.ts";
+import { isPullRequestUrl, pullRequestLabel, SHEPHERD_PURPOSE_PREFIX } from "./pull-request-url.ts";
+import { CLOSE_GUARD_HEADLINE, FactoryNotFoundError, isTerminalLaneStatus, MERGED_CLEANUP_HEADLINE } from "./state-machine.ts";
+import type {
+  FactoryDecision,
+  FactoryLane,
+  FactoryLaneWorktree,
+  FactoryState,
+  RaiseDecisionInput,
+  RecordArtifactInput,
+  SupersedePullRequestCardsInput,
+  SupersededPullRequestCards,
+} from "./state-machine.ts";
+import type { FactoryLaneCloseResult, FactoryShepherdWatchResult, FactoryWorktreePort } from "./engine.ts";
 import type { FactoryLaneWorktreeInspection, FactoryLaneWorktreeRemoval, FactoryWorktreeRisk } from "./worktrees.ts";
 
 export { CLOSE_GUARD_HEADLINE, MERGED_CLEANUP_HEADLINE } from "./state-machine.ts";
 
-/** How often the generated shepherd command asks `gh` whether the pull request settled. */
+/** How often the generated shepherd command asks `gh` whether the pull request settled or changed. */
 export const SHEPHERD_POLL_SECONDS = 60;
 /** How many unreadable answers in a row the command reports once in the watcher's log; it keeps watching either
  *  way, because an outage is never a pull request that closed. */
 export const SHEPHERD_UNREADABLE_LIMIT = 5;
-/** The watcher purpose every shepherd watcher's starts with, so the lane's own watcher is recognisable. */
-export const SHEPHERD_PURPOSE_PREFIX = "Shepherd PR";
+/** The exit code the command answers when the pull request changed in a way its lane's leader should see: a newly
+ *  red check, a new review or comment, or a merge conflict with the base branch. */
+export const SHEPHERD_CHANGE_EXIT = 3;
 
 /** What the shepherd glue refuses as input: anything but an https GitHub pull request URL. */
 export class ShepherdInputError extends Error {
   override name = "ShepherdInputError";
 }
 
-export { isPullRequestUrl, pullRequestLabel } from "./pull-request-url.ts";
+export { isPullRequestUrl, pullRequestLabel, SHEPHERD_PURPOSE_PREFIX } from "./pull-request-url.ts";
 
 /** Whether a watcher is a Factory shepherd watcher, by the purpose prefix `ensureShepherdWatcher` writes. */
 export function isShepherdWatcher(watcher: Pick<Watcher, "purpose">): boolean {
@@ -79,6 +110,20 @@ export function shepherdSettleOutcome(watcher: Pick<Watcher, "purpose" | "state"
   if (watcher.exitCode === 0) return "merged";
   if (watcher.exitCode === 1) return "closed";
   return undefined;
+}
+
+/**
+ * The change detail a settled shepherd watcher reported with `SHEPHERD_CHANGE_EXIT`, or undefined for every other
+ * watcher and settle: only a Factory shepherd watcher that ended `done` or `failed` with exit code 3 reports a
+ * change needing attention. The detail is its last output line, clipped and kept on one line; an empty line still
+ * names that the pull request changed so a leader is never woken with no reason.
+ */
+export function shepherdAttentionOutcome(watcher: Pick<Watcher, "purpose" | "state" | "exitCode" | "lastLine">): string | undefined {
+  if (!isShepherdWatcher(watcher)) return undefined;
+  if (watcher.state !== "done" && watcher.state !== "failed") return undefined;
+  if (watcher.exitCode !== SHEPHERD_CHANGE_EXIT) return undefined;
+  const detail = clip(watcher.lastLine, 1_000).replace(/[\r\n\t]+/gu, " ").trim();
+  return detail === "" ? "The pull request changed and needs attention." : detail;
 }
 
 /** The lane whose recorded pull request artifact names this URL, so a settled shepherd knows whose lane it tends. */
@@ -105,20 +150,41 @@ function messageOf(error: unknown): string {
 }
 
 /** Options a test runs the generated command with, so it can be exercised quickly without changing the text the
- *  watcher records. */
+ *  watcher records, and the `reportInitial` variant the gateway-start re-arm asks for. */
 export type ShepherdCommandOptions = {
   /** Seconds between two `gh` asks; `SHEPHERD_POLL_SECONDS` when absent. */
   pollSeconds?: number;
+  /** When true, the first readable poll reports already-red checks, non-own-login reviews/comments and existing
+   *  conflicts once as a change (`SHEPHERD_CHANGE_EXIT`) instead of taking them as the silent baseline. */
+  reportInitial?: boolean;
 };
 
+/** The `gh pr view` jq expression: one `S|state|mergeable|mergeStateStatus|authorLogin` line, then only failing
+ *  `C|check|conclusion` lines, `R|id|author|state|body` review lines and `M|id|author|body` issue-comment lines.
+ *  Every field a summary prints is collapsed to a single line with `|` removed, so no name or body can break the
+ *  command's `|`-separated records or its one-line wake. */
+const SHEPHERD_VIEW_JQ = `[ "S|\\(.state // "")|\\(.mergeable // "")|\\(.mergeStateStatus // "")|\\(.author.login // "")", (.statusCheckRollup[]? | select((((.status // "") == "COMPLETED") and (((.conclusion // "") | test("^(SUCCESS|SKIPPED|NEUTRAL)$") | not))) or ((.state // "") == "FAILURE") or ((.state // "") == "ERROR")) | "C|\\((.name // .context // "") | gsub("[|\\r\\n\\t]+"; " "))|\\(.conclusion // .state // "")"), (.reviews[]? | "R|\\(.id // "")|\\(.author.login // .user.login // "")|\\((.state // "") | gsub("[|\\r\\n\\t]+"; " "))|\\((.body // "") | gsub("[|\\r\\n\\t]+"; " ") | .[0:160])"), (.comments[]? | "M|\\(.id // "")|\\(.author.login // .user.login // "")|\\((.body // "") | gsub("[|\\r\\n\\t]+"; " ") | .[0:160])") ] | .[]`;
+/** The `gh api` jq expression for inline review comments: `I|id|author|body` lines, collapsed to one line. */
+const SHEPHERD_INLINE_COMMENTS_JQ = `.[]? | "I|\\(.id // "")|\\(.user.login // .author.login // "")|\\((.body // "") | gsub("[|\\r\\n\\t]+"; " ") | .[0:160])"`;
+
 /**
- * The watcher command for one pull request: a `/bin/sh` script that polls `gh pr view <url> --json state -q .state`,
- * which prints the bare state (`MERGED`, `CLOSED`, `OPEN`), and strips any whitespace with `tr` so the comparison in
- * the shell is a plain one. It exits 0 on `MERGED` and exits 1 on `CLOSED`. It never ends on an answer it cannot
- * read: after `SHEPHERD_UNREADABLE_LIMIT` empty answers in a row it writes one line to its own output — the watcher's
- * log — and keeps polling, and any readable answer, including one that is neither state, resets the count, so a later
- * outage says so once again. The URL must be an https GitHub pull request URL: it is the only caller-supplied value,
- * and it is quoted for the shell as well as validated.
+ * The watcher command for one pull request: a `/bin/sh` script that polls `gh` for the pull request's state,
+ * mergeability, checks, reviews and comments and for its inline review comments. It exits 0 on `MERGED` (printing
+ * `merged: MERGED`) and exits 1 on `CLOSED` (printing `closed without merging: CLOSED`). A readable first poll is
+ * the baseline unless `reportInitial` is true: nothing already failing, conflicting, reviewed or commented wakes the
+ * watcher by default, while `reportInitial: true` starts with `seen=1` and empty base lists so the first readable
+ * poll reports any of those existing bad states as a change instead (and sets the bases and watches normally when
+ * none is present). On a later poll, a
+ * newly red/failing check, a new review, issue comment or inline review comment not authored by the pull request's
+ * own author login, or a newly reported conflict with the base branch (`mergeable` `CONFLICTING` or
+ * `mergeStateStatus` `DIRTY`) prints one single-line summary naming what changed and exits 3
+ * (`SHEPHERD_CHANGE_EXIT`). It never ends on an answer it cannot read: an unreadable `gh pr view` or inline-comments
+ * API answer counts as an outage, and after `SHEPHERD_UNREADABLE_LIMIT` in a row it writes one line to its own
+ * output — the watcher's log — and keeps polling; any complete readable answer resets the count, so a later outage
+ * says so once again. The URL must be an https GitHub pull request URL: it is the only caller-supplied value, and
+ * it is quoted for the shell as well as validated; the GitHub owner/repository/number borrowed for the API path
+ * come from that validated URL and are quoted too. Report names and bodies come from `gh` through jq, never from
+ * the shell as commands, and are printed with `printf '%s'`.
  */
 export function shepherdCommand(prUrl: string, options: ShepherdCommandOptions = {}): string {
   const url = prUrl.trim();
@@ -129,15 +195,78 @@ export function shepherdCommand(prUrl: string, options: ShepherdCommandOptions =
   if (!Number.isFinite(pollSeconds) || pollSeconds <= 0) {
     throw new ShepherdInputError(`pollSeconds must be a positive number of seconds; got ${String(pollSeconds)}.`);
   }
+  if (options.reportInitial !== undefined && typeof options.reportInitial !== "boolean") {
+    throw new ShepherdInputError(`reportInitial must be a boolean; got ${typeof options.reportInitial}.`);
+  }
+  const parts = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/([0-9]+)$/u.exec(url);
+  if (!parts) throw new ShepherdInputError(`A shepherd watcher needs an https://github.com/<owner>/<repo>/pull/<number> URL; got "${clip(url, 120)}".`);
+  const apiPath = `repos/${parts[1]}/${parts[2]}/pulls/${parts[3]}/comments?per_page=100`;
   const quoted = `'${url.replaceAll("'", "'\\''")}'`;
+  const quotedApi = `'${apiPath.replaceAll("'", "'\\''")}'`;
+  const quotedViewJq = `'${SHEPHERD_VIEW_JQ.replaceAll("'", "'\\''")}'`;
+  const quotedApiJq = `'${SHEPHERD_INLINE_COMMENTS_JQ.replaceAll("'", "'\\''")}'`;
   const lines = [
     "n=0",
     "w=0",
+    `seen=${options.reportInitial === true ? "1" : "0"}`,
+    "bc=''",
+    "br=''",
+    "bm=''",
+    "bf=''",
     "while :; do",
-    `s=$(gh pr view ${quoted} --json state -q .state 2>/dev/null | tr -d '\\r\\n')`,
-    "if [ \"$s\" = MERGED ]; then echo \"merged: $s\"; exit 0; fi",
-    "if [ \"$s\" = CLOSED ]; then echo \"closed without merging: $s\"; exit 1; fi",
-    `if [ -z "$s" ]; then n=$((n+1)); if [ "$n" -ge ${String(SHEPHERD_UNREADABLE_LIMIT)} ] && [ "$w" -eq 0 ]; then echo "gh could not read the pull request after ${String(SHEPHERD_UNREADABLE_LIMIT)} tries; still watching"; w=1; fi; else n=0; w=0; fi`,
+    `v=$(gh pr view ${quoted} --json state,mergeable,mergeStateStatus,author,statusCheckRollup,reviews,comments -q ${quotedViewJq} 2>/dev/null)`,
+    "vc=$?",
+    "s=$(printf '%s\\n' \"$v\" | sed -n '1p')",
+    "ok=0",
+    "case \"$s\" in 'S|'*) ok=1 ;; esac",
+    "bad=0",
+    "if [ \"$vc\" -ne 0 ] || [ \"$ok\" -ne 1 ]; then bad=1; else",
+    "st=$(printf '%s\\n' \"$s\" | cut -d'|' -f2)",
+    "if [ \"$st\" = MERGED ]; then echo \"merged: $st\"; exit 0; fi",
+    "if [ \"$st\" = CLOSED ]; then echo \"closed without merging: $st\"; exit 1; fi",
+    `a=$(gh api ${quotedApi} --paginate --jq ${quotedApiJq} 2>/dev/null)`,
+    "ac=$?",
+    "if [ \"$ac\" -ne 0 ]; then bad=1; fi",
+    "fi",
+    "if [ \"$bad\" -ne 0 ]; then",
+    "n=$((n+1))",
+    `if [ "$n" -ge ${String(SHEPHERD_UNREADABLE_LIMIT)} ] && [ "$w" -eq 0 ]; then echo "gh could not read the pull request after ${String(SHEPHERD_UNREADABLE_LIMIT)} tries; still watching"; w=1; fi`,
+    `sleep ${String(pollSeconds)}`,
+    "continue",
+    "fi",
+    "n=0",
+    "w=0",
+    "mg=$(printf '%s\\n' \"$s\" | cut -d'|' -f3)",
+    "ms=$(printf '%s\\n' \"$s\" | cut -d'|' -f4)",
+    "lg=$(printf '%s\\n' \"$s\" | cut -d'|' -f5)",
+    "cc=$(printf '%s\\n' \"$v\" | sed -n 's/^C|\\([^|]*\\)|.*/\\1/p')",
+    "cr=$(printf '%s\\n' \"$v\" | sed -n 's/^R|\\([^|]*\\)|.*/\\1/p')",
+    "cm=$(printf '%s\\n' \"$v\" | sed -n 's/^M|\\([^|]*\\)|.*/M:\\1/p')",
+    "ci=$(printf '%s\\n' \"$a\" | sed -n 's/^I|\\([^|]*\\)|.*/I:\\1/p')",
+    "cm=$(printf '%s\\n%s\\n' \"$cm\" \"$ci\" | sed '/^$/d')",
+    "cf=''",
+    "if [ \"$mg\" = CONFLICTING ] || [ \"$ms\" = DIRTY ]; then cf=1; fi",
+    "if [ \"$seen\" -eq 0 ]; then",
+    "seen=1",
+    "bc=\"$cc\"",
+    "br=\"$cr\"",
+    "bm=\"$cm\"",
+    "bf=\"$cf\"",
+    `sleep ${String(pollSeconds)}`,
+    "continue",
+    "fi",
+    "chg=$(printf '%s\\n%s\\n' \"$v\" \"$a\" | while IFS='|' read -r t f1 f2 f3 f4; do case \"$t\" in C) [ -z \"$f1\" ] && continue; printf '%s\\n' \"$bc\" | grep -F -x -q -- \"$f1\" || printf 'check red/failing: %s (%s)\\n' \"$f1\" \"$f2\";; R) [ -z \"$f1\" ] && continue; [ \"$f2\" = \"$lg\" ] && continue; printf '%s\\n' \"$br\" | grep -F -x -q -- \"$f1\" || printf 'review by %s (%s): %s\\n' \"$f2\" \"$f3\" \"$f4\";; M) [ -z \"$f1\" ] && continue; [ \"$f2\" = \"$lg\" ] && continue; k=\"M:$f1\"; printf '%s\\n' \"$bm\" | grep -F -x -q -- \"$k\" || printf 'comment by %s: %s\\n' \"$f2\" \"$f3\";; I) [ -z \"$f1\" ] && continue; [ \"$f2\" = \"$lg\" ] && continue; k=\"I:$f1\"; printf '%s\\n' \"$bm\" | grep -F -x -q -- \"$k\" || printf 'inline review comment by %s: %s\\n' \"$f2\" \"$f3\";; esac; done)",
+    "if [ -n \"$cf\" ] && [ -z \"$bf\" ]; then chg=$(printf '%s\\n%s\\n' \"$chg\" \"merge conflict with base (mergeable=$mg mergeStateStatus=$ms)\" | sed '/^$/d'); fi",
+    "sum=$(printf '%s\\n' \"$chg\" | sed '/^$/d' | paste -sd ';' - | sed 's/;/; /g')",
+    "if [ -n \"$sum\" ]; then",
+    "sum=$(printf '%s' \"$sum\" | tr '\\r\\n' '  ')",
+    "printf 'change: %s\\n' \"$sum\"",
+    `exit ${String(SHEPHERD_CHANGE_EXIT)}`,
+    "fi",
+    "bc=\"$cc\"",
+    "br=\"$cr\"",
+    "bm=\"$cm\"",
+    "bf=\"$cf\"",
     `sleep ${String(pollSeconds)}`,
     "done",
   ];
@@ -148,6 +277,17 @@ export function shepherdCommand(prUrl: string, options: ShepherdCommandOptions =
     throw new ShepherdInputError(`The shepherd command is ${String(command.length)} characters; a watcher accepts ${String(WATCHER_LIMITS.command)}.`);
   }
   return command;
+}
+
+/** Whether `command` is one of the two command forms this HUI produces for `prUrl` today: the default baseline form
+ *  or the `reportInitial: true` form. False for an older command or an invalid pull request URL. */
+export function isCurrentShepherdCommand(prUrl: string, command: string): boolean {
+  try {
+    return command === shepherdCommand(prUrl) || command === shepherdCommand(prUrl, { reportInitial: true });
+  } catch (error) {
+    if (error instanceof ShepherdInputError) return false;
+    throw error;
+  }
 }
 
 /** What the shepherd glue needs of the gateway's watcher service: only these five calls. */
@@ -170,6 +310,9 @@ export type EnsureShepherdWatcherInput = {
   now: () => Date;
   /** The conversation's directory the command runs in; the watcher service's own default when absent. */
   cwd?: string;
+  /** Ask for the command variant whose first readable poll reports existing bad state instead of taking it as a silent
+   *  baseline; gateway start's re-arm passes true, artifact and advance ensures omit it. */
+  reportInitial?: boolean;
 };
 
 /** What `ensureShepherdWatcher` did: started one, re-armed one, replaced one recorded with another command, left a
@@ -185,23 +328,35 @@ export type EnsureShepherdWatcherResult =
  * Make sure exactly one shepherd watcher of this conversation waits on this pull request. Idempotent: a live
  * watcher (`running`) is left alone, one whose settle the command answered (exit 0 for merged, exit 1 for closed)
  * is left alone too because the pull request is no longer something to wait on, and every other watcher — `dead`,
- * `stopped`, or `done`/`failed` with any other exit code — is re-armed through the watcher service's `restart`,
- * which re-runs the recorded command and clears the stop. Only shepherd watchers are candidates: another agent's
+ * `stopped`, or `done`/`failed` with any other exit code, including exit 3's change report — is re-armed through
+ * the watcher service's `restart`, which re-runs the recorded command and clears the stop. Only shepherd watchers are candidates: another agent's
  * watcher on the same URL is left untouched so a shepherd watcher starts beside it. A watcher recorded with a
- * different
- * command than `shepherdCommand` produces today is replaced instead: stopped when running, dismissed, and a fresh
- * watcher started with the current command, answering `replaced` with the new watcher and the replaced id. When the
- * service refuses the restart (a process HUI cannot prove is gone), nothing is started a second time: the call
- * answers `failed` with the reason, because two watchers on one pull request would both report it.
+ * command that is neither current form of `shepherdCommand` (the baseline or `reportInitial: true`) is replaced
+ * instead: stopped when running, dismissed, and a fresh watcher started with the requested command, answering
+ * `replaced` with the new watcher and the replaced id. A current-form watcher that is running is left alone even
+ * when only its variant differs, because its in-memory baseline must persist, and one that settled merged or closed
+ * stays settled; a non-running current-form watcher whose command differs from the requested variant is replaced so
+ * the gateway-start re-arm can switch to the initial-report form and the re-arm after a change wake back to the
+ * baseline form. When the service refuses the restart (a process HUI cannot prove is gone), nothing is started a
+ * second time: the call answers `failed` with the reason, because two watchers on one pull request would both
+ * report it.
  */
 export async function ensureShepherdWatcher(input: EnsureShepherdWatcherInput): Promise<EnsureShepherdWatcherResult> {
   const checkedAt = input.now().toISOString();
-  const command = shepherdCommand(input.prUrl);
+  const command = shepherdCommand(input.prUrl, input.reportInitial === true ? { reportInitial: true } : {});
   const prUrl = input.prUrl.trim();
   const listed = await input.watchers.list(input.sessionId);
   const existing = listed.find((watcher) => isShepherdWatcher(watcher) && watcher.target === prUrl);
   let replacedId: string | undefined;
   if (existing !== undefined && existing.command !== command) {
+    if (isCurrentShepherdCommand(prUrl, existing.command)) {
+      if (existing.state === "running") {
+        return { action: "left_alone", watcher: existing, checkedAt, reason: "live", state: existing.state };
+      }
+      if (shepherdSettleOutcome(existing) !== undefined) {
+        return { action: "left_alone", watcher: existing, checkedAt, reason: "settled", state: existing.state };
+      }
+    }
     try {
       if (existing.state === "running") {
         if (input.watchers.stop === undefined) {
@@ -232,7 +387,7 @@ export async function ensureShepherdWatcher(input: EnsureShepherdWatcherInput): 
     }
   }
   const purpose = clip(`${SHEPHERD_PURPOSE_PREFIX} ${pullRequestLabel(prUrl)} (lane ${input.laneId})`, WATCHER_LIMITS.purpose);
-  const outcome = clip("Says whether the pull request merged or closed, so the lane's leader can settle the lane.", WATCHER_LIMITS.outcome);
+  const outcome = clip("Says whether the pull request merged or closed, or changed and needs attention, so the lane's leader can settle the lane.", WATCHER_LIMITS.outcome);
   try {
     const watcher = await input.watchers.start(
       input.sessionId,
@@ -546,4 +701,145 @@ export async function onPullRequestClosed(input: {
     dismissed: result.watchers.every((watcher) => watcher.dismissed),
     ...(reasons.length > 0 ? { reason: reasons.join("; ") } : {}),
   };
+}
+
+/** The lane-store calls `withdrawStalePullRequestCards` needs, kept to exactly the three the gateway's `beforeReport`
+ * hook used. */
+export type WithdrawStalePullRequestCardsStore = {
+  read(): Promise<Pick<FactoryState, "lanes" | "artifacts">>;
+  supersedePullRequestCards(input: SupersedePullRequestCardsInput): Promise<SupersededPullRequestCards>;
+  recordArtifact(input: RecordArtifactInput): Promise<unknown>;
+};
+
+/** What `withdrawStalePullRequestCards` did for a settled watcher: stale GitHub-action cards withdrawn, none to
+ *  withdraw, supersede refused, or nothing applicable. */
+export type WithdrawStalePullRequestCardsResult =
+  | { action: "ignored"; reason: "not-stale" | "no-lane" }
+  | {
+    action: "withdrawn" | "unchanged" | "failed";
+    laneId: string;
+    /** The reason recorded on the dismissed cards and lane notes. */
+    reason: string;
+    settle: "closed" | "changed";
+    attention?: string;
+    dismissed: FactoryDecision[];
+    error?: string;
+  };
+
+/**
+ * The lane-level `beforeReport` effect of a settled shepherd watcher: when the pull request closed without merging
+ * (exit 1) or changed (exit 3), withdraw the lane's open merge and mark-ready cards before the leader is told and
+ * record the same lane notes the gateway wrote — `Merge card withdrawn` for cards withdrawn,
+ * `Pull request cards not withdrawn` when supersede failed, and `Pull request closed without merging` for a close.
+ * A merge (exit 0), any other settle, or a watcher whose target names no stored lane does nothing. Never throws for
+ * a store rejection; the watcher service still announces the settle.
+ */
+export async function withdrawStalePullRequestCards(input: {
+  watcher: Pick<Watcher, "purpose" | "state" | "exitCode" | "lastLine" | "target">;
+  store: WithdrawStalePullRequestCardsStore;
+}): Promise<WithdrawStalePullRequestCardsResult> {
+  const { watcher, store } = input;
+  const outcome = shepherdSettleOutcome(watcher);
+  const attention = shepherdAttentionOutcome(watcher);
+  const closed = outcome === "closed";
+  if (!closed && attention === undefined) return { action: "ignored", reason: "not-stale" };
+  const lane = laneWithPullRequest(await store.read(), watcher.target);
+  if (lane === undefined) return { action: "ignored", reason: "no-lane" };
+  const reason = closed
+    ? `Pull request ${watcher.target} closed without merging.`
+    : `Pull request ${watcher.target} needs attention: ${attention}`;
+  let dismissed: FactoryDecision[] = [];
+  let failure: string | undefined;
+  try {
+    dismissed = (await store.supersedePullRequestCards({ laneId: lane.id, reason })).dismissed;
+  } catch (error) {
+    failure = messageOf(error);
+  }
+  if (dismissed.length > 0) {
+    const cards = dismissed.map((each) => each.id).join(", ");
+    await store.recordArtifact({
+      laneId: lane.id,
+      kind: "note",
+      label: "Merge card withdrawn",
+      content: `${reason} Withdrew ${String(dismissed.length)} open GitHub action card${dismissed.length === 1 ? "" : "s"} (${cards}).`,
+    }).catch(() => undefined);
+  } else if (failure !== undefined) {
+    await store.recordArtifact({
+      laneId: lane.id,
+      kind: "note",
+      label: "Pull request cards not withdrawn",
+      content: `${reason} Its open GitHub action cards could not be withdrawn: ${failure}`,
+    }).catch(() => undefined);
+  }
+  if (closed) {
+    await store.recordArtifact({
+      laneId: lane.id,
+      kind: "note",
+      label: "Pull request closed without merging",
+      content: `${reason} The lane stays open.`,
+    }).catch(() => undefined);
+  }
+  return {
+    action: failure !== undefined ? "failed" : dismissed.length > 0 ? "withdrawn" : "unchanged",
+    laneId: lane.id,
+    reason,
+    settle: closed ? "closed" : "changed",
+    ...(attention !== undefined ? { attention } : {}),
+    dismissed,
+    ...(failure !== undefined ? { error: failure } : {}),
+  };
+}
+
+/** The lane-store calls `rearmShepherdWatcherAfterChange` needs, kept to the two the gateway's re-arm branch used. */
+export type RearmShepherdWatcherStore = {
+  read(): Promise<Pick<FactoryState, "lanes" | "artifacts">>;
+  recordArtifact(input: RecordArtifactInput): Promise<unknown>;
+};
+
+/** What `rearmShepherdWatcherAfterChange` did: re-armed (or left a live watcher) on a lane still in hand, skipped, or
+ *  recorded why the watcher was not re-armed. */
+export type RearmShepherdWatcherResult = {
+  laneId?: string;
+  action?: "started" | "rearmed" | "replaced" | "left_alone" | "failed" | "skipped";
+  error?: string;
+};
+
+/**
+ * The lane-level `onSettled` effect of a shepherd watcher that reported a change (exit 3): re-arm the same pull
+ * request's watcher for a lane still in hand, using the lane's current leader session (falling back to the settling
+ * watcher's conversation when it names none). A lane that is missing or terminal, or a watcher that is not an exit-3
+ * change, does nothing. When ensuring the watcher fails (an error answer or a throw), records the
+ * `Shepherd watcher not re-armed` lane note and answers `action: "failed"` with the error; never throws.
+ */
+export async function rearmShepherdWatcherAfterChange(input: {
+  watcher: Pick<Watcher, "purpose" | "state" | "exitCode" | "lastLine" | "target">;
+  sessionId: string;
+  store: RearmShepherdWatcherStore;
+  ensureWatcher: (input: { lane: FactoryLane; sessionId: string; prUrl: string }) => Promise<FactoryShepherdWatchResult>;
+}): Promise<RearmShepherdWatcherResult> {
+  const attention = shepherdAttentionOutcome(input.watcher);
+  if (attention === undefined) return { action: "skipped" };
+  const lane = laneWithPullRequest(await input.store.read(), input.watcher.target);
+  if (lane === undefined) return { action: "skipped" };
+  if (isTerminalLaneStatus(lane.status)) return { laneId: lane.id, action: "skipped" };
+  const leaderSessionId = lane.leaderSessionId ?? input.sessionId;
+  let action: RearmShepherdWatcherResult["action"];
+  let error: string | undefined;
+  try {
+    const result = await input.ensureWatcher({ lane, sessionId: leaderSessionId, prUrl: input.watcher.target });
+    if (result.ok) action = result.action;
+    else error = result.error;
+  } catch (caught) {
+    error = messageOf(caught);
+  }
+  if (error !== undefined) {
+    await input.store.recordArtifact({
+      laneId: lane.id,
+      kind: "note",
+      label: "Shepherd watcher not re-armed",
+      content: `The pull request changed (${attention}) and its shepherd watcher on ${input.watcher.target} was not re-armed: ${error}`,
+    }).catch(() => undefined);
+    return { laneId: lane.id, action: "failed", error };
+  }
+  return { laneId: lane.id, action };
 }

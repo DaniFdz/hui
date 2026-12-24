@@ -20,6 +20,7 @@ import {
   FACTORY_SAFETY_NET_SWEEP_MS,
   FactoryGuard,
   type FactoryGuardTimers,
+  leaderShepherdNudgeText,
   nodeDoneWakeText,
 } from "./settle-guard.ts";
 import { sessionAtWork } from "./work-state.ts";
@@ -87,7 +88,7 @@ async function setup(options: { factoryPreview?: boolean; timers?: FactoryGuardT
   const lastActivities = new Map<string, number>();
   const snippets = new Map<string, string>();
   const lastTools = new Map<string, { name: string; detail?: string }>();
-  const watchersBySession = new Map<string, Array<Pick<Watcher, "state">>>();
+  const watchersBySession = new Map<string, Array<Pick<Watcher, "state"> & { purpose?: string }>>();
   const deliveries: Array<{ sessionId: string; text: string }> = [];
   const deliverErrors = new Map<string, Error>();
   /** Session ids HUI's own guard stop was asked to stop (`stopRun`), in order. */
@@ -242,6 +243,14 @@ async function setup(options: { factoryPreview?: boolean; timers?: FactoryGuardT
     setFactoryEnabled: (v: boolean) => { factoryEnabled = v; },
     now,
   };
+}
+
+async function advanceLaneToShepherd(h: Awaited<ReturnType<typeof setup>>) {
+  for (const stageId of ["plan", "implement", "verify", "review", "pr"]) {
+    await h.store.completeStage({ laneId: h.lane.id, stageId, outcome: "passed", summary: `${stageId} ok` });
+  }
+  const lane = (await h.store.read()).lanes.find((each) => each.id === h.lane.id);
+  assert.equal(lane?.currentStageId, "shepherd");
 }
 
 test("guard-store persists atomically and quarantines corrupt files", async () => {
@@ -477,6 +486,70 @@ test("leader is legitimately idle while a queued child, running worker, or activ
   assert.equal(state.lanes[0]!.status, "waiting_decision");
   assert.equal(state.decisions.length, 1);
   assert.equal(state.decisions[0]!.impact.headline, "Lane stalled");
+});
+
+test("a leader ending its turn at the shepherd stage with only the shepherd watcher running is nudged once, then raises one deduped Lane stalled card", async () => {
+  const h = await setup();
+  await advanceLaneToShepherd(h);
+  h.watchersBySession.set(h.leaderId, [{ state: "running", purpose: `Shepherd PR acme/hui#42 (lane ${h.lane.id})` }]);
+
+  // No open decision, only the running shepherd watcher: the first settle still reaches the leader with truthful wording.
+  await h.guard.onRunEnd({ id: h.leaderId, failed: false, runToken: "sh:1", reason: "settled", autoResumePending: false, at: h.now().getTime() });
+  assert.equal(h.deliveries.length, 1);
+  assert.equal(h.deliveries[0]!.sessionId, h.leaderId);
+  assert.equal(h.deliveries[0]!.text, leaderShepherdNudgeText(h.lane, "shepherd", 1));
+  assert.match(h.deliveries[0]!.text, /stage "shepherd", attempt 1/u);
+  assert.match(h.deliveries[0]!.text, /only its shepherd watcher is running/u);
+  assert.match(h.deliveries[0]!.text, /no verdict was recorded/u);
+  assert.match(h.deliveries[0]!.text, /factory_advance, factory_loop_back or factory_escalate/u);
+  assert.doesNotMatch(h.deliveries[0]!.text, /nothing is running in the lane tree/u);
+
+  // A second settle with a new run token raises exactly one Lane stalled card and no second nudge.
+  await h.guard.onRunEnd({ id: h.leaderId, failed: false, runToken: "sh:2", reason: "settled", autoResumePending: false, at: h.now().getTime() });
+  assert.equal(h.deliveries.length, 1);
+  const state = await h.store.read();
+  assert.equal(state.lanes[0]!.status, "waiting_decision");
+  assert.equal(state.decisions.length, 1);
+  assert.equal(state.decisions[0]!.impact.headline, "Lane stalled");
+  assert.match(state.decisions[0]!.impact.detail, /only its shepherd watcher running/u);
+});
+
+test("an ordinary active watcher at the shepherd stage still suppresses the leader nudge", async () => {
+  const h = await setup();
+  await advanceLaneToShepherd(h);
+  h.watchersBySession.set(h.leaderId, [{ state: "running", purpose: "Wait for CI" }]);
+
+  await h.guard.onRunEnd({ id: h.leaderId, failed: false, runToken: "sh:ci", reason: "settled", autoResumePending: false, at: h.now().getTime() });
+  assert.equal(h.deliveries.length, 0, "a non-shepherd watcher is active work and suppresses the nudge");
+  const state = await h.store.read();
+  assert.equal(state.decisions.length, 0);
+  assert.equal(state.lanes[0]!.status, "running");
+
+  await h.guard.onRunEnd({ id: h.leaderId, failed: false, runToken: "sh:ci2", reason: "settled", autoResumePending: false, at: h.now().getTime() });
+  assert.equal(h.deliveries.length, 0);
+  assert.equal((await h.store.read()).decisions.length, 0);
+});
+
+test("an active running child worker at the shepherd stage still suppresses the leader nudge", async () => {
+  const h = await setup();
+  await advanceLaneToShepherd(h);
+  h.watchersBySession.set(h.leaderId, [{ state: "running", purpose: `Shepherd PR acme/hui#42 (lane ${h.lane.id})` }]);
+  h.registerWorker("worker-shepherd", h.leaderId);
+  h.statuses.set("worker-shepherd", "running");
+
+  await h.guard.onRunEnd({ id: h.leaderId, failed: false, runToken: "sh:w1", reason: "settled", autoResumePending: false, at: h.now().getTime() });
+  assert.equal(h.deliveries.length, 0, "a running worker still counts as active work in shepherd");
+});
+
+test("reconcile does not synthesize a settle for an idle leader waiting on its shepherd watcher", async () => {
+  const h = await setup();
+  await advanceLaneToShepherd(h);
+  h.watchersBySession.set(h.leaderId, [{ state: "running", purpose: `Shepherd PR acme/hui#42 (lane ${h.lane.id})` }]);
+  await h.guard.reconcile();
+  assert.deepEqual(h.deliveries, [], "a healthy shepherd wait is not nudged by startup reconciliation");
+  const state = await h.store.read();
+  assert.equal(state.decisions.length, 0, "no Lane stalled card is raised for a healthy shepherd wait");
+  assert.equal(state.lanes[0]!.status, "running");
 });
 
 test("safety net ignores live active workers and watchers, catches wedged runtimes, and respects labs.factory", async () => {

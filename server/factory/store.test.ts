@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { test } from "vitest";
 
 import { defaultPipeline } from "./pipelines.ts";
+import type { FactoryPipeline } from "./pipelines.ts";
 import { FactoryStore, parseFactoryState } from "./store.ts";
 import {
   FACTORY_ARTIFACT_LIMIT,
@@ -407,6 +408,39 @@ test("subscribers see the committed state and the transition's events, and unsub
   }
 });
 
+test("the store supersedes a lane's GitHub-action cards once and commits its dismissed events", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const store = new FactoryStore({ file, ...clock() });
+    const lane = await store.createLane(laneInput("Ship it"));
+    const decision = await store.raiseDecision({
+      laneId: lane.id,
+      whatChanged: "What changed.",
+      whyBlocked: "Why blocked.",
+      recommendation: "Merge it.",
+      impact: { headline: "Merge the pull request", detail: "Ready." },
+      options: [{ id: "merge", label: "Merge", action: "merge" }],
+    });
+    const events: string[] = [];
+    store.subscribe((update) => events.push(...update.events.map((event) => event.type)));
+    const withdrawn = await store.supersedePullRequestCards({ laneId: lane.id, reason: "Pull request closed." });
+    assert.deepEqual(withdrawn.dismissed.map((each) => each.id), [decision.id]);
+    assert.equal(withdrawn.lane.status, "running");
+    assert.equal(withdrawn.dismissed[0]!.status, "dismissed");
+    assert.deepEqual(events, ["decision.dismissed"]);
+    const persisted = JSON.parse(await readFile(file, "utf8")) as { revision: number; decisions: Array<{ id: string; status: string }> };
+    assert.equal(persisted.decisions[0]!.status, "dismissed");
+    const revision = persisted.revision;
+
+    const again = await store.supersedePullRequestCards({ laneId: lane.id });
+    assert.deepEqual(again.dismissed, []);
+    assert.equal((await store.read()).revision, revision, "a second withdraw with no matching card writes nothing");
+    assert.deepEqual(events, ["decision.dismissed"]);
+  } finally {
+    await cleanup();
+  }
+});
+
 test("a state path that cannot be read rejects instead of reading as empty, and a later read recovers", async () => {
   const { dir, file, cleanup } = await workspace();
   try {
@@ -688,6 +722,41 @@ test("a transition that emitted nothing and changed nothing writes nothing and k
     assert.equal((await store.read()).revision, closedRevision, "closing a closed lane bumps nothing");
     assert.equal(await readFile(file, "utf8"), closedFile);
     assert.equal(updates.length, 1, "closing a closed lane notifies nobody");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a lane's stored pipeline is replaced through updateLanePipeline and survives a reload", async () => {
+  const { file, cleanup } = await workspace();
+  try {
+    const store = new FactoryStore({ file, ...clock() });
+    const lane = await store.createLane(laneInput("Migrated lane"));
+    const updates: FactoryStoreUpdate[] = [];
+    store.subscribe((update) => updates.push(update));
+
+    const custom: FactoryPipeline = {
+      name: "one",
+      worktree: false,
+      stages: [{ id: "plan", skill: "factory-plan", maxRetries: 1 }],
+    };
+    const upgraded = await store.updateLanePipeline({ laneId: lane.id, pipeline: custom });
+    assert.deepEqual(upgraded.pipeline, custom);
+    assert.equal(updates.length, 1, "the write is committed and subscribers are told");
+    assert.deepEqual(updates[0]!.events, [], "the lane row carries the pipeline, so no event is emitted");
+
+    const revision = (await store.read()).revision;
+    const before = await readFile(file, "utf8");
+    await store.updateLanePipeline({ laneId: lane.id, pipeline: custom });
+    assert.equal((await store.read()).revision, revision, "setting the pipeline the lane already carries writes nothing");
+    assert.equal(await readFile(file, "utf8"), before);
+    assert.equal(updates.length, 1, "and notifies nobody");
+
+    const reloaded = new FactoryStore({ file, ...clock() });
+    assert.deepEqual((await reloaded.read()).lanes[0]!.pipeline, custom, "the replaced pipeline survives a reload");
+
+    await store.closeLane({ laneId: lane.id });
+    await assert.rejects(() => store.updateLanePipeline({ laneId: lane.id, pipeline: custom }), FactoryConflictError);
   } finally {
     await cleanup();
   }

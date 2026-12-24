@@ -242,6 +242,26 @@ test("composeNodeBrief names the settled attempts on disk, the loop-back's faile
   assert.ok(brief.indexOf("## Node skill") > at, "the earlier-attempts section comes before the node skill body");
 });
 
+test("composeNodeBrief names an existing pull request so a second pass updates it instead of opening another", () => {
+  const outputDir = attemptOutputDir("/factory", "lane-1", "pr", 2);
+  const brief = (existingPullRequest?: string): string => composeNodeBrief({
+    lane: { id: "lane-1", title: "Fix the form", repoDir: "/repo", cwd: "/worktrees/lane-1", specPath: "/spec.md" },
+    stage: { id: "pr", skill: "factory-pr", route: "worker" },
+    attempt: { number: 2, outputDir },
+    skill: { text: "Body.", path: "/skill.md" },
+    reads: [],
+    route: "worker",
+    ...(existingPullRequest !== undefined ? { existingPullRequest } : {}),
+  });
+  const url = "https://github.com/acme/hui/pull/42";
+  assert.ok(
+    brief(url).includes(`Existing pull request: ${url} \u2014 update this pull request on the same branch; never open another.`),
+    "the brief names the pull request to update, on the same branch, and forbids opening another",
+  );
+  assert.equal(brief().includes("Existing pull request"), false, "a first pass with no recorded pull request carries no line");
+  assert.equal(brief("   ").includes("Existing pull request"), false, "a blank URL names no pull request");
+});
+
 const decisionBrief = (action?: FactoryBriefDecisionAction): string => composeNodeBrief({
   lane: { id: "lane-1", title: "Fix the form", repoDir: "/repo", cwd: "/worktrees/lane-1", specPath: "/spec.md" },
   stage: { id: "implement", skill: "factory-implement" },
