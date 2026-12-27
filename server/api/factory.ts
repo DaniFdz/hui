@@ -157,7 +157,9 @@ export const FactoryNodeManifest = Type.Object({
 }, { $id: "FactoryNodeManifest" });
 export type FactoryNodeManifest = Static<typeof FactoryNodeManifest>;
 
-/** One part of a stage attempt's context window breakdown (System prompt, Tools, Files, Conversation). */
+/** One part of a stage attempt's context window breakdown, as that attempt's own runtime estimated it: the system
+ * prompt, tool definitions, tool outputs, the conversation, the summaries compaction left or a chat's memory view,
+ * each id the runtime's own and `label` HUI's name for that kind. */
 export const FactoryContextPart = Type.Object({
   id: Type.String(),
   label: Type.String(),
@@ -186,11 +188,12 @@ export const FactoryStageRun = Type.Object({
   tokens: Type.Optional(Type.Number()),
   /** Total USD cost spent on this attempt (including its subagents), when known. */
   costUsd: Type.Optional(Type.Number()),
-  /** Current or peak context tokens used in this attempt's window, when known. */
+  /** The tokens this attempt's own session held of its model's window, as its runtime measured them; absent when that
+   * session reported no context. Never the attempt's cumulative token spend, which is `tokens`. */
   contextUsed: Type.Optional(Type.Number()),
-  /** Context window size for the attempt's model, when known. */
+  /** The context window of the model this attempt ran on, when its session reported one. */
   contextWindow: Type.Optional(Type.Number()),
-  /** Optional category breakdown of what fills this attempt's context window. */
+  /** How the runtime estimated that context splits across the content it holds; absent when it reported no split. */
   contextParts: Type.Optional(Type.Array(FactoryContextPart)),
   worker: Type.Optional(Type.String()),
   startedAt: Type.Optional(Type.String()),
