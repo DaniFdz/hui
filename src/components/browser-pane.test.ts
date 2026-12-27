@@ -564,6 +564,18 @@ const viewing = {
   handoff: null,
 };
 
+test("the pane draws its card across the pane with the page fitted to the room left", () => {
+  const { pane, internal } = harness();
+  internal.browser.view = viewing;
+  const card = markup(pane.render());
+  assert.match(card, /^<div class="hui-browser-stage">/u, "the stage fills the pane with no scroll class until its card needs one");
+  assert.match(card, /data-testid=browser-view-card/u, "the card names itself for the surface proof");
+  assert.doesNotMatch(card, /hui-browser-stage--scroll/u);
+  assert.doesNotMatch(card, /hui-browser-pane__card[^>]*style=width:/u, "the card takes the pane's width instead of a measured cap");
+  assert.match(card, /class="hui-cu__viewport" style=--hui-cu-ratio:1>/u, "the page carries its ratio into the fitted viewport");
+  pane.disconnectedCallback();
+});
+
 test("the card carries the tab's wait: the badge, the strip and Continue, with the page as the operator's", () => {
   const { pane, internal } = harness();
   internal.browser.view = { ...viewing, handoff: { tabId: "t1", message: "Sign in, then continue.", since: "2026-09-28T09:05:00.000Z", by: "agent" } };

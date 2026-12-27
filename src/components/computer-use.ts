@@ -1,7 +1,8 @@
 /**
  * The shared "computer use" card markup both browser hosts draw: the head with the browser's globe, the agent
- * name, the model and the status badge, the browser window with its chrome bar, the page, the agent's arrow
- * cursor with its name flag, and the footer with the agent's latest step. Pure templates and small icons only:
+ * name, the model and the status badge, the browser window with its chrome bar, the page inside the viewport its
+ * host frames, the agent's arrow cursor with its name flag, and the footer with the agent's latest step. Pure
+ * templates and small icons only:
  * the chat card (`components/browser-preview.ts`) and the Work pane view (`components/browser-pane.ts`) own the
  * state, the wording their surface needs and their controls; the rules behind the badge and the step icon live
  * in `lib/browser-view.ts`. The hosts also slot their own rows in: notices above the window and an extra row
@@ -158,7 +159,7 @@ export function renderComputerUseWindow(win: ComputerUseWindow): TemplateResult 
       >
       <span class="hui-cu__bar-end" aria-hidden="true"></span>
     </div>
-    ${page}
+    <div class="hui-cu__viewport" style=${`--hui-cu-ratio:${win.ratio}`}>${page}</div>
   </div>`;
 }
 
@@ -215,8 +216,8 @@ export type ComputerUseCard = {
   model?: ComputerUseModel;
   badge: BrowserBadge;
   badgeTooltip?: string;
-  /** Inline width, when the host measured the surface it sits in (`fitComputerUseCard`). */
-  width?: number;
+  /** A test id for the host's own surface proof (the Work pane's card). */
+  testId?: string;
   /** A row between the head and the window: the Work pane's tab picker. */
   toolbar?: unknown;
   /** Rows above the window: the host's notices (input paused, a handoff, an incompatible gateway). */
@@ -239,7 +240,7 @@ export type ComputerUseCard = {
 /** The whole card: head, optional toolbar, optional notices, the browser window and the footer. */
 export function renderComputerUseCard(card: ComputerUseCard): TemplateResult {
   const className = ["hui-cu", card.className ?? ""].filter(Boolean).join(" ");
-  return html`<div class=${className} style=${card.width ? `width:${card.width}px` : nothing}>
+  return html`<div class=${className} data-testid=${card.testId ?? nothing}>
     ${renderComputerUseHead(card)} ${card.toolbar ?? nothing} ${card.notices ?? nothing}
     ${renderComputerUseWindow(card)} ${card.extra ?? nothing} ${card.foot ?? nothing}
   </div>`;

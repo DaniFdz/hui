@@ -1,8 +1,8 @@
 /**
- * Pure presentation rules for the browser live view and the chat's browser preview: fitting the Computer Use card
- * to its surface, placing the agent's pointer, tab options, the status badge and the step's icon kind, the status
- * and placeholder text, and the words a handoff, a takeover or a pasted insert uses. No sockets or DOM; the
- * controller and views supply the state.
+ * Pure presentation rules for the browser live view and the chat's browser preview: placing the agent's pointer,
+ * tab options, the status badge and the step's icon kind, the status and placeholder text, and the words a handoff,
+ * a takeover or a pasted insert uses. The cards' own geometry lives in `styles/browser-pane.css`. No sockets or DOM;
+ * the controller and views supply the state.
  */
 import type { BrowserHandoff, BrowserViewState } from "../api/schema/browser.ts";
 import type { PickerOption } from "./picker-options.ts";
@@ -100,53 +100,6 @@ export const DEFAULT_PAGE_RATIO = 16 / 10;
 /** Width over height of a frame, or `DEFAULT_PAGE_RATIO` when there is none to measure. */
 export function frameRatio(frame: Size | undefined): number {
   return frame && frame.width > 0 && frame.height > 0 ? frame.width / frame.height : DEFAULT_PAGE_RATIO;
-}
-
-/**
- * What a browser card spends besides its page: the card's padding, the head, its gaps, the window's chrome bar
- * and the footer. Subtracting it from the surface a card sits in is what keeps the page from cropping.
- */
-export const COMPUTER_USE_CHROME_HEIGHT = 126;
-/** The Work pane's tab-picker row and the gap above it. */
-export const COMPUTER_USE_PICKER_HEIGHT = 38;
-/** The card's own horizontal padding (14px each side). */
-export const COMPUTER_USE_CARD_PADDING = 28;
-/** The widest a card grows inside the Work pane; the chat card is bounded by its column instead. */
-export const COMPUTER_USE_MAX_WIDTH = 720;
-/** The narrowest card still readable: its head and footer need the room whatever the page's own ratio is. */
-export const COMPUTER_USE_MIN_WIDTH = 220;
-
-export type ComputerUseFit = {
-  width: number;
-  ratio: number;
-  /** The card is taller than the box: the host lets its stage scroll rather than clip the page. */
-  overflows: boolean;
-};
-
-/**
- * The card's width and its page ratio inside `box` (the surface it is centred in), so the whole card fits
- * without cropping the page, without an inner scrollbar and without upscaling a frame past its own pixels. A
- * frame too tall for `box` at the card's narrowest instead overflows it, which the host scrolls.
- */
-export function fitComputerUseCard(
-  box: Size,
-  frame: Size | undefined,
-  options: { chrome?: number; padding?: number; maxWidth?: number; minWidth?: number } = {},
-): ComputerUseFit | undefined {
-  const chrome = options.chrome ?? COMPUTER_USE_CHROME_HEIGHT;
-  const padding = options.padding ?? COMPUTER_USE_CARD_PADDING;
-  const maxWidth = options.maxWidth ?? COMPUTER_USE_MAX_WIDTH;
-  const pageMinWidth = Math.max(0, (options.minWidth ?? COMPUTER_USE_MIN_WIDTH) - padding);
-  const ratio = frameRatio(frame);
-  const roomHeight = box.height - chrome;
-  const roomWidth = Math.min(box.width, maxWidth) - padding;
-  if (!(roomHeight > 0 && roomWidth > 0)) return undefined;
-  // A frame smaller than the room keeps its own pixels rather than being stretched.
-  const fitted = Math.min(roomWidth, roomHeight * ratio, frame && frame.width > 0 ? frame.width : Number.POSITIVE_INFINITY);
-  // A tall page in a short box stops at the card's narrowest instead of shrinking its chrome off the page.
-  const pageWidth = Math.max(Math.min(pageMinWidth, roomWidth), fitted);
-  if (!(pageWidth >= 1 && pageWidth / ratio >= 1)) return undefined;
-  return { width: Math.floor(pageWidth) + padding, ratio, overflows: pageWidth / ratio + chrome > box.height };
 }
 
 /** The badge's colour family. */
