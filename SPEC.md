@@ -5411,6 +5411,61 @@ and everything built on it.
   out. A leftover `voicestudio.json` is ignored. No release ever had VoiceStudio,
   so no `hui doctor` check is needed.
 
+### Voice mode talks to a session's agent (2026-12-27)
+
+The owner asked to try badlogic's pi-roam-voice
+(<https://x.com/badlogicgames/status/2137266977248878616>) in HUI with a demo video that has its
+audio: "could we try this? ... make me a demo video with the audio so i can see how it works".
+The owner accepted the local speech models (Supertonic 3 under OpenRAIL-M, Parakeet under CC BY 4.0,
+1.1 GB once into HUI's cache). It is the web app's feature; the iOS app has none of it yet.
+
+- **In a session.** A microphone beside Send (a live session on this machine, not a remote worker)
+turns voice mode on: the browser asks for the microphone and streams 16 kHz PCM16 audio to the
+gateway's listen socket. A voice room's multi-user sharing is left out: this is the operator's own
+page and microphone. The microphone becomes an orb that shows the phase (listening, hearing you,
+working, preparing speech, speaking) and pulses with the level; a small button mutes the
+microphone, a tap on the orb while an answer is read stops the reading, and a tap otherwise turns
+voice mode off. A small notice above the composer shows what was heard for a few seconds, and an
+error stays there with a button to Settings → Voice. Closing the page, switching sessions or
+losing the socket turns voice mode off.
+- **Utterances.** Each finished utterance (after the pause chosen in Settings → Voice, 0.3–2 s,
+default 0.8 s) is sent as the operator's message once it holds real words; noise, filler sounds and
+the agent's own voice heard back through the speakers are dropped. Talking over an answer stops
+the speech; talking over the agent's work stops its run and sends what was said. Saying "stop",
+"be quiet", "never mind" or the like stops the run and the speech without sending a message.
+- **Spoken answers.** Only answers that start after voice mode is on are read, sentence by sentence
+as their text streams, through the same voice chain pi-roam-voice uses (high-pass, low-pass,
+presence, compressor): Markdown becomes plain spoken sentences, code blocks and tables are skipped.
+While voice mode is on, the Durable prompt carries a `hui_voice` section asking for short plain
+spoken answers, a one-sentence announcement before tools, and long work handed to a subagent.
+- **The speech server.** `pi-speech` from badlogic/pi-roam-voice (MIT): its executable for this
+system is fetched from the pinned release commit and checked against its size and SHA-256, and its
+models download through its own API into HUI's cache folder (`pi-speech/models`). It listens on
+127.0.0.1 only, on a free port with a token made at each start; the gateway proxies the browser's
+socket and speech requests with that token, so the browser never sees it. The server runs as a
+child of the gateway, restarts when it dies, and ends with the gateway. Nothing is downloaded
+until the voices' licence is accepted (Settings → Voice, or the first tap explains the 1.1 GB
+and links there); removing the downloaded models stops the server, deletes the models and forgets
+the acceptance. `HUI_SPEECH_URL` and `HUI_SPEECH_TOKEN` point HUI at a pi-speech running elsewhere
+instead, with no local process or download.
+- **Settings → Voice.** Shows the speech service's state (Not set up, with the licence text and
+**Accept and download 1.1 GB**; downloading with a progress meter; starting; running with version,
+voices and languages and **Remove downloaded models**; failed, retrying; or the external server)
+and the operator's preferences: voice (empty follows the service's default), language (empty
+follows its default; the agent is asked to answer in a non-English language), speed (0.5–2,
+default 1.05) and pause (0.3–2 s, default 0.8), saved in `settings.json` under `voice`. **Play
+voice** speaks a sample with the chosen voice once the service is ready.
+- **Routes.** `GET /__hui/voice` (status, voices, languages), `POST /__hui/voice/download`
+(accept the licence and start the download), `POST /__hui/voice/remove`, `POST
+/__hui/voice/listen` (a single-use socket path for a session's microphone, refused with what to
+do when the service is not ready or the session runs on a remote worker) and `POST
+/__hui/voice/speak` (text to a WAV file). The WAV response and the WebSocket stay outside the JSON
+payload catalog. The prompt section is on while the listen socket is open.
+- **Privacy and licences.** With the local server, what is said is transcribed on this machine and
+never leaves it. Supertonic 3's OpenRAIL-M use restrictions (no impersonation, no medical advice,
+label machine speech when publishing) and Parakeet's CC BY 4.0 attribution travel with the
+speech server's notices.
+
 ### Bots run on remote workers (2026-10-06)
 
 The owner asked: "We should allow running bots in workers". A bot can be created

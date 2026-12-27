@@ -171,6 +171,14 @@ button:disabled{background:#a5b4fc}
 </body></html>`;
 
 const scripts: Script[] = [
+  // Voice mode: a spoken question about the Apple Pay fix, answered in short spoken sentences.
+  {
+    when: "blocking the Apple Pay",
+    title: "Apple Pay voice question",
+    turns: [
+      { wait: 1_200, say: "The Apple Pay fix is ready. The payment sheet passed its tests, and the change is waiting for your review." },
+    ],
+  },
   // Integrations: an interactive widget from real data.
   {
     when: "Chart this week's build times",

@@ -83,6 +83,13 @@ export const FactorySettings = Type.Object({
 }, { $id: "FactorySettings" });
 export type FactorySettings = Static<typeof FactorySettings>;
 
+/** Voice mode in sessions: the spoken-answer voice (empty follows the speech server's default), its language (empty:
+ * the server's default), speed 0.5–2 and the pause before an utterance is sent, 0.3–2 s. */
+export const VoiceSettings = Type.Object({
+  voice: Type.String(), language: Type.String(), speed: Type.Number(), pause: Type.Number(),
+}, { $id: "VoiceSettings" });
+export type VoiceSettings = Static<typeof VoiceSettings>;
+
 /** HUI's default reasoning is one of PI's levels: Ultra is the orchestrating session's own choice. */
 const SavedReasoningLevel = Type.Exclude(ThinkingLevel, Type.Literal("ultra"));
 
@@ -130,6 +137,7 @@ export const Settings = Type.Object({
     Type.Literal("maple"), Type.Literal("sol"), Type.Literal("spruce"), Type.Literal("vale"),
   ]) }),
   dictation: DictationSettings,
+  voice: VoiceSettings,
   disabledSkills: Type.Immutable(Type.Array(Type.Object({ name: Type.String(), path: Type.String() }))),
   disabledPlugins: Type.Immutable(Type.Array(Type.Object({
     id: Type.String(), name: Type.String(), kind: Type.Union([Type.Literal("package"), Type.Literal("extension")]),

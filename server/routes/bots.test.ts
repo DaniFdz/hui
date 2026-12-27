@@ -519,12 +519,13 @@ test("a bot's voice is its language and call voice, and VoiceStudio's routes and
   assert.deepEqual(botOf(await call("/__hui/bots/vox", "PATCH", { voice: { language: "" } })).voice, { live: "sol" }, "back to Auto");
   assert.deepEqual(botOf(await call("/__hui/bots/vox")).voice, { live: "sol" }, "stored, not just echoed");
   assert.equal(botOf(await call("/__hui/bots/vox", "PATCH", { voice: null })).voice, undefined);
-  // The VoiceStudio connection, its voices, speech and transcription: no routes answer for them.
-  for (const [path, method] of [
-    ["/__hui/voice", "GET"], ["/__hui/voice", "PUT"], ["/__hui/voice", "DELETE"], ["/__hui/voices", "GET"],
-    ["/__hui/voice/voices", "GET"], ["/__hui/voice/speech", "POST"], ["/__hui/voice/transcriptions", "POST"],
+  // The VoiceStudio connection, its voices, speech and transcription: no routes answer for them. Voice mode's own
+  // /__hui/voice answers GET only; its old VoiceStudio methods are refused.
+  for (const [path, method, expected] of [
+    ["/__hui/voice", "GET", 200], ["/__hui/voice", "PUT", 405], ["/__hui/voice", "DELETE", 405], ["/__hui/voices", "GET", 404],
+    ["/__hui/voice/voices", "GET", 404], ["/__hui/voice/speech", "POST", 404], ["/__hui/voice/transcriptions", "POST", 404],
   ] as const) {
-    assert.equal((await call(path, method, method === "PUT" || method === "POST" ? { url: "http://127.0.0.1:9", text: "hi" } : undefined)).status, 404, `${method} ${path}`);
+    assert.equal((await call(path, method, method === "PUT" || method === "POST" ? { url: "http://127.0.0.1:9", text: "hi" } : undefined)).status, expected, `${method} ${path}`);
   }
 });
 
@@ -559,12 +560,12 @@ test("settings.json saved while HUI had VoiceStudio loads, and the next save lea
   try {
     const loaded = await call("/__hui/settings");
     assert.equal(loaded.status, 200);
-    assert.equal(loaded.body["voice"], undefined, "no voice-notes switch");
+    assert.deepEqual(loaded.body["voice"], { voice: "", language: "", speed: 1.05, pause: 0.8 }, "VoiceStudio's voice-notes switch is gone; voice mode's preferences are the defaults");
     assert.deepEqual(loaded.body["calls"], { voice: "sol" }, "no engine; the default call voice stays");
     assert.equal(loaded.body["profileName"], "Dani");
     assert.equal((await call("/__hui/settings", "PUT", loaded.body)).status, 200);
     const saved = JSON.parse(await readFile(HUI_SETTINGS_FILE, "utf8")) as Record<string, unknown>;
-    assert.deepEqual([saved["profileName"], saved["calls"], "voice" in saved], ["Dani", { voice: "sol" }, false]);
+    assert.deepEqual([saved["profileName"], saved["calls"], saved["voice"]], ["Dani", { voice: "sol" }, { voice: "", language: "", speed: 1.05, pause: 0.8 }]);
     assert.doesNotMatch(JSON.stringify(saved), /sendNotesImmediately|engine|voicestudio/u);
   } finally {
     if (before === undefined) await rm(HUI_SETTINGS_FILE, { force: true });

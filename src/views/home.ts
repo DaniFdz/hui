@@ -121,7 +121,7 @@ import { listboxOptionId } from "../components/ui-sdk/listbox.ts";
 import "../components/ui-sdk/menu.ts";
 import "../components/ui-sdk/progress.ts";
 
-loadViewAssets(() => import("../styles/openclaw-chat.css"), () => import("../styles/openclaw-launch.css"), () => import("../styles/live-voice.css"));
+loadViewAssets(() => import("../styles/openclaw-chat.css"), () => import("../styles/openclaw-launch.css"), () => import("../styles/live-voice.css"), () => import("../styles/voice-mode.css"));
 
 if (typeof document !== "undefined") {
   document.addEventListener("pointerdown", (event) => {
@@ -511,6 +511,8 @@ export type HomeProps = {
   onRetryPromptRewrite: () => void;
   /** The composer's live call, in a conversation. Absent where a call cannot start from here. */
   liveVoice?: LiveVoiceProps;
+  /** Voice mode for this conversation (the microphone beside Send and its orb), while a live local session is open. */
+  voice?: VoiceModeProps;
   onContinue: () => void;
   /** Rewind to before a user message, restoring its text and attachments to the composer. */
   onRewind: (target: RewindTarget, text: string, attachments?: readonly (string | TranscriptAttachment)[]) => void;
@@ -581,6 +583,21 @@ export type HomeProps = {
   bots?: readonly Pick<BotView, "id" | "handle" | "name" | "avatar">[];
   /** Opens a bot's chat; without it a bot's name is not a link. */
   onOpenBot?: (botId: string) => void;
+};
+
+/** What the composer needs of voice mode: whether it can run here, its phase and notice, and the two controls. */
+export type VoiceModeProps = {
+  available: boolean;
+  running: boolean;
+  phase: "off" | "starting" | "listening" | "hearing" | "thinking" | "preparing" | "speaking" | "error";
+  heard: string;
+  error: string;
+  muted: boolean;
+  saying: string;
+  reading: boolean;
+  onToggle: () => void;
+  onMute: () => void;
+  onOpenSettings: () => void;
 };
 
 /** The bot view's header: who the bot is and the toggle for its panel (Routines, Triggers, Tools, Memory and Settings).
@@ -2228,6 +2245,56 @@ function renderAttachments(props: HomeProps) {
   </ul>`;
 }
 
+function voicePhaseLabel(phase: NonNullable<HomeProps["voice"]>["phase"]): string {
+  switch (phase) {
+    case "starting": return "Connecting…";
+    case "listening": return "Listening";
+    case "hearing": return "Hearing you";
+    case "thinking": return "Working";
+    case "preparing": return "Preparing speech";
+    case "speaking": return "Speaking";
+    case "error": return "Voice error";
+    default: return "Voice mode";
+  }
+}
+
+/** The microphone beside Send when voice mode is off, and the orb, mute and phase when it runs. */
+function renderVoiceControls(props: HomeProps) {
+  const voice = props.voice;
+  if (!voice?.available) return nothing;
+  if (!voice.running) {
+    return html`<button type="button" class="agent-chat__input-btn voice-mic" aria-label="Turn voice mode on"
+      @click=${(event: Event) => { event.stopPropagation(); voice.onToggle(); }}>${icons.voiceMode}</button>`;
+  }
+  return html`<span class="voice-mode" data-phase=${voice.phase}>
+    <button type="button" class="agent-chat__input-btn voice-mute" aria-label=${voice.muted ? "Unmute microphone" : "Mute microphone"}
+      aria-pressed=${String(voice.muted)} @click=${(event: Event) => { event.stopPropagation(); voice.onMute(); }}>${voice.muted ? icons.micOff : icons.mic}</button>
+    <button type="button" class="voice-orb" data-phase=${voice.phase} data-saying=${voice.saying}
+      aria-label=${voice.reading ? "Stop speaking" : "Turn voice mode off"}
+      @click=${(event: Event) => { event.stopPropagation(); voice.onToggle(); }}>
+      <span class="voice-orb__halo" aria-hidden="true"></span><span class="voice-orb__core" aria-hidden="true"></span>
+    </button>
+    <span class="voice-phase" role="status" aria-live="polite">${voicePhaseLabel(voice.phase)}</span>
+  </span>`;
+}
+
+/** What voice mode heard (for a moment) or why it failed, above the composer; errors stay until retried or closed. */
+function renderVoiceNotice(props: HomeProps) {
+  const voice = props.voice;
+  if (!voice || (!voice.running && !voice.error)) return nothing;
+  if (voice.error) {
+    return html`<div class="chat-composer-neighbor-card voice-notice voice-notice--error" role="alert">
+      <span class="chat-composer-neighbor-card__icon" aria-hidden="true">${icons.alertTriangle}</span>
+      <span class="voice-notice__text">${voice.error}</span>
+      <button type="button" class="btn btn--sm" @click=${voice.onOpenSettings}>Voice settings</button>
+    </div>`;
+  }
+  if (!voice.heard) return nothing;
+  return html`<div class="voice-notice voice-notice--heard" role="status" aria-live="polite">
+    <span class="voice-notice__label">Heard</span><span class="voice-notice__text">${voice.heard}</span>
+  </div>`;
+}
+
 function renderComposer(props: HomeProps) {
   // Locked for the whole boot too: a prompt sent while pi is starting is rejected.
   const booting = props.opening || props.session?.status === "starting";
@@ -2273,6 +2340,7 @@ function renderComposer(props: HomeProps) {
       ${renderSavedNotice(props)}
       ${renderRewriteNotice(props.promptRewrite, { onUndo: props.onUndoPromptRewrite, onRetry: props.onRetryPromptRewrite })}
       ${renderFactorySendNotice(props)}
+      ${renderVoiceNotice(props)}
       ${props.session?.interrupted && !booting ? html`
         <div class="agent-chat__interrupted-recovery" role="status">
           <span class="agent-chat__run-status agent-chat__run-status--interrupted">
@@ -2310,6 +2378,7 @@ function renderComposer(props: HomeProps) {
               ${renderContextChip(props)}
               ${renderDictateButton(props.dictation, booting || props.sending || disconnected)}
               ${renderRewriteDraftButton(props.promptRewrite, { hasDraft: props.draft.trim() !== "", locked: booting || props.sending || disconnected, onRewrite: props.onRewritePrompt })}
+              ${renderVoiceControls(props)}
               ${renderComposerPrimaryAction(props, { showStop, canSend, hasContent, locked: booting || disconnected, disconnected })}
             </div>
           </div>

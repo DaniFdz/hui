@@ -180,6 +180,8 @@ import { createSettingsRoutes } from "./routes/settings.ts";
 import { createNotificationRoutes } from "./routes/notifications.ts";
 import { createExtensionRoutes } from "./routes/extensions.ts";
 import { createExtensionsService } from "./extensions/service.ts";
+import { createVoiceRoutes } from "./routes/voice.ts";
+import { SpeechService } from "./speech/speech-service.ts";
 import { createTerminalRoutes } from "./routes/terminals.ts";
 import { createBrowserRoutes } from "./routes/browser.ts";
 import { createScreenRoutes } from "./routes/screen.ts";
@@ -227,6 +229,9 @@ durableHost().configureGatewayExtensions(extensions);
 export const extensionRoutes = createExtensionRoutes({ extensions });
 export const updateRoutes = createUpdateRoutes();
 export const settingsRoutes = createSettingsRoutes({ writeSettings });
+/** Voice mode's speech service and its routes. */
+export const speech = new SpeechService();
+export const voiceRoutes = createVoiceRoutes({ speech, readRegistry });
 const usageReports = new UsageReports(readRegistry, scanUsage, createUsageScanCache({ file: join(CONFIG_DIR, "usage-cache.json"), store: DURABLE_DIR }));
 const durableUsage = async (conversationId: number) => durableHost().conversationUsage(conversationId as never);
 export const attachmentRoutes = createAttachmentRoutes({ session: async (id) => (await readRegistry()).find((record) => record.id === id), liveSessions });

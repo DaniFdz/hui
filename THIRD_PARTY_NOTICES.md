@@ -256,3 +256,59 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+## Voice mode: pi-roam-voice and pi-speech
+
+Voice mode's speech client and browser audio pipeline are adapted from
+[badlogic/pi-roam-voice](https://github.com/badlogic/pi-roam-voice) at version
+0.2.1 (MIT License, Copyright (c) 2026 Mario Zechner): its own-process speech
+server keeper (`server/speech/own-process.ts`), its voice-room bridge
+(`server/speech/transport.ts`), its spoken-answer prompt
+(`server/speech/voice-sessions.ts`), and its browser pipeline (speech text in
+`src/lib/voice-mode/speech-text.ts`, barge-in detector and resampler in
+`src/lib/voice-mode/barge-in.ts`, the voice chain in
+`src/lib/voice-mode/playback.ts` and the engine in `src/lib/voice-mode/engine.ts`),
+themselves ported from badlogic/pibot.
+
+MIT License, Copyright (c) 2026 Mario Zechner. Permission is hereby granted, free of
+charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without
+restriction, including without limitation the rights to use, copy, modify,
+merge, publish, distribute, sublicense, and/or sell copies of the Software, and
+to permit persons to whom the Software is furnished to do so, subject to the
+following conditions: The above copyright notice and this permission notice
+shall be included in all copies or substantial portions of the Software. THE
+SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+### Speech server and models HUI runs but does not ship
+
+- **pi-speech** (same repository, MIT). When the operator accepts the voices'
+  licence in Settings → Voice, HUI downloads the pinned executable for their
+  system from the `release` branch into `$XDG_CACHE_HOME/hui/pi-speech/bin`,
+  verifies its size and SHA-256, and runs it on 127.0.0.1. Its Rust crates and
+  notices are listed in that repository's `THIRD-PARTY-NOTICES.md` and
+  `licenses/rust-crates.txt`.
+- **Supertonic 3** by Supertone Inc. (BigScience Open RAIL-M License, taken
+  from https://huggingface.co/Supertone/supertonic-3 at commit
+  `3cadd1ee6394adea1bd021217a0e650ede09a323`). The model and its voices are free
+  to use commercially under the licence's paragraph 5 and Attachment A use
+  restrictions: no unlawful use, harm or exploitation, falsehoods meant to harm,
+  harassment, impersonation without consent, discrimination, automated decisions
+  about people's rights, medical advice or interpretation, law enforcement,
+  justice, immigration or asylum, and no publishing its speech without saying
+  that a machine made it. The licence text is at
+  https://github.com/badlogic/pi-roam-voice/blob/main/licenses/supertonic-3-OpenRAIL-M.txt
+- **Parakeet TDT 0.6B v3** by NVIDIA Corporation, licensed under CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/). The GGUF 8-bit
+  transcription is by handy-computer
+  (https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf, commit
+  `d8d8c32cb2017c57e5307767343e97870f8a7f53`), converted from NVIDIA's model
+  (commit `6d590f7`). NVIDIA does not endorse HUI.
+- **Silero VAD 6.3** (© 2020-present Silero Team, MIT), whose weights are inside
+  the `pi-speech` executable.

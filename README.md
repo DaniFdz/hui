@@ -31,6 +31,7 @@ offline reading only.
 <tr><td><b>Organized sessions</b></td><td>Grouped, searchable sessions with persistent drafts.</td></tr>
 <tr><td><b>Live agent work</b></td><td>Live transcripts, streaming status, tool activity and model controls.</td></tr>
 <tr><td><b>A gateway that keeps running</b></td><td>A local gateway that keeps running independently of the browser window.</td></tr>
+<tr><td><b>Voice mode</b></td><td>Talk to a session's agent: a local speech server on the CPU transcribes what you say and reads answers aloud.</td></tr>
 <tr><td><b>One place for settings</b></td><td>Appearance, skills, tools, models and workspace settings in one UI.</td></tr>
 <tr><td><b>Interactive widgets</b></td><td>Agents show live, sandboxed HTML/SVG widgets right in the chat, on your theme.</td></tr>
 <tr><td><b>A browser for your agents</b></td><td>A dedicated, headless-by-default browser agents can drive without touching your own browser, with a live preview of its page in the chat (Settings → Tools → Browser).</td></tr>
@@ -250,7 +251,7 @@ hui bot routine run <bot> <routine>
 hui bot routine remove <bot> <routine> [--json]
 ```
 
-See [Bots](docs/guide.md#bots) for their soul, their tools and skills, what they
+See [Voice mode](docs/guide.md#voice-mode) for talking to a session's agent, and [Bots](docs/guide.md#bots) for their soul, their tools and skills, what they
 remember, how routines and bot-to-bot messages work, calls with GPT-Live,
 [importing and exporting](docs/guide.md#importing-and-exporting) bots (Grok Bot,
 OpenClaw, Claude Code, Letta, character cards, CrewAI), and the exit codes of

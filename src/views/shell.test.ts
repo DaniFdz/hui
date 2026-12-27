@@ -358,6 +358,7 @@ test("settings navigation contains only the accepted regions, and the Factory pr
       "skills",
       "tools",
       "tool-catalog",
+      "voice",
       "memory",
       "automation",
       "security",
@@ -385,7 +386,7 @@ test("settings search is case-insensitive and also matches group names", () => {
   assert.deepEqual(filterSettingsPages("  MODEL  ").map((page) => page.id), ["models"]);
   assert.deepEqual(
     filterSettingsPages("agents & tools").map((page) => page.id),
-    ["factory", "sessions", "models", "plugins", "extensions", "skills", "tools", "tool-catalog", "memory", "automation"],
+    ["factory", "sessions", "models", "plugins", "extensions", "skills", "tools", "tool-catalog", "voice", "memory", "automation"],
   );
   assert.deepEqual(filterSettingsPages("does not exist"), []);
   assert.equal(filterSettingsPages("").length, SETTINGS_PAGES.length);

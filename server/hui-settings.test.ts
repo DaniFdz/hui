@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "vitest";
 
-import { readHuiSettingsAt, normalizeSettings, DEFAULT_SETTINGS } from "./hui-settings.ts";
+import { readHuiSettingsAt, normalizeSettings, normalizeVoice, DEFAULT_SETTINGS } from "./hui-settings.ts";
 
 test("reads normalized disabled skill preferences without touching PI settings", async () => {
   const directory = await mkdtemp(join(tmpdir(), "hui-settings-"));
@@ -186,6 +186,16 @@ test("factory node routes keep bounded node ids and route names, trimming names 
   assert.deepEqual(Object.keys(routes(many)), Array.from({ length: 64 }, (_, index) => `node-${index}`), "capped at 64 entries");
   const settings = normalizeSettings({ factory: { nodeRoutes: { plan: "planner" } } });
   assert.deepEqual(normalizeSettings(settings).factory.nodeRoutes, { plan: "planner" }, "round-trips");
+});
+
+test("voice preferences keep a known voice, language, speed and pause, and default anything else", () => {
+  assert.deepEqual(normalizeVoice(undefined), { voice: "", language: "", speed: 1.05, pause: 0.8 });
+  assert.deepEqual(normalizeVoice({ voice: "supertonic-F2", language: "de", speed: 1.25, pause: 1.2 }), { voice: "supertonic-F2", language: "de", speed: 1.25, pause: 1.2 });
+  for (const bad of [{ voice: "not a voice!", language: "Spanish", speed: 9, pause: 0 }, { voice: 4, language: 7, speed: "fast", pause: -1 }]) {
+    assert.deepEqual(normalizeVoice(bad), { voice: "", language: "", speed: 1.05, pause: 0.8 });
+  }
+  // A file written while VoiceStudio was there keeps loading: its old `voice` keys are not read.
+  assert.deepEqual(normalizeVoice({ sendNotesImmediately: true }), { voice: "", language: "", speed: 1.05, pause: 0.8 });
 });
 
 const fixtures: { input: unknown; expected: ReturnType<typeof normalizeSettings> }[] = JSON.parse(readFileSync(new URL("./hui-settings.fixture.json", import.meta.url), "utf8"));

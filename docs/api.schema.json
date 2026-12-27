@@ -16916,6 +16916,7 @@
         "models",
         "calls",
         "dictation",
+        "voice",
         "disabledSkills",
         "disabledPlugins",
         "labs",
@@ -17223,6 +17224,9 @@
         },
         "dictation": {
           "$ref": "#/$defs/DictationSettings"
+        },
+        "voice": {
+          "$ref": "#/$defs/VoiceSettings"
         },
         "disabledSkills": {
           "type": "array",
@@ -19441,6 +19445,47 @@
         }
       }
     },
+    "VoiceDownloadRequest": {
+      "type": "object",
+      "required": [
+        "acceptLicense"
+      ],
+      "properties": {
+        "acceptLicense": {
+          "type": "boolean",
+          "const": true
+        }
+      }
+    },
+    "VoiceError": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        }
+      }
+    },
+    "VoiceInfo": {
+      "type": "object",
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    },
     "VoiceLanguage": {
       "enum": [
         "en",
@@ -19544,6 +19589,181 @@
         "su",
         "yue"
       ]
+    },
+    "VoiceListenRequest": {
+      "type": "object",
+      "required": [
+        "session"
+      ],
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "silence": {
+          "type": "number"
+        },
+        "language": {
+          "type": "string"
+        }
+      }
+    },
+    "VoiceListenTicket": {
+      "type": "object",
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      }
+    },
+    "VoiceSettings": {
+      "type": "object",
+      "required": [
+        "voice",
+        "language",
+        "speed",
+        "pause"
+      ],
+      "properties": {
+        "voice": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "speed": {
+          "type": "number"
+        },
+        "pause": {
+          "type": "number"
+        }
+      }
+    },
+    "VoiceSpeakRequest": {
+      "type": "object",
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "voice": {
+          "type": "string"
+        },
+        "speed": {
+          "type": "number"
+        },
+        "language": {
+          "type": "string"
+        }
+      }
+    },
+    "VoiceState": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "unset"
+        },
+        {
+          "type": "string",
+          "const": "starting"
+        },
+        {
+          "type": "string",
+          "const": "downloading"
+        },
+        {
+          "type": "string",
+          "const": "ready"
+        },
+        {
+          "type": "string",
+          "const": "failed"
+        }
+      ]
+    },
+    "VoiceStatus": {
+      "type": "object",
+      "required": [
+        "where",
+        "state",
+        "done",
+        "total",
+        "error",
+        "licenseAccepted",
+        "voices",
+        "languages",
+        "defaultVoice",
+        "defaultLanguage",
+        "version"
+      ],
+      "properties": {
+        "where": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "local"
+            },
+            {
+              "type": "string",
+              "const": "external"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/VoiceState"
+        },
+        "done": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "licenseAccepted": {
+          "type": "boolean"
+        },
+        "voices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VoiceInfo"
+          }
+        },
+        "languages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VoiceInfo"
+          }
+        },
+        "defaultVoice": {
+          "type": "string"
+        },
+        "defaultLanguage": {
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
     },
     "VscodeAction": {
       "anyOf": [
@@ -21035,6 +21255,7 @@
       "SettingsError",
       "SettingsRequest",
       "SupervisorMode",
+      "VoiceSettings",
       "VscodeProviderPreference",
       "VscodeSettings"
     ],
@@ -21450,6 +21671,16 @@
       "CallStarted",
       "CallTaskResult",
       "CallsStatus"
+    ],
+    "voice": [
+      "VoiceDownloadRequest",
+      "VoiceError",
+      "VoiceInfo",
+      "VoiceListenRequest",
+      "VoiceListenTicket",
+      "VoiceSpeakRequest",
+      "VoiceState",
+      "VoiceStatus"
     ],
     "sessions-live": [
       "LiveSessionRequest",
@@ -23715,6 +23946,40 @@
       },
       "response": {
         "$ref": "#/$defs/UsageInvestigation"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/voice",
+      "response": {
+        "$ref": "#/$defs/VoiceStatus"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/voice/download",
+      "request": {
+        "$ref": "#/$defs/VoiceDownloadRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/VoiceStatus"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/voice/listen",
+      "request": {
+        "$ref": "#/$defs/VoiceListenRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/VoiceListenTicket"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/voice/remove",
+      "response": {
+        "$ref": "#/$defs/VoiceStatus"
       }
     },
     {

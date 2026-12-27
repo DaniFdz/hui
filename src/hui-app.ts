@@ -23,6 +23,7 @@ import { keyed } from "lit/directives/keyed.js";
 import { property, state } from "lit/decorators.js";
 import { HuiElement } from "./lit/hui-element.ts";
 import {
+  abortSession,
   createSession,
   createSessionGroup,
   reorderSessionGroups,
@@ -32,6 +33,7 @@ import {
   renameSession,
   resumeSession,
   sendRecoveryAction,
+  sendPrompt,
   subscribeSession,
   setSessionConnectors,
   updateSessionGroup,
@@ -66,6 +68,7 @@ import { LaunchController } from "./controllers/launch-controller.ts";
 import { SessionsController } from "./controllers/sessions-controller.ts";
 import { ConversationController } from "./controllers/conversation-controller.ts";
 import { ComposerController } from "./controllers/composer-controller.ts";
+import { VoiceModeController } from "./controllers/voice-mode-controller.ts";
 import { WorkLayoutController } from "./controllers/work-layout-controller.ts";
 import { BotsController } from "./controllers/bots-controller.ts";
 import { BotFactsController } from "./controllers/bot-facts-controller.ts";
@@ -304,6 +307,20 @@ export class HuiApp extends HuiElement {
     mentionable: () => this.mentionable(),
     editor: () => this.composerEditor,
     launching: () => this.launching,
+  });
+  private readonly voiceMode = new VoiceModeController({
+    host: this,
+    session: () => this.conversation.selected,
+    live: () => this.conversation.connection === "live",
+    transcript: () => this.conversation.transcript,
+    streaming: () => this.conversation.streaming,
+    busy: () => this.conversation.streaming || (this.conversation.selected !== undefined && this.conversation.selected.status !== "idle"),
+    settings: () => this.control.settings.voice,
+    sendUtterance: (text) => this.sendVoiceUtterance(text),
+    stopRun: () => this.stopVoiceRun(),
+    onLevel: (level) => this.setVoiceLevel(level),
+    // The event bubbles to the shell, so the request also works from a chat pane embedded in the split workspace.
+    onOpenVoiceSettings: () => { requestOpenSettings(this, { page: "voice" }); },
   });
   @state() private sessionOptions: SidebarSessionOptions = readSidebarSessionOptions();
   /** The `hui://` address a `?open=app` link offers the desktop app, until the banner is dismissed. */
@@ -1051,6 +1068,8 @@ export class HuiApp extends HuiElement {
   /** Lit cannot autofocus a field that appears on a later render, and typing
    * straight into a rename is the whole point of an inline field. */
   override updated(changed: PropertyValues) {
+    this.voiceMode.sync();
+    this.setVoiceLevel(this.voiceMode.level());
     this.flushPendingLaunch();
     this.syncLiveClock();
     // A render can redraw the sidebar or main beneath an open phone drawer without the drawer's own state changing
@@ -3705,6 +3724,42 @@ export class HuiApp extends HuiElement {
     this.navigate({ kind: "settings", page });
   };
 
+  /** The orb's loudness is a CSS variable on the element, never a render input: a frame's level must not redraw the chat. */
+  private setVoiceLevel(level: number): void {
+    const orb = this.renderRoot.querySelector?.<HTMLElement>(".voice-orb");
+    if (orb) orb.style.setProperty("--voice-level", Math.min(1, Math.max(0, level)).toFixed(2));
+  }
+
+  /** Stops the open conversation's run for voice mode (talking over the agent, or before a new utterance). */
+  private stopVoiceRun = async (): Promise<void> => {
+    const session = this.conversation.selected;
+    if (!session || this.conversation.connection !== "live") return;
+    if (!this.conversation.streaming && session.status === "idle") return;
+    try {
+      await abortSession(session.id);
+    } catch {
+      // The run may have finished on its own while the abort was on its way.
+    }
+    const deadline = Date.now() + 4_000;
+    while (Date.now() < deadline) {
+      const current = this.conversation.selected;
+      if (!current || current.id !== session.id) return;
+      if (!this.conversation.streaming && current.status === "idle") return;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  };
+
+  /** Sends one spoken utterance as the operator's message: talking over the agent stops its run first. */
+  private sendVoiceUtterance = async (text: string): Promise<boolean> => {
+    const session = this.conversation.selected;
+    if (!session || this.conversation.connection !== "live") return false;
+    if (this.conversation.streaming || session.status !== "idle") await this.stopVoiceRun();
+    const current = this.conversation.selected;
+    if (!current || current.id !== session.id || this.conversation.connection !== "live") return false;
+    await sendPrompt(session.id, text);
+    return true;
+  };
+
   private selectSettingsPage = (page: SettingsPage) => {
     // Removed settings regions still exist in the measured inventory, but are
     // intentionally unreachable in HUI's direct route state.
@@ -4265,6 +4320,7 @@ export class HuiApp extends HuiElement {
       note: this.launchNote,
       noteLevel: this.launchNoteLevel,
       connectionNote: this.conversation.connectionNote,
+      voice: this.voiceMode.props(),
       savedCopy: this.conversation.savedCopy,
       onForgetSaved: () => void this.conversation.forgetSaved(),
       onLaunch: this.requestLaunch,

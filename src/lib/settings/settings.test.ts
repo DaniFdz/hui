@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "vitest";
 
-import { DEFAULT_SETTINGS, normalizeBranchPrefix, normalizeCalls, normalizeSettings } from "./settings.ts";
+import { DEFAULT_SETTINGS, normalizeBranchPrefix, normalizeCalls, normalizeSettings, normalizeVoice } from "./settings.ts";
 
 test("round-trips a complete file", () => {
   assert.deepEqual(
@@ -179,9 +179,18 @@ test("normalizes a safe worktree branch prefix", () => {
   }
 });
 
+test("voice mode keeps a known voice, language, speed and pause, and defaults anything else", () => {
+  assert.deepEqual(normalizeVoice(undefined), { voice: "", language: "", speed: 1.05, pause: 0.8 });
+  assert.deepEqual(normalizeVoice({ voice: "supertonic-F2", language: "de", speed: 1.25, pause: 1.2 }), { voice: "supertonic-F2", language: "de", speed: 1.25, pause: 1.2 });
+  for (const bad of [{ voice: "not a voice!", language: "Spanish", speed: 9, pause: 0 }, { voice: 4, language: 7, speed: "fast", pause: -1 }]) {
+    assert.deepEqual(normalizeVoice(bad), { voice: "", language: "", speed: 1.05, pause: 0.8 });
+  }
+  assert.deepEqual(normalizeVoice({ speed: 1.234, pause: 0.999 }), { voice: "", language: "", speed: 1.23, pause: 1 });
+});
+
 test("settings saved while HUI had VoiceStudio load, and the next save leaves its fields out", () => {
   const older = normalizeSettings({ profileName: "Dani", voice: { sendNotesImmediately: true }, calls: { engine: "voicestudio", voice: "sol" } });
-  assert.equal("voice" in older, false, "the voice-notes switch is gone");
+  assert.deepEqual(older.voice, DEFAULT_SETTINGS.voice, "the voice-notes switch is gone; the voice preferences are defaults");
   assert.deepEqual(older.calls, { voice: "sol" }, "the engine is gone; the default call voice stays");
   assert.equal(older.profileName, "Dani");
   assert.doesNotMatch(JSON.stringify(older), /sendNotesImmediately|engine|voicestudio/u, "what the gateway writes back");

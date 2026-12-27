@@ -7,7 +7,17 @@ import type { Director, Target } from "./record.ts";
 import { tourScene } from "./tour-scene.ts";
 
 /** `providerUrl`: the scripted model's server, which also serves the demo's pages and the Datadog graph. */
-export type SceneContext = { director: Director; api: (method: string, path: string, body?: unknown) => Promise<Record<string, any>>; providerUrl: string };
+export type SceneContext = {
+  director: Director;
+  api: (method: string, path: string, body?: unknown) => Promise<Record<string, any>>;
+  providerUrl: string;
+  /** The demo speech server, when a scene records speech: `speak` returns a WAV file's path. */
+  speech?: { speak(text: string, options?: { voice?: string; speed?: number }): Promise<string> };
+  /** The fake microphone's prepared audio (the utterance after a short lead of silence), for scenes with `microphone`. */
+  fakeMic?: string;
+  /** Files a scene's setup prepared for its run, such as an answer's sentences by their text. */
+  sounds: Record<string, string>;
+};
 export type Scene = {
   name: string;
   /** The chapter tag under the window. */
@@ -23,6 +33,8 @@ export type Scene = {
   vscode?: boolean;
   /** localStorage entries HUI loads with, such as view preferences. */
   storage?: Record<string, string>;
+  /** Spoken into the browser's fake microphone when voice mode starts; synthesized once per recording. */
+  microphone?: { text: string; voice: string };
   /** What the narrator says, by key: `director.say(key)` speaks a line during the clip (with --voice). */
   narration?: Record<string, string>;
   /** Runs before recording starts. */
@@ -1836,6 +1848,61 @@ export const scenes: Scene[] = [
       await d.pause(3_000);
       await d.caption();
       await d.zoom();
+    },
+  },
+  {
+    name: "voice",
+    chapter: "Voice mode",
+    viewport: [1280, 720],
+    path: "/sessions/demo-1",
+    ready: { contains: "Add Apple Pay to checkout" },
+    microphone: { text: "What's blocking the Apple Pay release?", voice: "supertonic-M1" },
+    narration: {
+      intro: "Voice mode lets you talk to your session's agent. Tap the microphone beside Send, and ask your question.",
+      after: "What you said became your message, and the answer was read aloud by a voice that runs on this machine.",
+      settings: "Settings, Voice, chooses the voice, language and speed. The speech server downloads once, and what you say never leaves this machine.",
+    },
+    async setup({ speech, sounds }) {
+      if (!speech) throw new Error("The voice scene needs the demo speech server (pi-speech's models in HUI's cache).");
+      // The answer provider.ts streams for the spoken question, in the default voice and speed HUI uses.
+      for (const sentence of [
+        "The Apple Pay fix is ready.",
+        "The payment sheet passed its tests, and the change is waiting for your review.",
+      ]) sounds[sentence] = await speech.speak(sentence, { voice: "supertonic-F1", speed: 1.05 });
+    },
+    async run({ director: d, fakeMic, sounds }) {
+      await d.caption("Talk to your agent by voice");
+      await d.say("intro");
+      await d.move({ label: "Turn voice mode on" });
+      await d.quiet();
+      await d.click({ label: "Turn voice mode on" });
+      // Chrome's fake microphone starts playing when getUserMedia opens it, a moment after the press.
+      if (fakeMic) d.addAudio(fakeMic, d.clock() - 0.25);
+      await d.move({ x: 640, y: 280 });
+      await d.waitFor({ css: ".voice-orb" });
+      await d.caption("Your words become a message");
+      await d.waitFor({ css: ".voice-phase", text: "Hearing you" }, 10_000);
+      await d.waitFor({ css: "[data-testid='transcript']", contains: "blocking the Apple Pay" }, 15_000);
+      d.watchVoice((saying) => sounds[saying]);
+      await d.waitFor({ css: ".voice-orb[data-phase='speaking']" }, 20_000);
+      await d.caption("The answer is read aloud");
+      await d.waitFor({ css: ".voice-orb[data-phase='listening']" }, 40_000);
+      d.stopVoiceWatch();
+      await d.pause(500);
+      await d.say("after");
+      await d.caption("Tap the orb to turn voice mode off");
+      await d.click({ css: ".voice-orb" });
+      await d.waitFor({ label: "Turn voice mode on" });
+      await d.caption("Choose the voice in Settings → Voice");
+      await d.click({ css: "a", text: "Settings" });
+      await d.waitFor({ css: "[data-testid='settings-page-title']", text: "Appearance" });
+      await d.click({ css: "[data-testid='settings-page-link']", text: "Voice" });
+      await d.waitFor({ css: "[data-testid='settings-page-title']", text: "Voice" });
+      await d.waitFor({ css: ".voice-settings" });
+      await d.waitFor({ css: ".voice-settings__state", text: "Running" }, 10_000);
+      await d.say("settings");
+      await d.pause(1_600);
+      await d.caption();
     },
   },
   chiefsScene,

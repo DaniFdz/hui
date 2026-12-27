@@ -1193,6 +1193,12 @@ voice of a bot without one of its own ([GPT-Live calls](#gpt-live-calls)).
 Anything else normalizes to the default, `{ "voice": "cove" }`. A file saved while
 HUI also had VoiceStudio may hold `calls.engine` and `voice.sendNotesImmediately`:
 neither is read, and the next `PUT` leaves them out.
+The `voice` block holds the operator's [voice mode](#voice-mode) preferences:
+`voice` (a voice id from the speech service, `""` follows its default), `language`
+(a language code, `""` follows its default), `speed` (0.5–2, default 1.05) and
+`pause` (0.3–2 seconds before an utterance is sent, default 0.8). Invalid values
+normalize to the defaults.
+
 
 It also includes `dictation: { provider, model, language, command }`: which provider a
 recording goes to (`auto`, or one of PI's provider ids), the model (`""` for `whisper-1`), the language
@@ -8537,6 +8543,85 @@ afterwards.
 draws the same card. No summary is written (`summaryUnavailable: true`), because a
 conversation's own model answers its own turns and the card keeps what was said. A call where
 nothing was said leaves no record.
+
+## Voice mode
+
+Voice mode lets the operator talk to a session's agent: the browser streams the
+microphone to the gateway, each finished utterance is sent as the operator's
+message, and new assistant answers are read aloud sentence by sentence. It uses
+badlogic/pi-roam-voice's `pi-speech` server (MIT): speech to text with Silero VAD
+and Parakeet TDT 0.6B v3 (CC BY 4.0), text to speech with Supertonic 3 (OpenRAIL-M),
+on the CPU. The gateway owns the speech server and its token; the browser never
+sees the token. The payloads are in `server/api/voice.ts`:
+
+```ts
+type VoiceInfo = { id: string; name: string };
+type VoiceState = "unset" | "starting" | "downloading" | "ready" | "failed";
+type VoiceStatus = {
+  where: "local" | "external";            // external: HUI_SPEECH_URL points at a server elsewhere
+  state: VoiceState;
+  done: number; total: number;             // bytes while downloading
+  error: string | null;
+  licenseAccepted: boolean;
+  voices: VoiceInfo[]; languages: VoiceInfo[];
+  defaultVoice: string; defaultLanguage: string;
+  version: string | null;
+};
+type VoiceDownloadRequest = { acceptLicense: true };
+type VoiceSpeakRequest = { text: string; voice?: string; speed?: number; language?: string };
+type VoiceListenRequest = { session: string; silence?: number; language?: string };
+type VoiceListenTicket = { path: string };
+type VoiceError = { error: string; code?: string };
+```
+
+### `GET /__hui/voice`
+
+Returns `VoiceStatus`: this machine's speech server state and its voices and
+languages once ready, or the state of the external server configured with
+`HUI_SPEECH_URL` (and `HUI_SPEECH_TOKEN`). `unset` means the voices' licence has
+not been accepted here; `failed` carries `error`.
+
+### `POST /__hui/voice/download`
+
+Request `VoiceDownloadRequest`. Records the voices' licence acceptance, starts
+fetching the pinned `pi-speech` executable for this system (size and SHA-256
+checked) and its 1.1 GB of models into HUI's cache folder, and returns
+`VoiceStatus`. 400 without `{ "acceptLicense": true }`; 409 when the speech server
+runs elsewhere.
+
+### `POST /__hui/voice/remove`
+
+Stops this machine's speech server, deletes the downloaded models and forgets
+the licence acceptance; returns `VoiceStatus`. 409 when the speech server runs
+elsewhere.
+
+### `POST /__hui/voice/listen`
+
+Request `VoiceListenRequest`. Checks that the session exists, is not on a remote
+worker and that the speech service is ready (409 with a message for the operator
+when it is not), and returns a `VoiceListenTicket` whose `path` is a single-use,
+15-second WebSocket path `/__hui/voice/listen?ticket=…`. The socket bridges the
+browser's 16 kHz mono PCM16 microphone frames to the speech service's `/listen`;
+JSON text messages pass through in both directions (`reset`, `vad` from the
+browser; `speech_start`, `speech_end`, `final { text, ms }`, `vad` and `error`
+from the server). While the socket is open, the session's voice mode is on and
+its next Durable prompt carries the `hui_voice` section asking for short plain
+spoken answers; closing the socket turns it off.
+
+**Speak.** `POST /__hui/voice/speak` takes `VoiceSpeakRequest` (text at most
+2,000 characters; `voice` and `language` from the service's catalog; `speed`
+0.5–2) and answers `audio/wav` (mono PCM16, 44.1 kHz) synthesized by the speech
+service. The bytes are not a JSON payload; failures return `VoiceError` (400
+invalid input, 409 not set up, 503 not ready, 502 speech service failure).
+
+**The speech server.** On this machine `pi-speech` runs as a child of the
+gateway, on `127.0.0.1` with a free port and a token made at each start; it
+restarts if it dies and exits with the gateway. Models load only while voice
+mode is in use (and ten minutes after). The executable comes from
+badlogic/pi-roam-voice's pinned release commit (`bin/pi-speech-<system>-<arch>`),
+each checked against its size and SHA-256; `HUI_SPEECH_BIN` may name a local
+file instead. `HUI_SPEECH_URL`/`HUI_SPEECH_TOKEN` use a `pi-speech` running
+elsewhere: HUI then starts no local process and downloads nothing.
 
 ## Constraints
 

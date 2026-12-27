@@ -34,7 +34,7 @@ test("Settings → Models → Calls has no engine to choose, and Integrations no
   assert.match(calls, /title: "ChatGPT login"/u, "the login row is the row the page labels ChatGPT login");
   assert.match(calls, /GPT-Live's audio goes to OpenAI under your ChatGPT account/u, "where call audio goes stays said");
   const settings = read("../../views/settings.ts");
-  assert.doesNotMatch(settings, /VoiceStudio|settings-voice|hui-voice-settings|onChangeVoice/u);
+  assert.doesNotMatch(settings, /VoiceStudio/u, "calls have no VoiceStudio settings; voice mode's section is Settings → Voice (hu-voice-settings)");
   const integrations = settings.slice(settings.indexOf("function renderIntegrationsPage("), settings.indexOf("function renderToolsPage("));
   assert.deepEqual([...integrations.matchAll(/<hui-([a-z]+)-settings>/gu)].map((match) => match[1]), ["jira", "github", "datadog"]);
   assert.equal(existsSync(new URL("./settings-voice.ts", import.meta.url)), false);

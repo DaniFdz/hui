@@ -833,6 +833,7 @@ export class SettingsController implements ReactiveController {
       onChangeSessions: (sessions) => void this.save({ sessions }),
       onChangeCalls: (calls) => void this.save({ calls }),
       onChangeDictation: (dictation) => this.save({ dictation }),
+      onChangeVoice: (voice) => void this.save({ voice }),
       onChangePower: (power) => void this.save({ power }).then(() => this.refreshPower()),
       onSetLidAwake: this.setLidAwake,
       onImportTheme: this.importTheme,

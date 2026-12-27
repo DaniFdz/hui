@@ -33,6 +33,7 @@ import * as watchers from "./watchers.ts";
 import * as vscode from "./vscode.ts";
 import * as calls from "./calls.ts";
 import * as sessionsLive from "./sessions-live.ts";
+import * as voice from "./voice.ts";
 import * as diagnostics from "./diagnostics.ts";
 import * as localPaths from "./local-paths.ts";
 import * as localProviders from "./local-providers.ts";
@@ -55,7 +56,7 @@ export type RouteSchema = {
   events?: TSchema;
 };
 
-export const apiAreas = { "api-schema": apiSchema, app, power, host, github, datadog, jira, connectors, settings, pi, providers, "local-providers": localProviders, "model-metrics": modelMetrics, tools, sessions, "session-events": sessionEvents, automation, updates, workers, terminals, files, diff, browser, bots, "bot-triggers": botTriggers, "task-suggestions": taskSuggestions, artifacts, worktrees, watchers, "bot-templates": botTemplates, vscode, calls, "sessions-live": sessionsLive, diagnostics, "local-paths": localPaths, themes, staff, extensions, notifications, transcriptions, screen, prompt, coordination, factory, attention };
+export const apiAreas = { "api-schema": apiSchema, app, power, host, github, datadog, jira, connectors, settings, pi, providers, "local-providers": localProviders, "model-metrics": modelMetrics, tools, sessions, "session-events": sessionEvents, automation, updates, workers, terminals, files, diff, browser, bots, "bot-triggers": botTriggers, "task-suggestions": taskSuggestions, artifacts, worktrees, watchers, "bot-templates": botTemplates, vscode, calls, voice, "sessions-live": sessionsLive, diagnostics, "local-paths": localPaths, themes, staff, extensions, notifications, transcriptions, screen, prompt, coordination, factory, attention };
 
 export function buildApiSchema(version: string) {
   const definitions = new Map<string, unknown>();

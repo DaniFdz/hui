@@ -105,3 +105,11 @@ export const CONNECTORS_FILE = join(CONFIG_DIR, "connectors.json");
 export const CONNECTORS_SECRETS_FILE = join(CONFIG_DIR, "connectors-secrets.json");
 export const CONNECTORS_AUTH_FILE = join(CONFIG_DIR, "connectors-auth.json");
 
+/** HUI's cache directory, following XDG: downloads that can be fetched again. */
+export const CACHE_DIR = process.env["HUI_CACHE_DIR"]
+  || (process.env["XDG_CACHE_HOME"] ? join(process.env["XDG_CACHE_HOME"], "hui") : join(homedir(), ".cache", "hui"));
+
+/** Voice mode's speech server and its models: the executable HUI runs on this machine, the downloaded model files,
+ * and the record that the voices' licence was accepted for them. */
+export const SPEECH_DIR = join(CACHE_DIR, "pi-speech");
+export const SPEECH_ACCEPTED_FILE = join(SPEECH_DIR, "accepted.json");

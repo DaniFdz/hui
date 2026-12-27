@@ -52,6 +52,7 @@ import "../components/settings/vscode.ts";
 import "../components/settings/jira.ts";
 import "../components/settings/calls.ts";
 import "../components/settings/dictation.ts";
+import "../components/settings/voice.ts";
 import "../components/settings/github.ts";
 import "../components/settings/datadog.ts";
 import "../components/settings/providers.ts";
@@ -152,6 +153,7 @@ export type SettingsProps = AutomationProps & {
   onSaveSubagentRoute: (route: Settings["models"]["routes"][number], originalName?: string) => Promise<boolean>;
   onChangeCalls: (next: Settings["calls"]) => void;
   onChangeDictation: (next: Settings["dictation"]) => Promise<unknown> | void;
+  onChangeVoice: (next: Settings["voice"]) => void;
   onChangePower: (next: Settings["power"]) => void;
   onSetLidAwake: (on: boolean) => void;
   onImportTheme: (url: string) => void;
@@ -1522,7 +1524,7 @@ function renderSecurityPage(props: SettingsProps) {
     }) : nothing}`;
 }
 
-const SETTINGS_SUMMARIES: Record<Exclude<SettingsPage, "appearance" | "notifications" | "skills" | "tools" | "tool-catalog" | "models" | "sessions" | "automation" | "security" | "worktrees" | "workers" | "extensions" | "factory">, string> = {
+const SETTINGS_SUMMARIES: Record<Exclude<SettingsPage, "appearance" | "notifications" | "skills" | "tools" | "tool-catalog" | "models" | "sessions" | "automation" | "security" | "worktrees" | "workers" | "extensions" | "factory" | "voice">, string> = {
   connection: "HUI server, local PI runtime, reconnect behaviour and health.",
   integrations: "Connections to external services such as Jira and GitHub.",
   plugins: "Packages, extensions, permissions and provider adapters.",
@@ -1570,6 +1572,7 @@ function renderSettingsPageBody(props: SettingsProps) {
     case "plugins": return renderPluginsPage(props);
     case "extensions": return html`${renderSettingsIntro(SETTINGS_COPY.intros.extensions)}<hui-extensions-settings .panelAvailable=${props.canOpenExtensionPanel}></hui-extensions-settings>`;
     case "memory": return renderMemoryPage(props);
+    case "voice": return html`${renderSettingsIntro(SETTINGS_COPY.intros.voice)}<hui-voice-settings .voice=${props.settings.voice} .onChangeVoice=${props.onChangeVoice}></hui-voice-settings>`;
     case "automation": return renderAutomationPage(props);
     case "diagnostics": return renderDiagnosticsPage(props);
     case "security": return renderSecurityPage(props);

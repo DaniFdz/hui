@@ -1726,6 +1726,34 @@ helper and the summary use the bot's utility model like any other request. The
 ChatGPT credential stays in the gateway. HUI stores no audio: what stays is each
 call's card (its summary and transcript) in the bot's chat.
 
+## Voice mode
+
+Talk to a session's agent from the microphone beside Send. The first time, open
+**Settings → Voice**: it shows the speech service's state and, before the voices'
+licence is accepted, **Accept and download 1.1 GB**. That downloads HUI's speech
+server and its speech-to-text and text-to-speech models once into HUI's cache;
+afterwards the service shows **Running**, with its voices and languages.
+Everything runs on this machine's CPU (no GPU), and what you say is transcribed
+here and never leaves the machine. **Remove downloaded models** stops the
+service and deletes the models again; the next tap asks for the licence again.
+
+Tap the microphone and speak. Each pause (the **Pause before sending** setting)
+sends what you said as your message, and the agent's new answers are read aloud
+sentence by sentence in the voice, language and speed you chose. While voice
+mode is on, the agent is asked to answer in short spoken sentences and to
+announce tools before using them. Talking over an answer stops the reading;
+saying "stop", "be quiet" or "never mind" stops the agent too. Tap the orb to
+stop reading the current answer; tap it again to turn voice mode off. The small
+microphone button beside it mutes your microphone while keeping voice mode on.
+
+Voice mode is for sessions on this machine, not remote workers, and it runs in
+the web app. For a Pi on a small machine, you can point HUI at a `pi-speech`
+server running elsewhere with `HUI_SPEECH_URL` and `HUI_SPEECH_TOKEN`; no local
+process or download is used then. The voices are Supertonic 3 (OpenRAIL-M) and
+the recognizer is Parakeet (CC BY 4.0); see
+[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) for their licences and use
+restrictions.
+
 ## The Work pane
 
 The Work pane to the right of a conversation holds its terminals, browser view,

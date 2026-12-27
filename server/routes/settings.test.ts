@@ -57,6 +57,7 @@ type OriginalSettings = {
   };
 
   calls: { voice: GptLiveVoice };
+  voice: { voice: string; language: string; speed: number; pause: number };
 
   dictation: { provider: string; model: string; language: string; command: string };
 

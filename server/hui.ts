@@ -26,6 +26,7 @@ import { VSCODE_ENTER_PATH } from "./vscode/contract.ts";
 import { attachBrowserTransport } from "./browser/transport.ts";
 import { attachScreenTransport } from "./screen/transport.ts";
 import { EXTENSION_ASSET_ROUTE, serveExtensionAsset } from "./extensions/assets.ts";
+import { attachVoiceTransport } from "./speech/transport.ts";
 import type { EventEmitter } from "node:events";
 import { liveSessions } from "./sessions/live-sessions.ts";
 import { diagnosticPath, recordDiagnosticEvent } from "./observability.ts";
@@ -84,6 +85,7 @@ import {
   screenRoutes,
   settingsRoutes,
   staffRoutes,
+  speech,
   taskSuggestionRoutes,
   artifactRoutes,
   terminalRoutes,
@@ -94,6 +96,7 @@ import {
   vscodeRoutes,
   watcherRoutes,
   workerRoutes,
+  voiceRoutes,
   worktreeRoutes,
 } from "./services.ts";
 
@@ -420,6 +423,8 @@ async function handleRequest(
 
   if (answered(response, path, await settingsRoutes.handle(routed))) return;
 
+  if (answered(response, path, await voiceRoutes.handle(routed))) return;
+
   if (answered(response, path, await piRoutes.handle(routed))) return;
 
   // Gateway extensions (`routes/extensions.ts`): a path-confined namespace, so it cannot shadow any HUI route above.
@@ -559,10 +564,11 @@ export function attachLiveStreams(server: EventEmitter, allowedHosts?: ReadonlyS
   const detachBrowser = attachBrowserTransport(server, managedBrowser, allowedHosts);
   const detachScreen = attachScreenTransport(server, screenManager, allowedHosts);
   const detachVscode = attachVscodeTransport(server, vscode, allowedHosts);
+  const detachVoice = attachVoiceTransport(server, speech, allowedHosts);
   const detachSessions = attachSessionTransport(server, async (id, send, view) => {
     const record = (await readRegistry()).find((session) => session.id === id);
     if (!record) return undefined;
     return liveSessions.ensure(record) ? watchSessionEvents(id, send, liveSessions, view) : undefined;
   }, allowedHosts);
-  return () => { detachBrowser(); detachScreen(); screenManager.shutdown(); detachVscode(); detachSessions(); };
+  return () => { detachBrowser(); detachScreen(); screenManager.shutdown(); detachVscode(); detachVoice(); detachSessions(); };
 }

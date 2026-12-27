@@ -1088,6 +1088,15 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "SET-111",
+    title: "Set up voice mode and choose its voice",
+    behaviour: "Settings → Voice lists the speech service's state: before the voices' licence is accepted it reads Not set up, shows the Supertonic 3 OpenRAIL-M restrictions and offers Accept and download 1.1 GB; once ready it shows Running with its version, voices and languages and Remove downloaded models. The voice, language, speed and pause pickers save in settings.json and survive a reload; Play voice is disabled until the service is ready. With the service not set up, the microphone beside Send in a session reads Turn voice mode on, and tapping it shows the setup notice whose Voice settings button opens Settings → Voice.",
+    spec: ["SPEC.md#voice-mode-talks-to-a-sessions-agent-2026-12-27", "docs/api.md#get-__huivoice"],
+    surfaces: ["settings-page:voice", "setting:voice.voice", "setting:voice.language", "setting:voice.speed", "setting:voice.pause", "route:GET /__hui/voice", "route:POST /__hui/voice/download", "route:POST /__hui/voice/remove", "route:POST /__hui/voice/listen", "route:POST /__hui/voice/speak"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;
