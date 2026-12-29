@@ -1,9 +1,10 @@
 /** The conversation's one Browser view: Browser in the + menu opens it before the agent has browsed, it says so and
  * that it is view only, and once the agent browses the chat's own preview card shows that same tab, live and headless,
- * with its address and the last thing the agent did (WORK-039). */
+ * with its address and the last thing the agent did; the view fills its pane edge to edge, maximized included
+ * (WORK-039). */
 import { expect } from "e2e";
 import { test } from "../../fixtures/hui.ts";
-import { backToChat, hideWork, openWork, reopenWork } from "./work-views.ts";
+import { backToChat, hideWork, maximizeWork, openWork, reopenWork } from "./work-views.ts";
 
 test("the browser view says no page is open before the agent browses, then shows the agent's headless tab from its preview card", { tags: ["WORK-039"], platforms: ["web"] }, async ({ screen, hui }) => {
   const repository = await hui.repository();
@@ -32,6 +33,26 @@ test("the browser view says no page is open before the agent browses, then shows
   await expect(pane.getByText(/^http:\/\/127\.0\.0\.1:\d+\/browser-fixture$/u)).toBeVisible();
   await expect(pane.getByText("Took a screenshot")).toBeVisible();
   await expect(pane.getByText("View only · the agent controls this browser")).toHaveCount(0);
+
+  // The card fills its pane edge to edge instead of sitting as a capped card inside it, and Maximize Work pane
+  // grows that same card to the screen without pushing the live page outside it.
+  const card = pane.getByTestId("browser-view-card");
+  await expect(card).toBeVisible();
+  const cardFillsPane = async () => {
+    const [paneBox, cardBox] = [await pane.boundingBox(), await card.boundingBox()];
+    if (!paneBox || !cardBox) return false;
+    return cardBox.x >= paneBox.x - 1
+      && cardBox.x + cardBox.width <= paneBox.x + paneBox.width + 1
+      && cardBox.width >= paneBox.width - 2;
+  };
+  await expect.poll(cardFillsPane).toBe(true);
+  await maximizeWork(screen);
+  await expect.poll(cardFillsPane).toBe(true);
+  const page = pane.getByRole("img", { name: /^Live view of/u });
+  const [pageBox, cardBox] = [await page.boundingBox(), await card.boundingBox()];
+  if (!pageBox || !cardBox) throw new Error("the browser view has no box");
+  expect(pageBox.x).toBeGreaterThanOrEqual(cardBox.x);
+  expect(pageBox.x + pageBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width + 1);
 
   // The chat's preview card opens that same view, expanding the pane it is hidden in without adding a second one.
   await hideWork(screen);

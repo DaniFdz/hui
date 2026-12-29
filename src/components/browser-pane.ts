@@ -1,12 +1,12 @@
 /**
  * The browser Work view: the larger live view of one session's agent browser, inside a Work pane tab. The shared
- * computer-use card (`components/computer-use.ts`) fills the pane, sized so the whole card fits it. Streaming, tabs
- * and pointer marks come from the shared browser view controller; this element measures its stage and stops
- * streaming while the view is hidden. It watches, and while a tab waits for its operator it is also where they drive
- * it: their pointer, wheel and keys go to the page itself, a paste and Cmd/Ctrl+C/V use this device's clipboard, and
- * Continue ends the wait. With no wait holding the tab, the card offers to take it,
- * which stops the agent's run and leaves the tab open for the operator. The Work pane owns the tab, its caption and
- * closing (`views/work/browser.ts`).
+ * computer-use card (`components/computer-use.ts`) fills the pane edge to edge, its live page fitted to the room the
+ * card leaves (`styles/browser-pane.css`). Streaming, tabs and pointer marks come from the shared browser view
+ * controller; this element stops streaming while the view is hidden. It watches, and while a tab waits for its
+ * operator it is also where they drive it: their pointer, wheel and keys go to the page itself, a paste and
+ * Cmd/Ctrl+C/V use this device's clipboard, and Continue ends the wait. With no wait holding the tab, the card offers
+ * to take it, which stops the agent's run and leaves the tab open for the operator. The Work pane owns the tab, its
+ * caption and closing (`views/work/browser.ts`).
  */
 import { html, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -15,9 +15,9 @@ import { connectBrowserView } from "../api/browser.ts";
 import type { BrowserHandoff, BrowserViewControl } from "../api/schema/browser.ts";
 import { BrowserViewController } from "../controllers/browser-view-controller.ts";
 import {
-  browserStepIcon, browserTabOptions, browserViewBadge, browserViewEmptyMessage, browserViewStatus, COMPUTER_USE_CHROME_HEIGHT,
-  COMPUTER_USE_PICKER_HEIGHT, drivingActivity, drivingLabel, fitComputerUseCard, frameRatio, handoffNotice, insertableText,
-  operatorDriving, operatorKey, operatorPoint, takeoverAvailable, touchMoved, touchWheel, type Size,
+  browserStepIcon, browserTabOptions, browserViewBadge, browserViewEmptyMessage, browserViewStatus, drivingActivity,
+  drivingLabel, frameRatio, handoffNotice, insertableText, operatorDriving, operatorKey, operatorPoint, takeoverAvailable,
+  touchMoved, touchWheel,
 } from "../lib/browser-view.ts";
 import { renderPicker } from "../views/settings-picker.ts";
 import {
@@ -41,7 +41,6 @@ export class BrowserPane extends HuiElement {
   @property({ type: Boolean }) enabled = true;
   /** The conversation's model, named in the card's head when it is known. */
   @property({ attribute: false }) model: ComputerUseModel | undefined;
-  @state() private box: Size | undefined;
   @state() private now = Date.now();
   private moveFrame: number | undefined;
   private pendingMove: (() => void) | undefined;
@@ -72,7 +71,6 @@ export class BrowserPane extends HuiElement {
   private secondaryGesture = false;
   private pendingPrimary: { pointerId: number; at: { clientX: number; clientY: number }; detail: number } | undefined;
   private clock: ReturnType<typeof setInterval> | undefined;
-  private resizeObserver: ResizeObserver | undefined;
 
   constructor() {
     super();
@@ -107,34 +105,11 @@ export class BrowserPane extends HuiElement {
       this.browser.clipboard = undefined;
       void this.writeClipboard(clipboard.text);
     }
-    const stage = this.querySelector<HTMLElement>(".hui-browser-stage");
-    if (!stage) return;
-    // Seed the first measurement synchronously: a ResizeObserver's first callback lands a frame later, and until
-    // then the card would be laid out at the stage's full width and clipped.
-    if (!this.box) this.measure(stage);
-    if (this.resizeObserver || typeof ResizeObserver !== "function") return;
-    this.resizeObserver = new ResizeObserver(() => this.measure(stage));
-    this.resizeObserver.observe(stage);
-  }
-
-  /** The surface the card is centred in: its interior is what the card has to fit. */
-  private measure(stage: HTMLElement) {
-    if (typeof getComputedStyle !== "function") return;
-    const style = getComputedStyle(stage);
-    const padX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
-    const padY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-    const width = stage.clientWidth - padX;
-    const height = stage.clientHeight - padY;
-    if (!(width > 0 && height > 0)) return;
-    if (this.box?.width === width && this.box.height === height) return;
-    this.box = { width, height };
   }
 
   override disconnectedCallback() {
     clearInterval(this.clock);
     this.resetInput();
-    this.resizeObserver?.disconnect();
-    this.resizeObserver = undefined;
     super.disconnectedCallback();
   }
 
@@ -602,9 +577,6 @@ export class BrowserPane extends HuiElement {
     // The tab caption already says "Browser"; the picker appears once there is a tab to choose or to stop watching.
     const picking = Boolean(view && view.tabs.length > 0 && view.watching);
     const chooser = Boolean(picking || (view && !view.following));
-    const fit = this.box
-      ? fitComputerUseCard(this.box, frame, { chrome: COMPUTER_USE_CHROME_HEIGHT + (chooser ? COMPUTER_USE_PICKER_HEIGHT : 0) })
-      : undefined;
     const toolbar = chooser
       ? html`<div class="hui-cu__pick">
           ${view && picking
@@ -675,14 +647,13 @@ export class BrowserPane extends HuiElement {
         : { note: "View only · the agent controls this browser" }),
       controls,
     });
-    // A notice, or a card too tall for a short stage, stays fully reachable: the stage scrolls instead of clipping it.
-    const stageClass = ["hui-browser-stage", fit?.overflows || hasNotice ? "hui-browser-stage--scroll" : ""].filter(Boolean).join(" ");
-    return html`<div class=${stageClass}>
+    // The stage fills the pane; a card too tall for it stays fully reachable because the stage scrolls.
+    return html`<div class="hui-browser-stage">
       ${renderComputerUseCard({
         ...(this.model ? { model: this.model } : {}),
         badge: browserViewBadge(view, connection),
         badgeTooltip: browserViewStatus(view, connection),
-        ...(fit ? { width: fit.width } : {}),
+        testId: "browser-view-card",
         ...(toolbar ? { toolbar } : {}),
         ...(hasNotice ? { notices } : {}),
         address: watching?.url || "No page",
