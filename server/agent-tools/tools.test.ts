@@ -64,7 +64,7 @@ test("global tools expose real HUI definitions without loading configured packag
   const before = await readdir(dir);
   const result = await readToolsCatalog(dir);
   expectSchema(ToolsCatalog, result);
-  assert.equal(result.tools.length, 44);
+  assert.equal(result.tools.length, 45);
   assert.equal(result.tools.find((tool) => tool.name === "browser")?.source, "HUI");
   assert.equal(result.tools.find((tool) => tool.name === "show_widget")?.source, "HUI");
   assert.equal(result.tools.find((tool) => tool.name === "artifact")?.source, "HUI");
@@ -79,7 +79,7 @@ test("global tools expose real HUI definitions without loading configured packag
   assert.deepEqual(result.sources, ["danger.mjs", "nonexistent-test-package", "example.org/repo"]);
   assert.deepEqual(await readdir(dir), before);
   assert(!JSON.stringify(result).includes("hunter2"));
-  assert.equal(result.prompt.revision, "hui-v5");
+  assert.equal(result.prompt.revision, "hui-v6");
 });
 
 test("missing and malformed settings keep the shipped catalog usable with explicit diagnostics", async (t) => {
@@ -88,6 +88,6 @@ test("missing and malformed settings keep the shipped catalog usable with explic
   assert.deepEqual((await readToolsCatalog(dir)).diagnostics, []);
   await writeFile(join(dir, "settings.json"), "not json");
   const result = await readToolsCatalog(dir);
-  assert.equal(result.tools.length, 44);
+  assert.equal(result.tools.length, 45);
   assert.equal(result.diagnostics.length, 1);
 });

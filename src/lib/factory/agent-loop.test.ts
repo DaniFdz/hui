@@ -83,6 +83,66 @@ test("buildAgentLoop computes steps, counted loop-back arcs with reasons, iterat
   assert.equal(model.artifacts[1]?.status, "pass");
 });
 
+test("a step whose attempt reported no context draws no % ctx and invents no split", () => {
+  // The fixture runs carry their token spend only: no context was ever reported for them.
+  const model = buildAgentLoop(makeLane(), [], [], NOW);
+  for (const step of model.steps) {
+    assert.equal(step.contextUsed, undefined, `${step.id} reported no used tokens`);
+    assert.equal(step.contextWindow, undefined, `${step.id} gets no default window`);
+    assert.equal(step.contextPercent, undefined, `${step.id} draws no % ctx`);
+    assert.deepEqual(step.contextParts, [], `${step.id} invents no split`);
+  }
+  // The card's token figure is still what the attempt spent, never read as a context occupancy.
+  assert.equal(model.steps.find((step) => step.id === "implement")?.tokens, 130_000);
+  assert.equal(model.steps.find((step) => step.id === "review")?.status, "running");
+});
+
+test("a step whose attempt reported its context keeps its own window, percent and parts", () => {
+  const lane = makeLane();
+  lane.stageRuns = lane.stageRuns.map((run) => run.stageId !== "verify" ? run : {
+    ...run,
+    contextUsed: 43_000,
+    contextWindow: 200_000,
+    contextParts: [
+      { id: "system", label: "System prompt", tokens: 4_000 },
+      { id: "tools", label: "Tool definitions", tokens: 9_000 },
+      { id: "toolResults", label: "Tool outputs", tokens: 12_000 },
+      { id: "conversation", label: "Conversation", tokens: 18_000 },
+    ],
+  });
+  const model = buildAgentLoop(lane, [], [], NOW);
+  const verify = model.steps.find((step) => step.id === "verify")!;
+  assert.equal(verify.contextUsed, 43_000);
+  assert.equal(verify.contextWindow, 200_000);
+  assert.equal(verify.contextPercent, 22, "the rounded share of its own window, not of the 68,000 tokens it spent");
+  assert.equal(verify.tokens, 68_000, "the card's token figure stays the attempt's spend");
+  assert.deepEqual(verify.contextParts, [
+    { id: "system", label: "System prompt", tokens: 4_000, tone: "system" },
+    { id: "tools", label: "Tool definitions", tokens: 9_000, tone: "tools" },
+    { id: "toolResults", label: "Tool outputs", tokens: 12_000, tone: "toolResults" },
+    { id: "conversation", label: "Conversation", tokens: 18_000, tone: "conversation" },
+  ], "every reported row keeps its label, its count and the tone of the kind its runtime named");
+  // A step that reported no context stays without one in the same lane.
+  const implement = model.steps.find((step) => step.id === "implement")!;
+  assert.equal(implement.contextPercent, undefined);
+  assert.equal(implement.contextWindow, undefined);
+});
+
+test("a reported context without a usable window draws no percent, and its parts are never drawn without one", () => {
+  const lane = makeLane();
+  lane.stageRuns = lane.stageRuns.map((run) => run.stageId !== "review" ? run : {
+    ...run,
+    contextUsed: 12_000,
+    contextWindow: 0,
+    contextParts: [{ id: "system", label: "System prompt", tokens: 3_000 }],
+  });
+  const review = buildAgentLoop(lane, [], [], NOW).steps.find((step) => step.id === "review")!;
+  assert.equal(review.contextUsed, undefined, "no percent is derived from a window that is not positive");
+  assert.equal(review.contextWindow, undefined);
+  assert.equal(review.contextPercent, undefined);
+  assert.deepEqual(review.contextParts, [], "no rows for a popover the card cannot open");
+});
+
 test("a stage's self-retry is drawn as a retried arc back to itself with its loop budget", () => {
   const lane = makeLane();
   lane.pipeline = {

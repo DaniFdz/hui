@@ -91,6 +91,7 @@ import { registerAgentToolHandler } from "./agent-tools/bridge.ts";
 import { SubagentService } from "./agent-tools/subagents.ts";
 import { presentMediaForSession } from "./agent-tools/presented-media.ts";
 import { sessionTranscript } from "./agent-tools/session-transcript.ts";
+import { toolOutput } from "./agent-tools/tool-outputs.ts";
 import { deliverDesktopNotification, notificationChatLink, notifyUser } from "./agent-tools/notifications.ts";
 import { createNotificationDelivery, notificationPushMessage, partialPushRecord } from "./notifications/delivery.ts";
 import { ntfyConfigured, ntfyMessage, publishNtfy } from "./notifications/ntfy.ts";
@@ -129,6 +130,7 @@ import { subscribeFactoryArtifactMirror } from "./factory/artifacts.ts";
 import { createFactoryChief, FACTORY_CHIEF_TITLE } from "./factory/chief.ts";
 import { appendMemoryNotes } from "./factory/memory.ts";
 import { createFactoryRoutes } from "./routes/factory.ts";
+import { stageRunContext } from "./factory/context.ts";
 import type { FactoryWorkerView } from "./factory/worker-pools.ts";
 import { createFactoryEngine, whenFactoryPreviewEnabled, type FactoryEngine, type FactoryGitPort, type FactoryMergedLaneOutcome, type FactorySessionPort, type FactoryShepherdPort, type FactoryWorktreePort } from "./factory/engine.ts";
 import { sessionAtWork } from "./factory/work-state.ts";
@@ -154,6 +156,7 @@ import { createSessionListHub } from "./sessions/list.ts";
 import { createFileRoutes } from "./routes/files.ts";
 import { createDiffRoutes } from "./routes/diff.ts";
 import { createAttachmentRoutes } from "./routes/attachments.ts";
+import { createToolOutputRoutes } from "./routes/tool-outputs.ts";
 import { createThemeRoutes } from "./routes/themes.ts";
 import { createLocalPathRoutes } from "./routes/local-paths.ts";
 import { createAutomationRoutes } from "./routes/automation.ts";
@@ -254,6 +257,10 @@ export const liveRoutes = createLiveRoutes({ liveCalls });
 const usageReports = new UsageReports(readRegistry, scanUsage, createUsageScanCache({ file: join(CONFIG_DIR, "usage-cache.json"), store: DURABLE_DIR }));
 const durableUsage = async (conversationId: number) => durableHost().conversationUsage(conversationId as never);
 export const attachmentRoutes = createAttachmentRoutes({ session: async (id) => (await readRegistry()).find((record) => record.id === id), liveSessions });
+export const toolOutputRoutes = createToolOutputRoutes({
+  session: async (id) => (await readRegistry()).find((record) => record.id === id),
+  read: async (conversationId, handle) => durableHost().toolOutputs?.read(conversationId, handle),
+});
 // Sessions a lost connection interrupted reattach once their worker is back,
 // and stop showing a reconnect once HUI no longer tries. They start together,
 // so one session's slow reattach does not hold up the others; the returned
@@ -1257,6 +1264,10 @@ export const factoryGuard = new FactoryGuard({
   factoryDir: FACTORY_DIR,
 });
 
+/** One live session's own context report, as the Factory engine and its routes read it: what its runtime measured of the
+ * tokens the session holds against its model's window, with the split it estimated, or nothing when it reported none. */
+const factorySessionContext = (sessionId: string) => stageRunContext(liveSessions.currentUsage(sessionId));
+
 export const factoryEngine: FactoryEngine = createFactoryEngine({
   store: factoryStore,
   settings: readHuiSettings,
@@ -1284,6 +1295,7 @@ export const factoryEngine: FactoryEngine = createFactoryEngine({
       });
     },
   },
+  contextOf: factorySessionContext,
   factoryDir: FACTORY_DIR,
 });
 
@@ -1380,12 +1392,7 @@ export const factoryRoutes = createFactoryRoutes({
         tool: record.tool,
       }));
   },
-  usage: (sessionId) => {
-    const found = liveSessions.currentUsage(sessionId);
-    return found !== undefined && found.contextTokens !== null && found.contextWindow > 0
-      ? { used: found.contextTokens, window: found.contextWindow }
-      : undefined;
-  },
+  usage: factorySessionContext,
   // Every session's spend is counted the way Usage counts its history, live or released: the lane total matches the
   // Usage page and survives a close or restart. A session whose runtime is generating now is refreshed incrementally,
   // because its history grows without the registry record moving; every finished history reads once.
@@ -1927,6 +1934,10 @@ registerAgentToolHandler(async (invocation) => {
     // The caller is the HUI session the runtime bound this conversation to, never a tool argument: a conversation reads
     // only its own transcript.
     return sessionTranscript(invocation.callerSessionId, invocation.params, { signal: invocation.signal });
+  }
+  if (invocation.action === "tool_output") {
+    // Same bound caller: a stored tool output is readable only in the conversation that stored it.
+    return toolOutput(invocation.callerSessionId, invocation.params);
   }
   return invocation.action === "present_media"
     ? presentMediaForSession(invocation.callerSessionId, invocation.params)

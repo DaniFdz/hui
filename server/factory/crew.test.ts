@@ -334,7 +334,7 @@ test("collectCrewSessions keeps only a subagent's sessions, newest first, capped
       { id: "middle", parentId: "parent", cwd: "/worktrees/hui", status: "waiting_decision", updatedAt: iso(2000) },
       { id: "newest", parentId: "parent", cwd: "/worktrees/hui", status: "running", title: "factory-implement", model: "anthropic/x", updatedAt: iso(3000) },
     ],
-    usage: (sessionId) => (sessionId === "newest" ? { used: 1200, window: 200_000 } : undefined),
+    usage: (sessionId) => (sessionId === "newest" ? { contextUsed: 1200, contextWindow: 200_000, contextParts: [] } : undefined),
   });
   assert.deepEqual(sessions.map((each) => each.id), ["newest", "middle", "old"], "no top-level or archived session, newest first");
   assert.deepEqual(sessions[0], {
@@ -484,7 +484,7 @@ test("collectCrewSessions keeps a leader session only when leaderIds names it an
   const withLeaders = collectCrewSessions({
     records,
     leaderIds: ["leader", "archived-leader"],
-    usage: (sessionId) => (sessionId === "leader" ? { used: 700, window: 200_000 } : undefined),
+    usage: (sessionId) => (sessionId === "leader" ? { contextUsed: 700, contextWindow: 200_000, contextParts: [] } : undefined),
   });
   assert.deepEqual(withLeaders.map((each) => each.id), ["leader", "subagent"], "the named leader joins the subagent, newest first");
   assert.equal(withLeaders[0]!.parentId, undefined, "a top-level leader session carries no parent");

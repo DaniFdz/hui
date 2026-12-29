@@ -7,7 +7,7 @@ import { openMessageContextMenu } from "../../lib/message-context-menu.ts";
 import type { TranscriptItem } from "../../api/sessions.ts";
 import { commandToolPresentation, displayToolValue, toolCardOutcome } from "../../lib/tool-cards.ts";
 import { renderHighlightedCommand } from "./command-highlight.ts";
-import { syncToolOverflow } from "./read-tool-card.ts";
+import { renderStoredToolOutput, syncToolOverflow } from "./read-tool-card.ts";
 
 type Tool = Extract<TranscriptItem, { kind: "tool" }>;
 
@@ -52,6 +52,7 @@ export function renderCommandToolBody(item: Tool, options: { onCopy: (text: stri
   return html`<div class="chat-tool-msg-body" data-testid="tool-call-body"><div class="chat-tool-card chat-tool-card--flush ${failed ? "chat-tool-card--error" : ""}"
     tabindex="0" @contextmenu=${copy} @keydown=${copy}>
     <div class="chat-tool-card__actions"></div>
+    ${renderStoredToolOutput(item)}
     <div class="chat-tool-term"><div class="chat-tool-term__cmd"><span class="chat-tool-term__prompt">$</span><code data-testid="tool-call-command">${guard([view.command], () => renderHighlightedCommand(view.command))}</code></div>
       ${item.output?.trim() ? html`<pre class="chat-tool-term__out" data-testid="tool-call-output"><code>${item.output}</code></pre>` : nothing}
     </div>

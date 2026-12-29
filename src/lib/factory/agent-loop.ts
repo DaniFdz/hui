@@ -7,7 +7,9 @@
  * this module owns that strip's geometry: the card and gap widths the CSS matches, the strip width six stages take,
  * where the transparent scroller scrolls to reveal the stage a lane is at, and the wording that says a lane whose
  * ledger still reads `running` has nothing working in it — or, when a running watcher holds it, what it waits on —
- * shared with the Agent Lanes rows.
+ * shared with the Agent Lanes rows. A step's context report is the latest attempt's own measurement, the tokens its
+ * session held of its model's window and the split its runtime estimated: nothing here derives one from the attempt's
+ * token spend or from a default window, so an attempt that reported no context carries none and draws no `% ctx`.
  */
 import type {
   FactoryArtifact,
@@ -20,11 +22,15 @@ import { groupLabel, laneStageLabel, laneWorktreeLabel, stageRunRoleLabel } from
 
 export type AgentLoopStepStatus = "queued" | "running" | "waiting" | "done" | "failed";
 
+/** One part of an attempt's reported context split, toned by the kind of content the runtime named: the same kinds
+ * the chat Context Window card draws. */
+export type AgentLoopContextTone = "system" | "tools" | "toolResults" | "conversation" | "summary" | "memory";
+
 export type AgentLoopContextPart = {
   id: string;
   label: string;
   tokens: number;
-  tone: "system" | "tools" | "files" | "conversation";
+  tone: AgentLoopContextTone;
 };
 
 export type AgentLoopLoopBudget = {
@@ -51,9 +57,13 @@ export type AgentLoopStep = {
   timeMs: number;
   tokens: number | undefined;
   costUsd: number | undefined;
+  /** The tokens the latest attempt's own session held of its model's window, as it reported them: absent when the
+   * attempt reported no context, which is drawn as no `% ctx` badge and no Context window popover. */
   contextUsed: number | undefined;
-  contextWindow: number;
+  /** The context window of that attempt's model, absent with its report. */
+  contextWindow: number | undefined;
   contextPercent: number | undefined;
+  /** The split the attempt's runtime reported; empty when it reported none. Never a derived or default split. */
   contextParts: readonly AgentLoopContextPart[];
   visits: number;
   tools: readonly string[];
@@ -123,8 +133,6 @@ export type AgentLoopModel = {
   loops: readonly AgentLoopBack[];
   artifacts: readonly AgentLoopArtifactTile[];
 };
-
-const DEFAULT_CONTEXT_WINDOW = 200_000;
 
 /**
  * Horizontal strip geometry: one card and the labelled hand-off gap beside it. The stylesheet keeps the same two
@@ -232,12 +240,22 @@ export function restingLanePill(
   return { label: `Nothing is running${suffix}`, tone: "muted" };
 }
 
-function partTone(id: string): AgentLoopContextPart["tone"] {
-  const token = id.toLowerCase();
-  if (token.includes("sys")) return "system";
-  if (token.includes("tool")) return "tools";
-  if (token.includes("file") || token.includes("read") || token.includes("artifact")) return "files";
-  return "conversation";
+/** A count a stage run reported: a finite non-negative whole number, else nothing. */
+function finiteCount(value: number | undefined): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : undefined;
+}
+
+/** The tone a reported part draws in: the runtime's own kind, and the conversation's tone for a kind unknown here. */
+function partTone(id: string): AgentLoopContextTone {
+  switch (id.toLowerCase()) {
+    case "system": return "system";
+    case "tools": return "tools";
+    case "toolresults": return "toolResults";
+    case "summary": return "summary";
+    case "memory": return "memory";
+    case "conversation": return "conversation";
+    default: return "conversation";
+  }
 }
 
 /** Build the AffectUI Context Window cell matrix (`totalCells` cells colored by category, rest empty). */
@@ -661,21 +679,21 @@ export function buildAgentLoop(
       hasStageCost = true;
     }
 
-    const contextWindow = latest?.contextWindow && latest.contextWindow > 0 ? latest.contextWindow : DEFAULT_CONTEXT_WINDOW;
-    const contextUsed = latest?.contextUsed && latest.contextUsed > 0
-      ? latest.contextUsed
-      : stageHasTokens ? Math.min(contextWindow, stageTokens) : undefined;
-    const contextPercent = contextUsed !== undefined ? Math.min(100, Math.round((contextUsed / contextWindow) * 100)) : undefined;
-    const contextParts: AgentLoopContextPart[] = latest?.contextParts && latest.contextParts.length > 0
-      ? latest.contextParts.map((part) => ({ id: part.id, label: part.label, tokens: part.tokens, tone: partTone(part.id) }))
-      : contextUsed !== undefined
-        ? [
-            { id: "system", label: "System prompt", tokens: Math.round(contextUsed * 0.08), tone: "system" },
-            { id: "tools", label: "Tools", tokens: Math.round(contextUsed * 0.14), tone: "tools" },
-            { id: "files", label: "Files & outputs", tokens: Math.round(contextUsed * 0.31), tone: "files" },
-            { id: "conversation", label: "Conversation", tokens: Math.max(0, contextUsed - Math.round(contextUsed * 0.53)), tone: "conversation" },
-          ]
-        : [];
+    // The context report is the latest attempt's own measurement, never its token spend and never a default window:
+    // an attempt whose session reported nothing draws no `% ctx` and no popover, and the same card's tokens stay its
+    // cumulative spend.
+    const reportedUsed = finiteCount(latest?.contextUsed);
+    const reportedWindow = finiteCount(latest?.contextWindow);
+    const contextWindow = reportedWindow !== undefined && reportedWindow > 0 ? reportedWindow : undefined;
+    const contextUsed = contextWindow !== undefined ? reportedUsed : undefined;
+    const contextPercent = contextUsed !== undefined && contextWindow !== undefined
+      ? Math.min(100, Math.round((contextUsed / contextWindow) * 100))
+      : undefined;
+    const contextParts: AgentLoopContextPart[] = contextUsed === undefined
+      ? []
+      : (latest?.contextParts ?? [])
+          .filter((part) => Number.isFinite(part.tokens) && part.tokens > 0)
+          .map((part) => ({ id: part.id, label: part.label, tokens: part.tokens, tone: partTone(part.id) }));
 
     const role = latest?.role ?? stageRunRoleLabel({
       stageId: stage.id,

@@ -93,7 +93,8 @@ test("the footer carries the step, its time and the host's quiet button, and is 
 
 test("a page with nothing to open stays a plain page, not a button", () => {
   const card = chatCard({ onPageClick: undefined, pageLabel: undefined });
-  assert.match(card, /<div class="hui-cu__page" style=aspect-ratio:1\.6>/u);
+  assert.match(card, /<div class="hui-cu__viewport" style=--hui-cu-ratio:1\.6><div class="hui-cu__page" style=aspect-ratio:1\.6>/u,
+    "the viewport carries the page's ratio for a host that fits the page to the room left");
   assert.doesNotMatch(card, /hui-cu__page--open/u);
 });
 

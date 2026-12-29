@@ -2762,7 +2762,7 @@ test("the Agent Crew route answers the lanes in hand, their attempts and the liv
       title: "factory-plan · attempt 1",
       updatedAt: "2026-01-02T00:00:00.000Z",
     }],
-    usage: (sessionId) => (sessionId === "sub-1" ? { used: 1200, window: 200_000 } : undefined),
+    usage: (sessionId) => (sessionId === "sub-1" ? { contextUsed: 1200, contextWindow: 200_000, contextParts: [] } : undefined),
   });
 
   const empty = await handle(request("GET", "/__hui/factory/crew"));
@@ -2812,6 +2812,55 @@ test("the Agent Crew route answers the lanes in hand, their attempts and the liv
   assert.deepEqual(badged.leader.memory, badged.memory, "the badge is the same on the lane and on its leader row");
 
   refused(await handle(request("POST", "/__hui/factory/crew")), 405, "method-not-allowed");
+});
+
+test("a lane's response projects its running attempt's live context, and projects nothing when its session reported none", async () => {
+  const records = [{
+    id: "worker-1",
+    parentId: "parent-1",
+    cwd: repo,
+    status: "running",
+    title: "factory-plan · attempt 1",
+    updatedAt: "2026-01-02T00:00:00.000Z",
+  }];
+  const reported = {
+    contextUsed: 43_000,
+    contextWindow: 200_000,
+    contextParts: [
+      { id: "system", label: "System prompt", tokens: 4_000 },
+      { id: "conversation", label: "Conversation", tokens: 18_000 },
+    ],
+  };
+  const { handle, store } = harness({
+    readSessions: async () => records,
+    usage: (sessionId) => (sessionId === "worker-1" ? reported : undefined),
+  });
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Live context", prompt: "Do it.", cwd: repo, worktree: false })));
+
+  const detail = ((await handle(request("GET", `/__hui/factory/lanes/${lane.id}`)))!.body as FactoryLaneResponse).lane;
+  const running = detail.stageRuns.find((each) => each.status === "running")!;
+  assert.equal(running.contextUsed, 43_000, "the running attempt reports what its own session measured");
+  assert.equal(running.contextWindow, 200_000);
+  assert.deepEqual(running.contextParts, reported.contextParts);
+
+  // Projected, never written: the ledger keeps no report for an attempt whose session has not reported done.
+  const stored = (await store.read()).lanes.find((each) => each.id === lane.id)!;
+  const storedRun = stored.stageRuns.find((each) => each.status === "running")!;
+  assert.equal(storedRun.contextUsed, undefined);
+  assert.equal(storedRun.contextWindow, undefined);
+  assert.equal(storedRun.contextParts, undefined);
+
+  // A session that reported no context projects none: the run keeps no report rather than a derived one.
+  const silent = harness({
+    readSessions: async () => records,
+    usage: () => undefined,
+  });
+  const silentLane = createdLane(await silent.handle(request("POST", "/__hui/factory/lanes", { title: "No context", prompt: "Do it.", cwd: repo, worktree: false })));
+  const silentDetail = ((await silent.handle(request("GET", `/__hui/factory/lanes/${silentLane.id}`)))!.body as FactoryLaneResponse).lane;
+  const silentRun = silentDetail.stageRuns.find((each) => each.status === "running")!;
+  assert.equal(silentRun.contextUsed, undefined);
+  assert.equal(silentRun.contextWindow, undefined);
+  assert.equal(silentRun.contextParts, undefined);
 });
 
 test("a project memory file is written by the store's sink from accepted notes and answered by the memory route", async () => {

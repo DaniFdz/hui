@@ -4,8 +4,7 @@ import { test } from "vitest";
 import type { BrowserHandoff, BrowserViewState } from "../api/schema/browser.ts";
 import {
   browserPreviewBadge, browserPreviewDisplay, browserStepIcon, browserTabOptions, browserViewBadge,
-  browserViewEmptyMessage, browserViewStatus, COMPUTER_USE_CARD_PADDING, COMPUTER_USE_CHROME_HEIGHT, COMPUTER_USE_MAX_WIDTH,
-  COMPUTER_USE_MIN_WIDTH, COMPUTER_USE_PICKER_HEIGHT, drivingActivity, drivingLabel, fitComputerUseCard, frameRatio,
+  browserViewEmptyMessage, browserViewStatus, DEFAULT_PAGE_RATIO, drivingActivity, drivingLabel, frameRatio,
   handoffNotice, insertableText, operatorDriving, operatorKey, operatorPoint, pointPosition, relativeTime,
   takeoverAvailable, touchMoved, touchWheel,
 } from "./browser-view.ts";
@@ -201,37 +200,13 @@ test("every browser action kind names the glyph its footer step draws, unknown k
   }
 });
 
-test("the card's page fits the surface it is centred in without cropping or upscaling", () => {
+test("a frame's ratio falls back to 16:10 until a frame is measured", () => {
+  assert.equal(DEFAULT_PAGE_RATIO, 1.6);
   assert.equal(frameRatio(undefined), 1.6);
   assert.equal(frameRatio({ width: 1000, height: 500 }), 2);
-  // Room for the frame: limited by the surface width at 720px, not by its height.
-  assert.deepEqual(fitComputerUseCard({ width: 1200, height: 900 }, { width: 1280, height: 800 }), { width: 720, ratio: 1.6, overflows: false });
-  // A short surface bounds the page by height instead, so the card's chrome never pushes it out.
-  const short = fitComputerUseCard({ width: 800, height: 400 }, { width: 1280, height: 800 });
-  assert.ok(short);
-  assert.equal(short.ratio, 1.6);
-  assert.equal(short.overflows, false, "a page that fits leaves nothing to scroll");
-  assert.ok(short.width - COMPUTER_USE_CARD_PADDING <= (400 - COMPUTER_USE_CHROME_HEIGHT) * 1.6, "the page fits the room left under the chrome");
-  // A frame smaller than the room keeps its own pixels.
-  assert.deepEqual(fitComputerUseCard({ width: 1200, height: 900 }, { width: 300, height: 200 }), { width: 328, ratio: 1.5, overflows: false });
-  // A tall phone-shaped page in a short surface stops at the card's narrowest and says the card overflows it.
-  const tall = fitComputerUseCard({ width: 800, height: 400 }, { width: 390, height: 844 });
-  assert.ok(tall);
-  assert.ok(tall.width >= COMPUTER_USE_MIN_WIDTH, `the card stays at least ${COMPUTER_USE_MIN_WIDTH}px wide, got ${tall.width}`);
-  assert.equal(tall.width, COMPUTER_USE_MIN_WIDTH, "the narrowest card the head and footer still fit");
-  assert.equal(tall.overflows, true, "the stage scrolls instead of clipping the card top and bottom");
-  // Too little room for a card at all: the host falls back to CSS.
-  assert.equal(fitComputerUseCard({ width: 800, height: 100 }, { width: 1280, height: 800 }), undefined);
-  assert.equal(fitComputerUseCard({ width: 20, height: 900 }, { width: 1280, height: 800 }), undefined);
-  // A surface narrower than the narrowest card keeps what room there is rather than overflowing sideways.
-  const cramped = fitComputerUseCard({ width: 200, height: 900 }, { width: 390, height: 844 });
-  assert.ok(cramped && cramped.width === 200, "the card takes the room it has");
-  // The Work pane's picker row takes room from the page, not from the footer.
-  const picked = fitComputerUseCard({ width: 800, height: 400 }, { width: 1280, height: 800 }, { chrome: COMPUTER_USE_CHROME_HEIGHT + COMPUTER_USE_PICKER_HEIGHT });
-  assert.ok(picked && picked.width < short.width, "a card with its picker row is smaller than one without");
 });
 
-/** One rule block of the card's stylesheet, whitespace collapsed, to read a declared number back. */
+/** One rule block of the browser pane's stylesheet, whitespace collapsed, to read a declaration back. */
 function cssBlock(selector: string): string {
   const css = readFileSync(new URL("../styles/browser-pane.css", import.meta.url), "utf8");
   const at = css.indexOf(`${selector} {`);
@@ -246,17 +221,15 @@ function cssPx(block: string, property: string): number {
   return Number(found[1]);
 }
 
-test("the chrome the card subtracts is the height its stylesheet draws", () => {
-  const card = cssBlock(".hui-cu");
-  const padding = card.match(/padding:\s*([0-9.]+)px\s+([0-9.]+)px/u);
-  assert.ok(padding, "the card declares its vertical and horizontal padding");
-  assert.equal(Number(padding[2]) * 2, COMPUTER_USE_CARD_PADDING, "the card's own horizontal padding");
-  const gap = cssPx(card, "gap");
-  // `fitComputerUseCard` is only honest while these are the card's real heights: padding, the head, the two gaps
-  // between head, window and footer, the chrome bar and the footer.
-  const chrome = Number(padding[1]) * 2 + cssPx(cssBlock(".hui-cu__state"), "height") + 2 * gap
-    + cssPx(cssBlock(".hui-cu__bar"), "height") + cssPx(cssBlock(".hui-cu__foot"), "min-height");
-  assert.equal(chrome, COMPUTER_USE_CHROME_HEIGHT, "COMPUTER_USE_CHROME_HEIGHT matches the card's CSS");
-  assert.equal(cssPx(cssBlock(".hui-cu__pick"), "min-height") + gap, COMPUTER_USE_PICKER_HEIGHT, "COMPUTER_USE_PICKER_HEIGHT matches the picker row and its gap");
-  assert.equal(cssPx(cssBlock(".hui-browser-pane__card"), "max-width"), COMPUTER_USE_MAX_WIDTH, "COMPUTER_USE_MAX_WIDTH matches the pane's card");
+test("the Work pane's browser view fills its pane edge to edge while the chat preview stays a card", () => {
+  const stage = cssBlock(".hui-browser-stage");
+  assert.doesNotMatch(stage, /place-items:\s*center/u, "the Work pane no longer centres a fixed card in its stage");
+  const paneCard = cssBlock(".hui-browser-pane__card");
+  assert.match(paneCard, /width:\s*100%/u, "the browser card stretches across the pane");
+  assert.doesNotMatch(paneCard, /max-width/u, "the Work pane's card has no width cap");
+  const viewport = cssBlock(".hui-browser-pane__card .hui-cu__viewport");
+  assert.match(viewport, /container-type:\s*size/u, "the live page is fitted to the room left");
+  const page = cssBlock(".hui-browser-pane__card .hui-cu__page");
+  assert.match(page, /width:\s*min\(100cqw,\s*calc\(100cqh \* var\(--hui-cu-ratio\)\)\)/u, "the page keeps its own ratio inside the room left");
+  assert.equal(cssPx(cssBlock("hui-browser-preview"), "max-width"), 620, "the chat preview keeps its 620px card bound");
 });
