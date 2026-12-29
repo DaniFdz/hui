@@ -8,6 +8,8 @@ import { defaultPipeline } from "./pipelines.ts";
 import { validateNodeManifest } from "./manifest.ts";
 import {
   FACTORY_ACTIVE_LANE_STATUSES,
+  FACTORY_CONTEXT_LABEL_LIMIT,
+  FACTORY_CONTEXT_PART_LIMIT,
   FACTORY_SLOT_LANE_STATUSES,
   FACTORY_ARTIFACT_CONTENT_LIMIT,
   FACTORY_ARTIFACT_LIMIT,
@@ -66,6 +68,7 @@ import {
   supersedePullRequestCards,
   updateLanePipeline,
   updateLaneWorktree,
+  updateStageRunAttribution,
 } from "./state-machine.ts";
 import type { CreateLaneInput, FactoryContext, FactoryDecision, FactoryDecisionQuestion, FactoryEvent, FactoryLane, FactoryState } from "./state-machine.ts";
 import type { FactoryPipeline } from "./pipelines.ts";
@@ -2201,4 +2204,53 @@ test("a decision refuses a remote preview image or video URL while accepting gat
       questions: [{ header: "Q", question: "Which?", multiSelect: false, input: "options", options: [{ label: "Go", previewVideo: bad }] }],
     }, h3.ctx), FactoryValidationError, `a question option's previewVideo refuses ${bad}`);
   }
+});
+
+test("a stage attempt keeps the context its own session reported, bounded, and nothing writes a derived one", () => {
+  const h = harness();
+  // The run as the ledger holds it now: read afresh each time, so an assertion on one state never narrows the next.
+  const run = () => h.state.lanes.find((lane) => lane.id === h.lane.id)!.stageRuns
+    .find((each) => each.stageId === "plan" && each.attempt === 1)!;
+
+  // Naming the role, route, model or token spend writes no context: nothing here derives one from the attempt's spend.
+  updateStageRunAttribution(h.state, {
+    laneId: h.lane.id, stageId: "plan", attempt: 1, role: "Planner", route: "planner", model: "openai/gpt-5", tokens: 18_000,
+  }, h.ctx);
+  assert.equal(run().tokens, 18_000);
+  assert.equal(run().contextUsed, undefined, "a token spend is never read as a context occupancy");
+  assert.equal(run().contextWindow, undefined, "no default window is written");
+  assert.equal(run().contextParts, undefined, "no split is invented");
+
+  updateStageRunAttribution(h.state, {
+    laneId: h.lane.id, stageId: "plan", attempt: 1,
+    contextUsed: 43_000.7,
+    contextWindow: 200_000,
+    contextParts: [
+      { id: "system", label: "System prompt", tokens: 4_000 },
+      { id: "tools", label: "t".repeat(FACTORY_CONTEXT_LABEL_LIMIT + 40), tokens: 900.9 },
+      { id: "toolResults", label: "Tool outputs", tokens: 12_000 },
+      { id: "conversation", label: "Conversation", tokens: 18_000 },
+      { id: "summary", label: "Summarized conversation", tokens: 8_000 },
+      { id: "memory", label: "Memory view", tokens: 1_000 },
+      { id: "tools", label: "Tool definitions", tokens: 9_000 },
+      { id: "system", label: "System prompt", tokens: 2_000 },
+      { id: "conversation", label: "Conversation", tokens: 500 },
+    ],
+  }, h.ctx);
+  assert.equal(run().contextUsed, 43_000, "a count is truncated to a whole number");
+  assert.equal(run().contextWindow, 200_000);
+  assert.equal(run().contextParts?.length, FACTORY_CONTEXT_PART_LIMIT, "the parts list is capped");
+  assert.equal(run().contextParts?.[1]?.label.length, FACTORY_CONTEXT_LABEL_LIMIT, "a long label is clipped");
+  assert.equal(run().contextParts?.[1]?.tokens, 900);
+
+  // A number that cannot be a context writes nothing, and a part that cannot be one is dropped rather than stored.
+  updateStageRunAttribution(h.state, {
+    laneId: h.lane.id, stageId: "plan", attempt: 1,
+    contextUsed: Number.NaN,
+    contextWindow: -5,
+    contextParts: [{ id: "", label: "Unnamed", tokens: 10 }, { id: "tools", label: "Tools", tokens: -2 }],
+  }, h.ctx);
+  assert.equal(run().contextUsed, 43_000);
+  assert.equal(run().contextWindow, 200_000);
+  assert.equal(run().contextParts?.length, FACTORY_CONTEXT_PART_LIMIT, "an unusable list never empties the report already there");
 });

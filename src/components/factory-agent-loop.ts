@@ -330,10 +330,12 @@ export class FactoryAgentLoopElement extends HuiElement {
     }
   }
 
-  /** Floating AffectUI Context Window cell-field + cost breakdown popover anchored to the hovered `% ctx` pill. */
+  /** Floating AffectUI Context Window cell-field + cost breakdown popover anchored to the hovered `% ctx` pill. It
+   * draws only what that attempt reported: the used tokens, its model's window and the rows the runtime estimated,
+   * never a default window or a split of our own. */
   #renderContextPopover(step: AgentLoopStep): TemplateResult {
     const used = step.contextUsed ?? 0;
-    const limit = step.contextWindow;
+    const limit = step.contextWindow ?? 0;
     const pct = step.contextPercent ?? 0;
     const warnTone = pct >= 95 ? "danger" : pct >= 80 ? "warn" : "ok";
     const cells = buildContextCells(step.contextParts, limit, 120);
@@ -356,9 +358,9 @@ export class FactoryAgentLoopElement extends HuiElement {
         </div>
         <span class="factory-cw__pct factory-cw__pct--${warnTone}">${pct}% · ${formatShortTokens(used) || "0"} / ${formatShortTokens(limit)}</span>
       </header>
-      <div class="factory-cw__field" aria-hidden="true">
+      ${step.contextParts.length > 0 ? html`<div class="factory-cw__field" aria-hidden="true">
         ${cells.map((tone) => html`<span class="factory-cw__cell factory-cw__cell--${tone}"></span>`)}
-      </div>
+      </div>` : nothing}
       ${step.contextParts.length > 0 ? html`<ul class="factory-cw__parts">
         ${step.contextParts.map((part) => html`<li class="factory-cw__part">
           <span class="factory-cw__dot factory-cw__dot--${part.tone}"></span>
@@ -843,7 +845,8 @@ export class FactoryAgentLoopElement extends HuiElement {
     const model = buildAgentLoop(this.lane, this.decisions, this.artifacts, this.now ?? this.clock);
     const selectedStep = model.steps.find((step) => step.id === this.selectedStepId);
     const selectedEdge = [...model.edges, ...model.loops].find((edge) => edge.id === this.selectedEdgeId);
-    const hoveredContextStep = model.steps.find((step) => step.id === this.hoveredContextStepId);
+    // Only an attempt that reported a context has a `% ctx` pill to open the popover from.
+    const hoveredContextStep = model.steps.find((step) => step.id === this.hoveredContextStepId && step.contextPercent !== undefined);
     const filteredArtifacts = selectedStep
       ? model.artifacts.filter((tile) => tile.stepId === selectedStep.id)
       : model.artifacts;

@@ -239,3 +239,50 @@ test("a quiet or watcher-waiting stage draws its summary in the card even when t
   assert.match(waiting, /Waiting on pull request #12 · last activity 48s ago/u, "the waiting line is drawn even with a model");
   assert.doesNotMatch(waiting, /factory-al__model-pill/u);
 });
+
+test("a step whose attempt reported its context draws its % ctx pill and the popover the runtime filled", () => {
+  const lane = makeLane();
+  lane.stageRuns = [{
+    id: "r-verify", laneId: "lane-1", stageId: "verify", skill: "factory-verify", role: "Verifier",
+    attempt: 1, status: "passed", startedAt: AT, endedAt: AT, durationMs: 60_000, tokens: 68_000, costUsd: 0.12,
+    contextUsed: 43_000, contextWindow: 200_000,
+    contextParts: [
+      { id: "system", label: "System prompt", tokens: 4_000 },
+      { id: "toolResults", label: "Tool outputs", tokens: 12_000 },
+      { id: "conversation", label: "Conversation", tokens: 27_000 },
+    ],
+  }] as unknown as FactoryLane["stageRuns"];
+  const element = new FactoryAgentLoopElement();
+  element.lane = lane;
+  element.decisions = [];
+  element.now = Date.parse(AT);
+
+  const card = markup(element.render());
+  assert.match(card, /data-testid="factory-al-ctx-badge"[\s\S]{0,400}?>22% ctx</u, "the pill reads the attempt's own share of its window");
+  assert.match(card, />68K</u, "and the card's token figure stays what the attempt spent");
+  assert.doesNotMatch(card, /data-testid="factory-al-context-popover"/u, "the popover opens on hover");
+
+  (element as unknown as { hoveredContextStepId: string }).hoveredContextStepId = "verify";
+  const popover = markup(element.render());
+  assert.match(popover, /data-testid="factory-al-context-popover"/u);
+  assert.match(popover, /22% · 43K \/ 200K/u, "it names the used tokens and the window the attempt reported");
+  assert.match(popover, /factory-cw__dot--system[\s\S]{0,120}?System prompt[\s\S]{0,80}?4K/u);
+  assert.match(popover, /factory-cw__dot--toolResults[\s\S]{0,120}?Tool outputs[\s\S]{0,80}?12K/u);
+  assert.match(popover, /factory-cw__dot--conversation[\s\S]{0,120}?Conversation[\s\S]{0,80}?27K/u);
+  assert.doesNotMatch(popover, /Files &amp; outputs|Files & outputs/u, "no invented category is drawn");
+});
+
+test("a step whose attempt reported no context draws no % ctx pill and no popover", () => {
+  const element = new FactoryAgentLoopElement();
+  element.lane = makeLane();
+  element.decisions = [];
+  element.now = Date.parse(AT);
+  const card = markup(element.render());
+  assert.doesNotMatch(card, /data-testid="factory-al-ctx-badge"/u, "no pill for an attempt that reported no context");
+  assert.doesNotMatch(card, /% ctx/u);
+  assert.doesNotMatch(card, /% context/u);
+
+  // The pill is the popover's only opener: a hover left over from another step draws nothing without a report.
+  (element as unknown as { hoveredContextStepId: string }).hoveredContextStepId = "verify";
+  assert.doesNotMatch(markup(element.render()), /data-testid="factory-al-context-popover"/u);
+});

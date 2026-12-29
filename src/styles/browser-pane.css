@@ -117,13 +117,14 @@
 .hui-cu__notice--handoff { background: color-mix(in srgb, var(--accent) 10%, var(--card)); }
 .hui-cu__notice--handoff strong { color: var(--accent-text, var(--accent)); }
 
-/* Window: the chrome bar and the live page. */
+/* Window: the chrome bar and the live page inside the viewport its host frames. */
 .hui-cu__window {
   overflow: hidden;
   border-radius: 8px;
   background: var(--card);
   box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / 0.05);
 }
+.hui-cu__viewport { min-width: 0; }
 .hui-cu__bar {
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) 44px;
@@ -328,20 +329,50 @@ hui-browser-pane {
   background: var(--background);
   color: var(--foreground);
 }
+/* The Work pane's browser fills its pane edge to edge: its head, picker, window and footer stretch across it and
+ * the live page is fitted to its own ratio inside the room the chrome leaves, so a pointer maps onto the page
+ * element's real box and nothing is cropped. A stage too short for the card's minimum room scrolls instead. */
 .hui-browser-stage {
-  display: grid;
+  display: flex;
   flex: 1;
-  place-items: center;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: 14px;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--bg-hover, var(--border)) 45%, var(--background));
+  overflow: auto;
+  background: var(--background);
 }
-.hui-browser-pane__card { width: 100%; max-width: 720px; }
-/* A card that cannot fit a short stage at its narrowest, or that carries its host's notices, stays fully
- * reachable: the stage scrolls instead of clipping the card top and bottom. */
-.hui-browser-stage--scroll { align-items: start; overflow-y: auto; }
+.hui-browser-pane__card {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 320px;
+  border-radius: 0;
+  box-shadow: none;
+}
+.hui-browser-pane__card .hui-cu__window {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.hui-browser-pane__card .hui-cu__viewport {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  background: var(--bg);
+  container-type: size;
+}
+.hui-browser-pane__card .hui-cu__page {
+  flex: none;
+  width: min(100cqw, calc(100cqh * var(--hui-cu-ratio)));
+  max-width: 100%;
+  max-height: 100%;
+}
 
 /* ── The chat preview host ────────────────────────────────────────────────── */
 

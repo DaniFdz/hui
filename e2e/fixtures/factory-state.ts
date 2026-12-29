@@ -100,8 +100,22 @@ export function factoryLane(overrides: Partial<FactoryLane> = {}): FactoryLane {
     status: "waiting_decision",
     currentStageId: "verify",
     stageRuns: [
+      // The plan attempt reported no context: its session measured none, so its card draws no `% ctx` badge — its
+      // 18,000 tokens are the spend, never a context occupancy.
       { id: "run-plan", laneId: LANE_ID, stageId: "plan", skill: "factory-plan", role: "Planner", route: "planner", attempt: 1, status: "passed", startedAt: ago(24), endedAt: ago(22), durationMs: 120_000, tokens: 18_000, costUsd: 0.04, summary: "Wrote the spec" },
-      { id: "run-implement", laneId: LANE_ID, stageId: "implement", skill: "factory-implement", role: "Worker", route: "worker", attempt: 1, status: "passed", startedAt: ago(22), endedAt: ago(16), durationMs: 360_000, tokens: 101_000, costUsd: 0.17, summary: "Rewrote the store" },
+      // The implement attempt kept the context its own session measured: 43,000 of its model's 200,000 tokens, 22%.
+      {
+        id: "run-implement", laneId: LANE_ID, stageId: "implement", skill: "factory-implement", role: "Worker", route: "worker",
+        attempt: 1, status: "passed", startedAt: ago(22), endedAt: ago(16), durationMs: 360_000, tokens: 101_000, costUsd: 0.17,
+        summary: "Rewrote the store",
+        contextUsed: 43_000, contextWindow: 200_000,
+        contextParts: [
+          { id: "system", label: "System prompt", tokens: 4_000 },
+          { id: "tools", label: "Tool definitions", tokens: 9_000 },
+          { id: "toolResults", label: "Tool outputs", tokens: 12_000 },
+          { id: "conversation", label: "Conversation", tokens: 18_000 },
+        ],
+      },
       {
         id: "run-verify-1", laneId: LANE_ID, stageId: "verify", skill: "factory-verify", role: "Verifier", route: "verifier",
         attempt: 1, status: "failed", startedAt: ago(16), endedAt: ago(11), durationMs: 300_000, tokens: 70_000, costUsd: 0.10,

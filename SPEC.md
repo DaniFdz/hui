@@ -1466,7 +1466,8 @@ sentence and **Take over**, or **Open the view** for a tab the operator took —
 and the head's badge says whose turn it is. Selecting the page, or **Open
 browser view**, opens the conversation's **browser view** in its Work pane (at
 most one per conversation; also launched from the pane's **+** menu,
-Ctrl+Alt+Shift+B / ⌥⇧⌘B): the same card, larger and centred in the pane, that
+Ctrl+Alt+Shift+B / ⌥⇧⌘B): the same card filling the pane edge to edge, its
+live page fitted to the room the chrome leaves, that
 follows the agent's tab or watches another of the conversation's tabs (its
 **Browser tab** picker) until **Follow agent**, and that offers **Take control**
 while no wait holds the tab. Both only watch, except while a tab waits for its

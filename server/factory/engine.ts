@@ -30,7 +30,10 @@
  * Composing a brief reads the disk for the lane's earlier settled attempts and the repository's project memory and
  * takes the lane's open assigned follow-ups from the ledger, each bounded and each section omitted when it has
  * nothing to say, and the attempt records the model it ran on: its route's model, else the model the leader
- * conversation runs on, else the primary model.
+ * conversation runs on, else the primary model. When a node worker reports done, the attempt also keeps the context
+ * its own session measured (`contextOf`): the tokens that session held of its model's window and the split its runtime
+ * estimated, bounded and written once while the session is live, so a settled attempt keeps its measured report
+ * without ever deriving one from its token spend.
  * Refusals are settled results (`{ ok: false, code, error }`) whose code is one of the published tool refusal codes
  * (`server/factory/leader.ts`), and a refusal changes no state except the one the spec calls for: a spent loop
  * budget raises its Decision Inbox card straight away. A lane with a stored record always gets a leader or a card
@@ -166,6 +169,7 @@ import { parseMemoryEntries, readProjectMemory } from "./memory.ts";
 import type { ProjectMemory } from "./memory.ts";
 import type { GuardTerminalKind } from "./guard-store.ts";
 import type { FactoryGuardPort } from "./settle-guard.ts";
+import type { StageRunContext } from "./context.ts";
 
 /** The https GitHub pull request URL a `pr` artifact's `href` must be for a shepherd watcher to watch it: the same
  * shape `shepherdCommand` in `shepherd.ts` accepts. */
@@ -456,6 +460,9 @@ export type FactoryEngineDeps = {
   github?: FactoryGitHubPort;
   /** The follow-up collector: collects a lane's follow-ups from its manifests and `suggest_task` cards. */
   followups?: FactoryFollowupPort;
+  /** One session's own context report, as `stageRunContext(liveSessions.currentUsage(id))` maps it. When a node
+   * worker reports done, the attempt keeps its session's measured context; absent or empty records nothing. */
+  contextOf?: (sessionId: string) => StageRunContext | undefined;
   /** Stages the files a lane's tool recorded into HUI's presented-media store, so a screenshot artifact carries a
    * `/__hui/media/…` href beside its path; defaults to `stagePresentedMedia` under the presented-media store. */
   stageMedia?: (root: string, paths: readonly string[]) => Promise<PresentedMedia[]>;
@@ -2748,6 +2755,20 @@ export class FactoryEngine {
       });
       if (recorded?.conflict) {
         throw new FactoryToolRefusal("already_terminal", "Another terminal tool was already recorded for this run.");
+      }
+      // The attempt keeps the context its own session measured, recorded while that session is still live: an attempt
+      // whose session reported none stays without a report rather than showing a value derived from its token spend,
+      // and an attempt the leader already judged was answered `already-settled` above and keeps the report it has.
+      const context = this.#deps.contextOf?.(callerSessionId);
+      if (context !== undefined) {
+        await this.#store.updateStageRunAttribution({
+          laneId: lane.id,
+          stageId,
+          attempt,
+          contextUsed: context.contextUsed,
+          contextWindow: context.contextWindow,
+          ...(context.contextParts.length > 0 ? { contextParts: context.contextParts } : {}),
+        }).catch(() => undefined);
       }
       return {
         ok: true,

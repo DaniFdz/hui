@@ -130,6 +130,7 @@ import { subscribeFactoryArtifactMirror } from "./factory/artifacts.ts";
 import { createFactoryChief, FACTORY_CHIEF_TITLE } from "./factory/chief.ts";
 import { appendMemoryNotes } from "./factory/memory.ts";
 import { createFactoryRoutes } from "./routes/factory.ts";
+import { stageRunContext } from "./factory/context.ts";
 import type { FactoryWorkerView } from "./factory/worker-pools.ts";
 import { createFactoryEngine, whenFactoryPreviewEnabled, type FactoryEngine, type FactoryGitPort, type FactoryMergedLaneOutcome, type FactorySessionPort, type FactoryShepherdPort, type FactoryWorktreePort } from "./factory/engine.ts";
 import { sessionAtWork } from "./factory/work-state.ts";
@@ -1241,6 +1242,10 @@ export const factoryGuard = new FactoryGuard({
   factoryDir: FACTORY_DIR,
 });
 
+/** One live session's own context report, as the Factory engine and its routes read it: what its runtime measured of the
+ * tokens the session holds against its model's window, with the split it estimated, or nothing when it reported none. */
+const factorySessionContext = (sessionId: string) => stageRunContext(liveSessions.currentUsage(sessionId));
+
 export const factoryEngine: FactoryEngine = createFactoryEngine({
   store: factoryStore,
   settings: readHuiSettings,
@@ -1268,6 +1273,7 @@ export const factoryEngine: FactoryEngine = createFactoryEngine({
       });
     },
   },
+  contextOf: factorySessionContext,
   factoryDir: FACTORY_DIR,
 });
 
@@ -1364,12 +1370,7 @@ export const factoryRoutes = createFactoryRoutes({
         tool: record.tool,
       }));
   },
-  usage: (sessionId) => {
-    const found = liveSessions.currentUsage(sessionId);
-    return found !== undefined && found.contextTokens !== null && found.contextWindow > 0
-      ? { used: found.contextTokens, window: found.contextWindow }
-      : undefined;
-  },
+  usage: factorySessionContext,
   // Every session's spend is counted the way Usage counts its history, live or released: the lane total matches the
   // Usage page and survives a close or restart. A session whose runtime is generating now is refreshed incrementally,
   // because its history grows without the registry record moving; every finished history reads once.

@@ -16,6 +16,8 @@
  * subagent row and never for another lane's. A `brief` is carried only when the stored run holds one; the run's
  * manifest summary is the node's own report and is never used as the brief.
  */
+import type { StageRunContext } from "./context.ts";
+import { joinAttemptSessions } from "./context.ts";
 import type { FactoryPipeline } from "./pipelines.ts";
 import { FACTORY_TITLE_LIMIT } from "./state-machine.ts";
 import type {
@@ -45,7 +47,8 @@ export type CrewMemoryBadge = { repo: string; bytes: number; updatedAt?: string 
 /** The context bar of a subagent's or leader's live session: tokens used of the model's window. */
 export type CrewContextWindow = { used: number; window: number };
 
-/** One live subagent session the gateway holds, already reduced to summary facts. */
+/** One live subagent session the gateway holds, already reduced to summary facts, with the used/window bar of the
+ * context its own runtime reported (`stageRunContext` in `context.ts` maps that report, and the crew keeps the bar). */
 export type CrewLiveSession = {
   id: string;
   parentId?: string;
@@ -182,6 +185,11 @@ function contextOf(usage: { used: number; window: number } | undefined): CrewCon
   return { used: Math.max(0, Math.trunc(usage.used)), window: Math.max(0, Math.trunc(usage.window)) };
 }
 
+/** The used/window bar of one session's own context report, or nothing when the session reported none. */
+function barOf(report: StageRunContext | undefined): CrewContextWindow | undefined {
+  return report === undefined ? undefined : contextOf({ used: report.contextUsed, window: report.contextWindow });
+}
+
 /** A lane repository's memory badge, bounded and copied so the caller's object is never the payload's. */
 function badgeOf(badge: CrewMemoryBadge | undefined): CrewMemoryBadge | undefined {
   if (badge === undefined || badge === null || typeof badge !== "object") return undefined;
@@ -205,7 +213,7 @@ function isSubagentRecord(record: CrewSessionRecord): record is CrewSubagentReco
  */
 export function collectCrewSessions(options: {
   records: readonly CrewSessionRecord[];
-  usage?: (sessionId: string) => { used: number; window: number } | undefined;
+  usage?: (sessionId: string) => StageRunContext | undefined;
   /** The lane leaders' session ids: a leader's session joins its leader row, so it is kept here too. */
   leaderIds?: readonly string[];
 }): CrewLiveSession[] {
@@ -218,7 +226,7 @@ export function collectCrewSessions(options: {
     .toSorted((left, right) => stampOf(right.updatedAt).localeCompare(stampOf(left.updatedAt)) || right.id.localeCompare(left.id))
     .slice(0, CREW_MAX_LIVE_SESSIONS);
   for (const record of newestFirst) {
-    const context = contextOf(options.usage?.(record.id));
+    const context = barOf(options.usage?.(record.id));
     const title = typeof record.title === "string" && record.title !== "" ? clip(record.title, CREW_LABEL_LIMIT) : undefined;
     const model = typeof record.model === "string" && record.model !== "" ? clip(record.model, CREW_LABEL_LIMIT) : undefined;
     sessions.push({
@@ -296,25 +304,6 @@ function leaderLabel(lane: FactoryLane): string {
   return clip(`${lane.status} · ${stage} (attempt ${Math.max(1, stageVisitCount(lane, stage))})`, CREW_LABEL_LIMIT);
 }
 
-/** Whether a live session's directory is the lane's checkout: its `cwd`, its worktree, or a directory inside it. */
-function belongsToLane(session: CrewLiveSession, lane: FactoryLane): boolean {
-  const cwd = session.cwd;
-  if (typeof cwd !== "string" || cwd === "") return false;
-  if (cwd === lane.cwd) return true;
-  const worktree = lane.worktree?.path;
-  if (worktree === undefined || worktree === "") return false;
-  if (cwd === worktree) return true;
-  const root = worktree.endsWith("/") ? worktree : `${worktree}/`;
-  return cwd.startsWith(root);
-}
-
-/** Whether a live session's title names the skill a row's stage runs. A session is titled by whatever opened it, so
- * the skill is looked for inside the title rather than compared to the whole of it. */
-function titleNamesSkill(title: string, skill: string): boolean {
-  if (title === "" || skill === "") return false;
-  return title.toLowerCase().includes(skill.toLowerCase());
-}
-
 /** One stage attempt, reduced to the row the sidebar draws. */
 function rowOf(
   lane: FactoryLane,
@@ -373,16 +362,11 @@ function laneOf(
   if (leaderLive !== undefined) options.usedSessions.add(leaderLive.id);
 
   // A live session joins the running attempt of this lane whose stage's skill its title names, else the newest
-  // running attempt with no session yet. A session already joined to a row is never handed to another one.
-  for (const session of options.live) {
-    if (options.usedSessions.has(session.id)) continue;
-    if (!belongsToLane(session, lane)) continue;
-    const open = subagents.filter((row) => row.status === "running" && row.sessionId === undefined);
-    if (open.length === 0) break;
-    const title = session.title ?? "";
-    const matched = title === "" ? undefined : open.find((row) => titleNamesSkill(title, row.role));
-    const row = matched ?? open[0];
-    if (row === undefined) break;
+  // running attempt with no session yet, through the join the lane's own live report reads. A session already joined
+  // to a row is never handed to another one.
+  const open = subagents.filter((row) => row.status === "running" && row.sessionId === undefined);
+  const joins = joinAttemptSessions(lane, open.map((row) => ({ skill: row.role, row })), options.live, options.usedSessions);
+  for (const { row, session } of joins) {
     options.usedSessions.add(session.id);
     row.sessionId = session.id;
     if (row.model === undefined && session.model !== undefined) row.model = clip(session.model, CREW_LABEL_LIMIT);

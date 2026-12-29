@@ -18,7 +18,7 @@ async function openLane(hui: Hui): Promise<void> {
 /** The Artifacts section of the Task View, by its test id: the tiles and their verdict badges sit inside it. */
 const ARTIFACTS = "[data-testid='factory-lane-artifacts']";
 
-test("the Task View renders minimal header, Task Decisions, Agent Loop, step-linked Artifacts, and inline Leader Prompt", { tags: ["FACTORY-004"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("the Task View renders minimal header, Task Decisions, Agent Loop, step-linked Artifacts, and inline Leader Prompt", { tags: ["FACTORY-004"], platforms: ["web"] }, async ({ app, screen, hui }) => {
   await enableFactory(hui);
   await openLane(hui);
 
@@ -48,6 +48,26 @@ test("the Task View renders minimal header, Task Decisions, Agent Loop, step-lin
   await expect(selfRetry).toBeVisible();
   await expect(selfRetry).toContainText("1×");
   await expect(selfRetry).toHaveAttribute("aria-label", "retried: Verify back to Verify, 1 time");
+
+  // A step's `% ctx` is the context its own attempt reported, never the attempt's token spend over a default window:
+  // the implement card reads 22% of its model's 200,000-token window and its popover the rows its runtime estimated,
+  // while the plan card, whose attempt reported no context, draws no `% ctx` badge at all.
+  const steps = loop.getByTestId("factory-al-step");
+  const badge = loop.getByTestId("factory-al-ctx-badge");
+  await expect(badge).toHaveCount(1);
+  await expect(steps.nth(1)).toContainText("22% ctx");
+  await expect(steps.nth(0)).not.toContainText("% ctx");
+  await badge.hover();
+  const contextPopover = screen.getByTestId("factory-al-context-popover");
+  await expect(contextPopover).toBeVisible();
+  await expect(contextPopover).toContainText("Context window");
+  await expect(contextPopover).toContainText("22% · 43K / 200K");
+  await expect(contextPopover).toContainText("System prompt");
+  await expect(contextPopover).toContainText("Tool outputs");
+  await expect(contextPopover).toContainText("Conversation");
+  await expect(contextPopover).not.toContainText("Files & outputs");
+  // The open popover is the visual proof the PR's evidence artifact carries.
+  await app.screenshot("factory-al-context-popover");
 
   // Selecting a transition opens its hand-off card: what passed, how often it was taken and the recorded reasons.
   await handOffs.first().tap();
@@ -134,7 +154,7 @@ test("a refused leader message keeps the typed text, and one to a busy leader sa
   await expect(promptField).toHaveValue("");
 });
 
-test("the Task View stacks Agent Loop vertically on a phone without sideways page overflow", { tags: ["FACTORY-004"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("the Task View stacks Agent Loop vertically on a phone without sideways page overflow", { tags: ["FACTORY-004"], platforms: ["web"] }, async ({ app, screen, hui }) => {
   await enableFactory(hui);
   await hui.phoneScreen();
   await openLane(hui);
@@ -144,6 +164,10 @@ test("the Task View stacks Agent Loop vertically on a phone without sideways pag
   await expect(loop.getByTestId("factory-al-edge").first()).toBeVisible();
   await expect(loop.getByTestId("factory-al-loop-pill").first()).toBeVisible();
   await expect(loop.getByTestId("factory-al-loop-pill").filter({ hasText: "retried" })).toBeVisible();
+  // Only the attempt that reported its context carries a `% ctx` badge on the phone layout too.
+  await expect(loop.getByTestId("factory-al-ctx-badge")).toHaveCount(1);
+  await hui.scrollTo(screen.getByTestId("factory-lane-detail"), loop);
+  await app.screenshot("factory-task-view-phone");
   await screen.getByTestId("factory-lane-back").tap();
   await expect(screen.getByTestId("factory-control-room")).toBeVisible();
   expect(await hui.url()).toMatch(/\/factory$/u);
