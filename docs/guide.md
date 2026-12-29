@@ -2005,6 +2005,16 @@ reopens); a script already running finishes. A bot's **Tools** tab can turn it
 off for that bot alone. **Stop** ends a script that runs too long. Sessions still on the
 older PI worker (before `hui doctor --fix` moved them) never get it.
 
+## Large tool outputs
+
+A successful `bash` or `read` result longer than 16 KiB in a local Durable session is stored by HUI,
+and the model reads a preview instead: the first and last 1 KiB, the character and line counts, and a
+handle. The call's card shows the same preview with a **Full output** link that opens the stored text
+in a new tab. The model can read the stored text back with its `tool_output` tool — search for a
+phrase, or read a line range — instead of re-running the command. Each conversation keeps up to 4 MiB
+of stored outputs, dropping the oldest first; an expired handle is refused with a message the model
+reads. Errors, small results and sessions on a remote worker are unchanged.
+
 ## When the agent asks you questions
 
 An agent that needs decisions from you asks them in a card at the end of the

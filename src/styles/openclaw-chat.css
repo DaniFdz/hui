@@ -786,6 +786,26 @@ hui-file-ref.is-linked:focus-visible {
   border-radius: var(--radius-sm);
 }
 
+/* The Full output link on a read or command call whose large result HUI stored
+   (components/tool-output-ref.ts). */
+hui-tool-output-ref a {
+  color: var(--link);
+  cursor: pointer;
+  text-decoration: none;
+}
+
+hui-tool-output-ref a:hover {
+  color: var(--link-hover, var(--link));
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+hui-tool-output-ref a:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
 /* An artifact:<id> reference in an agent reply (components/artifact-link.ts).
    Stays plain text when no matching artifact exists; upgrades into a live chip
    showing kind, current title and version that opens the Artifacts side panel. */

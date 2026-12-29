@@ -36,6 +36,7 @@ import { attachSessionTransport } from "./sessions/transport.ts";
 import { FILES_ROUTE } from "./routes/files.ts";
 import { DIFF_ROUTE } from "./routes/diff.ts";
 import { ATTACHMENT_ROUTE } from "./routes/attachments.ts";
+import { TOOL_OUTPUT_ROUTE } from "./routes/tool-outputs.ts";
 import { THEMES_ROUTE } from "./routes/themes.ts";
 import { AUTOMATION_ROUTE } from "./routes/automation.ts";
 import { handleApiSchemaRoute } from "./routes/api-schema.ts";
@@ -47,6 +48,7 @@ import { pendingSessions, pendingStatus, pendingStatusSubscribers, type PendingS
 import {
   attachmentRoutes,
   automationRoutes,
+  toolOutputRoutes,
   botList,
   botRoutes,
   botTemplateRoutes,
@@ -302,6 +304,11 @@ async function handleRequest(
   // <img> cannot send x-hui; the route accepts it or a browser-attested same-origin fetch (`routes/attachments.ts`).
   if (ATTACHMENT_ROUTE.test(path)) {
     sendRouteResult(response, path, await attachmentRoutes.handle(routeRequest(request, response, path)));
+    return;
+  }
+  // The chat's Full output link opens in a new tab, which cannot send x-hui either (`routes/tool-outputs.ts`).
+  if (TOOL_OUTPUT_ROUTE.test(path)) {
+    sendRouteResult(response, path, await toolOutputRoutes.handle(routeRequest(request, response, path)));
     return;
   }
 

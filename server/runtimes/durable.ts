@@ -39,6 +39,7 @@ import {
 } from "./pi.ts";
 import { RuntimeTimings, timingEvent } from "./transcript-metrics.ts";
 import { ModelRequestTimer } from "./model-timing.ts";
+import { HUI_PROMPT_REVISION } from "./hui-prompt.ts";
 import { disabledSkillNotice } from "./skill-policy-extension.mjs";
 import { resolveEffectiveConnectorIds } from "../mcp/store.ts";
 import type {
@@ -1786,7 +1787,7 @@ export class DurableSession implements RuntimeSession, ExtensionSession, BotChat
     const data = {
       status: "live" as const, backend: "durable", version: DURABLE_VERSION, tools, prompt,
       promptPhase: this.#streaming ? "current-turn" as const : "initialized" as const,
-      promptSource: (await this.#loader()).getSystemPromptSource() ? "SYSTEM.md override" : "hui-v5",
+      promptSource: (await this.#loader()).getSystemPromptSource() ? "SYSTEM.md override" : HUI_PROMPT_REVISION,
       diagnostics: [...(this.#extensionFailure ? [this.#extensionFailure] : []), ...(this.#extensions?.diagnostics ?? [])],
     };
     return { ...data, revision: createHash("sha256").update(JSON.stringify(data)).digest("hex").slice(0, 16) };

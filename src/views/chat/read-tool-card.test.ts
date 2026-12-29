@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { renderReadToolBody, renderToolFileReference } from "./read-tool-card.ts";
-import { readToolPresentation, toolFilePath } from "../../lib/tool-cards.ts";
+import { renderReadToolBody, renderStoredToolOutput, renderToolFileReference } from "./read-tool-card.ts";
+import { renderCommandToolBody } from "./command-tool-card.ts";
+import { readToolPresentation, storedToolOutput, toolFilePath } from "../../lib/tool-cards.ts";
+import { toolOutputHref, toolOutputLabel } from "../../components/tool-output-ref.ts";
 
 /** A Lit template's markup, with bound values written out. */
 function markup(value: unknown): string {
@@ -38,6 +40,24 @@ test("read, edit and write tools name the file they touch as a file reference; o
   const reference = renderToolFileReference(" src/a.ts ", "a.ts");
   assert.match(reference.strings.join(""), /<hui-file-ref data-path=/u);
   assert.deepEqual(reference.values, ["src/a.ts", "a.ts"]);
+});
+
+test("a stored large result renders its Full output link with the handle the model was given", () => {
+  const details = { huiOutput: { handle: "out_0123456789abcdef", chars: 51_234, lines: 1_203 } };
+  const read = { kind: "tool" as const, id: "r", name: "read", args: { path: "a.ts" }, output: "preview", details, status: "succeeded" as const };
+  assert.deepEqual(storedToolOutput(read), { handle: "out_0123456789abcdef", chars: 51_234, lines: 1_203 });
+  assert.equal(storedToolOutput({ ...read, details: { huiOutput: { handle: "bad", chars: 1 } } }), undefined);
+  assert.equal(storedToolOutput({ ...read, details: { huiOutput: { handle: "out_0123456789abcdef", chars: -1 } } }), undefined);
+  assert.equal(storedToolOutput({ ...read, details: undefined }), undefined);
+  const readHtml = markup(renderReadToolBody(read, { onCopy: async () => true }));
+  assert.match(readHtml, /<span class="chat-tool-kv__key">Full output:<\/span>/u);
+  assert.match(readHtml, /<hui-tool-output-ref data-handle=out_0123456789abcdef data-label=Full output \(51,234 chars\)><\/hui-tool-output-ref>/u);
+  assert.match(markup(renderStoredToolOutput({ ...read, details: undefined })), /^$/u);
+  const command = { kind: "tool" as const, id: "c", name: "bash", args: { command: "cat big.log" }, output: "preview", details, status: "succeeded" as const };
+  const commandHtml = markup(renderCommandToolBody(command, { onCopy: async () => true }));
+  assert.match(commandHtml, /<hui-tool-output-ref data-handle=out_0123456789abcdef data-label=Full output \(51,234 chars\)><\/hui-tool-output-ref>/u);
+  assert.equal(toolOutputLabel(51_234), "Full output (51,234 chars)");
+  assert.equal(toolOutputHref("a b", "out_0123456789abcdef"), "/__hui/sessions/a%20b/tool-outputs/out_0123456789abcdef");
 });
 
 test("a read card's long Tool input block is JSON-coloured with the shared tokenizer", () => {

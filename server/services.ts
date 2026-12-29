@@ -91,6 +91,7 @@ import { registerAgentToolHandler } from "./agent-tools/bridge.ts";
 import { SubagentService } from "./agent-tools/subagents.ts";
 import { presentMediaForSession } from "./agent-tools/presented-media.ts";
 import { sessionTranscript } from "./agent-tools/session-transcript.ts";
+import { toolOutput } from "./agent-tools/tool-outputs.ts";
 import { deliverDesktopNotification, notificationChatLink, notifyUser } from "./agent-tools/notifications.ts";
 import { createNotificationDelivery, notificationPushMessage, partialPushRecord } from "./notifications/delivery.ts";
 import { ntfyConfigured, ntfyMessage, publishNtfy } from "./notifications/ntfy.ts";
@@ -154,6 +155,7 @@ import { createSessionListHub } from "./sessions/list.ts";
 import { createFileRoutes } from "./routes/files.ts";
 import { createDiffRoutes } from "./routes/diff.ts";
 import { createAttachmentRoutes } from "./routes/attachments.ts";
+import { createToolOutputRoutes } from "./routes/tool-outputs.ts";
 import { createThemeRoutes } from "./routes/themes.ts";
 import { createLocalPathRoutes } from "./routes/local-paths.ts";
 import { createAutomationRoutes } from "./routes/automation.ts";
@@ -230,6 +232,10 @@ export const settingsRoutes = createSettingsRoutes({ writeSettings });
 const usageReports = new UsageReports(readRegistry, scanUsage, createUsageScanCache({ file: join(CONFIG_DIR, "usage-cache.json"), store: DURABLE_DIR }));
 const durableUsage = async (conversationId: number) => durableHost().conversationUsage(conversationId as never);
 export const attachmentRoutes = createAttachmentRoutes({ session: async (id) => (await readRegistry()).find((record) => record.id === id), liveSessions });
+export const toolOutputRoutes = createToolOutputRoutes({
+  session: async (id) => (await readRegistry()).find((record) => record.id === id),
+  read: async (conversationId, handle) => durableHost().toolOutputs?.read(conversationId, handle),
+});
 // Sessions a lost connection interrupted reattach once their worker is back,
 // and stop showing a reconnect once HUI no longer tries. They start together,
 // so one session's slow reattach does not hold up the others; the returned
@@ -1905,6 +1911,10 @@ registerAgentToolHandler(async (invocation) => {
     // The caller is the HUI session the runtime bound this conversation to, never a tool argument: a conversation reads
     // only its own transcript.
     return sessionTranscript(invocation.callerSessionId, invocation.params, { signal: invocation.signal });
+  }
+  if (invocation.action === "tool_output") {
+    // Same bound caller: a stored tool output is readable only in the conversation that stored it.
+    return toolOutput(invocation.callerSessionId, invocation.params);
   }
   return invocation.action === "present_media"
     ? presentMediaForSession(invocation.callerSessionId, invocation.params)

@@ -1,7 +1,7 @@
 /**
  * HUI's agent tools for PI conversations: shared terminals, ordinary session creation, sibling sessions and
  * subagents, media, secret requests, desktop notifications, task suggestions, the goal and its attempt log, watchers,
- * the conversation's own transcript, and the Software Factory's five tools. Each tool only declares its schema and
+ * the conversation's own transcript, its stored large tool outputs, and the Software Factory's five tools. Each tool only declares its schema and
  * forwards the call over HUI's agent bridge; the gateway owns the state and decides what the bound caller may do.
  */
 import { Type } from "typebox";
@@ -389,6 +389,28 @@ A question takes one of three inputs: options (2-4 choices, radios or checkboxes
     async execute(_toolCallId, params, signal) {
       // Stop ends a long transcript scan too: the same transport ceiling, with the call's own abort.
       return output(await invoke("session_transcript", params, signal));
+    },
+  });
+
+  pi.registerTool({
+    name: "tool_output",
+    label: "Read a stored tool output",
+    description: "Read back a large bash or read result that HUI stored when its preview replaced the text in context. The result names a handle; action \"search\" finds lines holding a query, and action \"read\" returns a bounded line range by offset and limit. It only reads outputs stored in this conversation.",
+    promptSnippet: "Read a large bash or read result HUI stored by its handle",
+    promptGuidelines: [
+      "When a bash or read result says HUI stored its output and names a handle, call tool_output with that handle for text beyond the preview: search for a distinctive phrase first, then read around the line numbers the search returned.",
+      "`read` returns at most 200 lines or 8000 characters and says what it cut; `search` is case-insensitive, returns at most 20 matching lines with excerpts, and `more` says more matches exist.",
+      "Handles belong to this conversation only. An unknown or evicted handle is refused: re-run the command or read if you still need the text.",
+    ],
+    parameters: Type.Object({
+      action: Type.Union([Type.Literal("search"), Type.Literal("read")]),
+      handle: Type.String({ minLength: 1, maxLength: 80, description: "The handle a stored-output preview named, such as out_0123456789abcdef." }),
+      query: Type.Optional(Type.String({ minLength: 2, maxLength: 200, description: "search: the phrase to look for, 2-200 characters, case-insensitive." })),
+      offset: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000_000_000, description: "read: the 1-based line number to start at (default 1)." })),
+      limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200, description: "read: lines to return, 1-200 (default 60); search: matches to return, 1-20 (default 5)." })),
+    }, { additionalProperties: false }),
+    async execute(_toolCallId, params, signal) {
+      return output(await invoke("tool_output", params, signal));
     },
   });
 
