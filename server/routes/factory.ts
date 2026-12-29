@@ -109,7 +109,7 @@ import { WorktreeInputError } from "../factory/worktrees.ts";
 import type { FactoryLaneWorktreeInspection, FactoryWorktreeRisk } from "../factory/worktrees.ts";
 import type { FactoryStore } from "../factory/store.ts";
 import { laneTreeSessionIds, mergeLaneCost, rollUpLaneCosts } from "../factory/cost.ts";
-import type { LaneCostRollup } from "../factory/cost.ts";
+import type { LaneCostRollup, SessionSpend } from "../factory/cost.ts";
 import { CREW_ACTIVE_LANE_STATUSES, CREW_MAX_LANES, buildCrew, collectCrewSessions } from "../factory/crew.ts";
 import type { CrewMemoryBadge } from "../factory/crew.ts";
 import { joinAttemptSessions } from "../factory/context.ts";
@@ -203,7 +203,7 @@ export type FactoryRouteDeps = {
    * Crew's context bar, and the report a lane's running attempt projects onto its stage run. */
   usage?: (sessionId: string) => StageRunContext | undefined;
   /** Cumulative USD cost and token totals for the lane tree's sessions (live or counted from histories). */
-  sessionCosts?: (sessions: readonly CrewSessionRecord[]) => Promise<ReadonlyMap<string, { costUsd?: number; tokens?: number }>>;
+  sessionCosts?: (sessions: readonly CrewSessionRecord[]) => Promise<ReadonlyMap<string, SessionSpend>>;
   /** The distilled project memory directory; defaults to `FACTORY_MEMORY_DIR`. */
   memoryDir?: () => string;
   /** One session's live status, as `LiveSessions.status` reports it; absent falls back to its record's `status`. */
@@ -466,7 +466,10 @@ function laneActivity(
 function laneSummary(lane: FactoryLane, activity: { working: boolean; waitingOn?: string; lastActivityAt?: string }) {
   const loops = Object.values(lane.loopCounts).reduce((total, count) => total + (Number.isFinite(count) ? count : 0), 0);
   const stageCost = lane.stageRuns.reduce((sum, run) => sum + (typeof run.costUsd === "number" && Number.isFinite(run.costUsd) ? run.costUsd : 0), 0);
-  const stageTokens = lane.stageRuns.reduce((sum, run) => sum + (typeof run.tokens === "number" && Number.isFinite(run.tokens) ? run.tokens : 0), 0);
+  const stageSum = (key: "tokens" | "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens"): number =>
+    lane.stageRuns.reduce((sum, run) => sum + (typeof run[key] === "number" && Number.isFinite(run[key]) ? run[key] : 0), 0);
+  const stored = (value: number | undefined, stage: number): number | undefined =>
+    typeof value === "number" && Number.isFinite(value) ? value : stage > 0 ? stage : undefined;
   const leaderCostUsd = typeof lane.leaderCostUsd === "number" && Number.isFinite(lane.leaderCostUsd) ? lane.leaderCostUsd : undefined;
   const subagentCostUsd = typeof lane.subagentCostUsd === "number" && Number.isFinite(lane.subagentCostUsd)
     ? lane.subagentCostUsd
@@ -476,9 +479,11 @@ function laneSummary(lane: FactoryLane, activity: { working: boolean; waitingOn?
     : (leaderCostUsd !== undefined || subagentCostUsd !== undefined)
       ? (leaderCostUsd ?? 0) + (subagentCostUsd ?? 0)
       : undefined;
-  const totalTokens = typeof lane.totalTokens === "number" && Number.isFinite(lane.totalTokens)
-    ? lane.totalTokens
-    : stageTokens > 0 ? stageTokens : undefined;
+  const totalTokens = stored(lane.totalTokens, stageSum("tokens"));
+  const totalInputTokens = stored(lane.totalInputTokens, stageSum("inputTokens"));
+  const totalOutputTokens = stored(lane.totalOutputTokens, stageSum("outputTokens"));
+  const totalCacheReadTokens = stored(lane.totalCacheReadTokens, stageSum("cacheReadTokens"));
+  const totalCacheWriteTokens = stored(lane.totalCacheWriteTokens, stageSum("cacheWriteTokens"));
   const timeline = lane.stageRuns.slice(-24).map((run) => ({
     id: run.id,
     stageId: run.stageId,
@@ -519,6 +524,10 @@ function laneSummary(lane: FactoryLane, activity: { working: boolean; waitingOn?
     ...(leaderCostUsd !== undefined ? { leaderCostUsd } : {}),
     ...(subagentCostUsd !== undefined ? { subagentCostUsd } : {}),
     ...(totalTokens !== undefined ? { totalTokens } : {}),
+    ...(totalInputTokens !== undefined ? { totalInputTokens } : {}),
+    ...(totalOutputTokens !== undefined ? { totalOutputTokens } : {}),
+    ...(totalCacheReadTokens !== undefined ? { totalCacheReadTokens } : {}),
+    ...(totalCacheWriteTokens !== undefined ? { totalCacheWriteTokens } : {}),
     ...(lane.waitingDecisionId !== undefined ? { waitingDecisionId: lane.waitingDecisionId } : {}),
     ...(lane.leaderSessionId !== undefined ? { leaderSessionId: lane.leaderSessionId } : {}),
     ...(lane.pausedAt !== undefined ? { pausedAt: lane.pausedAt } : {}),

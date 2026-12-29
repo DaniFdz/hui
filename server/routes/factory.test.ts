@@ -3047,7 +3047,9 @@ test("a lane's cost counts its whole session tree and is attributed to the stage
   const iso = (time: number) => new Date(time).toISOString();
   type SessionFixture = { id: string; parentId?: string; cwd: string; status: string; title?: string; createdAt?: string; archived?: boolean };
   let records: SessionFixture[] = [];
-  const costs = new Map<string, { costUsd?: number; tokens?: number }>();
+  const costs = new Map<string, {
+    costUsd?: number; tokens?: number; inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number;
+  }>();
   const costRequests: string[][] = [];
   const { handle, store } = harness({
     now: () => new Date(clock),
@@ -3082,13 +3084,13 @@ test("a lane's cost counts its whole session tree and is attributed to the stage
     { id: "unrelated-root", cwd: repo, status: "idle", title: "Unrelated conversation", createdAt: iso(T0 - MINUTE) },
     { id: "unrelated-child", parentId: "unrelated-root", cwd: repo, status: "idle", title: "Unrelated crew subagent", createdAt: iso(T0 + 5 * MINUTE) },
   ];
-  costs.set(leaderId, { costUsd: 1.5, tokens: 400 });
-  costs.set("worker-plan", { costUsd: 0.25, tokens: 100 });
-  costs.set("worker-impl-1", { costUsd: 0.5, tokens: 200 });
-  costs.set("worker-verify-1", { costUsd: 0.125, tokens: 50 });
-  costs.set("worker-impl-2", { costUsd: 0.25, tokens: 80 });
-  costs.set("nested-impl-2", { costUsd: 0.0625, tokens: 20 });
-  costs.set("arena-candidate", { costUsd: 0.0625, tokens: 25 });
+  costs.set(leaderId, { costUsd: 1.5, tokens: 400, inputTokens: 100, outputTokens: 50, cacheReadTokens: 225, cacheWriteTokens: 25 });
+  costs.set("worker-plan", { costUsd: 0.25, tokens: 100, inputTokens: 20, outputTokens: 10, cacheReadTokens: 60, cacheWriteTokens: 10 });
+  costs.set("worker-impl-1", { costUsd: 0.5, tokens: 200, inputTokens: 40, outputTokens: 20, cacheReadTokens: 120, cacheWriteTokens: 20 });
+  costs.set("worker-verify-1", { costUsd: 0.125, tokens: 50, inputTokens: 10, outputTokens: 5, cacheReadTokens: 30, cacheWriteTokens: 5 });
+  costs.set("worker-impl-2", { costUsd: 0.25, tokens: 80, inputTokens: 16, outputTokens: 8, cacheReadTokens: 48, cacheWriteTokens: 8 });
+  costs.set("nested-impl-2", { costUsd: 0.0625, tokens: 20, inputTokens: 4, outputTokens: 2, cacheReadTokens: 12, cacheWriteTokens: 2 });
+  costs.set("arena-candidate", { costUsd: 0.0625, tokens: 25, inputTokens: 5, outputTokens: 3, cacheReadTokens: 15, cacheWriteTokens: 2 });
   costs.set("unrelated-root", { costUsd: 5, tokens: 5000 });
   costs.set("unrelated-child", { costUsd: 9, tokens: 9000 });
 
@@ -3100,6 +3102,10 @@ test("a lane's cost counts its whole session tree and is attributed to the stage
   assert.equal(summary.leaderCostUsd, 1.5);
   assert.equal(summary.subagentCostUsd, 1.25);
   assert.equal(summary.totalTokens, 875);
+  assert.equal(summary.totalInputTokens, 195, "the summary carries the lane's fresh input");
+  assert.equal(summary.totalOutputTokens, 98);
+  assert.equal(summary.totalCacheReadTokens, 510);
+  assert.equal(summary.totalCacheWriteTokens, 72);
 
   const listResponse = await handle(request("GET", "/__hui/factory/lanes"));
   assert.equal(listResponse?.status, 200);
@@ -3115,6 +3121,10 @@ test("a lane's cost counts its whole session tree and is attributed to the stage
   assert.equal(detail.leaderCostUsd, 1.5);
   assert.equal(detail.subagentCostUsd, 1.25);
   assert.equal(detail.totalTokens, 875);
+  assert.equal(detail.totalInputTokens, 195);
+  assert.equal(detail.totalOutputTokens, 98);
+  assert.equal(detail.totalCacheReadTokens, 510);
+  assert.equal(detail.totalCacheWriteTokens, 72);
   const byRun = new Map(detail.stageRuns.map((run) => [run.id, run]));
   const runCost = (stageId: string, attempt: number) => {
     const run = byRun.get(runId(stageId, attempt));
@@ -3125,6 +3135,12 @@ test("a lane's cost counts its whole session tree and is attributed to the stage
   assert.deepEqual(runCost("verify", 1), { costUsd: 0.125, tokens: 50 });
   assert.deepEqual(runCost("implement", 2), { costUsd: 0.3125, tokens: 100 }, "the retry worker and its nested child land on attempt 2, not attempt 1");
   assert.deepEqual(runCost("verify", 2), { costUsd: 0.0625, tokens: 25 });
+  const planRun = byRun.get(runId("plan", 1));
+  assert.deepEqual(
+    { input: planRun?.inputTokens, output: planRun?.outputTokens, cacheRead: planRun?.cacheReadTokens, cacheWrite: planRun?.cacheWriteTokens },
+    { input: 20, output: 10, cacheRead: 60, cacheWrite: 10 },
+    "each stage run carries the split its attributed sessions processed",
+  );
   assert.equal(detail.stageRuns.reduce((sum, run) => sum + (run.costUsd ?? 0), 0), 1.25, "stage costs add up to the workers' share, never the leader's");
   assert.equal(detail.stageRuns.reduce((sum, run) => sum + (run.tokens ?? 0), 0), 475);
   assert.equal(detail.stageRuns[0]!.startedAt, iso(T0));

@@ -9056,6 +9056,18 @@
         "totalTokens": {
           "type": "number"
         },
+        "totalInputTokens": {
+          "type": "number"
+        },
+        "totalOutputTokens": {
+          "type": "number"
+        },
+        "totalCacheReadTokens": {
+          "type": "number"
+        },
+        "totalCacheWriteTokens": {
+          "type": "number"
+        },
         "createdAt": {
           "type": "string"
         },
@@ -9331,6 +9343,18 @@
           "type": "number"
         },
         "totalTokens": {
+          "type": "number"
+        },
+        "totalInputTokens": {
+          "type": "number"
+        },
+        "totalOutputTokens": {
+          "type": "number"
+        },
+        "totalCacheReadTokens": {
+          "type": "number"
+        },
+        "totalCacheWriteTokens": {
           "type": "number"
         },
         "waitingDecisionId": {
@@ -10021,6 +10045,18 @@
           "type": "string"
         },
         "tokens": {
+          "type": "number"
+        },
+        "inputTokens": {
+          "type": "number"
+        },
+        "outputTokens": {
+          "type": "number"
+        },
+        "cacheReadTokens": {
+          "type": "number"
+        },
+        "cacheWriteTokens": {
           "type": "number"
         },
         "costUsd": {
