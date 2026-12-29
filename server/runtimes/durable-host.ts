@@ -43,7 +43,6 @@ import { DurableConnectors } from "../mcp/durable.ts";
 import { McpManager } from "../mcp/manager.ts";
 import { resolveEffectiveConnectorIds } from "../mcp/store.ts";
 import { sessionLeadSection } from "../sessions/lead.ts";
-import { sessionVoiceSection } from "../speech/voice-sessions.ts";
 import type { AutonomousMode } from "../api/sessions.ts";
 
 const { recordUsage } = await import(new URL("./harness/usage.js", import.meta.resolve("@earendil-works/pi-durable")).href) as {
@@ -231,7 +230,6 @@ export type DurableHostOptions = {
   /** The goal section a session's next prompt carries; the gateway answers from its registry, workers have none. */
   goalFor?: (sessionId: string) => Promise<string | undefined>;
   /** The spoken-answer section while voice mode is on for a session. */
-  voiceFor?: (sessionId: string) => string | undefined;
   /** The PR-lead section a session's next prompt carries; the gateway answers from its registry. */
   leadFor?: (sessionId: string) => Promise<string | undefined>;
   /** The Lane Leader section a Software Factory leader's next prompt carries; the gateway answers from its registry. */
@@ -482,13 +480,6 @@ export class DurableHost implements ExtensionHost {
       this.prompt.goalFor = async (conversationId) => {
         const sessionId = this.#callers.get(conversationId) ?? await this.#lookupCaller(conversationId).catch(() => undefined);
         return sessionId ? goalFor(sessionId).catch(() => undefined) : undefined;
-      };
-    }
-    const voiceFor = options.voiceFor;
-    if (voiceFor) {
-      this.prompt.voiceFor = async (conversationId) => {
-        const sessionId = this.#callers.get(conversationId) ?? await this.#lookupCaller(conversationId).catch(() => undefined);
-        return sessionId === undefined ? undefined : voiceFor(sessionId);
       };
     }
     this.prompt.mcpServersFor = async (conversationId) => {
@@ -1124,6 +1115,6 @@ let defaultHost: DurableHost | undefined;
 
 /** The gateway's store: HUI's configuration directory and PI's agent directory. */
 export function durableHost(): DurableHost {
-  defaultHost ??= new DurableHost({ dir: DURABLE_DIR, agentDir: resolvePiAgentDir(), goalFor: sessionGoalSection, leadFor: sessionLeadSection, voiceFor: sessionVoiceSection });
+  defaultHost ??= new DurableHost({ dir: DURABLE_DIR, agentDir: resolvePiAgentDir(), goalFor: sessionGoalSection, leadFor: sessionLeadSection, });
   return defaultHost;
 }

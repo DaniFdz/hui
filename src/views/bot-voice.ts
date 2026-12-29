@@ -8,7 +8,6 @@
 import { html, nothing, svg, type SVGTemplateResult, type TemplateResult } from "lit";
 import { botLook, type BotView } from "../lib/bots/bots.ts";
 import { callStatusLabel, newestCaption, type CallView } from "../lib/voice/live-call.ts";
-import { gptLiveVoiceLabel, isGptLiveVoice } from "../lib/voice/calls.ts";
 import { formatCallTime, formatPause, medianPause } from "../lib/voice/voice.ts";
 import { renderBotAvatar } from "./bots.ts";
 import { callFaceState } from "../lib/bots/face.ts";
@@ -66,11 +65,11 @@ export type CallViewProps = {
 
 const elapsed = (props: CallViewProps) => formatCallTime((props.state.endedAt ?? props.now) - props.state.startedAt);
 
-/** Where a call's audio goes, as the call view says it. */
+/** Where a call's audio and text go, as the call view says it. */
 function privacyLine(props: CallViewProps): string {
   const { state, bot } = props;
-  const voice = state.voice && isGptLiveVoice(state.voice) ? ` · voice ${gptLiveVoiceLabel(state.voice)}` : "";
-  return `GPT-Live through your ChatGPT account${voice}. Audio goes to OpenAI; ${bot.name}'s chat keeps the call's summary and transcript. HUI stores no audio.`;
+  const voice = state.voice ? ` · voice ${state.voice}` : "";
+  return `Local live mode on pi-speech${voice}. Speech stays on this machine; text goes to your utility model and, on a fallback, to ${bot.name}'s conversation. HUI stores no audio and leaves only fallback turns in the chat.`;
 }
 
 export function renderCallView(props: CallViewProps) {
@@ -81,7 +80,7 @@ export function renderCallView(props: CallViewProps) {
   const face = callFaceState(state, props.summarizing);
   const median = medianPause(state.pauses);
   // The call takes the bot's color, as Dots' call screen does.
-  return html`<section class="bot-call" data-phase=${state.phase} role="region" aria-label=${`Call with ${bot.name}`} style=${`--bot-color: ${look.color}`}
+  return html`<section class="bot-call" data-phase=${state.phase} data-saying=${state.saying ?? ""} role="region" aria-label=${`Call with ${bot.name}`} style=${`--bot-color: ${look.color}`}
     @keydown=${(event: KeyboardEvent) => {
       if (event.key !== "Escape" || failed || event.defaultPrevented) return;
       event.preventDefault();

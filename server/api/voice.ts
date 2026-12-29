@@ -35,9 +35,7 @@ export const VoiceSpeakRequest = Type.Object({
 export type VoiceSpeakRequest = Static<typeof VoiceSpeakRequest>;
 
 export const VoiceListenRequest = Type.Object({
-  session: Type.String(),
   silence: Type.Optional(Type.Number()),
-  language: Type.Optional(Type.String()),
 }, { $id: "VoiceListenRequest" });
 export type VoiceListenRequest = Static<typeof VoiceListenRequest>;
 

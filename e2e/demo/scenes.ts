@@ -1852,20 +1852,22 @@ export const scenes: Scene[] = [
   },
   {
     name: "voice",
-    chapter: "Voice mode",
+    chapter: "Local speech",
     viewport: [1280, 720],
     path: "/sessions/demo-1",
     ready: { contains: "Add Apple Pay to checkout" },
     microphone: { text: "What's blocking the Apple Pay release?", voice: "supertonic-M1" },
     narration: {
-      intro: "Voice mode lets you talk to your session's agent. Tap the microphone beside Send, and ask your question.",
-      after: "What you said became your message, and the answer was read aloud by a voice that runs on this machine.",
-      settings: "Settings, Voice, chooses the voice, language and speed. The speech server downloads once, and what you say never leaves this machine.",
+      intro: "Local speech lets you talk to your agent on this machine. Start a live call and ask what is blocking the Apple Pay release.",
+      after: "The live call runs on your utility model and answers from a handoff note of the conversation. When it does not know, it asks the main conversation.",
+      dictation: "Dictation turns your voice into text in any composer, on this machine.",
+      settings: "Settings, Voice, chooses the voice, language and speed. The speech server downloads once.",
     },
     async setup({ speech, sounds }) {
       if (!speech) throw new Error("The voice scene needs the demo speech server (pi-speech's models in HUI's cache).");
-      // The answer provider.ts streams for the spoken question, in the default voice and speed HUI uses.
+      // The live answers provider.ts streams, in the default voice and speed HUI uses.
       for (const sentence of [
+        "Hi, I'm here for the Apple Pay release.",
         "The Apple Pay fix is ready.",
         "The payment sheet passed its tests, and the change is waiting for your review.",
       ]) sounds[sentence] = await speech.speak(sentence, { voice: "supertonic-F1", speed: 1.05 });
@@ -1873,26 +1875,30 @@ export const scenes: Scene[] = [
     async run({ director: d, fakeMic, sounds }) {
       await d.caption("Talk to your agent by voice");
       await d.say("intro");
-      await d.move({ label: "Turn voice mode on" });
+      await d.move({ label: "Start a live call" });
       await d.quiet();
-      await d.click({ label: "Turn voice mode on" });
+      await d.click({ label: "Start a live call" });
       // Chrome's fake microphone starts playing when getUserMedia opens it, a moment after the press.
       if (fakeMic) d.addAudio(fakeMic, d.clock() - 0.25);
       await d.move({ x: 640, y: 280 });
-      await d.waitFor({ css: ".voice-orb" });
-      await d.caption("Your words become a message");
-      await d.waitFor({ css: ".voice-phase", text: "Hearing you" }, 10_000);
-      await d.waitFor({ css: "[data-testid='transcript']", contains: "blocking the Apple Pay" }, 15_000);
+      await d.waitFor({ css: ".bot-call" }, 20_000);
       d.watchVoice((saying) => sounds[saying]);
-      await d.waitFor({ css: ".voice-orb[data-phase='speaking']" }, 20_000);
       await d.caption("The answer is read aloud");
-      await d.waitFor({ css: ".voice-orb[data-phase='listening']" }, 40_000);
+      await d.waitFor({ css: ".bot-call[data-phase='speaking']" }, 30_000);
+      await d.waitFor({ css: ".bot-call[data-phase='listening']" }, 40_000);
       d.stopVoiceWatch();
-      await d.pause(500);
+      await d.pause(300);
       await d.say("after");
-      await d.caption("Tap the orb to turn voice mode off");
-      await d.click({ css: ".voice-orb" });
-      await d.waitFor({ label: "Turn voice mode on" });
+      await d.caption("Hang up when you are done");
+      await d.click({ label: "Hang up" });
+      await gone(d, { css: ".bot-call" }, 10_000);
+      await d.caption("Dictate in any composer");
+      await d.quiet();
+      if (fakeMic) d.addAudio(fakeMic, d.clock() + 0.8);
+      await d.hold({ label: "Dictate" }, 4_200);
+      await d.waitFor({ css: ".agent-chat__composer-input-row", contains: "blocking the Apple Pay" }, 10_000);
+      await d.say("dictation");
+      await d.pause(1_200);
       await d.caption("Choose the voice in Settings → Voice");
       await d.click({ css: "a", text: "Settings" });
       await d.waitFor({ css: "[data-testid='settings-page-title']", text: "Appearance" });

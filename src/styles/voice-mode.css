@@ -1,64 +1,4 @@
-/* Voice mode in sessions: the microphone beside Send, the orb that shows its phase and level, the "heard" and error
- * notices above the composer, and the Voice settings page (the speech service's setup and the voice preferences). */
-
-/* ── composer: microphone, orb, phase ── */
-.voice-mic { color: var(--muted); }
-.voice-mic:hover { color: var(--text-strong); }
-.voice-mode { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.voice-mute { color: var(--muted); }
-.voice-mute[aria-pressed="true"] { color: var(--warn); }
-.voice-phase { color: var(--muted); font-size: var(--font-size-xs, 12px); white-space: nowrap; }
-
-.voice-orb {
-  --voice-level: 0;
-  position: relative;
-  display: inline-grid;
-  place-items: center;
-  width: var(--chat-composer-send-size, 32px);
-  height: var(--chat-composer-send-size, 32px);
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  cursor: var(--cursor-action, pointer);
-  flex: 0 0 auto;
-}
-.voice-orb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.voice-orb__halo {
-  position: absolute;
-  inset: 0;
-  border-radius: 999px;
-  border: 2px solid color-mix(in srgb, var(--accent) 35%, transparent);
-  opacity: 0.7;
-  transition: border-color var(--duration-normal) var(--ease-out), opacity var(--duration-normal) var(--ease-out);
-}
-.voice-orb__core {
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--accent) 75%, white), var(--accent) 70%);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 55%, transparent);
-  transform: scale(calc(0.85 + var(--voice-level, 0) * 0.25));
-  transition: background var(--duration-normal) var(--ease-out), box-shadow var(--duration-normal) var(--ease-out);
-}
-.voice-orb[data-phase="starting"] .voice-orb__halo { border-color: var(--border-strong); border-top-color: var(--accent); animation: voice-spin 0.9s linear infinite; }
-.voice-orb[data-phase="listening"] .voice-orb__halo { border-color: color-mix(in srgb, var(--accent) 40%, transparent); animation: voice-breathe 2.4s var(--ease-in-out) infinite; }
-.voice-orb[data-phase="hearing"] .voice-orb__halo { border-color: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
-.voice-orb[data-phase="hearing"] .voice-orb__core { background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--ok) 70%, white), var(--ok) 70%); box-shadow: 0 0 12px color-mix(in srgb, var(--ok) 55%, transparent); }
-.voice-orb[data-phase="thinking"] .voice-orb__halo { border-color: transparent; border-top-color: var(--warn); border-right-color: var(--warn); animation: voice-spin 1.1s linear infinite; }
-.voice-orb[data-phase="thinking"] .voice-orb__core { background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--warn) 70%, white), var(--warn) 70%); box-shadow: 0 0 10px color-mix(in srgb, var(--warn) 50%, transparent); }
-.voice-orb[data-phase="preparing"] .voice-orb__halo { border-color: color-mix(in srgb, var(--accent) 28%, transparent); animation: voice-breathe 1.4s var(--ease-in-out) infinite; }
-.voice-orb[data-phase="preparing"] .voice-orb__core { opacity: 0.55; }
-.voice-orb[data-phase="speaking"] .voice-orb__halo { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent); animation: voice-speak 0.9s var(--ease-in-out) infinite; }
-.voice-orb[data-phase="speaking"] .voice-orb__core { width: 20px; height: 20px; box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 70%, transparent); }
-.voice-orb[data-phase="error"] .voice-orb__halo { border-color: var(--danger); }
-
-@keyframes voice-spin { to { transform: rotate(360deg); } }
-@keyframes voice-breathe { 50% { opacity: 0.35; transform: scale(0.94); } }
-@keyframes voice-speak { 50% { opacity: 0.55; transform: scale(1.06); } }
-@media (prefers-reduced-motion: reduce) {
-  .voice-orb__halo { animation: none !important; }
-}
+/* Above the composer (speech setup notice) and Settings → Voice. */
 
 /* ── notices above the composer ── */
 .voice-notice {
@@ -74,22 +14,10 @@
   color: var(--text);
 }
 .voice-notice__text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.voice-notice__label {
-  flex: 0 0 auto;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.voice-notice--heard { color: var(--text); }
 .voice-notice--error { border-color: color-mix(in srgb, var(--danger) 38%, var(--border)); }
 .voice-notice--error .chat-composer-neighbor-card__icon { display: inline-flex; color: var(--danger); flex: 0 0 auto; }
 .voice-notice--error .chat-composer-neighbor-card__icon svg { width: 16px; height: 16px; }
 
-@media (max-width: 620px) {
-  .voice-phase { display: none; }
-}
 
 /* ── Settings → Voice ── */
 .voice-settings { display: grid; gap: var(--space-4, 16px); }

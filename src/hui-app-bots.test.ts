@@ -172,9 +172,10 @@ test("a call from the panel profile on a phone closes the sheet so the call has 
   const app = setup();
   app["mobileNavLayout"] = true;
   app["bots"].sheetOpen = true;
+  app["control"].settings.models.utility = "fixture/utility";
   const start = vi.spyOn(app["voice"], "startCall").mockReturnValue(true);
   app["openCall"](BOT);
-  assert.deepEqual(start.mock.calls, [[{ id: BOT.id, sessionId: BOT.sessionId, name: BOT.name }]]);
+  assert.deepEqual(start.mock.calls, [[{ kind: "bot", id: BOT.id, sessionId: BOT.sessionId, name: BOT.name }]]);
   assert.equal(app["bots"].sheetOpen, false, "the sheet yields to the call view");
 });
 
@@ -277,20 +278,6 @@ test("the bot panel's Manage actions open the app's archive and delete confirmat
   app["bots"].closeArchive();
   props.settings.manage.onDelete();
   assert.equal(app["bots"].deleting, BOT);
-});
-
-test("a bot offers calls once the gateway reports a ChatGPT login, and a call already in progress remains reachable", () => {
-  const app = setup();
-  const status = vi.spyOn(app["bots"], "loadCallsStatus").mockResolvedValue();
-  workspace(app);
-  app.updated(new Map());
-  assert.equal(status.mock.calls.length, 1);
-  assert.equal(workspace(app).props.call, undefined, "without a login the panel's profile offers no Call");
-  app["bots"].callsStatus = { model: "live", voices: [], active: 0, limit: 1, chatgpt: { signedIn: true } };
-  assert.ok(workspace(app).props.call, "with a login the profile's Call is the chat's own call");
-  app["bots"].callsStatus = { model: "live", voices: [], active: 0, limit: 1, chatgpt: { signedIn: false } };
-  Object.defineProperty(app["voice"], "call", { get: () => ({ bot: BOT, minimized: true, state: { phase: "listening", startedAt: 0, micMuted: false, speakerMuted: false, delegating: 0, you: "", bot: "" } }) });
-  assert.ok(workspace(app).props.call, "a call under way stays reachable even if the login went away");
 });
 
 test("the call view reads both voices' levels: the microphone's and the bot's", () => {

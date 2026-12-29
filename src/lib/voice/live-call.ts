@@ -1,35 +1,40 @@
 /**
- * A GPT-Live call with a bot: full-duplex speech with ChatGPT's voice
- * model over WebRTC, and the bot's own turns for whatever needs its tools,
- * files or memory. The gateway sets the call up and keeps the ChatGPT
- * credential; the browser carries the audio and the call's data channel.
- *
- *   connecting → listening ⇄ hearing ⇄ speaking, thinking while a task runs → ended | failed
- *
- * GPT-Live hears while it speaks and handles interruptions itself: the call
- * adds no barge-in of its own. Speaking follows the bot's audio as it plays
- * (the remote stream's level), hearing the microphone's level and the user's
- * turns as GPT-Live reports them. The same samples measure the pause between the
- * user's last word and the bot's first, which the call view shows. Every
- * finished turn becomes a line of the
- * bot's chat, in the order the turns began; a task GPT-Live delegates goes to
- * the gateway as a bot turn, after the line of the request that asked for it,
- * and its reply comes back on the speakable channel.
- *
- * `reduceLiveCall` is the pure state machine; `LiveCall` wires it to injected
- * capabilities (the microphone, the WebRTC connection, the gateway), so both
- * run under test.
+ * A local live call: pi-speech hears the microphone and speaks the utility model's answers, while the ephemeral live
+ * session on the gateway answers from a handoff note and falls back to the conversation through its one tool. The
+ * browser owns the microphone, the listen socket, sentence synthesis through `/__hui/voice/speak`, playback and the
+ * barge-in detector; the gateway owns the model turns and fallback questions. The call view state (`CallView`) is
+ * shaped for the existing shell, bot face, captions and controls.
  */
-import { boundText, CALL_LIMITS, chunkUtf8 } from "./calls.ts";
-import type { CallDelegationResult, CallLine, CallTaskResult } from "../../api/schema/calls.ts";
-import type { GptLiveVoice } from "../../api/schema/bots.ts";
-
-/* ── what the call view reads ─────────────────────────────────────────── */
+import type { LiveClientMessage, LiveServerEvent } from "../../api/live.ts";
+import { BargeInDetector, bargeInPhase, isEcho, meaningful } from "./barge-in.ts";
+import { microphoneError } from "./engine-error.ts";
+import { SpeechPlayback } from "./playback.ts";
+import { isStopCommand, SpeechChunker } from "./speech-text.ts";
+import type { SpeechEvent, SpeechMic, SpeechMicOptions } from "../../api/speech-mic.ts";
+import { supertonicVoiceLabel } from "./catalog.ts";
 
 export type CallPhase = "connecting" | "listening" | "hearing" | "thinking" | "speaking" | "ended" | "failed";
 
 /** What the call view, its minimized bar and the bot's face read of a call. */
-export type CallView = Pick<LiveCallState, "phase" | "startedAt" | "endedAt" | "micMuted" | "speakerMuted" | "you" | "bot" | "voice" | "tool" | "delegating" | "notice" | "error" | "turn" | "pauseMs" | "pauses">;
+export type CallView = {
+  phase: CallPhase;
+  startedAt: number;
+  endedAt?: number;
+  micMuted: boolean;
+  speakerMuted: boolean;
+  you: string;
+  bot: string;
+  voice?: string;
+  /** The sentence being spoken now (for captions/tests and the demo recorder). */
+  saying?: string;
+  tool?: string;
+  delegating: number;
+  notice?: string;
+  error?: string;
+  turn: number;
+  pauseMs?: number;
+  pauses: number[];
+};
 
 /** The call's status line, in its view and its bar. */
 export function callStatusLabel(state: Pick<CallView, "phase" | "micMuted" | "tool" | "delegating">, summarizing = false, botName = ""): string {
@@ -40,17 +45,15 @@ export function callStatusLabel(state: Pick<CallView, "phase" | "micMuted" | "to
     case "thinking":
       if (summarizing) return "Summarizing memory…";
       if (state.tool) return `Using ${state.tool}…`;
-      return state.delegating ? `Asking ${botName || "the bot"}…` : "Thinking…";
+      return state.delegating > 0 ? `Asking ${botName || "the conversation"}…` : "Thinking…";
     case "speaking": return "Speaking";
     case "ended": return "Call ended";
     case "failed": return "Call failed";
   }
 }
 
-/**
- * The newest thing said on the call, for its strip: the operator's words while the call hears them, the bot's
- * otherwise, each falling back to the other while one side has said nothing yet. Undefined before anything is said.
- */
+/** The newest thing said on the call, for its strip: the operator's words while the call hears them, the bot's
+ * otherwise, each falling back to the other while one side has said nothing yet. */
 export function newestCaption(state: Pick<CallView, "phase" | "you" | "bot">): { speaker: "you" | "bot"; text: string } | undefined {
   const you = state.you.trim();
   const bot = state.bot.trim();
@@ -59,824 +62,494 @@ export function newestCaption(state: Pick<CallView, "phase" | "you" | "bot">): {
   return you ? { speaker: "you", text: you } : undefined;
 }
 
-/* ── what the data channel says ───────────────────────────────────────── */
-
-/** The events of ChatGPT's GPT-Live route the call acts on; everything else is `ignored`. */
-export type LiveEvent =
-  | { kind: "started"; expiresAt?: number }
-  | { kind: "turn"; phase: "created" | "delta" | "done"; id: string; role?: "user" | "assistant"; text: string }
-  | { kind: "delegation"; id: string; request: string; turnId?: string }
-  | { kind: "closed"; reason: string }
-  | { kind: "error"; message: string; fatal: boolean }
-  | { kind: "limit"; status: string }
-  | { kind: "ignored"; type: string };
-
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-}
-const text = (value: unknown) => typeof value === "string" ? value : "";
-const roleOf = (value: unknown) => value === "user" || value === "assistant" ? value : undefined;
-
-/** One data-channel message; undefined for anything that is not a JSON event. */
-export function parseLiveEvent(raw: unknown): LiveEvent | undefined {
-  let data: Record<string, unknown> | undefined;
-  try { data = record(JSON.parse(String(raw))); } catch { return undefined; }
-  const type = text(data?.["type"]);
-  if (!data || !type) return undefined;
-  switch (type) {
-    case "session.started": {
-      const expires = record(data["session"])?.["expires_at"];
-      return { kind: "started", ...(typeof expires === "number" && Number.isFinite(expires) ? { expiresAt: expires } : {}) };
-    }
-    case "turn.created":
-    case "turn.done": {
-      const turn = record(data["turn"]);
-      const id = text(turn?.["id"]);
-      const role = roleOf(turn?.["role"]);
-      if (!id) return { kind: "ignored", type };
-      return { kind: "turn", phase: type === "turn.done" ? "done" : "created", id, ...(role ? { role } : {}), text: text(turn?.["transcript"]) };
-    }
-    case "turn.delta": {
-      const id = text(data["turn_id"]);
-      return id ? { kind: "turn", phase: "delta", id, text: text(data["delta"]) } : { kind: "ignored", type };
-    }
-    case "delegation.created": {
-      const item = record(data["item"]);
-      const id = text(item?.["id"]);
-      if (!id || item?.["type"] !== "delegation" || item["target"] !== "client") return { kind: "ignored", type };
-      const parts = Array.isArray(item["content"]) ? item["content"] : [];
-      const request = parts.map((part) => record(part)).filter((part) => part?.["type"] === "input_text").map((part) => text(part?.["text"])).join("").trim();
-      const turnId = text(item["user_bidi_turn_id"]);
-      return { kind: "delegation", id, request, ...(turnId ? { turnId } : {}) };
-    }
-    case "session.closed":
-      return { kind: "closed", reason: text(data["reason"]) || "unknown" };
-    case "session.usage.updated": {
-      const status = record(data["usage_limit"])?.["status"];
-      return typeof status === "string" && status ? { kind: "limit", status } : { kind: "ignored", type };
-    }
-    case "error": {
-      const error = record(data["error"]);
-      const message = text(error?.["message"]) || text(data["message"]) || text(error?.["code"]) || "GPT-Live reported an error.";
-      const status = error?.["status"] ?? data["status"];
-      const code = (text(error?.["code"]) || text(data["code"])).toLowerCase();
-      return { kind: "error", message, fatal: status === 401 || status === "401" || ["authentication_error", "invalid_token", "token_expired", "invalid_api_key"].includes(code) };
-    }
-    default:
-      return { kind: "ignored", type };
-  }
-}
-
-/** A result or progress note for a delegation, cut into appends the data channel takes. */
-export function delegationAppends(delegationId: string, channel: "speakable" | "commentary", note: string): object[] {
-  return chunkUtf8(note).map((chunk) => ({ type: "delegation.context.append", delegation_item_id: delegationId, channel, content: [{ type: "input_text", text: chunk }] }));
-}
-
-/** Context for the session without a delegation: the greeting cue, say. */
-export function sessionAppends(channel: "speakable" | "commentary", note: string): object[] {
-  return chunkUtf8(note).map((chunk) => ({ type: "session.context.append", channel, content: [{ type: "input_text", text: chunk }] }));
-}
-
-/** What ChatGPT's route takes for a user's own turn on the call: one bounded item, not a note cut into appends. */
-export type UserTurnEvent = {
-  type: "conversation.item.create";
-  item: { type: "message"; role: "user"; content: { type: "input_text"; text: string }[] };
-};
-
-/**
- * The operator's typed words as their own turn on the call's data channel, so the live model hears what they type and a
- * mixed sentence ("look at the third one") has something to refer to. Empty for text that is only whitespace.
- */
-export function userTurnAppends(text: string): UserTurnEvent[] {
-  const said = text.replace(/\s+/gu, " ").trim();
-  return said
-    ? [{ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text: boundText(said, CALL_LIMITS.line) }] } }]
-    : [];
-}
-
-/**
- * What asks GPT-Live for the call's first words. It names the bot, because a voice model left to itself opens as
- * ChatGPT; the bot's own instructions say who it is, and this cue says it again where it is certain to be read.
- */
-export function greetingCue(botName: string): string {
-  const name = botName.trim() || "the bot";
-  return `The call just connected. You are ${name}, the bot the user is calling: never introduce yourself as ChatGPT or as an assistant. Greet the user briefly, as yourself, as ${name}.`;
-}
-
-/* ── audio activity ───────────────────────────────────────────────────── */
-
-/**
- * Whether a source is active from its level (0–1, see level.ts), with hysteresis: on at `on`, off only after
- * staying under `off` for `holdMs`. `update` returns the new state when it changes.
- */
-export class ActivityGate {
-  readonly on: number;
-  readonly off: number;
-  readonly holdMs: number;
-  active = false;
-  #quietSince: number | undefined;
-
-  constructor(options: { on: number; off: number; holdMs: number }) {
-    this.on = options.on;
-    this.off = options.off;
-    this.holdMs = options.holdMs;
-  }
-
-  update(level: number, now: number): boolean | undefined {
-    if (!this.active) {
-      if (level < this.on) return undefined;
-      this.active = true;
-      this.#quietSince = undefined;
-      return true;
-    }
-    if (level >= this.off) {
-      this.#quietSince = undefined;
-      return undefined;
-    }
-    this.#quietSince ??= now;
-    if (now - this.#quietSince < this.holdMs) return undefined;
-    this.active = false;
-    this.#quietSince = undefined;
-    return false;
-  }
-
-  reset(): void {
-    this.active = false;
-    this.#quietSince = undefined;
-  }
-}
-
-/** The bot's voice: GPT-Live's stream is near silence between replies. */
-export const VOICE_GATE = { on: 0.4, off: 0.3, holdMs: 500 } as const;
-/** How long a connected call waits for session.started before it asks for the greeting anyway. */
-export const GREETING_FALLBACK_MS = 8_000;
-/** The microphone: a quiet room stays under it, speech near the microphone goes well over. */
-export const MIC_GATE = { on: 0.55, off: 0.4, holdMs: 700 } as const;
-/** Longer than this between your last word and the bot's first is not a reply to it: the exchange had ended. */
-export const PAUSE_LIMIT_MS = 10_000;
-/** Pauses the call keeps for its median. */
-export const PAUSE_SAMPLES = 20;
-
-/* ── the state machine ────────────────────────────────────────────────── */
-
-export type LiveCallState = {
-  phase: CallPhase;
-  startedAt: number;
-  endedAt?: number;
-  /** The session is up: the data channel opened. */
-  connected: boolean;
-  micMuted: boolean;
-  speakerMuted: boolean;
-  /** The microphone hears speech. */
-  micActive: boolean;
-  /** GPT-Live reports a turn of the user's in progress. */
-  userTurn: boolean;
-  /** The bot's voice is playing. */
-  botAudio: boolean;
-  /** Questions GPT-Live delegated that the bot's helper is answering. */
-  delegating: number;
-  /** Tasks handed to the bot's chat that the call still follows. */
-  tasks: number;
-  /** A tool the bot's task uses. */
-  tool?: string;
-  /** Captions: the user's current or last turn, and the bot's. */
-  you: string;
-  bot: string;
-  /** The number of the caller's turn: how many of theirs have started. */
-  turn: number;
-  /** Your last word to the bot's first on the latest reply, in ms. */
-  pauseMs?: number;
-  /** The pauses measured on this call, oldest first, at most the last `PAUSE_SAMPLES`. */
-  pauses: number[];
-  voice?: GptLiveVoice;
-  /** The latest problem the call survived. */
-  notice?: string;
-  /** Why the call could not go on. */
-  error?: string;
-};
-
-export type LiveCallEvent =
-  | { type: "connected"; voice?: GptLiveVoice }
-  | { type: "failed"; message: string }
-  | { type: "closed"; reason: string }
-  | { type: "turn"; role: "user" | "assistant"; text: string; done: boolean }
-  | { type: "typed"; text: string }
-  | { type: "pause"; ms: number }
-  | { type: "mic-activity"; active: boolean }
-  | { type: "bot-audio"; active: boolean }
-  | { type: "delegation"; running: boolean }
-  | { type: "task"; running: boolean }
-  | { type: "tool"; name?: string }
-  | { type: "notice"; message?: string }
-  | { type: "mute-mic"; muted: boolean }
-  | { type: "mute-speaker"; muted: boolean }
-  | { type: "hang-up" };
-
-export function initialLiveCallState(now: number): LiveCallState {
-  return {
-    phase: "connecting", startedAt: now, connected: false, micMuted: false, speakerMuted: false,
-    micActive: false, userTurn: false, botAudio: false, delegating: 0, tasks: 0, you: "", bot: "", turn: 0, pauses: [],
-  };
-}
-
-const terminal = (phase: CallPhase) => phase === "ended" || phase === "failed";
-
-/** Speaking only while the bot's audio actually plays; hearing while the user speaks; thinking while a task runs. */
-export function livePhaseOf(state: LiveCallState): CallPhase {
-  if (terminal(state.phase)) return state.phase;
-  if (!state.connected) return "connecting";
-  if (state.botAudio && !state.speakerMuted) return "speaking";
-  if ((state.micActive || state.userTurn) && !state.micMuted) return "hearing";
-  if (state.delegating > 0) return "thinking";
-  return "listening";
-}
-
-/** What a session that closed by itself means for the call. */
-function closedMessage(reason: string): { notice?: string; error?: string } {
-  if (reason === "client_request") return {};
-  if (reason === "expired") return { notice: "The call reached GPT-Live's time limit." };
-  if (reason === "content") return { error: "GPT-Live ended the call: it refused the content." };
-  if (reason === "connection_lost") return { error: "The call's connection to GPT-Live was lost." };
-  return { notice: "GPT-Live ended the call." };
-}
-
-export function reduceLiveCall(state: LiveCallState, event: LiveCallEvent, now: number): LiveCallState {
-  if (terminal(state.phase)) return state;
-  const next: LiveCallState = { ...state };
-  switch (event.type) {
-    case "connected":
-      next.connected = true;
-      if (event.voice) next.voice = event.voice;
-      break;
-    case "failed":
-      return { ...next, phase: "failed", error: event.message, endedAt: now, botAudio: false, micActive: false, userTurn: false };
-    case "typed":
-      // What the operator typed is their newest turn; the live model's own events replace it when it hears them.
-      next.you = event.text;
-      break;
-    case "closed": {
-      const outcome = closedMessage(event.reason);
-      if (outcome.error) return { ...next, phase: "failed", error: outcome.error, endedAt: now, botAudio: false };
-      return { ...next, phase: "ended", endedAt: now, botAudio: false, micActive: false, userTurn: false, ...(outcome.notice ? { notice: outcome.notice } : {}) };
-    }
-    case "turn":
-      if (event.role === "user") {
-        next.you = event.text.trim() || next.you;
-        if (!state.userTurn && !event.done) next.turn = state.turn + 1;
-        next.userTurn = !event.done;
-      } else {
-        next.bot = event.text.trim() || next.bot;
-      }
-      break;
-    case "pause":
-      next.pauseMs = event.ms;
-      next.pauses = [...state.pauses, event.ms].slice(-PAUSE_SAMPLES);
-      break;
-    case "mic-activity":
-      next.micActive = event.active;
-      break;
-    case "bot-audio":
-      next.botAudio = event.active;
-      break;
-    case "delegation":
-      next.delegating = Math.max(0, next.delegating + (event.running ? 1 : -1));
-      if (!next.delegating) delete next.tool;
-      break;
-    case "task":
-      next.tasks = Math.max(0, next.tasks + (event.running ? 1 : -1));
-      break;
-    case "tool":
-      if (event.name && next.delegating) next.tool = event.name;
-      else delete next.tool;
-      break;
-    case "notice":
-      if (event.message) next.notice = event.message;
-      else delete next.notice;
-      break;
-    case "mute-mic":
-      next.micMuted = event.muted;
-      if (event.muted) next.micActive = false;
-      break;
-    case "mute-speaker":
-      next.speakerMuted = event.muted;
-      break;
-    case "hang-up":
-      return { ...next, phase: "ended", endedAt: now, botAudio: false, micActive: false, userTurn: false };
-  }
-  next.phase = livePhaseOf(next);
-  return next;
-}
-
-/* ── the call's lines ─────────────────────────────────────────────────── */
-
-type Turn = { id: string; role: "user" | "assistant"; text: string; done: boolean; at: number };
-
-/**
- * The call's turns in the order they began, written to the chat once finished: a turn waits for every turn that began
- * before it, so the chat reads in order. `settle` finishes a turn that will not finish by itself (the request a task
- * answers, a turn cut off by the hang-up) with what it said so far. A turn of interrupted speech says what was spoken
- * before the interruption: GPT-Live's transcript follows its audio.
- */
-export class CallTranscript {
-  readonly #turns = new Map<string, Turn>();
-  readonly #order: string[] = [];
-  /** Turns already written (the latest few hundred): a late event of one changes nothing. */
-  readonly #written = new Set<string>();
-
-  /** Applies a turn event; returns the turn's role and text so far (undefined for a delta of an unknown turn, or any
-   * event of a turn already written). */
-  apply(event: Extract<LiveEvent, { kind: "turn" }>, now: number): Turn | undefined {
-    if (this.#written.has(event.id)) return undefined;
-    let turn = this.#turns.get(event.id);
-    if (!turn) {
-      if (!event.role) return undefined;
-      turn = { id: event.id, role: event.role, text: "", done: false, at: now };
-      this.#turns.set(event.id, turn);
-      this.#order.push(event.id);
-    }
-    if (turn.done) return turn;
-    if (event.phase === "delta") turn.text += event.text;
-    else if (event.text || event.phase === "created") turn.text = event.text || turn.text;
-    if (event.phase === "done") turn.done = true;
-    return turn;
-  }
-
-  has(id: string): boolean { return this.#turns.has(id); }
-  done(id: string): boolean { return this.#turns.get(id)?.done === true; }
-
-  /** Finishes a turn with what it said so far; every turn when `id` is undefined. */
-  settle(id?: string): void {
-    for (const turn of this.#turns.values()) if (id === undefined || turn.id === id) turn.done = true;
-  }
-
-  /** The finished turns at the front, in order, removed: what to write now. Empty turns are skipped. */
-  take(): (CallLine & { at: number })[] {
-    const lines: (CallLine & { at: number })[] = [];
-    while (this.#order.length) {
-      const turn = this.#turns.get(this.#order[0]!)!;
-      if (!turn.done) break;
-      this.#order.shift();
-      this.#turns.delete(turn.id);
-      this.#written.add(turn.id);
-      if (this.#written.size > 500) this.#written.delete(this.#written.values().next().value!);
-      const said = turn.text.replace(/\s+/gu, " ").trim();
-      if (said) lines.push({ role: turn.role, text: boundText(said, CALL_LIMITS.line), at: turn.at });
-    }
-    return lines;
-  }
-}
-
-/* ── the call ─────────────────────────────────────────────────────────── */
-
-export type LiveMicrophone = {
-  setEnabled(enabled: boolean): void;
-  /** Its level (0–1) now. */
-  level(): number;
+/** One live socket from the browser to the gateway. */
+export type LiveSocket = {
+  send(message: LiveClientMessage): boolean;
   close(): void;
 };
 
-export type LiveConnectionHandlers = {
-  onOpen(): void;
-  onMessage(data: unknown): void;
-  /** The connection or its data channel went away without a hang-up. */
-  onLost(message: string): void;
+export type LiveSocketHandlers = {
+  onOpen?: () => void;
+  onMessage(raw: unknown): void;
+  onClose(reason?: string): void;
 };
 
-export type LiveConnection = {
-  /** HUI's id for the call. */
-  callId: string;
-  voice: GptLiveVoice;
-  /** False while the data channel is not open. */
-  send(event: object): boolean;
-  /** The bot's voice's level (0–1) now. */
-  level(): number;
-  setSpeakerMuted(muted: boolean): void;
-  close(): void;
-};
-
+/**
+ * The browser capabilities a live call needs: the gateway start, its event socket, a pi-speech microphone stream, WAV
+ * synthesis, the ringback tone and the call's own clock. Injected so the call runs under test where it can.
+ */
 export type LiveCallPlatform = {
-  /** Asks for the microphone (the call was started by a click), with echo cancellation. */
-  openMicrophone(): Promise<LiveMicrophone>;
-  /**
-   * The ringback tone while the call is placed (the gateway writes the bot's handoff note before it answers): started and
-   * stopped by the call, and silent when the platform has no audio to make it with. Returns its stop.
-   */
-  ring?(): () => void;
-  /** The peer connection with the microphone and the data channel; the gateway exchanges its offer with ChatGPT. */
-  connect(microphone: LiveMicrophone, handlers: LiveConnectionHandlers): Promise<LiveConnection>;
-  /** Asks the bot's helper (or hands the request to the bot's chat) and resolves with what to tell GPT-Live. */
-  delegate(callId: string, id: string, request: string, signal: AbortSignal): Promise<CallDelegationResult>;
-  /** Resolves once a task handed to the bot's chat ends, with what to tell GPT-Live. */
-  waitTask(callId: string, task: string, signal: AbortSignal): Promise<CallTaskResult>;
-  writeLines(callId: string, lines: readonly (CallLine & { at: number })[]): Promise<void>;
-  heartbeat(callId: string): Promise<void>;
-  /** Hangs up in the gateway; `leaving` when the page goes away (the request must outlive it). */
-  end(callId: string, leaving?: boolean): Promise<void>;
-  /** Tool calls of the bot's turns while a task runs: a name when one starts, undefined when it ends. */
-  watchTools?(onTool: (name: string | undefined) => void): () => void;
-  setTimer(callback: () => void, ms: number): () => void;
-  setInterval(callback: () => void, ms: number): () => void;
+  start(): Promise<{ callId: string; path: string; name: string; voice: string; language: string; speed: number; pause: number }>;
+  connect(path: string, handlers: LiveSocketHandlers): LiveSocket;
+  listen(options: SpeechMicOptions): Promise<SpeechMic>;
+  speak(text: string, preferences: { voice: string; language: string; speed: number }, signal: AbortSignal): Promise<ArrayBuffer>;
+  ring(): () => void;
   now(): number;
 };
 
 export type LiveCallOptions = {
   botName: string;
-  /** A sentence the call opens with, such as why another one ended. */
   notice?: string;
-  /** How long a task's request may wait for the end of the user's turn that asked it. */
-  requestWaitMs?: number;
-  /** Level sampling period, for activity and faces. */
-  sampleMs?: number;
-  heartbeatMs?: number;
+  onNeedsSetup?: (message: string) => void;
 };
 
-function message(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
-}
-
-/** The text ending in one full stop (or its own ending punctuation). */
-function sentence(text: string): string {
-  const trimmed = text.trim();
-  return /[.!?…]$/u.test(trimmed) ? trimmed : `${trimmed}.`;
-}
+const PAUSE_SAMPLES = 20;
+const CANDIDATE_MS = 1500;
+const MAX_SENTENCE = 2_000;
 
 export class LiveCall {
   readonly #platform: LiveCallPlatform;
   readonly #options: LiveCallOptions;
-  readonly #listeners = new Set<(state: LiveCallState) => void>();
-  readonly #transcript = new CallTranscript();
-  readonly #micGate = new ActivityGate(MIC_GATE);
-  readonly #voiceGate = new ActivityGate(VOICE_GATE);
-  readonly #abort = new AbortController();
-  #state: LiveCallState;
-  #microphone: LiveMicrophone | undefined;
-  #connection: LiveConnection | undefined;
-  #stops: (() => void)[] = [];
-  /** Writes go one after another, in order. */
-  #writes: Promise<void> = Promise.resolve();
-  /** The ringback tone's stop, while it plays. */
+  readonly #listeners = new Set<(state: CallView) => void>();
+  readonly #playback: SpeechPlayback;
+  readonly #detector = new BargeInDetector(16000);
+  #state: CallView;
+  #mic: SpeechMic | undefined;
+  #socket: LiveSocket | undefined;
   #ring: (() => void) | undefined;
-  #turnWaiters = new Map<string, () => void>();
-  /** The last sample at which the microphone heard speech while the bot was quiet: where a pause is measured from. */
-  #lastSpeechAt: number | undefined;
-  /** The task the latest progress note belongs to, and when the last one went. */
-  #activeDelegation: string | undefined;
-  /** Typed turns recorded so far: their ids in the transcript. */
-  #typed = 0;
-  #lastProgress = Number.NEGATIVE_INFINITY;
-  #greeted = false;
-  /** The data channel opened before `connect` resolved. */
-  #openedEarly = false;
-  #ended = false;
+  #prefs: { voice: string; language: string; speed: number; pause: number } | undefined;
+  #started = false;
   #closed = false;
+  #ending = false;
+  #connected = false;
+  #thinking = false;
+  #micActive = false;
+  #micLevel = 0;
+  #voiceLevel = 0;
+  #turnId: string | undefined;
+  #turnText = "";
+  #turnSpoken: string[] = [];
+  #chunker: SpeechChunker | undefined;
+  #generation = 0;
+  #pendingSpeech = 0;
+  #speakChain: Promise<void> = Promise.resolve();
+  readonly #inflight = new Set<AbortController>();
+  #lastUserAt: number | undefined;
+  #ignoreMicUntil = 0;
+  #candidate = false;
+  #candidateUntil = 0;
 
   constructor(platform: LiveCallPlatform, options: LiveCallOptions) {
     this.#platform = platform;
     this.#options = options;
-    this.#state = { ...initialLiveCallState(platform.now()), ...(options.notice ? { notice: options.notice } : {}) };
+    this.#state = {
+      phase: "connecting", startedAt: platform.now(), micMuted: false, speakerMuted: false,
+      you: "", bot: "", delegating: 0, turn: 0, pauses: [], ...(options.notice ? { notice: options.notice } : {}),
+    };
+    this.#playback = new SpeechPlayback({
+      log: () => undefined,
+      setMicInputBlockedUntil: (time) => { this.#ignoreMicUntil = time; },
+      onSpeakingChange: (speaking) => {
+        if (speaking && this.#lastUserAt !== undefined) {
+          const pause = Math.max(0, Math.round(this.#platform.now() - this.#lastUserAt));
+          this.#lastUserAt = undefined;
+          this.#state.pauseMs = pause;
+          this.#state.pauses = [...this.#state.pauses, pause].slice(-PAUSE_SAMPLES);
+        }
+        if (speaking) this.#thinking = false;
+        else { this.#state.saying = ""; }
+        this.#updatePhase();
+        this.#emit();
+      },
+      onPlaybackAudio: (samples, sampleRate) => this.#detector.handlePlaybackAudio(samples, sampleRate),
+      onLevel: (level) => { this.#voiceLevel = level; },
+      onSentenceStart: (label) => { if (label) { this.#turnSpoken.push(label); this.#state.saying = label; this.#emit(); } },
+      onSentenceEnd: () => undefined,
+      onContextState: (context) => {
+        if (context.state !== "running") void context.resume().catch(() => undefined);
+      },
+    });
   }
 
-  get state(): LiveCallState { return this.#state; }
-  get callId(): string | undefined { return this.#connection?.callId; }
+  get state(): CallView { return { ...this.#state, pauses: [...this.#state.pauses] }; }
+  get micLevel(): number { return this.#state.micMuted || this.#state.phase === "ended" || this.#state.phase === "failed" ? 0 : this.#micLevel; }
+  get voiceLevel(): number { return this.#state.speakerMuted || this.#state.phase === "ended" || this.#state.phase === "failed" ? 0 : this.#voiceLevel; }
+  get connected(): boolean { return this.#connected; }
 
-  /** The microphone's level (0–1) for the bot's face: 0 while muted or after the call. */
-  get micLevel(): number {
-    if (this.#state.micMuted || terminal(this.#state.phase)) return 0;
-    return this.#microphone?.level() ?? 0;
-  }
-
-  /** The bot's voice's level (0–1) as it plays. */
-  get voiceLevel(): number {
-    if (terminal(this.#state.phase)) return 0;
-    return this.#connection?.level() ?? 0;
-  }
-
-  onChange(listener: (state: LiveCallState) => void): () => void {
+  onChange(listener: (state: CallView) => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   }
 
+  #emit(): void { const state = this.state; for (const listener of this.#listeners) listener(state); }
+
+  #updatePhase(): void {
+    if (this.#closed) return;
+    if (this.#state.phase === "ended" || this.#state.phase === "failed") return;
+    let phase: CallPhase;
+    if (!this.#connected) phase = "connecting";
+    else if (this.#playback.speaking && !this.#state.speakerMuted) phase = "speaking";
+    else if (this.#micActive && !this.#state.micMuted) phase = "hearing";
+    else if (this.#state.delegating > 0 || this.#thinking || this.#pendingSpeech > 0) phase = "thinking";
+    else phase = "listening";
+    if (this.#state.phase !== phase) this.#state.phase = phase;
+  }
+
   async start(): Promise<void> {
+    if (this.#started) return;
+    this.#started = true;
+    this.#state.startedAt = this.#platform.now();
+    this.#state.phase = "connecting";
     // The ringback begins in the click that placed the call: the browser only lets audio start there.
-    this.#startRing();
-    let microphone: LiveMicrophone;
+    try { this.#ring = this.#platform.ring(); } catch { this.#ring = undefined; }
     try {
-      microphone = await this.#platform.openMicrophone();
-    } catch (error) {
-      this.#dispatch({ type: "failed", message: message(error, "The microphone could not be opened.") });
-      return;
-    }
-    if (terminal(this.#state.phase)) { microphone.close(); return; }
-    this.#microphone = microphone;
-    let connection: LiveConnection;
-    try {
-      connection = await this.#platform.connect(microphone, {
-        onOpen: () => this.#opened(),
-        onMessage: (data) => this.#onMessage(data),
-        onLost: (lost) => { if (!this.#ended) this.#fail(lost, false); },
+      const started = await this.#platform.start();
+      if (this.#closed) return;
+      this.#prefs = { voice: started.voice, language: started.language, speed: started.speed, pause: started.pause };
+      this.#state.voice = supertonicVoiceLabel(started.voice);
+      await this.#openMicrophone();
+      if (this.#closed) return;
+      this.#socket = this.#platform.connect(started.path, {
+        onMessage: (raw) => this.#onServerEvent(raw),
+        onClose: (reason) => this.#onSocketClose(reason),
       });
     } catch (error) {
-      this.#fail(message(error, "GPT-Live could not start the call."), false);
-      return;
+      if (this.#closed) return;
+      const code = error && typeof error === "object" && "body" in error ? ((error as { body?: { code?: unknown } }).body?.code) : undefined;
+      const message = error instanceof Error && error.message ? error.message : "The live call could not start.";
+      if (code === "not_ready" && this.#options.onNeedsSetup) {
+        this.#stopAudio();
+        this.#state.phase = "ended";
+        this.#state.endedAt = this.#platform.now();
+        this.#closed = true;
+        this.#emit();
+        this.#options.onNeedsSetup(message);
+        return;
+      }
+      this.#fail(message);
     }
-    if (terminal(this.#state.phase)) {
-      connection.close();
-      void this.#platform.end(connection.callId).catch(() => {});
-      return;
-    }
-    this.#connection = connection;
-    if (this.#openedEarly) this.#opened();
-    this.#stops.push(this.#platform.setInterval(() => this.#sample(), this.#options.sampleMs ?? 50));
-    this.#stops.push(this.#platform.setInterval(() => {
-      void this.#platform.heartbeat(connection.callId).catch((error: unknown) => {
-        // The session is still up at ChatGPT: it is asked to close.
-        if (/ended|not found|404/iu.test(message(error, ""))) this.#fail("The gateway released this call.", true);
+  }
+
+  async #openMicrophone(): Promise<void> {
+    const pause = this.#prefs?.pause ?? 0.8;
+    try {
+      this.#mic = await this.#platform.listen({
+        silence: pause,
+        onEvent: (event) => this.#onSpeechEvent(event),
+        onFrame: (frame) => this.#onMicFrame(frame),
+        onClosed: (reason) => { if (!this.#closed && !this.#ending) this.#fail(reason || "The speech service disconnected."); },
+        onError: (message) => { if (!this.#closed) this.#state.notice = message; this.#emit(); },
       });
-    }, this.#options.heartbeatMs ?? 30_000));
-    if (this.#platform.watchTools) this.#stops.push(this.#platform.watchTools((name) => this.#onTool(name)));
-    // OpenDots' rule: a call ends after its time limit.
-    this.#stops.push(this.#platform.setTimer(() => {
-      this.#dispatch({ type: "notice", message: `Calls end after ${CALL_LIMITS.maxMinutes} minutes.` });
-      this.hangUp();
-    }, CALL_LIMITS.maxMinutes * 60_000));
+    } catch (error) {
+      const name = error instanceof Error || error instanceof DOMException ? error.name : "";
+      throw new Error(["NotAllowedError", "SecurityError", "NotFoundError", "NotReadableError", "OverconstrainedError"].includes(name) ? microphoneError(error) : error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /** Sends one typed line to the live model; false when the live socket is not up yet. */
+  say(text: string): boolean {
+    const said = text.trim();
+    if (!said || !this.#socket || this.#state.phase === "ended" || this.#state.phase === "failed") return false;
+    if (this.#isSpeakingOrThinking()) this.#interruptReply();
+    this.#state.you = said.slice(0, 4_000);
+    this.#state.turn += 1;
+    this.#lastUserAt = this.#platform.now();
+    this.#thinking = true;
+    this.#markUserSpoke();
+    const sent = this.#socket.send({ type: "input", text: said });
+    this.#updatePhase();
+    this.#emit();
+    return sent;
+  }
+
+  hangUp(leaving = false): void {
+    if (this.#closed) return;
+    this.#ending = true;
+    if (!leaving) {
+      try { this.#socket?.send({ type: "hangup" }); } catch { /* already gone */ }
+    }
+    this.#finish("ended");
   }
 
   setMicMuted(muted: boolean): void {
-    this.#microphone?.setEnabled(!muted);
-    if (muted) this.#micGate.reset();
-    this.#dispatch({ type: "mute-mic", muted });
+    if (this.#state.micMuted === muted) return;
+    this.#state.micMuted = muted;
+    if (muted) {
+      this.#micLevel = 0;
+      this.#micActive = false;
+      this.#candidate = false;
+      this.#detector.resetStreaming();
+    }
+    this.#updatePhase();
+    this.#emit();
   }
 
   setSpeakerMuted(muted: boolean): void {
-    this.#connection?.setSpeakerMuted(muted);
-    this.#dispatch({ type: "mute-speaker", muted });
+    if (this.#state.speakerMuted === muted) return;
+    this.#state.speakerMuted = muted;
+    if (muted) this.#voiceLevel = 0;
+    this.#playback.setMuted(muted);
+    this.#updatePhase();
+    this.#emit();
   }
 
-  /**
-   * The operator typed this into the conversation while the call runs: it goes to the live model as their own turn and
-   * into the record beside what is said, so one conversation keeps one transcript. False when the call is over or its
-   * channel is closed — nothing is recorded that the model never heard, and nothing is sent to an ended call.
-   */
-  say(text: string): boolean {
-    const connection = this.#connection;
-    const [event] = userTurnAppends(text);
-    // Only a call that is answered and still running has a channel to type on.
-    if (!connection || !event || !this.#state.connected || terminal(this.#state.phase)) return false;
-    if (!connection.send(event)) return false;
-    const said = event.item.content[0]!.text;
-    // Into the transcript, not around it: a line takes its place in the order the turns began, behind one still open.
-    this.#typed += 1;
-    this.#transcript.apply({ kind: "turn", phase: "done", id: `typed-${this.#typed}`, role: "user", text: said }, this.#platform.now());
-    this.#dispatch({ type: "typed", text: said });
-    this.#write();
-    return true;
+  #isSpeakingOrThinking(): boolean {
+    return this.#playback.speaking || this.#pendingSpeech > 0 || this.#thinking || this.#state.delegating > 0;
   }
 
-  /** Ends the session, writes the last lines, then hangs up in the gateway. A task still running finishes in the chat. */
-  hangUp(leaving = false): void {
-    if (this.#ended) return;
-    this.#dispatch({ type: "hang-up" });
-    this.#finish(leaving);
+  #markUserSpoke(): void {
+    this.#micActive = false;
+    this.#micActive = false;
+    this.#detector.resetStreaming();
+    this.#candidate = false;
   }
 
-  #opened(): void {
-    if (terminal(this.#state.phase)) return;
-    if (!this.#connection) {
-      this.#openedEarly = true;
+  #onMicFrame(frame: { input: Float32Array; sampleRate: number; pcm: Int16Array; send(chunk: Int16Array): void; reset(): void }): void {
+    if (this.#closed || this.#state.phase === "failed" || this.#state.phase === "ended") return;
+    const energy = frame.input.reduce((sum, sample) => sum + sample * sample, 0) / Math.max(1, frame.input.length);
+    const rms = Math.sqrt(energy);
+    this.#micLevel = this.#state.micMuted ? 0 : Math.max(0, Math.min(1, rms * 8));
+    if (this.#state.micMuted) return;
+    if (!this.#socket || !this.#connected) {
+      // Do not stream before the call is ready; pi-speech is not listening for this call yet.
+      if (!this.#socket) return;
+    }
+    const input = frame.input;
+    const sampleRate = frame.sampleRate;
+    const pcm = frame.pcm;
+    const playing = this.#playback.speaking;
+    const phase = bargeInPhase({ hearing: this.#micActive || this.#detector.isStreaming(), playing });
+    const barge = this.#detector.observeMic(input, sampleRate, pcm, phase, playing);
+    if (this.#candidate && this.#platform.now() > this.#candidateUntil) {
+      this.#candidate = false;
+      this.#detector.resetStreaming();
+      frame.reset();
+    }
+    if (barge.triggered) {
+      this.#candidate = true;
+      this.#candidateUntil = this.#platform.now() + CANDIDATE_MS;
+      this.#ignoreMicUntil = 0;
+      const preroll = barge.preroll ?? new Int16Array(0);
+      for (let at = 0; at < preroll.length; at += 8000) frame.send(preroll.slice(at, Math.min(preroll.length, at + 8000)));
       return;
     }
-    // The call is answered: the ringback stops here, before the bot's first words.
-    this.#stopRing();
-    this.#dispatch({ type: "connected", voice: this.#connection.voice });
-    // The greeting cue waits for session.started: sent before it, GPT-Live may drop it while its session rolls over.
-    this.#stops.push(this.#platform.setTimer(() => this.#greet(), GREETING_FALLBACK_MS));
-  }
-
-  /** Asks GPT-Live to greet, once, when its session has started (or after `GREETING_FALLBACK_MS` without it). */
-  #greet(): void {
-    if (this.#greeted || this.#ended || !this.#connection) return;
-    this.#greeted = true;
-    for (const event of sessionAppends("speakable", greetingCue(this.#options.botName))) this.#connection.send(event);
-  }
-
-  /**
-   * The ringback tone for the wait before the call is answered (the gateway writes the bot's handoff note first). It
-   * starts in the click that placed the call, so the browser lets it play, and every way a call ends stops it.
-   */
-  #startRing(): void {
-    if (this.#ring) return;
-    try {
-      this.#ring = this.#platform.ring?.();
-    } catch {
-      this.#ring = undefined;
-    }
-    if (this.#ring) this.#stops.push(() => this.#stopRing());
-  }
-
-  #stopRing(): void {
-    const stop = this.#ring;
-    this.#ring = undefined;
-    try {
-      stop?.();
-    } catch {
-      // A closed audio context cannot stop its tone; it is already silent.
+    if (this.#detector.isStreaming() || (this.#platform.now() >= this.#ignoreMicUntil && this.#detector.shouldStreamMicNormally(phase))) {
+      frame.send(pcm);
     }
   }
 
-  #onMessage(data: unknown): void {
-    const event = parseLiveEvent(data);
-    if (!event) return;
-    if (this.#ended) {
-      // Hung up: GPT-Live confirms the session closed, and the connection can go.
-      if (event.kind === "closed") this.#closeConnection();
+  #onSpeechEvent(event: SpeechEvent): void {
+    if (this.#closed) return;
+    if (event.type === "speech_start") {
+      this.#micActive = true;
+      this.#updatePhase();
+      this.#emit();
+    } else if (event.type === "speech_end") {
+      this.#micActive = false;
+      this.#updatePhase();
+      this.#emit();
+    } else if (event.type === "final") {
+      const text = typeof event.text === "string" ? event.text.trim() : "";
+      this.#micActive = false;
+      if (text) this.#onUserUtterance(text);
+      else { this.#updatePhase(); this.#emit(); }
+    } else if (event.type === "error" && typeof event.message === "string") {
+      this.#state.notice = event.message;
+      this.#emit();
+    }
+  }
+
+  #onUserUtterance(text: string): void {
+    if (!meaningful(text)) { this.#updatePhase(); this.#emit(); return; }
+    if (isEcho(text, this.#turnSpoken)) { this.#updatePhase(); this.#emit(); return; }
+    const speaking = this.#isSpeakingOrThinking();
+    if (isStopCommand(text) && speaking) {
+      this.#interruptReply();
+      this.#markUserSpoke();
+      this.#updatePhase();
+      this.#emit();
       return;
     }
-    switch (event.kind) {
-      case "turn": {
-        const turn = this.#transcript.apply(event, this.#platform.now());
-        if (!turn) return;
-        this.#dispatch({ type: "turn", role: turn.role, text: turn.text, done: event.phase === "done" });
-        if (event.phase === "done") {
-          this.#turnWaiters.get(event.id)?.();
-          this.#write();
+    if (speaking) this.#interruptReply();
+    this.#state.you = text.slice(0, 4_000);
+    this.#state.turn += 1;
+    this.#lastUserAt = this.#platform.now();
+    this.#thinking = true;
+    this.#markUserSpoke();
+    this.#socket?.send({ type: "input", text });
+    this.#updatePhase();
+    this.#emit();
+  }
+
+  #interruptReply(): void {
+    const spoken = this.#turnSpoken.join(" ").trim();
+    try { this.#socket?.send({ type: "interrupt", ...(this.#turnId ? { turnId: this.#turnId } : {}), spoken }); } catch { /* socket gone */ }
+    this.#abortSpeech();
+    this.#playback.cancelSpeechForBargeIn();
+    this.#state.bot = spoken;
+    this.#thinking = false;
+    this.#turnSpoken = [];
+    this.#chunker = undefined;
+    this.#updatePhase();
+    this.#emit();
+  }
+
+  #abortSpeech(): void {
+    this.#generation += 1;
+    for (const controller of this.#inflight) controller.abort();
+    this.#inflight.clear();
+    this.#speakChain = Promise.resolve();
+    this.#pendingSpeech = 0;
+  }
+
+  #onServerEvent(raw: unknown): void {
+    if (this.#closed) return;
+    let event: LiveServerEvent;
+    try {
+      const parsed: unknown = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || typeof (parsed as { type?: unknown }).type !== "string") return;
+      event = parsed as LiveServerEvent;
+    } catch { return; }
+    switch (event.type) {
+      case "ready":
+        this.#ready();
+        break;
+      case "turn_start":
+        this.#turnId = event.turnId;
+        this.#turnText = "";
+        this.#turnSpoken = [];
+        this.#chunker = new SpeechChunker();
+        this.#thinking = true;
+        this.#updatePhase();
+        this.#emit();
+        break;
+      case "delta": {
+        if (event.turnId !== this.#turnId) break;
+        this.#turnText += event.text;
+        this.#state.bot = this.#turnText.trim();
+        this.#chunker ??= new SpeechChunker();
+        for (const sentence of this.#chunker.push(this.#turnText, false)) this.#enqueueSpeech(sentence);
+        this.#updatePhase();
+        this.#emit();
+        break;
+      }
+      case "turn_end": {
+        if (event.turnId !== this.#turnId) break;
+        if (event.interrupted) {
+          this.#state.bot = event.text.trim() || this.#state.bot;
+          this.#thinking = false;
+        } else {
+          this.#state.bot = (event.text || this.#turnText).trim() || this.#state.bot;
+          const chunker = this.#chunker ?? new SpeechChunker();
+          for (const sentence of chunker.push(this.#turnText || event.text, true)) this.#enqueueSpeech(sentence);
+          this.#thinking = false;
         }
-        return;
+        this.#chunker = undefined;
+        this.#updatePhase();
+        this.#emit();
+        break;
       }
-      case "delegation":
-        void this.#delegate(event);
-        return;
-      case "started":
-        this.#greet();
-        return;
-      case "closed":
-        this.#dispatch({ type: "closed", reason: event.reason });
-        this.#finish(false, true);
-        return;
+      case "tool":
+        if (event.name === "ask_main_session") {
+          if (event.status === "running") this.#state.delegating += 1;
+          else this.#state.delegating = Math.max(0, this.#state.delegating - 1);
+          if (event.status === "error" && event.message) this.#state.notice = event.message;
+          else if (event.status === "running") delete this.#state.notice;
+          this.#updatePhase();
+          this.#emit();
+        }
+        break;
       case "error":
-        if (event.fatal) this.#fail(`GPT-Live refused the call: ${event.message}`, false);
-        else this.#dispatch({ type: "notice", message: `GPT-Live: ${event.message}` });
-        return;
-      case "limit":
-        this.#dispatch({ type: "notice", message: `ChatGPT's voice limit: ${event.status}.` });
-        return;
-      default:
-        return;
+        if (event.fatal) this.#fail(event.message);
+        else { this.#state.notice = event.message; this.#emit(); }
+        break;
+      case "closed":
+        if (!this.#closed) this.#finish("ended");
+        break;
     }
   }
 
-  /** A task GPT-Live hands over: the request's own line first, then the bot's turn, then its result, spoken. */
-  async #delegate(event: Extract<LiveEvent, { kind: "delegation" }>): Promise<void> {
-    const connection = this.#connection;
-    if (!connection) return;
-    this.#dispatch({ type: "delegation", running: true });
-    this.#activeDelegation = event.id;
-    const request = event.request.trim();
-    try {
-      if (event.turnId) await this.#turnFinished(event.turnId, this.#options.requestWaitMs ?? 2_000);
-      this.#write();
-      await this.#writes;
-      if (!request) {
-        this.#send(delegationAppends(event.id, "speakable", "Ask the user to repeat their request; it did not come through."));
-        return;
+  #ready(): void {
+    if (this.#closed || this.#connected) return;
+    this.#ring?.();
+    this.#ring = undefined;
+    this.#connected = true;
+    this.#updatePhase();
+    this.#emit();
+  }
+
+  #onSocketClose(reason?: string): void {
+    if (this.#closed) return;
+    if (this.#ending) { this.#finish("ended"); return; }
+    this.#fail(reason ? `The live call ended: ${reason}` : "The connection to the live call was lost.");
+  }
+
+  #enqueueSpeech(text: string): void {
+    const sentence = text.trim();
+    if (!sentence || this.#closed) return;
+    const preferences = this.#prefs;
+    if (!preferences) return;
+    const generation = this.#generation;
+    const controller = new AbortController();
+    this.#inflight.add(controller);
+    this.#pendingSpeech += 1;
+    this.#speakChain = this.#speakChain.then(async () => {
+      try {
+        if (generation !== this.#generation || this.#closed) return;
+        const audio = await this.#platform.speak(sentence.slice(0, MAX_SENTENCE), preferences, controller.signal);
+        if (generation !== this.#generation || this.#closed) return;
+        await this.#playback.enqueue(audio, sentence);
+      } catch (error) {
+        if (generation === this.#generation && !controller.signal.aborted && !this.#closed) {
+          this.#state.notice = `Speech failed: ${error instanceof Error ? error.message : String(error)}`;
+          this.#emit();
+        }
+      } finally {
+        this.#inflight.delete(controller);
+        this.#pendingSpeech = Math.max(0, this.#pendingSpeech - 1);
+        this.#updatePhase();
+        this.#emit();
       }
-      const result = await this.#platform.delegate(connection.callId, event.id, request, this.#abort.signal);
-      // A hand-off is silent background: the task's own result is this delegation's spoken answer, once it comes.
-      this.#send(delegationAppends(event.id, result.status === "handed-off" ? "commentary" : "speakable", result.speak));
-      if (result.task) void this.#followTask(event.id, result.task);
-    } catch (error) {
-      // Hung up: the task goes on in the bot's chat, and its reply lands there.
-      if (this.#abort.signal.aborted) return;
-      const why = sentence(message(error, "the gateway did not answer"));
-      this.#dispatch({ type: "notice", message: `${this.#options.botName} could not take the task: ${why}` });
-      this.#send(delegationAppends(event.id, "speakable", boundText(`${this.#options.botName} could not do it: ${why} Tell the user and offer to try again.`, CALL_LIMITS.result)));
-    } finally {
-      if (this.#activeDelegation === event.id) this.#activeDelegation = undefined;
-      this.#dispatch({ type: "delegation", running: false });
-    }
-  }
-
-  /** A task handed to the bot's chat: its result is spoken if it comes while the call goes on; otherwise it stays in the
-   * chat. */
-  async #followTask(delegation: string, task: string): Promise<void> {
-    const connection = this.#connection;
-    if (!connection) return;
-    this.#dispatch({ type: "task", running: true });
-    this.#dispatch({ type: "notice", message: `${this.#options.botName} is working on it in the chat.` });
-    try {
-      const result = await this.#platform.waitTask(connection.callId, task, this.#abort.signal);
-      if (this.#ended) return;
-      this.#send(delegationAppends(delegation, "speakable", result.speak));
-      this.#dispatch({ type: "notice", message: `${this.#options.botName} finished the task; its answer is in the chat too.` });
-    } catch (error) {
-      if (this.#abort.signal.aborted) return;
-      this.#dispatch({ type: "notice", message: `The task's answer will be in ${this.#options.botName}'s chat (${message(error, "the gateway did not answer")}).` });
-    } finally {
-      this.#dispatch({ type: "task", running: false });
-    }
-  }
-
-  /** Resolves once the turn is finished, or settles it with what it said after `ms`. */
-  #turnFinished(id: string, ms: number): Promise<void> {
-    if (this.#transcript.done(id)) return Promise.resolve();
-    return new Promise((resolve) => {
-      const finish = () => {
-        cancel();
-        this.#turnWaiters.delete(id);
-        this.#transcript.settle(id);
-        resolve();
-      };
-      const cancel = this.#platform.setTimer(finish, ms);
-      this.#turnWaiters.set(id, finish);
     });
+    this.#updatePhase();
+    this.#emit();
   }
 
-  #onTool(name: string | undefined): void {
-    if (terminal(this.#state.phase) || !this.#state.delegating) return;
-    this.#dispatch({ type: "tool", ...(name ? { name } : {}) });
-    const delegation = this.#activeDelegation;
-    const now = this.#platform.now();
-    // Silent background, at most every 10 s: what the bot is doing, should the user ask.
-    if (name && delegation && now - this.#lastProgress >= 10_000) {
-      this.#lastProgress = now;
-      this.#send(delegationAppends(delegation, "commentary", `${this.#options.botName} is working on it: using ${name}.`));
-    }
+  #stopAudio(): void {
+    this.#ring?.();
+    this.#ring = undefined;
+    this.#abortSpeech();
+    this.#playback.close();
+    this.#mic?.close();
+    this.#mic = undefined;
+    const socket = this.#socket;
+    this.#socket = undefined;
+    socket?.close();
+    this.#detector.resetStreaming();
+    this.#micLevel = 0;
+    this.#voiceLevel = 0;
   }
 
-  #sample(): void {
-    if (terminal(this.#state.phase)) return;
-    const now = this.#platform.now();
-    if (!this.#state.micMuted) {
-      const mic = this.#microphone?.level() ?? 0;
-      const active = this.#micGate.update(mic, now);
-      if (active !== undefined) this.#dispatch({ type: "mic-activity", active });
-      // The bot's own voice reaches the microphone too; only speech over its quiet counts as the caller's.
-      if (mic >= MIC_GATE.off && !this.#voiceGate.active) this.#lastSpeechAt = now;
-    }
-    const voice = this.#voiceGate.update(this.#connection?.level() ?? 0, now);
-    if (voice !== undefined) this.#dispatch({ type: "bot-audio", active: voice });
-    if (voice === true && this.#lastSpeechAt !== undefined) {
-      const pause = now - this.#lastSpeechAt;
-      this.#lastSpeechAt = undefined;
-      if (pause <= PAUSE_LIMIT_MS) this.#dispatch({ type: "pause", ms: pause });
-    }
-  }
-
-  #send(events: readonly object[]): void {
-    for (const event of events) this.#connection?.send(event);
-  }
-
-  /** Writes the finished turns at the front, after every earlier write. */
-  #write(): void {
-    const connection = this.#connection;
-    const lines = this.#transcript.take();
-    if (!connection || !lines.length) return;
-    this.#writes = this.#writes.then(() => this.#platform.writeLines(connection.callId, lines)).catch((error: unknown) => {
-      if (!terminal(this.#state.phase)) this.#dispatch({ type: "notice", message: `What was said could not be saved in the chat: ${message(error, "the gateway did not answer")}` });
-    });
-  }
-
-  /** `sessionAlive`: GPT-Live's session may still be up, so it is asked to close; otherwise the connection goes now. */
-  #fail(why: string, sessionAlive: boolean): void {
-    if (this.#ended) return;
-    this.#dispatch({ type: "failed", message: why });
-    this.#finish(false, !sessionAlive);
-  }
-
-  /**
-   * Releases the call once: the microphone stops, the session is asked to close (unless GPT-Live closed it), the last
-   * lines are written and the gateway is told. The connection goes once GPT-Live confirms, or after 800 ms.
-   */
-  #finish(leaving: boolean, sessionGone = false): void {
-    if (this.#ended) return;
-    this.#ended = true;
-    this.#lastSpeechAt = undefined;
-    for (const stop of this.#stops.splice(0)) stop();
-    for (const waiter of [...this.#turnWaiters.values()]) waiter();
-    const connection = this.#connection;
-    this.#abort.abort();
-    this.#transcript.settle();
-    this.#write();
-    this.#microphone?.close();
-    this.#microphone = undefined;
-    if (connection && !sessionGone && !leaving && connection.send({ type: "session.close" })) {
-      this.#stops.push(this.#platform.setTimer(() => this.#closeConnection(), 800));
-    } else {
-      this.#closeConnection();
-    }
-    if (connection) void this.#writes.then(() => this.#platform.end(connection.callId, leaving)).catch(() => {});
-  }
-
-  #closeConnection(): void {
+  #finish(phase: "ended" | "failed"): void {
     if (this.#closed) return;
     this.#closed = true;
-    for (const stop of this.#stops.splice(0)) stop();
-    this.#connection?.close();
+    this.#state.endedAt = this.#platform.now();
+    const error = phase === "failed" ? this.#state.error : undefined;
+    this.#stopAudio();
+    this.#state.phase = phase;
+    if (phase === "failed" && error) this.#state.error = error;
+    this.#emit();
   }
 
-  #dispatch(event: LiveCallEvent): void {
-    const state = reduceLiveCall(this.#state, event, this.#platform.now());
-    if (state === this.#state) return;
-    this.#state = state;
-    for (const listener of this.#listeners) listener(state);
+  #fail(message: string): void {
+    if (this.#closed) return;
+    this.#state.error = message;
+    this.#state.phase = "failed";
+    this.#state.endedAt = this.#platform.now();
+    // Stop audio and close the socket, keeping the failure visible until the operator closes it.
+    this.#ending = true;
+    this.#ring?.();
+    this.#ring = undefined;
+    this.#abortSpeech();
+    this.#playback.close();
+    this.#mic?.close();
+    this.#mic = undefined;
+    const socket = this.#socket;
+    this.#socket = undefined;
+    socket?.close();
+    this.#closed = true;
+    this.#micLevel = 0;
+    this.#voiceLevel = 0;
+    this.#emit();
   }
 }

@@ -64,15 +64,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -155,15 +146,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -248,15 +230,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -339,15 +312,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -433,15 +397,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -535,15 +490,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -628,15 +574,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -723,15 +660,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -817,15 +745,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -910,15 +829,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1008,15 +918,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1108,15 +1009,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1201,15 +1093,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1298,15 +1181,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1393,15 +1267,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1488,15 +1353,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1582,15 +1438,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1675,15 +1522,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1772,15 +1610,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1867,15 +1696,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -1964,15 +1784,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2060,15 +1871,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2155,15 +1957,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -2252,15 +2045,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2347,15 +2131,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -2444,15 +2219,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2540,15 +2306,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2635,15 +2392,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -2735,15 +2483,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2834,15 +2573,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2931,15 +2661,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3027,15 +2748,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3127,15 +2839,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3222,15 +2925,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3319,15 +3013,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3414,15 +3099,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3511,15 +3187,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3606,15 +3273,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3703,15 +3361,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3798,15 +3447,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -3898,15 +3538,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3993,15 +3624,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -4090,15 +3712,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -4192,15 +3805,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4288,15 +3892,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -4400,15 +3995,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [
         {
@@ -4521,15 +4107,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [
         {
@@ -4621,15 +4198,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4714,15 +4282,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -4809,15 +4368,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4902,15 +4452,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -4997,15 +4538,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5090,15 +4622,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -5185,15 +4708,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5279,15 +4793,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5311,10 +4816,6 @@
       "profileName": "Alex",
       "voice": {
         "enabled": false
-      },
-      "calls": {
-        "engine": "voice-studio",
-        "voice": "Juniper"
       }
     },
     "expected": {
@@ -5380,15 +4881,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "juniper"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5408,11 +4900,7 @@
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "cove"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -5476,15 +4964,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5504,11 +4983,7 @@
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "arbor"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -5572,15 +5047,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "arbor"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5600,11 +5066,7 @@
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "breeze"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -5668,15 +5130,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "breeze"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5696,11 +5149,7 @@
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "ember"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -5764,15 +5213,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "ember"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5792,11 +5232,7 @@
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "juniper"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -5860,15 +5296,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "juniper"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5888,11 +5315,7 @@
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "maple"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -5956,15 +5379,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "maple"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5984,11 +5398,7 @@
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "sol"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -6052,15 +5462,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "sol"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6080,11 +5481,7 @@
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "spruce"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -6148,15 +5545,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "spruce"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6176,11 +5564,7 @@
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "vale"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -6244,15 +5628,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "vale"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6272,11 +5647,7 @@
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "Juniper"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -6340,15 +5711,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "juniper"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6368,11 +5730,7 @@
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "alloy"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -6436,15 +5794,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6464,11 +5813,7 @@
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": 3
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -6532,15 +5877,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6560,11 +5896,7 @@
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "marin"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -6627,15 +5959,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -6728,15 +6051,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6826,15 +6140,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -6929,15 +6234,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -7033,15 +6329,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -7126,15 +6413,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -7310,15 +6588,6 @@
           }
         ]
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -7418,15 +6687,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -7514,15 +6774,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -7607,15 +6858,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -7702,15 +6944,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -7795,15 +7028,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -7890,15 +7114,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -7983,15 +7198,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -8080,15 +7286,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -8173,15 +7370,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -8269,15 +7457,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -8369,15 +7548,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -8466,15 +7636,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -8566,15 +7727,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -8663,15 +7815,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -8763,15 +7906,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -8858,15 +7992,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -8955,15 +8080,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -9048,15 +8164,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -9145,15 +8252,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -9240,15 +8338,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -9337,15 +8426,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -9433,15 +8513,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -9528,15 +8599,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -9635,15 +8697,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],
@@ -9807,15 +8860,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -9969,15 +9013,6 @@
         "thinking": "",
         "retryAttempts": 3,
         "routes": []
-      },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
       },
       "disabledSkills": [],
       "disabledPlugins": [],

@@ -24,7 +24,7 @@ import {
   settlesWithDone,
   type ChatFaceInput,
 } from "./face.ts";
-import { initialLiveCallState } from "../voice/live-call.ts";
+
 import type { TranscriptItem } from "../../api/sessions.ts";
 
 const PALETTE: ReadonlySet<string> = new Set(BOT_FACE_COLORS.map((color) => color.hex));
@@ -123,7 +123,7 @@ test("a roster entry maps the bot's activity: resting bots sleep unless open or 
 });
 
 test("a call's face listens while the microphone is open and speaks while the bot's voice plays", () => {
-  const call = initialLiveCallState(0);
+  const call = { phase: "connecting" as const, startedAt: 0, micMuted: false, speakerMuted: false, you: "", bot: "", delegating: 0, turn: 0, pauses: [] };
   assert.equal(callFaceState(call), "idle", "connecting");
   assert.equal(callFaceState({ ...call, phase: "listening" }), "listening");
   assert.equal(callFaceState({ ...call, phase: "listening", micMuted: true }), "idle", "a muted microphone hears nothing");

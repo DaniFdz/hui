@@ -468,7 +468,7 @@ export class Director {
       let last = "";
       const read = () => {
         if (window.__demoVoiceWatch !== watch) return;
-        const orb = document.getElementById("app")?.contentDocument?.querySelector?.(".voice-orb");
+        const orb = document.getElementById("app")?.contentDocument?.querySelector?.("[data-saying]");
         const saying = orb?.getAttribute("data-saying") || "";
         if (saying && saying !== last) queue.push([Date.now(), saying]);
         last = saying;

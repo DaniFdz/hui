@@ -81,26 +81,26 @@ test("CLI parses bot commands, accepting bot and bots, with their operands and o
   assert.equal(add.values["soul-file"], "soul.md");
   // VoiceStudio is gone: its flags are refused with what took their place, not as unknown options.
   for (const args of [["bot", "add", "--name", "Ada", "--voice", "vp-aria"], ["bot", "edit", "ada", "--voice", ""], ["gateway", "start", "--voice", "x"]]) {
-    assert.throws(() => parseCli(args), /--voice is gone: HUI no longer uses VoiceStudio\. A bot speaks on calls with one of GPT-Live's voices: --call-voice <cove\|arbor\|breeze\|ember\|juniper\|maple\|sol\|spruce\|vale>\./u, args.join(" "));
+    assert.throws(() => parseCli(args), /--voice is gone: HUI no longer uses VoiceStudio\. A bot speaks on live calls with one of pi-speech's voices: --call-voice <supertonic-F1\|supertonic-F2\|supertonic-F3\|supertonic-F4\|supertonic-F5\|supertonic-M1\|supertonic-M2\|supertonic-M3\|supertonic-M4\|supertonic-M5>\./u, args.join(" "));
   }
   for (const args of [["bot", "edit", "ada", "--voice-speed", "1.25"], ["bot", "add", "--name", "Ada", "--voice-speed", ""]]) {
     assert.throws(() => parseCli(args), /--voice-speed is gone: HUI no longer uses VoiceStudio, and GPT-Live sets the pace of its own voices\./u, args.join(" "));
   }
-  for (const language of ["es", "ES", "haw", "yue", "jw"]) assert.equal(parseCli(["bot", "edit", "ada", "--language", language]).values.language, language, language);
+  for (const language of ["es", "ES", "fr", "de", "vi"]) assert.equal(parseCli(["bot", "edit", "ada", "--language", language]).values.language, language, language);
   assert.equal(parseCli(["bot", "add", "--name", "Ada", "--language", "de"]).values.language, "de");
   assert.equal(parseCli(["bot", "edit", "ada", "--language", ""]).values.language, "", "\"\" goes back to Auto");
-  for (const language of ["spanish", "es-ES", "xx", "jv", "auto"]) {
-    assert.throws(() => parseCli(["bot", "edit", "ada", "--language", language]), /--language must be one of Whisper's language codes, such as en, es, fr, de or ja \(not a name like Spanish\); "" goes back to Auto\./u, language);
+  for (const language of ["spanish", "es-ES", "xx", "haw", "auto"]) {
+    assert.throws(() => parseCli(["bot", "edit", "ada", "--language", language]), /--language must be one of pi-speech's language codes, such as en, es, fr, de or ja \(not a name like Spanish\); "" goes back to Auto\./u, language);
   }
   assert.throws(() => parseCli(["bot", "list", "--language", "es"]), /--language is not valid for bot list/u);
   for (const tagging of ["anyone", "Mention", "nobody"]) assert.equal(parseCli(["bot", "edit", "ada", "--tagging", tagging]).values.tagging, tagging, tagging);
   for (const tagging of ["everyone", ""]) assert.throws(() => parseCli(["bot", "edit", "ada", "--tagging", tagging]), /--tagging must be one of: anyone, mention, nobody\./u, tagging);
   assert.equal(parseCli(["bot", "add", "--description", "Finds sources."]).values.description, "Finds sources.");
   assert.equal(parseCli(["bot", "edit", "ada", "--description", ""]).values.description, "", "\"\" clears it");
-  for (const voice of ["cove", "Ember", "vale", ""]) assert.equal(parseCli(["bot", "edit", "ada", "--call-voice", voice]).values["call-voice"], voice, voice);
-  assert.equal(parseCli(["bot", "add", "--name", "Ada", "--call-voice", "sol"]).values["call-voice"], "sol");
+  for (const voice of ["supertonic-F1", "Supertonic-M1", "supertonic-M5", ""]) assert.equal(parseCli(["bot", "edit", "ada", "--call-voice", voice]).values["call-voice"], voice, voice);
+  assert.equal(parseCli(["bot", "add", "--name", "Ada", "--call-voice", "supertonic-F2"]).values["call-voice"], "supertonic-F2");
   for (const voice of ["marin", "alloy", "x"]) {
-    assert.throws(() => parseCli(["bot", "edit", "ada", "--call-voice", voice]), /--call-voice must be one of GPT-Live's voices: cove, arbor, breeze, ember, juniper, maple, sol, spruce, vale; "" goes back to Settings' default\./u, voice);
+    assert.throws(() => parseCli(["bot", "edit", "ada", "--call-voice", voice]), /--call-voice must be one of pi-speech's voices: supertonic-F1, supertonic-F2, supertonic-F3, supertonic-F4, supertonic-F5, supertonic-M1, supertonic-M2, supertonic-M3, supertonic-M4, supertonic-M5; "" goes back to Settings → Voice's default\./u, voice);
   }
   const look = parseCli(["bot", "add", "--name", "Ada", "--shape", "heart", "--color", "mint"]);
   assert.deepEqual([look.values.shape, look.values.color], ["heart", "mint"]);
@@ -233,8 +233,8 @@ test("HELP lists every hui bot command", () => {
     "hui bot routine run <bot> <routine>",
     "hui bot routine remove <bot> <routine> [--json]",
     "On edit, --model \"\" and --thinking \"\" go back to the model and",
-    "[--language <code>] [--call-voice <cove|arbor|breeze|ember|juniper|maple|sol|spruce|vale>]",
-    "--call-voice is the bot's GPT-Live voice on calls",
+    "[--language <code>] [--call-voice <supertonic-F1|...|supertonic-M5>]",
+    "--call-voice is the bot's Supertonic voice on live calls",
     "[--soul-file <path|->] [--cwd <dir>]",
     "--tagging who may: anyone, the default, whenever a task fits; mention, only",
     "--language is the language it",

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "vitest";
 
-import { DEFAULT_SETTINGS, normalizeBranchPrefix, normalizeCalls, normalizeSettings, normalizeVoice } from "./settings.ts";
+import { DEFAULT_SETTINGS, normalizeBranchPrefix, normalizeSettings, normalizeVoice } from "./settings.ts";
 
 test("round-trips a complete file", () => {
   assert.deepEqual(
@@ -189,21 +189,10 @@ test("voice mode keeps a known voice, language, speed and pause, and defaults an
 });
 
 test("settings saved while HUI had VoiceStudio load, and the next save leaves its fields out", () => {
-  const older = normalizeSettings({ profileName: "Dani", voice: { sendNotesImmediately: true }, calls: { engine: "voicestudio", voice: "sol" } });
+  const older = normalizeSettings({ profileName: "Dani", voice: { sendNotesImmediately: true }, calls: { engine: "voicestudio", voice: "sol" }, dictation: { provider: "openai" } });
   assert.deepEqual(older.voice, DEFAULT_SETTINGS.voice, "the voice-notes switch is gone; the voice preferences are defaults");
-  assert.deepEqual(older.calls, { voice: "sol" }, "the engine is gone; the default call voice stays");
   assert.equal(older.profileName, "Dani");
-  assert.doesNotMatch(JSON.stringify(older), /sendNotesImmediately|engine|voicestudio/u, "what the gateway writes back");
-});
-
-test("calls take Cove unless a known GPT-Live voice is saved", () => {
-  assert.deepEqual(DEFAULT_SETTINGS.calls, { voice: "cove" });
-  assert.deepEqual(normalizeSettings({}).calls, { voice: "cove" });
-  assert.deepEqual(normalizeSettings({ calls: { voice: "Juniper" } }).calls, { voice: "juniper" });
-  for (const calls of [{ voice: "alloy" }, "gpt-live", null, [], { voice: 3 }]) {
-    assert.deepEqual(normalizeSettings({ calls }).calls, { voice: "cove" }, JSON.stringify(calls));
-  }
-  assert.deepEqual(normalizeCalls({ voice: "marin" }), { voice: "cove" }, "a public-API voice is not one of the route's");
+  assert.doesNotMatch(JSON.stringify(older), /sendNotesImmediately|engine|voicestudio|"calls"|"dictation"/u, "what the gateway writes back");
 });
 
 test("ordered fallbacks deduplicate, keep valid refs, and mirror the first entry into fallback", () => {

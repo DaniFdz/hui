@@ -59,7 +59,7 @@ test("routines and overview Activity explain retries and intervention without hi
     bot: { id: "b1", name: "Ada", handle: "ada", sessionId: "s1", cwd: "/bots/b1", status: "idle" },
     routines: { automation: { scheduler: { enabled: true, activeRuns: 0, nextWakeAt: run.retryAt }, tasks: [], runs: [run] } },
     triggers: { state: { list: { triggers: [], runs: [] } } },
-    settings: { models: [], call: { defaultVoice: "sol" } },
+    settings: { models: [], call: { defaultVoice: "supertonic-F2", defaultLanguage: "en" } },
     usage: { botId: "", error: "" },
     work: { queue: EMPTY_WORK_QUEUE, expanded: false, onToggle: () => {} },
     onOpenSession: () => {},
@@ -88,7 +88,7 @@ test("the overview totals a bot's cost, its memory summaries' included, and list
     bot: { id: "b1", name: "Ada", handle: "ada", sessionId: "s1", cwd: "/bots/b1", status: "idle", memory: { usage: { cost: 0.5 } } },
     routines: { automation: { scheduler: { enabled: true, activeRuns: 0 }, tasks: [], runs: [] } },
     triggers: { state: { list: { triggers: [], runs: [] } } },
-    settings: { models: [], call: { defaultVoice: "sol" } },
+    settings: { models: [], call: { defaultVoice: "supertonic-F2", defaultLanguage: "en" } },
     usage: { botId: "b1", error: "", usage: { sessions: 3, costUsd: 1.254, unavailable: [], models: [{ model: "openai/mini", tokens: 90, costUsd: 0.004 }, { model: "anthropic/opus", tokens: 9, costUsd: 1.25 }] } },
     work: { queue: EMPTY_WORK_QUEUE, expanded: false, onToggle: () => {} },
     onOpenSession: () => {},
@@ -257,11 +257,10 @@ test("the Settings page: Profile, Tagging, Model, Calls, Workspace and Manage, e
   assert.match(models, /"Applies from its next turn"/u);
   assert.match(models, /modelOptions\(props\.models, "Gateway default", model\)/u, "Gateway default clears the model");
   const calls = between(source, "/** The call voice:", "/** The text controls");
-  assert.doesNotMatch(between(source, "function renderCalls(", "/** The text controls"), /return nothing/u, "Calls always show: calls run on GPT-Live");
-  assert.match(calls, /sectionHead\(props, "calls", "Calls", props\.call\.ready === false \? "Needs a ChatGPT login" : undefined\)/u,
-    "without a ChatGPT login the head says what calls need, and nothing while the gateway has not said");
-  assert.match(calls, /renderCallVoiceRow\(props, props\.call\)\}[\s\S]*renderLanguageRow\(props\)/u, "the call voice, then the language");
-  assert.match(calls, /How it sounds on calls\. Default follows Settings → Models → Calls\./u);
+  assert.doesNotMatch(between(source, "function renderCalls(", "/** The text controls"), /return nothing/u, "Calls always show: local live calls need no login");
+  assert.match(calls, /sectionHead\(props, "calls", "Calls"\)/u, "Calls is always shown for local live mode");
+  assert.match(calls, /renderCallVoiceRow\(props, props\.call\)\}[\s\S]*renderLanguageRow\(props, props\.call\)/u, "the call voice, then the language");
+  assert.match(calls, /How it sounds on live calls\. Default follows Settings → Voice\./u);
   assert.doesNotMatch(source, /VoiceStudio|Read-aloud|Preview|voiceSpeed/u, "nothing of VoiceStudio");
   const workspace = between(source, "function renderWorkspace(", "export function renderBotSettings(");
   assert.match(workspace, /const busy = botIsBusy\(props\.bot\);/u);
@@ -414,8 +413,8 @@ test("the overview's Tagging, Model and Calls rows name who may tag the bot, wha
   assert.equal(botModelLabel({}, models), "Gateway default");
   assert.equal(botModelLabel({ model: "anthropic/claude-x", thinking: "xhigh" }, models), "Claude X · Extra high");
   assert.equal(botModelLabel({ model: "openai/gone", thinking: "dancing" }, models), "openai/gone", "a model gone from the catalog still shows; an unknown thinking level doesn't");
-  assert.equal(botCallsLabel({}, { defaultVoice: "sol" }), "Sol · Auto", "Settings' voice while it has none of its own");
-  assert.equal(botCallsLabel({ voice: { live: "maple", language: "es" } }, { defaultVoice: "sol" }), "Maple · Spanish");
+  assert.equal(botCallsLabel({}, { defaultVoice: "supertonic-F2", defaultLanguage: "en" }), "Female 2 · Auto", "Settings' voice while it has none of its own");
+  assert.equal(botCallsLabel({ voice: { live: "supertonic-F3", language: "es" } }, { defaultVoice: "supertonic-F2", defaultLanguage: "en" }), "Female 3 · Spanish");
 });
 
 test("the roster's + is a menu, New bot (on Local or on each worker while a worker exists) then Import bot…, and a choice creates the bot there at once", () => {
@@ -496,7 +495,7 @@ function overviewProps(work: BotPanelProps["work"]): BotPanelProps {
     bot: { id: "b1", name: "Ada", handle: "ada", sessionId: "chat-b1", cwd: "/bots/b1", status: "idle" },
     routines: { automation: { scheduler: { enabled: true, activeRuns: 0 }, tasks: [], runs: [] } },
     triggers: { state: { list: { triggers: [], runs: [] } } },
-    settings: { models: [], call: { defaultVoice: "sol" } },
+    settings: { models: [], call: { defaultVoice: "supertonic-F2", defaultLanguage: "en" } },
     usage: { botId: "", error: "" },
     work,
     onOpenSession: () => {},

@@ -17,7 +17,6 @@ import { BOT_TRIGGERS_ROUTE } from "./routes/bot-triggers.ts";
 import { isHookPath } from "./bots/triggers-listener.ts";
 import { CLIENT_HEADER, responseFailures, routeRequest, sendFile, sendJson, sendStream, type RouteRequest, type RouteResult } from "./http/route.ts";
 import { HEARTBEAT_MS, sendEventStream, watchSessionEvents, writeEvent } from "./http/events.ts";
-import { CALLS_ROUTE } from "./routes/calls.ts";
 import type { BotsUpdate } from "./bots-format.ts";
 
 import { attachVscodeTransport, isVscodeProxyPath, proxyVscodeHttp, serveVscodeEnter } from "./vscode/proxy.ts";
@@ -27,6 +26,7 @@ import { attachBrowserTransport } from "./browser/transport.ts";
 import { attachScreenTransport } from "./screen/transport.ts";
 import { EXTENSION_ASSET_ROUTE, serveExtensionAsset } from "./extensions/assets.ts";
 import { attachVoiceTransport } from "./speech/transport.ts";
+import { attachLiveTransport } from "./live/transport.ts";
 import type { EventEmitter } from "node:events";
 import { liveSessions } from "./sessions/live-sessions.ts";
 import { diagnosticPath, recordDiagnosticEvent } from "./observability.ts";
@@ -52,7 +52,6 @@ import {
   botRoutes,
   botTemplateRoutes,
   browserRoutes,
-  callRoutes,
   connectorRoutes,
   datadogRoutes,
   diagnosticsRoutes,
@@ -65,6 +64,8 @@ import {
   githubRoutes,
   hostMetricsRoutes,
   jiraRoutes,
+  liveRoutes,
+  liveCalls,
   localPathRoutes,
   managedBrowser,
   localProviderRoutes,
@@ -74,11 +75,9 @@ import {
   piRoutes,
   powerRoutes,
   promptRoutes,
-  transcriptionRoutes,
   appRoutes,
   providerRoutes,
   sessionActionRoutes,
-  sessionLiveRoutes,
   sessionList,
   sessionRoutes,
   screenManager,
@@ -105,8 +104,6 @@ const SESSIONS_ROUTE = `${PREFIX}sessions`;
 const UPDATE_ROUTE = `${PREFIX}update`;
 const SESSION_STATUSES_ROUTE = `${SESSIONS_ROUTE}/events`;
 const PRESENTED_MEDIA_ROUTE = /^\/__hui\/media\/([0-9a-f-]+)\/([^/]+)$/u;
-
-const BOT_CALLS = /^\/__hui\/bots\/[^/]+\/calls(?:\/|$)/u;
 
 /* ── routes ──────────────────────────────────────────────────────────────── */
 
@@ -257,11 +254,6 @@ export function streamBots(response: ServerResponse, list: Pick<typeof botList, 
     clearInterval(heartbeat);
     unlist();
   });
-}
-
-/** `/__hui/calls` and `/__hui/bots/:id/calls…` (`routes/calls.ts`). */
-async function serveCallRoute(response: ServerResponse, routed: RouteRequest): Promise<void> {
-  sendRouteResult(response, routed.path, await callRoutes.handle(routed));
 }
 
 /** `/__hui/bots` and everything under it but the events stream (`routes/bots.ts`). */
@@ -443,11 +435,6 @@ async function handleRequest(
     return;
   }
 
-  if (path === CALLS_ROUTE || BOT_CALLS.test(path)) {
-    await serveCallRoute(response, routed);
-    return;
-  }
-
   if (path === "/__hui/staff/chiefs") {
     sendRouteResult(response, path, await staffRoutes.handle(routed));
     return;
@@ -465,7 +452,6 @@ async function handleRequest(
   if (answered(response, path, await modelMetricRoutes.handle(routed))) return;
 
   if (answered(response, path, await powerRoutes.handle(routed))) return;
-  if (answered(response, path, await transcriptionRoutes.handle(routed))) return;
   if (answered(response, path, await notificationRoutes.handle(routed))) return;
 
   if (answered(response, path, await appRoutes.handle(routed))) return;
@@ -508,10 +494,9 @@ async function handleRequest(
     return;
   }
 
-  if (answered(response, path, await sessionRoutes.handle(routed))) return;
+  if (answered(response, path, await liveRoutes.handle(routed))) return;
 
-  // `/__hui/sessions/:id/live…`: a conversation's own live session (`routes/sessions-live.ts`).
-  if (answered(response, path, await sessionLiveRoutes.handle(routed))) return;
+  if (answered(response, path, await sessionRoutes.handle(routed))) return;
 
   if (answered(response, path, await taskSuggestionRoutes.handle(routed))) return;
 
@@ -565,10 +550,11 @@ export function attachLiveStreams(server: EventEmitter, allowedHosts?: ReadonlyS
   const detachScreen = attachScreenTransport(server, screenManager, allowedHosts);
   const detachVscode = attachVscodeTransport(server, vscode, allowedHosts);
   const detachVoice = attachVoiceTransport(server, speech, allowedHosts);
+  const detachLive = attachLiveTransport(server, liveCalls, allowedHosts);
   const detachSessions = attachSessionTransport(server, async (id, send, view) => {
     const record = (await readRegistry()).find((session) => session.id === id);
     if (!record) return undefined;
     return liveSessions.ensure(record) ? watchSessionEvents(id, send, liveSessions, view) : undefined;
   }, allowedHosts);
-  return () => { detachBrowser(); detachScreen(); screenManager.shutdown(); detachVscode(); detachVoice(); detachSessions(); };
+  return () => { detachBrowser(); detachScreen(); screenManager.shutdown(); detachVscode(); detachVoice(); detachLive(); detachSessions(); };
 }

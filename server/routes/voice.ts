@@ -9,7 +9,6 @@
 import { reply, type RouteRequest, type RouteResult } from "../http/route.ts";
 import * as schemas from "../api/voice.ts";
 export { routeSchemas } from "../api/voice.ts";
-import type { SessionRecord } from "../sessions/sessions.ts";
 import { SpeechError, type SpeechService } from "../speech/speech-service.ts";
 import { voiceListenTicket } from "../speech/transport.ts";
 
@@ -28,7 +27,7 @@ const failure = (error: unknown): RouteResult => {
   return reply(schemas.VoiceError, { error: error instanceof Error ? error.message : "The voice request failed.", code: "failed" }, 500);
 };
 
-export function createVoiceRoutes(deps: { speech: SpeechService; readRegistry(): Promise<readonly SessionRecord[]> }) {
+export function createVoiceRoutes(deps: { speech: SpeechService }) {
   const { speech } = deps;
 
   async function handle(request: RouteRequest): Promise<RouteResult | undefined> {
@@ -76,23 +75,14 @@ export function createVoiceRoutes(deps: { speech: SpeechService; readRegistry():
         let body: unknown;
         try { body = await request.json(); } catch { throw new SpeechError("The request body must be JSON.", 400, "input"); }
         if (!isRecord(body)) throw new SpeechError("The listen request must be an object.", 400, "input");
-        const session = body["session"];
-        if (typeof session !== "string" || !session) throw new SpeechError("Listen needs a session.", 400, "input");
-        const record = (await deps.readRegistry()).find((entry) => entry.id === session);
-        if (!record) throw new SpeechError("Conversation not found.", 404, "session");
-        if (record.worker) throw new SpeechError("Voice mode runs on the machine this browser is connected to; this session runs on a remote worker.", 409, "remote");
         const notReady = await speech.readiness();
         if (notReady) throw new SpeechError(notReady, 409, "not_ready");
         const silence = body["silence"] ?? 0.8;
         if (typeof silence !== "number" || !(silence >= 0.3 && silence <= 2)) {
-          throw new SpeechError("The pause before sending must be between 0.3 and 2 seconds.", 400, "input");
+          throw new SpeechError("The pause before ending speech must be between 0.3 and 2 seconds.", 400, "input");
         }
-        const language = body["language"];
-        if (language !== undefined && (typeof language !== "string" || (language !== "" && !/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/u.test(language)))) {
-          throw new SpeechError("That language is not valid.", 400, "input");
-        }
-        const path = voiceListenTicket(session, silence, typeof language === "string" ? language : undefined);
-        if (!path) throw new SpeechError("Too many voice connections are starting; try again.", 503, "busy");
+        const path = voiceListenTicket(silence);
+        if (!path) throw new SpeechError("Too many microphone connections are starting; try again.", 503, "busy");
         return reply(schemas.VoiceListenTicket, { path });
       }
       return undefined;

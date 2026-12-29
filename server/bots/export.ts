@@ -25,7 +25,7 @@ import { cleanText, personalIn, type CleanupIdentity } from "./templates/cleanup
 import { isRecord, oneLine } from "./templates/common.ts";
 import { NEEDS_MERGE_PROMPT, parseNeeds, parseReviewAnswer, reviewChunks, reviewPrompt, reviewSystemPrompt, type ReviewAnswer, type ReviewedChange } from "./templates/review.ts";
 import { writeZip } from "./templates/zip.ts";
-import type { CallCompletion } from "./call-helper.ts";
+import type { UtilityCompletion } from "../runtimes/utility-model.ts";
 import { runCommand } from "../git/worktree-inventory.ts";
 
 export type BotExportDeps = {
@@ -39,7 +39,7 @@ export type BotExportDeps = {
   /** Settings' utility model; undefined: the review is the cleanup alone. */
   utilityModel(): Promise<string | undefined>;
   /** One plain completion, no tools: the reviewer. */
-  completion: CallCompletion;
+  completion: UtilityCompletion;
   /** Who the operator is, for the cleanup: this machine's identity and, for a bot on a worker, the worker's too. */
   identity(worker?: string): Promise<CleanupIdentity>;
   now?: () => number;

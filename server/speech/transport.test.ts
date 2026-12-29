@@ -7,7 +7,6 @@ import { WebSocket as NodeWebSocket, WebSocketServer } from "ws";
 
 import { attachVoiceTransport, clearVoiceListenTickets, voiceListenTicket } from "./transport.ts";
 import type { SpeechService } from "./speech-service.ts";
-import { resetVoiceModes, sessionVoiceSection } from "./voice-sessions.ts";
 
 const until = async (check: () => boolean) => {
   for (const deadline = Date.now() + 3_000; !check(); await new Promise((resolve) => setTimeout(resolve, 10))) {
@@ -15,8 +14,7 @@ const until = async (check: () => boolean) => {
   }
 };
 
-test("the microphone socket bridges to pi-speech, marks voice mode on, and is a single-use same-origin ticket", { timeout: 15_000 }, async (t) => {
-  resetVoiceModes();
+test("the microphone socket bridges to pi-speech and is a single-use same-origin ticket", { timeout: 15_000 }, async (t) => {
   clearVoiceListenTickets();
   const auth: string[] = [];
   const frames: Buffer[] = [];
@@ -54,8 +52,7 @@ test("the microphone socket bridges to pi-speech, marks voice mode on, and is a 
     upstream.close();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    resetVoiceModes();
-    clearVoiceListenTickets();
+      clearVoiceListenTickets();
   });
 
   const refused = async (path: string, pageOrigin = origin) => {
@@ -63,7 +60,7 @@ test("the microphone socket bridges to pi-speech, marks voice mode on, and is a 
     assert.match((error as Error).message, /403|503/u);
   };
   await refused("/__hui/voice/listen?ticket=invented");
-  const ticket = voiceListenTicket("s1", 0.8, "de")!;
+  const ticket = voiceListenTicket(0.8)!;
   await refused(ticket, "https://outside.example");
 
   const socket = new NodeWebSocket(socketUrl(ticket), { origin });
@@ -73,7 +70,6 @@ test("the microphone socket bridges to pi-speech, marks voice mode on, and is a 
   });
   await once(socket, "open");
   await until(() => events.some((event) => event["type"] === "ready"));
-  assert.equal(sessionVoiceSection("s1")?.includes("Speak German"), true, "the socket turns voice mode on for the session's prompt");
   assert.equal(auth.at(-1), "Bearer tok", "the gateway sends the speech service's token, never the browser");
   // The ticket is single-use.
   await refused(ticket);
@@ -89,9 +85,7 @@ test("the microphone socket bridges to pi-speech, marks voice mode on, and is a 
   await until(() => commands.length === 2);
   assert.deepEqual(commands.map((command) => JSON.parse(command) as unknown), [{ type: "reset" }, { type: "vad", silence: 1.2 }]);
   socket.close();
-  await until(() => !sessionVoiceSection("s1"));
-  assert.equal(client.readyState === 1 || client.readyState === 2 || client.readyState === 3, true);
-  resetVoiceModes();
+  await until(() => client.readyState === 1 || client.readyState === 2 || client.readyState === 3);
   clearVoiceListenTickets();
 });
 
@@ -110,7 +104,7 @@ test("a microphone ticket is refused before upgrading when the speech service is
     await new Promise<void>((resolve) => server.close(() => resolve()));
     clearVoiceListenTickets();
   });
-  const ticket = voiceListenTicket("s1", 0.8)!;
+  const ticket = voiceListenTicket(0.8)!;
   const response = await new Promise<string>((resolve) => {
     const socket = new NodeWebSocket(origin.replace("http", "ws") + ticket, { origin });
     socket.on("error", (error) => resolve(error.message));

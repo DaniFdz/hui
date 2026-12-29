@@ -17,10 +17,8 @@ import {
 import type { RuntimeModel } from "../api/sessions.ts";
 import type { BotAvatar, BotFaceEars, BotFaceShape, BotTagging } from "../api/schema/bots.ts";
 import { FACE_LEAF_COLOR, faceEars, facePath, faceViewBox } from "../lib/bots/face.ts";
-import { callVoice, GPT_LIVE_VOICES, gptLiveVoiceLabel } from "../lib/voice/calls.ts";
-import type { GptLiveVoice } from "../api/schema/bots.ts";
-import { voiceLanguageName } from "../lib/voice/languages.ts";
-import { languageOptions } from "../lib/voice/voice.ts";
+import { SPEECH_LANGUAGES, SUPERTONIC_VOICES, supertonicVoiceLabel } from "../lib/voice/catalog.ts";
+import type { SupertonicVoice, VoiceLanguage } from "../api/schema/bots.ts";
 import { renderPicker } from "./settings-picker.ts";
 import { renderDirectoryPicker } from "./directory-picker.ts";
 import { THINKING_LABELS } from "../lib/thinking.ts";
@@ -35,9 +33,8 @@ export type BotSettingsSaves = {
 
 export const NO_BOT_SETTINGS_SAVES: BotSettingsSaves = { pending: {}, errors: {} };
 
-/** The Calls section: GPT-Live's default voice, which a bot's "Default" follows, and whether a ChatGPT login lets calls
- * run (absent until the gateway has said). */
-export type BotSettingsCall = { defaultVoice: GptLiveVoice; ready?: boolean };
+/** The Calls section: Settings → Voice's default voice and language, which a bot's "Default" follows. */
+export type BotSettingsCall = { defaultVoice: SupertonicVoice; defaultLanguage: VoiceLanguage };
 
 export type BotSettingsProps = {
   bot: BotView;
@@ -52,7 +49,7 @@ export type BotSettingsProps = {
   onChange: (key: BotSettingKey, value: BotSettingValue) => void;
   /** Drops a control's refusal, as Escape does in a text field. */
   onDismiss: (key: BotSettingKey) => void;
-  /** The Calls section, always shown: calls run on GPT-Live. */
+  /** The Calls section, always shown: live calls use pi-speech locally. */
   call: BotSettingsCall;
   /** The Manage section's two actions: the app's own archive and delete confirmations, drawn over this panel. */
   manage: { onArchive: () => void; onDelete: () => void };
@@ -90,14 +87,11 @@ export function botTaggingLabel(bot: Pick<BotView, "tagging">): string {
   return TAGGING_CHOICES.find((choice) => choice.value === (bot.tagging ?? "anyone"))!.label;
 }
 
-/** The overview's Calls row: the voice it calls with (its own, else Settings') and the language it speaks. */
+/** The overview's Calls row: the voice it calls with (its own, else Settings → Voice's) and the language it speaks. */
 export function botCallsLabel(bot: Pick<BotView, "voice">, call: BotSettingsCall): string {
-  const language = bot.voice?.language ? voiceLanguageName(bot.voice.language) : "Auto";
-  return `${gptLiveVoiceLabel(callVoice(bot.voice?.live, call.defaultVoice))} · ${language}`;
+  const language = bot.voice?.language ? SPEECH_LANGUAGES.find((entry) => entry.id === bot.voice?.language)?.name ?? bot.voice.language : "Auto";
+  return `${supertonicVoiceLabel(bot.voice?.live ?? call.defaultVoice)} · ${language}`;
 }
-
-/** Every language's English name and code, read once: they never change while HUI runs. */
-let languageChoices: ReturnType<typeof languageOptions> | undefined;
 
 /** The value a row shows: the one a save is sending, else the bot's. */
 export function botSettingValue(bot: BotView, saves: BotSettingsSaves, key: BotSettingKey): BotSettingValue {
@@ -279,32 +273,31 @@ function renderModels(props: BotSettingsProps) {
   </section>`;
 }
 
-/** The call voice: GPT-Live's own voices, "Default" following Settings → Models → Calls. */
+/** The call voice: pi-speech's voices, "Default" following Settings → Voice. */
 function renderCallVoiceRow(props: BotSettingsProps, call: BotSettingsCall) {
   const value = botSettingValue(props.bot, props.saves, "callVoice");
-  const options = [{ value: "", label: `Default (${gptLiveVoiceLabel(call.defaultVoice)})` }, ...GPT_LIVE_VOICES.map((voice) => ({ value: voice, label: gptLiveVoiceLabel(voice) }))];
+  const options = [{ value: "", label: `Default (${supertonicVoiceLabel(call.defaultVoice)})` }, ...SUPERTONIC_VOICES.map((voice) => ({ value: voice, label: supertonicVoiceLabel(voice) }))];
   return renderRow(props, { setting: "call-voice", keys: ["callVoice"], stacked: true, title: "Call voice",
-    desc: "How it sounds on calls. Default follows Settings → Models → Calls.",
+    desc: "How it sounds on live calls. Default follows Settings → Voice.",
     control: renderPicker({ label: "Call voice", value, options, onChange: (next) => props.onChange("callVoice", next) }) });
 }
 
-/** The language it speaks on calls; Auto answers in the caller's. */
-function renderLanguageRow(props: BotSettingsProps) {
-  languageChoices ??= languageOptions();
+/** The language it speaks on live calls; Default follows Settings → Voice. */
+function renderLanguageRow(props: BotSettingsProps, call: BotSettingsCall) {
   const value = botSettingValue(props.bot, props.saves, "voiceLanguage");
-  return renderRow(props, { setting: "language", keys: ["voiceLanguage"], title: "Language", desc: "Auto answers in yours.",
-    control: renderPicker({ label: "Language", value, searchable: true, searchPlaceholder: "Search languages", options: languageChoices,
+  const options = [{ value: "", label: `Default (${SPEECH_LANGUAGES.find((entry) => entry.id === call.defaultLanguage)?.name ?? call.defaultLanguage})` }, ...SPEECH_LANGUAGES.map((entry) => ({ value: entry.id, label: entry.name }))];
+  return renderRow(props, { setting: "language", keys: ["voiceLanguage"], title: "Language", desc: "Default follows Settings → Voice.",
+    control: renderPicker({ label: "Language", value, searchable: true, searchPlaceholder: "Search languages", options,
       onChange: (next) => props.onChange("voiceLanguage", next) }) });
 }
 
-/** Calls, on GPT-Live, the only engine: always shown. Without a ChatGPT login the voice and language still save, and
- * the section's head says what calls need (as Model's says when its changes apply), so the missing Call has a reason. */
+/** Calls, on local pi-speech: always shown. */
 function renderCalls(props: BotSettingsProps) {
   return html`<section class="bot-settings__section" aria-labelledby=${`${props.id}-settings-calls`}>
-    ${sectionHead(props, "calls", "Calls", props.call.ready === false ? "Needs a ChatGPT login" : undefined)}
+    ${sectionHead(props, "calls", "Calls")}
     <div class="settings-group bot-settings__group">
       ${renderCallVoiceRow(props, props.call)}
-      ${renderLanguageRow(props)}
+      ${renderLanguageRow(props, props.call)}
     </div>
   </section>`;
 }

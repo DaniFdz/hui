@@ -185,7 +185,7 @@ async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
   mirrorDiagnosticLogs((line) => process.stderr.write(line));
   await ensureConfigDir();
   void speech.start().catch((error: unknown) => recordDiagnosticEvent({
-    area: "gateway", level: "warning", action: "speech_start_failed", summary: "Voice mode's speech server did not start",
+    area: "gateway", level: "warning", action: "speech_start_failed", summary: "The local speech server did not start",
     detail: error instanceof Error ? error.message : String(error),
   }));
   if (durableHost().isStopped) return;

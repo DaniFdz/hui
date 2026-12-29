@@ -43,16 +43,6 @@ export const PushSettings = Type.Object({
 }, { $id: "PushSettings" });
 export type PushSettings = Static<typeof PushSettings>;
 
-/**
- * Dictation: the operator's microphone through a provider the gateway already holds. `provider` is `auto` or one of
- * PI's provider ids, `model` empty for `whisper-1`, `language` empty for whatever the provider detects, and `command`
- * the local command a whisper.cpp provider would run.
- */
-export const DictationSettings = Type.Object({
-  provider: Type.String(), model: Type.String(), language: Type.String(), command: Type.String(),
-}, { $id: "DictationSettings" });
-export type DictationSettings = Static<typeof DictationSettings>;
-
 /** How HUI drives Autonomous sessions: by itself with the `supervisor` route or the utility model, or by its own rules
  * alone with no model call at all. */
 export const SupervisorMode = Type.Union([Type.Literal("auto"), Type.Literal("rules-only")], { $id: "SupervisorMode" });
@@ -132,11 +122,6 @@ export const Settings = Type.Object({
       thinking: Type.Optional(SavedReasoningLevel),
     }))),
   }),
-  calls: Type.Object({ voice: Type.Union([
-    Type.Literal("cove"), Type.Literal("arbor"), Type.Literal("breeze"), Type.Literal("ember"), Type.Literal("juniper"),
-    Type.Literal("maple"), Type.Literal("sol"), Type.Literal("spruce"), Type.Literal("vale"),
-  ]) }),
-  dictation: DictationSettings,
   voice: VoiceSettings,
   disabledSkills: Type.Immutable(Type.Array(Type.Object({ name: Type.String(), path: Type.String() }))),
   disabledPlugins: Type.Immutable(Type.Array(Type.Object({

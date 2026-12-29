@@ -42,7 +42,8 @@ export function languageOptions(names?: LanguageNames | null): { value: string; 
   return [{ value: "", label: "Auto (detect)" }, ...languages.sort((a, b) => a.label.localeCompare(b.label, "en"))];
 }
 
-/** Whether this page can have the microphone at all: browsers give it only to secure pages, HUI's desktop app to none. */
+/** Whether this page can have the microphone at all: browsers give it only to secure pages; the desktop app runs on
+ * localhost with the microphone permission granted. */
 export function microphoneContext(): { secure: boolean; desktop: boolean } {
   return {
     secure: typeof window === "undefined" || (window.isSecureContext && Boolean(navigator.mediaDevices?.getUserMedia)),
@@ -50,13 +51,8 @@ export function microphoneContext(): { secure: boolean; desktop: boolean } {
   };
 }
 
-/**
- * Why the microphone could not be used, in words: denied, missing, busy, or a
- * page the browser will not give a microphone to (plain HTTP away from this
- * machine, or HUI's desktop app, which allows none yet).
- */
-export function microphoneErrorMessage(error: unknown, context: { secure: boolean; desktop: boolean }): string {
-  if (context.desktop) return "HUI's desktop app does not allow the microphone yet. Open HUI in a browser to talk to bots.";
+/** Why the microphone could not be used, in words: denied, missing, busy, or a page the browser will not give a microphone to. */
+export function microphoneErrorMessage(error: unknown, context: { secure: boolean; desktop?: boolean }): string {
   if (!context.secure) return "Browsers give the microphone only to secure pages: open HUI on https:// (Tailscale Serve, say) or on this machine's localhost.";
   const name = error instanceof Error || error instanceof DOMException ? error.name : "";
   if (name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError") return "Microphone access was denied. Allow it for this site in the browser's settings, then try again.";

@@ -327,8 +327,13 @@ function showWindow(destination) {
   window.webContents.on('did-finish-load', () => {
     void window?.webContents.setVisualZoomLevelLimits(...PINCH_ZOOM_LIMITS).catch(() => {});
   });
+  const allowedPermissions = ['clipboard-sanitized-write', 'fullscreen', 'media'];
   window.webContents.session.setPermissionRequestHandler((contents, permission, callback) => {
-    callback(['clipboard-sanitized-write', 'fullscreen'].includes(permission) && isGatewayPage(contents.getURL(), currentGateway));
+    callback(allowedPermissions.includes(permission) && isGatewayPage(contents.getURL(), currentGateway));
+  });
+  // getUserMedia's permission check runs beside the request handler: only this gateway may open the microphone.
+  window.webContents.session.setPermissionCheckHandler?.((contents, permission, requestingOrigin) => {
+    return allowedPermissions.includes(permission) && isGatewayPage(requestingOrigin || contents.getURL(), currentGateway);
   });
   window.once('ready-to-show', () => window?.show());
   window.on('closed', () => { window = undefined; });

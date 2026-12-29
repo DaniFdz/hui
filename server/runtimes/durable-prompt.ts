@@ -115,7 +115,7 @@ const HUI_TOOL_CONTRIBUTIONS: Record<string, Contribution> = {
  * `before_agent_start` follow PI's, already tagged, in `extension_sections`. */
 const SECTION_KEYS = [
   "preamble", "tools", "rules", "docs", "addendum", "project_context", "skills", "cwd", "extension_sections",
-  "mcp_servers", "hui_presentation", "hui_tools", "hui_tool_guidelines", "hui_chief", "hui_factory_leader", "hui_goal", "hui_artifacts", "hui_coordination", "hui_extensions", "hui_ultra", "hui_voice",
+  "mcp_servers", "hui_presentation", "hui_tools", "hui_tool_guidelines", "hui_chief", "hui_factory_leader", "hui_goal", "hui_artifacts", "hui_coordination", "hui_extensions", "hui_ultra",
   "hui_autonomous",
 ] as const;
 const KNOWN_SECTIONS = new Set<string>(SECTION_KEYS);
@@ -246,7 +246,6 @@ export class DurablePrompt {
   /** The active goal of the conversation's session, as its own prompt section. The Durable host answers. */
   goalFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
   /** The spoken-answer section while voice mode is on for the conversation's session. The Durable host answers. */
-  voiceFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
   /** The `## Artifacts` section of a conversation that has published artifacts: what its panel shows the operator and
    * how fresh each one stands. Read on every request, never cached, so a compacted conversation still knows what it
    * published. The Durable host answers. */
@@ -397,8 +396,6 @@ export class DurablePrompt {
     });
     const goal = conversationId === undefined ? undefined : await this.goalFor(conversationId);
     if (goal) base.sections = { ...base.sections, hui_goal: goal };
-    const voice = conversationId === undefined ? undefined : await this.voiceFor(conversationId);
-    if (voice) base.sections = { ...base.sections, hui_voice: voice };
     const artifacts = conversationId === undefined ? undefined : await this.artifactsFor(conversationId);
     if (artifacts) base.sections = { ...base.sections, hui_artifacts: artifacts };
     const mcpServers = conversationId === undefined ? undefined : await this.mcpServersFor(conversationId);

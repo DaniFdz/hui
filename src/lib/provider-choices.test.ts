@@ -39,8 +39,8 @@ test("OpenAI lists one plain ChatGPT account and one all-model ChatGPT account w
   ]);
   assert.equal(methods.filter((entry) => entry.label === "ChatGPT account").length, 1);
   assert.deepEqual(methods.slice(0, 2).map((entry) => entry.hint), [
-    "Codex models, Calls with GPT-Live, and usage limits.",
-    "Every GPT model OpenAI lists. No Calls or usage limits.",
+    "Codex models and usage limits.",
+    "Every GPT model OpenAI lists, without usage limits.",
   ]);
   assert.notEqual(methods[0]!.hint, methods[1]!.hint);
   assert.notEqual(connectionName(methods[0]!.provider), connectionName(methods[1]!.provider));

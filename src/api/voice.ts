@@ -1,7 +1,7 @@
 /**
  * Client half of voice mode: the speech service's status and license/download actions, sentence synthesis, and the
  * microphone's WebSocket. The only module that opens a `WebSocket` or fetches WAV bytes for voice;
- * `src/lib/voice-mode/` holds the browser pipeline and `views/home.ts` draws its controls.
+ * `src/lib/voice/` and `src/api/` hold the browser pipeline and `views/home.ts` draws its controls.
  */
 import type { VoiceListenTicket, VoiceStatus } from "./schema/voice.ts";
 import { CLIENT_HEADERS, fetchJson, fetchWithResponseDeadline, trackedFetch } from "./request.ts";
@@ -57,12 +57,12 @@ export async function speakVoice(text: string, options: SpeakOptions = {}): Prom
   return response.arrayBuffer();
 }
 
-/** Mints the single-use listen socket path for `session`'s microphone. */
-export async function voiceListenTicket(session: string, silence: number, language?: string): Promise<string> {
+/** Mints the single-use listen socket path for a microphone. */
+export async function voiceListenTicket(silence: number): Promise<string> {
   const ticket = await fetchJson<VoiceListenTicket>(`${VOICE_URL}/listen`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ session, silence, ...(language ? { language } : {}) }),
+    body: JSON.stringify({ silence }),
   });
   return ticket.path;
 }

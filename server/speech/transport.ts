@@ -3,8 +3,8 @@
  * HUI session, and the browser opens `/__hui/voice/listen?ticket=…` without any header it could not send. The gateway
  * connects to `pi-speech`'s `/listen` with the speech service's token (the browser never sees it), relays the
  * browser's 16 kHz PCM16 microphone frames and the service's JSON events, and marks the session's voice mode on while
- * the socket is open so its next prompt answers for listening instead of reading. Adapted from `sessions/transport.ts`
- * and pi-roam-voice's `bridge.ts` (MIT).
+ * the speech service; tickets are single-use and bound to no session. Adapted from `sessions/transport.ts` and
+ * pi-roam-voice's `bridge.ts` (MIT).
  */
 import { randomBytes } from "node:crypto";
 import type { EventEmitter } from "node:events";
@@ -13,7 +13,6 @@ import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
 import { validTerminalOrigin } from "../terminals/transport.ts";
 import type { SpeechService } from "./speech-service.ts";
-import { setVoiceMode } from "./voice-sessions.ts";
 
 export const VOICE_LISTEN_PATH = "/__hui/voice/listen";
 const TICKET_MS = 15_000;
@@ -23,17 +22,17 @@ const MAX_PAYLOAD = 256 * 1024;
 const UPSTREAM_OPEN_MS = 5_000;
 const MAX_BUFFERED = 64;
 
-type ListenTicket = { session: string; silence: number; language: string | undefined; expires: number };
+type ListenTicket = { silence: number; expires: number };
 const tickets = new Map<string, ListenTicket>();
 
-/** A single-use socket path for `session`'s voice mode hearing a pause of `silence` seconds; undefined when there
- * are too many unused tickets. */
-export function voiceListenTicket(session: string, silence: number, language?: string): string | undefined {
+/** A single-use socket path for a microphone hearing a pause of `silence` seconds; undefined when there are too many
+ * unused tickets. */
+export function voiceListenTicket(silence: number): string | undefined {
   const now = Date.now();
   for (const [key, ticket] of tickets) if (ticket.expires <= now) tickets.delete(key);
   if (tickets.size >= MAX_TICKETS) return undefined;
   const ticket = randomBytes(32).toString("base64url");
-  tickets.set(ticket, { session, silence, language: language || undefined, expires: now + TICKET_MS });
+  tickets.set(ticket, { silence, expires: now + TICKET_MS });
   return `${VOICE_LISTEN_PATH}?ticket=${ticket}`;
 }
 
@@ -93,7 +92,6 @@ export function attachVoiceTransport(server: EventEmitter, speech: SpeechService
         if (closed) return;
         closed = true;
         clearInterval(ping);
-        setVoiceMode(ticket.session, false);
         if (browser.readyState === WebSocket.OPEN || browser.readyState === WebSocket.CONNECTING) browser.close(1000);
         if (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING) upstream.close(1000);
       };
@@ -133,7 +131,6 @@ export function attachVoiceTransport(server: EventEmitter, speech: SpeechService
       upstream.on("error", () => finish());
       browser.on("close", () => finish());
       browser.on("error", () => finish());
-      setVoiceMode(ticket.session, true, ticket.language);
       for (const frame of buffered.splice(0)) if (upstream.readyState === WebSocket.OPEN) upstream.send(frame);
     });
   }

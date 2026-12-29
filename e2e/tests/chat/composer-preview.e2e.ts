@@ -1,7 +1,7 @@
 /**
  * The composer draws the Slack markers the operator types as formatting in place, keeping the source intact
- * (CHAT-091), and every key that edits a block still edits the draft instead of sending it (CHAT-091, CHAT-092). A
- * dictated sentence lands at the caret of that draft without sending anything (CHAT-101).
+ * (CHAT-091), every key that edits a block still edits the draft instead of sending it (CHAT-091, CHAT-092), and
+ * Dictate without the local speech service points at Settings → Voice without sending (CHAT-101).
  *
  * The two surfaces are read for what each owns. What the draft *holds* is the form field the send reads
  * (`data-testid="composer-markdown"`, under the visible chat's `chat-composer-shell`): the visible editor draws the
@@ -9,21 +9,16 @@
  * the page — the words on a line, the runs it styles (`cm-md-*`) and the marker characters it leaves out — and the caret
  * is moved with the same keys the operator uses, because a marker stays visible on the line the selection touches.
  *
- * The microphone is the web target's own: `hui.allowMedia()` grants Chromium's fake capture device, which both headless
- * phone targets refuse for a device they do not have, so the dictation leg keeps to the web, as `dictation.e2e.ts` does
- * (CHAT-101 excludes the phone for that reason).
+ * The microphone is the web target's own: headless phone targets refuse a capture device, so the dictation gate keeps
+ * to the web (CHAT-101 excludes the phone for that reason).
  */
 import { expect, type Locator, type Role } from "e2e";
 import { test, type Hui } from "../../fixtures/hui.ts";
-import { DICTATION_FIXTURE_TEXT } from "../../fixtures/dictation-fixture.mjs";
 
 const mark = (target: Locator, role: string) => target.getByRole(role as Role);
 
 /** What the composer draws, with the whitespace between the lines it draws collapsed. */
 const drawn = async (hui: Hui, editor: Locator) => (await hui.textOf(editor)).replace(/\s+/gu, " ").trim();
-
-/** Longer than the third of a second under which a press on the microphone is only a tap. */
-const A_REAL_HOLD_MS = 1_000;
 
 test("typing Slack markers draws the words formatted with no marker on a line the caret has left, and the field keeps the source", { tags: ["CHAT-091"] }, async ({ screen, hui }) => {
   const message = screen.getByLabel("Message");
@@ -209,33 +204,24 @@ test("Cmd/Ctrl+Z undoes a typed word in the draft", { tags: ["CHAT-092"], platfo
   await expect(wire).toHaveValue("");
 });
 
-test("a dictated sentence lands at the caret after the draft's markers and nothing is sent", { tags: ["CHAT-101"], platforms: ["web"] }, async ({ screen, hui }) => {
+test("Dictate without the local speech service shows the setup notice and sends nothing", { tags: ["CHAT-101"], platforms: ["web"] }, async ({ screen, hui }) => {
   const message = screen.getByLabel("Message", { visible: true });
   const wire = screen.getByTestId("chat-composer-shell", { visible: true }).getByTestId("composer-markdown");
   const dictate = screen.getByRole("button", "Dictate", { visible: true });
-  const status = screen.getByTestId("dictation-status");
   const transcript = screen.getByTestId("transcript", { visible: true });
 
-  const session = await hui.createSession({ title: "Dictation into a marked draft" });
-  await hui.allowMedia();
+  const session = await hui.createSession({ title: "Dictation setup gate" });
   await hui.open(`/sessions/${session.id}`);
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
-  await hui.controllableClock();
   await message.fill("*kept* draft");
   await expect(dictate).toBeEnabled();
 
-  const held = await hui.holdOpen(dictate);
-  await expect(status).toHaveText("Recording… release to transcribe");
-  await hui.advanceClock(A_REAL_HOLD_MS);
-  await held.release();
-
-  // The transcript goes in at the caret, one space after the draft's last word, and the markers it was dictated
-  // beside are still the field's own source.
-  await expect(wire).toHaveValue(`*kept* draft ${DICTATION_FIXTURE_TEXT}`);
-  await expect(status).toHaveText("");
-  await expect(dictate).toBeVisible();
-  // Dictating is typing: no operator bubble and no reply.
-  await expect(transcript.getByText(DICTATION_FIXTURE_TEXT)).toHaveCount(0);
+  // A keyboard toggle starts dictation without holding the pointer; the gateway says speech is not set up.
+  await dictate.focus();
+  await dictate.press("Enter");
+  await expect(screen.getByText("Speech isn't set up yet: accept and download the speech models in Settings → Voice.")).toBeVisible();
+  await expect(screen.getByRole("button", { name: "Voice settings" })).toBeVisible();
+  await expect(wire).toHaveValue("*kept* draft");
   await expect(transcript.getByText("Fixture response.")).toHaveCount(0);
   await expect(screen.getByLabel("Session status: Idle")).toBeVisible();
 });

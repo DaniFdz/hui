@@ -2,7 +2,7 @@
  * The Settings destination: its auxiliary sidebar (search, page list and save status) and the render
  * functions for the built-in pages, drawn inside the shared app shell's sidebar and main regions. Edits leave through
  * prop callbacks to the app; the pi-backed pages only report pi's configuration, and self-contained sections
- * (providers, model routes, integrations, tools, browser, workers, calls) are their own elements. Every page draws its
+ * (providers, model routes, integrations, tools, browser, workers) are their own elements. Every page draws its
  * anatomy through the one vocabulary in settings-layout.ts, so this file passes content and never a layout class.
  */
 import { html, nothing, type TemplateResult } from "lit";
@@ -50,8 +50,6 @@ import "../components/settings/tools.ts";
 import "../components/settings/browser.ts";
 import "../components/settings/vscode.ts";
 import "../components/settings/jira.ts";
-import "../components/settings/calls.ts";
-import "../components/settings/dictation.ts";
 import "../components/settings/voice.ts";
 import "../components/settings/github.ts";
 import "../components/settings/datadog.ts";
@@ -151,8 +149,6 @@ export type SettingsProps = AutomationProps & {
   /** Opens New Session the way the app's own New Session control does. */
   onStartChat: () => void;
   onSaveSubagentRoute: (route: Settings["models"]["routes"][number], originalName?: string) => Promise<boolean>;
-  onChangeCalls: (next: Settings["calls"]) => void;
-  onChangeDictation: (next: Settings["dictation"]) => Promise<unknown> | void;
   onChangeVoice: (next: Settings["voice"]) => void;
   onChangePower: (next: Settings["power"]) => void;
   onSetLidAwake: (on: boolean) => void;
@@ -787,7 +783,6 @@ function renderToolsPage(props: SettingsProps) {
           onChange: (value) => props.onChangeSessions({ ...props.settings.sessions, autonomousDefault: value === "autonomous" ? "autonomous" : "off" }) }),
       })}`,
     })}
-    <hui-dictation-settings .settings=${props.settings.dictation} .onChange=${props.onChangeDictation}></hui-dictation-settings>
     <hui-vscode-settings .settings=${props.settings.vscode} .onChange=${props.onChangeVscode}></hui-vscode-settings>
 `;
 }
@@ -798,11 +793,6 @@ function renderToolCatalogPage(props: SettingsProps) {
     ${renderSettingsIntro("The tools HUI and PI ship, the PI sources configured on this machine, and HUI's default prompt. Inspect a running session for its live tools and assembled prompt.")}
     ${renderListFilter("Search tools")}
     <hui-tools-settings .sessions=${props.sessions.filter((session) => !session.bot)}></hui-tools-settings>`;
-}
-
-/** Settings → Models → Calls: GPT-Live through the ChatGPT login above. */
-function renderCallsSection(props: SettingsProps) {
-  return html`<hui-call-settings .calls=${props.settings.calls} .onChange=${props.onChangeCalls}></hui-call-settings>`;
 }
 
 /** The Model providers area: the setup wizard and the folded local model servers share one section, as main's Models
@@ -832,10 +822,10 @@ function renderModelsPage(props: SettingsProps) {
   // One template shape with or without PI's configuration: the intro joins it once the catalog lands, but the
   // provider wizard keeps its element, so a sign-in opened while the page was loading is never closed underfoot.
   return html`
-    ${pi ? renderSettingsIntro("Connect providers and choose models without changing PI's configuration. Three roles: the primary model does the real work, the utility model the quick work, and GPT-Live (Calls, below) talks on calls. Default reasoning is the effort new sessions start with.") : nothing}
+    ${pi ? renderSettingsIntro("Connect providers and choose models without changing PI's configuration. Three roles: the primary model does the real work, the utility model the quick work (including live calls), and the fallback catches failures. Default reasoning is the effort new sessions start with.") : nothing}
     <div class="settings-stack">
       ${renderProviderSection(props)}
-      ${pi ? renderModelRouting(props, pi) : html`${renderCallsSection(props)}${renderPiMissing(props)}`}
+      ${pi ? renderModelRouting(props, pi) : renderPiMissing(props)}
     </div>
   `;
 }
@@ -971,7 +961,7 @@ function renderModelRouting(props: SettingsProps, pi: NonNullable<SettingsProps[
         })}
         ${renderSettingsRow({
           title: "Utility model",
-          description: `The fastest model you have, ideally a cheap one. It names sessions and branches, drafts Jira items and answers /btw; for bots without their own, it writes memory summaries, answers quick questions on calls and writes call summaries.`,
+          description: `The fastest model you have, ideally a cheap one. It names sessions and branches, drafts Jira items and answers /btw; for bots without their own, it writes memory summaries, answers quick questions on live calls.`,
           control: routePicker("Utility model", "utility"),
         })}
         ${renderSettingsRow({
@@ -985,7 +975,6 @@ function renderModelRouting(props: SettingsProps, pi: NonNullable<SettingsProps[
       .onSave=${props.onSaveSubagentRoute}
       .onRemove=${(name: string) => props.onChangeModels({ ...props.settings.models, routes: props.settings.models.routes.filter((route) => route.name !== name) })}
     ></hui-subagent-routes>
-    ${renderCallsSection(props)}
     <details class="hui-provider-catalog"><summary>Available catalog · ${model.catalog.length} models</summary>
     ${renderSettingsSection({
       heading: "Available catalog",

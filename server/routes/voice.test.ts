@@ -35,13 +35,7 @@ test("voice routes answer status, license, removal, synthesis and listen tickets
     readiness: async () => notReady,
     speak: async (input: Record<string, unknown>) => { spoke = input; return Buffer.from("RIFFaudio"); },
   } as unknown as SpeechService;
-  const routes = createVoiceRoutes({
-    speech,
-    readRegistry: async () => [
-      { id: "s1", worker: undefined },
-      { id: "w1", worker: "devbox" },
-    ] as never,
-  });
+  const routes = createVoiceRoutes({ speech });
 
   const voice = await routes.handle(request("/__hui/voice"));
   assert.equal(voice?.status, 200);
@@ -67,25 +61,22 @@ test("voice routes answer status, license, removal, synthesis and listen tickets
   assert.equal((await routes.handle(request("/__hui/voice/speak", "POST", { text: 7 })))?.status, 400);
   assert.equal((await routes.handle(request("/__hui/voice/speak", "POST", null)))?.status, 400);
   const failing = { ...speech, speak: async () => { throw new SpeechError("models are loading", 503, "not_ready"); } } as unknown as SpeechService;
-  const failed = await createVoiceRoutes({ speech: failing, readRegistry: async () => [] as never }).handle(request("/__hui/voice/speak", "POST", { text: "hi" }));
+  const failed = await createVoiceRoutes({ speech: failing }).handle(request("/__hui/voice/speak", "POST", { text: "hi" }));
   assert.equal(failed?.status, 503);
   assert.deepEqual((failed as { body: unknown }).body, { error: "models are loading", code: "not_ready" });
 
-  assert.equal((await routes.handle(request("/__hui/voice/listen", "POST", { session: "missing" })))?.status, 404);
-  const remote = await routes.handle(request("/__hui/voice/listen", "POST", { session: "w1" }));
-  assert.equal(remote?.status, 409);
-  assert.match((remote as { body: { error: string } }).body.error, /remote worker/u);
-  notReady = "Voice mode isn't set up yet: accept and download the speech models in Settings → Voice.";
-  const unset = await routes.handle(request("/__hui/voice/listen", "POST", { session: "s1" }));
+  notReady = "Speech isn't set up yet: accept and download the speech models in Settings → Voice.";
+  const unset = await routes.handle(request("/__hui/voice/listen", "POST", {}));
   assert.equal(unset?.status, 409);
-  assert.match((unset as { body: { error: string } }).body.error, /Settings → Voice/u);
+  assert.match((unset as { body: { error: string; code: string } }).body.error, /Settings → Voice/u);
+  assert.equal((unset as { body: { code: string } }).body.code, "not_ready");
   notReady = undefined;
-  const listen = await routes.handle(request("/__hui/voice/listen", "POST", { session: "s1", silence: 0.8, language: "de" }));
+  const listen = await routes.handle(request("/__hui/voice/listen", "POST", { silence: 0.8 }));
   assert.equal(listen?.status, 200);
   const path = (listen as { body: { path: string } }).body.path;
   assert.match(path, /^\/__hui\/voice\/listen\?ticket=[\w-]{20,}$/u);
-  assert.equal((await routes.handle(request("/__hui/voice/listen", "POST", { session: "s1", silence: 5 })))?.status, 400);
-  assert.equal((await routes.handle(request("/__hui/voice/listen", "POST", { session: "s1", language: "not a language" })))?.status, 400);
+  assert.equal((await routes.handle(request("/__hui/voice/listen", "POST", { silence: 5 })))?.status, 400);
+  assert.equal((await routes.handle(request("/__hui/voice/listen", "POST", { silence: "slow" })))?.status, 400);
   assert.equal(await routes.handle(request("/__hui/elsewhere")), undefined);
   clearVoiceListenTickets();
 });

@@ -786,20 +786,20 @@ test("show names a bot's language, auto when it has none", () => {
   const spanish = formatBot({ ...base, voice: { language: "es" } }, {});
   assert.match(spanish, /\nlanguage: es \(Spanish\)\n/u);
   assert.doesNotMatch(spanish, /\nvoice:/u, "no VoiceStudio voice line");
-  assert.match(formatBot({ ...base, voice: { language: "haw" } }, {}), /\nlanguage: haw \(Hawaiian\)\n/u);
+  assert.match(formatBot({ ...base, voice: { language: "fr" } }, {}), /\nlanguage: fr \(French\)\n/u);
 });
 
 
-test("--call-voice sets the bot's GPT-Live voice, \"\" goes back to Settings' default, and show names it", async (t) => {
+test("--call-voice sets the bot's Supertonic voice, \"\" goes back to Settings' default, and show names it", async (t) => {
   const gateway = await fakeGateway(t);
-  await botCommand(gateway.base, "edit", ["ada"], { "call-voice": " Ember " }, terminal().io);
-  assert.deepEqual(gateway.calls.at(-1)?.body, { voice: { live: "ember" } });
+  await botCommand(gateway.base, "edit", ["ada"], { "call-voice": " Supertonic-M1 " }, terminal().io);
+  assert.deepEqual(gateway.calls.at(-1)?.body, { voice: { live: "supertonic-M1" } });
   await botCommand(gateway.base, "edit", ["ada"], { "call-voice": "", language: "es" }, terminal().io);
   assert.deepEqual(gateway.calls.at(-1)?.body, { voice: { language: "es", live: "" } });
-  await botCommand(gateway.base, "add", [], { name: "Lola", "call-voice": "sol" }, terminal().io);
-  assert.deepEqual(gateway.calls.at(-1)?.body, { name: "Lola", voice: { live: "sol" } });
+  await botCommand(gateway.base, "add", [], { name: "Lola", "call-voice": "supertonic-F2" }, terminal().io);
+  assert.deepEqual(gateway.calls.at(-1)?.body, { name: "Lola", voice: { live: "supertonic-F2" } });
   const base: BotView = { id: "id-vox", handle: "vox", name: "Vox", cwd: "/tmp", sessionId: "s", createdAt: "2026-10-05T10:00:00.000Z", updatedAt: "2026-10-05T10:00:00.000Z", status: "idle", soul: false, unread: false, routines: 0 };
-  assert.match(formatBot({ ...base, voice: { language: "es", live: "juniper" } }, {}), /\nlanguage: es \(Spanish\)\ncall voice: Juniper\nroutines: /u);
+  assert.match(formatBot({ ...base, voice: { language: "es", live: "supertonic-F4" } }, {}), /\nlanguage: es \(Spanish\)\ncall voice: Female 4\nroutines: /u);
   assert.doesNotMatch(formatBot(base, {}), /call voice:/u, "without one it follows Settings");
 });
 

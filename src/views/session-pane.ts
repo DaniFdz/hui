@@ -23,6 +23,8 @@ export type SessionPaneProps = {
   panelPicker?: TemplateResult;
   /** The sleep-prevention notice, handed to the one split pane the shell lets draw it. */
   powerNotice?: PowerNoticeProps;
+  /** The speech setup notice with the shell callback that opens its Settings page. */
+  speechNotice?: { message: string; page: "voice" | "models"; onOpenSettings: () => void };
   /** The shell's notice port: the pane posts its notes to the one visible slot the shell draws, never its own. */
   toast: ToastPort;
   bots: readonly BotView[];
@@ -64,6 +66,7 @@ export const renderSessionPane = (props: SessionPaneProps) => html`
       .paneMobileNav=${props.mobileNav}
       .panePanelPicker=${props.panelPicker}
       .panePowerNotice=${panePowerNotice(props)}
+      .paneSpeechNotice=${props.speechNotice}
       .paneToast=${props.toast}
       .onPaneClose=${props.onClose}
       .onPaneBrowser=${props.onBrowser}

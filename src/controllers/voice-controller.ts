@@ -1,16 +1,15 @@
 /**
- * The app's calls with bots: the one call, run by GPT-Live
- * (lib/voice/live-call.ts). The top-level app owns it and renders slices of it; a call
- * outlives navigating away from its bot (its bar stays in sight). Browser
- * capabilities are injected, so the rules run under test.
+ * The app's one live call: run by a local ephemeral session on the utility model (`lib/voice/live-call.ts`). The
+ * top-level app owns it and renders slices of it; a call outlives navigating away from its conversation (its bar stays
+ * in sight). Browser capabilities are injected through the call factory so the rules run under test.
  */
-import { LiveCall, type CallView, type LiveCallPlatform } from "../lib/voice/live-call.ts";
+import type { CallView } from "../lib/voice/live-call.ts";
 
 export type CallBot = {
   id: string;
   sessionId: string;
   name: string;
-  /** A bot's chat, whose call delegates to the bot; or a plain conversation, whose call delegates to the session. */
+  /** A bot's chat, whose call knows the bot's voice and language; or a plain conversation. */
   kind?: "bot" | "session";
 };
 export type ActiveCall = { bot: CallBot; state: CallView; minimized: boolean };
@@ -18,23 +17,20 @@ export type ActiveCall = { bot: CallBot; state: CallView; minimized: boolean };
 /** What a call offers the controller. */
 export type CallSession = {
   readonly state: CallView;
-  /** The microphone's level (0–1), read every frame by the bot's face. */
   readonly micLevel: number;
-  /** The bot's voice's level (0–1) as it plays; undefined while unmeasured. */
-  readonly voiceLevel?: number;
+  readonly voiceLevel: number;
   onChange(listener: (state: CallView) => void): () => void;
   start(): Promise<void>;
-  /** `leaving`: the page is going away. */
   hangUp(leaving?: boolean): void;
   setMicMuted(muted: boolean): void;
   setSpeakerMuted(muted: boolean): void;
-  /** The operator typed this into the conversation: it reaches the live model and the call's record. */
+  /** The operator typed this into the conversation: it reaches the live model. */
   say(text: string): boolean;
 };
 
 export type VoiceControllerDeps = {
-  /** A GPT-Live call's capabilities (lib/voice/live-call-platform.ts). */
-  platform(bot: CallBot): LiveCallPlatform;
+  createCall(bot: CallBot, options: { notice?: string; onNeedsSetup?: (message: string) => void }): CallSession;
+  onNeedsSetup?: (message: string) => void;
   now(): number;
   setInterval(callback: () => void, ms: number): () => void;
 };
@@ -54,12 +50,10 @@ export class VoiceController {
     this.now = deps.now();
   }
 
-  /** The microphone's level (0–1), read every tick by the call view's own lane and by the bot's face. */
   micLevel(): number {
     return this.call ? this.#session?.micLevel ?? 0 : 0;
   }
 
-  /** The bot's voice's level (0–1) while it speaks in the call; 0 while unmeasured. */
   voiceLevel(): number {
     return this.call ? this.#session?.voiceLevel ?? 0 : 0;
   }
@@ -67,7 +61,7 @@ export class VoiceController {
   /**
    * Calls a bot or a conversation, or brings its call back. One live session at a time: a different target's call is
    * refused (false), unless the caller asks to replace it — the composer's conversation button does, because there is
-   * one microphone and the operator pressed it to talk now; the call that replaces it opens with the sentence saying so.
+   * one microphone and the operator pressed it to talk now; the call that replaces it opens with a sentence saying so.
    */
   startCall(bot: CallBot, options: { replace?: boolean } = {}): boolean {
     let ended: string | undefined;
@@ -83,9 +77,9 @@ export class VoiceController {
         return true;
       }
     }
-    const session: CallSession = new LiveCall(this.#deps.platform(bot), {
-      botName: bot.name,
+    const session = this.#deps.createCall(bot, {
       ...(ended ? { notice: `The call with ${ended} ended: there is one live session at a time, and one microphone.` } : {}),
+      ...(this.#deps.onNeedsSetup ? { onNeedsSetup: this.#deps.onNeedsSetup } : {}),
     });
     this.#session = session;
     this.call = { bot, state: session.state, minimized: false };

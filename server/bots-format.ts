@@ -129,7 +129,7 @@ export type BotRecord = {
   memoryModel?: string;
   memoryThinking?: string;
   avatar?: BotAvatar;
-  /** Its voice on calls: `voice.live` is its GPT-Live voice (absent: Settings' choice) and `voice.language` the
+  /** Its voice on calls: `voice.live` is its Supertonic voice (absent: Settings' choice) and `voice.language` the
    * language it speaks there (absent: Auto). */
   voice?: BotVoice;
   hidden?: boolean;

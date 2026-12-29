@@ -77,7 +77,7 @@ export const SETTINGS_COPY = {
     integrations: "Connect HUI to external services. Credentials stay on this machine and are never sent to the browser.",
     plugins: "PI packages and extension sources. Disable one to exclude it from new HUI SDK runtimes without uninstalling it or changing PI settings.",
     extensions: "Local gateway modules: their routes, their state and the switch that loads one for this gateway.",
-    voice: "Talk to an agent in any session: a local speech server transcribes what you say and reads the agent's answers aloud.",
+    voice: "Local speech for dictation and live calls: pi-speech transcribes what you say on this machine and reads live answers aloud.",
     memory: "Workspace-local context and memory inventory. Nothing is copied into PI or OpenClaw.",
     automation: "Scheduled tasks, manual runs and run history owned by HUI.",
     security: "Local exposure, credential boundaries and diagnostic privacy.",

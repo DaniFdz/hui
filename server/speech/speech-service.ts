@@ -297,8 +297,8 @@ export class SpeechService {
   async readiness(): Promise<string | undefined> {
     const status = await this.status();
     if (status.state === "ready") return undefined;
-    if (status.state === "unset") return "Voice mode isn't set up yet: accept and download the speech models in Settings → Voice.";
-    if (status.state === "downloading") return "Voice mode is still being set up; try again when the download finishes.";
+    if (status.state === "unset") return "Speech isn't set up yet: accept and download the speech models in Settings → Voice.";
+    if (status.state === "downloading") return "Speech is still being set up; try again when the download finishes.";
     if (status.state === "starting") return "Voice mode is starting; try again in a moment.";
     return status.error ?? "Voice mode's speech service failed.";
   }

@@ -16,7 +16,7 @@ import {
   type BotCatalog, type BotCatalogTool, type BotFileText, type BotMessageResult, type BotQuestion, type BotSkillSelector, type BotSoul, type BotsUpdate, type BotTagging, type BotView,
 } from "../server/bots-format.ts";
 import { voiceLanguage, voiceLanguageName } from "../server/bots/voice-languages.ts";
-import { gptLiveVoiceLabel } from "../server/calls-format.ts";
+import { supertonicVoice, supertonicVoiceName } from "../server/speech/catalog.ts";
 import { bots, findBot, GatewayError, request, type BotFlags, type BotIO } from "./gateway-client.ts";
 
 /** The real terminal: stdout, stderr, stdin and SIGINT. */
@@ -89,11 +89,11 @@ async function botBody(flags: BotFlags, io: BotIO): Promise<Record<string, unkno
   // Off from its first turn; the gateway checks the names.
   if (flags["deny-tools"] !== undefined) body["disabledTools"] = names(flags["deny-tools"]);
   if (flags["deny-skills"] !== undefined) body["disabledSkills"] = names(flags["deny-skills"]);
-  // The language it speaks on calls and its GPT-Live call voice; "" clears each on edit.
+  // The language it speaks on calls and its Supertonic call voice; "" clears each on edit.
   if (flags.language !== undefined || flags["call-voice"] !== undefined) {
     body["voice"] = {
       ...(flags.language !== undefined ? { language: flags.language.trim().toLowerCase() } : {}),
-      ...(flags["call-voice"] !== undefined ? { live: flags["call-voice"].trim().toLowerCase() } : {}),
+      ...(flags["call-voice"] !== undefined ? { live: flags["call-voice"] === "" ? "" : supertonicVoice(flags["call-voice"]) ?? flags["call-voice"].trim() } : {}),
     };
   }
   return body;
@@ -795,7 +795,7 @@ export function formatBot(bot: BotView, files: { user?: string | null; memory?: 
     `history: ${bot.memory ? formatHistory(bot.memory) : "unavailable"}`,
     `utility model: ${bot.memoryModel ?? "default (Settings' utility model, else its model)"}`,
     `language: ${formatLanguage(bot.voice?.language)}`,
-    ...(bot.voice?.live ? [`call voice: ${gptLiveVoiceLabel(bot.voice.live)}`] : []),
+    ...(bot.voice?.live ? [`call voice: ${supertonicVoiceName(bot.voice.live)}`] : []),
     `routines: ${bot.routines}`,
     `cwd: ${botDisplayCwd(bot)}`,
     `chat session: ${bot.sessionId}`,

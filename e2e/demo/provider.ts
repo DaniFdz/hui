@@ -601,6 +601,18 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
     const rewrite = REWRITES.find(([match]) => draft.includes(match))?.[1] ?? draft;
     return plain(response, rewrite);
   }
+  // Local live mode: the utility model writes the handoff note, then voices the live turns.
+  const systemText = JSON.stringify(body.system ?? "");
+  if (systemText.includes("You write the handoff note for the live voice")) {
+    return plain(response, "Active: the Apple Pay checkout work. The payment sheet is wired and its tests pass; the change is waiting on your review.");
+  }
+  if (systemText.includes("You are the live voice of")) {
+    if (source.includes("live call just connected")) return respond(response, { wait: 250, say: "Hi, I'm here for the Apple Pay release." }, "demo_live_greeting", [], 28);
+    if (source.includes("blocking the Apple Pay release")) {
+      return respond(response, { wait: 350, say: "The Apple Pay fix is ready. The payment sheet passed its tests, and the change is waiting for your review." }, "demo_live_answer", [], 28);
+    }
+    return respond(response, { wait: 250, say: "Let me check that with the conversation." }, "demo_live_other", [], 28);
+  }
   // HUI's naming prompts quote the first message or task.
   const named = scripts.find((script) => source.includes(script.when));
   if (source.includes("Track the task progress of this coding-agent session")) return plain(response, progressAnswer(source));
