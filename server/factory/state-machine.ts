@@ -31,6 +31,11 @@
  * whether it is still open. A lane stores its own copy of the pipeline it started on; `updateLanePipeline` replaces
  * that copy — the start-time upgrade of a lane still in hand whose pipeline is the previous built-in uses it — and,
  * like `updateLaneWorktree`, emits no event of its own because the lane row carries the pipeline.
+ *
+ * A stage run also keeps the context its own session measured — the tokens it held of its model's window and the
+ * split its runtime estimated — alongside its role, route, model and token spend. That report is written only from a
+ * measurement: nothing here derives one from token spend or from a default window, so an attempt whose session
+ * reported no context carries none and is drawn without one.
  */
 import { basename } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -50,6 +55,10 @@ export const FACTORY_LOOP_REASON_LIMIT = 300;
 export const FACTORY_ARTIFACT_CONTENT_LIMIT = 8000;
 /** The longest artifact label, path or href. */
 export const FACTORY_ARTIFACT_TEXT_LIMIT = 500;
+/** How many parts one stage attempt's context report may carry. The runtime's own breakdown holds at most six. */
+export const FACTORY_CONTEXT_PART_LIMIT = 8;
+/** The longest label one part of a context report may carry. */
+export const FACTORY_CONTEXT_LABEL_LIMIT = 80;
 /** The longest lane title. */
 export const FACTORY_TITLE_LIMIT = 200;
 /** The longest lane prompt. */
@@ -160,8 +169,12 @@ export type FactoryStageRun = {
   tokens?: number;
   /** Total USD spent on this attempt, when known. */
   costUsd?: number;
+  /** Tokens this attempt's own session held of its model's window, as its runtime measured them. Never its token
+   * spend and never a default window: absent when the session reported no context. */
   contextUsed?: number;
+  /** The context window of the model this attempt ran on, when its session reported one. */
   contextWindow?: number;
+  /** How the runtime estimated that context splits across the content it holds, HUI's labels, in its own order. */
   contextParts?: FactoryContextPart[];
   worker?: string;
   startedAt?: string;
@@ -647,6 +660,10 @@ export type UpdateStageRunAttributionInput = {
   route?: string;
   model?: string;
   tokens?: number;
+  /** This attempt's own context report: what its session held of its model's window, and the split it reported. */
+  contextUsed?: number;
+  contextWindow?: number;
+  contextParts?: readonly FactoryContextPart[];
 };
 
 export type PromoteFollowupInput = {
@@ -1387,7 +1404,30 @@ function beginStageRun(lane: FactoryLane, stage: FactoryStage, at: string, ctx: 
   return run;
 }
 
-/** Update the resolved agent role, route, model or token count recorded on one stage attempt. */
+/**
+ * The parts of one attempt's context report, bounded: an unreadable part is dropped rather than written, a label is
+ * clipped and a count is truncated to a whole non-negative number. An empty list is no report, not an empty split.
+ */
+function contextPartsOf(parts: readonly FactoryContextPart[] | undefined): FactoryContextPart[] {
+  if (!Array.isArray(parts)) return [];
+  const kept: FactoryContextPart[] = [];
+  for (const part of parts) {
+    if (kept.length >= FACTORY_CONTEXT_PART_LIMIT) break;
+    if (part === null || typeof part !== "object") continue;
+    const id = typeof part.id === "string" ? clip(part.id.trim(), FACTORY_CONTEXT_LABEL_LIMIT) : "";
+    if (id === "") continue;
+    if (typeof part.tokens !== "number" || !Number.isFinite(part.tokens) || part.tokens < 0) continue;
+    const label = typeof part.label === "string" ? clip(part.label.trim(), FACTORY_CONTEXT_LABEL_LIMIT) : "";
+    kept.push({ id, label: label === "" ? id : label, tokens: Math.trunc(part.tokens) });
+  }
+  return kept;
+}
+
+/**
+ * Update the resolved agent role, route, model or token count recorded on one stage attempt, and the context report
+ * its own session measured when the node reported done. A run keeps the report it recorded: nothing here invents one
+ * from token spend, and an unusable context number writes nothing.
+ */
 export function updateStageRunAttribution(
   state: FactoryState,
   input: UpdateStageRunAttributionInput,
@@ -1418,6 +1458,25 @@ export function updateStageRunAttribution(
       run.tokens = tokens;
       changed = true;
     }
+  }
+  if (typeof input.contextUsed === "number" && Number.isFinite(input.contextUsed) && input.contextUsed >= 0) {
+    const used = Math.trunc(input.contextUsed);
+    if (run.contextUsed !== used) {
+      run.contextUsed = used;
+      changed = true;
+    }
+  }
+  if (typeof input.contextWindow === "number" && Number.isFinite(input.contextWindow) && input.contextWindow >= 1) {
+    const window = Math.trunc(input.contextWindow);
+    if (run.contextWindow !== window) {
+      run.contextWindow = window;
+      changed = true;
+    }
+  }
+  const parts = contextPartsOf(input.contextParts);
+  if (parts.length > 0 && !isDeepStrictEqual(run.contextParts, parts)) {
+    run.contextParts = parts;
+    changed = true;
   }
   if (changed) lane.updatedAt = ctx.now().toISOString();
   return { value: lane, events: [] };

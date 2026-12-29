@@ -10,6 +10,7 @@ import type { SessionRecord } from "../sessions/sessions.ts";
 import type { SessionStatus } from "../api/sessions.ts";
 import type { Watcher } from "../api/watchers.ts";
 import type { runPiUtilityPrompt } from "../runtimes/pi.ts";
+import type { StageRunContext } from "./context.ts";
 import { composeResumeWaitPrompt, createFactoryEngine, type FactoryEngine } from "./engine.ts";
 import { FactoryGuardStore, classifyFactoryGuard } from "./guard-store.ts";
 import { attemptOutputDir } from "./leader.ts";
@@ -89,6 +90,8 @@ async function setup(options: { factoryPreview?: boolean; timers?: FactoryGuardT
   const snippets = new Map<string, string>();
   const lastTools = new Map<string, { name: string; detail?: string }>();
   const watchersBySession = new Map<string, Array<Pick<Watcher, "state"> & { purpose?: string }>>();
+  /** One session's own context report, as the live runtime would answer it for the engine's `contextOf`. */
+  const contexts = new Map<string, StageRunContext>();
   const deliveries: Array<{ sessionId: string; text: string }> = [];
   const deliverErrors = new Map<string, Error>();
   /** Session ids HUI's own guard stop was asked to stop (`stopRun`), in order. */
@@ -174,6 +177,7 @@ async function setup(options: { factoryPreview?: boolean; timers?: FactoryGuardT
     workerStats: async () => ({ workers: [{ id: "local", name: "local", connected: true, cpuPercent: 5 }] }),
     run: (async () => "{}") as unknown as typeof runPiUtilityPrompt,
     readNodeSkill: async (skill) => ({ text: `SKILL ${skill}`, path: `/skills/${skill}/SKILL.md` }),
+    contextOf: (sessionId) => contexts.get(sessionId),
     guard,
     factoryDir,
     workersFile: join(factoryDir, "workers.yaml"),
@@ -234,6 +238,7 @@ async function setup(options: { factoryPreview?: boolean; timers?: FactoryGuardT
     snippets,
     lastTools,
     watchersBySession,
+    contexts,
     deliveries,
     deliverErrors,
     stopRuns,
@@ -371,6 +376,47 @@ test("factory_node_done validates report.md and state.yaml on disk, enforces eng
   const late = await h.engine.nodeDone("worker-1", { lane: h.lane.id, stage: "plan", attempt: 1 });
   assert.equal(late.ok, true);
   assert.equal(late.verdict, "already-settled");
+});
+
+test("factory_node_done keeps the context its session measured, and an attempt that reported none keeps none", async () => {
+  const h = await setup();
+  const planRun = async (workerId: string, laneId: string, leaderId: string) => {
+    h.registerWorker(workerId, leaderId);
+    await h.guard.onFactoryWork({ callerSessionId: leaderId, targetSessionId: workerId, via: "spawn" });
+    h.runTokens.set(workerId, `r:${workerId}`);
+    await writeEvidence(h.factoryDir, laneId, "plan", 1);
+    const done = await h.engine.nodeDone(workerId, { lane: laneId, stage: "plan", attempt: 1, summary: "Plan ready." });
+    assert.equal(done.ok, true, `nodeDone accepted for ${workerId}`);
+    const lane = (await h.store.read()).lanes.find((each) => each.id === laneId)!;
+    return lane.stageRuns.find((each) => each.stageId === "plan" && each.attempt === 1)!;
+  };
+
+  // The worker's own session measured its context: the attempt keeps that report, beside the evidence it handed in.
+  h.contexts.set("worker-measured", {
+    contextUsed: 43_000,
+    contextWindow: 200_000,
+    contextParts: [
+      { id: "system", label: "System prompt", tokens: 4_000 },
+      { id: "toolResults", label: "Tool outputs", tokens: 12_000 },
+      { id: "conversation", label: "Conversation", tokens: 27_000 },
+    ],
+  });
+  const measured = await planRun("worker-measured", h.lane.id, h.leaderId);
+  assert.equal(measured.contextUsed, 43_000);
+  assert.equal(measured.contextWindow, 200_000);
+  assert.deepEqual(measured.contextParts, [
+    { id: "system", label: "System prompt", tokens: 4_000 },
+    { id: "toolResults", label: "Tool outputs", tokens: 12_000 },
+    { id: "conversation", label: "Conversation", tokens: 27_000 },
+  ]);
+  assert.equal(measured.tokens, undefined, "nothing turned the context report into a token spend or the reverse");
+
+  // A second lane whose worker reported no context records none: no default window, no split of our own.
+  const second = await h.engine.startLane({ title: "Silent lane", prompt: "Do the work", cwd: h.repoDir, group: "HUI", worktree: false });
+  const silent = await planRun("worker-silent", second.lane.id, second.lane.leaderSessionId!);
+  assert.equal(silent.contextUsed, undefined);
+  assert.equal(silent.contextWindow, undefined);
+  assert.equal(silent.contextParts, undefined);
 });
 
 test("verify worker reused via sessions_send is tracked with a fresh run token and wakes leader identically to fresh spawns", async () => {

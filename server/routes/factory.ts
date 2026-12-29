@@ -13,7 +13,10 @@
  * bounded to 120 characters), which is how a lane
  * whose shepherd ended its turn on a watcher is told apart from one with nothing behind it; and `lastActivityAt`,
  * the newest stamp among those sessions and the lane's own ledger, omitted only when no stamp exists. The watcher
- * source is the one the settle guard reads (`watchersOf`).
+ * source is the one the settle guard reads (`watchersOf`). A full lane payload also projects the live context report
+ * of the lane's running attempt onto that attempt's run — what the session joined to it measures now, through the one
+ * join the Agent Crew reads (`context.ts`) — and projects nothing when that session reported none: it is never
+ * written to the ledger, which keeps only what an attempt recorded when it reported done.
  *
  * Every `/__hui/factory/…` request is gated first: while `Settings.labs.factory` is not exactly `true` the route
  * answers 409 `factory-disabled` naming the setting, before method or path is read. With the key on, these routes
@@ -108,7 +111,9 @@ import type { FactoryStore } from "../factory/store.ts";
 import { laneTreeSessionIds, mergeLaneCost, rollUpLaneCosts } from "../factory/cost.ts";
 import type { LaneCostRollup } from "../factory/cost.ts";
 import { CREW_ACTIVE_LANE_STATUSES, CREW_MAX_LANES, buildCrew, collectCrewSessions } from "../factory/crew.ts";
-import type { CrewContextWindow, CrewMemoryBadge } from "../factory/crew.ts";
+import type { CrewMemoryBadge } from "../factory/crew.ts";
+import { joinAttemptSessions } from "../factory/context.ts";
+import type { StageRunContext } from "../factory/context.ts";
 import { readProjectMemory } from "../factory/memory.ts";
 import type { FactoryChief } from "../factory/chief.ts";
 import { isPullRequestUrl } from "../factory/pull-request-url.ts";
@@ -194,8 +199,9 @@ export type FactoryRouteDeps = {
   chief: FactoryChief;
   /** The session records the Agent Crew joins its live facts from; absent: the crew is drawn from the store alone. */
   readSessions?: () => Promise<readonly CrewSessionRecord[]>;
-  /** One live session's context bar, as `LiveSessions.currentUsage` reports it. */
-  usage?: (sessionId: string) => CrewContextWindow | undefined;
+  /** One live session's own context report, as `stageRunContext(LiveSessions.currentUsage(id))` maps it: the Agent
+   * Crew's context bar, and the report a lane's running attempt projects onto its stage run. */
+  usage?: (sessionId: string) => StageRunContext | undefined;
   /** Cumulative USD cost and token totals for the lane tree's sessions (live or counted from histories). */
   sessionCosts?: (sessions: readonly CrewSessionRecord[]) => Promise<ReadonlyMap<string, { costUsd?: number; tokens?: number }>>;
   /** The distilled project memory directory; defaults to `FACTORY_MEMORY_DIR`. */
@@ -727,14 +733,41 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     return deps.readSessions().catch(() => []);
   }
 
-  /** One lane with its projected cost and live liveness facts attached, for a control answer that reads lanes once. */
+  /** One lane with its projected cost, its live liveness facts and its running attempt's live context attached, for a
+   * control answer that reads lanes once. */
   async function withLaneActivity(
     lane: FactoryLane,
   ): Promise<FactoryLane & { working: boolean; waitingOn?: string; lastActivityAt?: string }> {
     const records = await readLaneRecords();
     const sessions = indexLaneSessions(records);
     const costed = await costedLane(lane);
-    return { ...costed, ...laneActivity(costed, sessions, deps) };
+    return { ...withAttemptContext(costed, records), ...laneActivity(costed, sessions, deps) };
+  }
+
+  /**
+   * One lane with the live context report of its running attempt projected onto that attempt's run, or the lane
+   * unchanged. The report is what the session joined to that attempt measures right now, through the one session join
+   * the Agent Crew reads; a lane with no running attempt, no live session in its checkout or a session that reported
+   * nothing projects nothing. It is projected, never written: the ledger keeps only the report an attempt recorded
+   * when it reported done, so a settled attempt keeps its own and a running one shows what its session reports now.
+   */
+  function withAttemptContext(lane: FactoryLane, records: readonly CrewSessionRecord[]): FactoryLane {
+    if (deps.usage === undefined) return lane;
+    const run = [...lane.stageRuns].reverse().find((each) => each.status === "running");
+    if (run === undefined) return lane;
+    const live = collectCrewSessions({ records });
+    const leaderId = typeof lane.leaderSessionId === "string" && lane.leaderSessionId !== "" ? lane.leaderSessionId : undefined;
+    const taken = new Set<string>(leaderId === undefined ? [] : [leaderId]);
+    const [joined] = joinAttemptSessions(lane, [{ skill: run.skill, row: run }], live, taken);
+    const context = joined === undefined ? undefined : deps.usage(joined.session.id);
+    if (context === undefined) return lane;
+    const stageRuns = lane.stageRuns.map((each) => each.id !== run.id ? each : {
+      ...each,
+      contextUsed: context.contextUsed,
+      contextWindow: context.contextWindow,
+      ...(context.contextParts.length > 0 ? { contextParts: context.contextParts } : {}),
+    });
+    return { ...lane, stageRuns };
   }
 
   /** A lane with its projected cost: the Usage-counted rollup of its session tree merged with any stored figures. Every
@@ -779,10 +812,11 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     const found = state.lanes.find((each) => each.id === id);
     if (!found) throw new FactoryNotFoundError(`Unknown factory lane: ${id}`);
     const lane = await costedLane(found);
-    const activity = laneActivity(lane, indexLaneSessions(await readLaneRecords()), deps);
+    const records = await readLaneRecords();
+    const activity = laneActivity(lane, indexLaneSessions(records), deps);
     const decisions = sortDecisionQueue(state.decisions.filter((decision) => decision.laneId === id));
     const artifacts = state.artifacts.filter((artifact) => artifact.laneId === id).slice(-FACTORY_LANE_ARTIFACT_LIMIT).reverse();
-    return { lane: { ...lane, ...activity }, decisions, artifacts };
+    return { lane: { ...withAttemptContext(lane, records), ...activity }, decisions, artifacts };
   }
 
   async function laneResponse(id: string): Promise<JsonResult> {

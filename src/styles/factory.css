@@ -4175,10 +4175,13 @@
   border-radius: 2.5px;
   background: color-mix(in srgb, var(--border) 60%, transparent);
 }
+/* The tones are the runtime's own kinds of content, the categories the chat Context Window card draws. */
 .factory-cw__cell--system { background: #6366f1; }
 .factory-cw__cell--tools { background: #f59e0b; }
-.factory-cw__cell--files { background: #10b981; }
+.factory-cw__cell--toolResults { background: #10b981; }
 .factory-cw__cell--conversation { background: var(--info, var(--accent)); }
+.factory-cw__cell--summary,
+.factory-cw__cell--memory { background: color-mix(in srgb, var(--danger) 70%, var(--muted)); }
 
 .factory-cw__parts {
   margin: 0;
@@ -4202,8 +4205,10 @@
 }
 .factory-cw__dot--system { background: #6366f1; }
 .factory-cw__dot--tools { background: #f59e0b; }
-.factory-cw__dot--files { background: #10b981; }
+.factory-cw__dot--toolResults { background: #10b981; }
 .factory-cw__dot--conversation { background: var(--info, var(--accent)); }
+.factory-cw__dot--summary,
+.factory-cw__dot--memory { background: color-mix(in srgb, var(--danger) 70%, var(--muted)); }
 .factory-cw__part-label { color: var(--muted); }
 .factory-cw__part-val { margin-left: auto; color: var(--text-strong); font-weight: 600; font-variant-numeric: tabular-nums; }
 

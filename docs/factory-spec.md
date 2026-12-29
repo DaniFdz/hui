@@ -1400,8 +1400,13 @@ starts.
     reads `Waiting on … · <stage>` (for example `Waiting on pull request #12 · Verify`) and the loop's pill reads
     `Waiting on … · last activity 14m ago`, never the quiet `Nothing is running` wording or muted tone. A quiet or
     watcher-waiting lane's stage summary is drawn in its card even when that stage run recorded a model, so the
-    inactivity or waiting line is never hidden by the model pill. The card's `% ctx` opens the AffectUI Context Window cell-field
-    popover with its cost breakdown.
+    inactivity or waiting line is never hidden by the model pill. A card's `% ctx` is the latest attempt's own
+    measured context, the tokens its session held of its model's window, and opens the AffectUI Context Window
+    cell-field popover with that report — the used tokens, the window and the rows the runtime estimated, labelled as
+    the chat Context Window card labels them — beside the card's cost breakdown. An attempt whose session reported no
+    context (nothing measured, or no model window) draws no `% ctx` and no popover: the badge is never the attempt's
+    token spend over a default window and the popover never a split of our own. A settled attempt keeps the report its
+    session measured when it reported done; the running attempt's is projected live from its own session.
   - **Transitions.** Every forward hand-off between adjacent nodes is a labelled transition (built-in pipelines:
     *plan ready*, *change ready*, *verified*, *reviewed*, *PR open*, *handed off*; custom stages: *advance*) with the
     number of times it was taken and its last recorded detail. Loop-backs and same-stage retries are counted arcs
@@ -1487,6 +1492,7 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 |---|---|---|
 | `server/factory/pipelines.ts` | The built-in `default-sdlc` pipeline — its six stages with `plan: planner`, `implement: worker`, `verify: verifier`, `review: reviewer`, `pr: worker` and `shepherd: reviewer`, `silent: true` on `plan` and the loop budgets `verify` 3, `review` 2 and `shepherd` 3 (all looping back to `implement`) — the previous built-in snapshot and its exact comparison/upgrade (`isLegacyBuiltinPipeline`, `upgradeLegacyBuiltinPipeline`), and no other bundled pipeline, never a loose YAML file in `skills/`, which holds only `<name>/SKILL.md` folders; the snake_case `yaml`-backed parser, strict validation, layered resolution (built-in, user files under `pipelines/`, a repository's `.hui/factory.yaml`), group and per-run overrides, and `pipelineToYaml` | 2 |
 | `server/factory/manifest.ts` | The node `state.yaml` parser and the validator for the `NodeStateManifest` schema: strict keys, strict types, every field bounded and the total text cap, which the advance gate reads | 2 |
+| `server/factory/context.ts` | What a stage attempt's own session reported about its context window: the mapping from a runtime's `RuntimeUsage` to the `contextUsed`/`contextWindow`/`contextParts` a stage run keeps (bounded, HUI's labels, nothing derived from token spend or a default window), and the one join that hands a lane's live sessions to its running attempts, shared by the Agent Crew and the lane's live projection | 2 |
 | `server/factory/state-machine.ts` | The pure lane transitions: stage runs, loop budgets, escalations, decisions and answers, withdrawing stale GitHub-action cards (`supersedePullRequestCards`, `decision.dismissed`), artifacts, the Leader's verdict ledger, follow-ups, drafts, group bindings, the aggregated `stageVisits`/`stageTimeMs`/`transitions` a detail view draws, every cap, and the events each transition emits | 2 |
 | `server/factory/store.ts` | The ledger `factory.json`: one writer at a time behind a queue, atomic writes, committed events for subscribers, the caps applied on load, `supersedePullRequestCards` over the state machine's withdrawal, and preserving a ledger it cannot parse or does not know the version of as `factory.json.corrupt-<timestamp>` before the next write commits a fresh document | 2 |
 | `server/factory/worker-pools.ts` | `workers.yaml`: pool validation, the implicit `default` pool a missing file reads as, the deterministic strategies, the utility-model path, the fallback chain, and the `{ pool, worker, strategy, reason, candidates, fallbackUsed }` selection record | 2 |
