@@ -33,6 +33,7 @@ import { ProviderResilience, type ProviderResilienceHost, type ResilienceTuning 
 import { withFastMode } from "./model-controls.ts";
 import { DurablePrompt, projectContextFile, type PromptSettings } from "./durable-prompt.ts";
 import { huiDurableTools, type DurableToolInvoker, type FactoryLaneRole } from "./durable-tools.ts";
+import { ToolOutputStore } from "./tool-outputs.ts";
 import type { Contribution, DurableExtensions, ExtensionHost } from "./durable-extensions.ts";
 import { OptChatManager, type OptChatTuning } from "./durable-optchat.ts";
 import { ImageLimits } from "./durable-images.ts";
@@ -261,6 +262,9 @@ export type DurableHostOptions = {
    * are offered them as before, and the bridge refuses them.
    */
   gatewayOnlyTools?: readonly string[];
+  /** Keep HUI's per-conversation store of spilled large bash/read results under `<dir>/tool-outputs`; only the gateway
+   * sets this. A worker host keeps none, so its sessions leave large results in context as they always did. */
+  toolOutputs?: boolean;
 };
 
 /** A bot's chat, as its conversation's document says; what else it holds is the bots' business. */
@@ -329,6 +333,8 @@ export class DurableHost implements ExtensionHost {
   /** What a HUI session is to the Software Factory: the gateway's registry lookup, defaulting to `none`. */
   #factoryLaneRole: (sessionId: string) => Promise<FactoryLaneRole> = async () => "none";
   #tools: Extension;
+  /** HUI's spilled tool-output store when this host keeps one (`DurableHostOptions.toolOutputs`). */
+  #toolOutputs: ToolOutputStore | undefined;
   /** Bots on this host (`configureDurableBots`); undefined until configured, while the store refuses to open. */
   #bots: DurableBots | null | undefined;
   /** The bots' sections (a session's `bots`, the rest inert outside bots' chats), the tools only bots'
@@ -448,7 +454,8 @@ export class DurableHost implements ExtensionHost {
     if (options.factoryLaneRoleFor) this.#factoryLaneRole = options.factoryLaneRoleFor;
     const invoke = (conversationId: ConversationId, action: string, params: Record<string, unknown>, signal?: AbortSignal) =>
       this.#invokeAs(conversationId, action, params, signal);
-    this.#tools = huiDurableTools({ invoke });
+    this.#toolOutputs = options.toolOutputs ? new ToolOutputStore(join(options.dir, "tool-outputs")) : undefined;
+    this.#tools = huiDurableTools({ invoke, ...(this.#toolOutputs ? { toolOutputs: this.#toolOutputs } : {}) });
     // A bot's chat lists only the skills the operator left on, its own among them.
     this.prompt.botSkillsFor = async (conversationId) => {
       const bots = this.#bots;
@@ -669,6 +676,8 @@ export class DurableHost implements ExtensionHost {
 
   get codingTools(): readonly ToolRegistration[] { return CodingTools.tools ?? []; }
   get huiTools(): readonly ToolRegistration[] { return this.#tools.tools ?? []; }
+  /** HUI's spilled tool-output store, or undefined on a host that keeps none (a worker host). */
+  get toolOutputs(): ToolOutputStore | undefined { return this.#toolOutputs; }
 
   install(extension: Extension): void { this.#registry.install(extension); }
   /** Removes `extension` itself; a replacement installed under its name since stays. */
@@ -1114,6 +1123,6 @@ let defaultHost: DurableHost | undefined;
 
 /** The gateway's store: HUI's configuration directory and PI's agent directory. */
 export function durableHost(): DurableHost {
-  defaultHost ??= new DurableHost({ dir: DURABLE_DIR, agentDir: resolvePiAgentDir(), goalFor: sessionGoalSection, leadFor: sessionLeadSection });
+  defaultHost ??= new DurableHost({ dir: DURABLE_DIR, agentDir: resolvePiAgentDir(), goalFor: sessionGoalSection, leadFor: sessionLeadSection, toolOutputs: true });
   return defaultHost;
 }

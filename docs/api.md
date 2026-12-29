@@ -2784,6 +2784,7 @@ session-tool contract (see also [Suggested tasks](#suggested-tasks)):
 | `sessions_list` | Return metadata for at most 100 sessions in the caller's parent/child tree |
 | `sessions_history` | Return at most 100 recent structured entries from a visible session; tool entries are opt-in and the UTF-8 serialized result is capped at 80 KiB. A single entry larger than the cap becomes an explicit omission error entry |
 | `session_transcript` | Read the caller's **own** transcript, including the turns a compaction dropped from the summary the model was given. `{ action: "search", query, limit? }` returns `{ query, matches: [{ id, role: "user" \| "assistant", excerpt }], more, partial }`: matching turns newest first, `query` 2-200 characters (trimmed), `limit` 1-10 with 5 by default, an excerpt of about 160 characters around the match with the `…` convention, `more: true` when at least one older matching turn exists beyond the ones returned, and `partial: true` when the scan stopped at the newest 2,000 turns without reaching the conversation's start (or the call was aborted first), so older turns were not searched at all; `more` and `partial` are independent, and a search that returned its `limit` before either bound covered what it was asked for. `{ action: "read", id }` returns `{ id, role, text, truncated }`: that turn's text capped at 4,000 characters, `truncated: true` when it was cut. It reads the transcript of the caller's own registry record, a Durable conversation or a PI session file, at any point since the conversation's latest `/clear`; the caller is the HUI session the runtime bound the call to, never an argument, so another session's turns are never in it and its ids are unknown to it. A `read` scans the same newest 2,000 turns, so it finds only ids a search could have returned. A session imported from PI keeps the context edits its transcript recorded: a turn PI hid from the chat is still in the stored history and still findable here, as the Sessions page search has always read it. An unknown action, a query under 2 characters or over 200, a `limit` outside 1-10, an unknown id, a caller with no registry record, and a session on a remote worker ("This conversation runs on <machine>; its transcript cannot be read here.") are errors the model reads. The summary's line naming the tool is unconditional — a conversation on a worker, or a bot's chat that turned the tool off, still carries it — and this call is where a worker conversation says why it cannot answer here, while a turned-off tool is offered again with `request_access`. Replayed after a Durable crash |
+| `tool_output` | Read back a `bash` or `read` result HUI stored because it was larger than 16,384 characters (`SPEC.md#large-tool-outputs`). `{ action: "search", handle, query, limit? }` returns `{ handle, query, totalLines, totalChars, matches: [{ line, text }], totalMatches, more }`: case-insensitive line matches, upward excerpts around the first match of at most 240 characters each, `limit` 1-20 with 5 by default and `more: true` when more lines matched than were returned. `{ action: "read", handle, offset?, limit? }` returns `{ handle, startLine, endLine, totalLines, totalChars, text, truncated, nextOffset? }`: lines from `offset` (1 by default, 1-based) for at most `limit` lines (1-200, 60 by default) and 8,000 characters, `nextOffset` when lines remain and `truncated: true` when the character cap cut the range (a first line longer than 8,000 characters is clipped and its rest is not reachable by a line read). The caller's own HUI session decides which store it reads: another conversation's handle, an unknown or evicted handle, a malformed handle, a query, limit or offset out of bounds, a session on a remote worker ("This conversation runs on <machine>; its stored tool outputs are read there.") and a non-Durable session are errors the model reads. Replayed after a Durable crash |
 | `sessions_send` | Prompt or queue a message to a visible session; `timeoutSeconds: 0` is fire-and-forget, otherwise waits up to 120 seconds for the correlated reply |
 | `subagents` | List visible spawned tasks, steer a running child, or cancel an active child |
 | `record_goal_attempt` `{ hypothesis, value?, decision, metric?, note?, commit? }` | Append one measured attempt to the caller's own goal, and return it with the run number the log gave it. The first call is the baseline and must carry `metric` `{ label, unit?, direction: "lower" \| "higher" }`; that metric is fixed from then on. Every later call records one hypothesis with the value it measured — required on every decision except `running` — and a `decision` of `baseline`, `kept`, `reverted`, `discarded` or `running`. Refused with text naming what to correct, never thrown: no goal, a complete goal, an empty hypothesis, an unknown decision, a non-finite value, a settled attempt without a value, a second baseline, a settled attempt before the baseline, a metric on a later call, and text over its bound (hypothesis 200 characters, note 200, commit 40, metric label 80, unit 8). A paused or blocked goal still accepts attempts, and each recorded one advances the goal's `updatedAt`. Append only: nothing edits, deletes or reorders an attempt, and the log keeps the baseline plus the newest 49, numbering each run in sequence so the baseline stays run 1 |
@@ -2826,6 +2827,31 @@ child starts again in spawn order. Once a terminal result has been delivered,
 HUI closes the child's runtime process without deleting its registry row or PI
 transcript. Cleanup waits for an active browser reader to leave; later navigation
 reopens the same durable session normally.
+
+## Stored tool outputs
+
+A local Durable conversation's successful top-level `bash` or `read` result
+longer than 16,384 characters is replaced before commit by a preview (the
+handle, counts, first and last 1,024 characters and the omitted count), while
+the full text is kept in the conversation's capped store under
+`<durable-dir>/tool-outputs/<conversationId>/<handle>.txt` (`SPEC.md#large-tool-outputs`).
+The transcript result carries `details.huiOutput = { handle, chars, lines }`;
+the model reads the stored text with `tool_output` (`server/agent-tools/tool-outputs.ts`);
+the chat's Full output link opens the route below. The model's next request and
+the stored transcript carry the preview, never the stored text.
+
+The Full output link reads `GET /__hui/sessions/:id/tool-outputs/:handle`, which
+serves one conversation's stored result as `text/plain; charset=utf-8` inline,
+with `content-disposition: inline; filename*=UTF-8''tool-output-<handle>.txt`,
+`cache-control: no-store`, `x-content-type-options: nosniff`,
+`cross-origin-resource-policy: same-origin` and
+`content-security-policy: default-src 'none'; sandbox`. Like attachments it
+accepts `x-hui: 1` or a browser-attested same-origin load
+(`sec-fetch-site: same-origin`), refuses everything else with 403, and answers
+405 for a method other than GET. `:handle` is `out_` followed by 16 lowercase
+hex characters. An unknown session, a session whose transcript is not Durable,
+and an unknown or evicted handle answer 404 `{ "error": … }`; a session on a
+remote worker answers 409 `{ "error": … }`.
 
 ## Rich Markdown embeds
 
@@ -2957,8 +2983,11 @@ file still exists there. Nothing else about where the file came from is
 stored: the copy in `presented-media/` stays served by its opaque URL.
 
 Tool-result `details` cross the generic runtime event/transcript contract so a
-live call and a reopened PI transcript paint identically. `present_media` is
-isolated from collapsed run details and rendered as ordinary assistant media.
+live call and a reopened PI transcript paint identically. A spilled bash or read
+result's `details.huiOutput` is `{ handle, chars, lines }` (see [Stored tool
+outputs](#stored-tool-outputs)); its card renders **Full output** from it.
+`present_media` is isolated from collapsed run details and rendered as ordinary
+assistant media.
 The tool description and turn-time guidelines are part of the effective system
 prompt, including supported image/audio/video extensions, codec uncertainty,
 remote-image behavior and the prohibition on publishing unrelated private data.

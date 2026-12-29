@@ -1686,6 +1686,46 @@ a search answer, which mixes engines.
 Both caches are the gateway's memory and nothing new is persisted: no new
 dependency, no store, and no registry or transcript format change.
 
+## Large tool outputs
+
+A successful top-level `bash` or `read` result longer than 16,384 characters in
+a local Durable conversation is stored by the gateway before it is committed,
+and the model and the stored transcript carry a preview instead:
+
+- The preview names a handle (`out_` and 16 lowercase hex), the result's
+  character and line counts, its first 1,024 and last 1,024 characters, the
+  omitted character count, and the `tool_output` call that reads the rest. The
+  result's `details.huiOutput` carries `{ handle, chars, lines }`, and the chat's
+  read and command cards render **Full output** with the character count,
+  linking the stored route.
+- Stored text lives under `<durable-dir>/tool-outputs/<conversationId>/<handle>.txt`
+  (0700 directories, 0600 files), capped at 4 MiB per conversation with the
+  oldest files evicted first and at 256 KiB per result. A handle is readable
+  only in the conversation that stored it. A store failure leaves the tool
+  result untouched, so a full disk never costs the model output it received.
+- Errors, nested calls (a codemode script's tool calls, which keep their
+  structured output), non-text content, results within the threshold and
+  results past the per-result cap are not spilled. A host that keeps no store (a
+  remote worker) never spills, and sessions on PI's SDK worker are not covered.
+  The change applies to new results only; stored transcripts are unchanged.
+- `tool_output` reads the caller's own stored output: `{ action: "search", handle,
+  query, limit? }` finds lines case-insensitively (2–200 characters), returning
+  at most 20 matching lines with excerpts and `more`; `{ action: "read", handle,
+  offset?, limit? }` returns at most 200 lines or 8,000 characters with
+  `nextOffset` and `truncated`. Unknown, malformed or evicted handles, another
+  conversation's handle, a worker session and a non-Durable session are refused
+  with a message the model reads. `tool_output` is replayed after a Durable
+  crash.
+- `GET /__hui/sessions/:id/tool-outputs/:handle` serves the stored text as
+  `text/plain` inline for the chat's Full output link. Like attachments it
+  accepts `x-hui: 1` or a browser-attested same-origin load, refuses cross-site
+  callers, answers 404 for an unknown session or handle and 409 for a worker
+  session.
+- HUI's default prompt tells sessions to read only the lines or range they need,
+  to leave `node_modules` and build output alone, to open images only when they
+  need to see them, and to use `tool_output` rather than re-running a command
+  when a result says HUI stored its output.
+
 ## Files
 
 A **Files view** is a Work view (AgentsInTheCloud's term, adopted with the Work

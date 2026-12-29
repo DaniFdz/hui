@@ -1226,6 +1226,17 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
+  {
+    id: "CHAT-106",
+    title: "Read back a stored large tool output",
+    behaviour:
+      'A successful top-level bash or read result longer than 16 KiB in a local Durable session is stored: the opened read or command card shows a head-and-tail preview naming its handle and counts, never the omitted middle, with a Full output link whose href is the session\'s stored-output route that serves the full text. The model reads it back with tool_output (search or read), and a handle is readable only in its own conversation.',
+    spec: ["SPEC.md#large-tool-outputs", "docs/api.md#stored-tool-outputs"],
+    surfaces: ["tool:read", "tool:bash", "tool:tool_output", "route:GET /__hui/sessions/:id/tool-outputs/:handle", "item:tool"],
+    journeys: ["chat-composer"],
+    web: "required",
+    phone: "required",
+  },
 ];
 
 export default cases;

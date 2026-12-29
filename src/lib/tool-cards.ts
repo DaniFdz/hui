@@ -84,6 +84,23 @@ function presentCommandTool(item: Tool): CommandToolView | null {
   return { command, preview: preview.slice(0, end), extras: Object.entries(args).filter(([key]) => key !== "command") };
 }
 
+export type StoredToolOutput = { handle: string; chars: number; lines?: number };
+
+const STORED_OUTPUT_HANDLE = /^out_[0-9a-f]{16}$/u;
+
+/** The stored large output a bash or read result's `details.huiOutput` names, when it is well formed: the Full output
+ * link and the model's `tool_output` handle both come from it. */
+export function storedToolOutput(item: Tool): StoredToolOutput | undefined {
+  const details = item.details;
+  if (!details || typeof details !== "object" || Array.isArray(details)) return undefined;
+  const value = (details as { huiOutput?: unknown }).huiOutput;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const { handle, chars, lines } = value as Record<string, unknown>;
+  if (typeof handle !== "string" || !STORED_OUTPUT_HANDLE.test(handle)) return undefined;
+  if (typeof chars !== "number" || !Number.isSafeInteger(chars) || chars < 0) return undefined;
+  return { handle, chars, ...(typeof lines === "number" && Number.isSafeInteger(lines) && lines >= 0 ? { lines } : {}) };
+}
+
 export type CodemodeCall = { name: string; args: string; status: "running" | "ok" | "error" | "cancelled"; durationMs?: number; error?: string };
 export type CodemodeView = {
   code: string;

@@ -62,7 +62,7 @@ type DurableHost = import("./durable-host.ts").DurableHost;
 
 const settings = normalizeSettings(undefined);
 
-async function fixture(t: TestContext, options: { contextWindow?: number; settings?: Record<string, unknown>; extensions?: Record<string, string>; models?: readonly string[]; thinkingLevelMaps?: Record<string, object>; compat?: Record<string, object>; providerHeaders?: Record<string, string> } = {}) {
+async function fixture(t: TestContext, options: { contextWindow?: number; settings?: Record<string, unknown>; extensions?: Record<string, string>; models?: readonly string[]; thinkingLevelMaps?: Record<string, object>; compat?: Record<string, object>; providerHeaders?: Record<string, string>; toolOutputs?: boolean } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "hui-durable-test-"));
   const agentDir = join(dir, "agent");
   const cwd = join(dir, "workspace");
@@ -103,6 +103,7 @@ async function fixture(t: TestContext, options: { contextWindow?: number; settin
     ...options.settings,
   }));
   const invocations: AgentToolInvocation[] = [];
+  const spillToolOutputs = options.toolOutputs === true;
   /** `projectDir` is a bot's group's directory, as the gateway answers it from its session groups. `artifactsFor` is the
    * gateway's `## Artifacts` section, composed from its artifact store. */
   const host = (options: { invokeTool?: (invocation: AgentToolInvocation) => Promise<unknown>; huiSettings?: typeof settings; projectDir?: (botId: string) => Promise<string | undefined>; artifactsFor?: (sessionId: string) => Promise<string | undefined> } = {}) => {
@@ -112,6 +113,7 @@ async function fixture(t: TestContext, options: { contextWindow?: number; settin
       invokeTool: options.invokeTool ?? (async (invocation) => { invocations.push(invocation); return { ok: true }; }),
       lookupCaller: async () => undefined,
       ...(options.artifactsFor ? { artifactsFor: options.artifactsFor } : {}),
+      ...(spillToolOutputs ? { toolOutputs: true } : {}),
     });
     created.configureDurableBots(createDurableBots(created, { ...(options.projectDir ? { projectDir: options.projectDir } : {}) }));
     hosts.push(created);
@@ -2623,4 +2625,32 @@ test("continueRun resumes a failed Durable turn without appending a second user 
   await resumedSettled;
   const userMessagesAfter = session.transcript().filter((entry) => entry.kind === "message" && entry.role === "user").length;
   assert.equal(userMessagesAfter, 1, "prompt-free continue appends no synthetic user message");
+});
+
+test("a large bash result is stored and replaced by a preview for the model and the transcript", { timeout: 45_000 }, async (t) => {
+  const f = await fixture(t, { toolOutputs: true });
+  const host = f.host();
+  const session = await startDurable({ cwd: f.cwd, huiSessionId: "durable-tool-outputs" }, host);
+  assert.ok((await session.inspect()).tools.some((tool) => tool.name === "tool_output"), "the retrieval tool is offered");
+  const command = `node -e "const lines = []; for (let i = 1; i <= 400; i += 1) lines.push(i === 1 ? 'SPILL_HEAD_MARKER' : i === 400 ? 'SPILL_TAIL_MARKER' : i === 200 ? 'SPILL_MIDDLE_MARKER' : 'line ' + i + ' ' + 'x'.repeat(40)); console.log(lines.join('\\n'));"`;
+  const call = `E2E_CALL:${Buffer.from(JSON.stringify({ name: "bash", input: { command } })).toString("base64url")}`;
+  await settledAfter(session, call);
+  const tool = session.transcript().find((entry) => entry.kind === "tool" && entry.name === "bash");
+  assert.ok(tool && tool.kind === "tool", JSON.stringify(session.transcript()));
+  assert.match(tool.output ?? "", /^\[HUI stored this bash result: /u);
+  assert.match(tool.output ?? "", /SPILL_HEAD_MARKER/u);
+  assert.match(tool.output ?? "", /SPILL_TAIL_MARKER/u);
+  assert.ok(!(tool.output ?? "").includes("SPILL_MIDDLE_MARKER"), "the middle is not in the transcript");
+  const stored = (tool.details as { huiOutput?: { handle: string; chars: number; lines: number } } | undefined)?.huiOutput;
+  assert.ok(stored && /^out_[0-9a-f]{16}$/u.test(stored.handle));
+  assert.ok(stored.chars > 16_384);
+  assert.equal(stored.lines, 400);
+  const conversationId = (await readdir(join(f.store, "tool-outputs")))[0]!;
+  const text = await readFile(join(f.store, "tool-outputs", conversationId, `${stored.handle}.txt`), "utf8");
+  assert.equal(text.length, stored.chars);
+  assert.match(text, /SPILL_MIDDLE_MARKER/u);
+  const messages = JSON.stringify((await providerRequests(f.log)).filter((request) => !summarizing(request)).at(-1)?.messages);
+  assert.match(messages, /HUI stored this bash result/u);
+  assert.ok(!messages.includes("line 200 SPILL_MIDDLE_MARKER"), "the next model request carries the preview, not the stored text");
+  assert.match(await host.toolOutputs!.read(Number(conversationId), stored.handle) ?? "", /SPILL_TAIL_MARKER/u);
 });

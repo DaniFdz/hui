@@ -9,6 +9,7 @@ import type { AgentToolInvocation } from "../agent-tools/bridge.ts";
 import { FACTORY_LANE_TOOLS, FACTORY_TOOLS_BY_ROLE } from "../agent-tools/factory.ts";
 import { directHuiBridge } from "./bridge-client.mjs";
 import { huiToolDefinitions } from "./hui-tools.ts";
+import { toolOutputSpillHook, type ToolOutputStore } from "./tool-outputs.ts";
 
 export type DurableToolInvoker = (invocation: AgentToolInvocation) => Promise<unknown>;
 type ConversationInvoker = (conversationId: ConversationId, action: string, params: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
@@ -16,7 +17,7 @@ type ConversationInvoker = (conversationId: ConversationId, action: string, para
 /** HUI tools an interrupted call may simply run again after a crash: they only read (`agents_wait` marks what it
  * returns as delivered, which a rerun returns again). Every other HUI action can have taken effect (a spawned child, a
  * typed terminal line), so it is not replayed: the model is told the call was interrupted and decides what to do. */
-const READ_ONLY = new Set(["sessions_list", "sessions_history", "session_transcript", "agents_wait", "read_coordination"]);
+const READ_ONLY = new Set(["sessions_list", "sessions_history", "session_transcript", "tool_output", "agents_wait", "read_coordination"]);
 
 export function replayPolicy(name: string): "safe" | "unsafe" {
   return READ_ONLY.has(name) ? "safe" : "unsafe";
@@ -61,10 +62,13 @@ function durableTool(tool: ToolDefinition, invoke: ConversationInvoker): ToolReg
   });
 }
 
-export function huiDurableTools(options: { invoke: ConversationInvoker }): Extension {
+export function huiDurableTools(options: { invoke: ConversationInvoker; toolOutputs?: ToolOutputStore }): Extension {
   return defineExtension({
     name: "hui-tools",
     // Settings → Tools → Browser removes `browser` per conversation at start.
     tools: huiToolDefinitions({ browser: true }).map((tool) => durableTool(tool, options.invoke)),
+    // A host that keeps HUI's stored tool outputs (the gateway) spills large bash/read results before they commit;
+    // a worker host passes no store, so its sessions keep the full result in context.
+    ...(options.toolOutputs ? { hooks: [toolOutputSpillHook(options.toolOutputs)] } : {}),
   });
 }
