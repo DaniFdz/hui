@@ -60,6 +60,13 @@ function unpriced(input: number, output: number, totalTokens: number) {
   return { input, output, cacheRead: 0, cacheWrite: 0, totalTokens };
 }
 
+function cached(input: number, output: number, cacheRead: number, cacheWrite: number, total: number) {
+  return {
+    input, output, cacheRead, cacheWrite, totalTokens: input + output + cacheRead + cacheWrite,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total },
+  };
+}
+
 const assistant = (timestamp: number, usage: unknown, stopReason = "stop") => ({
   role: "assistant", api: "anthropic-messages", provider: "fixture", model: "model-a", content: [], stopReason, usage, timestamp,
 });
@@ -380,29 +387,47 @@ test("session spend counts recorded, reported and unpriced sessions the way an a
     await tx.appendEntry(zero, reportEntry(0, T3));
     const unpricedId = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
     await tx.appendEntry(unpricedId, { kind: AssistantEntry.kind, model: [assistant(T1, unpriced(4, 0, 4)) as never] });
+    const cachedId = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
+    await tx.appendEntry(cachedId, { kind: AssistantEntry.kind, model: [assistant(T1, cached(2_000, 500, 20_000, 1_500, 0.3)) as never] });
     const quiet = (await tx.createConversation({ ownership: { kind: "ownerless" } })).id;
-    return { recorded, reported, zero, unpriced: unpricedId, quiet };
+    return { recorded, reported, zero, unpriced: unpricedId, cached: cachedId, quiet };
   }, durableContext);
   const sessions = [
     record("recorded", `durable:${ids.recorded}`, "2026-01-01T00:00:00.000Z"),
     record("reported", `durable:${ids.reported}`, "2026-01-02T00:00:00.000Z"),
     record("zero", `durable:${ids.zero}`, "2026-01-03T00:00:00.000Z"),
     record("unpriced", `durable:${ids.unpriced}`, "2026-01-04T00:00:00.000Z"),
-    record("quiet", `durable:${ids.quiet}`, "2026-01-05T00:00:00.000Z"),
+    record("cached", `durable:${ids.cached}`, "2026-01-05T00:00:00.000Z"),
+    record("quiet", `durable:${ids.quiet}`, "2026-01-06T00:00:00.000Z"),
   ];
   const scan = await scanUsage(sessions, "UTC");
   const report = sliceUsage(scan, usageQuery(new URLSearchParams({ timeZone: "UTC" })));
   const byId = new Map(report.sessions.map((row) => [row.id, row]));
-  assert.deepEqual(sessionSpendOf(scan, "recorded"), { tokens: 30, costUsd: 0.75 });
+  assert.deepEqual(sessionSpendOf(scan, "recorded"), {
+    tokens: 30, inputTokens: 14, outputTokens: 6, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.75,
+  });
   assert.deepEqual(sessionSpendOf(scan, "recorded"), {
     tokens: byId.get("recorded")!.metrics.totalTokens,
+    inputTokens: byId.get("recorded")!.metrics.inputTokens,
+    outputTokens: byId.get("recorded")!.metrics.outputTokens,
+    cacheReadTokens: byId.get("recorded")!.metrics.cacheReadTokens,
+    cacheWriteTokens: byId.get("recorded")!.metrics.cacheWriteTokens,
     costUsd: byId.get("recorded")!.metrics.costUsd!,
-  }, "the same numbers an all-time Usage report counts");
-  assert.deepEqual(sessionSpendOf(scan, "reported"), { tokens: 15, costUsd: 12 }, "the reported whole-session cost replaces the recorded prices");
-  assert.deepEqual(sessionSpendOf(scan, "zero"), { tokens: 5, costUsd: 0 }, "a reported zero stays zero");
-  assert.deepEqual(sessionSpendOf(scan, "unpriced"), { tokens: 4 }, "an unpriced session has tokens and no cost");
+  }, "the same numbers an all-time Usage report counts, split the way Usage splits them");
+  assert.deepEqual(sessionSpendOf(scan, "reported"), {
+    tokens: 15, inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 12,
+  }, "the reported whole-session cost replaces the recorded prices");
+  assert.deepEqual(sessionSpendOf(scan, "zero"), {
+    tokens: 5, inputTokens: 4, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0,
+  }, "a reported zero stays zero");
+  assert.deepEqual(sessionSpendOf(scan, "unpriced"), {
+    tokens: 4, inputTokens: 4, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
+  }, "an unpriced session has tokens and no cost");
   assert.equal(sessionSpendOf(scan, "unpriced")?.costUsd, undefined);
   assert.equal(byId.get("unpriced")?.metrics.costUsd, null);
+  assert.deepEqual(sessionSpendOf(scan, "cached"), {
+    tokens: 24_000, inputTokens: 2_000, outputTokens: 500, cacheReadTokens: 20_000, cacheWriteTokens: 1_500, costUsd: 0.3,
+  }, "the split keeps fresh input, cache reads, cache writes and output apart");
   assert.equal(sessionSpendOf(scan, "quiet"), undefined, "a session with no day buckets has no spend to report");
   assert.equal(byId.has("quiet"), false);
 });
@@ -418,23 +443,23 @@ test("a lane spend reader reads a finished conversation once and picks up a newl
   try {
     const records = [{ id: "finished", piSessionFile: `durable:${conversation}`, createdAt: new Date(T1).toISOString() }];
     const first = await reader.costs(records);
-    assert.deepEqual(first.get("finished"), { tokens: 20, costUsd: 0.5 });
+    assert.deepEqual(first.get("finished"), { tokens: 20, inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.5 });
     assert.equal(reads.payloads.get(conversation) ?? 0, 1, "the first read counted the conversation's one entry");
     const second = await reader.costs(records);
-    assert.deepEqual(second.get("finished"), { tokens: 20, costUsd: 0.5 });
+    assert.deepEqual(second.get("finished"), { tokens: 20, inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.5 });
     assert.equal(reads.payloads.get(conversation) ?? 0, 1, "a repeated poll of the unchanged session reads no entry payload again");
     await harness.commit(async (tx) => {
       await tx.appendEntry(conversation, { kind: AssistantEntry.kind, model: [assistant(T2, priced(10, 5, 10, 0.25)) as never] });
     }, durableContext);
     const moved = [{ ...records[0]!, updatedAt: new Date(T2).toISOString() }];
     const third = await reader.costs(moved);
-    assert.deepEqual(third.get("finished"), { tokens: 30, costUsd: 0.75 }, "the appended answer reaches the next read");
+    assert.deepEqual(third.get("finished"), { tokens: 30, inputTokens: 20, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.75 }, "the appended answer reaches the next read");
     assert.equal(reads.payloads.get(conversation) ?? 0, 2, "only the newly appended entry is read");
     const beforeRestart = reads.payloads.get(conversation) ?? 0;
     const restarted = new SessionSpendReader();
-    assert.deepEqual((await restarted.costs(moved)).get("finished"), { tokens: 30, costUsd: 0.75 }, "a restarted reader rebuilds the same cumulative spend");
+    assert.deepEqual((await restarted.costs(moved)).get("finished"), { tokens: 30, inputTokens: 20, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.75 }, "a restarted reader rebuilds the same cumulative spend");
     assert.equal((reads.payloads.get(conversation) ?? 0) - beforeRestart, 2, "a restarted reader reads the finished conversation once");
-    assert.deepEqual((await restarted.costs(moved)).get("finished"), { tokens: 30, costUsd: 0.75 });
+    assert.deepEqual((await restarted.costs(moved)).get("finished"), { tokens: 30, inputTokens: 20, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.75 });
     assert.equal((reads.payloads.get(conversation) ?? 0) - beforeRestart, 2, "and reuses it afterwards");
   } finally {
     reads.restore();
@@ -452,16 +477,16 @@ test("a lane spend reader refreshes a generating session without a registry-stam
   try {
     const stamp = new Date(T1).toISOString();
     const records = [{ id: "live", piSessionFile: `durable:${conversation}`, createdAt: stamp, updatedAt: stamp }];
-    assert.deepEqual((await reader.costs(records)).get("live"), { tokens: 20, costUsd: 0.5 });
+    assert.deepEqual((await reader.costs(records)).get("live"), { tokens: 20, inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.5 });
     assert.equal(reads.payloads.get(conversation) ?? 0, 1);
-    assert.deepEqual((await reader.costs(records, { refresh: ["live"] })).get("live"), { tokens: 20, costUsd: 0.5 });
+    assert.deepEqual((await reader.costs(records, { refresh: ["live"] })).get("live"), { tokens: 20, inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.5 });
     assert.equal(reads.payloads.get(conversation) ?? 0, 1, "a refresh with no newer entry reads no entry payload");
     await harness.commit(async (tx) => {
       await tx.appendEntry(conversation, { kind: AssistantEntry.kind, model: [assistant(T2, priced(10, 5, 10, 0.25)) as never] });
     }, durableContext);
-    assert.deepEqual((await reader.costs(records)).get("live"), { tokens: 20, costUsd: 0.5 }, "without a refresh the unchanged record stays cached");
+    assert.deepEqual((await reader.costs(records)).get("live"), { tokens: 20, inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.5 }, "without a refresh the unchanged record stays cached");
     const refreshed = await reader.costs(records, { refresh: ["live"] });
-    assert.deepEqual(refreshed.get("live"), { tokens: 30, costUsd: 0.75 }, "the refresh returns the new cumulative spend");
+    assert.deepEqual(refreshed.get("live"), { tokens: 30, inputTokens: 20, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.75 }, "the refresh returns the new cumulative spend");
     assert.equal(reads.payloads.get(conversation) ?? 0, 2, "the refresh reads only the entry appended since the last poll");
   } finally {
     reads.restore();
@@ -487,17 +512,17 @@ test("a lane spend reader replaces cached spend when a session's history identit
   const untouched = { id: "other", piSessionFile: `durable:${ids.other}`, createdAt: stamp, updatedAt: stamp };
   const rewound = { id: "rewound", piSessionFile: `durable:${ids.first}`, createdAt: stamp, updatedAt: stamp };
   const initial = await reader.costs([rewound, untouched]);
-  assert.deepEqual(initial.get("rewound"), { tokens: 20, costUsd: 0.5 });
-  assert.deepEqual(initial.get("other"), { tokens: 5, costUsd: 0.125 });
+  assert.deepEqual(initial.get("rewound"), { tokens: 20, inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.5 });
+  assert.deepEqual(initial.get("other"), { tokens: 5, inputTokens: 2, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.125 });
   const replaced = await reader.costs([{ ...rewound, piSessionFile: `durable:${ids.second}` }, untouched]);
-  assert.deepEqual(replaced.get("rewound"), { tokens: 10, costUsd: 0.25 }, "the new conversation's spend replaces the old, never adding to it");
-  assert.deepEqual(replaced.get("other"), { tokens: 5, costUsd: 0.125 }, "an unaffected session keeps its cached spend");
+  assert.deepEqual(replaced.get("rewound"), { tokens: 10, inputTokens: 4, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.25 }, "the new conversation's spend replaces the old, never adding to it");
+  assert.deepEqual(replaced.get("other"), { tokens: 5, inputTokens: 2, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.125 }, "an unaffected session keeps its cached spend");
 
   const remoteAt = scans;
   const moved = { ...rewound, piSessionFile: `durable:${ids.second}`, worker: "box" };
   const remote = await reader.costs([moved, untouched]);
   assert.equal(remote.get("rewound"), undefined, "a session that became a remote worker drops its stale local spend");
-  assert.deepEqual(remote.get("other"), { tokens: 5, costUsd: 0.125 });
+  assert.deepEqual(remote.get("other"), { tokens: 5, inputTokens: 2, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.125 });
   assert.equal(scans, remoteAt + 1, "the identity change scanned once");
   assert.equal((await reader.costs([moved, untouched])).get("rewound"), undefined);
   assert.equal(scans, remoteAt + 1, "a remote worker session is never rescanned on every poll");
@@ -530,10 +555,10 @@ test("a lane spend reader retries a failed local history read but not a remote w
   }
   try {
     const second = await reader.costs(records);
-    assert.deepEqual(second.get("flaky"), { tokens: 20, costUsd: 0.5 }, "the unchanged record is retried on the next poll");
+    assert.deepEqual(second.get("flaky"), { tokens: 20, inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.5 }, "the unchanged record is retried on the next poll");
     assert.equal(reads.payloads.get(conversation) ?? 0, 1, "the retry reads the conversation's entry once");
     const third = await reader.costs(records);
-    assert.deepEqual(third.get("flaky"), { tokens: 20, costUsd: 0.5 }, "the successful read is cached");
+    assert.deepEqual(third.get("flaky"), { tokens: 20, inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.5 }, "the successful read is cached");
     assert.equal(reads.payloads.get(conversation) ?? 0, 1, "a cached success reads no entry again");
   } finally {
     reads.restore();
@@ -592,8 +617,14 @@ test("a closed lane's archived session tree keeps its counted spend and stage at
   assert.equal(rollup.subagentCostUsd, 1.375, "released workers and nested children make up the subagent spend");
   assert.equal(rollup.costUsd, 2.875);
   assert.equal(rollup.totalTokens, 65, "the unrelated parented session is outside the lane tree");
-  assert.deepEqual(rollup.stageCosts.get("run-plan"), { costUsd: 0.5, tokens: 10 }, "the plan worker is attributed by its createdAt");
-  assert.deepEqual(rollup.stageCosts.get("run-implement-1"), { costUsd: 0.875, tokens: 25 }, "the implement worker and its nested child are attributed to the run started before them");
+  assert.equal(rollup.totalInputTokens, 26, "the lane total keeps fresh input apart");
+  assert.equal(rollup.totalOutputTokens, 12, "the lane total keeps output apart");
+  assert.equal(rollup.totalCacheReadTokens, 0);
+  assert.equal(rollup.totalCacheWriteTokens, 0);
+  assert.deepEqual(rollup.stageCosts.get("run-plan"),
+    { costUsd: 0.5, tokens: 10, inputTokens: 4, outputTokens: 1 }, "the plan worker is attributed by its createdAt");
+  assert.deepEqual(rollup.stageCosts.get("run-implement-1"),
+    { costUsd: 0.875, tokens: 25, inputTokens: 12, outputTokens: 6 }, "the implement worker and its nested child are attributed to the run started before them");
   assert.equal(rollup.stageCosts.size, 2, "the leader's spend never lands on a stage run");
 
   const merged = mergeLaneCost(lane, rollup);
@@ -601,9 +632,17 @@ test("a closed lane's archived session tree keeps its counted spend and stage at
   assert.equal(merged.leaderCostUsd, 1.5);
   assert.equal(merged.subagentCostUsd, 1.375);
   assert.equal(merged.totalTokens, 65);
+  assert.equal(merged.totalInputTokens, 26);
+  assert.equal(merged.totalOutputTokens, 12);
   const byRun = new Map(merged.stageRuns.map((run) => [run.id, run]));
-  assert.deepEqual({ costUsd: byRun.get("run-plan")?.costUsd, tokens: byRun.get("run-plan")?.tokens }, { costUsd: 0.5, tokens: 10 });
-  assert.deepEqual({ costUsd: byRun.get("run-implement-1")?.costUsd, tokens: byRun.get("run-implement-1")?.tokens }, { costUsd: 0.875, tokens: 25 });
+  assert.deepEqual({
+    costUsd: byRun.get("run-plan")?.costUsd, tokens: byRun.get("run-plan")?.tokens,
+    inputTokens: byRun.get("run-plan")?.inputTokens, outputTokens: byRun.get("run-plan")?.outputTokens,
+  }, { costUsd: 0.5, tokens: 10, inputTokens: 4, outputTokens: 1 });
+  assert.deepEqual({
+    costUsd: byRun.get("run-implement-1")?.costUsd, tokens: byRun.get("run-implement-1")?.tokens,
+    inputTokens: byRun.get("run-implement-1")?.inputTokens, outputTokens: byRun.get("run-implement-1")?.outputTokens,
+  }, { costUsd: 0.875, tokens: 25, inputTokens: 12, outputTokens: 6 });
 
   const restarted = new SessionSpendReader();
   const restartedRollup = rollUpLaneCosts([lane], records, await restarted.costs(records)).get(lane.id);
@@ -615,7 +654,7 @@ test("a merged lane cost keeps the independent maxima consistent and an early wo
     id: "lane-floor",
     leaderSessionId: "leader",
     stageRuns: [
-      { id: "run-a", stageId: "plan", startedAt: "2026-07-01T09:00:00.000Z", costUsd: 0.4, tokens: 100 },
+      { id: "run-a", stageId: "plan", startedAt: "2026-07-01T09:00:00.000Z", costUsd: 0.4, tokens: 100, inputTokens: 60, outputTokens: 5 },
       { id: "run-b", stageId: "implement", startedAt: "2026-07-01T10:00:00.000Z" },
     ],
     costUsd: 0.5,
@@ -626,16 +665,31 @@ test("a merged lane cost keeps the independent maxima consistent and an early wo
     leaderCostUsd: 0.2,
     subagentCostUsd: 0.3,
     totalTokens: 70,
-    stageCosts: new Map([["run-b", { costUsd: 0.3, tokens: 70 }]]),
+    totalInputTokens: 12,
+    totalOutputTokens: 8,
+    totalCacheReadTokens: 45,
+    totalCacheWriteTokens: 5,
+    stageCosts: new Map([["run-b", { costUsd: 0.3, tokens: 70, inputTokens: 12, outputTokens: 8, cacheReadTokens: 45, cacheWriteTokens: 5 }]]),
   };
   const merged = mergeLaneCost(lane, rollup);
   assert.equal(merged.leaderCostUsd, 0.9, "the stored leader figure wins when it is larger");
   assert.equal(merged.subagentCostUsd, 0.4, "a stored stage-run sum is the subagent baseline when the ledger stores no subagent total");
   assert.equal(merged.costUsd, 1.3, "the total never falls below the independent leader and subagent maxima");
   assert.equal(merged.totalTokens, 70);
+  assert.equal(merged.totalInputTokens, 12, "the processed-token split merges monotonically like the total");
+  assert.equal(merged.totalOutputTokens, 8);
+  assert.equal(merged.totalCacheReadTokens, 45);
+  assert.equal(merged.totalCacheWriteTokens, 5);
   const runs = new Map(merged.stageRuns.map((run) => [run.id, run]));
   assert.deepEqual({ costUsd: runs.get("run-a")?.costUsd, tokens: runs.get("run-a")?.tokens }, { costUsd: 0.4, tokens: 100 }, "stored stage figures are preserved");
-  assert.deepEqual({ costUsd: runs.get("run-b")?.costUsd, tokens: runs.get("run-b")?.tokens }, { costUsd: 0.3, tokens: 70 }, "attributed stage figures fill an empty stored run");
+  assert.deepEqual({ inputTokens: runs.get("run-a")?.inputTokens, outputTokens: runs.get("run-a")?.outputTokens },
+    { inputTokens: 60, outputTokens: 5 }, "a stored stage's larger split is never shrunk by the rollup");
+  assert.deepEqual({
+    costUsd: runs.get("run-b")?.costUsd, tokens: runs.get("run-b")?.tokens,
+    inputTokens: runs.get("run-b")?.inputTokens, outputTokens: runs.get("run-b")?.outputTokens,
+    cacheReadTokens: runs.get("run-b")?.cacheReadTokens, cacheWriteTokens: runs.get("run-b")?.cacheWriteTokens,
+  }, { costUsd: 0.3, tokens: 70, inputTokens: 12, outputTokens: 8, cacheReadTokens: 45, cacheWriteTokens: 5 },
+  "attributed stage figures fill an empty stored run with the whole split");
 
   const early = {
     id: "lane-early",

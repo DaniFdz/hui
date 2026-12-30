@@ -14,8 +14,10 @@ import {
   agentLoopStripWidth,
   buildAgentLoop,
   formatLoopDuration,
+  formatProcessedTokens,
   formatShortTokens,
   laneInactivityLabel,
+  tokenBreakdownRows,
 } from "./agent-loop.ts";
 
 const NOW = Date.UTC(2026, 11, 17, 10, 30, 0);
@@ -141,6 +143,64 @@ test("a reported context without a usable window draws no percent, and its parts
   assert.equal(review.contextWindow, undefined);
   assert.equal(review.contextPercent, undefined);
   assert.deepEqual(review.contextParts, [], "no rows for a popover the card cannot open");
+});
+
+test("a stage and the lane carry their processed-token split, labelled and rowed the way Usage counts it", () => {
+  const lane = makeLane();
+  lane.stageRuns = lane.stageRuns.map((run) => run.stageId !== "implement" ? run : {
+    ...run,
+    inputTokens: 5_000,
+    outputTokens: 2_500,
+    cacheReadTokens: 92_000,
+    cacheWriteTokens: 1_500,
+  });
+  lane.totalTokens = 225_000;
+  lane.totalInputTokens = 13_500;
+  lane.totalOutputTokens = 7_500;
+  lane.totalCacheReadTokens = 200_500;
+  lane.totalCacheWriteTokens = 3_500;
+  const model = buildAgentLoop(lane, [], [], NOW);
+  const implement = model.steps.find((step) => step.id === "implement")!;
+  assert.deepEqual(implement.tokenBreakdown, {
+    total: 101_000,
+    inputTokens: 5_000,
+    outputTokens: 2_500,
+    cacheReadTokens: 92_000,
+    cacheWriteTokens: 1_500,
+    cachedPercent: 91,
+  });
+  assert.equal(formatProcessedTokens(implement.tokenBreakdown), "101K processed · 91% cached");
+  assert.deepEqual(tokenBreakdownRows(implement.tokenBreakdown!), [
+    { label: "Fresh input", value: "5K" },
+    { label: "Cache read", value: "92K" },
+    { label: "Output", value: "2.5K" },
+    { label: "Cache write", value: "1.5K" },
+  ]);
+  assert.deepEqual(model.totalTokenBreakdown, {
+    total: 225_000,
+    inputTokens: 13_500,
+    outputTokens: 7_500,
+    cacheReadTokens: 200_500,
+    cacheWriteTokens: 3_500,
+    cachedPercent: 89,
+  });
+  assert.equal(formatProcessedTokens(model.totalTokenBreakdown), "225K processed · 89% cached");
+  assert.deepEqual(tokenBreakdownRows({
+    total: 100, inputTokens: 20, outputTokens: 10, cacheReadTokens: 70, cacheWriteTokens: 0, cachedPercent: 70,
+  }), [
+    { label: "Fresh input", value: "20" },
+    { label: "Cache read", value: "70" },
+    { label: "Output", value: "10" },
+  ], "cache writes draw a row only when there were any");
+  assert.equal(formatProcessedTokens({
+    total: 100, inputTokens: 100, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, cachedPercent: undefined,
+  }), "100 processed", "a history that never read from cache claims no cached share");
+
+  // A lane or stage that recorded no split stays without one instead of drawing zeros.
+  const plain = buildAgentLoop(makeLane(), [], [], NOW);
+  assert.equal(plain.steps.find((step) => step.id === "implement")?.tokenBreakdown, undefined);
+  assert.equal(plain.totalTokenBreakdown, undefined);
+  assert.equal(formatProcessedTokens(undefined), "");
 });
 
 test("a stage's self-retry is drawn as a retried arc back to itself with its loop budget", () => {

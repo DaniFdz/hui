@@ -1364,12 +1364,15 @@ starts.
   the next stage (or the stage it loops back to), a waiting block whose Enter opens its decision with Approve focused and
   Escape closes, the `Needs you` count announced politely, and at most forty attempts over a window of the last thirty
   minutes widened to fit the lane's earliest attempt (capped at a day).
-- **Lane cost.** The lane's total USD spend and tokens count its leader conversation plus every descendant session in
-  its tree — released workers, nested subagents, Arena candidates and archived descendants included — whether or not
-  any session is still open. Every non-leader session's spend is attributed to the stage attempt running when that
+- **Lane cost.** The lane's total USD spend and processed tokens count its leader conversation plus every descendant
+  session in its tree — released workers, nested subagents, Arena candidates and archived descendants included — and
+  every non-leader session's spend is attributed to the stage attempt running when that
   session was created (the latest attempt started at or before its `createdAt`, the earliest attempt when it was
   created before every attempt, or the lane's latest attempt when it carries no usable creation time), and the
-  leader's spend never lands on a stage run. The gateway computes the rollup from the Usage-counted session histories
+  leader's spend never lands on a stage run. The processed-token total carries the split Usage counts a session's
+  history by — fresh prompt input, cache reads, cache writes and output — on the lane and on each stage run beside its
+  `tokens` total, merged monotonically field by field with any stored ledger figures, so a cached conversation reads as
+  what it processed rather than as new input. The gateway computes the rollup from the Usage-counted session histories
   of the lane's registry tree, reading each history the way Usage reads it (recorded prices, or a whole-session
   `hui.session-cost` report when one exists) and reusing the cached scan counters instead of rereading a finished
   history on every poll, reading only newer entries for a Durable session whose history moved or whose runtime is
@@ -1389,7 +1392,7 @@ starts.
   and state model lives in `src/lib/factory/`, and the diagram itself is a component in `src/components/` that
   `src/views/factory*.ts` renders.
   - **States.** One card per pipeline node, showing its stage label, status mark, summary (or model pill), cost,
-    tokens and `% ctx`. A running card glows blue, a waiting card amber, a failed card red, and a queued card rests
+    processed tokens and `% ctx`. A running card glows blue, a waiting card amber, a failed card red, and a queued card rests
     muted. A lane the gateway reports as not working while its ledger still reads `running` draws at rest: no breathing
     card, no pulsing dot, no sweeping progress fill and no travelling hand-off light, the stage it is at says
     `Nothing is running · last activity 48s ago` in place of `Working on this stage…` — or `Waiting on pull request #12 ·
@@ -1403,7 +1406,10 @@ starts.
     inactivity or waiting line is never hidden by the model pill. A card's `% ctx` is the latest attempt's own
     measured context, the tokens its session held of its model's window, and opens the AffectUI Context Window
     cell-field popover with that report — the used tokens, the window and the rows the runtime estimated, labelled as
-    the chat Context Window card labels them — beside the card's cost breakdown. An attempt whose session reported no
+    the chat Context Window card labels them — beside the card's cost breakdown, which labels the step's spend as
+    processed tokens (`10M processed · 97% cached`) with the rows fresh input, cache read, output and — when any — cache
+    write its session processed. The header labels the lane total as processed tokens too (or `225K processed` with
+    `N% cached`), and its total-cost popover draws the same rows for the lane's leader and every descendant session. An attempt whose session reported no
     context (nothing measured, or no model window) draws no `% ctx` and no popover: the badge is never the attempt's
     token spend over a default window and the popover never a split of our own. A settled attempt keeps the report its
     session measured when it reported done; the running attempt's is projected live from its own session.

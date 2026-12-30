@@ -138,8 +138,16 @@ export type CostSessionRecord = {
   archived?: boolean;
 };
 
-/** One session's cumulative spend as the Usage page counts it: tokens and recorded/reported USD, when priced. */
-export type SessionSpend = { costUsd?: number; tokens?: number };
+/** One session's cumulative spend as the Usage page counts it: processed tokens and their split (fresh input, output,
+ * cache reads and cache writes) and recorded/reported USD, when priced. */
+export type SessionSpend = {
+  costUsd?: number;
+  tokens?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+};
 
 function count(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
@@ -655,14 +663,29 @@ export function sessionSpendOf(scan: UsageScan, sessionId: string): SessionSpend
   const held = scan.sessions.get(sessionId);
   if (!held || held.days.size === 0) return undefined;
   let totalTokens = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
   let cost: number | undefined;
   for (const bucket of held.days.values()) {
     totalTokens += bucket.metrics.totalTokens;
+    inputTokens += bucket.metrics.inputTokens;
+    outputTokens += bucket.metrics.outputTokens;
+    cacheReadTokens += bucket.metrics.cacheReadTokens;
+    cacheWriteTokens += bucket.metrics.cacheWriteTokens;
     if (bucket.metrics.costUsd !== null) cost = (cost ?? 0) + bucket.metrics.costUsd;
   }
   const report = scan.reportedCost.get(sessionId);
   if (report) cost = report.usd;
-  return { tokens: totalTokens, ...(cost !== undefined ? { costUsd: cost } : {}) };
+  return {
+    tokens: totalTokens,
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    ...(cost !== undefined ? { costUsd: cost } : {}),
+  };
 }
 
 const COST_SESSION_EPOCH = "1970-01-01T00:00:00.000Z";

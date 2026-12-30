@@ -33,7 +33,9 @@ import {
   buildAgentLoop,
   buildContextCells,
   formatLoopDuration,
+  formatProcessedTokens,
   formatShortTokens,
+  tokenBreakdownRows,
   type AgentLoopArtifactTile,
   type AgentLoopBack,
   type AgentLoopEdge,
@@ -332,7 +334,8 @@ export class FactoryAgentLoopElement extends HuiElement {
 
   /** Floating AffectUI Context Window cell-field + cost breakdown popover anchored to the hovered `% ctx` pill. It
    * draws only what that attempt reported: the used tokens, its model's window and the rows the runtime estimated,
-   * never a default window or a split of our own. */
+   * never a default window or a split of our own. Its footer labels the attempt's spend as processed tokens and, when
+   * the attempt carries their split, draws the fresh input, cache read, cache write and output rows. */
   #renderContextPopover(step: AgentLoopStep): TemplateResult {
     const used = step.contextUsed ?? 0;
     const limit = step.contextWindow ?? 0;
@@ -342,6 +345,8 @@ export class FactoryAgentLoopElement extends HuiElement {
     const nodeCost = formatUsd(step.costUsd);
     const tokensLabel = formatShortTokens(step.tokens);
     const timeLabel = formatLoopDuration(step.timeMs);
+    const breakdown = step.tokenBreakdown;
+    const processedLabel = formatProcessedTokens(breakdown) || (tokensLabel ? `${tokensLabel} processed` : "");
     const anchor = this.contextAnchor;
     const posStyle = anchor
       ? `left:${Math.round(anchor.left)}px;top:${Math.round(anchor.top)}px;${anchor.above ? "transform:translateY(-100%);" : ""}`
@@ -368,11 +373,20 @@ export class FactoryAgentLoopElement extends HuiElement {
           <span class="factory-cw__part-val">${formatShortTokens(part.tokens)}</span>
         </li>`)}
       </ul>` : nothing}
+      ${breakdown ? html`<div class="factory-cw__tokens" data-testid="factory-al-token-breakdown">
+        <div class="factory-cw__tokens-head">
+          <span>Processed tokens</span>
+          <strong>${formatProcessedTokens(breakdown)}</strong>
+        </div>
+        <dl class="factory-cw__tokens-dl">
+          ${tokenBreakdownRows(breakdown).map((row) => html`<div><dt>${row.label}</dt><dd>${row.value}</dd></div>`)}
+        </dl>
+      </div>` : nothing}
       <footer class="factory-cw__foot">
         <span><strong>${step.label}</strong>${timeLabel ? ` · ${timeLabel}` : ""}</span>
         <span class="factory-cw__cost-pill">
           ${nodeCost ? html`<strong>${nodeCost}</strong>` : nothing}
-          ${tokensLabel ? html`<span>${tokensLabel} tok</span>` : nothing}
+          ${processedLabel ? html`<span>${processedLabel}</span>` : nothing}
         </span>
       </footer>
     </div>`;
@@ -648,7 +662,7 @@ export class FactoryAgentLoopElement extends HuiElement {
     const duration = formatLoopDuration(liveDuration);
     const cost = formatUsd(run.costUsd);
     const tokens = formatShortTokens(run.tokens);
-    const meta = [duration, cost, tokens ? `${tokens} tok` : ""].filter(Boolean).join(" · ");
+    const meta = [duration, cost, tokens ? `${tokens} processed` : ""].filter(Boolean).join(" · ");
     const modelBits = [run.role, run.model ?? run.route].filter(Boolean).join(" · ");
     const manifest = run.manifest;
     const manifestSummary = manifest?.summary?.trim();
@@ -695,7 +709,7 @@ export class FactoryAgentLoopElement extends HuiElement {
             <span>${step.visits} ${step.visits === 1 ? "attempt" : "attempts"}</span>
             ${step.timeMs > 0 ? html` · <span>${formatLoopDuration(step.timeMs)}</span>` : nothing}
             ${costLabel ? html` · <strong>${costLabel}</strong>` : nothing}
-            ${tokensLabel ? html` · <span>${tokensLabel} tokens</span>` : nothing}
+            ${tokensLabel ? html` · <span>${tokensLabel} processed</span>` : nothing}
             ${step.contextPercent !== undefined ? html` · <span>${step.contextPercent}% context</span>` : nothing}
           </p>
         </div>
@@ -854,6 +868,7 @@ export class FactoryAgentLoopElement extends HuiElement {
     const totalTime = formatLoopDuration(model.totalTimeMs);
     const totalTokens = formatShortTokens(model.totalTokens);
     const totalCost = formatUsd(model.totalCostUsd);
+    const totalBreakdown = model.totalTokenBreakdown;
 
     return html`<section class="factory-al ${model.quiet ? "factory-al--quiet" : ""}" data-testid="factory-agent-loop"
       data-orientation=${this.vertical ? "vertical" : "horizontal"} ?data-quiet=${model.quiet}
@@ -873,7 +888,7 @@ export class FactoryAgentLoopElement extends HuiElement {
         <div class="factory-al__head-right">
           <span class="factory-al__stat">Iteration ${model.iteration}</span>
           ${totalTime ? html`<span class="factory-al__stat">${totalTime}</span>` : nothing}
-          ${totalTokens ? html`<span class="factory-al__stat">${totalTokens} tokens</span>` : nothing}
+          ${totalTokens ? html`<span class="factory-al__stat">${totalTokens} processed</span>` : nothing}
           ${totalCost ? html`<span class="factory-al__cost-wrap"
             @mouseenter=${() => { this.hoveredCostHeader = true; }}
             @mouseleave=${() => { this.hoveredCostHeader = false; }}>
@@ -889,6 +904,15 @@ export class FactoryAgentLoopElement extends HuiElement {
                 ${model.subagentCostUsd !== undefined ? html`<div><dt>Workers & subagents</dt><dd>${formatUsd(model.subagentCostUsd)}</dd></div>` : nothing}
                 <div class="factory-al__cost-dl-total"><dt>Total spent</dt><dd>${totalCost}</dd></div>
               </dl>
+              ${totalBreakdown ? html`<div class="factory-al__cost-tokens" data-testid="factory-al-total-token-breakdown">
+                <div class="factory-al__cost-tokens-head">
+                  <span>Processed tokens</span>
+                  <strong>${formatProcessedTokens(totalBreakdown)}</strong>
+                </div>
+                <dl class="factory-al__cost-dl">
+                  ${tokenBreakdownRows(totalBreakdown).map((row) => html`<div><dt>${row.label}</dt><dd>${row.value}</dd></div>`)}
+                </dl>
+              </div>` : nothing}
             </div>` : nothing}
           </span>` : nothing}
           <span class="factory-al__status-pill factory-al__status-pill--${model.statusTone}" role="status">
