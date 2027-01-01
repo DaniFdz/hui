@@ -1,8 +1,8 @@
 /**
  * The Software Factory's pipelines: what a lane runs, in order, and what it is allowed to do when a stage fails.
  *
- * A pipeline is a list of stages, each naming the skill that does the work and optionally the route it runs on, how
- * many times it may loop back, what the Leader hands the node to read, and how wide it may fan out. The built-in
+ * A pipeline is a list of stages, each naming the skill that does the work and optionally the route or the model it
+ * runs on, how many times it may loop back, what the Leader hands the node to read, and how wide it may fan out. The built-in
  * `default-sdlc` always exists; user YAML files in the factory directory override a built-in of the same name, a
  * repository's `.hui/factory.yaml` overrides both, and a group binding or per-run override chooses what one lane
  * actually runs. `arena` and `fanout` are hints for the Leader's judgment, never gates: the state machine does not
@@ -37,6 +37,10 @@ export const MAX_STAGE_READ_PATH = 500;
 
 /** A slug: lowercase letters, digits and single dashes, as pipeline names, routes, worker pools and skills use. */
 const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/u;
+/** `provider/id`, the one shape a model name takes, as `session-route.ts` reads it. */
+const MODEL_ID = /^[^/\s]+\/\S+$/u;
+/** The longest model name a stage may pin. */
+const MAX_STAGE_MODEL = 200;
 /** A stage id is a slug too, so `${stageId}->${targetId}` is a stable budget key. */
 const STAGE_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/u;
 
@@ -50,6 +54,9 @@ export type FactoryStage = {
   route?: string;
   /** Model route names the stage may choose between (an arena or a fallback list). */
   routes?: string[];
+  /** The raw `provider/id` model to run the stage on, when it is pinned to one instead of a route. Never beside
+   * `route` or `routes`: a stage that names a model has no route for its Leader to pass or its Arena to cycle. */
+  model?: string;
   /** The earlier or same stage a failure loops back to. */
   loopTo?: string;
   /** How many loops this stage may spend, 0..10. */
@@ -188,7 +195,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const TOP_LEVEL_KEYS = ["name", "description", "workerPool", "worktree", "stages"] as const;
-const STAGE_KEYS = ["id", "skill", "route", "routes", "loopTo", "maxRetries", "fanout", "arena", "silent", "artifacts", "reads"] as const;
+const STAGE_KEYS = ["id", "skill", "route", "routes", "model", "loopTo", "maxRetries", "fanout", "arena", "silent", "artifacts", "reads"] as const;
 
 /** snake_case on disk, camelCase in memory: the one mapping both directions. */
 const TOP_LEVEL_YAML: Record<string, (typeof TOP_LEVEL_KEYS)[number]> = {
@@ -203,6 +210,7 @@ const STAGE_YAML: Record<string, (typeof STAGE_KEYS)[number]> = {
   skill: "skill",
   route: "route",
   routes: "routes",
+  model: "model",
   loop_to: "loopTo",
   max_retries: "maxRetries",
   fanout: "fanout",
@@ -291,6 +299,17 @@ function validateStage(
     if (routeNames && !routeNames.includes(stage.route)) fail(`${where}.route names unknown route "${stage.route}"`, source);
   }
   if (keys["routes"] !== undefined) stage.routes = routeList(keys["routes"], routeNames, `${where}.routes`, source);
+  if (keys["model"] !== undefined) {
+    if (stage.route !== undefined || stage.routes !== undefined) {
+      fail(`${where}.model cannot be set beside route or routes; name one model or the routes it may run on`, source);
+    }
+    const model = keys["model"];
+    if (typeof model !== "string" || model.trim() === "") fail(`${where}.model must be a provider/id model name`, source);
+    const trimmed = model.trim();
+    if (!MODEL_ID.test(trimmed)) fail(`${where}.model must use provider/id format`, source);
+    if (trimmed.length > MAX_STAGE_MODEL) fail(`${where}.model must be at most ${MAX_STAGE_MODEL} characters`, source);
+    stage.model = trimmed;
+  }
   if (keys["loopTo"] !== undefined) {
     const loopTo = keys["loopTo"];
     if (typeof loopTo !== "string" || loopTo.trim() === "") fail(`${where}.loop_to must be a stage id`, source);
@@ -382,6 +401,7 @@ export function pipelineToYaml(pipeline: FactoryPipeline): string {
     skill: stage.skill,
     ...(stage.route !== undefined ? { route: stage.route } : {}),
     ...(stage.routes !== undefined ? { routes: [...stage.routes] } : {}),
+    ...(stage.model !== undefined ? { model: stage.model } : {}),
     ...(stage.loopTo !== undefined ? { loop_to: stage.loopTo } : {}),
     max_retries: stage.maxRetries,
     ...(stage.fanout !== undefined ? { fanout: stage.fanout } : {}),

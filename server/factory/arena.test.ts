@@ -18,6 +18,7 @@ import {
   arenaBranchLaneId,
   arenaBrief,
   arenaCandidateCount,
+  arenaCandidateModel,
   arenaPreviewHtml,
   arenaRubric,
   arenaScore,
@@ -27,7 +28,8 @@ import {
   escapeHtml,
   promptArenaCandidate,
 } from "./arena.ts";
-import type { ArenaCandidateBrief, ArenaCandidateReport, ArenaCandidateSession, ArenaCriterion, FactoryArenaDeps } from "./arena.ts";
+import type { ArenaCandidateBrief, ArenaCandidateReport, ArenaCandidateSession, ArenaCriterion, ArenaModelRouting, FactoryArenaDeps } from "./arena.ts";
+import type { FactoryStage } from "./pipelines.ts";
 import type { FactoryArenaRequest, FactoryWorktreePort } from "./engine.ts";
 import type { SessionStatus } from "../api/sessions.ts";
 import type { SessionStreamMessage } from "../sessions/live-sessions.ts";
@@ -95,7 +97,21 @@ type SetupOptions = {
   /** Called with every `remove` the Arena asks for, before it answers, so a test can snapshot what is still tracked. */
   onRemove?: (input: { repository: string; path: string; branch: string; force?: boolean }) => void;
   artifactError?: Error;
+  /** The Settings the Arena reads a candidate's model from: the per-node overrides and the routes it knows. */
+  models?: ArenaModelRouting;
 };
+
+/** A lane whose `implement` stage carries the given model fields (`routes`, `route` or `model`). */
+function laneWithStage(stage: Partial<FactoryStage>, fanout?: number): FactoryLane {
+  const base = laneWith({}, fanout);
+  return {
+    ...base,
+    pipeline: {
+      ...base.pipeline,
+      stages: base.pipeline.stages.map((each) => each.id === "implement" ? { ...each, ...stage } : each),
+    },
+  };
+}
 
 async function setup(options: SetupOptions = {}) {
   const lane = options.lane ?? laneWith();
@@ -208,6 +224,7 @@ async function setup(options: SetupOptions = {}) {
     },
     ...(options.rubric !== undefined ? { rubric: options.rubric } : {}),
     ...(options.candidates !== undefined ? { candidates: options.candidates } : {}),
+    ...(options.models !== undefined ? { models: options.models } : {}),
   };
   const arena = createFactoryArena(deps);
   return {
@@ -254,6 +271,122 @@ const splitScores: Record<string, ArenaCandidateReport> = {
   c1: { scores: { correctness: 5, simplicity: 2, evidence: 4, risk: 3 }, diffSize: "+120 −40", openRisk: "Retry storm if the queue backs up.", summary: "Worker retries.", artifactIds: ["artifact-c1"] },
   c2: { scores: { correctness: 2, simplicity: 5, evidence: 4, risk: 3 }, diffSize: "+400 −90", openRisk: "One more hop on every failure.", summary: "Gateway retries." },
 };
+
+test("a candidate's model reads as its route and model, or as no model assigned", () => {
+  assert.equal(arenaCandidateModel({ route: "worker", model: "p/m" }), "route worker → p/m");
+  assert.equal(arenaCandidateModel({ route: "worker" }), "route worker");
+  assert.equal(arenaCandidateModel({ model: "p/m" }), "model p/m");
+  assert.equal(arenaCandidateModel({}), "no model assigned");
+});
+
+test("a stage's `routes` cycle one per candidate, each candidate runs on its route's model and the comparison records both", async () => {
+  const h = await setup({
+    lane: laneWithStage({ routes: ["worker", "reviewer"] }, 3),
+    reports: splitScores,
+    models: {
+      nodeRoutes: () => ({}),
+      route: (name) => name === "worker" ? { model: "p/worker", thinking: "high" } : { model: "p/reviewer" },
+    },
+  });
+  const result = await h.arena.run(request());
+  assert.equal(h.briefs.length, 3, "the fanout hint asked for three candidates");
+  assert.deepEqual(
+    h.briefs.map((each) => [each.candidate.id, each.candidate.route, each.candidate.model, each.candidate.thinking]),
+    [
+      ["c1", "worker", "p/worker", "high"],
+      ["c2", "reviewer", "p/reviewer", undefined],
+      ["c3", "worker", "p/worker", "high"],
+    ],
+    "the stage's routes cycle across candidates, and each takes its route's model and pinned thinking level",
+  );
+  const note = h.artifacts.find((each) => each.kind === "note")!;
+  assert.match(note.content ?? "", /\| candidate \| option \| model \|/u, "the comparison table names each candidate's model");
+  assert.match(note.content ?? "", /route worker → p\/worker/u);
+  assert.match(note.content ?? "", /route reviewer → p\/reviewer/u);
+  assert.equal(result.kind, "split", "c1 and c2 tie on total, the third candidate earns the floor");
+  if (result.kind !== "split") return;
+  const first = result.options!.find((each) => each.id === "a")!;
+  assert.match(first.description ?? "", /\(route worker → p\/worker\)/u, "the option description names the model it ran on");
+  assert.match(first.preview ?? "", /route worker → p\/worker/u);
+  assert.match(first.previewHtml ?? "", /<dt>Model<\/dt><dd>route worker → p\/worker<\/dd>/u, "the proof names the model it ran on");
+  const second = result.options!.find((each) => each.id === "b")!;
+  assert.match(second.previewHtml ?? "", /<dt>Model<\/dt><dd>route reviewer → p\/reviewer<\/dd>/u);
+});
+
+test("a stage with no `routes` runs every candidate on the model its node would launch on, with no distinctness rule", async () => {
+  const routed = await setup({
+    lane: laneWithStage({ route: "worker" }),
+    reports: winnerScores,
+    models: { nodeRoutes: () => ({}), route: (name) => ({ model: `p/${name}` }) },
+  });
+  await routed.arena.run(request());
+  assert.deepEqual(
+    routed.briefs.map((each) => [each.candidate.route, each.candidate.model]),
+    [["worker", "p/worker"], ["worker", "p/worker"]],
+    "both candidates share the stage's route and its model",
+  );
+
+  const overridden = await setup({
+    lane: laneWithStage({ route: "worker" }),
+    reports: winnerScores,
+    models: { nodeRoutes: () => ({ implement: "reviewer" }), route: (name) => ({ model: `p/${name}` }) },
+  });
+  await overridden.arena.run(request());
+  assert.deepEqual(
+    overridden.briefs.map((each) => [each.candidate.route, each.candidate.model]),
+    [["reviewer", "p/reviewer"], ["reviewer", "p/reviewer"]],
+    "the operator's per-node Settings override wins over the stage's route",
+  );
+
+  const pinned = await setup({ lane: laneWithStage({ model: "p/pinned" }), reports: winnerScores });
+  await pinned.arena.run(request());
+  assert.deepEqual(
+    pinned.briefs.map((each) => [each.candidate.route, each.candidate.model]),
+    [[undefined, "p/pinned"], [undefined, "p/pinned"]],
+    "a stage pinned to one model runs every candidate on that model",
+  );
+  assert.equal(pinned.briefs[0]!.candidate.thinking, undefined, "a raw model pins no thinking level");
+
+  const duplicated = await setup({
+    lane: laneWithStage({ routes: ["worker", "worker"] }),
+    reports: winnerScores,
+    models: { nodeRoutes: () => ({}), route: () => ({ model: "p/worker" }) },
+  });
+  await duplicated.arena.run(request());
+  assert.deepEqual(
+    duplicated.briefs.map((each) => [each.candidate.route, each.candidate.model]),
+    [["worker", "p/worker"], ["worker", "p/worker"]],
+    "duplicate routes are no error: the candidates simply share the one model",
+  );
+});
+
+test("a route Settings no longer holds fails the Arena naming the route and cuts no candidate checkout", async () => {
+  const h = await setup({
+    lane: laneWithStage({ routes: ["ghost"] }),
+    reports: winnerScores,
+    models: {
+      nodeRoutes: () => ({}),
+      route: (name) => { throw new Error(`Unknown route: ${name}. Configured routes are worker, reviewer.`); },
+    },
+  });
+  const result = await h.arena.run(request());
+  assert.equal(result.kind, "error");
+  if (result.kind !== "error") return;
+  assert.match(result.message, /Unknown route: ghost/u);
+  assert.equal(h.created.length, 0, "no candidate checkout is cut for a route that cannot resolve");
+  assert.equal(h.removed.length, 0);
+  assert.equal(h.artifacts.length, 0, "nothing is recorded for an Arena that could not assign models");
+});
+
+test("a stage naming a route with no Settings routing configured fails the Arena rather than falling back to primary", async () => {
+  const h = await setup({ lane: laneWithStage({ route: "worker" }), reports: winnerScores });
+  const result = await h.arena.run(request());
+  assert.equal(result.kind, "error");
+  if (result.kind !== "error") return;
+  assert.match(result.message, /route "worker" of stage "implement"/u);
+  assert.equal(h.created.length, 0);
+  assert.equal(h.briefs.length, 0, "no candidate runs on a silent primary fallback");
+});
 
 test("the rubric is three to six gradeable criteria and defaults to four", () => {
   assert.equal(arenaRubric().length, 4);

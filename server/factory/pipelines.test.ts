@@ -177,6 +177,7 @@ test("every snake_case key a stage may set round-trips through YAML", () => {
     "    skill: factory-verify",
     "    loop_to: implement",
     "    max_retries: 9",
+    "    model: anthropic/claude-sonnet-4",
     "    reads:",
     "      - SPEC.md",
     "      - docs/api.md",
@@ -188,8 +189,76 @@ test("every snake_case key a stage may set round-trips through YAML", () => {
   assert.equal(pipeline.worktree, false);
   assert.deepEqual(pipeline.stages[0], { id: "plan", skill: "factory-plan", route: "planner", maxRetries: 3, silent: true, artifacts: ["plan"] });
   assert.deepEqual(pipeline.stages[1], { id: "implement", skill: "factory-implement", routes: ["coder", "backup"], maxRetries: 3, fanout: 4, arena: true });
-  assert.deepEqual(pipeline.stages[2], { id: "verify", skill: "factory-verify", loopTo: "implement", maxRetries: 9, reads: ["SPEC.md", "docs/api.md"] });
+  assert.deepEqual(pipeline.stages[2], { id: "verify", skill: "factory-verify", loopTo: "implement", maxRetries: 9, model: "anthropic/claude-sonnet-4", reads: ["SPEC.md", "docs/api.md"] });
   assert.deepEqual(parsePipelineYaml(pipelineToYaml(pipeline), { source: "full.yaml", routeNames: ["planner", "coder", "backup"] }), pipeline);
+  assert.match(pipelineToYaml(pipeline), /^    model: anthropic\/claude-sonnet-4$/mu, "the model is written back as `model:`");
+});
+
+test("a stage's `model:` takes a provider/id model and refuses a bad one, naming the file and the field", () => {
+  const withModel = (model: string): string => [
+    "name: pinned",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    `    model: ${model}`,
+    "",
+  ].join("\n");
+  const parsed = parsePipelineYaml(withModel("openai/gpt-5"), { source: "pinned.yaml" });
+  assert.equal(parsed.stages[0]!.model, "openai/gpt-5");
+  assert.equal(parsed.stages[0]!.route, undefined, "a model-pinned stage names no route");
+  // A model name is a raw `provider/id`, never one of Settings' route names, so the route vocabulary does not apply.
+  assert.equal(
+    parsePipelineYaml(withModel("openai/gpt-5"), { source: "pinned.yaml", routeNames: ["planner"] }).stages[0]!.model,
+    "openai/gpt-5",
+    "a model is not checked against the configured route names",
+  );
+  assert.throws(
+    () => parsePipelineYaml(withModel("opus"), { source: "/tmp/pinned.yaml" }),
+    (error: unknown) => error instanceof PipelineValidationError
+      && error.message.includes("/tmp/pinned.yaml")
+      && /stages\[0\]\.model must use provider\/id format/u.test(error.message),
+  );
+  assert.throws(
+    () => parsePipelineYaml(withModel("\"\""), { source: "/tmp/pinned.yaml" }),
+    /stages\[0\]\.model must be a provider\/id model name/u,
+  );
+  assert.throws(
+    () => parsePipelineYaml(withModel("provider with space/model"), { source: "/tmp/pinned.yaml" }),
+    /stages\[0\]\.model must use provider\/id format/u,
+  );
+});
+
+test("a stage may name a route or a model, never both", () => {
+  const besideRoute = [
+    "name: both",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "    route: worker",
+    "    model: openai/gpt-5",
+    "",
+  ].join("\n");
+  assert.throws(
+    () => parsePipelineYaml(besideRoute, { source: "/tmp/both.yaml", routeNames: ["worker"] }),
+    (error: unknown) => error instanceof PipelineValidationError
+      && error.message.includes("/tmp/both.yaml")
+      && /stages\[0\]\.model cannot be set beside route or routes/u.test(error.message),
+  );
+  const besideRoutes = [
+    "name: both",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "    routes: [worker, reviewer]",
+    "    model: openai/gpt-5",
+    "",
+  ].join("\n");
+  assert.throws(
+    () => parsePipelineYaml(besideRoutes, { source: "/tmp/both.yaml", routeNames: ["worker", "reviewer"] }),
+    (error: unknown) => error instanceof PipelineValidationError
+      && error.message.includes("/tmp/both.yaml")
+      && /stages\[0\]\.model cannot be set beside route or routes/u.test(error.message),
+  );
 });
 
 test("a stage's reads list the paths its node is handed, and a bad one names the file", () => {

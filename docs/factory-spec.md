@@ -140,17 +140,25 @@ lane's leader model owns only what needs a model.
   is not a lowercase slug; an empty `description` or one over 500 characters; a `loop_to` naming a stage that is
   neither earlier in the file nor the stage itself; a `max_retries` that is not an integer 0..10 (default 3 — a
   `loop_to` needs none of its own); a `fanout` that is not an integer 1..16; a `route` or `routes` entry that
-  `Settings["models"]["routes"]` does not hold, when the settings are known; `worktree`, `silent` or `arena` that is
+  `Settings["models"]["routes"]` does not hold, when the settings are known; a `model` that is not a non-empty
+  `provider/id` string of at most 200 characters; a stage that names `model` beside `route` or `routes`; `worktree`,
+  `silent` or `arena` that is
   not true or false; an `artifacts` entry that is not a non-empty string of at most 100 characters; more than 64
   `reads` paths, or a path that is not a non-empty string of at most 500 characters. **A stage with no `route` is
   legal**: the pipeline file is accepted and the lane leader lets the node inherit the leader's own model, the way
-  `sessions_spawn` does for an omitted route. `arena` and `fanout` are hints, never gates: no value of either
+  `sessions_spawn` does for an omitted route; a stage pinned to a `model:` instead runs on that model. `arena` and
+  `fanout` are hints, never gates: no value of either
   refuses a pipeline or an advance. **A stage whose `skill` resolves to nothing refuses the launch before a lane
   exists**: after resolving the pipeline and before any worker is selected, worktree cut, spec written or lane
   recorded, the engine resolves every stage's skill through the node-skill layers; any missing skill throws
   `PipelineValidationError` (400 `pipeline-invalid`) naming the pipeline file (or the built-in/override label),
   `stages[i].skill`, the stage id and skill of every missing stage in one message, and no lane, worktree or leader
-  conversation is created. A skill that disappears after launch still falls back to the missing-skill placeholder
+  conversation is created. **A stage pinned to a `model:` the model catalog does not hold refuses the launch the
+  same way**: at that same point the engine checks each stage's `model:` against the PI model catalog and throws
+  `PipelineValidationError` naming the pipeline source, `stages[i].model` and the stage id, before any lane,
+  worktree or leader exists; a stage that names no model never reads the catalog, and an empty or unavailable
+  catalog blocks nothing, matching `sessions_spawn`'s own model check. A skill that disappears after launch still
+  falls back to the missing-skill placeholder
   when a later brief is composed, without failing the committed transition.
 - **Ordered transitions.** Only the lane's current stage may complete, and only forward to the next node or
   back along its own `loop_to` arc. Any other transition is refused (`verdict_not_allowed`), so a confused
@@ -288,11 +296,14 @@ reads another lane's context.
   lane back), the repository's project memory notes (the newest few, clipped, labelled as notes from earlier lanes
   and not instructions) and the open follow-ups the operator assigned to this lane (at most eight), each section
   omitted when it has nothing to say. The attempt also records the route it runs on and the model it ran on
-  (`stageRuns[].model`): the model its route names, else the model the lane's leader conversation runs on, else
-  `Settings["models"]["primary"]`. A custom node gets the identical brief shape: its `SKILL.md` is its behaviour and the YAML is its
+  (`stageRuns[].model`): the model the stage pins with `model:`, else the model its route names, else the model the
+  lane's leader conversation runs on, else
+  `Settings["models"]["primary"]`. A stage pinned to a `model:` prints `Model: <provider/id>` in place of the brief's
+  `Route:` line. A custom node gets the identical brief shape: its `SKILL.md` is its behaviour and the YAML is its
   wiring. Each delivered message wraps that brief in a short leader-directed directive (`composeLeaderBrief`,
   `server/factory/leader.ts`): this conversation is the lane's Lane Leader and not the node, so it spawns a fresh
-  subagent with `sessions_spawn` on the node's route (or with `route` omitted, so the subagent inherits the
+  subagent with `sessions_spawn` on the node's route, or with `model: "<provider/id>"` for a stage pinned to a model
+  (or with `route` omitted, so the subagent inherits the
   leader's own model, when neither the pipeline nor the operator's per-node override names one) and hands it the
   node brief verbatim as its prompt — handing that same brief to the lane's worker conversation instead for
   `verify`, the one stage the worker runs on the leader's word. The leader ends its turn instead of holding it:
@@ -459,6 +470,7 @@ the gateway reads; `plan`, `implement` and `pr` use the default budget of 3.
 | `skill` | yes | The node's playbook folder under `skills/` *(new; PR 2)* — `skills/<skill>/SKILL.md`, e.g. `skills/factory-plan/SKILL.md`; the leader reads its `SKILL.md` body into the node's brief |
 | `route` | no | The one route the node's subagent runs on: a route name from `Settings["models"]["routes"]`. A stage that names none inherits the leader's own model, the way `sessions_spawn` does for an omitted route |
 | `routes` | no | A non-empty list of route names the stage may choose between (an arena or a fallback list) |
+| `model` | no | The raw `provider/id` model the node's subagent runs on, for a stage pinned to a model instead of a route; never beside `route` or `routes`. The leader spawns the node with `sessions_spawn`'s `model` argument, and the attempt records it. A `model` the PI model catalog does not hold refuses the launch before a lane exists; an empty or unavailable catalog blocks nothing |
 | `loop_to` | no | The earlier node (or the node itself) a failed attempt returns to |
 | `max_retries` | no | How many times the arc may be taken, `0`..`10`; `3` when absent |
 | `artifacts` | no | The artifact kinds the node is expected to produce (`spec`, `diff`, `log`, `screenshot`, `note`, `pr`). They name the outputs the brief asks for and the manifest reports; they are **not** an advance gate |
@@ -639,8 +651,8 @@ mirror writes the same root on the worker, and the `hui doctor` check (`cli/doct
   and screenshots in the lane's artifacts, and a skipped check is recorded as `skipped`, never as green.
 - **`review` is a separate worker the leader drives and scopes**, for example a diff against the lane's base.
   It blocks only on defects, regressions, security, spec misses and `AGENTS.md` violations; everything else is
-  a nit the leader may promote to a follow-up or a PR note. There is no model-family rule: the node's route is
-  the YAML's `route:`, which Factory settings override for that node.
+  a nit the leader may promote to a follow-up or a PR note. There is no model-family rule: the node runs on the
+  YAML's `route:` or its pinned `model:`, and the operator's per-node Factory settings override either for that node.
 - **`pr` opens a draft, always.** The operator decides ready-for-review and merge, and their approval is the card's approving option, which names the GitHub action the gateway runs on that draft (`mark-ready` or `merge` — see *A card's answer can do the GitHub step*). Every pass creates or
   updates the description from the repo's pull request template plus Factory's evidence — what changed, why,
   which checks ran — and attaches the screenshots with `gh pr edit --attach`, which appends the attachment to
@@ -766,6 +778,15 @@ reasons.
   itself** — there is no cross-judge spawn. Each candidate's work is committed in its own checkout before the
   comparison runs, so uncommitted work is never lost, and the winning diff must change the lane's checkout (an
   empty winner is an error, not a recorded win).
+  - **Each candidate runs on the model its stage configures.** Candidate `i` takes the stage's `routes`
+    round-robin (`routes[i % routes.length]`), else the model the stage's node would launch on: the operator's
+    per-node Settings override, the stage's `route:`, or the model the stage pins with `model:`. A route is
+    resolved to its model and pinned thinking level from `Settings["models"]["routes"]`, and the candidate's
+    session starts on both. Nothing enforces distinctness or a model family: duplicate routes, or a single model,
+    mean every candidate runs on that model. A route `Settings["models"]["routes"]` no longer holds is an Arena
+    error naming the route (falling back to the tier-3 card), never a silent run on the primary model, and it is
+    caught before any candidate checkout is cut. Each candidate's route and model are recorded in the comparison
+    artifact's table and proof lines and in each split option's description, preview and `previewHtml`.
   - **A failed candidate run is retried in a fresh checkout.** Any failed run — a provider or transport error, no
     reply or a runtime exit — discards that candidate's checkout, cuts a fresh one from the same base commit for
     the same candidate and retries it, at most twice (three attempts in all); a timeout rejects as
@@ -1170,10 +1191,11 @@ pools:
   a native `title=`, booleans through the shared switch (`renderSettingsSwitch` over `renderSettingsToggle`),
   and no hand-written `.settings-*` class.
 - **Node routes are set in that same Settings → Factory section.** `factory.nodeRoutes` maps a node id to the route
-  its attempts run on (`resolveNodeRoute` in `server/factory/leader.ts`), overriding the pipeline YAML's `route:` for
+  its attempts run on (`resolveNodeRoute` in `server/factory/leader.ts`), overriding the pipeline YAML's `route:` (and
+  its pinned `model:`) for
   that node — `plan`, `implement`, `verify`, `review`, `pr`, `shepherd`, and any custom node the installed pipelines
   declare — so the operator moves a node to another route without editing a YAML file. A node with neither an
-  override nor a `route:` in its pipeline inherits the lane leader's own model.
+  override nor a `route:` or `model:` in its pipeline inherits the lane leader's own model.
 
 ### How the pool picks a worker
 
@@ -1496,7 +1518,7 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 
 | Path | Owns | PR |
 |---|---|---|
-| `server/factory/pipelines.ts` | The built-in `default-sdlc` pipeline — its six stages with `plan: planner`, `implement: worker`, `verify: verifier`, `review: reviewer`, `pr: worker` and `shepherd: reviewer`, `silent: true` on `plan` and the loop budgets `verify` 3, `review` 2 and `shepherd` 3 (all looping back to `implement`) — the previous built-in snapshot and its exact comparison/upgrade (`isLegacyBuiltinPipeline`, `upgradeLegacyBuiltinPipeline`), and no other bundled pipeline, never a loose YAML file in `skills/`, which holds only `<name>/SKILL.md` folders; the snake_case `yaml`-backed parser, strict validation, layered resolution (built-in, user files under `pipelines/`, a repository's `.hui/factory.yaml`), group and per-run overrides, and `pipelineToYaml` | 2 |
+| `server/factory/pipelines.ts` | The built-in `default-sdlc` pipeline — its six stages with `plan: planner`, `implement: worker`, `verify: verifier`, `review: reviewer`, `pr: worker` and `shepherd: reviewer`, `silent: true` on `plan` and the loop budgets `verify` 3, `review` 2 and `shepherd` 3 (all looping back to `implement`) — the previous built-in snapshot and its exact comparison/upgrade (`isLegacyBuiltinPipeline`, `upgradeLegacyBuiltinPipeline`), and no other bundled pipeline, never a loose YAML file in `skills/`, which holds only `<name>/SKILL.md` folders; the snake_case `yaml`-backed parser, strict validation (including a stage's pinned `model:` and its exclusion of `route`/`routes`), layered resolution (built-in, user files under `pipelines/`, a repository's `.hui/factory.yaml`), group and per-run overrides, and `pipelineToYaml` | 2 |
 | `server/factory/manifest.ts` | The node `state.yaml` parser and the validator for the `NodeStateManifest` schema: strict keys, strict types, every field bounded and the total text cap, which the advance gate reads | 2 |
 | `server/factory/context.ts` | What a stage attempt's own session reported about its context window: the mapping from a runtime's `RuntimeUsage` to the `contextUsed`/`contextWindow`/`contextParts` a stage run keeps (bounded, HUI's labels, nothing derived from token spend or a default window), and the one join that hands a lane's live sessions to its running attempts, shared by the Agent Crew and the lane's live projection | 2 |
 | `server/factory/state-machine.ts` | The pure lane transitions: stage runs, loop budgets, escalations, decisions and answers, withdrawing stale GitHub-action cards (`supersedePullRequestCards`, `decision.dismissed`), artifacts, the Leader's verdict ledger, follow-ups, drafts, group bindings, the aggregated `stageVisits`/`stageTimeMs`/`transitions` a detail view draws, every cap, and the events each transition emits | 2 |
@@ -1504,9 +1526,9 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | `server/factory/worker-pools.ts` | `workers.yaml`: pool validation, the implicit `default` pool a missing file reads as, the deterministic strategies, the utility-model path, the fallback chain, and the `{ pool, worker, strategy, reason, candidates, fallbackUsed }` selection record | 2 |
 | `server/factory/guard-store.ts` | `guard.json`, the settle guard's own store beside the ledger: atomic serialized writes of per-session episodes, per-attempt node worker engagements, persisted terminal signals and their deliveries, quiet-stretch markers and safety-net baselines, pruned on every write | 2 |
 | `server/factory/settle-guard.ts` | The event-driven settle guard and safety net: `FACTORY_IDLE_BUDGET_MS` (15 minutes) and `FACTORY_SAFETY_NET_MS` (2 hours) swept every 5 minutes, a quiet running worker waking its Lane Leader once with its last tool call, a quiet leader's one stop-and-nudge per stage attempt (naming the stopped command, or the report the worker already wrote) and then one deduped Tier-3 `Lane stalled` card, the 2-hour nudge-then-card fallback, assignment-scoped terminals (one signal per report; a stale stage or attempt wakes nobody), stopped and cancelled run ends, `verify` worker reuse, tree-wide liveness including queued subagents and active watchers, and startup reconciliation | 2 |
-| `server/factory/engine.ts` | The hybrid execution engine: pipeline, pool, worker and checkout resolution (the request's `cwd`, then the group's `factory.cwd`, then the group's `cwd`), upgrading lanes still in hand from the previous built-in pipeline at start, the Lane Leader conversation, entering a stage with its brief (including the existing pull request URL for a repeated `pr` pass), the four validated tool handlers, the commit at each settle, recovery from the ledger (including sweeping the worktree inventory once per engine lifecycle for leftover `factory-arena/` candidate checkouts tied to a lane in the ledger) and arming the settle guard's sweep and reconciliation, the operator's pause, resume, steer and takeover, and the guarded close with the archive of the lane's leader conversation | 2 |
-| `server/factory/leader.ts` | The Lane Leader's prompt and prompt sections, the staff pack's `delegate` and `verify` playbooks, each node attempt's brief (including the `Existing pull request:` line a repeated `pr` pass carries), the layered node-skill reader (`FACTORY_DIR/pipelines/skills/`, the repository's `.hui/factory/skills/`, the bundled `skills/`), the per-node route override (`resolveNodeRoute`) and the refusal vocabulary of the validated tools | 2 |
-| `server/factory/arena.ts` | Tier 2: the gateway's candidate checkouts off the lane's `HEAD`, retrying a failed candidate in a fresh checkout from the same base at most twice (never a timeout, and re-reading the lane before every retry), waiting for a candidate conversation to settle and committing each finished candidate's work, the hidden rubric, comparing only finished candidates with the failed candidates named in the reason (a sole finished candidate lands as the winner), the proof a split card carries, and removing the candidate checkouts when it settles | 2 |
+| `server/factory/engine.ts` | The hybrid execution engine: pipeline, pool, worker and checkout resolution (the request's `cwd`, then the group's `factory.cwd`, then the group's `cwd`), the pre-lane refusals of an unresolvable node skill and of a stage `model:` the PI model catalog does not hold, upgrading lanes still in hand from the previous built-in pipeline at start, the Lane Leader conversation, entering a stage with its brief (including the existing pull request URL for a repeated `pr` pass and a model-pinned stage's `Model:` line), the four validated tool handlers, the commit at each settle, recovery from the ledger (including sweeping the worktree inventory once per engine lifecycle for leftover `factory-arena/` candidate checkouts tied to a lane in the ledger) and arming the settle guard's sweep and reconciliation, the operator's pause, resume, steer and takeover, and the guarded close with the archive of the lane's leader conversation | 2 |
+| `server/factory/leader.ts` | The Lane Leader's prompt and prompt sections, the staff pack's `delegate` and `verify` playbooks, each node attempt's brief (including the `Existing pull request:` line a repeated `pr` pass carries and the `Model:` line a model-pinned stage prints), the layered node-skill reader (`FACTORY_DIR/pipelines/skills/`, the repository's `.hui/factory/skills/`, the bundled `skills/`), the per-node route override (`resolveNodeRoute`) and pinned model (`resolveNodeModel`), and the refusal vocabulary of the validated tools | 2 |
+| `server/factory/arena.ts` | Tier 2: the gateway's candidate checkouts off the lane's `HEAD`, each candidate's model assigned from its stage's `routes`, `route` or `model:` (and the route's model resolved from Settings), retrying a failed candidate in a fresh checkout from the same base at most twice (never a timeout, and re-reading the lane before every retry), waiting for a candidate conversation to settle and committing each finished candidate's work, the hidden rubric, comparing only finished candidates with the failed candidates named in the reason (a sole finished candidate lands as the winner), the proof a split card carries (each candidate's route and model included), and removing the candidate checkouts when it settles | 2 |
 | `server/factory/shepherd.ts` | The `shepherd` glue: the generated `/bin/sh` poll command (exit 0 merges, exit 1 closes, exit 3 reports a one-line change needing attention after a fresh readable baseline, or on the first readable poll with `reportInitial`, an unreadable answer never ends it), one detached HUI watcher per pull request re-armed when found dead, re-armed after one change wake, and replaced when recorded with an older command or when a non-running current watcher switches variant, dismissing it when the lane ends, and what a merge or a close does to the lane | 2 |
 | `server/factory/github-actions.ts` | The GitHub writes an answered card's option can name: the lane's pull request from its `pr` artifact, `gh pr ready` and `gh pr merge --squash --delete-branch` through an argument array, and what GitHub reports after the write | 2 |
 | `server/factory/pull-request-url.ts` | The one https GitHub pull request URL shape the Factory accepts — the shepherd watcher's and the GitHub writes' — the `owner/repo#number` label a card or lane note shows for one, and the shepherd purpose prefix | 2 |

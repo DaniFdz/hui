@@ -3860,12 +3860,15 @@ operator deciding only what a human must decide.
   subagent's escalation bubbles to it; the gateway validates graph legality and the manifest schema and never
   overrules the leader's judgement.
 - **An agent-only YAML pipeline.** The YAML is the only node wiring: ordered stages with `loop_to` failure arcs
-  and `max_retries`, and `arena`/`fanout` as hints rather than gates; every node is an agent, so shell checks,
+  and `max_retries`, a stage's `route`/`routes` or a raw `model: provider/id` to pin the model its node runs on,
+  and `arena`/`fanout` as hints rather than gates; every node is an agent, so shell checks,
   tests and pull-request watching live in the node's own `SKILL.md`, and every node writes a `report.md` and a
   `state.yaml` manifest. Pipelines layer globally under `~/.hui/factory/pipelines/` and per repo in
   `.hui/factory.yaml`, with a built-in `default-sdlc` whose `plan` picks a bundled `factory-plan` runbook.
 - **Escalation in three tiers.** Auto-decide what is reversible inside the lane; let the leader open an Arena
-  on a design fork and compare the candidates itself, proceeding on a clear winner; always raise a human
+  on a design fork and compare the candidates itself, each candidate on the model the stage's `routes`,
+  `route` or `model:` configures (no distinctness or model-family rule), with the route and model recorded with the
+  comparison, proceeding on a clear winner; always raise a human
   decision for anything irreversible, any security or auth boundary, a spec contradiction, a stall, a spent
   loop budget, a tier-2 split and any merge.
 - **A zero-context Decision Inbox card.** Each card carries its project, lane, stage and loop count, a two-line

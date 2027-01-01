@@ -97,6 +97,14 @@ const readModelCatalog = createModelCatalogReader(() =>
 
 export function invalidateModelCatalog() { readModelCatalog.invalidate(); }
 
+/** The `provider/id` models PI's own catalog holds, for a caller that checks one configured model before it runs: the
+ * Software Factory's launch check of a pipeline stage that pins a `model:`, which refuses an unknown id the same way
+ * `sessions_spawn` does. An unavailable catalog answers empty, which blocks nothing. */
+export async function readAvailableModels(): Promise<string[]> {
+  const result = await readModelCatalog().catch(() => ({ catalog: [] as readonly CatalogEntry[] }));
+  return result.catalog.map((entry) => `${entry.provider}/${entry.id}`);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
