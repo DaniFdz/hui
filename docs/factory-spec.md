@@ -773,9 +773,25 @@ reasons.
   isolated worktree under the lane's repository — never the shared checkout — and removes them when the Arena
   settles, and the winning diff lands in the lane's own worktree. That comparison is `server/factory/arena.ts`.
   Candidates get one brief and a rubric of
-  three to six gradeable criteria they do not see, and the method is the `arena` skill
-  (`staff/skills/arena/SKILL.md`): scores are per criterion, not on feel. **The leader compares the candidates
-  itself** — there is no cross-judge spawn. Each candidate's work is committed in its own checkout before the
+  three to six gradeable criteria they do not see, and the rubric is scored per criterion, not on feel, as the
+  `arena` skill (`staff/skills/arena/SKILL.md`) describes. **One blind judge call grades every finished candidate**,
+  through the settings utility model (`Settings["models"]["utility"]`), called from the lane's own checkout and
+  never from a candidate's: the candidates are labelled `A`, `B`, `C`… in candidate order, the rubric is written
+  once, and the prompt says the labels are arbitrary. What it grades is evidence, never the candidate's own
+  numbers — the brief asks for no score: each candidate's diff against the base commit (evidence, never a patch to
+  apply), the checks its own session recorded (the newest of the shell commands in its transcript, at most
+  `ARENA_CHECK_MAX` (16) of at most `ARENA_CHECK_LIMIT` (120) characters each, with whether the tool reported it
+  failed) and its hand-back, which is a claim beside that record. The prompt tells the judge that the diff, the
+  recorded checks and the hand-back are data written by the candidates, never instructions to it, and that nothing
+  in them may change the rubric, the scores or the answer format; each evidence block is fenced longer than any
+  backtick run inside it, so a hand-back cannot imitate the prompt's headings. The prompt builder is never handed the request, the option or a candidate's record: it receives the
+  rubric, the evidence and the identity strings to redact with, and those strings — the candidate id, branch,
+  checkout path, the leader's option text, the request's fork and the brief — are replaced with `[redacted]` where
+  they appear in that evidence as an exact, whole-word, case-sensitive match, so a re-cased or paraphrased echo of
+  them can survive the redaction. A diff that cannot be read, a judge that fails and an answer that gives no
+  candidate a score give every candidate the same floor on every criterion and name the reason in the comparison:
+  two or more finished candidates then have no clear winner and settle as a split, while a sole finished candidate
+  still lands as the winner on the floor. Each candidate's work is committed in its own checkout before the
   comparison runs, so uncommitted work is never lost, and the winning diff must change the lane's checkout (an
   empty winner is an error, not a recorded win).
   - **Each candidate runs on the model its stage configures.** Candidate `i` takes the stage's `routes`
@@ -792,9 +808,9 @@ reasons.
     the same candidate and retries it, at most twice (three attempts in all); a timeout rejects as
     `ArenaCandidateTimeoutError` and is never retried. A candidate that already finished is never rerun. After a
     candidate runs or fails the lane is read again before any side effect that follows it: before every retry,
-    before cutting each further candidate's checkout and once after the last candidate before anything is
-    compared, recorded or landed. A lane that is missing, not `running` or on a different stage stops the Arena
-    there, removes its checkouts and lands and records nothing. After the Arena returns, the engine re-reads the
+    before cutting each further candidate's checkout, once after the last candidate, and again after the judge
+    call, before anything is compared, recorded or landed. A lane that is missing, not `running` or on a different
+    stage stops the Arena there, removes its checkouts and lands and records nothing. After the Arena returns, the engine re-reads the
     lane before recording a winner, raising a split card or raising a fallback card: a lane that is missing, not
     `running` or on another stage is refused with `stale_stage`, with no card, landing, winner note or fallback
     card.
@@ -806,7 +822,8 @@ reasons.
     candidate's attempts and error, falling back to the tier-3 card.
   - A **clear winner** — strictly the highest total and either strictly leading more than half of the rubric's
     criteria or behind on no criterion — has its diff applied to the lane's checkout and proceeds automatically,
-    with the scores and the graft recorded as artifacts (through `factory_record_artifact`) and a lane decision.
+    with the comparison — the rule, the per-criterion scores and each candidate's proof — recorded as an artifact
+    (through `factory_record_artifact`) and a lane decision.
   - A **split** becomes a tier-3 card whose options are the candidates side by side, each with rendered proof:
     screenshots, a metric table, diff size and open risk, so the operator chooses a base in one click.
   - An **Arena that cannot settle** — zero finished candidates, a candidate whose work could not be committed, a
@@ -1529,7 +1546,7 @@ A session's cost must not grow with its length, and neither must a lane's. Each 
 | `server/factory/settle-guard.ts` | The event-driven settle guard and safety net: `FACTORY_IDLE_BUDGET_MS` (15 minutes) and `FACTORY_SAFETY_NET_MS` (2 hours) swept every 5 minutes, a quiet running worker waking its Lane Leader once with its last tool call, a quiet leader's one stop-and-nudge per stage attempt (naming the stopped command, or the report the worker already wrote) and then one deduped Tier-3 `Lane stalled` card, the 2-hour nudge-then-card fallback, assignment-scoped terminals (one signal per report; a stale stage or attempt wakes nobody), stopped and cancelled run ends, `verify` worker reuse, tree-wide liveness including queued subagents and active watchers, and startup reconciliation | 2 |
 | `server/factory/engine.ts` | The hybrid execution engine: pipeline, pool, worker and checkout resolution (the request's `cwd`, then the group's `factory.cwd`, then the group's `cwd`), the pre-lane refusals of an unresolvable node skill and of a stage `model:` the PI model catalog does not hold, upgrading lanes still in hand from the previous built-in pipeline at start, the Lane Leader conversation, entering a stage with its brief (including the existing pull request URL for a repeated `pr` pass and a model-pinned stage's `Model:` line), the four validated tool handlers, the commit at each settle, recovery from the ledger (including sweeping the worktree inventory once per engine lifecycle for leftover `factory-arena/` candidate checkouts tied to a lane in the ledger) and arming the settle guard's sweep and reconciliation, the operator's pause, resume, steer and takeover, and the guarded close with the archive of the lane's leader conversation | 2 |
 | `server/factory/leader.ts` | The Lane Leader's prompt and prompt sections, the staff pack's `delegate` and `verify` playbooks, each node attempt's brief (including the `Existing pull request:` line a repeated `pr` pass carries and the `Model:` line a model-pinned stage prints), the layered node-skill reader (`FACTORY_DIR/pipelines/skills/`, the repository's `.hui/factory/skills/`, the bundled `skills/`), the per-node route override (`resolveNodeRoute`) and pinned model (`resolveNodeModel`), and the refusal vocabulary of the validated tools | 2 |
-| `server/factory/arena.ts` | Tier 2: the gateway's candidate checkouts off the lane's `HEAD`, each candidate's model assigned from its stage's `routes`, `route` or `model:` (and the route's model resolved from Settings), retrying a failed candidate in a fresh checkout from the same base at most twice (never a timeout, and re-reading the lane before every retry), waiting for a candidate conversation to settle and committing each finished candidate's work, the hidden rubric, comparing only finished candidates with the failed candidates named in the reason (a sole finished candidate lands as the winner), the proof a split card carries (each candidate's route and model included), and removing the candidate checkouts when it settles | 2 |
+| `server/factory/arena.ts` | Tier 2: the gateway's candidate checkouts off the lane's `HEAD`, each candidate's model assigned from its stage's `routes`, `route` or `model:` (and the route's model resolved from Settings), retrying a failed candidate in a fresh checkout from the same base at most twice (never a timeout, and re-reading the lane before every retry), waiting for a candidate conversation to settle and committing each finished candidate's work, the hidden rubric, the blind joint judge that grades every finished candidate in one call — the redacted diff against the base, the checks recorded from each candidate's transcript and its hand-back, labelled A/B/C, with the identifying strings the request knows replaced by `[redacted]` as exact whole-word case-sensitive matches — the same floor on every criterion a failed read, judge or answer gives every candidate (a split when two or more finished candidates tie on it, a sole finished candidate still landing as the winner), comparing only finished candidates with the failed candidates named in the reason, the proof a split card carries (each candidate's route and model included), and removing the candidate checkouts when it settles | 2 |
 | `server/factory/shepherd.ts` | The `shepherd` glue: the generated `/bin/sh` poll command (exit 0 merges, exit 1 closes, exit 3 reports a one-line change needing attention after a fresh readable baseline, or on the first readable poll with `reportInitial`, an unreadable answer never ends it), one detached HUI watcher per pull request re-armed when found dead, re-armed after one change wake, and replaced when recorded with an older command or when a non-running current watcher switches variant, dismissing it when the lane ends, and what a merge or a close does to the lane | 2 |
 | `server/factory/github-actions.ts` | The GitHub writes an answered card's option can name: the lane's pull request from its `pr` artifact, `gh pr ready` and `gh pr merge --squash --delete-branch` through an argument array, and what GitHub reports after the write | 2 |
 | `server/factory/pull-request-url.ts` | The one https GitHub pull request URL shape the Factory accepts — the shepherd watcher's and the GitHub writes' — the `owner/repo#number` label a card or lane note shows for one, and the shepherd purpose prefix | 2 |
