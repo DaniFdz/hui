@@ -3,19 +3,18 @@ import { Type, type Static } from "typebox";
 import { UsageTotals } from "./diagnostics.ts";
 
 export const VoiceLanguage = Type.Enum([
-  "en", "zh", "de", "es", "ru", "ko", "fr", "ja", "pt", "tr", "pl", "ca", "nl", "ar", "sv", "it", "id", "hi", "fi",
-  "vi", "he", "uk", "el", "ms", "cs", "ro", "da", "hu", "ta", "no", "th", "ur", "hr", "bg", "lt", "la", "mi", "ml",
-  "cy", "sk", "te", "fa", "lv", "bn", "sr", "az", "sl", "kn", "et", "mk", "br", "eu", "is", "hy", "ne", "mn", "bs",
-  "kk", "sq", "sw", "gl", "mr", "pa", "si", "km", "sn", "yo", "so", "af", "oc", "ka", "be", "tg", "sd", "gu", "am",
-  "yi", "lo", "uz", "fo", "ht", "ps", "tk", "nn", "mt", "sa", "lb", "my", "bo", "tl", "mg", "as", "tt", "haw", "ln",
-  "ha", "ba", "jw", "su", "yue"
+  "en", "ar", "bg", "cs", "da", "de", "el", "es", "et", "fi", "fr", "hi", "hr", "hu", "id", "it", "ja", "ko", "lt", "lv",
+  "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "tr", "uk", "vi",
 ] as const, { $id: "VoiceLanguage" });
 export type VoiceLanguage = Static<typeof VoiceLanguage>;
 
-export const GptLiveVoice = Type.Enum(["cove", "arbor", "breeze", "ember", "juniper", "maple", "sol", "spruce", "vale"] as const, { $id: "GptLiveVoice" });
-export type GptLiveVoice = Static<typeof GptLiveVoice>;
+export const SupertonicVoice = Type.Enum([
+  "supertonic-F1", "supertonic-F2", "supertonic-F3", "supertonic-F4", "supertonic-F5",
+  "supertonic-M1", "supertonic-M2", "supertonic-M3", "supertonic-M4", "supertonic-M5",
+] as const, { $id: "SupertonicVoice" });
+export type SupertonicVoice = Static<typeof SupertonicVoice>;
 
-export const BotVoice = Type.Object({ language: Type.Optional(VoiceLanguage), live: Type.Optional(GptLiveVoice) }, { $id: "BotVoice" });
+export const BotVoice = Type.Object({ language: Type.Optional(VoiceLanguage), live: Type.Optional(SupertonicVoice) }, { $id: "BotVoice" });
 export type BotVoice = Static<typeof BotVoice>;
 
 export const BotTagging = Type.Enum(["anyone", "mention", "nobody"] as const, { $id: "BotTagging" });
@@ -138,7 +137,7 @@ export const BotAvatarPatch = Type.Object({
 export type BotAvatarPatch = Static<typeof BotAvatarPatch>;
 
 export const BotVoicePatch = Type.Object({
-  language: Type.Optional(Type.Union([VoiceLanguage, Type.Literal("")])), live: Type.Optional(Type.Union([GptLiveVoice, Type.Literal("")])),
+  language: Type.Optional(Type.Union([VoiceLanguage, Type.Literal("")])), live: Type.Optional(Type.Union([SupertonicVoice, Type.Literal("")])),
 }, { $id: "BotVoicePatch" });
 export type BotVoicePatch = Static<typeof BotVoicePatch>;
 

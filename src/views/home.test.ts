@@ -378,7 +378,7 @@ test("the composer ports OpenClaw input interactions without unsupported control
 
 test("the composer draws a microphone that says what it is doing", async () => {
   const dictation = (phase: string, extra: Record<string, unknown> = {}) => ({
-    dictation: { state: { phase, error: undefined, latched: false, enabled: true, reason: undefined, ...extra },
+    dictation: { state: { phase, error: undefined, latched: false, enabled: true, reason: undefined, preview: "", ...extra },
       press: () => {}, release: () => {}, toggle: () => {}, cancel: () => {} },
   });
   const idle = await renderWorkerSession("idle", dictation("idle"));
@@ -3313,7 +3313,7 @@ type Dictation = import("./home.ts").DictationProps;
 function dictationProps(state: Partial<Dictation["state"]> = {}): { props: Dictation; calls: string[] } {
   const calls: string[] = [];
   const props: Dictation = {
-    state: { phase: "idle", error: undefined, latched: false, enabled: true, reason: undefined, ...state },
+    state: { phase: "idle", error: undefined, latched: false, enabled: true, reason: undefined, preview: "", ...state },
     press: () => { calls.push("press"); }, release: () => { calls.push("release"); },
     toggle: () => { calls.push("toggle"); }, cancel: () => { calls.push("cancel"); },
   };
@@ -3432,6 +3432,9 @@ test("both composers draw the microphone before their send button, with the stat
   assert.match(await status({ phase: "transcribing", enabled: false }), />Transcribing…</u);
   assert.match(await status({ phase: "error", error: "No speech was heard. Try again." }), /data-tone=error \?data-empty=false>No speech was heard\. Try again\.</u);
   assert.match(await status({}), /data-testid="dictation-status" data-tone=info \?data-empty=true></u, "idle draws an empty line, so a screen reader hears the first one");
+  const preview = await status({ phase: "recording", preview: "hello there, this is provisional" });
+  assert.match(preview, /data-testid="dictation-preview">hello there, this is provisional</u, "the words heard so far show above the composer while recording");
+  assert.match(preview, /role="status"/u);
 
   // Escape in the composer cancels before the editor reads it, and only while dictation is doing something.
   const { renderHome } = await import("./home.ts");

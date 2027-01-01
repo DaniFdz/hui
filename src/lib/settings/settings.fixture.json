@@ -64,15 +64,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -82,6 +73,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -150,15 +147,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -168,6 +156,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -236,15 +230,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -254,6 +239,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -322,15 +313,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -340,6 +322,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -410,15 +398,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -428,6 +407,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -505,15 +490,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -523,6 +499,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -593,15 +575,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -611,6 +584,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -681,15 +660,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -699,6 +669,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -769,15 +745,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -787,6 +754,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -857,15 +830,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -875,6 +839,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -949,15 +919,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -967,6 +928,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -1042,15 +1009,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1060,6 +1018,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -1130,15 +1094,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1148,6 +1103,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -1220,15 +1181,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1238,6 +1190,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -1310,15 +1268,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1328,6 +1277,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -1398,15 +1353,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1416,6 +1362,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -1486,15 +1438,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1504,6 +1447,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -1574,15 +1523,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1592,6 +1532,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -1664,15 +1610,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1682,6 +1619,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -1754,15 +1697,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1772,6 +1706,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -1844,15 +1784,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1862,6 +1793,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -1934,15 +1871,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -1952,6 +1880,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -2024,15 +1958,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2042,6 +1967,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -2114,15 +2045,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2132,6 +2054,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -2204,15 +2132,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2222,6 +2141,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -2294,15 +2219,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2312,6 +2228,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -2384,15 +2306,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2402,6 +2315,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -2474,15 +2393,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2492,6 +2402,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -2567,15 +2483,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2585,6 +2492,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -2660,15 +2573,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2678,6 +2582,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -2751,15 +2661,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2769,6 +2670,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -2842,15 +2749,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2860,6 +2758,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -2935,15 +2839,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -2953,6 +2848,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -3025,15 +2926,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3043,6 +2935,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -3115,15 +3013,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3133,6 +3022,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -3205,15 +3100,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3223,6 +3109,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -3295,15 +3187,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3313,6 +3196,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -3385,15 +3274,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3403,6 +3283,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -3475,15 +3361,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3493,6 +3370,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -3565,15 +3448,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3583,6 +3457,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -3658,15 +3538,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3676,6 +3547,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -3748,15 +3625,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3766,6 +3634,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -3839,15 +3713,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3857,6 +3722,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -3934,15 +3805,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -3952,6 +3814,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -4025,15 +3893,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4043,6 +3902,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -4131,15 +3996,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [
         {
           "name": "pdf",
@@ -4154,6 +4010,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -4245,15 +4107,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [
         {
@@ -4269,6 +4122,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -4339,15 +4198,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4357,6 +4207,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -4427,15 +4283,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4445,6 +4292,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -4515,15 +4368,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4533,6 +4377,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -4603,15 +4453,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4621,6 +4462,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -4691,15 +4538,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4709,6 +4547,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -4779,15 +4623,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4797,6 +4632,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -4867,15 +4708,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4885,6 +4717,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -4955,15 +4793,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -4973,6 +4802,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -4981,10 +4816,6 @@
       "profileName": "Alex",
       "voice": {
         "enabled": false
-      },
-      "calls": {
-        "engine": "voice-studio",
-        "voice": "Juniper"
       }
     },
     "expected": {
@@ -5050,15 +4881,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "juniper"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5068,15 +4890,17 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "cove"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -5140,15 +4964,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5158,15 +4973,17 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "arbor"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -5230,15 +5047,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "arbor"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5248,15 +5056,17 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "breeze"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -5320,15 +5130,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "breeze"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5338,15 +5139,17 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "ember"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -5410,15 +5213,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "ember"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5428,15 +5222,17 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "juniper"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -5500,15 +5296,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "juniper"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5518,15 +5305,17 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "maple"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -5590,15 +5379,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "maple"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5608,15 +5388,17 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "sol"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -5680,15 +5462,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "sol"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5698,15 +5471,17 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "spruce"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -5770,15 +5545,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "spruce"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5788,15 +5554,17 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "vale"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -5860,15 +5628,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "vale"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5878,15 +5637,17 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "Juniper"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -5950,15 +5711,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "juniper"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -5968,15 +5720,17 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "alloy"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -6040,15 +5794,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6058,15 +5803,17 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": 3
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -6130,15 +5877,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6148,15 +5886,17 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
   {
-    "input": {
-      "calls": {
-        "voice": "marin"
-      }
-    },
+    "input": {},
     "expected": {
       "chat": {
         "toolMarks": {},
@@ -6220,15 +5960,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6238,6 +5969,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -6314,15 +6051,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6332,6 +6060,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -6407,15 +6141,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6425,6 +6150,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -6504,15 +6235,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6522,6 +6244,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -6601,15 +6329,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6619,6 +6338,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -6689,15 +6414,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6707,6 +6423,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -6866,15 +6588,6 @@
           }
         ]
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6884,6 +6597,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -6968,15 +6687,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -6986,6 +6696,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -7058,15 +6774,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -7076,6 +6783,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -7146,15 +6859,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -7164,6 +6868,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -7234,15 +6944,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -7252,6 +6953,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -7322,15 +7029,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -7340,6 +7038,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -7410,15 +7114,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -7428,6 +7123,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -7498,15 +7199,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -7516,6 +7208,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -7588,15 +7286,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -7606,6 +7295,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -7676,15 +7371,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -7694,6 +7380,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -7766,15 +7458,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -7784,6 +7467,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -7859,15 +7548,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -7877,6 +7557,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -7951,15 +7637,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -7969,6 +7646,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -8044,15 +7727,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -8062,6 +7736,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -8136,15 +7816,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -8154,6 +7825,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -8229,15 +7906,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -8247,6 +7915,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -8319,15 +7993,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -8337,6 +8002,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -8409,15 +8080,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -8427,6 +8089,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -8497,15 +8165,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -8515,6 +8174,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -8587,15 +8252,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -8605,6 +8261,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -8677,15 +8339,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -8695,6 +8348,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -8767,15 +8426,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -8785,6 +8435,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -8857,15 +8513,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -8875,6 +8522,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -8947,15 +8600,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -8965,6 +8609,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -9048,15 +8698,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -9070,6 +8711,12 @@
           "implement": "worker",
           "verify": "reviewer"
         }
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -9213,15 +8860,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -9296,6 +8934,12 @@
           "node-62": "worker",
           "node-63": "worker"
         }
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   },
@@ -9370,15 +9014,6 @@
         "retryAttempts": 3,
         "routes": []
       },
-      "calls": {
-        "voice": "cove"
-      },
-      "dictation": {
-        "provider": "auto",
-        "model": "",
-        "language": "",
-        "command": ""
-      },
       "disabledSkills": [],
       "disabledPlugins": [],
       "labs": {
@@ -9388,6 +9023,12 @@
       },
       "factory": {
         "nodeRoutes": {}
+      },
+      "voice": {
+        "voice": "",
+        "language": "",
+        "speed": 1.05,
+        "pause": 0.8
       }
     }
   }

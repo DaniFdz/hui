@@ -654,12 +654,10 @@ are not returned by status/config APIs.
 
 **ChatGPT.** Choose **OpenAI** and then one of its two connections:
 
-- **ChatGPT account** signs in with your ChatGPT subscription and gives you the Codex models, Calls with GPT-Live,
-  and the subscription's usage limits.
-- **ChatGPT account · all GPT models** signs in with the same account and gives you every GPT model OpenAI lists. It
-  has no Calls and no usage limits.
+- **ChatGPT account** signs in with your ChatGPT subscription and gives you the Codex models and the subscription's usage limits.
+- **ChatGPT account · all GPT models** signs in with the same account and gives you every GPT model OpenAI lists, without usage limits.
 
-Either one signs in with your ChatGPT account; pick the first when you want Calls and usage limits, the second when
+Either one signs in with your ChatGPT account; pick the first when you want the Codex models and usage limits, the second when
 you want every model. OpenAI also offers **API key**, which pays per use instead of using a subscription.
 
 **Claude.** Choose **Claude** and then **Claude Pro / Max** to sign in with your Claude subscription, or **API key**
@@ -741,10 +739,9 @@ model server's own prefill counter. The last 5,000 requests are kept in
 Settings → Models names three roles. The **primary model** does the real work:
 choose the smartest model you have, speed doesn't matter. The **utility model**
 does the quick work (session and branch names, Jira drafts, `/btw`, and for bots
-their memory summaries, quick answers on calls and call summaries): choose the
-fastest you have, ideally a cheap one. **GPT-Live** (Settings → Models → Calls)
-talks on calls with bots: it is made for phone calls and quick to respond. Calls
-are with bots only.
+their memory summaries and the live call session): choose the fastest you have,
+ideally a cheap one. Live calls run as an ephemeral session on this utility
+model and have one fallback tool to ask the main conversation.
 
 **Provider retries** sets how many times a failed model request is retried on the
 same model before the error reaches the run (default 3). Retries keep the model
@@ -951,8 +948,7 @@ it on a bot's chat. It has:
   choice. A change applies from the bot's next turn.
 - **Calls**: the bot's **Call voice** (*Default* follows Settings → Models →
   Calls) and the **Language** it speaks on calls
-  ([Calls with GPT-Live](#calls-with-gpt-live)). Until HUI has a ChatGPT login,
-  the section says *Needs a ChatGPT login*; both still save.
+  ([Local live calls](#local-live-calls)). Default follows Settings → Voice; both choices come from pi-speech's list.
 - **Workspace**: the bot's **Directory**, which can change only while the bot
   is idle (the field is locked while it works). While you have a remote worker,
   **Runs on** shows the machine the bot stays on: *Local*, or its worker
@@ -1532,79 +1528,15 @@ with `n` = 1. The page lists the view, every message and each level of the
 tree; a browser opens it from a link on HUI's own pages, such as the Bots tab
 (another site cannot load or frame it).
 
-### Calls with GPT-Live
+### Local live calls
 
-A bot's chat calls it from the composer's round button, and its panel from its own Call button.
-Calls talk to GPT-Live in real time through the ChatGPT login you added in
-Settings → Models, so both show once there is one. The call opens over the chat
-with the bot's face in its color, a timer, captions of what you said and of the
-bot's answer, and **Mute**, **Speaker** and **Hang up**. **Minimize** leaves a
-bar above the chat, or at the top of any other page, with Mute and Hang up; it
-brings the call back. One call runs at a time.
+A conversation's composer has a round **Start a live call** button beside the microphone (a bot's chat uses its own profile Call button too). A live call needs a **utility model** in Settings → Models and the local speech service ready; without a utility model the button is disabled with its reason, and without the service it shows the composer notice with **Voice settings**. The call opens over the chat with the conversation's name, a timer, captions of what you said and of the live answer, and **Mute**, **Speaker** and **Hang up**. **Minimize** leaves a bar above the chat, or at the top of any other page, with Mute and Hang up; it brings the call back. One call runs at a time. Calls work for conversations on this machine (bots included) from desktop and phone browsers; a conversation running on a remote worker is refused, and the Electron desktop app can open the microphone too.
 
-Settings → Models → **Calls** shows the account calls use (the first one not
-waiting for its quota, as model turns choose) and the **default voice**. Each bot
-can have its own **Call voice**, one of GPT-Live's voices, and a **Language**,
-on its Settings page or from a terminal:
+The call is an **ephemeral parallel session** on your utility model. It is not saved as a conversation and writes no call card, transcript or summary. It starts from a short handoff note the utility model writes from the active conversation's goal-aware digest and current status (within six seconds, 1,600 characters; if that fails the digest is used directly) and shows *Connecting…* with a ringback tone while it is written. It answers greetings, small talk and anything in the note or the live exchange in one to three short spoken sentences. It has exactly one tool, **ask_main_session**: when a question needs files, tools, current information, an action or anything it does not know, it queues the question as an ordinary message in the main conversation — a prompt when idle, a follow-up behind a running turn — and tells you it is checking. When that conversation's turn settles, its answer is passed back to the live model, which speaks it in its own words; the question and answer remain in the main chat. Nothing else from the main conversation flows into the call. Talking over an answer stops the speech and cancels the reply, keeping only what you actually heard in the live history; saying "stop" during a reply just stops it. Typing in the composer while the call is up goes to the live model, not the main conversation. Hang up closes the call, microphone and speech immediately; a fallback answer that arrives later stays in the main chat.
 
-```sh
-hui bot edit ada --call-voice ember --language es
-hui bot edit ada --call-voice "" --language ""   # back to Settings' voice and Auto
-```
+Each bot's Settings has a **Calls** section with **Call voice** and **Language**, both *Default* following Settings → Voice; the choices are the ten Supertonic 3 voices and pi-speech's 31 languages. The old GPT-Live call routes, call settings and call helper are gone; old call cards already in chats stay readable as history. From a terminal, `hui bot edit ada --call-voice supertonic-F2 --language es` sets a bot's voice and language, and `hui bot edit ada --call-voice "" --language ""` goes back to Settings → Voice.
 
-**Language.** *Auto (detect)* lets GPT-Live answer in the language you speak. A
-bot's language (one of Whisper's, found by its name or code: `es`, `de`, `yue`…)
-is the one it speaks on calls; its helper and the call's summary use it too.
-Nothing is translated.
-
-The call works like [OpenDots](https://github.com/CopilotKit/OpenDots):
-
-- **It starts with a handoff.** Before the call connects, the bot's utility model
-  writes a short handoff note from its soul, its memory, the newest messages of
-  its chat and the knowledge you saved: what is active, the last decisions, what
-  waits on you and what you may ask about today. The call shows *Connecting…*
-  and plays a ringback tone (425 Hz, a second and a half on, three off) until the
-  bot answers, while the note is written (at most six seconds); it starts without
-  the note if no model answers. GPT-Live speaks from that note, the memory and the
-  newest messages of the chat, so a handoff you gave the bot minutes earlier is
-  there.
-- **GPT-Live talks as the bot.** The greeting it is asked for names the bot, so
-  the voice model opens as your bot and not as ChatGPT, and it answers greetings,
-  small talk and what the bot's soul, the handoff and recent memory already say,
-  about a second after you stop.
-- **Quick questions go to the bot's helper.** When GPT-Live needs to know
-  something, it asks the bot: a helper on the bot's utility model answers from
-  the bot's soul (its SOUL.md), the newest part of its memory, the newest
-  messages of its chat and the call so far, in a few seconds. What it cannot
-  answer from those (older memory, files, an action) it hands to the bot's chat
-  instead of saying it does not know: the bot never tells you it does not know.
-  It never waits for the bot's own turn. It has 25 seconds per question; past
-  them GPT-Live says it is taking long and offers to hand it off.
-- **Real work goes to the bot's chat.** What needs tools, files or current
-  information arrives in the chat as a message starting with `[call task]`,
-  done by the bot's own model and tools. GPT-Live tells you it is on it, and
-  reads you the result if it comes while the call is still up. Otherwise it
-  stays in the chat.
-- **One card per call.** Nothing lands in the chat line by line. When you hang
-  up, the utility model writes a summary in the bot's language: what was
-  discussed, what was decided, facts to remember and tasks handed off. The chat
-  gets one card with the call's duration, that summary and the whole
-  transcript (both sides and the helper's answers), expandable. The bot's
-  memory keeps both, so later turns and calls recall the call. A call whose
-  page vanishes is summarized after 90 seconds without news from it; if the
-  summary fails, the card keeps the transcript and says so.
-
-A call ends after 15 minutes. Every question is answered or handed to the chat
-(there is no per-call count: the helper has 25 seconds per question, and the
-call's own limit ends the talk), and two calls can run at once on the gateway.
-The route is the one ChatGPT's own voice mode
-uses, not a public API: it may change, and calls count against your ChatGPT
-plan's voice usage.
-
-**Microphone.** Browsers give the microphone only to secure pages: open HUI on
-`https://` (Tailscale Serve) or on this machine's `localhost`. HUI's desktop
-app does not allow the microphone yet. The microphone opens only when you press
-Call, and closes when the call ends.
+**Microphone.** Browsers give the microphone only to secure pages: open HUI on `https://` (Tailscale Serve) or on this machine's `localhost`. The microphone opens only when you start dictation or a call, and closes when it ends.
 
 ### Importing and exporting
 
@@ -1718,13 +1650,22 @@ Bots live in HUI's own files on this machine: `bots.json` (owner-only) in HUI's
 configuration directory, each bot's SOUL.md in its home folder beside it
 (owner-only), their chats in the Pi Durable store and their memory beside it.
 Nothing about a bot leaves the machine except the model requests its chat and
-its memory's compactor make to the providers you configured. A
-GPT-Live call sends your voice from the browser straight to OpenAI under your
-ChatGPT account, and the gateway sends the call's instructions (the bot's
-SOUL.md and the newest part of its memory) when it starts the call; the
-helper and the summary use the bot's utility model like any other request. The
-ChatGPT credential stays in the gateway. HUI stores no audio: what stays is each
-call's card (its summary and transcript) in the bot's chat.
+its memory's compactor make to the providers you configured. Local speech keeps
+audio and transcription on this machine; a live call's handoff note and turns go
+to the configured utility model like any other request, and fallback questions
+and answers become ordinary messages in the conversation. HUI stores no audio.
+
+## Voice mode
+
+Local speech runs **dictation** and **live calls** on this machine through `pi-speech`: Silero VAD and Parakeet TDT 0.6B v3 for speech to text, and Supertonic 3 for text to speech, on the CPU (no GPU needed). Open **Settings → Voice** the first time: before the voices' licence is accepted it reads **Not set up**, shows the Supertonic 3 OpenRAIL-M restrictions and offers **Accept and download 1.1 GB**. That downloads the speech server and its models once into HUI's cache; afterwards the service shows **Running** with its version, voices and languages. Everything is transcribed and spoken on this machine; speech audio never leaves it, though the text of your messages and live answers still goes to the model provider your conversation uses. **Remove downloaded models** stops the service and deletes the models; the next use asks for the licence again.
+
+**Settings → Voice** also chooses the voice (empty follows the service default), language (empty follows the service default), speed (0.5–2, default 1.05) and pause after speaking (0.3–2 s, default 0.8), saved in `settings.json` under `voice`. **Play voice** speaks a sample once the service is ready. When the service is not set up, pressing **Dictate** or **Start a live call** shows the composer notice explaining that speech is not set up, with a **Voice settings** button.
+
+**Dictate.** In any composer (chat, New Session, a bot's chat, a Factory lane), hold the **Dictate** microphone and speak: pauses inside the hold do not end it, and letting go flushes the last utterance and inserts everything heard at the caret, replacing any selection, with one leading space if needed. Nothing is sent and the draft stays yours to edit. There is no time limit. **Space** or **Enter** on the focused microphone toggles recording so you can dictate a long prompt hands-free; a press shorter than a third of a second cancels, and **Escape**, sending, leaving the draft or a call taking the microphone drops it. A live call using the microphone disables Dictate with that reason.
+
+**Live calls.** See [Local live calls](#local-live-calls): the composer's **Start a live call** button opens an ephemeral voice session on the utility model with pi-speech for speech in and out, one fallback tool to ask the main conversation, barge-in, and per-bot voices from each bot's Settings.
+
+For a Pi on a small machine, you can point HUI at a `pi-speech` server running elsewhere with `HUI_SPEECH_URL` and `HUI_SPEECH_TOKEN` (and `HUI_SPEECH_BIN` for a local executable); no local process or download is used then. The voices are Supertonic 3 (OpenRAIL-M) and the recognizer is Parakeet (CC BY 4.0); see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) for their licences and use restrictions.
 
 ## The Work pane
 
@@ -2037,21 +1978,7 @@ questions asked after you change it.
 
 ## Dictation
 
-**Settings → Tools → Dictation** says whether the composer's microphone can
-transcribe now, and with which model. The recording goes to a provider PI
-already holds, and that provider's own retention applies; HUI keeps no copy.
-Leave **Provider** blank for Automatic (the first provider with a base URL and a
-sign-in), or type a PI provider id. **Model** is blank for `whisper-1`, and
-**Language** is *Detect automatically* or one of Whisper's languages. A change
-applies to the next recording.
-
-To transcribe on the gateway machine instead, type `whisper-cpp` as the
-provider and write the program in **Command**, for example
-`whisper-cli -m /path/ggml-base.en.bin -f - -nt`. The recording is the
-program's stdin and its stdout is the text; no shell runs the line, and nothing
-is converted for it. `whisper-cli` reads WAV while the browser records webm,
-ogg or mp4, so point the command at a small script of yours that decodes first
-(the recording's type is in `HUI_AUDIO_MIME`). Automatic never picks it.
+Dictation is the composer's **Dictate** microphone and the local pi-speech recognizer. Hold it or toggle it with Space/Enter; the completed transcript goes into the draft at the caret and is never sent. There is no time limit, and the old provider/whisper-cpp settings are gone. See [Voice mode](#voice-mode) for settings and the setup notice.
 
 ## When the agent asks you to take over the browser
 

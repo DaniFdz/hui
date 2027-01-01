@@ -574,16 +574,7 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
-  {
-    id: "SET-051",
-    title: "Choose the default call voice",
-    behaviour: "Models → Calls sets the “Default GPT-Live voice” for bots without one of their own, listing GPT-Live's voices with “Cove (GPT-Live's default)” first; the choice persists after a reload and shows in the call's privacy line and the bots' “Default (<voice>)” option. Its “ChatGPT login” row says which account calls use, that every account waits for its quota and until when, or that none is signed in; it follows sign-ins under Providers, and “Check again” re-reads it.",
-    spec: ["docs/api.md#pi-package-and-skill-mutations", "docs/api.md#get-__huicalls", "SPEC.md#calls-talk-through-gpt-live-opendots-style-2026-10-06", "docs/api.md#gpt-live-calls"],
-    surfaces: ["setting:calls.voice", "route:GET /__hui/calls", "settings-page:models", "route:PUT /__hui/settings"],
-    journeys: ["bot-setup"],
-    web: "required",
-    phone: "required",
-  },
+
   {
     id: "SET-052",
     title: "Turn the browser tool off",
@@ -1029,29 +1020,7 @@ const cases: UseCase[] = [
     web: "required",
     phone: "required",
   },
-  {
-    id: "SET-105",
-    title: "Choose how dictation transcribes",
-    behaviour:
-      "Settings → Tools → Dictation says whether the microphone can transcribe now: “Dictation is available through the openai-compatible protocol, with the whisper-1 model.” when a provider PI already holds can, otherwise the gateway's own sentence saying why not. Its “Provider” field is blank for Automatic or takes a PI provider id, “Model” is blank for whisper-1, and “Language” is a picker that opens on “Detect automatically” and lists Whisper's languages by name (“Spanish”). Each choice is saved by the gateway and is still there after a reload. The group says the recording goes to that provider and its own retention applies, Typing “whisper-cpp” as the provider adds a “Command” field for the program the gateway runs with the recording as its stdin; the state line then says why it cannot run, such as that the command is not set or not found on the gateway machine, and the command is saved like the other choices.",
-    spec: [
-      "SPEC.md#dictation-is-the-operators-microphone-and-a-provider-the-gateway-already-holds-2026-12-03",
-      "docs/api.md#get-__huitranscriptions",
-      "docs/api.md#dictation",
-    ],
-    surfaces: [
-      "settings-page:tools",
-      "setting:dictation.provider",
-      "setting:dictation.model",
-      "setting:dictation.language",
-      "setting:dictation.command",
-      "route:GET /__hui/transcriptions",
-      "route:PUT /__hui/settings",
-    ],
-    journeys: ["chat-composer"],
-    web: "required",
-    phone: "required",
-  },
+
   {
     id: "SET-106",
     title: "Run an automation as a script",
@@ -1085,6 +1054,15 @@ const cases: UseCase[] = [
     spec: ["SPEC.md#web-search-and-fetch", "docs/api.md#web-search-and-fetch-tools"],
     surfaces: ["tool:web_search", "tool:web_fetch"],
     journeys: ["gateway-settings"],
+    web: "required",
+    phone: "required",
+  },
+  {
+    id: "SET-111",
+    title: "Set up local speech and choose its voice",
+    behaviour: "Settings → Voice lists the local speech service's state: before the voices' licence is accepted it reads Not set up, shows the Supertonic 3 OpenRAIL-M restrictions and offers Accept and download 1.1 GB; once ready it shows Running with its version, voices and languages and Remove downloaded models. The voice, language, speed and pause pickers save in settings.json and survive a reload; Play voice is disabled until the service is ready. With the service not set up, pressing Dictate or Start a live call in a session shows the composer notice explaining that speech is not set up, with a Voice settings button that opens Settings → Voice.",
+    spec: ["SPEC.md#local-speech-runs-dictation-and-live-calls-2026-12-27", "docs/api.md#get-__huivoice"],
+    surfaces: ["settings-page:voice", "setting:voice.voice", "setting:voice.language", "setting:voice.speed", "setting:voice.pause", "route:GET /__hui/voice", "route:POST /__hui/voice/download", "route:POST /__hui/voice/remove", "route:POST /__hui/voice/listen", "route:POST /__hui/voice/speak"],
     web: "required",
     phone: "required",
   },

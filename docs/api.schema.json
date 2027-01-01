@@ -3850,7 +3850,7 @@
           "$ref": "#/$defs/VoiceLanguage"
         },
         "live": {
-          "$ref": "#/$defs/GptLiveVoice"
+          "$ref": "#/$defs/SupertonicVoice"
         }
       }
     },
@@ -3871,7 +3871,7 @@
         "live": {
           "anyOf": [
             {
-              "$ref": "#/$defs/GptLiveVoice"
+              "$ref": "#/$defs/SupertonicVoice"
             },
             {
               "type": "string",
@@ -4941,152 +4941,6 @@
         }
       }
     },
-    "CallDelegationRequest": {
-      "type": "object",
-      "required": [
-        "id",
-        "request"
-      ],
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "request": {
-          "type": "string"
-        }
-      }
-    },
-    "CallDelegationResult": {
-      "type": "object",
-      "required": [
-        "status",
-        "speak"
-      ],
-      "properties": {
-        "status": {
-          "anyOf": [
-            {
-              "type": "string",
-              "const": "answered"
-            },
-            {
-              "type": "string",
-              "const": "handed-off"
-            },
-            {
-              "type": "string",
-              "const": "failed"
-            },
-            {
-              "type": "string",
-              "const": "timeout"
-            }
-          ]
-        },
-        "speak": {
-          "type": "string"
-        },
-        "task": {
-          "type": "string"
-        }
-      }
-    },
-    "CallEnded": {
-      "type": "object",
-      "required": [
-        "ended"
-      ],
-      "properties": {
-        "ended": {
-          "type": "boolean"
-        }
-      }
-    },
-    "CallHeartbeat": {
-      "type": "object",
-      "required": [
-        "ok"
-      ],
-      "properties": {
-        "ok": {
-          "type": "boolean",
-          "const": true
-        }
-      }
-    },
-    "CallLine": {
-      "type": "object",
-      "required": [
-        "role",
-        "text"
-      ],
-      "properties": {
-        "role": {
-          "anyOf": [
-            {
-              "type": "string",
-              "const": "user"
-            },
-            {
-              "type": "string",
-              "const": "assistant"
-            }
-          ]
-        },
-        "text": {
-          "type": "string"
-        }
-      }
-    },
-    "CallLinesKept": {
-      "type": "object",
-      "required": [
-        "kept"
-      ],
-      "properties": {
-        "kept": {
-          "type": "number"
-        }
-      }
-    },
-    "CallLinesRequest": {
-      "type": "object",
-      "required": [
-        "lines"
-      ],
-      "properties": {
-        "lines": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": [
-              "role",
-              "text"
-            ],
-            "properties": {
-              "role": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "const": "user"
-                  },
-                  {
-                    "type": "string",
-                    "const": "assistant"
-                  }
-                ]
-              },
-              "text": {
-                "type": "string"
-              },
-              "at": {
-                "type": "number"
-              }
-            }
-          }
-        }
-      }
-    },
     "CallRecord": {
       "type": "object",
       "required": [
@@ -5158,147 +5012,6 @@
           "type": "number"
         },
         "request": {
-          "type": "string"
-        }
-      }
-    },
-    "CallsStatus": {
-      "type": "object",
-      "required": [
-        "model",
-        "voices",
-        "chatgpt",
-        "active",
-        "limit"
-      ],
-      "properties": {
-        "model": {
-          "type": "string"
-        },
-        "voices": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/GptLiveVoice"
-          }
-        },
-        "chatgpt": {
-          "type": "object",
-          "required": [
-            "signedIn"
-          ],
-          "properties": {
-            "signedIn": {
-              "type": "boolean"
-            },
-            "account": {
-              "type": "object",
-              "required": [
-                "name"
-              ],
-              "properties": {
-                "name": {
-                  "type": "string"
-                },
-                "email": {
-                  "type": "string"
-                }
-              }
-            },
-            "waitingUntil": {
-              "type": "number"
-            }
-          }
-        },
-        "active": {
-          "type": "number"
-        },
-        "limit": {
-          "type": "number"
-        }
-      }
-    },
-    "CallStarted": {
-      "type": "object",
-      "required": [
-        "callId",
-        "answer",
-        "model",
-        "voice",
-        "account",
-        "instructionsBytes",
-        "memoryBytes"
-      ],
-      "properties": {
-        "callId": {
-          "type": "string"
-        },
-        "answer": {
-          "type": "string"
-        },
-        "model": {
-          "type": "string"
-        },
-        "voice": {
-          "$ref": "#/$defs/GptLiveVoice"
-        },
-        "account": {
-          "type": "object",
-          "required": [
-            "name"
-          ],
-          "properties": {
-            "name": {
-              "type": "string"
-            }
-          }
-        },
-        "instructionsBytes": {
-          "type": "number"
-        },
-        "memoryBytes": {
-          "type": "number"
-        }
-      }
-    },
-    "CallStartRequest": {
-      "type": "object",
-      "required": [
-        "sdp"
-      ],
-      "properties": {
-        "sdp": {
-          "type": "string"
-        }
-      }
-    },
-    "CallTaskResult": {
-      "type": "object",
-      "required": [
-        "status",
-        "speak"
-      ],
-      "properties": {
-        "status": {
-          "anyOf": [
-            {
-              "type": "string",
-              "const": "answered"
-            },
-            {
-              "type": "string",
-              "const": "failed"
-            },
-            {
-              "type": "string",
-              "const": "needs-input"
-            },
-            {
-              "type": "string",
-              "const": "timeout"
-            }
-          ]
-        },
-        "speak": {
           "type": "string"
         }
       }
@@ -6585,41 +6298,6 @@
       ],
       "properties": {
         "error": {
-          "type": "string"
-        }
-      }
-    },
-    "DictationProvider": {
-      "anyOf": [
-        {
-          "type": "string",
-          "const": "openai-compatible"
-        },
-        {
-          "type": "string",
-          "const": "whisper-cpp"
-        }
-      ]
-    },
-    "DictationSettings": {
-      "type": "object",
-      "required": [
-        "provider",
-        "model",
-        "language",
-        "command"
-      ],
-      "properties": {
-        "provider": {
-          "type": "string"
-        },
-        "model": {
-          "type": "string"
-        },
-        "language": {
-          "type": "string"
-        },
-        "command": {
           "type": "string"
         }
       }
@@ -11343,19 +11021,6 @@
         }
       }
     },
-    "GptLiveVoice": {
-      "enum": [
-        "cove",
-        "arbor",
-        "breeze",
-        "ember",
-        "juniper",
-        "maple",
-        "sol",
-        "spruce",
-        "vale"
-      ]
-    },
     "GroupCoordinationSummary": {
       "type": "object",
       "required": [
@@ -11943,63 +11608,99 @@
         }
       ]
     },
-    "LiveSessionRequest": {
+    "LiveError": {
       "type": "object",
       "required": [
-        "sdp"
+        "error"
       ],
       "properties": {
-        "sdp": {
+        "error": {
+          "type": "string"
+        },
+        "code": {
           "type": "string"
         }
       }
     },
-    "LiveSessionStarted": {
+    "LiveEvent": {
       "type": "object",
       "required": [
-        "sessionId",
-        "callId",
-        "answer",
-        "model",
-        "voice",
-        "account",
-        "instructionsBytes",
-        "contextBytes"
+        "type"
       ],
       "properties": {
-        "sessionId": {
+        "type": {
           "type": "string"
         },
+        "turnId": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "spoken": {
+          "type": "string"
+        },
+        "interrupted": {
+          "type": "boolean"
+        },
+        "fatal": {
+          "type": "boolean"
+        }
+      }
+    },
+    "LiveStarted": {
+      "type": "object",
+      "required": [
+        "callId",
+        "path",
+        "name",
+        "voice",
+        "language",
+        "speed",
+        "pause"
+      ],
+      "properties": {
         "callId": {
           "type": "string"
         },
-        "answer": {
+        "path": {
           "type": "string"
         },
-        "model": {
+        "name": {
           "type": "string"
         },
         "voice": {
-          "$ref": "#/$defs/GptLiveVoice"
+          "type": "string"
         },
-        "account": {
-          "type": "object",
-          "required": [
-            "name"
-          ],
-          "properties": {
-            "name": {
-              "type": "string"
-            }
-          }
+        "language": {
+          "type": "string"
         },
-        "instructionsBytes": {
+        "speed": {
           "type": "number"
         },
-        "contextBytes": {
+        "pause": {
           "type": "number"
         }
       }
+    },
+    "LiveStartRequest": {
+      "type": "object",
+      "properties": {}
     },
     "LocalPathError": {
       "type": "object",
@@ -16953,8 +16654,7 @@
         "power",
         "notifications",
         "models",
-        "calls",
-        "dictation",
+        "voice",
         "disabledSkills",
         "disabledPlugins",
         "labs",
@@ -17212,56 +16912,8 @@
             }
           }
         },
-        "calls": {
-          "type": "object",
-          "required": [
-            "voice"
-          ],
-          "properties": {
-            "voice": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "const": "cove"
-                },
-                {
-                  "type": "string",
-                  "const": "arbor"
-                },
-                {
-                  "type": "string",
-                  "const": "breeze"
-                },
-                {
-                  "type": "string",
-                  "const": "ember"
-                },
-                {
-                  "type": "string",
-                  "const": "juniper"
-                },
-                {
-                  "type": "string",
-                  "const": "maple"
-                },
-                {
-                  "type": "string",
-                  "const": "sol"
-                },
-                {
-                  "type": "string",
-                  "const": "spruce"
-                },
-                {
-                  "type": "string",
-                  "const": "vale"
-                }
-              ]
-            }
-          }
-        },
-        "dictation": {
-          "$ref": "#/$defs/DictationSettings"
+        "voice": {
+          "$ref": "#/$defs/VoiceSettings"
         },
         "disabledSkills": {
           "type": "array",
@@ -17563,6 +17215,20 @@
           }
         }
       }
+    },
+    "SupertonicVoice": {
+      "enum": [
+        "supertonic-F1",
+        "supertonic-F2",
+        "supertonic-F3",
+        "supertonic-F4",
+        "supertonic-F5",
+        "supertonic-M1",
+        "supertonic-M2",
+        "supertonic-M3",
+        "supertonic-M4",
+        "supertonic-M5"
+      ]
     },
     "SupervisorAction": {
       "anyOf": [
@@ -18498,102 +18164,6 @@
         }
       ]
     },
-    "TranscriptionError": {
-      "type": "object",
-      "required": [
-        "error"
-      ],
-      "properties": {
-        "error": {
-          "type": "string"
-        }
-      }
-    },
-    "TranscriptionRequest": {
-      "type": "object",
-      "required": [
-        "audio"
-      ],
-      "properties": {
-        "audio": {
-          "type": "object",
-          "required": [
-            "mimeType",
-            "data"
-          ],
-          "properties": {
-            "mimeType": {
-              "type": "string"
-            },
-            "data": {
-              "type": "string"
-            }
-          }
-        },
-        "language": {
-          "type": "string"
-        },
-        "provider": {
-          "type": "string"
-        }
-      }
-    },
-    "TranscriptionResult": {
-      "type": "object",
-      "required": [
-        "text"
-      ],
-      "properties": {
-        "text": {
-          "type": "string"
-        },
-        "language": {
-          "type": "string"
-        },
-        "durationMs": {
-          "type": "number"
-        }
-      }
-    },
-    "TranscriptionStatus": {
-      "type": "object",
-      "required": [
-        "available",
-        "reason",
-        "maxBytes",
-        "languages"
-      ],
-      "properties": {
-        "available": {
-          "type": "boolean"
-        },
-        "provider": {
-          "$ref": "#/$defs/DictationProvider"
-        },
-        "model": {
-          "type": "string"
-        },
-        "reason": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "maxBytes": {
-          "type": "number"
-        },
-        "languages": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      }
-    },
     "TranscriptMetrics": {
       "type": "object",
       "properties": {
@@ -19480,109 +19050,250 @@
         }
       }
     },
+    "VoiceDownloadRequest": {
+      "type": "object",
+      "required": [
+        "acceptLicense"
+      ],
+      "properties": {
+        "acceptLicense": {
+          "type": "boolean",
+          "const": true
+        }
+      }
+    },
+    "VoiceError": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        }
+      }
+    },
+    "VoiceInfo": {
+      "type": "object",
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    },
     "VoiceLanguage": {
       "enum": [
         "en",
-        "zh",
-        "de",
-        "es",
-        "ru",
-        "ko",
-        "fr",
-        "ja",
-        "pt",
-        "tr",
-        "pl",
-        "ca",
-        "nl",
         "ar",
-        "sv",
-        "it",
-        "id",
-        "hi",
-        "fi",
-        "vi",
-        "he",
-        "uk",
-        "el",
-        "ms",
-        "cs",
-        "ro",
-        "da",
-        "hu",
-        "ta",
-        "no",
-        "th",
-        "ur",
-        "hr",
         "bg",
-        "lt",
-        "la",
-        "mi",
-        "ml",
-        "cy",
-        "sk",
-        "te",
-        "fa",
-        "lv",
-        "bn",
-        "sr",
-        "az",
-        "sl",
-        "kn",
+        "cs",
+        "da",
+        "de",
+        "el",
+        "es",
         "et",
-        "mk",
-        "br",
-        "eu",
-        "is",
-        "hy",
-        "ne",
-        "mn",
-        "bs",
-        "kk",
-        "sq",
-        "sw",
-        "gl",
-        "mr",
-        "pa",
-        "si",
-        "km",
-        "sn",
-        "yo",
-        "so",
-        "af",
-        "oc",
-        "ka",
-        "be",
-        "tg",
-        "sd",
-        "gu",
-        "am",
-        "yi",
-        "lo",
-        "uz",
-        "fo",
-        "ht",
-        "ps",
-        "tk",
-        "nn",
-        "mt",
-        "sa",
-        "lb",
-        "my",
-        "bo",
-        "tl",
-        "mg",
-        "as",
-        "tt",
-        "haw",
-        "ln",
-        "ha",
-        "ba",
-        "jw",
-        "su",
-        "yue"
+        "fi",
+        "fr",
+        "hi",
+        "hr",
+        "hu",
+        "id",
+        "it",
+        "ja",
+        "ko",
+        "lt",
+        "lv",
+        "nl",
+        "pl",
+        "pt",
+        "ro",
+        "ru",
+        "sk",
+        "sl",
+        "sv",
+        "tr",
+        "uk",
+        "vi"
       ]
+    },
+    "VoiceListenRequest": {
+      "type": "object",
+      "properties": {
+        "silence": {
+          "type": "number"
+        },
+        "interim": {
+          "type": "boolean"
+        }
+      }
+    },
+    "VoiceListenTicket": {
+      "type": "object",
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      }
+    },
+    "VoiceSettings": {
+      "type": "object",
+      "required": [
+        "voice",
+        "language",
+        "speed",
+        "pause"
+      ],
+      "properties": {
+        "voice": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "speed": {
+          "type": "number"
+        },
+        "pause": {
+          "type": "number"
+        }
+      }
+    },
+    "VoiceSpeakRequest": {
+      "type": "object",
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "voice": {
+          "type": "string"
+        },
+        "speed": {
+          "type": "number"
+        },
+        "language": {
+          "type": "string"
+        }
+      }
+    },
+    "VoiceState": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "unset"
+        },
+        {
+          "type": "string",
+          "const": "starting"
+        },
+        {
+          "type": "string",
+          "const": "downloading"
+        },
+        {
+          "type": "string",
+          "const": "ready"
+        },
+        {
+          "type": "string",
+          "const": "failed"
+        }
+      ]
+    },
+    "VoiceStatus": {
+      "type": "object",
+      "required": [
+        "where",
+        "state",
+        "done",
+        "total",
+        "error",
+        "licenseAccepted",
+        "voices",
+        "languages",
+        "defaultVoice",
+        "defaultLanguage",
+        "version"
+      ],
+      "properties": {
+        "where": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "local"
+            },
+            {
+              "type": "string",
+              "const": "external"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/VoiceState"
+        },
+        "done": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "licenseAccepted": {
+          "type": "boolean"
+        },
+        "voices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VoiceInfo"
+          }
+        },
+        "languages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VoiceInfo"
+          }
+        },
+        "defaultVoice": {
+          "type": "string"
+        },
+        "defaultLanguage": {
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
     },
     "VscodeAction": {
       "anyOf": [
@@ -21064,7 +20775,6 @@
     "settings": [
       "AutonomousDefault",
       "BrowserSettings",
-      "DictationSettings",
       "FactorySettings",
       "NtfyLink",
       "NtfySettings",
@@ -21074,6 +20784,7 @@
       "SettingsError",
       "SettingsRequest",
       "SupervisorMode",
+      "VoiceSettings",
       "VscodeProviderPreference",
       "VscodeSettings"
     ],
@@ -21370,7 +21081,7 @@
       "BotsResponse",
       "BotsStreamFrame",
       "BotsUpdate",
-      "GptLiveVoice",
+      "SupertonicVoice",
       "VoiceLanguage"
     ],
     "bot-triggers": [
@@ -21475,24 +21186,25 @@
       "VscodeStatus",
       "VscodeTheme"
     ],
-    "calls": [
-      "CallDelegationRequest",
-      "CallDelegationResult",
-      "CallEnded",
-      "CallHeartbeat",
-      "CallLine",
-      "CallLinesKept",
-      "CallLinesRequest",
-      "CallRecord",
-      "CallRecordLine",
-      "CallStartRequest",
-      "CallStarted",
-      "CallTaskResult",
-      "CallsStatus"
+    "voice": [
+      "VoiceDownloadRequest",
+      "VoiceError",
+      "VoiceInfo",
+      "VoiceListenRequest",
+      "VoiceListenTicket",
+      "VoiceSpeakRequest",
+      "VoiceState",
+      "VoiceStatus"
     ],
-    "sessions-live": [
-      "LiveSessionRequest",
-      "LiveSessionStarted"
+    "calls": [
+      "CallRecord",
+      "CallRecordLine"
+    ],
+    "live": [
+      "LiveError",
+      "LiveEvent",
+      "LiveStartRequest",
+      "LiveStarted"
     ],
     "diagnostics": [
       "DiagnosticArea",
@@ -21560,13 +21272,6 @@
       "PushTestResponse",
       "PushUnsubscribeRequest",
       "PushUnsubscribeResponse"
-    ],
-    "transcriptions": [
-      "DictationProvider",
-      "TranscriptionError",
-      "TranscriptionRequest",
-      "TranscriptionResult",
-      "TranscriptionStatus"
     ],
     "screen": [
       "ScreenBackend",
@@ -21844,57 +21549,6 @@
       },
       "response": {
         "$ref": "#/$defs/BotResponse"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/__hui/bots/:id/calls",
-      "request": {
-        "$ref": "#/$defs/CallStartRequest"
-      },
-      "response": {
-        "$ref": "#/$defs/CallStarted"
-      }
-    },
-    {
-      "method": "DELETE",
-      "path": "/__hui/bots/:id/calls/:callId",
-      "response": {
-        "$ref": "#/$defs/CallEnded"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/__hui/bots/:id/calls/:callId/delegations",
-      "request": {
-        "$ref": "#/$defs/CallDelegationRequest"
-      },
-      "response": {
-        "$ref": "#/$defs/CallDelegationResult"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/__hui/bots/:id/calls/:callId/heartbeat",
-      "response": {
-        "$ref": "#/$defs/CallHeartbeat"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/__hui/bots/:id/calls/:callId/lines",
-      "request": {
-        "$ref": "#/$defs/CallLinesRequest"
-      },
-      "response": {
-        "$ref": "#/$defs/CallLinesKept"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/__hui/bots/:id/calls/:callId/tasks/:task",
-      "response": {
-        "$ref": "#/$defs/CallTaskResult"
       }
     },
     {
@@ -22191,13 +21845,6 @@
       "path": "/__hui/browser/tabs/:tab/preview",
       "response": {
         "$ref": "#/$defs/BrowserPreview"
-      }
-    },
-    {
-      "method": "GET",
-      "path": "/__hui/calls",
-      "response": {
-        "$ref": "#/$defs/CallsStatus"
       }
     },
     {
@@ -23339,51 +22986,10 @@
       "method": "POST",
       "path": "/__hui/sessions/:id/live",
       "request": {
-        "$ref": "#/$defs/LiveSessionRequest"
+        "$ref": "#/$defs/LiveStartRequest"
       },
       "response": {
-        "$ref": "#/$defs/LiveSessionStarted"
-      }
-    },
-    {
-      "method": "DELETE",
-      "path": "/__hui/sessions/:id/live/:callId",
-      "response": {
-        "$ref": "#/$defs/CallEnded"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/__hui/sessions/:id/live/:callId/delegations",
-      "request": {
-        "$ref": "#/$defs/CallDelegationRequest"
-      },
-      "response": {
-        "$ref": "#/$defs/CallDelegationResult"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/__hui/sessions/:id/live/:callId/heartbeat",
-      "response": {
-        "$ref": "#/$defs/CallHeartbeat"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/__hui/sessions/:id/live/:callId/lines",
-      "request": {
-        "$ref": "#/$defs/CallLinesRequest"
-      },
-      "response": {
-        "$ref": "#/$defs/CallLinesKept"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/__hui/sessions/:id/live/:callId/tasks/:task",
-      "response": {
-        "$ref": "#/$defs/CallTaskResult"
+        "$ref": "#/$defs/LiveStarted"
       }
     },
     {
@@ -23693,23 +23299,6 @@
     },
     {
       "method": "GET",
-      "path": "/__hui/transcriptions",
-      "response": {
-        "$ref": "#/$defs/TranscriptionStatus"
-      }
-    },
-    {
-      "method": "POST",
-      "path": "/__hui/transcriptions",
-      "request": {
-        "$ref": "#/$defs/TranscriptionRequest"
-      },
-      "response": {
-        "$ref": "#/$defs/TranscriptionResult"
-      }
-    },
-    {
-      "method": "GET",
       "path": "/__hui/update",
       "response": {
         "$ref": "#/$defs/UpdateSnapshot"
@@ -23754,6 +23343,40 @@
       },
       "response": {
         "$ref": "#/$defs/UsageInvestigation"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/voice",
+      "response": {
+        "$ref": "#/$defs/VoiceStatus"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/voice/download",
+      "request": {
+        "$ref": "#/$defs/VoiceDownloadRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/VoiceStatus"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/voice/listen",
+      "request": {
+        "$ref": "#/$defs/VoiceListenRequest"
+      },
+      "response": {
+        "$ref": "#/$defs/VoiceListenTicket"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/__hui/voice/remove",
+      "response": {
+        "$ref": "#/$defs/VoiceStatus"
       }
     },
     {

@@ -31,15 +31,15 @@ import * as artifacts from "./artifacts.ts";
 import * as worktrees from "./worktrees.ts";
 import * as watchers from "./watchers.ts";
 import * as vscode from "./vscode.ts";
+import * as voice from "./voice.ts";
 import * as calls from "./calls.ts";
-import * as sessionsLive from "./sessions-live.ts";
+import * as live from "./live.ts";
 import * as diagnostics from "./diagnostics.ts";
 import * as localPaths from "./local-paths.ts";
 import * as localProviders from "./local-providers.ts";
 import * as modelMetrics from "./model-metrics.ts";
 import * as staff from "./staff.ts";
 import * as themes from "./themes.ts";
-import * as transcriptions from "./transcriptions.ts";
 import * as extensions from "./extensions.ts";
 import * as notifications from "./notifications.ts";
 import * as prompt from "./prompt.ts";
@@ -55,7 +55,7 @@ export type RouteSchema = {
   events?: TSchema;
 };
 
-export const apiAreas = { "api-schema": apiSchema, app, power, host, github, datadog, jira, connectors, settings, pi, providers, "local-providers": localProviders, "model-metrics": modelMetrics, tools, sessions, "session-events": sessionEvents, automation, updates, workers, terminals, files, diff, browser, bots, "bot-triggers": botTriggers, "task-suggestions": taskSuggestions, artifacts, worktrees, watchers, "bot-templates": botTemplates, vscode, calls, "sessions-live": sessionsLive, diagnostics, "local-paths": localPaths, themes, staff, extensions, notifications, transcriptions, screen, prompt, coordination, factory, attention };
+export const apiAreas = { "api-schema": apiSchema, app, power, host, github, datadog, jira, connectors, settings, pi, providers, "local-providers": localProviders, "model-metrics": modelMetrics, tools, sessions, "session-events": sessionEvents, automation, updates, workers, terminals, files, diff, browser, bots, "bot-triggers": botTriggers, "task-suggestions": taskSuggestions, artifacts, worktrees, watchers, "bot-templates": botTemplates, vscode, voice, calls, live, diagnostics, "local-paths": localPaths, themes, staff, extensions, notifications, screen, prompt, coordination, factory, attention };
 
 export function buildApiSchema(version: string) {
   const definitions = new Map<string, unknown>();

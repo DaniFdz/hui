@@ -9,10 +9,10 @@ import { test, type TestContext } from "vitest";
 import { agentReplyTo, BOT_KICKOFF_MARKER, botDisplayCwd, botKickoffName, mentionsBot, type BotAccess, type BotMemoryStatus } from "../bots-format.ts";
 import { botTurnOrigin } from "../runtimes/turn-origins.ts";
 import { GATEWAY_ONLY_TOOLS } from "../worker/gateway-tools.ts";
-import type { CallRecord } from "../calls-format.ts";
 import { AutomationRetryError, type AutomationTask } from "../automation.ts";
 import { SUBAGENT_COMPLETION_MARKER } from "../agent-tools/subagent-completion.ts";
 import { DEFAULT_SETTINGS } from "../hui-settings.ts";
+import type { CallRecord } from "../calls-format.ts";
 import type { BotMemory } from "./memory.ts";
 import type { AgentRuntime, PromptAttachment, RuntimeEvent, RuntimeModel, RuntimeQuestion, RuntimeSession, StartOptions, TranscriptEntry } from "../runtimes/types.ts";
 import type { SecretQuestion } from "../agent-tools/secret-requests.ts";
@@ -1864,34 +1864,6 @@ test("memory reads go through BotMemory, and a chat whose memory cannot be read 
 });
 
 
-test("a call's record goes to the bot's conversation as one write, its context carries the memory, and an archived bot takes no call", async (t) => {
-  const h = await harness(t);
-  const bot = await h.service.create({ name: "Ada", soul: "Be brief." });
-  const record: CallRecord = {
-    call: "call-1", bot: "Ada", startedAt: 1, endedAt: 60_001, summary: "**To remember**: the sister's birthday is March 3.",
-    lines: [{ role: "user", text: "Remember my sister's birthday is March 3.", at: 1 }, { role: "assistant", text: "Got it, March 3.", at: 2 }],
-  };
-  await h.service.recordCall(bot.handle, record);
-  assert.deepEqual(h.conversations.records, [["durable:1", record]]);
-  const context = await h.service.callContext(bot.handle);
-  assert.equal(context.bot.id, bot.id);
-  assert.equal(context.soul, "Be brief.", "the call gets its SOUL.md");
-  assert.equal(context.view, "<chat>\n0+1|user: hi\n</chat>");
-  // A handoff given minutes before the call is newer than the memory's summaries: the call reads it verbatim.
-  const chat = await h.chat(bot.sessionId);
-  chat.history.push({ kind: "message", role: "user", text: "[from agent: Kickoff · reply-to agent:s-9] The meeting moved to 15:00." });
-  chat.answer("Noted: 15:00.");
-  assert.equal((await h.service.callContext(bot.handle)).recent,
-    "user: [from agent: Kickoff · reply-to agent:s-9] The meeting moved to 15:00.\nAda: Noted: 15:00.");
-  const plain = await harness(t, { memoryReadable: false });
-  const other = await plain.service.create({ soul: SOUL, name: "Bob" });
-  assert.equal((await plain.service.callContext(other.id)).view, undefined, "a call goes on without a memory it cannot read");
-  const unsouled = await plain.service.create({ name: "Cy" });
-  assert.equal((await plain.service.callContext(unsouled.id)).soul, undefined, "nor a soul it has not written yet");
-  await h.service.archive(bot.id);
-  await assert.rejects(h.service.callContext(bot.id), BotConflictError);
-});
-
 test("a delegation while a turn runs: a task handed off from a call queues behind the running turn and answers with its own reply, never that turn's, beside a call's record", async (t) => {
   const h = await harness(t);
   const bot = await h.service.create({ soul: SOUL, name: "Ada" });
@@ -2105,49 +2077,6 @@ test("a bot created on a worker gets its conversation, memory and folder there, 
   await assert.rejects(h.service.update(view.id, { title: "Scout", worker: "" }), /stays on the machine it was created on/u);
 });
 
-test("a bot on a worker is edited, called and remembered in its worker's store; model checks stay here", async (t) => {
-  const h = await harness(t);
-  const rover = await h.service.create({ name: "Rover", worker: "w-1", soul: "# Who I am\nRover." });
-  const reference = h.record(rover.sessionId)!.piSessionFile!;
-  await h.service.update(rover.id, { name: "Rover Two", memoryModel: "fixture/cheap" });
-  assert.deepEqual(h.remote.configured, [], "nothing changes in its conversation: no instructions any more");
-  assert.deepEqual(h.remote.memoryCalls, [["configure", reference, { name: "Rover Two", model: "fixture/cheap" }]]);
-  assert.deepEqual([h.conversations.configured, h.memoryCalls], [[], []], "this gateway's store is untouched");
-  await assert.rejects(h.service.update(rover.id, { memoryModel: "other/model" }), /Unknown model: other\/model/u);
-  // A directory is checked on the worker; the same one is no move.
-  assert.equal((await h.service.update(rover.id, { cwd: rover.cwd })).cwd, rover.cwd);
-  assert.deepEqual(h.remote.directories, [rover.cwd]);
-  await assert.rejects(h.service.update(rover.id, { cwd: "relative/dir" }), /absolute or start with ~\//u);
-
-  const record: CallRecord = { call: "call-9", bot: "Rover", startedAt: 1, endedAt: 60_001, lines: [{ role: "user", text: "Where are you?", at: 1 }] };
-  await h.service.recordCall(rover.id, record);
-  assert.deepEqual(h.remote.records, [["w-1", reference, record]]);
-  assert.deepEqual(h.conversations.records, []);
-  // SOUL.md is read and written in its home on the worker: by hui bot soul and its calls.
-  h.remote.soulFiles.set(rover.id, "# Who I am\nRover, on devbox.");
-  assert.equal(await h.service.soul(rover.id), "# Who I am\nRover, on devbox.");
-  assert.equal(await h.service.setSoul(rover.id, "# Who I am\r\nRover Two.\n"), "# Who I am\nRover Two.");
-  assert.equal(h.remote.soulFiles.get(rover.id), "# Who I am\nRover Two.");
-  assert.equal((await h.service.get(rover.id)).soul, true);
-  assert.equal(await h.service.setSoul(rover.id, ""), null, "an empty soul removes it there");
-  assert.equal(h.remote.soulFiles.has(rover.id), false);
-  assert.equal((await h.service.get(rover.id)).soul, false, "known at once, not read again from a list");
-  await h.service.setSoul(rover.id, "# Who I am\nRover Two.");
-  assert.deepEqual(await h.service.callContext(rover.id), {
-    bot: (await h.registry.list()).find((bot) => bot.id === rover.id), view: "<chat>\n0+1|user: from the worker\n</chat>", soul: "# Who I am\nRover Two.",
-  }, "a call starts from the soul on the worker");
-  assert.equal(existsSync(join(h.botsDir, rover.id)), false, "never a SOUL.md on this machine");
-  h.remote.online = false;
-  await assert.rejects(h.service.soul(rover.id), BotWorkerOfflineError);
-  await assert.rejects(h.service.setSoul(rover.id, "x"), BotWorkerOfflineError);
-  assert.equal((await h.service.callContext(rover.id)).soul, undefined, "a call goes on without it");
-  h.remote.online = true;
-  assert.equal((await h.service.callContext(rover.id)).view, "<chat>\n0+1|user: from the worker\n</chat>");
-  assert.deepEqual(await h.service.memory(rover.id), { status: REMOTE_MEMORY, view: "<chat>\n0+1|user: from the worker\n</chat>" });
-  assert.equal(await h.service.zoom(rover.id, 4, 2), "4+1|user: from the worker");
-  assert.match(await h.service.memoryHtml(rover.id), /remote memory/u);
-});
-
 test("a bot list never waits on a worker: memory from its last report, the newest message read once per connection in the background", async (t) => {
   const h = await harness(t);
   let release!: () => void;
@@ -2174,24 +2103,6 @@ test("a bot list never waits on a worker: memory from its last report, the newes
   const away = (await h.service.list()).find((bot) => bot.id === rover.id)!;
   assert.equal(away.memory, undefined);
   assert.equal(away.worker?.name, "devbox");
-});
-
-test("an offline worker: creating there fails naming it, its bots' memory says it is offline, and messages fail clearly", async (t) => {
-  const h = await harness(t);
-  h.remote.online = false;
-  await assert.rejects(h.service.create({ name: "Late", worker: "w-1" }), (error: unknown) => error instanceof BotWorkerOfflineError && /HUI is not connected to devbox/u.test(error.message));
-  assert.deepEqual([h.created, await h.registry.list()], [[], []], "nothing is left behind");
-  h.remote.online = true;
-  const rover = await h.service.create({ name: "Rover", worker: "w-1" });
-  h.remote.online = false;
-  for (const read of [() => h.service.memory(rover.id), () => h.service.zoom(rover.id, 0, 1), () => h.service.memoryHtml(rover.id)]) {
-    await assert.rejects(read(), (error: unknown) => error instanceof BotWorkerOfflineError && /devbox, where this bot runs, is offline/u.test(error.message));
-  }
-  assert.equal((await h.service.callContext(rover.id)).view, undefined, "a call goes on without the memory");
-  // This gateway has no such worker configured, so the chat's session cannot reach it, as a remote session's could not.
-  await waitFor(() => h.sessions.status(rover.sessionId) === "disconnected" || undefined, "the chat to show the disconnect");
-  assert.equal((await h.service.get(rover.id)).status, "disconnected");
-  await assert.rejects(h.service.send(rover.id, { text: "hello?" }), (error: unknown) => error instanceof BotWorkerOfflineError && /runs on devbox, which HUI is disconnected from/u.test(error.message));
 });
 
 test("deleting a bot on a worker cleans up there at once, or queues it while the worker is offline; it leaves the roster either way", async (t) => {

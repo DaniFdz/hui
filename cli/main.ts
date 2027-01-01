@@ -18,7 +18,7 @@ import { updateRelease } from "./update.ts";
 import { checkNightly, checkRelease } from "./releases.ts";
 import { BOT_FACE_COLORS, BOT_FACE_EARS, BOT_FACE_SHAPES, BOT_TAGGING, BOT_THINKING_LEVELS, botFaceColor, botFaceEars, botFaceShape, isBotTagging } from "../server/bots-format.ts";
 import { VOICE_LANGUAGE_EXAMPLES, voiceLanguage } from "../server/bots/voice-languages.ts";
-import { GPT_LIVE_VOICES, gptLiveVoice } from "../server/calls-format.ts";
+import { supertonicVoice, SUPERTONIC_VOICES } from "../server/speech/catalog.ts";
 import { checkTriggerAdd } from "./bot-triggers.ts";
 import { completionCandidates, completionScript, completionShell } from "./completion.ts";
 import { BOT_FIELDS, BROWSER_IMPORT_NEEDS_FILE, COMMAND_FLAGS, SCHEDULE_FIELDS } from "./commands.ts";
@@ -56,7 +56,7 @@ export const HELP = `Usage:
               [--soul-file <path|->] [--cwd <dir>]
               [--worker <name|id>] [--model <provider/model>] [--thinking <level>] [--utility-model <provider/model>] [--emoji <e>]
               [--shape <shape>] [--ears <cat|bear|bunny|antenna|sprout|horns>] [--color <name|#rrggbb>]
-              [--language <code>] [--call-voice <cove|arbor|breeze|ember|juniper|maple|sol|spruce|vale>]
+              [--language <code>] [--call-voice <supertonic-F1|...|supertonic-M5>]
               [--deny-tools <a,b>] [--deny-skills <a,b>] [--json]
   hui bot edit <bot> [same flags as add but --soul-file, --worker and --deny-*] [--json]
   hui bot import <file|folder|url|-> [--worker <name|id>] [--agent <name>] [--yes] [--json]
@@ -148,7 +148,7 @@ ears, an antenna, a sprout or horns on top ("" takes them off); --color is one o
 blue, yellow, magenta, mint, coral, lilac or any #rrggbb. Without a shape or
 color a bot's face is picked by its id, the same everywhere; on edit "" goes back
 to that one.
---call-voice is the bot's GPT-Live voice on calls (Settings → Models → Calls);
+--call-voice is the bot's Supertonic voice on live calls (Settings → Voice);
 "" goes back to the default voice Settings chose. --language is the language it
 speaks on calls, a Whisper code (en, es, fr, de, ja, zh, haw, yue…); nothing is
 translated, and "" goes back to Auto (it answers in the language you speak).
@@ -236,7 +236,7 @@ export function parseCli(args: string[], env: NodeJS.ProcessEnv = process.env) {
   if (values.help || !args.length) return { command: "help", values };
   if (values.version) return { command: "version", values };
   // VoiceStudio is gone (2026-10-06): its flags say what took their place instead of failing as unknown options.
-  if (values.voice !== undefined) throw new Error(`--voice is gone: HUI no longer uses VoiceStudio. A bot speaks on calls with one of GPT-Live's voices: --call-voice <${GPT_LIVE_VOICES.join("|")}>.`);
+  if (values.voice !== undefined) throw new Error(`--voice is gone: HUI no longer uses VoiceStudio. A bot speaks on live calls with one of pi-speech's voices: --call-voice <${SUPERTONIC_VOICES.join("|")}>.`);
   if (values["voice-speed"] !== undefined) throw new Error("--voice-speed is gone: HUI no longer uses VoiceStudio, and GPT-Live sets the pace of its own voices.");
   // Exports became templates reviewed for personal information (2026-10-16): a bot's memory never leaves.
   if (values.memory !== undefined) throw new Error("--memory is gone: hui bot export makes a template someone else can import, reviewed for personal information, and a bot's memory never leaves.");
@@ -368,10 +368,10 @@ function checkBotCommand(command: string, operands: readonly string[], values: R
     throw new Error(`--color must be one of ${BOT_FACE_COLORS.map((color) => color.id).join(", ")} or #rrggbb; "" goes back to the one its id picks.`);
   }
   if (given("language") && !cleared("language") && !voiceLanguage(values["language"])) {
-    throw new Error(`--language must be one of Whisper's language codes, such as ${VOICE_LANGUAGE_EXAMPLES} (not a name like Spanish); "" goes back to Auto.`);
+    throw new Error(`--language must be one of pi-speech's language codes, such as ${VOICE_LANGUAGE_EXAMPLES} (not a name like Spanish); "" goes back to Auto.`);
   }
-  if (given("call-voice") && !cleared("call-voice") && !gptLiveVoice(values["call-voice"])) {
-    throw new Error(`--call-voice must be one of GPT-Live's voices: ${GPT_LIVE_VOICES.join(", ")}; "" goes back to Settings' default.`);
+  if (given("call-voice") && !cleared("call-voice") && !supertonicVoice(values["call-voice"])) {
+    throw new Error(`--call-voice must be one of pi-speech's voices: ${SUPERTONIC_VOICES.join(", ")}; "" goes back to Settings → Voice's default.`);
   }
   if (given("tagging") && !isBotTagging(String(values["tagging"]).trim().toLowerCase())) throw new Error(`--tagging must be one of: ${BOT_TAGGING.join(", ")}.`);
   if (given("timeout") && (!values["wait"] || !/^\d+$/u.test(String(values["timeout"])) || Number(values["timeout"]) < 1 || Number(values["timeout"]) > 3600)) {

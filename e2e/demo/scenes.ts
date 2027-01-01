@@ -7,7 +7,17 @@ import type { Director, Target } from "./record.ts";
 import { tourScene } from "./tour-scene.ts";
 
 /** `providerUrl`: the scripted model's server, which also serves the demo's pages and the Datadog graph. */
-export type SceneContext = { director: Director; api: (method: string, path: string, body?: unknown) => Promise<Record<string, any>>; providerUrl: string };
+export type SceneContext = {
+  director: Director;
+  api: (method: string, path: string, body?: unknown) => Promise<Record<string, any>>;
+  providerUrl: string;
+  /** The demo speech server, when a scene records speech: `speak` returns a WAV file's path. */
+  speech?: { speak(text: string, options?: { voice?: string; speed?: number }): Promise<string> };
+  /** The fake microphone's prepared audio (the utterance after a short lead of silence), for scenes with `microphone`. */
+  fakeMic?: string;
+  /** Files a scene's setup prepared for its run, such as an answer's sentences by their text. */
+  sounds: Record<string, string>;
+};
 export type Scene = {
   name: string;
   /** The chapter tag under the window. */
@@ -23,6 +33,8 @@ export type Scene = {
   vscode?: boolean;
   /** localStorage entries HUI loads with, such as view preferences. */
   storage?: Record<string, string>;
+  /** Spoken into the browser's fake microphone when voice mode starts; synthesized once per recording. */
+  microphone?: { text: string; voice: string };
   /** What the narrator says, by key: `director.say(key)` speaks a line during the clip (with --voice). */
   narration?: Record<string, string>;
   /** Runs before recording starts. */
@@ -1836,6 +1848,67 @@ export const scenes: Scene[] = [
       await d.pause(3_000);
       await d.caption();
       await d.zoom();
+    },
+  },
+  {
+    name: "voice",
+    chapter: "Local speech",
+    viewport: [1280, 720],
+    path: "/sessions/demo-1",
+    ready: { contains: "Add Apple Pay to checkout" },
+    microphone: { text: "What's blocking the Apple Pay release?", voice: "supertonic-M1" },
+    narration: {
+      intro: "Local speech lets you talk to your agent on this machine. Start a live call and ask what is blocking the Apple Pay release.",
+      after: "The live call runs on your utility model and answers from a handoff note of the conversation. When it does not know, it asks the main conversation.",
+      dictation: "Dictation turns your voice into text in any composer, on this machine.",
+      settings: "Settings, Voice, chooses the voice, language and speed. The speech server downloads once.",
+    },
+    async setup({ speech, sounds }) {
+      if (!speech) throw new Error("The voice scene needs the demo speech server (pi-speech's models in HUI's cache).");
+      // The live answers provider.ts streams, in the default voice and speed HUI uses.
+      for (const sentence of [
+        "Hi, I'm here for the Apple Pay release.",
+        "The Apple Pay fix is ready.",
+        "The payment sheet passed its tests, and the change is waiting for your review.",
+      ]) sounds[sentence] = await speech.speak(sentence, { voice: "supertonic-F1", speed: 1.05 });
+    },
+    async run({ director: d, fakeMic, sounds }) {
+      await d.caption("Talk to your agent by voice");
+      await d.say("intro");
+      await d.move({ label: "Start a live call" });
+      await d.quiet();
+      await d.click({ label: "Start a live call" });
+      // Chrome's fake microphone starts playing when getUserMedia opens it, a moment after the press.
+      if (fakeMic) d.addAudio(fakeMic, d.clock() - 0.25);
+      await d.move({ x: 640, y: 280 });
+      await d.waitFor({ css: ".bot-call" }, 20_000);
+      d.watchVoice((saying) => sounds[saying]);
+      await d.caption("The answer is read aloud");
+      await d.waitFor({ css: ".bot-call[data-phase='speaking']" }, 30_000);
+      await d.waitFor({ css: ".bot-call[data-phase='listening']" }, 40_000);
+      d.stopVoiceWatch();
+      await d.pause(300);
+      await d.say("after");
+      await d.caption("Hang up when you are done");
+      await d.click({ label: "Hang up" });
+      await gone(d, { css: ".bot-call" }, 10_000);
+      await d.caption("Dictate in any composer");
+      await d.quiet();
+      if (fakeMic) d.addAudio(fakeMic, d.clock() + 0.8);
+      await d.hold({ label: "Dictate" }, 4_200);
+      await d.waitFor({ css: ".agent-chat__composer-input-row", contains: "blocking the Apple Pay" }, 10_000);
+      await d.say("dictation");
+      await d.pause(1_200);
+      await d.caption("Choose the voice in Settings → Voice");
+      await d.click({ css: "a", text: "Settings" });
+      await d.waitFor({ css: "[data-testid='settings-page-title']", text: "Appearance" });
+      await d.click({ css: "[data-testid='settings-page-link']", text: "Voice" });
+      await d.waitFor({ css: "[data-testid='settings-page-title']", text: "Voice" });
+      await d.waitFor({ css: ".voice-settings" });
+      await d.waitFor({ css: ".voice-settings__state", text: "Running" }, 10_000);
+      await d.say("settings");
+      await d.pause(1_600);
+      await d.caption();
     },
   },
   chiefsScene,

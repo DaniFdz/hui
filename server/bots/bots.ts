@@ -29,7 +29,7 @@ import {
   type BotAccess, type BotAvatar, type BotAvatarPatch, type BotFile, type BotInput, type BotPatch, type BotRecord, type BotSkillRef, type BotSkillSelector, type BotVoice,
   type BotVoicePatch,
 } from "../bots-format.ts";
-import { GPT_LIVE_VOICES, gptLiveVoice } from "../calls-format.ts";
+import { supertonicVoice, SUPERTONIC_VOICES } from "../speech/catalog.ts";
 import { VOICE_LANGUAGE_EXAMPLES, voiceLanguage } from "./voice-languages.ts";
 import { CONFIG_DIR } from "../paths.ts";
 
@@ -105,12 +105,12 @@ function storedAvatar(raw: unknown): BotAvatar | undefined {
   return Object.keys(avatar).length ? avatar : undefined;
 }
 
-/** The language and GPT-Live voice of a stored voice. A record written while HUI still had VoiceStudio may also carry
- * its voice `profile` and `speed`: they are not read, so the next write leaves them out. */
+/** The language and Supertonic voice of a stored voice. Old GPT-Live voices and unsupported language codes read as
+ * absent; the doctor reports and clears them from the file. */
 function storedVoice(raw: unknown): BotVoice | undefined {
   if (!isRecord(raw)) return undefined;
   const language = voiceLanguage(raw["language"]);
-  const live = gptLiveVoice(raw["live"]);
+  const live = supertonicVoice(raw["live"]);
   const voice = { ...(language ? { language } : {}), ...(live ? { live } : {}) };
   return Object.keys(voice).length ? voice : undefined;
 }
@@ -481,15 +481,15 @@ function voiceField(raw: unknown): BotVoicePatch {
   if (unknown.length) throw new BotInputError(`Unknown voice field: ${unknown.join(", ")}.`);
   const voice: BotVoicePatch = {};
   if ("language" in raw) {
-    // One of Whisper's codes: the language the bot speaks on calls. "" goes back to Auto (the language the user speaks).
+    // One of pi-speech's codes: the language the bot speaks on calls. "" goes back to Auto (the language the user speaks).
     const language = raw["language"] === "" ? "" : voiceLanguage(raw["language"]);
-    if (language === undefined) throw new BotInputError(`Voice language must be one of Whisper's language codes, such as ${VOICE_LANGUAGE_EXAMPLES}, or "" for Auto.`);
+    if (language === undefined) throw new BotInputError(`Voice language must be one of pi-speech's language codes, such as ${VOICE_LANGUAGE_EXAMPLES}, or "" for Auto.`);
     voice.language = language;
   }
   if ("live" in raw) {
-    // A GPT-Live voice for calls; "" goes back to the one Settings → Models → Calls chose.
-    const live = raw["live"] === "" ? "" : gptLiveVoice(raw["live"]);
-    if (live === undefined) throw new BotInputError(`Call voice must be one of GPT-Live's voices: ${GPT_LIVE_VOICES.join(", ")}, or "" for the default.`);
+    // A Supertonic 3 voice for live calls; "" goes back to Settings → Voice.
+    const live = raw["live"] === "" ? "" : supertonicVoice(raw["live"]);
+    if (live === undefined) throw new BotInputError(`Call voice must be one of Supertonic 3's voices: ${SUPERTONIC_VOICES.join(", ")}, or "" for the default.`);
     voice.live = live;
   }
   return voice;

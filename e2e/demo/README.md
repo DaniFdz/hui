@@ -8,6 +8,7 @@ node e2e/demo/record.ts bots phone      # only these clips, and their overview
 node e2e/demo/record.ts --out ~/Movies/hui-demo
 node e2e/demo/record.ts bots --keep     # keep frames, logs and the demo HUI's folders
 node e2e/demo/record.ts --accept-vscode-license   # every clip, including the VS Code one
+node e2e/demo/record.ts --voice pi-speech/supertonic-F4 --music ~/Music/bed.mp3 voice   # the local speech clip
 ```
 
 Filming a release's video is a procedure of its own:
@@ -27,6 +28,15 @@ Videos never go into Git.
   HUI runs only after the VS Code Server license was accepted:
   `--accept-vscode-license` accepts it for the demo HUI. Its server download
   (about 220 MB) is kept in `<out>/.cache`.
+- The `voice` clip plays a spoken question into Chromium's fake microphone and
+  shows the real local speech flow: a live call on the utility model, then a
+  dictated draft (`voice` in `scenes.ts`). It needs
+  `pi-speech`'s models and executable in HUI's cache (`~/.cache/hui/pi-speech`,
+  accepted once in Settings → Voice; `PI_SPEECH_MODELS` and `PI_SPEECH_BIN`
+  override the paths). The recorder starts one `pi-speech` server (`speech.ts`)
+  for narration, the fake microphone and the spoken answers' audio, and the
+  demo HUI runs its own local `pi-speech` from the same cache. The clip's audio
+  is mixed in at the times the call says each sentence (`watchVoice`).
 - The `phone` clip shows HUI at 390×844 in a phone frame, with touch input and
   `pointer: coarse` / `hover: none`, as a phone browser over Tailscale would.
 - Demo terminals run a plain zsh with a short prompt, not your own shell setup.

@@ -63,7 +63,7 @@ import { sessionStatusLabel } from "../lib/session/labels.ts";
 import { mountEditorAtEnd } from "../lib/composer/textarea.ts";
 import { composerEditorFor, mountComposerEditor, type ComposerControl, type ComposerEditor, type ComposerEditorOptions } from "../lib/composer/editor.ts";
 import { markdownToSlack, slackToMarkdown } from "../lib/composer/slack-markdown.ts";
-import { micIcon } from "../lib/dictation/icon.ts";
+import { micIcon } from "../lib/voice/mic-icon.ts";
 import { renderRewriteDraftButton, renderRewriteNotice, type PromptRewriteProps } from "../components/rewrite-draft-button.ts";
 import { huiIcons, icons } from "../lib/icons.ts";
 import { AUTONOMY_CHOICES, autonomyDescription, effortLevelLabel, effortState, renderEffortGauge, renderEffortPanelBody, type EffortPanelOptions } from "./effort-selector.ts";
@@ -121,7 +121,7 @@ import { listboxOptionId } from "../components/ui-sdk/listbox.ts";
 import "../components/ui-sdk/menu.ts";
 import "../components/ui-sdk/progress.ts";
 
-loadViewAssets(() => import("../styles/openclaw-chat.css"), () => import("../styles/openclaw-launch.css"), () => import("../styles/live-voice.css"));
+loadViewAssets(() => import("../styles/openclaw-chat.css"), () => import("../styles/openclaw-launch.css"), () => import("../styles/live-voice.css"), () => import("../styles/voice-mode.css"));
 
 if (typeof document !== "undefined") {
   document.addEventListener("pointerdown", (event) => {
@@ -511,6 +511,8 @@ export type HomeProps = {
   onRetryPromptRewrite: () => void;
   /** The composer's live call, in a conversation. Absent where a call cannot start from here. */
   liveVoice?: LiveVoiceProps;
+  /** A speech action that needs Settings → Voice or Models, shown over the composer with a way there. */
+  speechNotice?: { message: string; page: "voice" | "models"; onOpenSettings: () => void };
   onContinue: () => void;
   /** Rewind to before a user message, restoring its text and attachments to the composer. */
   onRewind: (target: RewindTarget, text: string, attachments?: readonly (string | TranscriptAttachment)[]) => void;
@@ -2065,6 +2067,8 @@ export type DictationProps = {
     enabled: boolean;
     /** Why the button is disabled, when it is. */
     reason: string | undefined;
+    /** Finalized utterances plus the newest provisional interim while dictating; empty otherwise. */
+    preview: string;
   };
   /** The pointer went down on the button. */
   press: () => void;
@@ -2075,6 +2079,9 @@ export type DictationProps = {
   /** Escape in the composer: drops the recording and inserts nothing. */
   cancel: () => void;
 };
+
+/** How much of a long dictation preview stays visible above the composer; the newest words are at the end. */
+const DICTATION_PREVIEW_CHARS = 600;
 
 /** A pointer or key gesture that already acted, so the click that follows it does not act a second time. */
 const dictateGestures = new WeakMap<object, "pointer" | "key">();
@@ -2200,8 +2207,13 @@ export function renderLiveVoiceButton(liveVoice: LiveVoiceProps | undefined, loc
 function renderDictationStatus(dictation: DictationProps | undefined) {
   if (!dictation) return nothing;
   const text = dictationStatus(dictation.state);
-  return html`<div class="agent-chat__dictation-status" role="status" data-testid="dictation-status"
-    data-tone=${dictation.state.phase === "error" ? "error" : "info"} ?data-empty=${text === ""}>${text}</div>`;
+  const preview = dictation.state.preview.trim();
+  const shown = preview.length > DICTATION_PREVIEW_CHARS ? `…${preview.slice(-DICTATION_PREVIEW_CHARS)}` : preview;
+  return html`<div class="agent-chat__dictation-region">
+    <div class="agent-chat__dictation-status" role="status" data-testid="dictation-status"
+      data-tone=${dictation.state.phase === "error" ? "error" : "info"} ?data-empty=${text === ""}>${text}</div>
+    ${shown ? html`<div class="agent-chat__dictation-preview" data-testid="dictation-preview">${shown}</div>` : nothing}
+  </div>`;
 }
 
 function renderAttachments(props: HomeProps) {
@@ -2226,6 +2238,17 @@ function renderAttachments(props: HomeProps) {
       </li>`;
     })}
   </ul>`;
+}
+
+/** What a speech action needs set up, above the composer, with the button that opens the owning Settings page. */
+function renderSpeechNotice(props: HomeProps) {
+  const notice = props.speechNotice;
+  if (!notice) return nothing;
+  return html`<div class="chat-composer-neighbor-card voice-notice voice-notice--error" role="alert">
+    <span class="chat-composer-neighbor-card__icon" aria-hidden="true">${icons.alertTriangle}</span>
+    <span class="voice-notice__text">${notice.message}</span>
+    <button type="button" class="btn btn--sm" @click=${notice.onOpenSettings}>${notice.page === "models" ? "Model settings" : "Voice settings"}</button>
+  </div>`;
 }
 
 function renderComposer(props: HomeProps) {
@@ -2273,6 +2296,7 @@ function renderComposer(props: HomeProps) {
       ${renderSavedNotice(props)}
       ${renderRewriteNotice(props.promptRewrite, { onUndo: props.onUndoPromptRewrite, onRetry: props.onRetryPromptRewrite })}
       ${renderFactorySendNotice(props)}
+      ${renderSpeechNotice(props)}
       ${props.session?.interrupted && !booting ? html`
         <div class="agent-chat__interrupted-recovery" role="status">
           <span class="agent-chat__run-status agent-chat__run-status--interrupted">

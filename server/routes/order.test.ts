@@ -106,8 +106,6 @@ const CASES: Case[] = [
   ["POST /__hui/workers/metrics", 405, ["error"], true],
   ["GET /__hui/workers/missing", 404, ["error"], true],
   ["GET /__hui/bots/events", 200, null, false],
-  ["POST /__hui/calls", 405, ["error"], true],
-  ["GET /__hui/bots/missing/calls", 405, ["error"], true],
   ["GET /__hui/bots/missing/triggers", 404, ["error"], true],
   ["GET /__hui/bots/missing", 404, ["error"], true],
   ["GET /__hui/providers/a/b/c/d", 405, ["error"], true],

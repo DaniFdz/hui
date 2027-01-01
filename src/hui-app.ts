@@ -32,7 +32,6 @@ import {
   renameSession,
   resumeSession,
   sendRecoveryAction,
-  subscribeSession,
   setSessionConnectors,
   updateSessionGroup,
   type Attachment,
@@ -125,13 +124,11 @@ import { renderPanelPicker, type PanelSelectorProps } from "./views/panel-select
 import { dedicatedPageRenderer, type DedicatedPageProps } from "./views/pages.ts";
 import { VoiceController } from "./controllers/voice-controller.ts";
 import { DictationController } from "./controllers/dictation-controller.ts";
-import { getTranscriptionStatus, postTranscription } from "./api/transcriptions.ts";
-import { browserRecorderPlatform } from "./lib/dictation/recorder.ts";
-import { insertDictation } from "./lib/dictation/state.ts";
+import { insertDictation } from "./lib/voice/dictation.ts";
+import { openBrowserDictation } from "./api/dictation.ts";
 import { renderCallBar, renderCallButton, renderCallView, type CallViewProps } from "./views/bot-voice.ts";
-import { liveCallPlatform, sessionLiveCallPlatform } from "./lib/voice/live-call-platform.ts";
-import { deleteCall, postCallDelegation, postCallHeartbeat, postCallLines, postCallTask, startBotCall } from "./api/calls.ts";
-import { deleteSessionLive, postSessionLiveDelegation, postSessionLiveHeartbeat, postSessionLiveLines, postSessionLiveTask, startSessionLive } from "./api/sessions-live.ts";
+import { localLiveCallPlatform } from "./api/live-platform.ts";
+import { LiveCall } from "./lib/voice/live-call.ts";
 import { localTimezone, type AutomationProps } from "./views/settings-automation.ts";
 import { workerAction } from "./api/workers.ts";
 import { hasOpenWebAwesomePopup } from "./lib/web-awesome.ts";
@@ -210,7 +207,7 @@ const HUI_UPDATE_SESSION_TITLE = "HUI update";
  * button may keep an older one: capture only the pane/session id and the parent. */
 const paneCallback = { attribute: false, hasChanged: (value: unknown, old: unknown) => !value !== !old };
 
-/** A bot pane's Call button: offered while calls can run (GPT-Live, with a ChatGPT login). */
+/** A bot pane's Call button: offered while a local live call can run. */
 type PaneCall = { botId: string; inCall: boolean };
 
 /** The bot pane's header data, without its callback (passed separately as a
@@ -306,6 +303,8 @@ export class HuiApp extends HuiElement {
     launching: () => this.launching,
   });
   @state() private sessionOptions: SidebarSessionOptions = readSidebarSessionOptions();
+  /** A speech action needed the local service set up or a utility model chosen: shown over the composer with a way to fix it. */
+  @state() private speechNotice: { message: string; page: "voice" | "models" } | undefined;
   /** The `hui://` address a `?open=app` link offers the desktop app, until the banner is dismissed. */
   @state() private appLink: string | undefined;
   @state() private appLinkDismissed = false;
@@ -514,6 +513,8 @@ export class HuiApp extends HuiElement {
   @property({ attribute: false }) panePanelPicker?: TemplateResult;
   /** The sleep-prevention notice the shell hands the one pane that may draw it, so no pane reads the power state. */
   @property({ attribute: false }) panePowerNotice?: PowerNoticeProps;
+  /** The speech setup notice the shell hands its embedded panes, so their composers draw the one alert. */
+  @property({ attribute: false }) paneSpeechNotice?: HomeProps["speechNotice"];
   /** The shell's notice port: the shell owns the one visible slot, so this pane's note, archive and action outcome are
    * drawn there instead of in a box of their own. */
   @property({ attribute: false }) paneToast: ToastPort | undefined;
@@ -551,27 +552,55 @@ export class HuiApp extends HuiElement {
   /** A pane's chat saw a connector tool call fail for missing sign-in: the shell re-reads the connector list so the
    * pane's Sign in card turns up with the gateway's `needs-auth` state. */
   @property(paneCallback) onPaneConnectorRefresh: (() => void) | undefined;
-  /** The app's calls (top-level only): the one live session, with a bot's chat or with a plain conversation, on
-   * GPT-Live. A bot's call delegates to the bot; a conversation's call delegates to the conversation itself. */
+  /** The app's live calls (top-level only): one ephemeral local session on the utility model per call. */
   private readonly voice = new VoiceController(this, {
-    platform: (target) => target.kind === "session"
-      ? sessionLiveCallPlatform(target.sessionId, {
-        startSessionLive, postSessionLiveDelegation, postSessionLiveTask, postSessionLiveLines, postSessionLiveHeartbeat, deleteSessionLive, subscribeSession,
-      })
-      : liveCallPlatform(target, { startBotCall, postCallDelegation, postCallTask, postCallLines, postCallHeartbeat, deleteCall, subscribeSession }),
+    createCall: (target, options) => new LiveCall(localLiveCallPlatform(target.sessionId), { ...options, botName: target.name }),
+    onNeedsSetup: (message) => { this.showSpeechNotice(message, "voice"); },
     now: () => Date.now(),
     setInterval: (callback, ms) => { const timer = window.setInterval(callback, ms); return () => window.clearInterval(timer); },
   });
-  /** The composer's microphone: this app's own, inserting into the composer this app renders. */
+  /** The composer's microphone: local pi-speech dictation inserting into the composer this app renders. */
   private readonly dictation = new DictationController(this, {
-    status: getTranscriptionStatus,
-    transcribe: postTranscription,
-    platform: browserRecorderPlatform(),
+    open: (options) => openBrowserDictation(options),
     insert: (text) => this.insertDictation(text),
     isCallRunning: () => this.callRunning(),
+    onNeedsSetup: (message) => { this.showSpeechNotice(message, "voice"); },
     now: () => Date.now(),
-    setTimeout: (callback, ms) => { const timer = setTimeout(callback, ms); return () => clearTimeout(timer); },
   });
+  /** Shows the composer notice that points at Settings → Voice or Models. */
+  private showSpeechNotice(message: string, page: "voice" | "models" = "voice"): void {
+    const owner = this.embeddedPane ? this.callShell() : this;
+    if (owner && owner !== this) {
+      owner.showSpeechNotice(message, page);
+      return;
+    }
+    this.speechNotice = { message, page };
+    this.requestUpdate();
+    this.syncPaneSpeechNotice();
+    void this.updateComplete.then(() => this.syncPaneSpeechNotice());
+  }
+  /** Pushes the shell's speech notice into the embedded pane apps, which draw the composer. */
+  private syncPaneSpeechNotice(): void {
+    const notice = this.paneSpeechNoticeProps();
+    for (const app of this.renderRoot.querySelectorAll<HuiApp>("hui-app")) {
+      if (app !== this) app.paneSpeechNotice = notice;
+    }
+  }
+  private openSpeechSettings(page?: "voice" | "models"): void {
+    const owner = this.embeddedPane ? this.callShell() : this;
+    if (owner && owner !== this) {
+      owner.openSpeechSettings(page);
+      return;
+    }
+    const target = page ?? this.speechNotice?.page ?? "voice";
+    this.speechNotice = undefined;
+    this.syncPaneSpeechNotice();
+    requestOpenSettings(this, { page: target });
+  }
+  /** What the shell hands its embedded pane: the composer notice plus the shell callback that opens its Settings page. */
+  private paneSpeechNoticeProps(): HomeProps["speechNotice"] {
+    return this.speechNotice ? { ...this.speechNotice, onOpenSettings: () => this.openSpeechSettings() } : undefined;
+  }
   /** What the dictation was started in: the draft it belongs to, or nothing while no composer is drawn. */
   private dictationScope = "";
   private mobileNavMedia: MediaQueryList | undefined;
@@ -1097,8 +1126,6 @@ export class HuiApp extends HuiElement {
     if (this.composer.pendingCommandBrowse && this.conversation.selected?.status === "idle" && !this.conversation.opening && host) {
       this.composer.browseCommands();
     }
-    // A bot's chat offers GPT-Live calls once the gateway says a ChatGPT login is there.
-    if (!this.embeddedPane && this.view === "bot" && !this.bots.callsStatus) void this.bots.loadCallsStatus();
     const selectedChanged = this.renderedSelected !== this.conversation.selected;
     this.renderedSelected = this.conversation.selected;
     const botsChanged = this.renderedBots !== this.bots.list;
@@ -1888,8 +1915,14 @@ export class HuiApp extends HuiElement {
     if (moved || (this.callRunning() && (phase === "requesting" || phase === "recording"))) this.dictation.cancel();
   }
 
-  /** The conversation's call from its composer: a bot's chat too (whose header holds the same call in its ⋯ menu),
-   * and one live session at a time, so pressing it while another call runs ends that call with a sentence. */
+  /** Why live mode cannot start here, when it cannot: no utility model is chosen, or a worker runs the conversation. */
+  private liveBlockReason(session?: Pick<SessionView, "worker">): string | undefined {
+    if (!this.control.settings.models.utility.trim()) return "Live mode needs a utility model. Choose one in Settings → Models.";
+    if (session?.worker) return "Live mode works on conversations on this machine; this one runs on a worker.";
+    return undefined;
+  }
+
+  /** The conversation's call from its composer: a bot's chat too, and one live session at a time. */
   private liveVoiceProps(): HomeProps["liveVoice"] {
     const session = this.conversation.selected;
     const shell = this.callShell();
@@ -1899,6 +1932,8 @@ export class HuiApp extends HuiElement {
     if (session.status === "disconnected") {
       return { state: "idle", reason: "HUI is disconnected from the machine this conversation runs on.", press: () => shell.startSessionCall(session) };
     }
+    const blocked = this.liveBlockReason(session);
+    if (blocked) return { state: "idle", reason: blocked, press: () => shell.startSessionCall(session) };
     return { state: "idle", press: () => shell.startSessionCall(session) };
   }
 
@@ -1908,7 +1943,13 @@ export class HuiApp extends HuiElement {
    * A call already up elsewhere is replaced, and the new one opens with the sentence that says so: the operator
    * pressed this to talk now.
    */
-  private startSessionCall(session: Pick<SessionView, "id" | "title">) {
+  private startSessionCall(session: Pick<SessionView, "id" | "title" | "worker">) {
+    const blocked = this.liveBlockReason(session);
+    if (blocked) {
+      if (!this.control.settings.models.utility.trim()) this.showSpeechNotice(blocked, "models");
+      else this.sessions.notify(blocked, true);
+      return;
+    }
     const bot = this.bots.list.find((candidate) => candidate.sessionId === session.id);
     const started = bot
       ? this.voice.startCall({ kind: "bot", id: bot.id, sessionId: bot.sessionId, name: bot.name }, { replace: true })
@@ -1917,17 +1958,14 @@ export class HuiApp extends HuiElement {
       this.sessions.notify(`Hang up the call with ${this.voice.call?.bot.name ?? "the other one"} first.`, true);
       return;
     }
-    // A call started from this button takes the focus the overlay needs: it covers the editor that was focused, and
-    // leaving focus behind it would keep the chat typing into an editor nobody can see. A call is only placed from a
-    // composer on screen, so no panel is hiding this view.
     void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>(".bot-call__control--hangup, .bot-call__close")?.focus());
   }
 
   /** What the composers draw for the microphone. */
   private dictationProps(): NonNullable<HomeProps["dictation"]> {
-    const { phase, error, latched, enabled, reason } = this.dictation.state;
+    const { phase, error, latched, enabled, reason, preview } = this.dictation.state;
     return {
-      state: { phase, error, latched, enabled, reason },
+      state: { phase, error, latched, enabled, reason, preview },
       press: () => this.dictation.press(),
       release: () => this.dictation.release(),
       toggle: () => this.dictation.toggle(),
@@ -1938,7 +1976,10 @@ export class HuiApp extends HuiElement {
   /** The composer's props, where a send first drops a dictation still in flight: it never sends, and a send never waits for it. */
   private composerProps() {
     const props = this.composer.props();
-    return { ...props, liveVoice: this.liveVoiceProps(), onSendPrompt: ((...args: Parameters<typeof props.onSendPrompt>) => {
+    const notice = this.embeddedPane
+      ? this.paneSpeechNotice
+      : this.speechNotice ? { ...this.speechNotice, onOpenSettings: () => this.openSpeechSettings() } : undefined;
+    return { ...props, liveVoice: this.liveVoiceProps(), ...(notice ? { speechNotice: notice } : {}), onSendPrompt: ((...args: Parameters<typeof props.onSendPrompt>) => {
       this.dictation.cancel();
       // A call that hears this conversation takes the typed words itself: the live model gets them on its data
       // channel and the call's record keeps them, and nothing is sent as a prompt on top.
@@ -2318,6 +2359,7 @@ export class HuiApp extends HuiElement {
       .paneNarrow=${true}
       .paneMobileNav=${this.mobileNavLayout}
       .panePowerNotice=${this.powerNoticeState()}
+      .paneSpeechNotice=${this.paneSpeechNoticeProps()}
       .paneToast=${this.toast}
       .onPaneNavigate=${(id: string) => {
         const target = this.listedSession(id);
@@ -3391,8 +3433,7 @@ export class HuiApp extends HuiElement {
     const call = this.voice.call?.bot.id === bot.id ? this.voice.call : undefined;
     const settingsCall = this.bots.settingsCall();
     const utilityDefault = this.utilityModelName();
-    // A call under way stays reachable even if the ChatGPT login went meanwhile.
-    const paneCall: PaneCall | undefined = call || this.bots.callsAvailable() ? { botId: bot.id, inCall: Boolean(call) } : undefined;
+    const paneCall: PaneCall | undefined = { botId: bot.id, inCall: Boolean(call) };
     const expanded = !call && this.botPanelShownExpanded();
     return html`<div class="bot-workspace ${panelOpen && !sheet ? "bot-workspace--panel" : ""} ${expanded ? "bot-workspace--expanded" : ""}" data-bot-id=${bot.id}>
       <div class="bot-workspace__chat">
@@ -3408,6 +3449,7 @@ export class HuiApp extends HuiElement {
           .paneNarrow=${sheet}
           .paneMobileNav=${this.mobileNavLayout}
           .panePowerNotice=${this.powerNoticeState()}
+          .paneSpeechNotice=${this.paneSpeechNoticeProps()}
           .paneToast=${this.toast}
           .paneBot=${paneBot}
           .paneBotCost=${this.botCost()}
@@ -3514,9 +3556,11 @@ export class HuiApp extends HuiElement {
     };
   }
 
-  /** Calls a bot (or returns to its call) and shows its view. One call at a time, on GPT-Live. */
+  /** Calls a bot (or returns to its call) and shows its view. One call at a time, on the local speech stack. */
   private openCall = (bot: BotView) => {
-    if (!this.voice.startCall({ id: bot.id, sessionId: bot.sessionId, name: bot.name })) {
+    const blocked = this.liveBlockReason();
+    if (blocked) { this.showSpeechNotice(blocked, "models"); return; }
+    if (!this.voice.startCall({ kind: "bot", id: bot.id, sessionId: bot.sessionId, name: bot.name })) {
       this.sessions.notify(`Hang up the call with ${this.voice.call?.bot.name ?? "the other bot"} first.`, true);
       return;
     }
@@ -4531,6 +4575,7 @@ export class HuiApp extends HuiElement {
       panelPicker: pane.id === this.work.layout?.activePaneId ? this.narrowPicker : undefined,
       // At most one split pane draws the sleep notice, and the shell hands it so panes never read the power state.
       powerNotice: pane.id === this.work.layout?.activePaneId ? this.powerNoticeState() : undefined,
+      speechNotice: this.paneSpeechNoticeProps(),
       bots: this.mentionable(),
       connectors: this.connectors.connectors,
       connectorLogin: this.connectors.login,

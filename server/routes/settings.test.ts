@@ -7,8 +7,6 @@ import { createSettingsRoutes } from "./settings.ts";
 import type { RouteRequest } from "../http/route.ts";
 
 type OriginalVscodeProviderPreference = "auto" | "configured" | "desktop" | "managed" | "path";
-type GptLiveVoice = "cove" | "arbor" | "breeze" | "ember" | "juniper" | "maple" | "sol" | "spruce" | "vale";
-
 type OriginalSettings = {
   // Appearance (theme, colour mode, accent, typefaces, text size and chat preferences) is not in this payload: it
   // belongs to the device that shows it. A tool's marks stay, because their files live on the gateway.
@@ -56,9 +54,7 @@ type OriginalSettings = {
     }[];
   };
 
-  calls: { voice: GptLiveVoice };
-
-  dictation: { provider: string; model: string; language: string; command: string };
+  voice: { voice: string; language: string; speed: number; pause: number };
 
   disabledSkills: readonly { name: string; path: string }[];
 

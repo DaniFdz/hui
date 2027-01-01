@@ -46,8 +46,8 @@ const API_KEY_HINT = "Enter a key saved securely by HUI.";
 
 /** One label and one hint per provider and method: what signing in gets you, in the operator's words. */
 const METHOD_COPY: Readonly<Record<string, { label: string; hint: string }>> = {
-  "openai-codex/oauth": { label: "ChatGPT account", hint: "Codex models, Calls with GPT-Live, and usage limits." },
-  "openai/oauth": { label: "ChatGPT account · all GPT models", hint: "Every GPT model OpenAI lists. No Calls or usage limits." },
+  "openai-codex/oauth": { label: "ChatGPT account", hint: "Codex models and usage limits." },
+  "openai/oauth": { label: "ChatGPT account · all GPT models", hint: "Every GPT model OpenAI lists, without usage limits." },
   "openai/api_key": { label: "API key", hint: "Pay per use with an OpenAI API key." },
   "anthropic/oauth": { label: "Claude Pro / Max", hint: "Sign in with your Claude subscription." },
   "anthropic/api_key": { label: "API key", hint: "Pay per use with an Anthropic API key." },

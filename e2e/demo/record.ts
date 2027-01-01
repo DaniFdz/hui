@@ -24,13 +24,16 @@ import { CdpConnection, type CdpEvent } from "../../server/browser/cdp.ts";
 import { resolveBrowserExecutable } from "../../server/browser/executable.ts";
 import { parseKey } from "../../server/browser/keys.ts";
 import { browserLaunchArguments } from "../../server/browser/manager.ts";
-import { scenes, type Scene } from "./scenes.ts";
+import { scenes, type Scene, type SceneContext } from "./scenes.ts";
+import { startDemoSpeech, type DemoSpeech } from "./speech.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "../..");
 /** The stage is captured at 4K (its 1920×1080 layout drawn at 2×, for sharp text) and the clips keep that size. */
 const STAGE = { width: 3840, height: 2160 };
 const VOICE_SPEED = 1.25;
+/** pi-speech's narration speed: its natural pace with a little lift. */
+const PI_SPEECH_SPEED = 1.15;
 const PACE = 0.7;
 /** Kokoro speaks near -19 LUFS: a little louder reads well; the bed sits about 15 LU under it. */
 const VOICE_GAIN_DB = 3;
@@ -42,6 +45,7 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 export type Target = string | { text?: string; contains?: string; label?: string; placeholder?: string; value?: string; css?: string; nth?: number; last?: boolean };
 type Box = { x: number; y: number; width: number; height: number };
 type Line = { file: string; seconds: number };
+type ClipAudio = { file: string; at: number };
 
 // Runs on the stage, which shares HUI's origin: the innermost visible element in HUI's frame matching the target, with
 // its box in HUI's frame coordinates.
@@ -443,6 +447,60 @@ export class Director {
     while (this.clock() < this.#speakingUntil) await sleep(50);
   }
 
+  /** Audio the clip itself plays (the demo's microphone and the agent's spoken answers), on the recording clock. */
+  readonly audio: ClipAudio[] = [];
+
+  addAudio(file: string, at = this.clock()) {
+    this.audio.push({ file, at });
+  }
+
+  #voiceWatch: ReturnType<typeof setInterval> | undefined;
+
+  /** Records each sentence voice mode says, from the orb's `data-saying` changes, with its audio file on the recording
+   * clock. A MutationObserver inside the stage captures every label; this side drains its queue. */
+  watchVoice(audioFor: (saying: string) => string | undefined) {
+    this.stopVoiceWatch();
+    let busy = false;
+    void this.stage(`(() => {
+      const queue = [];
+      const watch = { queue };
+      window.__demoVoiceWatch = watch;
+      let last = "";
+      const read = () => {
+        if (window.__demoVoiceWatch !== watch) return;
+        const orb = document.getElementById("app")?.contentDocument?.querySelector?.("[data-saying]");
+        const saying = orb?.getAttribute("data-saying") || "";
+        if (saying && saying !== last) queue.push([Date.now(), saying]);
+        last = saying;
+      };
+      const attach = () => {
+        if (window.__demoVoiceWatch !== watch) return;
+        const body = document.getElementById("app")?.contentDocument?.body;
+        if (!body) { setTimeout(attach, 100); return; }
+        new MutationObserver(read).observe(body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-saying"] });
+        read();
+      };
+      attach();
+    })()`);
+    this.#voiceWatch = setInterval(() => {
+      if (busy || this.cutting) return;
+      busy = true;
+      void this.stage<[number, string][]>(`(() => window.__demoVoiceWatch?.queue.splice(0) ?? [])()`).then((changes) => {
+        busy = false;
+        for (const [stamp, saying] of changes) {
+          const file = audioFor(saying);
+          if (process.env["HUI_DEMO_DEBUG"]) console.error(`${new Date().toISOString()} watchVoice ${JSON.stringify(saying)} -> ${file ? basename(file) : "no audio"}`);
+          if (file) this.audio.push({ file, at: this.at(stamp) });
+        }
+      }, () => { busy = false; });
+    }, 40);
+  }
+
+  stopVoiceWatch() {
+    if (this.#voiceWatch !== undefined) clearInterval(this.#voiceWatch);
+    this.#voiceWatch = undefined;
+  }
+
   /** Recording time in seconds, which stands still during a cut. */
   clock = () => (Date.now() - this.#cutMs) / 1000;
   /** A screencast frame's capture time (TimeSinceEpoch, seconds) in recording time. Stamping frames on arrival made
@@ -476,11 +534,16 @@ export class Director {
 }
 
 /** A fresh isolated HUI with the scripted demo model, from the launcher; `stop` also removes its temporary folders. */
-async function launchHui() {
+async function launchHui(speech?: DemoSpeech) {
   const branch = execFileSync("git", ["-C", repo, "branch", "--show-current"], { encoding: "utf8" }).trim() || "HEAD";
   // HUI_DEMO_CACHE keeps VS Code's server download (about 220 MB) between clips and runs.
   const child = spawn(process.execPath, [join(repo, "e2e/visual-verification.mjs"), "launch", "--branch", branch, "--demo"],
-    { cwd: repo, stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, HUI_DEMO_CACHE: join(out, ".cache") } });
+    { cwd: repo, stdio: ["ignore", "pipe", "inherit"], env: {
+      ...process.env, HUI_DEMO_CACHE: join(out, ".cache"),
+      // The demo HUI runs pi-speech as its own local process from the shared cache (accepted models and executable), the
+      // way Settings → Voice shows it on a normal install.
+      ...(speech ? { HUI_CACHE_DIR: speech.huiCache, HUI_SPEECH_URL: "", HUI_SPEECH_TOKEN: "" } : {}),
+    } });
   const stop = async () => {
     if (child.exitCode === null && child.signalCode === null) { child.kill("SIGTERM"); await once(child, "exit"); }
   };
@@ -509,7 +572,7 @@ async function launchHui() {
  * selection strip only from one, so the renderer gets the pointer its window would have. A phone stage keeps its own. */
 const DESKTOP_POINTER = "--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2";
 
-async function startChrome(profile: string, phone: boolean) {
+async function startChrome(profile: string, phone: boolean, extraArgs: string[] = []) {
   const resolved = await resolveBrowserExecutable("");
   if (!resolved.executable) throw new Error(resolved.error);
   const args = [...browserLaunchArguments({ profileDir: profile, headless: true, width: STAGE.width, height: STAGE.height }).filter((arg) => arg !== "about:blank"),
@@ -517,7 +580,8 @@ async function startChrome(profile: string, phone: boolean) {
     // dictation clip records silence and still runs HUI's recorder, upload and provider route for real.
     "--use-fake-device-for-media-stream",
     "--use-fake-ui-for-media-stream",
-    ...(phone ? [] : [DESKTOP_POINTER])];
+    ...(phone ? [] : [DESKTOP_POINTER]),
+    ...extraArgs];
   const child = spawn(resolved.executable.path, args, { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
   const cdp = new CdpConnection(child.stdio[3] as Writable, child.stdio[4] as Readable);
   return { child, cdp };
@@ -525,7 +589,7 @@ async function startChrome(profile: string, phone: boolean) {
 
 /** Encodes screencast frames (shown until the next one arrives) to 30 fps H.264. The clip is silent unless `--voice` or
  * `--music` asked for audio; a voice alone also goes to `.voice/<clip>.wav` for the overview. */
-async function encode(frames: { file: string; t: number }[], end: number, list: string, output: string, spoken: { file: string; at: number }[]) {
+async function encode(frames: { file: string; t: number }[], end: number, list: string, output: string, spoken: ClipAudio[], feature: ClipAudio[]) {
   // Frames arrive in delivery order, which a busy renderer can invert: a picture captured earlier may land after a later
   // one. They are held in capture order, so the clip never shows a stale frame last (a cleared caption, a half zoom).
   frames = [...frames].sort((a, b) => a.t - b.t);
@@ -537,22 +601,40 @@ async function encode(frames: { file: string; t: number }[], end: number, list: 
   await writeFile(list, `${lines.join("\n")}\n`);
   // Clock times are absolute; the clip starts at its first frame. Every output is cut to the same length with -t, which
   // the overview's crossfades rely on.
-  const start = frames[0]!.t, length = ["-t", (end - start).toFixed(3)];
+  const start = frames[0]!.t, duration = end - start, length = ["-t", duration.toFixed(3)];
   const video = ["-f", "concat", "-safe", "0", "-i", list];
   const encodeVideo = ["-vf", "fps=30,format=yuv420p", "-c:v", "libx264", "-preset", "slow", "-crf", "20", "-movflags", "+faststart"];
-  if (!voiceModel && !music) return void execFileSync("ffmpeg", ["-y", "-loglevel", "error", ...video, ...encodeVideo, "-an", ...length, output]);
+  if (!spoken.length && !feature.length && !music) return void execFileSync("ffmpeg", ["-y", "-loglevel", "error", ...video, ...encodeVideo, "-an", ...length, output]);
   // The audio is mixed on its own first: in one graph with the frame list, ffmpeg's audio timestamps go backwards.
   const stem = join(dirname(output), ".voice", `${basename(output, ".mp4")}.wav`);
   const mix = join(dirname(list), "mix.wav");
   await mkdir(dirname(stem), { recursive: true });
-  // A line can start before the first captured frame (the launch is slower than the voice), and adelay refuses a
-  // negative delay; such a line simply starts at the top of the clip.
-  const placed = spoken.map((line, index) => `[${index}:a]adelay=${Math.max(0, Math.round((line.at - start) * 1_000))}:all=1[line${index}]`);
-  const voiceTrack = spoken.length
-    ? `${placed.join(";")};${spoken.map((_, index) => `[line${index}]`).join("")}amix=inputs=${spoken.length}:normalize=0,volume=${VOICE_GAIN_DB}dB,aresample=48000,aformat=channel_layouts=stereo,apad`
-    : "anullsrc=r=48000:cl=stereo";
-  const filter = `${voiceTrack},asplit=2[voice][stem];${mixWithMusic("[voice]", music ? `[${spoken.length}:a]` : "", end - start)}[audio]`;
-  execFileSync("ffmpeg", ["-y", "-loglevel", "error", ...spoken.flatMap((line) => ["-i", line.file]), ...(music ? ["-stream_loop", "-1", "-i", music] : []),
+  const inputs: string[] = [];
+  const chains: string[] = [];
+  let inputIndex = 0;
+  const addGroup = (prefix: string, lines: ClipAudio[], gainDb: number) => {
+    const labels: string[] = [];
+    for (const line of lines) {
+      inputs.push("-i", line.file);
+      // A line can start before the first captured frame and adelay refuses a negative delay: it starts at the top.
+      const delay = Math.max(0, Math.round((line.at - start) * 1_000));
+      chains.push(`[${inputIndex}:a]aresample=48000,aformat=channel_layouts=mono,adelay=${delay}:all=1[${prefix}${inputIndex}]`);
+      labels.push(`[${prefix}${inputIndex}]`);
+      inputIndex += 1;
+    }
+    if (!labels.length) {
+      chains.push(`anullsrc=r=48000:cl=mono,atrim=duration=${duration.toFixed(3)}[${prefix}]`);
+      return;
+    }
+    chains.push(`${labels.join("")}amix=inputs=${labels.length}:normalize=0:duration=longest,volume=${gainDb}dB,apad,atrim=duration=${duration.toFixed(3)}[${prefix}]`);
+  };
+  addGroup("narr", spoken, VOICE_GAIN_DB);
+  addGroup("feat", feature, 0);
+  const musicIndex = inputIndex;
+  if (music) inputs.push("-stream_loop", "-1", "-i", music);
+  const filter = `${chains.join(";")};[narr][feat]amix=inputs=2:normalize=0:duration=longest,alimiter=limit=0.95,aresample=48000,aformat=channel_layouts=stereo,apad[voice];`
+    + `[voice]asplit=2[voicemix][stem];${mixWithMusic("[voicemix]", music ? `[${musicIndex}:a]` : "", duration)}[audio]`;
+  execFileSync("ffmpeg", ["-y", "-loglevel", "error", ...inputs,
     "-filter_complex", filter, "-map", "[audio]", ...length, mix, "-map", "[stem]", ...length, stem]);
   execFileSync("ffmpeg", ["-y", "-loglevel", "error", ...video, "-i", mix, "-map", "0:v", "-map", "1:a", ...encodeVideo, "-c:a", "aac", "-b:a", "160k", ...length, output]);
 }
@@ -578,19 +660,35 @@ async function settleStage(director: Director) {
   })()`);
 }
 
-async function record(scene: Scene, chapter: number, out: string, voice?: Map<string, Line>) {
+async function record(scene: Scene, chapter: number, out: string, voice?: Map<string, Line>, speech?: DemoSpeech) {
   const work = await mkdtemp(join(tmpdir(), `hui-demo-${scene.name}-`));
   const frames: { file: string; t: number }[] = [];
   const writes: Promise<void>[] = [];
-  let spoken: { file: string; at: number }[] = [];
+  let spoken: ClipAudio[] = [];
+  let featureAudio: ClipAudio[] = [];
   let recording = true;
   let failure: unknown;
   let end = 0;
   let hui: Awaited<ReturnType<typeof launchHui>> | undefined;
   let chrome: Awaited<ReturnType<typeof startChrome>> | undefined;
   try {
-    hui = await launchHui();
-    chrome = await startChrome(join(work, "profile"), scene.device === "phone");
+    // The fake microphone's WAV: a short lead of silence, the utterance, then a long tail so Chrome's loop rests.
+    let fakeMic: string | undefined;
+    if (scene.microphone) {
+      if (!speech) throw new Error(`The ${scene.name} scene needs the demo speech server.`);
+      const speechFile = join(work, "fake-mic-speech.wav");
+      await writeFile(speechFile, await speech.speak(scene.microphone.text, { voice: scene.microphone.voice, speed: 1, language: "en" }));
+      fakeMic = join(work, "fake-mic.wav");
+      execFileSync("ffmpeg", ["-y", "-loglevel", "error",
+        "-t", "0.6", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono",
+        "-i", speechFile,
+        "-t", "24", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono",
+        "-filter_complex", "[0:a]aresample=48000,aformat=sample_fmts=s16:channel_layouts=mono[a0];[1:a]aresample=48000,aformat=sample_fmts=s16:channel_layouts=mono[a1];[2:a]aresample=48000,aformat=sample_fmts=s16:channel_layouts=mono[a2];[a0][a1][a2]concat=n=3:v=0:a=1[out]",
+        "-map", "[out]", "-c:a", "pcm_s16le", fakeMic]);
+    }
+    hui = await launchHui(speech);
+    const fakeMicArgs = fakeMic ? [`--use-file-for-fake-audio-capture=${fakeMic}`] : [];
+    chrome = await startChrome(join(work, "profile"), scene.device === "phone", fakeMicArgs);
     const { cdp } = chrome;
     const { targetId } = await cdp.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
     const { sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
@@ -612,7 +710,25 @@ async function record(scene: Scene, chapter: number, out: string, voice?: Map<st
       if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${await response.text()}`);
       return response.json() as Promise<Record<string, any>>;
     };
-    const context = { director, api, providerUrl: hui.providerUrl };
+    const speechFiles = new Map<string, string>();
+    const speechContext = speech ? {
+      async speak(text: string, options: { voice?: string; speed?: number } = {}) {
+        const key = `${options.voice ?? ""}/${options.speed ?? ""}/${text}`;
+        let file = speechFiles.get(key);
+        if (!file) {
+          file = join(work, ".sounds", `${speechFiles.size}.wav`);
+          await mkdir(dirname(file), { recursive: true });
+          await writeFile(file, await speech.speak(text, { ...options, language: "en" }));
+          speechFiles.set(key, file);
+        }
+        return file;
+      },
+    } : undefined;
+    const context: SceneContext = {
+      director, api, providerUrl: hui.providerUrl, sounds: {},
+      ...(speechContext ? { speech: speechContext } : {}),
+      ...(fakeMic ? { fakeMic } : {}),
+    };
     const [width, height] = phone ? [390, 844] : scene.viewport ?? [1440, 810];
     // View preferences a scene opens with go into the localStorage HUI reads when it loads: the stage shares its origin.
     await director.stage(`Object.entries(${JSON.stringify(scene.storage ?? {})}).forEach(([key, value]) => localStorage.setItem(key, value))`);
@@ -693,11 +809,15 @@ async function record(scene: Scene, chapter: number, out: string, voice?: Map<st
     await director.pause(300);
     await director.stage(`stage.chip(${chapter}, ${JSON.stringify(scene.chapter)})`);
     await director.pause(700);
-    await scene.run(context).catch(async (error) => {
+    try {
+      await scene.run(context);
+    } catch (error) {
       const { data } = await director.send<{ data: string }>("Page.captureScreenshot", { format: "png" });
       await writeFile(join(out, `${scene.name}-failed.png`), Buffer.from(data, "base64"));
       throw new Error(`${scene.name} failed; its screen is in ${join(out, `${scene.name}-failed.png`)}`, { cause: error });
-    });
+    } finally {
+      director.stopVoiceWatch();
+    }
     await director.quiet();
     // The closing picture lands right after the last word: a longer hold here is added to every clip's tail. The camera
     // and the caption settle first, so the end frame is the one the scene set, not a half-done zoom-out.
@@ -710,6 +830,7 @@ async function record(scene: Scene, chapter: number, out: string, voice?: Map<st
     // before it with a second of dead air.
     await sleep(650);
     end = director.clock();
+    featureAudio = [...director.audio];
     await Promise.all(writes);
   } catch (error) {
     recording = false;
@@ -727,7 +848,7 @@ async function record(scene: Scene, chapter: number, out: string, voice?: Map<st
   }
   // Encoded once HUI and Chrome are gone.
   const output = join(out, `${scene.name}.mp4`);
-  await encode(frames, end, join(work, "frames.txt"), output, spoken);
+  await encode(frames, end, join(work, "frames.txt"), output, spoken, featureAudio);
   if (!keep) await rm(work, { recursive: true, force: true });
   process.stdout.write(`${output} (${frames.length} frames, ${(end - frames[0]!.t).toFixed(1)} s)\n`);
 }
@@ -739,7 +860,7 @@ function overview(out: string, names: string[]) {
   const seconds = files.map((file) => Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file], { encoding: "utf8" })));
   const total = seconds.reduce((sum, value) => sum + value, 0) - FADE * (files.length - 1);
   if (!Number.isFinite(total) || total <= 0) throw new Error(`The clip durations are not readable: ${seconds.join(", ")}`);
-  const audio = Boolean(voiceModel || music);
+  const audio = Boolean(voiceModel || music) || names.some((name) => existsSync(join(out, ".voice", `${name}.wav`)));
   // Each voice is cut to its clip's video, so the crossfades line up.
   let filter = audio ? seconds.map((value, index) => `[${files.length + index}:a]apad=whole_dur=${value},atrim=duration=${value}[stem${index}];`).join("") : "";
   let video = "[0:v]", voice = "[stem0]", offset = 0;
@@ -764,21 +885,31 @@ function overview(out: string, names: string[]) {
   if (megabytes > 100) process.stderr.write(`overview.mp4 is ${megabytes.toFixed(0)} MB: too big for a GitHub attachment; record fewer clips.\n`);
 }
 
-/** The scene's narration lines as audio files, synthesized once per text and voice by VoiceStudio's OpenAI-style speech API. */
-async function narrate(scene: Scene): Promise<Map<string, Line> | undefined> {
+/** The scene's narration lines as audio files, synthesized once per text and voice through VoiceStudio's
+ * OpenAI-style speech API (`mlx-audio/...`) or the demo `pi-speech` server (`pi-speech/<voice>`). */
+async function narrate(scene: Scene, speech?: DemoSpeech): Promise<Map<string, Line> | undefined> {
   if (!voiceModel) return undefined;
-  const [model, voiceName] = voiceModel.split("/");
+  const slash = voiceModel.indexOf("/");
+  const model = voiceModel.slice(0, slash);
+  const voiceName = voiceModel.slice(slash + 1);
+  const piSpeech = model === "pi-speech";
+  const speed = piSpeech ? PI_SPEECH_SPEED : VOICE_SPEED;
   const lines = new Map<string, Line>();
   await mkdir(join(out, ".voice"), { recursive: true });
   for (const [key, text] of Object.entries(scene.narration ?? {})) {
-    const file = join(out, ".voice", `${createHash("sha256").update(`${voiceModel}\n${VOICE_SPEED}\n${text}`).digest("hex").slice(0, 16)}.wav`);
+    const file = join(out, ".voice", `${createHash("sha256").update(`${voiceModel}\n${speed}\n${text}`).digest("hex").slice(0, 16)}.wav`);
     if (!existsSync(file)) {
-      const response = await fetch(new URL("/v1/audio/speech", voiceUrl), {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ model, voice: voiceName, input: text, response_format: "wav", language: "en", speed: VOICE_SPEED }),
-      });
-      if (!response.ok || !response.headers.get("content-type")?.startsWith("audio/")) throw new Error(`VoiceStudio could not say "${text}": ${response.status} ${await response.text()}`);
-      await writeFile(file, Buffer.from(await response.arrayBuffer()));
+      if (piSpeech) {
+        if (!speech) throw new Error("pi-speech narration needs the demo speech server (pi-speech's models in HUI's cache).");
+        await writeFile(file, await speech.speak(text, { voice: voiceName, speed, language: "en" }));
+      } else {
+        const response = await fetch(new URL("/v1/audio/speech", voiceUrl), {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model, voice: voiceName, input: text, response_format: "wav", language: "en", speed }),
+        });
+        if (!response.ok || !response.headers.get("content-type")?.startsWith("audio/")) throw new Error(`VoiceStudio could not say "${text}": ${response.status} ${await response.text()}`);
+        await writeFile(file, Buffer.from(await response.arrayBuffer()));
+      }
     }
     lines.set(key, { file, seconds: spokenSeconds(file, Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file], { encoding: "utf8" }))) });
   }
@@ -808,9 +939,10 @@ if (vscodePath && !vscodePath.startsWith("/")) throw new Error("--vscode-path ta
 // A resumed run keeps the chapter numbers its clips would have had in the whole set.
 const chapterStart = Number(option("--chapter-start") ?? "1");
 if (!Number.isInteger(chapterStart) || chapterStart < 1) throw new Error("--chapter-start takes a whole number from 1.");
-// --voice <model>/<voice> narrates through VoiceStudio (VOICESTUDIO_URL, default its local port), e.g. mlx-audio/af_heart.
+// --voice <model>/<voice> narrates through VoiceStudio (mlx-audio/af_heart) or the demo pi-speech server
+// (pi-speech/supertonic-F4).
 const voiceModel = option("--voice");
-if (voiceModel && !/^[^/]+\/[^/]+$/u.test(voiceModel)) throw new Error("--voice takes <model>/<voice>, for example mlx-audio/af_heart.");
+if (voiceModel && !/^[^/]+\/[^/]+$/u.test(voiceModel)) throw new Error("--voice takes <model>/<voice>, for example mlx-audio/af_heart or pi-speech/supertonic-F4.");
 const voiceUrl = process.env["VOICESTUDIO_URL"] ?? "http://127.0.0.1:3900";
 // --music <file> lays a quiet bed under each clip and the overview.
 const musicFile = option("--music");
@@ -823,14 +955,22 @@ if (needsLicense.length && !acceptVscodeLicense) {
   throw new Error(`${needsLicense.join(", ")} opens VS Code through Microsoft's code serve-web. Pass --accept-vscode-license to accept the VS Code Server license (https://aka.ms/vscode-server-license) for the demo HUI, or leave the clip out.`);
 }
 await mkdir(out, { recursive: true });
-for (const [index, scene] of selected.entries()) await record(scene, chapterStart + index, out, await narrate(scene));
-// Several clips also make an overview: every clip for the README, a release's new ones for its notes.
-if (selected.length > 1) {
-  // The clips are the deliverable; a failed join of the overview does not discard them.
-  try {
-    overview(out, selected.map((scene) => scene.name));
-    process.stdout.write(`${join(out, "overview.mp4")}\n`);
-  } catch (error) {
-    process.stderr.write(`overview.mp4 was not written: ${(error as Error).message}\n`);
+// One speech server for the recording run: narration, the fake microphone, the spoken answers' audio and the demo
+// HUI itself all use it (HUI runs its own local pi-speech from the same cache via HUI_CACHE_DIR).
+const needsSpeech = Boolean(voiceModel?.startsWith("pi-speech/")) || selected.some((scene) => Boolean(scene.microphone));
+const speech = needsSpeech ? await startDemoSpeech() : undefined;
+try {
+  for (const [index, scene] of selected.entries()) await record(scene, chapterStart + index, out, await narrate(scene, speech), speech);
+  // Several clips also make an overview: every clip for the README, a release's new ones for its notes.
+  if (selected.length > 1) {
+    // The clips are the deliverable; a failed join of the overview does not discard them.
+    try {
+      overview(out, selected.map((scene) => scene.name));
+      process.stdout.write(`${join(out, "overview.mp4")}\n`);
+    } catch (error) {
+      process.stderr.write(`overview.mp4 was not written: ${(error as Error).message}\n`);
+    }
   }
+} finally {
+  await speech?.stop();
 }

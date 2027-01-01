@@ -26,16 +26,12 @@ export const NOT_UI: Readonly<Record<string, string>> = {
   "route:GET /__hui/github/contributions": "Remains for gateway extensions, which read it through context.hui.github.contributions; no HUI screen reads it.",
   "route:GET /__hui/providers/:provider/quota": "Settings → Models reads quota per account; no screen asks for the provider-wide figure.",
   "route:GET /__hui/sessions/:id/thinking": "The thinking level arrives in the session stream's snapshot and frames; no screen reads it separately.",
-  "route:POST /__hui/sessions/:id/live": "A conversation's composer starts one (CALL-033), and its call view and strip are the ones a bot's call draws; nothing calls these routes directly, and no shared test drives a live call's audio, so the routes stay recorded here rather than claimed by a screen.",
-  "route:POST /__hui/sessions/:id/live/:callId/lines": "Called by that live call's platform, never by a screen (CALL-033).",
-  "route:POST /__hui/sessions/:id/live/:callId/delegations": "Called by that live call's platform, never by a screen (CALL-033).",
-  "route:POST /__hui/sessions/:id/live/:callId/tasks/:task": "Called by that live call's platform, never by a screen (CALL-033).",
-  "route:POST /__hui/sessions/:id/live/:callId/heartbeat": "Called by that live call's platform, never by a screen (CALL-033).",
-  "route:DELETE /__hui/sessions/:id/live/:callId": "Called by that live call's platform, never by a screen (CALL-033).",
   "route:GET /__hui/sessions/:id/events": "The browser streams a session over the WebSocket that POST /connect opens; this server-sent events route is for other clients.",
   "route:GET /__hui/sessions/:owner/terminals/:id": "The terminal view replays over its WebSocket and the agent's terminal tool calls the terminal manager directly; no screen calls this route.",
   "route:HEAD /__hui/media/:id/:name": "For probes and tools; the media players fetch with GET and byte ranges.",
   "route:POST /__hui/app/open": "Called by the page itself for a `?open=app` link, to bring the macOS desktop app forward; no screen shows or sets it, and the banner it falls back to is the only visible part (docs/guide.md#desktop-app-and-spotlight-macos).",
+  "row:call": "The old GPT-Live call card in chat history stays readable as history; new local live calls write no call card, so no screen sets or tests a live row of this kind.",
+  "item:call": "A historical call record in the transcript projection stays readable; new local live calls write no call record.",
   "route:HEAD /__hui/widget-sandbox": "For probes and tools; the widget frame loads the page with GET.",
 };
 

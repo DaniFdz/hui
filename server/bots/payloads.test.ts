@@ -111,7 +111,7 @@ type LegacyBotInput = {
 };
 type LegacyBotPatch = Partial<Omit<LegacyBotInput, "avatar" | "voice" | "soul" | "worker">> & { avatar?: LegacyBotAvatarPatch | null; voice?: LegacyBotVoicePatch | null };
 type LegacyBotAvatarPatch = { emoji?: string; color?: string; shape?: LegacyBotFaceShape | ""; ears?: LegacyBotFaceEars | "" };
-type LegacyBotVoicePatch = { language?: Bots.VoiceLanguage | ""; live?: Bots.GptLiveVoice | "" };
+type LegacyBotVoicePatch = { language?: Bots.VoiceLanguage | ""; live?: Bots.SupertonicVoice | "" };
 type LegacyBotSoul = { soul: string | null };
 type LegacyBotSessionStatus = "idle" | "running" | "waiting" | "starting" | "error" | "reconnecting" | "disconnected";
 type LegacyBotMemoryUsage = { calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; cost: number };

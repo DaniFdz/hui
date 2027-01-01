@@ -5455,6 +5455,89 @@ and everything built on it.
   out. A leftover `voicestudio.json` is ignored. No release ever had VoiceStudio,
   so no `hui doctor` check is needed.
 
+### Local speech runs dictation and live calls (2026-12-27)
+
+The owner asked to try badlogic's pi-roam-voice (https://x.com/badlogicgames/status/2137266967248878616)
+in HUI and then chose to replace both the old speech-to-text provider path and GPT-Live calls with
+one local pi-speech stack. The owner accepted the Supertonic 3 (OpenRAIL-M) and Parakeet (CC BY 4.0)
+models, downloaded once (1.1 GB) into HUI's cache, and chose:
+
+- **One local stack.** `pi-speech` hears every microphone and speaks every live answer. Dictation is
+  hold/toggle (Space or Enter toggles) and inserts its transcript at the caret when stopped, never
+  sends, has no duration cap, and collects pi-speech's final transcripts while recording (pauses do
+  not end it). The composer shows the finalized utterances plus pi-speech's provisional interim words
+  above it while recording (through the gateway's bridge to pi-speech's `/room`, updated about every
+  0.4 s during an utterance); the preview never changes the draft, and the final text replaces it on
+  stop. The old PI-provider and `whisper-cpp` dictation paths are deleted, as are the
+  `transcriptions` routes and Settings → Tools → Dictation. Dictation works in every composer,
+  including New Session, bot chats and Factory lanes, and in HUI's desktop app; Electron grants the
+  microphone to its gateway page only.
+- **Dictation controls.** The composer's existing Dictate microphone stays. A tap shorter than a
+  third of a second cancels; Escape, a send, leaving the draft or a call taking the microphone drops
+  it. When speech is not set up, pressing Dictate shows the composer notice with a **Voice settings**
+  button and asks for no microphone; a call using the microphone disables Dictate.
+- **Live calls replace GPT-Live.** The composer's existing round Call button, call view, minimized
+  strip, captions, mic/speaker mute, ringback and hang-up controls stay. There is no extra
+  voice-mode microphone beside Send. A local live call needs a utility model chosen in Settings →
+  Models and the speech service ready; without a utility model Call is blocked with its reason, and
+  without a ready speech service pressing it shows the notice with Voice settings. Calls work for
+  conversations on this gateway from desktop and phone browsers; a conversation running on a remote
+  worker is refused with a sentence, and a worker's live-mode support is not claimed.
+- **The live brain is an ephemeral parallel session.** It is not persisted, has no sidebar entry
+  and writes no call card, transcript or summary into the conversation. It runs on Settings →
+  Models → Utility model only (no other model fallback) with exactly one tool,
+  `ask_main_session`; it has no other tools. It starts from a short handoff note the utility model
+  writes from the active conversation's goal-aware deterministic digest and current status, bounded
+  to 1,600 characters within six seconds; if the note cannot be written the digest itself is the
+  handoff. It answers greetings, small talk and anything in the note or live exchange in one to
+  three short spoken sentences, and asks the main conversation when it does not know or an action
+  needs files, tools or current information.
+- **The fallback is an ordinary turn.** `ask_main_session(question)` queues the question as an
+  ordinary user message in the main conversation — a prompt when idle, a follow-up behind a running
+  turn — and returns at once so the live model can say it is checking. When that turn settles, its
+  answer is passed to the live model as a new message to speak in its own words; an error is spoken
+  as a brief notice. Both the question and answer stay in the main chat; a live call that ended
+  before the answer arrives leaves it only there. Fallback questions are serialized in order. A live
+  call receives no other main-session updates.
+- **Voice conversation and barge-in.** The browser streams the microphone to pi-speech, speaks the
+  live model's streamed sentences through Supertonic and stops/cancels the in-flight reply when the
+  operator talks over it, recording only what was actually spoken in the live history. Noise,
+  filler and the model's own echo are ignored; saying "stop" during a reply stops it without sending
+  a message. Typed text during a call goes to the live utility session, not the main conversation.
+  A call uses the resolved voice, language, speed and pause; speaking stops when the speaker mute is
+  on and resumes when unmuted. Hang-up closes the call, microphone and speech immediately.
+- **Voices and settings.** Settings → Voice is the one speech settings page: service state (Not set
+  up with the OpenRAIL-M restrictions and **Accept and download 1.1 GB**, downloading progress,
+  starting, Running with version/voices/languages and **Remove downloaded models**, failed, or an
+  external server), voice, language, speed (0.5–2, default 1.05), pause after speaking (0.3–2 s,
+  default 0.8) and **Play voice**. Preferences live in `settings.json` under `voice`. Each bot may
+  choose its own Supertonic 3 voice and one of pi-speech's 31 languages in its Settings (Calls
+  section); absent follows Settings → Voice, and the choices live in `bot.voice.live` and
+  `bot.voice.language`. Only the pi-speech lists are offered; the old GPT-Live voices and
+  unsupported language codes are cleared by the doctor migration.
+- **The speech server and routes.** `pi-speech` (MIT) runs as a child of the gateway on
+  127.0.0.1 with a token made at each start; its executable is fetched from the pinned release
+  commit and checked against its size and SHA-256, its 1.1 GB of models download through its own API
+  into HUI's cache (`pi-speech/models`) only after the voices' licence is accepted. The gateway
+  proxies the browser's microphone socket and synthesis requests so the browser never sees the
+  token. `GET /__hui/voice` reports status/voices/languages; `POST /__hui/voice/download`,
+  `POST /__hui/voice/remove`, `POST /__hui/voice/listen` (a single-use microphone socket path,
+  refused with what to do when not ready), `POST /__hui/voice/speak` (WAV) and
+  `POST /__hui/sessions/:id/live` (starts one ephemeral live call and returns its single-use
+  `/__hui/live?ticket=…` socket path; the socket carries JSON turn, delta, tool and interrupt
+  frames). `HUI_SPEECH_URL`, `HUI_SPEECH_TOKEN` and `HUI_SPEECH_BIN` point at a server or
+  executable elsewhere. The old `hui_voice` prompt section, GPT-Live routes, call broker/helper and
+  active call services are removed; existing `hui.call` cards stay readable as history.
+- **Migration.** No old speech UI or routes remain. `hui doctor` reports obsolete `calls` and
+  `dictation` keys in settings.json and invalid or obsolete bot voice fields in bots.json, and
+  `--fix` removes only those keys; old call cards and transcripts are preserved. The old dictation
+  and GPT-Live SPEC sections are kept as history and superseded by this one.
+- **Privacy and licences.** Audio and speech recognition and synthesis stay on this machine; text
+  (the handoff note and the conversation's messages) still goes to the configured model provider,
+  and fallback questions/answers reach the conversation's own model. Supertonic 3's OpenRAIL-M
+  restrictions (no impersonation, no medical advice, label machine speech when publishing) and
+  Parakeet's CC BY 4.0 attribution travel with the speech server's notices.
+
 ### Bots run on remote workers (2026-10-06)
 
 The owner asked: "We should allow running bots in workers". A bot can be created

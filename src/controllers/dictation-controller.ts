@@ -1,74 +1,57 @@
 /**
- * The composer's microphone: hold to talk (or toggle with the keyboard), record in memory, send the recording once
- * for its text and hand that text to the composer's caret. It never sends a message, never keeps audio beyond the
- * request in flight, and drops everything on cancel (Escape, a send, leaving the page). One retry follows a transport
- * failure; a refusal the gateway explained is shown in its own words and not retried. Browser capabilities, the API
- * and the insertion are injected, so the rules run under test; the view binds `insert` to the composer's editor.
+ * The composer's local dictation: hold the microphone (or toggle with Space/Enter) while pi-speech listens, release or
+ * toggle again to flush the last utterance and insert the assembled transcript at the caret. Never sends a message,
+ * never keeps audio, and drops everything on Escape, send, leaving the draft or a live call taking the microphone.
  */
-import type { TranscriptionRequest, TranscriptionResult, TranscriptionStatus } from "../api/transcriptions.ts";
 import { GatewayHttpError } from "../api/gateway-error.ts";
-import { blobToBase64, recordingSupported, startRecording, type Recording, type RecorderPlatform } from "../lib/dictation/recorder.ts";
 import {
-  MAX_AUDIO_BYTES, MAX_DURATION_MS, SHORT_PRESS_MS, audioMimeType, dictationAvailability, isAllowedAudioMime,
-} from "../lib/dictation/state.ts";
+  CALL_RUNNING_REASON, DICTATION_FAILED, NOTHING_HEARD, SENDING_REASON, SHORT_PRESS_MS,
+  type DictationRecorder,
+} from "../lib/voice/dictation.ts";
+import { openBrowserDictation } from "../api/dictation.ts";
 
 export type DictationPhase = "idle" | "requesting" | "recording" | "transcribing" | "error";
+export type { DictationRecorder } from "../lib/voice/dictation.ts";
+export { NOTHING_HEARD, DICTATION_FAILED } from "../lib/voice/dictation.ts";
 
-export const DICTATION_FAILED = "Dictation failed. Try again.";
-export const NOTHING_HEARD = "No speech was heard. Try again.";
-export const NOTHING_RECORDED = "Nothing was recorded. Try again.";
-export const RECORDING_TOO_LONG = "That recording is too long to transcribe. Try a shorter one.";
-export const UNSUPPORTED_AUDIO = "This browser records audio HUI cannot transcribe.";
-
-/** Lit's host, as far as this controller uses it. */
 export type DictationHost = {
   requestUpdate(): void;
   addController(controller: { hostConnected?(): void; hostDisconnected?(): void }): void;
 };
 
 export type DictationDeps = {
-  /** `getTranscriptionStatus`. */
-  status(signal?: AbortSignal): Promise<TranscriptionStatus>;
-  /** `postTranscription`. */
-  transcribe(request: TranscriptionRequest, signal?: AbortSignal): Promise<TranscriptionResult>;
-  /** `browserRecorderPlatform()`. */
-  platform: RecorderPlatform;
-  /** Puts a transcript where the caret is; the view binds it to the composer (`insertDictation`). Never a send. */
+  /** Opens the local microphone stream; defaults to the browser/pi-speech implementation. */
+  open?: (options: { onPreview?: (text: string) => void }) => Promise<DictationRecorder>;
+  /** Whether this page can open a microphone at all (false under Node or a page without getUserMedia). */
+  microphoneAvailable?: () => boolean;
+  /** Puts a transcript where the caret is; never sends. */
   insert(text: string): void;
-  /** Whether a call holds the microphone: `voice.call` is set and not failed. */
+  /** Whether a live call holds the microphone. */
   isCallRunning(): boolean;
+  /** Speech isn't set up yet: the app shows its notice with the Voice settings button. */
+  onNeedsSetup?(message: string): void;
   now(): number;
-  /** Runs `callback` after `ms`; the returned function cancels it. */
-  setTimeout(callback: () => void, ms: number): () => void;
 };
 
-/** What the view draws: nothing in it is audio. */
 export type DictationView = {
   phase: DictationPhase;
-  /** The sentence to show after a failure; present exactly in the `error` phase. */
   error: string | undefined;
-  /** Whether a press starts a dictation now. */
   available: boolean;
-  /** A keyboard toggle started the recording, so only another toggle ends it: letting go of a key is not how it stops. */
   latched: boolean;
-  /** The button can be pressed: it can start one, or stop or cancel the one in progress. */
   enabled: boolean;
-  /** Why the button is disabled, when it is. */
   reason: string | undefined;
-  /** The gateway's answer; undefined until it is read, or when it could not be. */
-  status: TranscriptionStatus | undefined;
+  /** Finalized chunks plus the newest provisional interim heard while recording; empty otherwise. */
+  preview: string;
 };
 
-type Failure = { message: string; retry: boolean };
+const browserHasMicrophone = (): boolean =>
+  typeof window === "undefined" || (Boolean(window.isSecureContext) && Boolean(navigator.mediaDevices?.getUserMedia));
 
-/** What a failed request means: the gateway's own sentence for a refusal it explained, a retry for anything else. */
-function failureOf(error: unknown): Failure {
-  if (error instanceof GatewayHttpError) {
-    const own = [400, 409, 413].includes(error.status) || (error.status === 502 && !/ returned HTTP \d+$/u.test(error.message));
-    if (own) return { message: error.message, retry: false };
-    return { message: DICTATION_FAILED, retry: error.status >= 500 };
-  }
-  return { message: DICTATION_FAILED, retry: true };
+/** Why speech could not be opened, when the gateway's refusal is actionable setup rather than a failure. */
+function setupMessage(error: unknown): string | undefined {
+  if (!(error instanceof GatewayHttpError) || error.status !== 409) return undefined;
+  const code = error.body && typeof error.body === "object" ? (error.body as { code?: unknown }).code : undefined;
+  return code === "not_ready" ? error.message : undefined;
 }
 
 export class DictationController {
@@ -76,82 +59,53 @@ export class DictationController {
   readonly #deps: DictationDeps;
   #phase: DictationPhase = "idle";
   #error: string | undefined;
-  #status: TranscriptionStatus | "loading" | "failed" = "loading";
-  #statusRun = 0;
-  /** Bumped by every start and cancel, so work that outlives its dictation finds out and drops its result. */
   #run = 0;
-  #recording: Recording | undefined;
-  #abort: AbortController | undefined;
-  #stopTimer: (() => void) | undefined;
-  /** When the gesture began: the pointer's press or the keyboard's first toggle. */
+  #recorder: DictationRecorder | undefined;
   #gestureAt = 0;
-  /** A pointer is down: releasing it ends the recording. */
   #held = false;
-  /** Started by a toggle: only another toggle or a click ends it. */
   #latched = false;
-  /** The pointer came up while the microphone was still being opened. */
   #stopWhenReady = false;
+  #preview = "";
 
   constructor(host: DictationHost, deps: DictationDeps) {
     this.#host = host;
     this.#deps = deps;
     host.addController(this);
-    void this.refreshStatus();
   }
 
-  hostDisconnected(): void {
-    this.cancel();
+  hostDisconnected(): void { this.cancel(); }
+
+  #microphoneAvailable(): boolean {
+    return (this.#deps.microphoneAvailable ?? browserHasMicrophone)();
   }
 
   get state(): DictationView {
-    const availability = dictationAvailability({
-      supported: recordingSupported(this.#deps.platform),
-      context: this.#deps.platform.context(),
-      status: this.#status,
-      callRunning: this.#deps.isCallRunning(),
-      sending: this.#phase === "transcribing",
-    });
     const busy = this.#phase === "requesting" || this.#phase === "recording";
+    const callRunning = this.#deps.isCallRunning();
+    const supported = this.#microphoneAvailable();
+    const available = busy || (supported && !callRunning && this.#phase !== "transcribing");
+    const reason = busy || available ? undefined
+      : !supported ? "This browser cannot open a microphone."
+        : callRunning ? CALL_RUNNING_REASON
+          : this.#phase === "transcribing" ? SENDING_REASON : undefined;
     return {
       phase: this.#phase,
       error: this.#phase === "error" ? this.#error : undefined,
-      available: availability.available,
+      available: busy || (supported && !callRunning),
       latched: busy && this.#latched,
-      enabled: busy || availability.available,
-      reason: busy || availability.available ? undefined : availability.reason,
-      status: typeof this.#status === "object" ? this.#status : undefined,
+      enabled: busy || (supported && !callRunning && this.#phase !== "transcribing"),
+      reason,
+      preview: this.#phase === "recording" || this.#phase === "transcribing" ? this.#preview : "",
     };
   }
 
-  /** Reads whether the gateway can transcribe. The newest read wins. */
-  async refreshStatus(): Promise<void> {
-    const run = ++this.#statusRun;
-    let next: TranscriptionStatus | "failed";
-    try {
-      next = await this.#deps.status();
-    } catch {
-      next = "failed";
-    }
-    if (run !== this.#statusRun) return;
-    this.#status = next;
-    this.#host.requestUpdate();
-  }
-
-  /** The pointer went down on the button: start recording, or end a latched recording. */
   press(): void {
     if (this.#phase === "transcribing") return;
-    if (this.#phase === "requesting") {
-      if (this.#latched) this.cancel();
-      return;
-    }
-    if (this.#phase === "recording") {
-      if (this.#latched) void this.#finish(this.#run, false);
-      return;
-    }
+    if (this.#phase === "requesting") { if (this.#latched) this.cancel(); return; }
+    if (this.#phase === "recording") { if (this.#latched) void this.#finish(); return; }
     void this.#begin(false);
   }
 
-  /** The pointer came up: a held recording ends, and a tap shorter than 300 ms is discarded. */
   release(): void {
     if (!this.#held) return;
     this.#held = false;
@@ -159,136 +113,106 @@ export class DictationController {
       if (this.#deps.now() - this.#gestureAt < SHORT_PRESS_MS) this.cancel();
       else this.#stopWhenReady = true;
     } else if (this.#phase === "recording") {
-      void this.#finish(this.#run, false);
+      void this.#finish();
     }
   }
 
-  /** The keyboard's Space or Enter: start a latched recording, and end it with the next one. */
   toggle(): void {
     if (this.#phase === "transcribing") return;
-    if (this.#phase === "requesting") {
-      this.cancel();
-      return;
-    }
-    if (this.#phase === "recording") {
-      void this.#finish(this.#run, false);
-      return;
-    }
+    if (this.#phase === "requesting") { this.cancel(); return; }
+    if (this.#phase === "recording") { void this.#finish(); return; }
     void this.#begin(true);
   }
 
-  /** Escape, a send, leaving the page: drops the audio, sends nothing and inserts nothing. */
   cancel(): void {
     const wasBusy = this.#phase !== "idle";
     this.#run += 1;
-    this.#recording?.cancel();
-    this.#recording = undefined;
-    this.#abort?.abort();
-    this.#abort = undefined;
-    this.#clearTimer();
+    this.#recorder?.cancel();
+    this.#recorder = undefined;
     this.#held = false;
     this.#latched = false;
     this.#stopWhenReady = false;
     this.#error = undefined;
+    this.#preview = "";
     this.#phase = "idle";
     if (wasBusy) this.#host.requestUpdate();
   }
 
   async #begin(latched: boolean): Promise<void> {
-    if (!this.state.available) return;
+    if (!this.state.available) {
+      if (this.state.reason) this.#fail(this.state.reason);
+      return;
+    }
     const run = ++this.#run;
     this.#error = undefined;
     this.#latched = latched;
     this.#held = !latched;
     this.#stopWhenReady = false;
+    this.#preview = "";
     this.#gestureAt = this.#deps.now();
     this.#set("requesting");
-    let recording: Recording;
+    let recorder: DictationRecorder;
     try {
-      recording = await startRecording(this.#deps.platform, {
-        onLimit: () => { if (run === this.#run) void this.#finish(run, true); },
-        onError: (message) => { if (run === this.#run) this.#fail(message); },
-      });
+      const onPreview = (text: string) => {
+        if (run !== this.#run) return;
+        const next = text.trim();
+        if (next === this.#preview) return;
+        this.#preview = next;
+        this.#host.requestUpdate();
+      };
+      recorder = await (this.#deps.open ?? openBrowserDictation)({ onPreview });
     } catch (error) {
-      if (run === this.#run) this.#fail(error instanceof Error ? error.message : DICTATION_FAILED);
+      if (run !== this.#run) return;
+      const setup = setupMessage(error);
+      if (setup) {
+        this.#phase = "idle";
+        this.#held = false; this.#latched = false; this.#stopWhenReady = false;
+        this.#host.requestUpdate();
+        this.#deps.onNeedsSetup?.(setup);
+        return;
+      }
+      const message = error instanceof Error && error.message ? error.message : DICTATION_FAILED;
+      this.#fail(message);
       return;
     }
-    if (run !== this.#run) {
-      recording.cancel();
-      return;
-    }
-    this.#recording = recording;
-    this.#stopTimer = this.#deps.setTimeout(() => { if (run === this.#run) void this.#finish(run, true); }, MAX_DURATION_MS);
+    if (run !== this.#run) { recorder.cancel(); return; }
+    this.#recorder = recorder;
     this.#set("recording");
-    if (this.#stopWhenReady) void this.#finish(run, false);
+    if (this.#stopWhenReady) void this.#finish();
   }
 
-  /** Ends the recording and sends it. `automatic` is the two-minute and size stops, which are never taps. */
-  async #finish(run: number, automatic: boolean): Promise<void> {
-    const recording = this.#recording;
-    if (!recording || run !== this.#run) return;
-    if (!automatic && this.#deps.now() - this.#gestureAt < SHORT_PRESS_MS) {
-      this.cancel();
-      return;
-    }
-    this.#recording = undefined;
-    this.#clearTimer();
+  async #finish(): Promise<void> {
+    const recorder = this.#recorder;
+    if (!recorder) return;
+    const run = this.#run;
+    if (this.#deps.now() - this.#gestureAt < SHORT_PRESS_MS) { this.cancel(); return; }
+    this.#recorder = undefined;
     this.#held = false;
     this.#latched = false;
     this.#set("transcribing");
-    let request: TranscriptionRequest;
+    let text: string;
     try {
-      const audio = await recording.stop();
-      if (run !== this.#run) return;
-      if (audio.bytes === 0) return this.#fail(NOTHING_RECORDED);
-      if (audio.bytes > MAX_AUDIO_BYTES) return this.#fail(RECORDING_TOO_LONG);
-      if (!isAllowedAudioMime(audio.mimeType)) return this.#fail(UNSUPPORTED_AUDIO);
-      const data = await blobToBase64(audio.blob);
-      if (run !== this.#run) return;
-      request = { audio: { mimeType: audioMimeType(audio.mimeType), data } };
+      text = await recorder.stop();
     } catch (error) {
-      if (run === this.#run) this.#fail(error instanceof Error && error.name !== "RecordingCancelled" ? error.message : DICTATION_FAILED);
+      if (run === this.#run) this.#fail(error instanceof Error && error.message ? error.message : DICTATION_FAILED);
       return;
     }
-    await this.#transcribe(run, request);
-  }
-
-  async #transcribe(run: number, request: TranscriptionRequest): Promise<void> {
-    const abort = new AbortController();
-    this.#abort = abort;
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        const result = await this.#deps.transcribe(request, abort.signal);
-        if (run !== this.#run) return;
-        const text = result.text.trim();
-        if (!text) return this.#fail(NOTHING_HEARD);
-        this.#abort = undefined;
-        this.#phase = "idle";
-        this.#deps.insert(text);
-        this.#host.requestUpdate();
-        return;
-      } catch (error) {
-        if (run !== this.#run || abort.signal.aborted) return;
-        const failure = failureOf(error);
-        if (!failure.retry || attempt >= 1) return this.#fail(failure.message);
-      }
-    }
+    if (run !== this.#run) return;
+    const spoken = text.trim();
+    if (!spoken) { this.#fail(NOTHING_HEARD); return; }
+    this.#phase = "idle";
+    this.#preview = "";
+    this.#deps.insert(spoken);
+    this.#host.requestUpdate();
   }
 
   #fail(message: string): void {
-    this.#recording?.cancel();
-    this.#recording = undefined;
-    this.#abort = undefined;
-    this.#clearTimer();
-    this.#held = false;
-    this.#latched = false;
+    this.#recorder?.cancel();
+    this.#recorder = undefined;
+    this.#held = false; this.#latched = false; this.#stopWhenReady = false;
+    this.#preview = "";
     this.#error = message;
     this.#set("error");
-  }
-
-  #clearTimer(): void {
-    this.#stopTimer?.();
-    this.#stopTimer = undefined;
   }
 
   #set(phase: DictationPhase): void {

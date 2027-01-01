@@ -4,16 +4,13 @@
  * the stream. It also owns the sidebar's Agents | Bots choice, the bot panel's state with the browser-remembered open
  * state and width, which of a bot's started sessions the roster and the panel list in place, the Settings page's saves,
  * and the roster's actions: creating a bot, hiding, archiving (with its
- * confirmation and its Restore notice, shown through the page's toast seam), restoring and deleting one, and whether
- * GPT-Live calls can run. A top-level app
- * only: an embedded pane never reads bots.
+ * confirmation and its Restore notice, shown through the page's toast seam), restoring and deleting one. A top-level
+ * app only: an embedded pane never reads bots.
  */
 import type { ReactiveController, ReactiveControllerHost } from "lit";
 import { archiveBot, createBot, deleteBot, loadBots, restoreBot, subscribeBots, updateBot } from "../api/bots.ts";
-import { loadCallsStatus } from "../api/calls.ts";
 import type { WorkerView } from "../api/workers.ts";
-import { callsReady } from "../lib/voice/calls.ts";
-import type { CallsStatus } from "../api/schema/calls.ts";
+import { DEFAULT_SPEECH_LANGUAGE, DEFAULT_SUPERTONIC_VOICE, isSpeechLanguage, supertonicVoice } from "../lib/voice/catalog.ts";
 import { closeModal, ensureModal } from "../lib/modal-dialog.ts";
 import type { NavigationTarget } from "../lib/navigation.ts";
 import { applyBotsUpdate, botChangePatch, botSettingChange, isNewBotsFrame, upsertBot, type BotView } from "../lib/bots/bots.ts";
@@ -98,9 +95,6 @@ export class BotsController implements ReactiveController {
   /** The archived bot whose notice is on screen, with the id it was shown under: a restore only acts on this one and
    * only updates or dismisses this id, so a newer notice is never mistaken for it. */
   #archived: { botId: string; name: string; toastId: number } | undefined;
-  /** The ChatGPT login GPT-Live calls use (`/__hui/calls`), read on a bot's page. */
-  callsStatus: CallsStatus | undefined;
-  #callsStatusLoading: Promise<void> | undefined;
   readonly #host: BotsHost;
   readonly #deps: BotsDeps;
   #inFlight: Promise<void> | undefined;
@@ -372,27 +366,13 @@ export class BotsController implements ReactiveController {
     this.#updateSaves(botId, (saves) => ({ ...saves, errors: withoutSetting(saves.errors, key) }));
   }
 
-  /** The ChatGPT login GPT-Live calls use; a read under way is shared. A failed read leaves Call hidden. */
-  loadCallsStatus(): Promise<void> {
-    this.#callsStatusLoading ??= loadCallsStatus().then(
-      (status) => {
-        this.callsStatus = status;
-        this.#host.requestUpdate();
-      },
-      () => { this.callsStatus = undefined; },
-    ).finally(() => { this.#callsStatusLoading = undefined; });
-    return this.#callsStatusLoading;
-  }
-
-  /** Call shows whenever GPT-Live can run: with a ChatGPT login. */
-  callsAvailable(): boolean {
-    return callsReady(this.callsStatus);
-  }
-
-  /** The Calls section: GPT-Live's default voice, which a bot's "Default" follows, and whether a ChatGPT login lets
-   * calls run. That is left out until the gateway has said, so a signed-in operator never sees the hint flash. */
+  /** The Calls section: the global voice/language a bot's "Default" follows. */
   settingsCall(): BotSettingsProps["call"] {
-    return { defaultVoice: this.#deps.control.settings.calls.voice, ...(this.callsStatus ? { ready: callsReady(this.callsStatus) } : {}) };
+    const voice = this.#deps.control.settings.voice;
+    return {
+      defaultVoice: supertonicVoice(voice.voice) ?? DEFAULT_SUPERTONIC_VOICE,
+      defaultLanguage: isSpeechLanguage(voice.language) ? voice.language : DEFAULT_SPEECH_LANGUAGE,
+    };
   }
 
   /** Opens the archive and delete confirmations once they render, focus on Cancel. */

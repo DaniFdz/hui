@@ -708,7 +708,7 @@ test('permissions follow the gateway the window is showing', async (t) => {
   state.follow('http://studio.local:8787/sessions/a');
   await state.settle();
   const contents = state.windows[0].webContents;
-  for (const permission of ['clipboard-sanitized-write', 'fullscreen']) {
+  for (const permission of ['clipboard-sanitized-write', 'fullscreen', 'media']) {
     let granted;
     contents.session.permission(contents, permission, (value) => { granted = value; });
     assert.equal(granted, true, permission);
@@ -860,7 +860,7 @@ test('gateway startup failure is visible rather than loading an unrelated page',
   assert.equal(state.quits(), 1);
 });
 
-test('clipboard writes and fullscreen stay local and other renderer permissions remain denied', async (t) => {
+test('clipboard writes, fullscreen and microphone stay local and other renderer permissions remain denied', async (t) => {
   const state = await shell(t);
   state.complete(null, JSON.stringify({ status: 'running', url: 'http://127.0.0.1:5174/' }));
   await state.settle();
@@ -871,7 +871,9 @@ test('clipboard writes and fullscreen stay local and other renderer permissions 
   contents.session.permission(contents, 'fullscreen', (value) => { granted = value; });
   assert.equal(granted, true);
   contents.session.permission(contents, 'media', (value) => { granted = value; });
-  assert.equal(granted, false);
+  assert.equal(granted, true, 'the gateway page may open the microphone for dictation and live calls');
+  contents.session.permission({ getURL: () => 'https://example.com' }, 'media', (value) => { granted = value; });
+  assert.equal(granted, false, 'another page may not');
   contents.session.permission({ getURL: () => 'https://example.com' }, 'clipboard-sanitized-write', (value) => { granted = value; });
   assert.equal(granted, false);
 });

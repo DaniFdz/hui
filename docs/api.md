@@ -1189,10 +1189,16 @@ saves `"autonomous"`, and is the mode New session opens on for a session nobody 
 `"plan-first"` (the removed mode that stopped for a plan's approval) reads as `"off"`.
 
 It also includes `calls: { voice }` (Settings → Models → Calls): the GPT-Live
-voice of a bot without one of its own ([GPT-Live calls](#gpt-live-calls)).
+voice of a bot without one of its own ([Local live calls](#local-live-calls)).
 Anything else normalizes to the default, `{ "voice": "cove" }`. A file saved while
 HUI also had VoiceStudio may hold `calls.engine` and `voice.sendNotesImmediately`:
 neither is read, and the next `PUT` leaves them out.
+The `voice` block holds the operator's [voice](#voice-mode) preferences:
+`voice` (a voice id from the speech service, `""` follows its default), `language`
+(a language code, `""` follows its default), `speed` (0.5–2, default 1.05) and
+`pause` (0.3–2 seconds before an utterance is sent, default 0.8). Invalid values
+normalize to the defaults.
+
 
 It also includes `dictation: { provider, model, language, command }`: which provider a
 recording goes to (`auto`, or one of PI's provider ids), the model (`""` for `whisper-1`), the language
@@ -1255,56 +1261,7 @@ saved-gateway chooser is separate from the page's origin-local list.
 
 ### Dictation
 
-Dictation turns one recording into text on the gateway, with a provider PI already holds. The provider is the first
-one with a base URL and configured auth, or the one `Settings.dictation.provider` names; a local model server
-(`/__hui/local-providers`) and the AI gateway are never asked. The credential stays in the gateway: the gateway reads
-it from PI's credential store for its one upstream call, never sends it to the browser and never repeats it in an
-answer. The recording is never written to a file, and never appears in a log or an error body.
-
-`Settings.dictation.provider` set to `whisper-cpp` is the explicit opt-in to a local program instead: `auto` never
-picks it and nothing is detected. `Settings.dictation.command` is that program with its arguments, written as one line
-the gateway splits into an argv itself (whitespace separates, single or double quotes and a backslash keep a
-character or space inside one argument; no expansion, and no shell ever runs it), for example
-`whisper-cli -m /path/ggml-base.en.bin -f - -nt`. Nothing is appended to it and a request never changes it. The
-recording's bytes are the program's stdin, its stdout is the transcript, and the browser's audio type is in the
-environment variable `HUI_AUDIO_MIME`. The gateway converts nothing and needs no ffmpeg: `whisper-cli` reads WAV, so a
-recording in webm, ogg or mp4 needs the command to be a script of the operator's that decodes it first. The run is
-asynchronous and bounded: stdout is read to 256 KB and the child is killed past that, its stderr is kept to 8 KB and
-never reported, and it is killed after 60 seconds or when the request is aborted. One attempt; no retry.
-
-### `GET /__hui/transcriptions`
-### `POST /__hui/transcriptions`
-
-`GET` answers `TranscriptionStatus`: `{ available, provider?, model?, reason, maxBytes, languages }`. `reason` is a
-sentence for the operator exactly when `available` is false, and never names a credential; `provider` is the
-protocol, `"openai-compatible"` or `"whisper-cpp"`; `model` is `Settings.dictation.model`, or `whisper-1`, and for `whisper-cpp` the program's file name; `maxBytes` is
-the decoded recording cap, 2 MB; and `languages` is Whisper's codes, which a request may name. The route starts no
-process, calls no provider and reads no network, so a device can ask before it records anything. With `whisper-cpp`
-it only looks at the file system: an empty command is unavailable with "Set the whisper.cpp command in Settings →
-Tools → Dictation.", and a program that is not found or not executable (a bare name is looked up through `PATH`)
-with "The whisper.cpp command could not be started: <program name>…".
-
-`POST` takes `TranscriptionRequest`: `audio: { mimeType, data }`, where `data` is canonical base64 of the recording
-and `mimeType` is one of `audio/webm`, `audio/ogg`, `audio/mp4`, `audio/mpeg` or `audio/wav`. An optional
-`language` comes from the status's `languages`, and an optional advisory `provider` names `auto` or the provider the
-status offered; it never chooses a different one. The answer is `TranscriptionResult`: `{ text, language?, durationMs? }`,
-the text trimmed and cut at 8,000 characters, and `durationMs` the audio's length when the provider reports one.
-
-- 400 for a body that is not JSON, audio that is missing or of an unlisted type, base64 that is not canonical, or a
-  language or provider the status did not offer.
-- 413 for a body past 3 MB, which is the base64 envelope of the 2 MB cap plus headroom; the route reads no further.
-  A decoded recording past 2 MB is a 400.
-- 409 when no provider can answer, carrying the status's own `reason`.
-- 502 when the provider refuses, answers without text, or does not answer within a minute. The message is the
-  provider's own, and nothing else — no header, no key, no audio. For `whisper-cpp` it is a fixed sentence naming
-  the program and its exit code, or that it printed too much, did not answer in time or was cancelled, and never its
-  stderr.
-- Any other method is 405.
-
-One POST is at most one upstream request: `POST {baseUrl}/audio/transcriptions` with `file`, `model` and
-`language` as multipart form data, where the base URL is the provider's own from PI's configuration. The gateway does
-not retry; the browser owns the one retry (SPEC.md "Dictation is the operator's microphone and a provider the gateway
-already holds").
+Dictation uses the gateway's local `pi-speech` server through `POST /__hui/voice/listen` and the microphone socket below; the old provider and whisper-cpp routes are gone. See [Voice mode](#voice-mode).
 
 ### macOS power
 
@@ -8402,205 +8359,96 @@ signed-out mark and the cached previews; a non-zero exit is `failed` with the
 last line pup printed (ANSI removed, ≤ 300 characters). HUI stops a sign-in after
 6 minutes (pup gives up on its callback after 5) and when the gateway stops.
 
-### GPT-Live calls
+## Local live calls
 
-A call with a bot is a full-duplex WebRTC session between the browser and GPT-Live
-(`gpt-live-1-codex`), over the ChatGPT login HUI keeps for the `openai-codex`
-provider. Calls are with bots only. This is the route ChatGPT's own voice mode uses, not a public API: it may
-change. The gateway sets each call up and keeps the credential; the browser
-carries the audio and the call's data channel (`oai-events`) and never sees a
-token or an account id. The payloads are in `server/api/calls.ts`:
+A local live call gives a conversation an ephemeral voice session on the configured utility model. Speech stays on the machine through `pi-speech`; the gateway owns the model turns, the handoff note and the single fallback tool, and the browser owns the microphone, sentence synthesis and playback. The payloads are in `server/api/live.ts`:
 
 ```ts
-type GptLiveVoice = "cove" | "arbor" | "breeze" | "ember" | "juniper" | "maple" | "sol" | "spruce" | "vale"; // cove: GPT-Live's default
-type CallsStatus = {
-  model: "gpt-live-1-codex";
-  voices: readonly GptLiveVoice[];
-  chatgpt: { signedIn: boolean; account?: { name: string; email?: string }; waitingUntil?: number }; // the account calls use now
-  active: number; limit: number;   // calls held now; at most 2
+type LiveStarted = {
+  callId: string;
+  path: string;          // single-use WebSocket path /__hui/live?ticket=…
+  name: string;
+  voice: string;         // resolved pi-speech voice
+  language: string;
+  speed: number;
+  pause: number;         // silence that ends an utterance, in seconds
 };
-type CallStarted = { callId: string; answer: string; model: string; voice: GptLiveVoice; account: { name: string }; instructionsBytes: number; memoryBytes: number };
-type CallLine = { role: "user" | "assistant"; text: string };
-// A line of a call's record: said (user, assistant), a question the helper answered (helper: request is what
-// GPT-Live asked, text the answer) or a task handed to the bot's chat (handoff: text is the task). at: ms.
-type CallRecordLine = { role: "user" | "assistant" | "helper" | "handoff"; text: string; at: number; request?: string };
-type CallRecord = { call: string; bot?: string; startedAt: number; endedAt: number; summary?: string; summaryUnavailable?: true; lines: CallRecordLine[] };
-type CallDelegationResult = { status: "answered" | "handed-off" | "failed" | "timeout" | "limit"; speak: string; task?: string };
-type CallTaskResult = { status: "answered" | "failed" | "needs-input" | "timeout"; speak: string };
-```
-
-A bot's `voice.language` is one of the 100 language codes of Whisper
-(`whisper/tokenizer.py`), `VOICE_LANGUAGES` in `server/bots/voice-languages.ts`: ISO 639-1 codes plus
-`haw` (Hawaiian), `yue` (Cantonese) and Javanese as Whisper's `jw`, accepted in any
-case and stored lowercase; anything else is 400 at every boundary (the routes,
-`bots.json` drops it, the CLI). The call's instructions ask GPT-Live to speak it,
-and the helper and the call's summary write in it. Absent is Auto: GPT-Live
-answers in the language the user speaks. Nothing is translated.
-
-Calls follow OpenDots (CopilotKit/OpenDots, MIT): GPT-Live is the conversation
-model and has one tool, which asks the bot. A **call helper** answers it on the
-bot's utility model; work that needs tools goes to the bot's own chat; and the
-call ends as **one record** in the chat.
-
-### `GET /__hui/calls`
-
-`CallsStatus`. The account is the first signed-in ChatGPT account not waiting for its quota, the order model turns use; `waitingUntil` when every one waits
-
-### `POST /__hui/bots/:id/calls`
-
-Request `{ sdp }`.
-
-201 `CallStarted`. Refused with 409 for an archived bot. The offer is at most 64 KB, a session description with audio and no video (400 otherwise). The gateway first writes the call's **handoff note**: the bot's utility model, from its SOUL.md, its OptChat view, the newest messages of its chat verbatim and its saved knowledge, in at most 6 s (`CALL_LIMITS.handoffSeconds`; when no model answers in time the call starts without it), bounded to 1,600 characters. The session's instructions carry that note and the newest chat messages (its newest 4 KB) after the memory, so a handoff given minutes before the call is still there. It then posts `{ sdp, session }` to `https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas` with `Authorization: Bearer <access>`, `chatgpt-account-id`, `OpenAI-Alpha: quicksilver=v2`, fresh `session-id`, `thread-id` and `x-session-id`, and `originator: pi` (30 s timeout, no redirects), and returns only the answer SDP and HUI's own call id. A 401, 403 or 429 hands the call to the next account; when every account refuses, or ChatGPT fails, the answer is 502 `{ error, upstreamStatus }` with a message written for the browser (401: sign in again; 403: not available on this account or plan, or the voice refused; 429: the voice limit reached). ChatGPT's own body goes only to diagnostics, redacted. No ChatGPT login, or every account waiting, is 409; a third concurrent call is 429
-
-### `POST /__hui/bots/:id/calls/:callId/lines`
-
-Request `{ lines: [{ role, text, at? }] }`.
-
-`{ kept }`. What was said, in order: 1–40 lines of 1–4,000 characters; `at` (ms) is when it was said, the gateway's now when missing or implausible. The lines stay with the call in the gateway (its newest 400) until it ends; nothing reaches the chat per line
-
-### `POST /__hui/bots/:id/calls/:callId/delegations`
-
-Request `{ id, request }`.
-
-`CallDelegationResult`. `id` is GPT-Live's delegation item, `request` its text (≤ 4,000 characters, one line). The request goes through one seam (`CallDelegate` in `server/routes/calls.ts`, implemented in `server/bots/call-helper.ts`): the bot's **call helper**, one completion on the bot's utility model at low thinking (below), from the bot's SOUL.md (or a note that it has none yet), its OptChat view (its newest 16 KB), the newest messages of its chat verbatim (its newest 4 KB, read again at every question), its saved knowledge, the call so far and the request. It never waits for or queues behind the bot's own turn. `answered`: `speak` is its answer (≤ 1,800 characters). When the request needs tools, files, current information or an action, or the answer is not in what it reads, the helper hands it off: `[call task] <task>` goes to the bot's chat as any message (a prompt, or a follow-up behind a running turn) on the bot's own model, and the result is `handed-off` with the task's id. The helper is told never to answer that it does not know: an unknown is a hand-off. It has 25 s per question (`timeout` past it: GPT-Live says it is taking long and offers to hand it off). A call keeps no per-call count: every question is answered or handed off, and the call's 15-minute limit ends the talk. `failed` says why no model answered. A client that leaves ends the wait
-
-### `POST /__hui/bots/:id/calls/:callId/tasks/:task`
-
-`CallTaskResult` once the handed-off task's own run ends (never the reply of a turn it queued behind): its reply without markdown and at most 1,800 characters, or what to tell the user when it failed, needs an answer in the chat or is still running after 600 s. The browser gives it to GPT-Live as the delegation's speakable answer if the call is still up; either way the reply stays in the chat. 404 once the call ended
-
-### `POST /__hui/bots/:id/calls/:callId/heartbeat`
-
-`{ ok: true }`. A call that sends nothing for 90 s (the browser vanished) ends and is recorded; 404 afterwards
-
-### `DELETE /__hui/bots/:id/calls/:callId`
-
-`{ ended }`: the slot frees and the call is recorded. The browser writes its last lines first, then closes its connection to ChatGPT after `{ type: "session.close" }` on the data channel. A call also ends after 15 minutes
-
-**The record.** When a call ends (hang-up, 90 s without a heartbeat, or 15
-minutes) the bot's utility model writes a summary in the bot's language, at most
-120 words in short sections: what was discussed, confirmed decisions, facts the
-user stated, tasks handed off (only what was said). The `CallRecord` (the summary
-and every line in the order things happened, the helper's answers and the
-hand-offs included) becomes one passive `hui.call` entry of the bot's
-conversation: Durable places it at once when the chat is idle, at the running
-turn's next boundary otherwise, and no turn runs for it. The chat shows it as one
-`{ kind: "call" } & CallRecord` transcript entry, a card with the duration, the
-summary and the transcript; OptChat logs the transcript as `user: [call] A voice
-call with <bot> (<UTC time>, about N min). Transcript: …` and the summary as
-`talk: [call] <bot>'s summary of that call: …`, so later turns and calls recall
-it. When the summary fails the record keeps the transcript with
-`summaryUnavailable: true`; a call where nothing was said leaves no record.
-
-**The utility model.** A bot's quick work (memory summaries, the call helper,
-the call's summary) runs on its utility model, `memoryModel` on the record
-(`utilityModel` in a patch is the same field), else Settings' utility model
-(`settings.models.utility`), else the bot's own model; a model that fails hands
-over to the next one. The helper has no tools in this version: it answers from
-the newest 16 KB of the bot's memory and the call, and hands off anything that
-needs a tool or that it cannot find there (older memory, files).
-
-From a terminal, `hui bot add|edit <bot> --call-voice <voice>` sets a bot's
-`voice.live` (`""` goes back to Settings' voice) and `hui bot show` prints it as
-`call voice: Ember` when the bot has one.
-
-**The session.** `{ model: "gpt-live-1-codex", instructions, audio: { output: { voice } }, delegation: { type: "client" } }`.
-`voice` is the bot's `voice.live`, else `calls.voice`, else `cove`. The instructions
-carry the bot's name, handle, title and description; that this is a live voice
-call and how to speak on one; the bot's language (`voice.language`; Auto: the
-language the user speaks); when to delegate (anything needing tools, current
-information, files, actions or memory beyond the instructions; small talk and what
-the context answers directly; never invent facts); the speakable/commentary
-contract; the bot's SOUL.md, labeled as its soul (at most 6 KB), or, while it has
-none, a line saying so (the call works the same); and the newest end of its
-OptChat view (at most 8 KB of whole lines, without ids), earlier calls' records
-included. Nothing secret.
-
-**The data channel.** The browser acts on `session.started`, `turn.created`,
-`turn.delta` and `turn.done` (`{ turn: { id, role, transcript } }`: captions,
-and each finished turn becomes a line), `delegation.created`
-(`{ item: { id, type: "delegation", target: "client", content: [{ type: "input_text", text }], user_bidi_turn_id } }`),
-`session.closed` and `error`. It sends `session.context.append`
-(`{ channel: "speakable", content: [{ type: "input_text", text }] }`: the greeting
-cue once connected), `delegation.context.append`
-(`{ delegation_item_id, channel: "speakable" | "commentary", content }`, in
-pieces of at most 500 bytes: the helper's answer on the speakable channel, spoken
-in GPT-Live's own words; a hand-off on the commentary channel, silent background;
-then the handed-off task's result as that delegation's speakable answer when it
-arrives during the call) and `session.close`. A request waits (at most 2 s)
-for the end of the user's turn that asked for it, whose line is written first, so
-the record reads in order.
-
-### Live voice for a conversation
-
-The same GPT-Live call for a conversation that is not a bot's chat, addressed by HUI's
-session id (`server/api/sessions-live.ts`, `server/routes/sessions-live.ts`). The audio
-goes browser ↔ ChatGPT exactly as a bot's call does: the gateway sets the call up, keeps
-the credential and never sees the audio. The identity is the conversation's own, not a
-bot's: its title, the directory it runs in and the newest messages of its transcript, so
-there is no SOUL.md, no OptChat memory and no utility-model helper.
-
-```ts
-type LiveSessionRequest = { sdp: string };
-type LiveSessionStarted = {
-  sessionId: string; callId: string; answer: string; model: string; voice: GptLiveVoice; account: { name: string };
-  instructionsBytes: number; contextBytes: number;   // the instructions, and the conversation context inside them
-};
+type LiveEvent = { type: string; [key: string]: unknown };
 ```
 
 ### `POST /__hui/sessions/:id/live`
 
-Request `LiveSessionRequest`.
+Request `{}`. Starts an ephemeral call for a conversation on this gateway:
 
-201 `LiveSessionStarted`: the same call the bot route places, for a conversation. The offer
-is checked and the session built exactly as a bot's call is, and the answer SDP and HUI's
-own call id are all that comes back. The instructions are the conversation's own context:
-what it is (its title), where it runs (its tool and directory), when it is, how to speak on
-a call, and the newest messages of its transcript verbatim (its newest 4 KB, quoted inside
-`<recent>`), plus the contract that anything needing tools, files or actions is delegated to
-the conversation itself. 404 `unknown session: <id>`; 409 without a usable ChatGPT login,
-with the sentence the calls status gives; 409 for a conversation whose turns run on a remote
-worker (the delegated turn would have to cross machines and nothing proves that yet); 429 for
-a third concurrent call; 400 for an offer that is not audio-only.
+- 201 `LiveStarted`. The call writes a short **handoff note** with the utility model from the conversation's goal-aware digest and current run status, bounded to 1,600 characters and 6 seconds; if that fails or times out, the deterministic digest is used instead.
+- 404 `{ error, code: "session" }` for an unknown conversation; 409 `code: "worker"` for a conversation on a remote worker; 409 `code: "utility"` when no utility model is chosen in Settings → Models; 409 `code: "not_ready"` when the local speech service is not set up or ready; 409 `code: "busy"` when too many calls are running; 405 for another method.
 
-### `POST /__hui/sessions/:id/live/:callId/lines`
+**The live socket.** The browser opens `LiveStarted.path` (`/__hui/live?ticket=…`, single-use, 15 seconds, same-origin) and exchanges JSON frames. The gateway sends `ready`, then `turn_start { turnId, kind }`, `delta { turnId, text }`, `turn_end { turnId, text, interrupted? }`, `tool { name: "ask_main_session", status: "running" | "done" | "error", question?, message? }`, `error { message, fatal? }` and `closed`. The browser sends `{ type: "input", text }` for typed or transcribed turns, `{ type: "interrupt", turnId?, spoken }` when the operator talks over an answer (only what was spoken stays in the live history), and `{ type: "hangup" }`. Closing the socket ends the call.
 
-Request `{ lines: [{ role, text, at? }] }`.
+**The ephemeral session.** The live model runs on Settings → Models → Utility model with exactly one tool, `ask_main_session`. It answers from the handoff note and the live exchange, in one to three short spoken sentences, and calls the tool when a request needs files, tools, current information, an action or anything it does not know. The tool queues the question as an ordinary user message in the main conversation — a prompt when idle, a follow-up behind a running turn — and returns at once so the live model can say it is checking. When the main conversation's turn settles, its assistant answer is handed to the live model as a new turn to speak in its own words; errors are spoken as a brief notice. A call writes no call card, summary or transcript of its own: only the fallback questions and answers remain in the main conversation. Old GPT-Live `hui.call` records stay readable in existing transcripts. Bots may choose their own Supertonic voice and language in their Settings; otherwise Settings → Voice applies.
 
-`{ kept }`, with the bot route's bounds and its 400s. The lines stay with the call in the
-gateway (its newest 400) until it ends.
+## Voice mode
 
-### `POST /__hui/sessions/:id/live/:callId/delegations`
+The local speech service powers dictation in every composer and local live calls. It uses badlogic/pi-roam-voice's `pi-speech` server (MIT): speech to text with Silero VAD and Parakeet TDT 0.6B v3 (CC BY 4.0), text to speech with Supertonic 3 (OpenRAIL-M), on the CPU. The gateway owns the speech server and its token; the browser never sees the token. The payloads are in `server/api/voice.ts`:
 
-Request `{ id, request }`.
+```ts
+type VoiceInfo = { id: string; name: string };
+type VoiceState = "unset" | "starting" | "downloading" | "ready" | "failed";
+type VoiceStatus = {
+  where: "local" | "external";            // external: HUI_SPEECH_URL points at a server elsewhere
+  state: VoiceState;
+  done: number; total: number;             // bytes while downloading
+  error: string | null;
+  licenseAccepted: boolean;
+  voices: VoiceInfo[]; languages: VoiceInfo[];
+  defaultVoice: string; defaultLanguage: string;
+  version: string | null;
+};
+type VoiceDownloadRequest = { acceptLicense: true };
+type VoiceSpeakRequest = { text: string; voice?: string; speed?: number; language?: string };
+type VoiceListenRequest = { silence?: number; interim?: boolean };
+type VoiceListenTicket = { path: string };
+type VoiceError = { error: string; code?: string };
+```
 
-`CallDelegationResult`. `id` is GPT-Live's delegation item and `request` its text (≤ 4,000
-characters, one line). The request becomes an **ordinary turn of the conversation** through
-the same path the composer uses: `prompt` when it is idle, a `follow-up` behind a running
-turn, and the `settled` event that ends the turn answering it. The answer is `handed-off`
-with the task's id, because the turn runs in the conversation rather than inside the call:
-GPT-Live is told it is being worked on there, so it keeps talking meanwhile. 404 when the
-call ended.
+### `GET /__hui/voice`
 
-### `POST /__hui/sessions/:id/live/:callId/tasks/:task`
+Returns `VoiceStatus`: this machine's speech server state and its voices and
+languages once ready, or the state of the external server configured with
+`HUI_SPEECH_URL` (and `HUI_SPEECH_TOKEN`). `unset` means the voices' licence has
+not been accepted here; `failed` carries `error`.
 
-`CallTaskResult` once the conversation's turn ends: its last assistant message, without
-markdown and at most 1,800 characters, or what to tell the user when the runtime failed or
-the turn passed 600 s. The browser gives it to GPT-Live as the delegation's speakable
-answer while the call is up. 404 once the call ended, or for a task it never had.
+### `POST /__hui/voice/download`
 
-### `POST /__hui/sessions/:id/live/:callId/heartbeat`
+Request `VoiceDownloadRequest`. Records the voices' licence acceptance, starts
+fetching the pinned `pi-speech` executable for this system (size and SHA-256
+checked) and its 1.1 GB of models into HUI's cache folder, and returns
+`VoiceStatus`. 400 without `{ "acceptLicense": true }`; 409 when the speech server
+runs elsewhere.
 
-`{ ok: true }`. A live session that sends nothing for 90 s ends and is recorded; 404
-afterwards.
+### `POST /__hui/voice/remove`
 
-### `DELETE /__hui/sessions/:id/live/:callId`
+Stops this machine's speech server, deletes the downloaded models and forgets
+the licence acceptance; returns `VoiceStatus`. 409 when the speech server runs
+elsewhere.
 
-`{ ended }`: the slot frees and the call's record is written. **The record.** The `CallRecord`
-— every line in the order things happened, the hand-offs included — becomes one passive
-`hui.call` entry of that conversation, the same entry a bot's call writes, so the transcript
-draws the same card. No summary is written (`summaryUnavailable: true`), because a
-conversation's own model answers its own turns and the card keeps what was said. A call where
-nothing was said leaves no record.
+### `POST /__hui/voice/listen`
+
+Request `VoiceListenRequest`. Checks that the speech service is ready (409 with a message for the operator when it is not) and returns a `VoiceListenTicket` whose `path` is a single-use, 15-second WebSocket path `/__hui/voice/listen?ticket=…`. The socket bridges the browser's 16 kHz mono PCM16 microphone frames to the speech service's `/listen`; JSON text messages pass through in both directions (`reset`, `vad` from the browser; `speech_start`, `speech_end`, `final { text, ms }`, `vad` and `error` from the server). With `interim: true`, the gateway opens `pi-speech`'s `/room` as a single guest instead: `welcome` is answered to the browser as `ready`, room-only traffic and binary frames are dropped, and provisional `interim { text, ms }` frames are forwarded while an utterance is in progress (by default every 0.4 s over its first 6 s, set by `VOICE_INTERIM_MS` and `VOICE_INTERIM_MAX_S` on the speech server) before the `final` replaces them. Dictation keeps it open until the operator stops; live calls use the plain listen socket for the call's microphone.
+
+**Speak.** `POST /__hui/voice/speak` takes `VoiceSpeakRequest` (text at most
+2,000 characters; `voice` and `language` from the service's catalog; `speed`
+0.5–2) and answers `audio/wav` (mono PCM16, 44.1 kHz) synthesized by the speech
+service. The bytes are not a JSON payload; failures return `VoiceError` (400
+invalid input, 409 not set up, 503 not ready, 502 speech service failure).
+
+**The speech server.** On this machine `pi-speech` runs as a child of the
+gateway, on `127.0.0.1` with a free port and a token made at each start; it
+restarts if it dies and exits with the gateway. Models load only while speech is in use (and ten minutes after). The executable comes from
+badlogic/pi-roam-voice's pinned release commit (`bin/pi-speech-<system>-<arch>`),
+each checked against its size and SHA-256; `HUI_SPEECH_BIN` may name a local
+file instead. `HUI_SPEECH_URL`/`HUI_SPEECH_TOKEN` use a `pi-speech` running
+elsewhere: HUI then starts no local process and downloads nothing.
 
 ## Constraints
 

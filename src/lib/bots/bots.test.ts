@@ -260,45 +260,45 @@ test("the dialog's language goes with a new bot, an edit sends it only when it c
   const bot = { ...(parseBot(RECORD) as BotView), voice: { language: "es" as const } };
   const unchanged: BotDraft = { name: "Scout", title: "Research assistant", cwd: bot.cwd, emoji: "🔭", model: "anthropic/claude", thinking: "medium", memoryModel: "", voiceLanguage: "es" };
   assert.deepEqual(botPatchFromDraft(bot, unchanged), {});
-  assert.deepEqual(botPatchFromDraft(bot, { ...unchanged, voiceLanguage: "haw" }), { voice: { language: "haw" } });
+  assert.deepEqual(botPatchFromDraft(bot, { ...unchanged, voiceLanguage: "fr" }), { voice: { language: "fr" } });
   assert.deepEqual(botPatchFromDraft(bot, { ...unchanged, voiceLanguage: "" }), { voice: { language: "" } }, "back to Auto");
   const { voiceLanguage: _language, ...withoutLanguage } = unchanged;
   assert.deepEqual(botPatchFromDraft(bot, withoutLanguage), {}, "a draft without a language leaves it alone");
   assert.deepEqual(parseBot({ ...RECORD, voice: { language: "ES" } })?.voice, { language: "es" });
   assert.equal(parseBot({ ...RECORD, voice: { language: "spanish" } })?.voice, undefined, "a language that is not a code is dropped");
-  assert.equal(parseBot({ ...RECORD, voice: { language: "jv" } })?.voice, undefined, "Whisper calls Javanese jw");
+  assert.equal(parseBot({ ...RECORD, voice: { language: "haw" } })?.voice, undefined, "an unsupported language is dropped");
 });
 
 test("the dialog's call voice goes with a new bot, and an edit sends it when it changed", () => {
-  assert.deepEqual(botInputFromDraft({ ...EMPTY_DRAFT, name: "Vox", callVoice: "ember", voiceLanguage: "es" }).voice, { language: "es", live: "ember" });
+  assert.deepEqual(botInputFromDraft({ ...EMPTY_DRAFT, name: "Vox", callVoice: "supertonic-M1", voiceLanguage: "es" }).voice, { language: "es", live: "supertonic-M1" });
   assert.equal(botInputFromDraft({ ...EMPTY_DRAFT, name: "Vox", callVoice: "" }).voice, undefined, "Default is no call voice of its own");
-  assert.equal(botInputFromDraft({ ...EMPTY_DRAFT, name: "Vox", callVoice: "marin" }).voice, undefined, "only GPT-Live's ChatGPT voices");
-  const bot = { ...(parseBot(RECORD) as BotView), voice: { live: "sol" as const } };
-  const unchanged: BotDraft = { name: "Scout", title: "Research assistant", cwd: bot.cwd, emoji: "🔭", model: "anthropic/claude", thinking: "medium", memoryModel: "", callVoice: "sol", voiceLanguage: "" };
+  assert.equal(botInputFromDraft({ ...EMPTY_DRAFT, name: "Vox", callVoice: "supertonic-F9" }).voice, undefined, "only GPT-Live's ChatGPT voices");
+  const bot = { ...(parseBot(RECORD) as BotView), voice: { live: "supertonic-F2" as const } };
+  const unchanged: BotDraft = { name: "Scout", title: "Research assistant", cwd: bot.cwd, emoji: "🔭", model: "anthropic/claude", thinking: "medium", memoryModel: "", callVoice: "supertonic-F2", voiceLanguage: "" };
   assert.deepEqual(botPatchFromDraft(bot, unchanged), {});
-  assert.deepEqual(botPatchFromDraft(bot, { ...unchanged, callVoice: "vale" }), { voice: { live: "vale" } });
+  assert.deepEqual(botPatchFromDraft(bot, { ...unchanged, callVoice: "supertonic-F5" }), { voice: { live: "supertonic-F5" } });
   assert.deepEqual(botPatchFromDraft(bot, { ...unchanged, callVoice: "" }), { voice: { live: "" } }, "back to Settings' voice");
   assert.deepEqual(botPatchFromDraft(bot, { ...unchanged, voiceLanguage: "fr" }), { voice: { language: "fr" } });
   const { callVoice: _call, ...withoutCallVoice } = unchanged;
   assert.deepEqual(botPatchFromDraft(bot, withoutCallVoice), {}, "a draft without a call voice leaves it alone");
-  assert.equal(parseBot({ ...RECORD, voice: { live: "nova" } })?.voice, undefined);
+  assert.equal(parseBot({ ...RECORD, voice: { live: "supertonic-F9" } })?.voice, undefined);
 });
 
 test("the Settings page sends one change at a time by the edit rules, and nothing for a choice that stays", () => {
-  const bot = { ...(parseBot(RECORD) as BotView), voice: { language: "es" as const, live: "sol" as const } };
+  const bot = { ...(parseBot(RECORD) as BotView), voice: { language: "es" as const, live: "supertonic-F2" as const } };
   assert.deepEqual(botPatchFromDraft(bot, botDraftOf(bot)), {}, "the bot as it is changes nothing");
   assert.equal(botChangePatch(bot, { model: "anthropic/claude" }), undefined, "the same model sends nothing");
   assert.deepEqual(botChangePatch(bot, { model: "" }), { model: "" }, "Gateway default clears the model");
   assert.deepEqual(botChangePatch(bot, { thinking: "" }), { thinking: "" }, "and the thinking level");
   assert.deepEqual(botChangePatch(bot, { memoryModel: "openai/mini" }), { memoryModel: "openai/mini" });
   assert.deepEqual(botChangePatch({ ...bot, memoryModel: "openai/mini" }, { memoryModel: "" }), { memoryModel: "" }, "Default goes back to Settings' utility model");
-  assert.deepEqual(botChangePatch(bot, botSettingChange("callVoice", "vale")), { voice: { live: "vale" } }, "a call voice leaves the rest of the voice alone");
+  assert.deepEqual(botChangePatch(bot, botSettingChange("callVoice", "supertonic-F5")), { voice: { live: "supertonic-F5" } }, "a call voice leaves the rest of the voice alone");
   assert.deepEqual(botChangePatch(bot, botSettingChange("callVoice", "")), { voice: { live: "" } }, "Default follows Settings' call voice");
   assert.deepEqual(botChangePatch(bot, botSettingChange("voiceLanguage", "")), { voice: { language: "" } }, "Auto clears the language");
   assert.equal(botChangePatch(bot, botSettingChange("cwd", "  ")), undefined, "an emptied workspace keeps the one it has");
   assert.deepEqual(botChangePatch(bot, botSettingChange("cwd", " ~/bots/scout ")), { cwd: "~/bots/scout" });
   assert.deepEqual(["model", "thinking", "memoryModel", "callVoice", "voiceLanguage", "cwd"].map((key) => botSettingOf(bot, key as never)),
-    ["anthropic/claude", "medium", "", "sol", "es", bot.cwd], "each row starts from the bot, \"\" for a default");
+    ["anthropic/claude", "medium", "", "supertonic-F2", "es", bot.cwd], "each row starts from the bot, \"\" for a default");
 });
 
 test("the Profile rows send the name, title and look that changed, one part at a time", () => {
@@ -332,6 +332,6 @@ test("the Tagging rows send its description and who can tag it, only when they c
 });
 
 test("a bot whose record still carries a VoiceStudio voice shows only its language and call voice", () => {
-  assert.deepEqual(parseBot({ ...RECORD, voice: { profile: "vp-dani", speed: 1.25, language: "es", live: "juniper" } })?.voice, { language: "es", live: "juniper" });
+  assert.deepEqual(parseBot({ ...RECORD, voice: { profile: "vp-dani", speed: 1.25, language: "es", live: "supertonic-F4" } })?.voice, { language: "es", live: "supertonic-F4" });
   assert.equal(parseBot({ ...RECORD, voice: { profile: "vp-dani", speed: 1.25 } })?.voice, undefined);
 });

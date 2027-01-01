@@ -16,6 +16,7 @@ export const ROUTABLE_SETTINGS_PAGES = [
   "models",
   "tools",
   "tool-catalog",
+  "voice",
   "skills",
   "automation",
   "plugins",

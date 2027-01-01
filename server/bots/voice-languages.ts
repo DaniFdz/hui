@@ -1,36 +1,20 @@
 /**
- * The language a bot speaks on calls, for the gateway and the CLI: the
- * codes accepted and the names the call's instructions use. The browser keeps
- * its own copy in src/lib/voice/languages.ts.
+ * The languages pi-speech recognises: the codes accepted and the English names the call's instructions use. The
+ * browser keeps its own copy in src/lib/voice/languages.ts.
  */
 import type { VoiceLanguage } from "../api/bots.ts";
 
-/**
- * The languages a bot can speak on calls: Whisper's 100, with its names and in
- * its order (openai/whisper, whisper/tokenizer.py `LANGUAGES`). The codes are
- * ISO 639-1, except Hawaiian `haw` and Cantonese `yue` (ISO 639-3) and
- * Javanese, which Whisper writes `jw` for ISO's `jv`.
- */
 const VOICE_LANGUAGES = {
-  en: "english", zh: "chinese", de: "german", es: "spanish", ru: "russian", ko: "korean", fr: "french",
-  ja: "japanese", pt: "portuguese", tr: "turkish", pl: "polish", ca: "catalan", nl: "dutch", ar: "arabic",
-  sv: "swedish", it: "italian", id: "indonesian", hi: "hindi", fi: "finnish", vi: "vietnamese", he: "hebrew",
-  uk: "ukrainian", el: "greek", ms: "malay", cs: "czech", ro: "romanian", da: "danish", hu: "hungarian", ta: "tamil",
-  no: "norwegian", th: "thai", ur: "urdu", hr: "croatian", bg: "bulgarian", lt: "lithuanian", la: "latin",
-  mi: "maori", ml: "malayalam", cy: "welsh", sk: "slovak", te: "telugu", fa: "persian", lv: "latvian", bn: "bengali",
-  sr: "serbian", az: "azerbaijani", sl: "slovenian", kn: "kannada", et: "estonian", mk: "macedonian", br: "breton",
-  eu: "basque", is: "icelandic", hy: "armenian", ne: "nepali", mn: "mongolian", bs: "bosnian", kk: "kazakh",
-  sq: "albanian", sw: "swahili", gl: "galician", mr: "marathi", pa: "punjabi", si: "sinhala", km: "khmer",
-  sn: "shona", yo: "yoruba", so: "somali", af: "afrikaans", oc: "occitan", ka: "georgian", be: "belarusian",
-  tg: "tajik", sd: "sindhi", gu: "gujarati", am: "amharic", yi: "yiddish", lo: "lao", uz: "uzbek", fo: "faroese",
-  ht: "haitian creole", ps: "pashto", tk: "turkmen", nn: "nynorsk", mt: "maltese", sa: "sanskrit",
-  lb: "luxembourgish", my: "myanmar", bo: "tibetan", tl: "tagalog", mg: "malagasy", as: "assamese", tt: "tatar",
-  haw: "hawaiian", ln: "lingala", ha: "hausa", ba: "bashkir", jw: "javanese", su: "sundanese", yue: "cantonese",
+  en: "english", ar: "arabic", bg: "bulgarian", cs: "czech", da: "danish", de: "german", el: "greek", es: "spanish",
+  et: "estonian", fi: "finnish", fr: "french", hi: "hindi", hr: "croatian", hu: "hungarian", id: "indonesian",
+  it: "italian", ja: "japanese", ko: "korean", lt: "lithuanian", lv: "latvian", nl: "dutch", pl: "polish",
+  pt: "portuguese", ro: "romanian", ru: "russian", sk: "slovak", sl: "slovenian", sv: "swedish", tr: "turkish",
+  uk: "ukrainian", vi: "vietnamese",
 } as const satisfies Record<VoiceLanguage, string>;
 
 const LANGUAGE_CODES: ReadonlySet<string> = new Set(Object.keys(VOICE_LANGUAGES));
 
-/** Whisper's codes, in its order: what a bot's call or a dictation request may name. */
+/** pi-speech's codes, in its order: what a bot's live call may name. */
 export const VOICE_LANGUAGE_CODES: readonly string[] = Object.keys(VOICE_LANGUAGES);
 
 /** Codes a refusal names as examples. */
@@ -43,7 +27,7 @@ export function voiceLanguage(value: unknown): VoiceLanguage | undefined {
   return LANGUAGE_CODES.has(code) ? code as VoiceLanguage : undefined;
 }
 
-/** Whisper's name for the language, capitalized: `Haitian Creole`. */
+/** The language's name, capitalized: `German`. */
 function whisperLanguageName(code: VoiceLanguage): string {
   return VOICE_LANGUAGES[code].replace(/(^|\s)\p{Ll}/gu, (initial) => initial.toUpperCase());
 }

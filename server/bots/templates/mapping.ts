@@ -8,7 +8,7 @@ import MarkdownIt from "markdown-it";
 import { BOT_FILE_LIMITS, BOT_LIMITS, BOT_THINKING_LEVELS, isBotFaceEars, isBotFaceShape, storedTagging } from "../../bots-format.ts";
 import { BOT_TEMPLATE_FORMATS, BOT_TEMPLATE_LIMITS, type BotTemplate, type BotTemplateFormat, type BotTemplateIntegration } from "./formats.ts";
 import type { AutomationSchedule } from "../../automation.ts";
-import { gptLiveVoice } from "../../calls-format.ts";
+import { isSupertonicVoice } from "../../speech/catalog.ts";
 import { voiceLanguage } from "../voice-languages.ts";
 import { isRecord, oneLine, str, TemplateFormatError } from "./common.ts";
 import { needsList, openPoints, skillFiles, templateTriggers } from "./hui-export.ts";
@@ -246,7 +246,7 @@ export function normalizeTemplate(value: unknown): BotTemplate {
     const memoryThinking = str(hui["memoryThinking"]);
     const voice = isRecord(hui["voice"]) ? hui["voice"] : {};
     const language = voiceLanguage(voice["language"]);
-    const live = gptLiveVoice(voice["live"]);
+    const live = isSupertonicVoice(voice["live"]) ? voice["live"] : undefined;
     const tagging = storedTagging(hui["tagging"]);
     template.hui = {
       ...(handle ? { handle } : {}),

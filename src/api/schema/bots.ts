@@ -85,9 +85,9 @@ export type BotUsageResponse = { "usage": UsageTotals; };
 
 export type BotView = { "id": string; "handle": string; "name": string; "title"?: string; "chief"?: true; "description"?: string; "group"?: string; "tagging"?: "mention" | "nobody"; "cwd": string; "model"?: string; "thinking"?: string; "memoryModel"?: string; "memoryThinking"?: string; "avatar"?: BotAvatar; "voice"?: BotVoice; "hidden"?: boolean; "archived"?: boolean; "disabledTools"?: Array<string>; "disabledSkills"?: Array<BotSkillRef>; "sessionId": string; "createdAt": string; "updatedAt": string; "worker"?: { "id": string; "name": string; }; "status": BotSessionStatus; "soul": boolean; "lastMessage"?: BotLastMessage; "unread": boolean; "memory"?: BotMemoryStatus; "routines": number; };
 
-export type BotVoice = { "language"?: VoiceLanguage; "live"?: GptLiveVoice; };
+export type BotVoice = { "language"?: VoiceLanguage; "live"?: SupertonicVoice; };
 
-export type BotVoicePatch = { "language"?: (VoiceLanguage) | (""); "live"?: (GptLiveVoice) | (""); };
+export type BotVoicePatch = { "language"?: (VoiceLanguage) | (""); "live"?: (SupertonicVoice) | (""); };
 
 export type BotsResponse = { "bots": Array<BotView>; };
 
@@ -95,6 +95,6 @@ export type BotsStreamFrame = { "event": "bots"; "data": BotsUpdate; };
 
 export type BotsUpdate = { "revision": number; "ids"?: Array<string>; "upserts": Array<BotView>; };
 
-export type GptLiveVoice = "cove" | "arbor" | "breeze" | "ember" | "juniper" | "maple" | "sol" | "spruce" | "vale";
+export type SupertonicVoice = "supertonic-F1" | "supertonic-F2" | "supertonic-F3" | "supertonic-F4" | "supertonic-F5" | "supertonic-M1" | "supertonic-M2" | "supertonic-M3" | "supertonic-M4" | "supertonic-M5";
 
-export type VoiceLanguage = "en" | "zh" | "de" | "es" | "ru" | "ko" | "fr" | "ja" | "pt" | "tr" | "pl" | "ca" | "nl" | "ar" | "sv" | "it" | "id" | "hi" | "fi" | "vi" | "he" | "uk" | "el" | "ms" | "cs" | "ro" | "da" | "hu" | "ta" | "no" | "th" | "ur" | "hr" | "bg" | "lt" | "la" | "mi" | "ml" | "cy" | "sk" | "te" | "fa" | "lv" | "bn" | "sr" | "az" | "sl" | "kn" | "et" | "mk" | "br" | "eu" | "is" | "hy" | "ne" | "mn" | "bs" | "kk" | "sq" | "sw" | "gl" | "mr" | "pa" | "si" | "km" | "sn" | "yo" | "so" | "af" | "oc" | "ka" | "be" | "tg" | "sd" | "gu" | "am" | "yi" | "lo" | "uz" | "fo" | "ht" | "ps" | "tk" | "nn" | "mt" | "sa" | "lb" | "my" | "bo" | "tl" | "mg" | "as" | "tt" | "haw" | "ln" | "ha" | "ba" | "jw" | "su" | "yue";
+export type VoiceLanguage = "en" | "ar" | "bg" | "cs" | "da" | "de" | "el" | "es" | "et" | "fi" | "fr" | "hi" | "hr" | "hu" | "id" | "it" | "ja" | "ko" | "lt" | "lv" | "nl" | "pl" | "pt" | "ro" | "ru" | "sk" | "sl" | "sv" | "tr" | "uk" | "vi";

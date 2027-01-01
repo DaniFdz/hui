@@ -31,6 +31,7 @@ import {
   secretFiles,
   secretRequests,
   staff,
+  speech,
   subagents,
   supervisor,
   triggers,
@@ -183,6 +184,10 @@ async function startBackendOnce(options: BackendOptions = {}): Promise<void> {
   // gateway appends it to gateway.log and a development server prints it.
   mirrorDiagnosticLogs((line) => process.stderr.write(line));
   await ensureConfigDir();
+  void speech.start().catch((error: unknown) => recordDiagnosticEvent({
+    area: "gateway", level: "warning", action: "speech_start_failed", summary: "The local speech server did not start",
+    detail: error instanceof Error ? error.message : String(error),
+  }));
   if (durableHost().isStopped) return;
   // Set before any startup work can open the Durable store (seeding a bot opens it): the conversations the store
   // resumes reopen their owning sessions and are marked as resumed first, so Factory recovery leaves them alone.
@@ -448,6 +453,7 @@ async function stopBackendOnce(): Promise<void> {
     // receiving a kill from the disposal below.
     workers.disconnectAll();
     await liveSessions.disposeAll();
+    await speech.close();
   } finally {
     try {
       // Closing records no outcome: running Durable work resumes on the next start.

@@ -135,7 +135,6 @@ vi.mock("../api/bots.ts", () => ({
   restoreBot: (id: string) => pending(`restore ${id}`),
 }));
 vi.mock("../api/calls.ts", () => ({
-  loadCallsStatus: () => pending("calls status"),
 }));
 vi.mock("../lib/modal-dialog.ts", () => ({
   ensureModal: (dialog: { open: boolean; selector: string }) => { dialog.open = true; fake.modal.push(`open ${dialog.selector}`); },
@@ -648,32 +647,6 @@ test("the notice's Restore holds the roster's Delete until it answers", async ()
   await settle();
   assert.equal(controller.pendingId, "");
   assert.deepEqual(controller.list.map((bot) => bot.id), ["ada"]);
-});
-
-test("Call and the Settings page's Calls section follow one read of the ChatGPT login; a failed read leaves Call hidden", async () => {
-  const { controller, host } = setup({ ...DEFAULT_SETTINGS, calls: { voice: "maple" } });
-  assert.equal(controller.callsAvailable(), false);
-  assert.deepEqual(controller.settingsCall(), { defaultVoice: "maple" }, "nothing about a login until the gateway has said");
-  const first = controller.loadCallsStatus();
-  assert.equal(controller.loadCallsStatus(), first, "a read under way is shared");
-  const updates = host.updates;
-  fake.calls[0]!.answer(new Error("offline"));
-  await first;
-  assert.equal(controller.callsAvailable(), false);
-  assert.equal(host.updates, updates, "nothing to render, so a bot page does not read again at once");
-  void controller.loadCallsStatus();
-  assert.equal(fake.calls.length, 2, "read again once the first ended");
-  fake.calls[1]!.answer({ chatgpt: { signedIn: false } });
-  await settle();
-  assert.equal(controller.callsAvailable(), false);
-  assert.deepEqual(controller.settingsCall(), { defaultVoice: "maple", ready: false });
-  assert.ok(host.updates > updates);
-  controller.callsStatus = undefined;
-  void controller.loadCallsStatus();
-  fake.calls[2]!.answer({ chatgpt: { signedIn: true } });
-  await settle();
-  assert.equal(controller.callsAvailable(), true);
-  assert.deepEqual(controller.settingsCall(), { defaultVoice: "maple", ready: true });
 });
 
 test("archiving a bot leaves an action's outcome on screen: it waits behind the archive instead of being cleared", async () => {

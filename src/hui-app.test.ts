@@ -24,7 +24,6 @@ import type { RuntimeEvent } from "./api/sessions.ts";
 import type { PowerNoticeProps } from "./views/power-notice.ts";
 import { closeDrawerOnEscape } from "./views/shell.ts";
 import { renderFactorySettingsPage, type FactorySettingsProps } from "./views/settings-factory.ts";
-import { fakeMicrophone } from "./lib/dictation/fakes.ts";
 import { HuiApp } from "./hui-app.ts";
 import { GatewayHttpError } from "./api/gateway-error.ts";
 import type { RunStatusProps } from "./views/chat/run-status.ts";
@@ -33,9 +32,9 @@ import { botWorkQueue, EMPTY_WORK_QUEUE, type WorkQueue } from "./lib/bots/work-
 const api = vi.hoisted(() => ({ calls: [] as unknown[][], renameAnswers: [] as ((view: unknown) => void)[] }));
 const composers = vi.hoisted(() => ({ destroyed: [] as string[], byHost: new Map<string, { destroy: () => void }>() }));
 const dictationApi = vi.hoisted(() => ({
-  microphone: undefined as import("./lib/dictation/fakes.ts").FakeMicrophone | undefined,
-  /** What the gateway transcribes every recording as. */
+  /** What local dictation hears in every recording. */
   text: "turn the dictation on",
+  cancelled: 0,
 }));
 const powerApi = vi.hoisted(() => ({ lidAwake: [] as boolean[] }));
 const launchApi = vi.hoisted(() => ({
@@ -82,15 +81,12 @@ vi.mock("./lib/composer/editor.ts", async (importOriginal) => ({
   composerEditorFor: (host: { id: string }) => composers.byHost.get(host.id),
 }));
 
-vi.mock("./api/transcriptions.ts", () => ({
-  getTranscriptionStatus: async () => ({ available: true, reason: null, maxBytes: 2 * 1024 * 1024, languages: [], provider: "openai-compatible", model: "whisper-1" }),
-  postTranscription: async () => ({ text: dictationApi.text }),
+vi.mock("./api/dictation.ts", () => ({
+  openBrowserDictation: async () => ({
+    stop: async () => dictationApi.text,
+    cancel: () => { dictationApi.cancelled += 1; },
+  }),
 }));
-
-vi.mock("./lib/dictation/recorder.ts", async (importOriginal) => {
-  const recorder = await importOriginal<typeof import("./lib/dictation/recorder.ts")>();
-  return { ...recorder, browserRecorderPlatform: () => dictationApi.microphone?.platform ?? recorder.browserRecorderPlatform() };
-});
 
 vi.mock("./api/control-surfaces.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./api/control-surfaces.ts")>(),
@@ -1704,8 +1700,6 @@ test("a live turn's clock exists only while its chat is on screen, and returns o
 
 /** A hui-app whose microphone and composer editor are fakes: what its composers draw, and what the editor was asked. */
 async function dictatingApp() {
-  const microphone = fakeMicrophone();
-  dictationApi.microphone = microphone;
   const app = shell();
   const edits: string[] = [];
   const host = { id: "composer", isConnected: true, closest: () => app };
@@ -1721,19 +1715,17 @@ async function dictatingApp() {
   } as unknown as { destroy: () => void });
   await settle();
   const dictation = () => app.homeProps().dictation!;
-  return { app, host, microphone, edits, dictation };
+  return { app, host, edits, dictation };
 }
 
-test("holding the microphone inserts what the gateway heard at the caret, focuses the composer and sends nothing", async () => {
+test("holding the microphone inserts what local speech heard at the caret, focuses the composer and sends nothing", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   try {
-    const { app, edits, microphone, dictation } = await dictatingApp();
-    assert.equal(dictation().state.enabled, true, "the gateway can transcribe");
+    const { app, edits, dictation } = await dictatingApp();
+    assert.equal(dictation().state.enabled, true, "the browser can open a microphone");
     dictation().press();
     await settle();
     assert.equal(dictation().state.phase, "recording");
-    // A real microphone has delivered its first audio frame by the time the operator lets go.
-    microphone.engines()[0]!.emit(4);
     vi.setSystemTime(Date.now() + 1_000);
     dictation().release();
     await settle();
@@ -1747,21 +1739,22 @@ test("holding the microphone inserts what the gateway heard at the caret, focuse
 });
 
 test("sending a prompt, starting a session or leaving the composer drops a dictation in flight", async () => {
-  const { app, host, microphone, edits, dictation } = await dictatingApp();
+  const { app, host, edits, dictation } = await dictatingApp();
   app.updated(new Map());
+  const cancelled = dictationApi.cancelled;
   dictation().press();
   await settle();
   assert.equal(dictation().state.phase, "recording");
   app.homeProps().onSendPrompt("hello", [], "prompt");
   assert.equal(dictation().state.phase, "idle", "a send ends the recording");
-  assert.deepEqual(microphone.tracks.map((track) => track.stopped), [1], "and lets go of the microphone");
+  assert.equal(dictationApi.cancelled, cancelled + 1, "and lets go of the microphone");
 
   dictation().press();
   await settle();
   assert.equal(dictation().state.phase, "recording");
   app.launch({ cwd: "/repo", prompt: "go" });
   assert.equal(dictation().state.phase, "idle", "so does starting a session");
-  assert.deepEqual(microphone.tracks.map((track) => track.stopped), [1, 1]);
+  assert.equal(dictationApi.cancelled, cancelled + 2);
 
   dictation().press();
   await settle();
@@ -1770,6 +1763,7 @@ test("sending a prompt, starting a session or leaving the composer drops a dicta
   app.renderRoot = { querySelector: () => null };
   app.updated(new Map());
   assert.equal(dictation().state.phase, "idle", "a route with no composer drops it too");
+  assert.equal(dictationApi.cancelled, cancelled + 3);
   assert.deepEqual(edits, [], "none of them inserted anything");
   await settle();
 });
@@ -1788,6 +1782,8 @@ test("a conversation's composer offers the live call, and what the operator type
   const started: unknown[] = [];
   app.voice.startCall = (target: unknown) => { started.push(target); return true; };
   assert.equal(app.liveVoiceProps()?.state, "idle");
+  assert.match(app.liveVoiceProps()?.reason ?? "", /utility model/u, "Call is blocked until a utility model is chosen");
+  app.control.settings.models.utility = "fixture/utility";
   assert.equal(app.liveVoiceProps()?.reason, undefined);
   (app.liveVoiceProps() as { press: () => void }).press();
   assert.deepEqual(started, [{ kind: "session", id: "s1", sessionId: "s1", name: "Fix the parser" }]);

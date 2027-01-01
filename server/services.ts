@@ -26,10 +26,10 @@ import { createBotTemplateRoutes } from "./routes/bot-templates.ts";
 import { fetchGrokBotPage } from "./bots/templates/fetch.ts";
 import { localBotSkills } from "./bots/skills.ts";
 import { durableBotConversations } from "./bots/conversations.ts";
-import { CallBroker, providerCallAccounts } from "./bots/calls.ts";
-import { createCallRoutes } from "./routes/calls.ts";
-import { createSessionLiveRoutes, writeSessionLiveRecord } from "./routes/sessions-live.ts";
-import { buildCallHandoff, buildCallRecord, callCompletion, callSettings, createCallDelegate, reportCall, utilityCandidates } from "./bots/call-helper.ts";
+import { utilityCompletion, resolveUtilityModel } from "./runtimes/utility-model.ts";
+import { clampThinkingLevel } from "@earendil-works/pi-ai";
+import { LiveCallManager } from "./live/live-calls.ts";
+import { createLiveRoutes } from "./routes/live.ts";
 import { optChatBotMemory } from "./bots/memory.ts";
 import { botHome, localBotFiles, operatorName as soulOperatorName } from "./bots/home.ts";
 import { readStaffPack } from "./staff/pack.ts";
@@ -37,7 +37,7 @@ import { ensureStaff, recordChief, type StaffDeps } from "./staff/service.ts";
 import { LEAD_PROMPT } from "./sessions/lead.ts";
 import { chiefCeilingRefusal } from "./sessions/chief-ceiling.ts";
 import { leadRouting, resolveSubagentRoute } from "./sessions/session-route.ts";
-import { botTagPrefix, type BotReply, type BotView } from "./bots-format.ts";
+import { botTagPrefix, type BotView } from "./bots-format.ts";
 import { PullRequestStatuses } from "./integrations/pull-requests.ts";
 
 import { readHuiSettings, writeHuiSettings, type Settings } from "./hui-settings.ts";
@@ -165,8 +165,6 @@ import { createArtifactRoutes } from "./routes/artifacts.ts";
 import { createWatcherRoutes } from "./routes/watchers.ts";
 import { createPiRoutes } from "./routes/pi.ts";
 import { createPowerRoutes } from "./routes/power.ts";
-import { createTranscriptionRoutes } from "./routes/transcriptions.ts";
-import { TranscriptionService } from "./transcriptions/service.ts";
 import { createAppRoutes } from "./routes/app.ts";
 import { createPromptRoutes } from "./routes/prompt.ts";
 import { runPiUtilityPrompt } from "./runtimes/pi.ts";
@@ -183,6 +181,8 @@ import { createSettingsRoutes } from "./routes/settings.ts";
 import { createNotificationRoutes } from "./routes/notifications.ts";
 import { createExtensionRoutes } from "./routes/extensions.ts";
 import { createExtensionsService } from "./extensions/service.ts";
+import { createVoiceRoutes } from "./routes/voice.ts";
+import { SpeechService } from "./speech/speech-service.ts";
 import { createTerminalRoutes } from "./routes/terminals.ts";
 import { createBrowserRoutes } from "./routes/browser.ts";
 import { createScreenRoutes } from "./routes/screen.ts";
@@ -230,6 +230,30 @@ durableHost().configureGatewayExtensions(extensions);
 export const extensionRoutes = createExtensionRoutes({ extensions });
 export const updateRoutes = createUpdateRoutes();
 export const settingsRoutes = createSettingsRoutes({ writeSettings });
+/** Voice mode's speech service and its routes. */
+export const speech = new SpeechService();
+export const voiceRoutes = createVoiceRoutes({ speech });
+/** Local live calls: an ephemeral session on the utility model per call, streaming through the gateway's models. */
+export const liveCalls = new LiveCallManager({
+  sessions: liveSessions,
+  readSession: async (id) => (await readRegistry()).find((record) => record.id === id),
+  botForSession: (sessionId) => bots.botForSession(sessionId),
+  settings: () => readHuiSettings(),
+  speechStatus: () => speech.status(),
+  complete: (modelRef, request) => utilityCompletion(modelRef, { system: request.system, prompt: request.prompt, signal: request.signal, session: request.sessionId }),
+  stream: async function* (modelRef, request) {
+    const host = durableHost();
+    const model = await resolveUtilityModel(modelRef);
+    const level = clampThinkingLevel(model, "low");
+    const stream = host.models.streamSimple(model, { systemPrompt: request.system, messages: request.messages, tools: request.tools }, {
+      signal: request.signal, sessionId: request.sessionId, ...(level === "off" ? {} : { reasoning: level }),
+    } as Parameters<typeof host.models.streamSimple>[2]);
+    for await (const event of stream) yield event;
+  },
+  timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+  report: (summary, detail) => recordDiagnosticEvent({ area: "runtime", level: "warning", action: "live_call", summary, ...(detail ? { detail } : {}) }),
+});
+export const liveRoutes = createLiveRoutes({ liveCalls });
 const usageReports = new UsageReports(readRegistry, scanUsage, createUsageScanCache({ file: join(CONFIG_DIR, "usage-cache.json"), store: DURABLE_DIR }));
 const durableUsage = async (conversationId: number) => durableHost().conversationUsage(conversationId as never);
 export const attachmentRoutes = createAttachmentRoutes({ session: async (id) => (await readRegistry()).find((record) => record.id === id), liveSessions });
@@ -439,7 +463,7 @@ export const botTemplateRoutes = createBotTemplateRoutes({
     skills: botSkillFiles,
     utilityModel: async () => (await readHuiSettings()).models.utility || undefined,
     // A plain completion, as a call's helper makes: the reviewer has no tools, whatever the text it reads asks for.
-    completion: (model, request) => callCompletion(model, request),
+    completion: (model, request) => utilityCompletion(model, request),
     identity: async (worker) => {
       const operator = soulOperatorName((await readHuiSettings()).profileName);
       const remote = await workers.list().catch(() => []);
@@ -643,8 +667,6 @@ export const vscodeRoutes = createVscodeRoutes({ vscode, readRegistry });
 /** macOS sleep prevention lives and dies with this gateway process. */
 export const macPower = process.platform === "darwin" ? new MacPower() : undefined;
 export const powerRoutes = createPowerRoutes({ macPower });
-/** Dictation: a provider this gateway already holds turns one recording into text (`transcriptions/`). */
-export const transcriptionRoutes = createTranscriptionRoutes({ transcriptions: new TranscriptionService({ settings: async () => (await readHuiSettings()).dictation }) });
 /** The one test notification Settings → Notifications can ask for: it proves the phone's topic instead of a session. */
 async function sendTestNotification(): Promise<void> {
   const ntfy = (await readHuiSettings()).notifications.ntfy;
@@ -1980,72 +2002,6 @@ liveSessions.setRecoveryHooks({
   cancelAutoResume: (sessionId) => resilience.cancelAutoResume(sessionId),
   dismiss: (sessionId) => resilience.dismiss(sessionId),
   clearSession: (sessionId) => resilience.clearSession(sessionId),
-});
-
-/** GPT-Live calls with bots over the ChatGPT login: the credential stays here, audio goes browser ↔ ChatGPT.
- * A call's quick questions go to the bot's helper (its utility model); its record goes to the bot's chat at the end. */
-const callBroker = new CallBroker({
-  accounts: providerCallAccounts(providerService.accounts),
-  report: ({ status, detail }) => recordDiagnosticEvent({
-    area: "runtime", level: "warning", action: "call_refused", summary: `ChatGPT refused a GPT-Live call (${status})`, ...(detail ? { detail } : {}),
-  }),
-  // A call's record is one passive entry in the bot's chat (no turn runs for it), so it is written even when the call
-  // ended because bots were turned off.
-  onEnd: (call, endedAt) => void (async () => {
-    const bot = await bots.resolve(call.botId);
-    const record = await buildCallRecord({ bot, call, endedAt, settings: await callSettings(), completion: callCompletion, report: reportCall });
-    if (record) await bots.recordCall(bot.id, record);
-  })().catch((error: unknown) => reportCall("A call's record could not be written", error instanceof Error ? error.message : String(error))),
-});
-export const callRoutes = createCallRoutes({
-  broker: callBroker,
-  bots,
-  // The note a call starts with, on the same utility model its quick answers use: written from the soul, the memory, the
-  // newest chat messages and the saved knowledge, so a handoff given minutes earlier reaches the call.
-  handoff: async (input) => {
-    const settings = await callSettings();
-    return await buildCallHandoff({ ...input, operator: settings.operator }, {
-      completion: callCompletion,
-      models: utilityCandidates(input.bot, settings.utility),
-      report: reportCall,
-    });
-  },
-  delegate: createCallDelegate({
-    view: async (botId) => (await bots.callContext(botId)).view,
-    recent: async (botId) => (await bots.callContext(botId)).recent,
-    soul: async (botId) => (await bots.soul(botId)) ?? undefined,
-    facts: async (botId) => bots.facts(botId),
-    settings: callSettings,
-    completion: callCompletion,
-    // Real work goes to the bot's own chat, as any message: a prompt, or a follow-up behind its running turn.
-    handOff: async (botId, text) => await bots.send(botId, { text }, { timeoutMs: 600_000 }) as BotReply,
-    report: reportCall,
-  }),
-  settings: () => readHuiSettings(),
-  timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
-});
-
-/** Live voice for a conversation that is not a bot's chat: its own broker, because its calls end in a session's
- * transcript rather than in a bot's chat, and its own record writer. */
-const sessionCallBroker = new CallBroker({
-  accounts: providerCallAccounts(providerService.accounts),
-  report: ({ status, detail }) => recordDiagnosticEvent({
-    area: "runtime", level: "warning", action: "call_refused", summary: `ChatGPT refused a live session (${status})`, ...(detail ? { detail } : {}),
-  }),
-  onEnd: (call, endedAt) => void (async () => {
-    const record = (await readRegistry()).find((session) => session.id === call.botId);
-    if (record) await writeSessionLiveRecord(record, call, endedAt);
-  })().catch((error: unknown) => recordDiagnosticEvent({
-    area: "session", level: "warning", action: "call_record", summary: "A live session's record could not be written",
-    detail: error instanceof Error ? error.message : String(error),
-  })),
-});
-export const sessionLiveRoutes = createSessionLiveRoutes({
-  sessions: liveSessions,
-  broker: sessionCallBroker,
-  settings: () => readHuiSettings(),
-  readSessions: readRegistry,
-  timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
 });
 
 async function writeSettings(raw: unknown): Promise<Settings> {

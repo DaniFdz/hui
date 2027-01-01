@@ -4,7 +4,7 @@
  * leave behind. */
 import { readFile } from "node:fs/promises";
 import { BOT_FACE_COLORS, BOT_FACE_EARS, BOT_FACE_SHAPES, BOT_TAGGING, BOT_THINKING_LEVELS } from "../server/bots-format.ts";
-import { GPT_LIVE_VOICES } from "../server/calls-format.ts";
+import { SUPERTONIC_VOICES } from "../server/speech/catalog.ts";
 import { COMMAND_ALIASES, COMMAND_FLAGS } from "./commands.ts";
 
 /** The shells `hui completion <shell>` prints a program for. */
@@ -17,7 +17,7 @@ const COMPLETION_FILES: Readonly<Record<CompletionShell, string>> = { bash: "hui
 /** The values a flag takes, for the flags whose list the CLI already validates. */
 const FLAG_VALUES: Readonly<Record<string, readonly string[]>> = {
   thinking: BOT_THINKING_LEVELS, tagging: BOT_TAGGING, shape: BOT_FACE_SHAPES, ears: BOT_FACE_EARS,
-  color: BOT_FACE_COLORS.map((color) => color.id), "call-voice": GPT_LIVE_VOICES,
+  color: BOT_FACE_COLORS.map((color) => color.id), "call-voice": SUPERTONIC_VOICES,
 };
 
 /** Words a command takes where no command is named, such as the shell `hui completion` prints a program for. */

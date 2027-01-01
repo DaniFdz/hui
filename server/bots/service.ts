@@ -40,8 +40,7 @@ import {
   type BotQuestion, type BotRecord, type BotReply, type BotView,
 } from "../bots-format.ts";
 import { botTurnOrigin, runTurnOrigins, type BotTurnOrigin } from "../runtimes/turn-origins.ts";
-import { CALL_LIMITS, type CallRecord } from "../calls-format.ts";
-import { recentMessages } from "./calls.ts";
+import type { CallRecord } from "../calls-format.ts";
 import type { AutomationTask } from "../automation.ts";
 import { SUBAGENT_COMPLETION_MARKER } from "../agent-tools/subagent-completion.ts";
 import { WATCHER_EVENT_MARKER } from "../agent-tools/watcher-events.ts";
@@ -1132,28 +1131,6 @@ export class BotService {
    * What a GPT-Live call with the bot starts from: the bot, and its memory's view when it can be read (a call goes on
    * without it).
    */
-  async callContext(target: string): Promise<{ bot: BotRecord; view?: string; soul?: string; recent?: string }> {
-    const bot = await this.resolve(target);
-    if (bot.archived) throw new BotConflictError(`@${bot.handle} is archived. Restore it before calling it.`);
-    const record = (await this.#deps.readSessions()).find((candidate) => candidate.id === bot.sessionId);
-    const reference = record?.piSessionFile;
-    const ports = this.#ports(bot);
-    const [view, soul] = await Promise.all([
-      reference ? ports.memory.view(reference).catch(() => undefined) : undefined,
-      // Its persona on the call too, read where its chat runs; a call goes on without one.
-      ports.files.read(bot.id, "soul").catch(() => undefined),
-    ]);
-    // The newest messages verbatim, past the memory's summaries: a handoff given minutes before the call is still there.
-    const recent = recentMessages(this.#sessions.transcript(bot.sessionId), { name: bot.name, maxBytes: CALL_LIMITS.recentBytes });
-    return { bot, ...(view ? { view } : {}), ...(soul ? { soul } : {}), ...(recent ? { recent } : {}) };
-  }
-
-  /** A call's record into the bot's chat (one card) and so its memory (its transcript and summary). */
-  async recordCall(target: string, record: CallRecord): Promise<void> {
-    const { bot, reference } = await this.#memoryOf(target);
-    await this.#ports(bot).conversations.writeCallRecord(reference, record);
-  }
-
   /** Stops the bot's current turn; an idle bot has nothing to stop. */
   async stop(target: string): Promise<BotView> {
     const bot = await this.resolve(target);

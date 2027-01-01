@@ -216,8 +216,6 @@ test.each([
   ["src/lib/bots/templates.fixture.json", "server/bots/templates/formats.fixture.json"],
   ["src/lib/bots/export-preview.fixture.json", "server/bots/export-format.fixture.json"],
   ["src/lib/bots/bots.fixture.json", "server/bots-format.fixture.json"],
-  ["src/lib/voice/calls.fixture.json", "server/calls-format.fixture.json"],
-  ["src/lib/voice/languages.fixture.json", "server/bots/voice-languages.fixture.json"],
   ["src/lib/widgets.fixture.json", "server/agent-tools/widget-sandbox.fixture.json"],
   ["src/lib/appearance/look.fixture.json", "cli/desktop-appearance-seed.fixture.json"],
   ["src/lib/connector-auth.fixture.json", "server/mcp/connector-auth.fixture.json"],

@@ -1,99 +1,14 @@
 /**
- * Realtime calls with bots through GPT-Live, over the operator's
- * ChatGPT subscription: the route ChatGPT's own voice mode uses. The gateway's
- * and the CLI's limits, voices and call records; the browser keeps its own copy
- * of what it calls in src/lib/voice/calls.ts and the payloads are in
- * api/calls.ts. The gateway owns the ChatGPT credential and sets each call up;
- * the browser owns the call's WebRTC media and its data channel. The route
- * belongs to ChatGPT and may change without notice.
- *
- * The shape follows OpenDots (CopilotKit/OpenDots, MIT): a realtime
- * conversation model, one tool that asks the bot (a quick helper on its utility
- * model), real work handed to the bot's chat, and one record of the call at
- * hang-up.
+ * The record of an old GPT-Live call (`hui.call`) still stored in chats: parsing it, its lines as transcript text and
+ * its summary for OptChat memory. New local live calls write no call card; this module only keeps existing history
+ * readable and searchable.
  */
-import type { GptLiveVoice } from "./api/bots.ts";
 import type { CallRecord, CallRecordLine } from "./api/calls.ts";
 
-export type {
-  CallDelegationRequest, CallDelegationResult, CallLine, CallRecord, CallRecordLine, CallsStatus, CallStarted, CallStartRequest, CallTaskResult,
-} from "./api/calls.ts";
-export type { GptLiveVoice } from "./api/bots.ts";
+export type { CallRecord, CallRecordLine } from "./api/calls.ts";
 
-/** The ChatGPT route's GPT-Live model. */
-export const GPT_LIVE_MODEL = "gpt-live-1-codex";
-
-/** GPT-Live's built-in voices on the ChatGPT route, its default first. */
-export const GPT_LIVE_VOICES = ["cove", "arbor", "breeze", "ember", "juniper", "maple", "sol", "spruce", "vale"] as const;
-export const DEFAULT_GPT_LIVE_VOICE: GptLiveVoice = "cove";
-
-/** Limits the gateway enforces at its boundary; the browser mirrors them. */
-export const CALL_LIMITS = {
-  /** Bytes of the browser's SDP offer; an audio offer with its data channel is about 2 KB. */
-  sdp: 64 * 1024,
-  /** Calls the gateway holds at once, across every bot. */
-  concurrent: 2,
-  /** A call that sends nothing (no heartbeat, line or task) for this long is released. */
-  idleMs: 90_000,
-  /** Characters of one spoken line written to the chat. */
-  line: 4_000,
-  /** Lines in one transcript request. */
-  lines: 40,
-  /** Characters of the request GPT-Live delegates. */
-  request: 4_000,
-  /** Characters of a delegation's result read back to GPT-Live (OpenClaw's bound). */
-  result: 1_800,
-  /** UTF-8 bytes of one context append on the data channel (OpenClaw's chunk size). */
-  appendBytes: 500,
-  /** UTF-8 bytes of the bot's memory (the newest end of its OptChat view) in a call's instructions. */
-  memoryBytes: 8_000,
-  /** UTF-8 bytes of the bot's own instructions in a call's instructions. */
-  personaBytes: 6_000,
-  /** How long a task handed to the bot's chat is followed for the call before the answer stays in the chat. */
-  taskSeconds: 600,
-  /** The helper's time budget per question; past it, the call offers to hand the question off. */
-  helperSeconds: 25,
-  /** A call ends after this long. */
-  maxMinutes: 15,
-  /** Lines a call keeps for its record. */
-  recordLines: 400,
-  /** UTF-8 bytes of the bot's memory the helper reads. */
-  helperMemoryBytes: 16_000,
-  /** UTF-8 bytes of the newest messages of the bot's chat, verbatim, that a call reads: newer than any summary. */
-  recentBytes: 4_000,
-  /** Characters of one of those messages; a longer one is cut, its start kept. */
-  recentLine: 600,
-  /** Seconds a call waits for the utility model's handoff note before it starts without one. */
-  handoffSeconds: 6,
-  /** Characters of the handoff note that reach the call's instructions. */
-  handoff: 1_600,
-} as const;
-
-/** How a call's record starts in the bot's memory (OptChat's view). */
+/** How a call's record starts in a bot's memory (OptChat's view). */
 export const CALL_RECORD_PREFIX = "[call]";
-/** How a task handed off from a call reaches the bot's chat. */
-export const CALL_TASK_PREFIX = "[call task] ";
-
-export function isGptLiveVoice(value: unknown): value is GptLiveVoice {
-  return typeof value === "string" && (GPT_LIVE_VOICES as readonly string[]).includes(value);
-}
-
-/** A voice by its id in any case; undefined for anything else. */
-export function gptLiveVoice(value: unknown): GptLiveVoice | undefined {
-  if (typeof value !== "string") return undefined;
-  const voice = value.trim().toLowerCase();
-  return isGptLiveVoice(voice) ? voice : undefined;
-}
-
-/** "Cove". */
-export function gptLiveVoiceLabel(voice: GptLiveVoice): string {
-  return voice.charAt(0).toUpperCase() + voice.slice(1);
-}
-
-/** The voice a bot's call uses: its own, else the one Settings chose, else GPT-Live's default. */
-export function callVoice(botVoice: GptLiveVoice | undefined, settingsVoice: GptLiveVoice | undefined): GptLiveVoice {
-  return botVoice ?? settingsVoice ?? DEFAULT_GPT_LIVE_VOICE;
-}
 
 const RECORD_ROLES: ReadonlySet<string> = new Set(["user", "assistant", "helper", "handoff"]);
 
@@ -121,14 +36,14 @@ export function parseCallRecord(raw: unknown): CallRecord | undefined {
 }
 
 /** The speaker of a record line, as a transcript reads it. */
-function callLineSpeaker(line: CallRecordLine, botName: string, operator = "You"): string {
+export function callLineSpeaker(line: CallRecordLine, botName: string, operator = "You"): string {
   if (line.role === "user") return operator;
   if (line.role === "assistant") return botName;
   if (line.role === "helper") return `${botName}'s helper`;
   return `Handed to ${botName}'s chat`;
 }
 
-/** The call, one line per turn: what the helper and the summary read, and what the bot's memory keeps. */
+/** The call, one line per turn: what OptChat memory keeps. */
 export function callTranscriptText(lines: readonly CallRecordLine[], botName: string, operator = "User"): string {
   return lines.map((line) => line.role === "helper"
     ? `${callLineSpeaker(line, botName, operator)} (asked "${line.request ?? ""}"): ${line.text}`
@@ -148,13 +63,4 @@ export function callRecordLines(record: CallRecord): { transcript: string; summa
     transcript: `${CALL_RECORD_PREFIX} A voice call with ${bot} (${when} UTC, about ${callMinutes(record)} min). Transcript:\n${callTranscriptText(record.lines, bot)}`,
     ...(record.summary ? { summary: `${CALL_RECORD_PREFIX} ${bot}'s summary of that call: ${record.summary}` } : {}),
   };
-}
-
-/** At most `max` characters, an ellipsis marking a cut at a word boundary when one is near. */
-export function boundText(text: string, max: number): string {
-  const trimmed = text.trim();
-  if (trimmed.length <= max) return trimmed;
-  const cut = trimmed.slice(0, max - 1);
-  const space = cut.lastIndexOf(" ");
-  return `${(space > max * 0.8 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }

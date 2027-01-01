@@ -1,0 +1,35 @@
+/* Above the composer (speech setup notice) and Settings → Voice. */
+
+/* ── notices above the composer ── */
+.voice-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--card, var(--bg-elevated));
+  font-size: var(--font-size-sm, 13px);
+  color: var(--text);
+}
+.voice-notice__text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.voice-notice--error { border-color: color-mix(in srgb, var(--danger) 38%, var(--border)); }
+.voice-notice--error .chat-composer-neighbor-card__icon { display: inline-flex; color: var(--danger); flex: 0 0 auto; }
+.voice-notice--error .chat-composer-neighbor-card__icon svg { width: 16px; height: 16px; }
+
+
+/* ── Settings → Voice ── */
+.voice-settings { display: grid; gap: var(--space-4, 16px); }
+.voice-settings__row-value { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.voice-settings__status { display: grid; gap: 8px; max-width: 62ch; }
+.voice-settings__state { font-weight: 600; color: var(--text-strong); }
+.voice-settings__note { margin: 0; color: var(--muted); font-size: var(--font-size-sm, 13px); line-height: 1.5; }
+.voice-settings__license { margin: 0; padding-left: 18px; color: var(--muted); font-size: var(--font-size-sm, 13px); line-height: 1.55; }
+.voice-settings__license a { color: var(--accent); }
+.voice-settings__actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.voice-settings__error { margin: 0; color: var(--danger); font-size: var(--font-size-sm, 13px); overflow-wrap: anywhere; }
+.voice-settings__meter { width: min(100%, 360px); height: 8px; accent-color: var(--accent); }
+.voice-settings__meta { color: var(--muted); font-size: var(--font-size-xs, 12px); font-variant-numeric: tabular-nums; }
+.voice-settings__preview { min-width: 96px; }
+.voice-settings__placeholder { color: var(--muted); font-size: var(--font-size-sm, 13px); }

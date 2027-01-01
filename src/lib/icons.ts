@@ -9,6 +9,9 @@ function strokeIcon(body: SVGTemplateResult): TemplateResult {
 }
 
 export const icons = {
+  mic: strokeIcon(svg`<path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v1a7 7 0 0 1-14 0v-1" /><path d="M12 18v4" /><path d="M8 22h8" />`),
+  micOff: strokeIcon(svg`<path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v1a7 7 0 0 1-14 0v-1" /><path d="M12 18v4" /><path d="M8 22h8" /><path d="m3 3 18 18" />`),
+  voiceMode: strokeIcon(svg`<path d="M10 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z" /><path d="M17 10v1a7 7 0 0 1-14 0v-1" /><path d="M10 18v4" /><path d="M6 22h8" /><path d="M19 8a5 5 0 0 1 0 6" /><path d="M22 6a8 8 0 0 1 0 10" />`),
   archive: strokeIcon(svg`<rect x="2" y="3" width="20" height="5" rx="1" />
     <path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" />
     <path d="M10 12h4" />`),

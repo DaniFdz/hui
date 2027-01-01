@@ -245,6 +245,7 @@ export class DurablePrompt {
   coordinationFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
   /** The active goal of the conversation's session, as its own prompt section. The Durable host answers. */
   goalFor: (conversationId: ConversationId) => Promise<string | undefined> = async () => undefined;
+  /** The spoken-answer section while voice mode is on for the conversation's session. The Durable host answers. */
   /** The `## Artifacts` section of a conversation that has published artifacts: what its panel shows the operator and
    * how fresh each one stands. Read on every request, never cached, so a compacted conversation still knows what it
    * published. The Durable host answers. */

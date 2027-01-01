@@ -43,20 +43,40 @@
   }
 }
 
-/* The status line floats above the composer, so its text never moves the rows around it. */
-.agent-chat__input:has(> .agent-chat__dictation-status) {
+/* The status and provisional preview float above the composer, so their text never moves the rows around it. The
+   live-region status stays separate from the preview: interim words change every 0.4 s and must not be announced. */
+.agent-chat__input:has(> .agent-chat__dictation-region) {
   position: relative;
 }
 
-.agent-chat__dictation-status {
+.agent-chat__dictation-region {
   position: absolute;
   bottom: calc(100% + 4px);
   left: 12px;
   right: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  pointer-events: none;
+}
+
+.agent-chat__dictation-status {
   font-size: 12px;
   line-height: 16px;
   color: var(--muted);
-  pointer-events: none;
+}
+
+.agent-chat__dictation-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .agent-chat__dictation-status[data-tone="error"] {

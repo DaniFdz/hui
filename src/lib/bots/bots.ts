@@ -11,7 +11,7 @@
  * record is skipped or narrowed rather than reaching the roster as `undefined`.
  */
 import type { BotAvatar, BotAvatarPatch, BotFaceEars, BotFaceShape, BotInput, BotMemoryStatus, BotMemoryUsage, BotPatch, BotSessionStatus, BotsUpdate, BotTagging, BotView, BotVoice } from "../../api/schema/bots.ts";
-import { gptLiveVoice } from "../voice/calls.ts";
+import { supertonicVoice } from "../voice/catalog.ts";
 import { voiceLanguage } from "../voice/languages.ts";
 import type { SessionGroup, SessionView } from "../../api/sessions.ts";
 import { sessionTreeIds } from "../session/tree.ts";
@@ -232,7 +232,7 @@ export type BotDraft = {
   memoryModel: string;
   /** The language the bot speaks on calls ("" for Auto); absent leaves it as it is. */
   voiceLanguage?: string;
-  /** A GPT-Live call voice ("" for Settings' default); absent leaves it as it is. */
+  /** A Supertonic call voice ("" for Settings' default); absent leaves it as it is. */
   callVoice?: string;
   /** What it does and when to tag it ("" clears it); absent leaves it as it is. */
   description?: string;
@@ -292,7 +292,7 @@ function parseBotMemoryUsage(value: unknown): BotMemoryUsage {
 function parseVoice(value: unknown): BotVoice | undefined {
   if (!isRecord(value)) return undefined;
   const language = voiceLanguage(value["language"]);
-  const live = gptLiveVoice(value["live"]);
+  const live = supertonicVoice(value["live"]);
   const voice: BotVoice = { ...(language ? { language } : {}), ...(live ? { live } : {}) };
   return Object.keys(voice).length ? voice : undefined;
 }
@@ -477,7 +477,7 @@ function draftAvatar(draft: BotDraft): BotAvatar | undefined {
 /** A draft's call voice and language; nothing for Auto and Settings' default. */
 function draftVoice(draft: BotDraft): BotVoice | undefined {
   const language = voiceLanguage(draft.voiceLanguage);
-  const live = gptLiveVoice(draft.callVoice);
+  const live = supertonicVoice(draft.callVoice);
   const voice: BotVoice = { ...(language ? { language } : {}), ...(live ? { live } : {}) };
   return Object.keys(voice).length ? voice : undefined;
 }
@@ -506,8 +506,8 @@ export function botPatchFromDraft(bot: BotView, draft: BotDraft): BotPatch {
   // Auto ("") clears the language; a draft without one leaves it alone.
   const language = draft.voiceLanguage === undefined ? undefined : voiceLanguage(draft.voiceLanguage) ?? "";
   if (language !== undefined && language !== (bot.voice?.language ?? "")) voice.language = language;
-  // "Default" ("") follows Settings → Models → Calls.
-  const live = draft.callVoice === undefined ? undefined : gptLiveVoice(draft.callVoice) ?? "";
+  // "Default" ("") follows Settings → Voice.
+  const live = draft.callVoice === undefined ? undefined : supertonicVoice(draft.callVoice) ?? "";
   if (live !== undefined && live !== (bot.voice?.live ?? "")) voice.live = live;
   if (Object.keys(voice).length) patch.voice = voice;
   const description = draft.description?.trim();
