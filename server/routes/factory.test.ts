@@ -27,6 +27,7 @@ import {
   FactoryLaneSteerResponse,
   FactoryLaneTakeoverResponse,
   FactoryLaneWorkersResponse,
+  FactoryOutcomesResponse,
   FactoryPipelineListResponse,
   FactoryProjectMemoryResponse,
   FactoryStateResponse,
@@ -2123,6 +2124,7 @@ test("the factory routes answer only their own paths and refuse a wrong method",
     ["POST", "/__hui/factory/drafts/missing"],
     ["GET", "/__hui/factory/drafts/missing/dismiss"],
     ["POST", "/__hui/factory/followups"],
+    ["POST", "/__hui/factory/outcomes"],
     ["GET", "/__hui/factory/followups/missing/promote"],
     ["GET", "/__hui/factory/followups/missing/dismiss"],
     ["GET", "/__hui/factory/followups/missing/assign"],
@@ -2167,6 +2169,7 @@ test("every factory route answers 409 naming labs.factory while the Labs key is 
     ["GET", "/__hui/factory/drafts/missing"],
     ["POST", "/__hui/factory/drafts/missing/dismiss"],
     ["GET", "/__hui/factory/followups"],
+    ["GET", "/__hui/factory/outcomes"],
     ["POST", "/__hui/factory/followups/missing/promote"],
     ["POST", "/__hui/factory/followups/missing/dismiss"],
     ["POST", "/__hui/factory/followups/missing/assign"],
@@ -2578,6 +2581,60 @@ test("the follow-ups route aggregates every lane's follow-ups, promoted first, n
   const unknownGroup = await handle(request("GET", "/__hui/factory/followups", undefined, { query: { group: "ghost" } }));
   assert.equal(unknownGroup?.status, 200, "an unknown group is not an error");
   assert.deepEqual((unknownGroup!.body as FactoryFollowupListResponse).followups, []);
+});
+
+test("the outcomes route aggregates the ledger's lanes per pipeline and stage, narrowed by group", async () => {
+  const { handle, store } = harness();
+  const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Looping lane", prompt: "Do the work.", cwd: repo, worktree: false })));
+  // Plan and implement pass, then verify goes red and loops back to implement one time.
+  await store.completeStage({ laneId: lane.id, outcome: "passed", summary: "planned" });
+  await store.completeStage({ laneId: lane.id, outcome: "passed", summary: "implemented" });
+  await store.completeStage({ laneId: lane.id, outcome: "failed", summary: "two checks red", failure: "npm test exited 1" });
+  await store.recordArtifact({ laneId: lane.id, kind: "note", label: "Tier 2 Arena comparison: split", content: "Two candidates split." });
+  const escalated = await store.escalate({ laneId: lane.id, reason: "Needs the operator." });
+  const other = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Ops lane", prompt: "Ops.", cwd: repo, worktree: false, group: "ops" })));
+
+  const all = await handle(request("GET", "/__hui/factory/outcomes"));
+  assert.equal(all?.status, 200);
+  expectSchema(FactoryOutcomesResponse, all?.body);
+  const outcomes = all!.body as FactoryOutcomesResponse;
+  assert.equal(outcomes.lanes, 2);
+  assert.equal(outcomes.loopBacks, 1);
+  assert.equal(outcomes.loopBacksPerLane, 0.5);
+  assert.equal(outcomes.escalations, 1);
+  assert.equal(outcomes.escalationRate, 0.5);
+  assert.equal(outcomes.verifyAttempts, 1);
+  assert.equal(outcomes.verifyFailed, 1);
+  assert.equal(outcomes.verifyRedRate, 1);
+  assert.equal(outcomes.arenaSplits, 1);
+  assert.equal(outcomes.arenaWinners, 0);
+  assert.equal(outcomes.pipelines.length, 1, "both lanes run the built-in pipeline");
+  const row = outcomes.pipelines[0]!;
+  assert.equal(row.pipeline, "default-sdlc");
+  assert.equal(row.lanes, 2);
+  assert.equal(row.stages.find((stage) => stage.stageId === "verify")!.failed, 1);
+  assert.equal(row.stages.find((stage) => stage.stageId === "implement")!.attempts, 2, "the loop-back began a second implement attempt");
+
+  const narrowed = await handle(request("GET", "/__hui/factory/outcomes", undefined, { query: { group: "ops" } }));
+  assert.equal(narrowed?.status, 200);
+  expectSchema(FactoryOutcomesResponse, narrowed?.body);
+  const ops = narrowed!.body as FactoryOutcomesResponse;
+  assert.equal(ops.lanes, 1);
+  assert.equal(ops.loopBacks, 0);
+  assert.equal(ops.loopBacksPerLane, 0);
+  assert.equal(ops.escalations, 0);
+  assert.equal(ops.arenaSplits, 0);
+  assert.equal(ops.verifyAttempts, 0);
+  assert.equal(ops.verifyRedRate, undefined, "a lane that never ran verify has no verify red rate at all");
+  assert.equal(ops.pipelines[0]!.stages.find((stage) => stage.stageId === "plan")!.attempts, 1, "the ops lane is still planning");
+  assert.equal((await store.read()).lanes.find((each) => each.id === other.id)!.status, "running", "reading outcomes moves nothing");
+
+  const unknown = await handle(request("GET", "/__hui/factory/outcomes", undefined, { query: { group: "ghost" } }));
+  assert.equal(unknown?.status, 200, "an unknown group is not an error");
+  assert.equal((unknown!.body as FactoryOutcomesResponse).lanes, 0);
+  assert.deepEqual((unknown!.body as FactoryOutcomesResponse).pipelines, []);
+  assert.equal((unknown!.body as FactoryOutcomesResponse).verifyRedRate, undefined);
+  assert.equal(escalated.kind, "escalation");
 });
 
 test("promoting, dismissing and assigning a follow-up answer the follow-up and its lane", async () => {

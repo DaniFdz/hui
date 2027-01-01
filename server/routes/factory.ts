@@ -3,7 +3,8 @@
  * and one lane in full, creating, closing, pausing, resuming, steering and taking over a lane, the Decision Inbox queue
  * and answering a card, the pipelines the factory can resolve, the worker pools file with the selector that picks a
  * worker for a lane, drafting a spec from one session's transcript, reading and dismissing a pending draft, and the
- * follow-ups every lane raised with promoting, dismissing and assigning one.
+ * follow-ups every lane raised with promoting, dismissing and assigning one, and the outcome aggregate over the ledger
+ * the Control Room's Outcomes section reads.
  *
  * Every lane payload (its summary, its full body and every control answer carrying a lane) also carries three live
  * facts computed from the lane, the session records read once per request and the live session lookups: `working`,
@@ -55,6 +56,7 @@ import {
   FactoryLaneTakeoverResponse,
   FactoryLaneWorker,
   FactoryLaneWorkersResponse,
+  FactoryOutcomesResponse,
   FactoryPipelineListResponse,
   FactoryProjectMemoryResponse,
   FactoryWorkerPoolListResponse,
@@ -89,6 +91,7 @@ import {
   type FollowupActionStore,
   type FollowupLaneStarter,
 } from "../factory/followups.ts";
+import { aggregateOutcomes } from "../factory/outcomes.ts";
 import type { TaskSuggestion } from "../api/task-suggestions.ts";
 import {
   FACTORY_LANE_ARTIFACT_LIMIT,
@@ -140,6 +143,7 @@ const DRAFT_SPEC_ROUTE = /^\/__hui\/factory\/draft-spec$/u;
 const DRAFT_ROUTE = /^\/__hui\/factory\/drafts\/([^/]+)$/u;
 const DISMISS_DRAFT_ROUTE = /^\/__hui\/factory\/drafts\/([^/]+)\/dismiss$/u;
 const FOLLOWUPS_ROUTE = /^\/__hui\/factory\/followups$/u;
+const OUTCOMES_ROUTE = /^\/__hui\/factory\/outcomes$/u;
 const PROMOTE_FOLLOWUP_ROUTE = /^\/__hui\/factory\/followups\/([^/]+)\/promote$/u;
 const DISMISS_FOLLOWUP_ROUTE = /^\/__hui\/factory\/followups\/([^/]+)\/dismiss$/u;
 const ASSIGN_FOLLOWUP_ROUTE = /^\/__hui\/factory\/followups\/([^/]+)\/assign$/u;
@@ -974,6 +978,13 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
     return reply(FactoryFollowupListResponse, { followups });
   }
 
+  /** The outcome aggregate over the retained ledger; `group` narrows it to one session group. */
+  async function outcomes(request: RouteRequest): Promise<JsonResult> {
+    const group = trimmed(request.query.get("group"));
+    const state = await deps.store.read();
+    return reply(FactoryOutcomesResponse, aggregateOutcomes(state, group !== undefined ? { group } : {}));
+  }
+
   async function promoteFollowup(request: RouteRequest, id: string): Promise<JsonResult> {
     await readOptionalBody(request, SMALL_BODY_BYTES);
     const followup = await promote(followupStore, id);
@@ -1286,6 +1297,14 @@ export function createFactoryRoutes(deps: FactoryRouteDeps) {
         return await draftSpecRoute(request);
       } catch (error) {
         return failure(error, "The spec could not be drafted.");
+      }
+    }
+    if (OUTCOMES_ROUTE.test(path)) {
+      if (method !== "GET") return notAllowed();
+      try {
+        return await outcomes(request);
+      } catch (error) {
+        return failure(error, "The factory outcomes could not be read.");
       }
     }
     if (FOLLOWUPS_ROUTE.test(path)) {

@@ -2730,6 +2730,35 @@ the key that names the file the answer came from. 404 with code `not-found` when
 while Settings → Labs holds `labs.factory` off, every `/__hui/factory/…` request answers 409 with
 `{ error, code: "factory-disabled" }` naming `labs.factory`, this route included. Other methods return 405.
 
+### `GET /__hui/factory/outcomes`
+
+The Factory's outcome aggregate over the ledger it retains, read-only: the lanes the document still holds (the 50
+closed lanes kept beside the open ones), narrowed to one session group when `?group=<group>` is given — an unknown
+group is not an error and answers an empty aggregate. The payload carries the figures over every lane in scope
+(`lanes`, `loopBacks`, `loopBacksPerLane`, `escalations`, `escalationRate`, `verifyAttempts`, `verifyFailed`,
+`verifyRedRate`, `shepherdRounds`, `arenaWinners`, `arenaSplits`, `timeMs`, `costUsd`) and, in `pipelines`, one row per
+pipeline name with the same figures over that pipeline's lanes and `stages`: each stage the stored pipeline names, in its
+own order, followed by any stage the ledger's runs or loop counts name that the pipeline no longer defines, carrying
+`stageId`, `attempts`, `passed`, `failed`, `failedRate`, `loopBacks`, `timeMs` and `costUsd`. Rows are ordered by lanes
+descending, then pipeline name.
+
+Every figure comes from a recorded field and nothing else: `loopBacks` from each lane's own `loopCounts` (its
+`loopEvents` are a capped history of the same loops and are never added beside them); attempts from `stageRuns`, each
+run belonging to the stage it names, with `stageTimeMs` carrying settled time; `escalations` from the retained
+`decisions` of kind `escalation`; `arenaWinners` and `arenaSplits` from the Arena's `note` artifacts labelled
+`Tier 2 Arena comparison: winner <id>` and `Tier 2 Arena comparison: split` (the ledger holds no typed Arena outcome
+field, so those labels are the only record of one); `costUsd` from a lane's stored `costUsd`, falling back to the sum
+of its runs' `costUsd`; `shepherdRounds` and the verify figures from the attempts recorded at the `shepherd` and
+`verify` stages, where `verifyAttempts` counts the verify attempts that settled (`passed` or `failed`) and
+`verifyRedRate` is `verifyFailed` over them. Because the ledger caps what it keeps (settled decisions at 200, artifacts
+at 500, each lane's stage runs and loop events, and 50 closed lanes), the aggregate is over the retained records and
+never over the history the caps dropped. Every rate is a share rounded to four decimals and is **absent** rather than
+zero when its denominator is empty: a lane that never ran `verify` has no `verifyRedRate`, and a scope with no lane has
+no per-lane rate at all. `costUsd` totals are rounded to micro-dollars. No model call, session read or usage scan is
+made: the answer is the store read alone, so `timeMs` and `costUsd` are what the ledger recorded, never a fresh Usage
+count. While Settings → Labs holds `labs.factory` off, every `/__hui/factory/…` request answers 409 with
+`{ error, code: "factory-disabled" }` naming `labs.factory`, this route included. Other methods return 405.
+
 ## Persisted ownership
 
 | Field/data | Owner | Persistence and mutation rule |

@@ -361,6 +361,32 @@
 .factory-finished__meta { min-width: 0; color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); overflow-wrap: anywhere; }
 .factory-finished__cost { color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); font-variant-numeric: tabular-nums; }
 
+/* ── Outcomes (the ledger's outcome aggregate) ─────────────────────────── */
+
+.factory-outcomes { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.factory-outcomes__totals { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0; min-width: 0; }
+.factory-outcomes__figure { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.factory-outcomes__figure dt { color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); }
+.factory-outcomes__figure dd { margin: 0; color: var(--text-strong); font-size: var(--control-ui-text-sm, 13px); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.factory-outcomes__empty { margin: 0; color: var(--muted); font-size: var(--control-ui-text-sm, 13px); overflow-wrap: anywhere; }
+.factory-outcomes__pipelines { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.factory-outcomes__pipeline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface, var(--card, var(--bg)));
+}
+.factory-outcomes__pipeline-name { color: var(--text-strong); font-size: var(--control-ui-text-sm, 13px); font-weight: 650; overflow-wrap: anywhere; }
+.factory-outcomes__pipeline-meta { color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.factory-outcomes__stages { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.factory-outcomes__stage { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+.factory-outcomes__stage-name { color: var(--text); font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--control-ui-text-xs, 11.5px); }
+.factory-outcomes__stage-figures { color: var(--muted); font-size: var(--control-ui-text-xs, 11.5px); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
 /* ── Archive (the closed lanes, searched) ─────────────────────────────── */
 
 .factory-archive { display: flex; flex-direction: column; gap: 8px; min-width: 0; }

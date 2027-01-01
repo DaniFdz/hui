@@ -9722,6 +9722,174 @@
         }
       }
     },
+    "FactoryOutcomePipeline": {
+      "type": "object",
+      "required": [
+        "pipeline",
+        "lanes",
+        "loopBacks",
+        "escalations",
+        "verifyAttempts",
+        "verifyFailed",
+        "shepherdRounds",
+        "arenaWinners",
+        "arenaSplits",
+        "timeMs",
+        "costUsd",
+        "stages"
+      ],
+      "properties": {
+        "pipeline": {
+          "type": "string"
+        },
+        "lanes": {
+          "type": "number"
+        },
+        "loopBacks": {
+          "type": "number"
+        },
+        "loopBacksPerLane": {
+          "type": "number"
+        },
+        "escalations": {
+          "type": "number"
+        },
+        "escalationRate": {
+          "type": "number"
+        },
+        "verifyAttempts": {
+          "type": "number"
+        },
+        "verifyFailed": {
+          "type": "number"
+        },
+        "verifyRedRate": {
+          "type": "number"
+        },
+        "shepherdRounds": {
+          "type": "number"
+        },
+        "arenaWinners": {
+          "type": "number"
+        },
+        "arenaSplits": {
+          "type": "number"
+        },
+        "timeMs": {
+          "type": "number"
+        },
+        "costUsd": {
+          "type": "number"
+        },
+        "stages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryOutcomeStage"
+          }
+        }
+      }
+    },
+    "FactoryOutcomesResponse": {
+      "type": "object",
+      "required": [
+        "lanes",
+        "loopBacks",
+        "escalations",
+        "verifyAttempts",
+        "verifyFailed",
+        "shepherdRounds",
+        "arenaWinners",
+        "arenaSplits",
+        "timeMs",
+        "costUsd",
+        "pipelines"
+      ],
+      "properties": {
+        "lanes": {
+          "type": "number"
+        },
+        "loopBacks": {
+          "type": "number"
+        },
+        "loopBacksPerLane": {
+          "type": "number"
+        },
+        "escalations": {
+          "type": "number"
+        },
+        "escalationRate": {
+          "type": "number"
+        },
+        "verifyAttempts": {
+          "type": "number"
+        },
+        "verifyFailed": {
+          "type": "number"
+        },
+        "verifyRedRate": {
+          "type": "number"
+        },
+        "shepherdRounds": {
+          "type": "number"
+        },
+        "arenaWinners": {
+          "type": "number"
+        },
+        "arenaSplits": {
+          "type": "number"
+        },
+        "timeMs": {
+          "type": "number"
+        },
+        "costUsd": {
+          "type": "number"
+        },
+        "pipelines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactoryOutcomePipeline"
+          }
+        }
+      }
+    },
+    "FactoryOutcomeStage": {
+      "type": "object",
+      "required": [
+        "stageId",
+        "attempts",
+        "passed",
+        "failed",
+        "loopBacks",
+        "timeMs",
+        "costUsd"
+      ],
+      "properties": {
+        "stageId": {
+          "type": "string"
+        },
+        "attempts": {
+          "type": "number"
+        },
+        "passed": {
+          "type": "number"
+        },
+        "failed": {
+          "type": "number"
+        },
+        "failedRate": {
+          "type": "number"
+        },
+        "loopBacks": {
+          "type": "number"
+        },
+        "timeMs": {
+          "type": "number"
+        },
+        "costUsd": {
+          "type": "number"
+        }
+      }
+    },
     "FactoryPipeline": {
       "type": "object",
       "required": [
@@ -21669,6 +21837,9 @@
       "FactoryNodeManifestEscalation",
       "FactoryNodeManifestFinding",
       "FactoryNodeManifestFollowup",
+      "FactoryOutcomePipeline",
+      "FactoryOutcomeStage",
+      "FactoryOutcomesResponse",
       "FactoryPipeline",
       "FactoryPipelineInfo",
       "FactoryPipelineListResponse",
@@ -22551,6 +22722,13 @@
       "path": "/__hui/factory/memory/:repo",
       "response": {
         "$ref": "#/$defs/FactoryProjectMemoryResponse"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/__hui/factory/outcomes",
+      "response": {
+        "$ref": "#/$defs/FactoryOutcomesResponse"
       }
     },
     {
