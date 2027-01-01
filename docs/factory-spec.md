@@ -531,8 +531,8 @@ memory_notes: []      # list of one-line strings
   omitted otherwise: never `[]`, `""` or an empty key. The sample above has `status: ok`, so its `blocked_by` line is
   commented out; a blocked node uncomments it and writes its one line there.
 - **A skipped check reads `skipped`.** It is never recorded as green.
-- **`memory_notes` is the only way memory is written.** A node proposes a note; the leader accepts it and the
-  gateway writes it into the repository's memory file.
+- **`memory_notes` is the only way memory is written.** A node proposes a note; the leader accepts it — by
+  advancing the stage or by taking its loop-back — and the gateway writes it into the repository's memory file.
 - **Follow-ups are collected, not dropped.** The manifest's `followups`, and any `suggest_task` card raised
   inside the lane's conversations, are collected against the lane; the leader promotes the important ones.
 
@@ -1109,7 +1109,8 @@ of a title and one collapse icon control. It has no resizer of its own.
   directory), lowercased, its non-alphanumerics collapsed to `-`, capped at 64 characters, with a short
   digest suffix when two names slugify alike — so no name can escape that directory.
   `GET /__hui/factory/memory/:repo` answers `{ repo, text, bytes, updatedAt }`. The file is written **only**
-  through the `memory_notes` a node's `state.yaml` carries and the leader accepts: nothing else appends to it,
+  through the `memory_notes` a node's `state.yaml` carries and the leader accepts, by advancing the stage or by
+  taking its loop-back — a failed attempt's notes are kept too: nothing else appends to it,
   and something dropped from it cannot come back from a restarted lane. The file has a size cap; the oldest
   distilled entries go first. Every card and every Chief answer that relies on it names the file and the entry
   it read.
