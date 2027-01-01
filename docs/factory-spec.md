@@ -1019,7 +1019,8 @@ bundle: a card never needs the chat behind it, the terminal beside it or another
   never fetches a third-party image or video. Arena candidates keep their metric table, diff size and open risk on the
   option.
 - **The recommended option**, first, with the one sentence why. An option that carries `action: "mark-ready"` or
-  `action: "merge"` performs that write on the lane's pull request when it is answered; its own label and
+  `action: "merge"` names the GitHub step answering it approves — the lane's agent performs it with the
+  repository's own documented procedure (see *A card's answer hands the lane the GitHub step*); its own label and
   description say so.
 
 ### Ordering, answering and resuming
