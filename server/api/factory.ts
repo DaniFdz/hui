@@ -969,7 +969,10 @@ export const FactoryOutcomePipeline = Type.Object({
   lanes: Type.Number(),
   loopBacks: Type.Number(),
   loopBacksPerLane: Type.Optional(Type.Number()),
+  /** Escalation cards these lanes raised, and how many of them raised at least one. */
   escalations: Type.Number(),
+  escalatedLanes: Type.Number(),
+  /** `escalatedLanes` over `lanes`; absent when there are no lanes. */
   escalationRate: Type.Optional(Type.Number()),
   verifyAttempts: Type.Number(),
   verifyFailed: Type.Number(),
@@ -983,14 +986,15 @@ export const FactoryOutcomePipeline = Type.Object({
 }, { $id: "FactoryOutcomePipeline" });
 export type FactoryOutcomePipeline = Static<typeof FactoryOutcomePipeline>;
 
-/** The Factory's outcome aggregate over the lanes the ledger retains: loop-backs per lane, escalation rate, verify red
- * rate, Arena outcomes, shepherd rounds, time and spend, then one row per pipeline. A rate whose denominator is empty
- * is absent rather than zero. */
+/** The Factory's outcome aggregate over the lanes the ledger retains: loop-backs per lane, the share of lanes that
+ * escalated, verify red rate, Arena outcomes, shepherd rounds, time and spend, then one row per pipeline. A rate whose
+ * denominator is empty is absent rather than zero. */
 export const FactoryOutcomesResponse = Type.Object({
   lanes: Type.Number(),
   loopBacks: Type.Number(),
   loopBacksPerLane: Type.Optional(Type.Number()),
   escalations: Type.Number(),
+  escalatedLanes: Type.Number(),
   escalationRate: Type.Optional(Type.Number()),
   verifyAttempts: Type.Number(),
   verifyFailed: Type.Number(),

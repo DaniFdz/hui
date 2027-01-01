@@ -7,15 +7,16 @@
  * artifacts at 500, each lane's stage runs, loop events and verdicts capped, and only 50 closed lanes kept beside the
  * open ones) and never over the history the caps dropped. Per pipeline and per stage it counts the attempts that
  * ran, how many settled passed or failed, the loop-backs a stage took, and the time and spend attributed to them;
- * across lanes it counts the loop-backs per lane, the escalation rate, the verify red rate, the Arena outcomes, the
- * shepherd rounds, time and spend.
+ * across lanes it counts the loop-backs per lane, the escalation rate (the share of lanes that raised at least one
+ * escalation card), the verify red rate, the Arena outcomes, the shepherd rounds, time and spend.
  *
  * Where each figure comes from, and nothing else is added to it:
  * - loop-backs: the lane's own `loopCounts`, one key `<stageId>-><loopTo ?? stageId>` per stage, which is every loop
  *   the lane took. `loopEvents` is a capped history of the same loops and is never added beside it.
  * - attempts: `stageRuns`, each run belonging to the stage it names; `stageTimeMs` carries the settled time;
  *   `stageVisits` is the lane's own visit count and rides no figure here because the runs already count attempts.
- * - escalations: the retained `decisions` of kind `escalation`, by the lane that raised them.
+ * - escalations: the retained `decisions` of kind `escalation`, by the lane that raised them; the rate is the share
+ *   of lanes that raised at least one, so a lane's second card never lifts it past 100%.
  * - Arena: the note artifacts the Arena writes, labelled `Tier 2 Arena comparison: winner <id>` or `… : split`. The
  *   ledger carries no typed Arena outcome field, so these labels are the only record of one.
  * - spend: the lane's `costUsd`, falling back to the sum of its runs' `costUsd` when the lane has stored none.
@@ -62,9 +63,10 @@ export type FactoryOutcomePipelineRow = {
   loopBacks: number;
   /** `loopBacks` over `lanes`, omitted when there are no lanes. */
   loopBacksPerLane?: number;
-  /** Decision Inbox cards of kind `escalation` these lanes raised. */
+  /** Decision Inbox cards of kind `escalation` these lanes raised, and the lanes that raised at least one. */
   escalations: number;
-  /** `escalations` over `lanes` (escalation cards per lane), omitted when there are no lanes. */
+  escalatedLanes: number;
+  /** `escalatedLanes` over `lanes` (the share of lanes that escalated), omitted when there are no lanes. */
   escalationRate?: number;
   /** Attempts at the `verify` stage that settled (`passed` or `failed`), and those that settled `failed`. */
   verifyAttempts: number;
@@ -90,6 +92,7 @@ export type FactoryOutcomesResponse = {
   loopBacks: number;
   loopBacksPerLane?: number;
   escalations: number;
+  escalatedLanes: number;
   escalationRate?: number;
   verifyAttempts: number;
   verifyFailed: number;
@@ -124,6 +127,7 @@ type PipelineTotals = {
   lanes: number;
   loopBacks: number;
   escalations: number;
+  escalatedLanes: number;
   arenaWinners: number;
   arenaSplits: number;
   timeMs: number;
@@ -135,7 +139,7 @@ type PipelineTotals = {
 
 /** One pipeline's accumulator, with the stage row made on first mention so the pipeline's own order survives. */
 function pipelineTotals(pipeline: string): PipelineTotals {
-  return { pipeline, lanes: 0, loopBacks: 0, escalations: 0, arenaWinners: 0, arenaSplits: 0, timeMs: 0, costUsd: 0, order: [], stages: new Map() };
+  return { pipeline, lanes: 0, loopBacks: 0, escalations: 0, escalatedLanes: 0, arenaWinners: 0, arenaSplits: 0, timeMs: 0, costUsd: 0, order: [], stages: new Map() };
 }
 
 /** One stage's accumulator within a pipeline; a stage the ledger names joins the order the first time it is seen. */
@@ -185,13 +189,14 @@ function pipelineRow(totals: PipelineTotals): FactoryOutcomePipelineRow {
   const verifyFailed = verify?.failed ?? 0;
   const verifyRedRate = rateOf(verifyFailed, verifyAttempts);
   const loopBacksPerLane = rateOf(totals.loopBacks, totals.lanes);
-  const escalationRate = rateOf(totals.escalations, totals.lanes);
+  const escalationRate = rateOf(totals.escalatedLanes, totals.lanes);
   return {
     pipeline: totals.pipeline,
     lanes: totals.lanes,
     loopBacks: totals.loopBacks,
     ...(loopBacksPerLane !== undefined ? { loopBacksPerLane } : {}),
     escalations: totals.escalations,
+    escalatedLanes: totals.escalatedLanes,
     ...(escalationRate !== undefined ? { escalationRate } : {}),
     verifyAttempts,
     verifyFailed,
@@ -238,7 +243,9 @@ export function aggregateOutcomes(state: FactoryState, options: { group?: string
       byPipeline.set(name, totals);
     }
     totals.lanes += 1;
-    totals.escalations += escalationsByLane.get(lane.id) ?? 0;
+    const cards = escalationsByLane.get(lane.id) ?? 0;
+    totals.escalations += cards;
+    if (cards > 0) totals.escalatedLanes += 1;
     const arena = arenaByLane.get(lane.id);
     if (arena) {
       totals.arenaWinners += arena.winners;
@@ -273,14 +280,16 @@ export function aggregateOutcomes(state: FactoryState, options: { group?: string
   const verifyFailed = pipelines.reduce((sum, row) => sum + row.verifyFailed, 0);
   const loopBacks = pipelines.reduce((sum, row) => sum + row.loopBacks, 0);
   const escalations = pipelines.reduce((sum, row) => sum + row.escalations, 0);
+  const escalatedLanes = pipelines.reduce((sum, row) => sum + row.escalatedLanes, 0);
   const loopBacksPerLane = rateOf(loopBacks, lanes.length);
-  const escalationRate = rateOf(escalations, lanes.length);
+  const escalationRate = rateOf(escalatedLanes, lanes.length);
   const verifyRedRate = rateOf(verifyFailed, verifyAttempts);
   return {
     lanes: lanes.length,
     loopBacks,
     ...(loopBacksPerLane !== undefined ? { loopBacksPerLane } : {}),
     escalations,
+    escalatedLanes,
     ...(escalationRate !== undefined ? { escalationRate } : {}),
     verifyAttempts,
     verifyFailed,

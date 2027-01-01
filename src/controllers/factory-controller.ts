@@ -361,6 +361,9 @@ export class FactoryController implements ReactiveController {
     this.#workersAbort = undefined;
     this.#workersInFlight = undefined;
     this.#pendingState = undefined;
+    // An outcome read aborted by the stop is no read at all: the next start asks for the aggregate again instead of
+    // treating the key the aborted read claimed as this ledger revision's answer.
+    this.#outcomesKey = "";
     this.laneLoading = false;
     this.memoryLoading = false;
   }
@@ -1247,8 +1250,8 @@ export class FactoryController implements ReactiveController {
   /**
    * Reads the Factory's outcome aggregate once per ledger revision, project filter and loaded flag: a poll that
    * answered the same three asks nothing, and the answer of a read a later one overtook is dropped rather than
-   * overwriting the newer figures. A failed read leaves the key unset, so the next poll asks again instead of showing
-   * an old aggregate as the current one.
+   * overwriting the newer figures. A failed read leaves the key unset and its error beside the last aggregate, so the
+   * next poll asks again rather than passing the failure off as current figures.
    */
   #readOutcomes(): void {
     if (!this.active) return;

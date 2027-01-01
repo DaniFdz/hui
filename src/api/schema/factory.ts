@@ -126,11 +126,11 @@ export type FactoryNodeManifestFinding = { "severity": ("blocking") | ("nit"); "
 
 export type FactoryNodeManifestFollowup = { "title": string; "problem": string; "fix"?: string; "severity": string; "files": Array<string>; };
 
-export type FactoryOutcomePipeline = { "pipeline": string; "lanes": number; "loopBacks": number; "loopBacksPerLane"?: number; "escalations": number; "escalationRate"?: number; "verifyAttempts": number; "verifyFailed": number; "verifyRedRate"?: number; "shepherdRounds": number; "arenaWinners": number; "arenaSplits": number; "timeMs": number; "costUsd": number; "stages": Array<FactoryOutcomeStage>; };
+export type FactoryOutcomePipeline = { "pipeline": string; "lanes": number; "loopBacks": number; "loopBacksPerLane"?: number; "escalations": number; "escalatedLanes": number; "escalationRate"?: number; "verifyAttempts": number; "verifyFailed": number; "verifyRedRate"?: number; "shepherdRounds": number; "arenaWinners": number; "arenaSplits": number; "timeMs": number; "costUsd": number; "stages": Array<FactoryOutcomeStage>; };
 
 export type FactoryOutcomeStage = { "stageId": string; "attempts": number; "passed": number; "failed": number; "failedRate"?: number; "loopBacks": number; "timeMs": number; "costUsd": number; };
 
-export type FactoryOutcomesResponse = { "lanes": number; "loopBacks": number; "loopBacksPerLane"?: number; "escalations": number; "escalationRate"?: number; "verifyAttempts": number; "verifyFailed": number; "verifyRedRate"?: number; "shepherdRounds": number; "arenaWinners": number; "arenaSplits": number; "timeMs": number; "costUsd": number; "pipelines": Array<FactoryOutcomePipeline>; };
+export type FactoryOutcomesResponse = { "lanes": number; "loopBacks": number; "loopBacksPerLane"?: number; "escalations": number; "escalatedLanes": number; "escalationRate"?: number; "verifyAttempts": number; "verifyFailed": number; "verifyRedRate"?: number; "shepherdRounds": number; "arenaWinners": number; "arenaSplits": number; "timeMs": number; "costUsd": number; "pipelines": Array<FactoryOutcomePipeline>; };
 
 export type FactoryPipeline = { "name": string; "description"?: string; "workerPool"?: string; "worktree": boolean; "stages": Array<FactoryStage>; };
 

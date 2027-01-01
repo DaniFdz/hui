@@ -168,7 +168,7 @@ const pool: FactoryWorkerPool = { name: "default", workers: ["local"], strategy:
 /** An outcome aggregate as `GET /__hui/factory/outcomes` answers it. */
 function outcomesFixture(patch: Partial<FactoryOutcomesResponse> = {}): FactoryOutcomesResponse {
   return {
-    lanes: 1, loopBacks: 2, loopBacksPerLane: 2, escalations: 0, escalationRate: 0,
+    lanes: 1, loopBacks: 2, loopBacksPerLane: 2, escalations: 0, escalatedLanes: 0, escalationRate: 0,
     verifyAttempts: 1, verifyFailed: 1, verifyRedRate: 1, shepherdRounds: 0,
     arenaWinners: 0, arenaSplits: 0, timeMs: 168_000, costUsd: 0.42, pipelines: [],
     ...patch,
@@ -370,6 +370,76 @@ test("a failed outcome read says why and asks again on the next poll instead of 
   await flush();
   assert.equal(h.controller.outcomesError, "");
   assert.equal(h.controller.outcomes?.lanes, 3);
+});
+
+test("a later failed read keeps the aggregate it already has and says why, and the next poll asks again", async () => {
+  const h = harness();
+  h.controller.refresh();
+  h.state.calls[0]!.resolve(snapshot(1));
+  await flush();
+  h.outcomes.calls[0]!.resolve(outcomesFixture({ lanes: 2 }));
+  await flush();
+  assert.equal(h.controller.outcomes?.lanes, 2);
+
+  h.controller.refresh();
+  h.state.calls[1]!.resolve(snapshot(2));
+  await flush();
+  h.outcomes.calls[1]!.reject(new Error("outcomes unreachable"));
+  await flush();
+  assert.equal(h.controller.outcomesError, "outcomes unreachable", "the failure is drawn beside the aggregate still held");
+  assert.equal(h.controller.outcomes?.lanes, 2, "the last aggregate stays on screen instead of blanking the section");
+
+  h.controller.refresh();
+  h.state.calls[2]!.resolve(snapshot(2));
+  await flush();
+  assert.equal(h.outcomes.calls.length, 3, "the same revision reads again after the failure");
+  h.outcomes.calls[2]!.resolve(outcomesFixture({ lanes: 2 }));
+  await flush();
+  assert.equal(h.controller.outcomesError, "");
+});
+
+test("an outcome read still in flight when the page is left is asked for again on return, and its aggregate lands", async () => {
+  const h = harness();
+  h.controller.start();
+  h.state.calls[0]!.resolve(snapshot(1, { lanes: [laneSummary("l1")] }));
+  await flush();
+  assert.equal(h.outcomes.calls.length, 1, "the snapshot reads the aggregate once");
+
+  // The operator leaves the page before the read settles: the stop aborts it and forgets what it claimed to read for.
+  h.controller.stop();
+  assert.equal(arg<AbortSignal>(h.outcomes.calls[0]!, 1).aborted, true, "the stop aborts the read in flight");
+  h.controller.start();
+  h.state.calls[1]!.resolve(snapshot(1, { lanes: [laneSummary("l1")] }));
+  await flush();
+  assert.equal(h.outcomes.calls.length, 2, "the same revision is read again after the aborted read");
+  h.outcomes.calls[1]!.resolve(outcomesFixture({ lanes: 1 }));
+  await flush();
+  assert.equal(h.controller.outcomes?.lanes, 1, "the aggregate the return read answered lands");
+  assert.equal(h.controller.outcomesError, "");
+});
+
+test("a project pill switched while the page was left asks for its own aggregate on return instead of the other scope's", async () => {
+  const h = harness();
+  h.controller.start();
+  h.state.calls[0]!.resolve(snapshot(1, { lanes: [laneSummary("l1")] }));
+  await flush();
+  h.outcomes.calls[0]!.resolve(outcomesFixture({ lanes: 3 }));
+  await flush();
+  assert.equal(h.controller.outcomes?.lanes, 3);
+
+  // The pill narrows to ops, whose read is still pending when the operator leaves the page.
+  h.controller.setGroupFilter("ops");
+  assert.equal(h.outcomes.calls.length, 2);
+  assert.equal(arg(h.outcomes.calls[1]!, 0), "ops");
+  h.controller.stop();
+  h.controller.start();
+  h.state.calls[1]!.resolve(snapshot(1, { lanes: [laneSummary("l1")] }));
+  await flush();
+  assert.equal(h.outcomes.calls.length, 3, "the ops read the stop aborted is asked again");
+  assert.equal(arg(h.outcomes.calls[2]!, 0), "ops");
+  h.outcomes.calls[2]!.resolve(outcomesFixture({ lanes: 0, pipelines: [] }));
+  await flush();
+  assert.equal(h.controller.outcomes?.lanes, 0, "the section ends on the ops aggregate, not the all-groups one it still held");
 });
 
 test("a failed read keeps the last snapshot with its error, and the poll asks again while the factory is live", async () => {

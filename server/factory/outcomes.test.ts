@@ -112,6 +112,7 @@ test("an empty ledger answers zeros and no rates at all", () => {
     lanes: 0,
     loopBacks: 0,
     escalations: 0,
+    escalatedLanes: 0,
     verifyAttempts: 0,
     verifyFailed: 0,
     shepherdRounds: 0,
@@ -221,7 +222,7 @@ test("a lane whose stored pipeline no longer names a stage still counts that sta
   assert.equal(row.stages.find((stage) => stage.stageId === "verify")!.loopBacks, 1);
 });
 
-test("escalations count the retained escalation cards of the lanes in scope, and the rate is cards per lane", () => {
+test("escalations count the retained escalation cards of the lanes in scope, and the rate is the share of lanes that escalated", () => {
   const first = laneWith("lane-a");
   const second = laneWith("lane-b");
   const outcomes = aggregateOutcomes(stateWith({
@@ -234,9 +235,22 @@ test("escalations count the retained escalation cards of the lanes in scope, and
     ],
   }));
   assert.equal(outcomes.escalations, 2);
-  assert.equal(outcomes.escalationRate, 1, "two escalation cards over two lanes");
+  assert.equal(outcomes.escalatedLanes, 1, "lane-a raised both cards and lane-b raised none");
+  assert.equal(outcomes.escalationRate, 0.5, "one of two lanes escalated, never 200% for a lane's second card");
   assert.equal(outcomes.pipelines[0]!.escalations, 2);
-  assert.equal(outcomes.pipelines[0]!.escalationRate, 1);
+  assert.equal(outcomes.pipelines[0]!.escalatedLanes, 1);
+  assert.equal(outcomes.pipelines[0]!.escalationRate, 0.5);
+});
+
+test("a lane that escalated twice is still one lane's share, and a card on no lane in scope counts nowhere", () => {
+  const lane = laneWith("lane-a");
+  const outcomes = aggregateOutcomes(stateWith({
+    lanes: [lane],
+    decisions: [decision("d1", "lane-a", "escalation"), decision("d2", "lane-a", "escalation"), decision("d3", "lane-gone", "escalation")],
+  }));
+  assert.equal(outcomes.escalations, 2);
+  assert.equal(outcomes.escalatedLanes, 1);
+  assert.equal(outcomes.escalationRate, 1, "the only lane escalated, so the share is all of it, not twice it");
 });
 
 test("Arena outcomes are counted from the comparison note artifacts only", () => {
@@ -274,6 +288,8 @@ test("a group narrows every figure to its own lanes, and an unknown group answer
   assert.equal(onlyOps.verifyAttempts, 1);
   assert.equal(onlyOps.verifyRedRate, 0);
   assert.equal(onlyOps.escalations, 1);
+  assert.equal(onlyOps.escalatedLanes, 1);
+  assert.equal(onlyOps.escalationRate, 1);
   assert.equal(onlyOps.arenaSplits, 1);
   assert.equal(onlyOps.costUsd, 2);
 
@@ -282,7 +298,8 @@ test("a group narrows every figure to its own lanes, and an unknown group answer
   assert.equal(onlyAlpha.loopBacks, 1);
   assert.equal(onlyAlpha.loopBacksPerLane, 1);
   assert.equal(onlyAlpha.escalations, 0);
-  assert.equal(onlyAlpha.escalationRate, 0, "a lane that raised no card is 0 cards per lane, not absent");
+  assert.equal(onlyAlpha.escalatedLanes, 0);
+  assert.equal(onlyAlpha.escalationRate, 0, "a lane that raised no card is 0% escalated, not absent");
   assert.equal(onlyAlpha.arenaSplits, 0);
   assert.equal(onlyAlpha.costUsd, 1);
 

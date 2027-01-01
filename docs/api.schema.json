@@ -9729,6 +9729,7 @@
         "lanes",
         "loopBacks",
         "escalations",
+        "escalatedLanes",
         "verifyAttempts",
         "verifyFailed",
         "shepherdRounds",
@@ -9752,6 +9753,9 @@
           "type": "number"
         },
         "escalations": {
+          "type": "number"
+        },
+        "escalatedLanes": {
           "type": "number"
         },
         "escalationRate": {
@@ -9795,6 +9799,7 @@
         "lanes",
         "loopBacks",
         "escalations",
+        "escalatedLanes",
         "verifyAttempts",
         "verifyFailed",
         "shepherdRounds",
@@ -9815,6 +9820,9 @@
           "type": "number"
         },
         "escalations": {
+          "type": "number"
+        },
+        "escalatedLanes": {
           "type": "number"
         },
         "escalationRate": {

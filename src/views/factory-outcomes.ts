@@ -2,8 +2,9 @@
  * The Control Room's Outcomes section: what the ledger the gateway retains says the Factory did, drawn from
  * `GET /__hui/factory/outcomes` (`server/factory/outcomes.ts`) — the loop-backs per lane, escalation rate, verify red
  * rate, Arena outcomes, shepherd rounds, settled stage time and spend, above one compact row per pipeline with its
- * stages' attempts, failures and rates. A rate the ledger cannot compute is drawn as an em dash, never as zero, and
- * nothing is drawn while no aggregate arrived and none failed.
+ * stages' attempts, failures and rates. A rate the ledger cannot compute is drawn as an em dash, never as zero; a
+ * failed read says why above whatever aggregate the section still holds, and nothing is drawn while no aggregate
+ * arrived and none failed.
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type { FactoryOutcomePipeline, FactoryOutcomeStage, FactoryOutcomesResponse } from "../api/schema/factory.ts";
@@ -52,71 +53,70 @@ function stageLine(stage: FactoryOutcomeStage): string {
   return parts.join(" · ");
 }
 
-/** The Outcomes section: the totals over every lane in scope, then one row per pipeline with its stages. */
-export function renderFactoryOutcomes(props: FactoryOutcomesProps): TemplateResult | typeof nothing {
-  const outcomes = props.outcomes;
-  if (!outcomes) {
-    if (!props.error) return nothing;
-    return html`<section class="factory-outcomes" data-testid="factory-outcomes">
-      <header class="factory-section__head">
-        <h2 class="factory-section__title">Outcomes</h2>
-      </header>
-      <p class="factory-error" role="alert" data-testid="factory-outcomes-error">${props.error}</p>
-    </section>`;
-  }
+/** The totals over the lanes in scope and the pipeline rows under them. */
+function outcomeFigures(outcomes: FactoryOutcomesResponse): TemplateResult {
   const verify = outcomes.verifyAttempts === 0
     ? "—"
     : `${percent(outcomes.verifyRedRate)} (${outcomes.verifyFailed} of ${outcomes.verifyAttempts})`;
+  return html`<dl class="factory-outcomes__totals">
+    <div class="factory-outcomes__figure">
+      <dt>Loop-backs per lane</dt>
+      <dd data-testid="factory-outcomes-loops">${outcomes.loopBacksPerLane === undefined ? "—" : outcomes.loopBacksPerLane}</dd>
+    </div>
+    <div class="factory-outcomes__figure">
+      <dt>Escalation rate</dt>
+      <dd data-testid="factory-outcomes-escalation">${percent(outcomes.escalationRate)}</dd>
+    </div>
+    <div class="factory-outcomes__figure">
+      <dt>Verify red rate</dt>
+      <dd data-testid="factory-outcomes-verify">${verify}</dd>
+    </div>
+    <div class="factory-outcomes__figure">
+      <dt>Shepherd rounds</dt>
+      <dd data-testid="factory-outcomes-shepherd">${outcomes.shepherdRounds}</dd>
+    </div>
+    <div class="factory-outcomes__figure">
+      <dt>Arena</dt>
+      <dd data-testid="factory-outcomes-arena">${outcomes.arenaWinners} won · ${outcomes.arenaSplits} split</dd>
+    </div>
+    <div class="factory-outcomes__figure">
+      <dt>Stage time</dt>
+      <dd data-testid="factory-outcomes-time">${timeOf(outcomes.timeMs)}</dd>
+    </div>
+    <div class="factory-outcomes__figure">
+      <dt>Spend</dt>
+      <dd data-testid="factory-outcomes-spend">${spendOf(outcomes.costUsd)}</dd>
+    </div>
+  </dl>
+  ${outcomes.pipelines.length === 0
+    ? html`<p class="factory-outcomes__empty" role="status" data-testid="factory-outcomes-empty">No lane has run yet.</p>`
+    : html`<ul class="factory-outcomes__pipelines">
+        ${outcomes.pipelines.map((row) => html`<li class="factory-outcomes__pipeline" data-testid="factory-outcomes-pipeline"
+          data-pipeline=${row.pipeline}>
+          <span class="factory-outcomes__pipeline-name">${row.pipeline}</span>
+          <span class="factory-outcomes__pipeline-meta">${pipelineMeta(row)}</span>
+          <ul class="factory-outcomes__stages">
+            ${row.stages.map((stage) => html`<li class="factory-outcomes__stage" data-testid="factory-outcomes-stage"
+              data-stage=${stage.stageId}>
+              <span class="factory-outcomes__stage-name">${stage.stageId}</span>
+              <span class="factory-outcomes__stage-figures">${stageLine(stage)}</span>
+            </li>`)}
+          </ul>
+        </li>`)}
+      </ul>`}`;
+}
+
+/** The Outcomes section: the totals over every lane in scope, then one row per pipeline with its stages, with a
+ * failed read's reason drawn above them so an old aggregate is never passed off as the newest figures. */
+export function renderFactoryOutcomes(props: FactoryOutcomesProps): TemplateResult | typeof nothing {
+  const outcomes = props.outcomes;
+  if (!outcomes && !props.error) return nothing;
   return html`<section class="factory-outcomes" data-testid="factory-outcomes">
     <header class="factory-section__head">
       <h2 class="factory-section__title">Outcomes</h2>
-      <span class="factory-section__count" data-testid="factory-outcomes-count">${countOf(outcomes.lanes, "lane")}</span>
+      ${outcomes ? html`<span class="factory-section__count" data-testid="factory-outcomes-count">${countOf(outcomes.lanes, "lane")}</span>` : nothing}
     </header>
-    <dl class="factory-outcomes__totals">
-      <div class="factory-outcomes__figure">
-        <dt>Loop-backs per lane</dt>
-        <dd data-testid="factory-outcomes-loops">${outcomes.loopBacksPerLane === undefined ? "—" : outcomes.loopBacksPerLane}</dd>
-      </div>
-      <div class="factory-outcomes__figure">
-        <dt>Escalation rate</dt>
-        <dd data-testid="factory-outcomes-escalation">${percent(outcomes.escalationRate)}</dd>
-      </div>
-      <div class="factory-outcomes__figure">
-        <dt>Verify red rate</dt>
-        <dd data-testid="factory-outcomes-verify">${verify}</dd>
-      </div>
-      <div class="factory-outcomes__figure">
-        <dt>Shepherd rounds</dt>
-        <dd data-testid="factory-outcomes-shepherd">${outcomes.shepherdRounds}</dd>
-      </div>
-      <div class="factory-outcomes__figure">
-        <dt>Arena</dt>
-        <dd data-testid="factory-outcomes-arena">${outcomes.arenaWinners} won · ${outcomes.arenaSplits} split</dd>
-      </div>
-      <div class="factory-outcomes__figure">
-        <dt>Stage time</dt>
-        <dd data-testid="factory-outcomes-time">${timeOf(outcomes.timeMs)}</dd>
-      </div>
-      <div class="factory-outcomes__figure">
-        <dt>Spend</dt>
-        <dd data-testid="factory-outcomes-spend">${spendOf(outcomes.costUsd)}</dd>
-      </div>
-    </dl>
-    ${outcomes.pipelines.length === 0
-      ? html`<p class="factory-outcomes__empty" role="status" data-testid="factory-outcomes-empty">No lane has run yet.</p>`
-      : html`<ul class="factory-outcomes__pipelines">
-          ${outcomes.pipelines.map((row) => html`<li class="factory-outcomes__pipeline" data-testid="factory-outcomes-pipeline"
-            data-pipeline=${row.pipeline}>
-            <span class="factory-outcomes__pipeline-name">${row.pipeline}</span>
-            <span class="factory-outcomes__pipeline-meta">${pipelineMeta(row)}</span>
-            <ul class="factory-outcomes__stages">
-              ${row.stages.map((stage) => html`<li class="factory-outcomes__stage" data-testid="factory-outcomes-stage"
-                data-stage=${stage.stageId}>
-                <span class="factory-outcomes__stage-name">${stage.stageId}</span>
-                <span class="factory-outcomes__stage-figures">${stageLine(stage)}</span>
-              </li>`)}
-            </ul>
-          </li>`)}
-        </ul>`}
+    ${props.error ? html`<p class="factory-error" role="alert" data-testid="factory-outcomes-error">${props.error}</p>` : nothing}
+    ${outcomes ? outcomeFigures(outcomes) : nothing}
   </section>`;
 }

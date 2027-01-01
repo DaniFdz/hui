@@ -2602,7 +2602,8 @@ test("the outcomes route aggregates the ledger's lanes per pipeline and stage, n
   assert.equal(outcomes.loopBacks, 1);
   assert.equal(outcomes.loopBacksPerLane, 0.5);
   assert.equal(outcomes.escalations, 1);
-  assert.equal(outcomes.escalationRate, 0.5);
+  assert.equal(outcomes.escalatedLanes, 1);
+  assert.equal(outcomes.escalationRate, 0.5, "one of the two lanes raised the card");
   assert.equal(outcomes.verifyAttempts, 1);
   assert.equal(outcomes.verifyFailed, 1);
   assert.equal(outcomes.verifyRedRate, 1);
@@ -2612,6 +2613,8 @@ test("the outcomes route aggregates the ledger's lanes per pipeline and stage, n
   const row = outcomes.pipelines[0]!;
   assert.equal(row.pipeline, "default-sdlc");
   assert.equal(row.lanes, 2);
+  assert.equal(row.escalatedLanes, 1);
+  assert.equal(row.escalationRate, 0.5);
   assert.equal(row.stages.find((stage) => stage.stageId === "verify")!.failed, 1);
   assert.equal(row.stages.find((stage) => stage.stageId === "implement")!.attempts, 2, "the loop-back began a second implement attempt");
 
@@ -2623,6 +2626,8 @@ test("the outcomes route aggregates the ledger's lanes per pipeline and stage, n
   assert.equal(ops.loopBacks, 0);
   assert.equal(ops.loopBacksPerLane, 0);
   assert.equal(ops.escalations, 0);
+  assert.equal(ops.escalatedLanes, 0);
+  assert.equal(ops.escalationRate, 0, "the ops lane raised no card: 0% escalated, not absent");
   assert.equal(ops.arenaSplits, 0);
   assert.equal(ops.verifyAttempts, 0);
   assert.equal(ops.verifyRedRate, undefined, "a lane that never ran verify has no verify red rate at all");

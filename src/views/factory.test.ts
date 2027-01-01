@@ -387,12 +387,12 @@ test("the Control Room mounts the four sections in order: Decisions (Review Cent
 
 test("the Outcomes section draws the ledger's aggregate per pipeline and stage, between Follow-ups and the Archive", () => {
   const aggregate: FactoryOutcomesResponse = {
-    lanes: 2, loopBacks: 3, loopBacksPerLane: 1.5, escalations: 1, escalationRate: 0.5,
+    lanes: 2, loopBacks: 3, loopBacksPerLane: 1.5, escalations: 1, escalatedLanes: 1, escalationRate: 0.5,
     verifyAttempts: 2, verifyFailed: 1, verifyRedRate: 0.5, shepherdRounds: 1,
     arenaWinners: 1, arenaSplits: 1, timeMs: 168_000, costUsd: 2.26,
     pipelines: [
       {
-        pipeline: "default-sdlc", lanes: 2, loopBacks: 3, loopBacksPerLane: 1.5, escalations: 1, escalationRate: 0.5,
+        pipeline: "default-sdlc", lanes: 2, loopBacks: 3, loopBacksPerLane: 1.5, escalations: 1, escalatedLanes: 1, escalationRate: 0.5,
         verifyAttempts: 2, verifyFailed: 1, verifyRedRate: 0.5, shepherdRounds: 1, arenaWinners: 1, arenaSplits: 1,
         timeMs: 168_000, costUsd: 2.26,
         stages: [
@@ -430,7 +430,12 @@ test("the Outcomes section draws the ledger's aggregate per pipeline and stage, 
   assert.doesNotMatch(draw(), /data-testid=factory-outcomes/u);
   const failed = draw({ outcomesError: "outcomes unreachable" });
   assert.match(failed, /data-testid=factory-outcomes-error[^>]*>outcomes unreachable</u);
-  const empty = draw({ outcomes: { lanes: 0, loopBacks: 0, escalations: 0, verifyAttempts: 0, verifyFailed: 0, shepherdRounds: 0, arenaWinners: 0, arenaSplits: 0, timeMs: 0, costUsd: 0, pipelines: [] } });
+  const stale = draw({ outcomes: aggregate, outcomesError: "outcomes unreachable" });
+  assert.match(stale, /data-testid=factory-outcomes-error[^>]*>outcomes unreachable</u,
+    "a failed read says why beside the aggregate the section still holds");
+  assert.match(stale, /data-testid=factory-outcomes-loops>1\.5</u, "the last aggregate is still drawn under its error");
+  assert.match(stale, /data-testid=factory-outcomes-count>2 lanes</u);
+  const empty = draw({ outcomes: { lanes: 0, loopBacks: 0, escalations: 0, escalatedLanes: 0, verifyAttempts: 0, verifyFailed: 0, shepherdRounds: 0, arenaWinners: 0, arenaSplits: 0, timeMs: 0, costUsd: 0, pipelines: [] } });
   const emptySection = empty.slice(empty.indexOf("data-testid=factory-outcomes>"));
   assert.match(emptySection, /data-testid=factory-outcomes-count>0 lanes</u);
   assert.match(emptySection, /data-testid=factory-outcomes-loops>—</u);
