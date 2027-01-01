@@ -101,12 +101,19 @@ export function factoryLane(overrides: Partial<FactoryLane> = {}): FactoryLane {
     currentStageId: "verify",
     stageRuns: [
       // The plan attempt reported no context: its session measured none, so its card draws no `% ctx` badge — its
-      // 18,000 tokens are the spend, never a context occupancy.
-      { id: "run-plan", laneId: LANE_ID, stageId: "plan", skill: "factory-plan", role: "Planner", route: "planner", attempt: 1, status: "passed", startedAt: ago(24), endedAt: ago(22), durationMs: 120_000, tokens: 18_000, costUsd: 0.04, summary: "Wrote the spec" },
+      // 18,000 processed tokens are the spend, never a context occupancy.
+      {
+        id: "run-plan", laneId: LANE_ID, stageId: "plan", skill: "factory-plan", role: "Planner", route: "planner",
+        attempt: 1, status: "passed", startedAt: ago(24), endedAt: ago(22), durationMs: 120_000,
+        tokens: 18_000, inputTokens: 2_000, cacheReadTokens: 15_000, cacheWriteTokens: 500, outputTokens: 500,
+        costUsd: 0.04, summary: "Wrote the spec",
+      },
       // The implement attempt kept the context its own session measured: 43,000 of its model's 200,000 tokens, 22%.
       {
         id: "run-implement", laneId: LANE_ID, stageId: "implement", skill: "factory-implement", role: "Worker", route: "worker",
-        attempt: 1, status: "passed", startedAt: ago(22), endedAt: ago(16), durationMs: 360_000, tokens: 101_000, costUsd: 0.17,
+        attempt: 1, status: "passed", startedAt: ago(22), endedAt: ago(16), durationMs: 360_000,
+        tokens: 101_000, inputTokens: 5_000, cacheReadTokens: 92_000, cacheWriteTokens: 1_500, outputTokens: 2_500,
+        costUsd: 0.17,
         summary: "Rewrote the store",
         contextUsed: 43_000, contextWindow: 200_000,
         contextParts: [
@@ -118,7 +125,9 @@ export function factoryLane(overrides: Partial<FactoryLane> = {}): FactoryLane {
       },
       {
         id: "run-verify-1", laneId: LANE_ID, stageId: "verify", skill: "factory-verify", role: "Verifier", route: "verifier",
-        attempt: 1, status: "failed", startedAt: ago(16), endedAt: ago(11), durationMs: 300_000, tokens: 70_000, costUsd: 0.10,
+        attempt: 1, status: "failed", startedAt: ago(16), endedAt: ago(11), durationMs: 300_000,
+        tokens: 70_000, inputTokens: 4_000, cacheReadTokens: 62_000, cacheWriteTokens: 1_000, outputTokens: 3_000,
+        costUsd: 0.10,
         summary: "Two checks red", failure: "npm test exited 1",
         manifest: {
           node: "verify", attempt: 1, status: "failed", summary: "Two checks red in the verify suite.",
@@ -131,7 +140,11 @@ export function factoryLane(overrides: Partial<FactoryLane> = {}): FactoryLane {
           escalations: [], followups: [], memory_notes: ["Reader order changed with the store swap."],
         },
       },
-      { id: "run-verify-2", laneId: LANE_ID, stageId: "verify", skill: "factory-verify", role: "Verifier", route: "verifier", attempt: 2, status: "waiting_decision", startedAt: ago(11), decisionId: "decision-e2e", tokens: 24_000, costUsd: 0.03 },
+      {
+        id: "run-verify-2", laneId: LANE_ID, stageId: "verify", skill: "factory-verify", role: "Verifier", route: "verifier",
+        attempt: 2, status: "waiting_decision", startedAt: ago(11), decisionId: "decision-e2e",
+        tokens: 24_000, inputTokens: 1_500, cacheReadTokens: 21_500, outputTokens: 1_000, costUsd: 0.03,
+      },
     ],
     loopEvents: [
       { id: "loop-verify-1", laneId: LANE_ID, fromStageId: "verify", toStageId: "implement", reason: "Retry test red after the store swap", attempt: 2, createdAt: ago(13) },
@@ -160,8 +173,13 @@ export function factoryLane(overrides: Partial<FactoryLane> = {}): FactoryLane {
     costUsd: 0.42,
     leaderCostUsd: 0.08,
     subagentCostUsd: 0.34,
-    // 12,000 leader tokens plus 213,000 across the attributed runs (18,000 + 101,000 + 70,000 + 24,000).
+    // 12,000 leader tokens (1,000 fresh input, 10,000 cache reads, 500 cache writes, 500 output) plus 213,000 across
+    // the attributed runs (18,000 + 101,000 + 70,000 + 24,000).
     totalTokens: 225_000,
+    totalInputTokens: 13_500,
+    totalOutputTokens: 7_500,
+    totalCacheReadTokens: 200_500,
+    totalCacheWriteTokens: 3_500,
     createdAt: AT,
     updatedAt: AT,
     ...overrides,
@@ -194,6 +212,10 @@ export function factoryLaneSummary(overrides: Partial<FactoryLaneSummary> = {}):
     ...(lane.leaderCostUsd !== undefined ? { leaderCostUsd: lane.leaderCostUsd } : {}),
     ...(lane.subagentCostUsd !== undefined ? { subagentCostUsd: lane.subagentCostUsd } : {}),
     ...(lane.totalTokens !== undefined ? { totalTokens: lane.totalTokens } : {}),
+    ...(lane.totalInputTokens !== undefined ? { totalInputTokens: lane.totalInputTokens } : {}),
+    ...(lane.totalOutputTokens !== undefined ? { totalOutputTokens: lane.totalOutputTokens } : {}),
+    ...(lane.totalCacheReadTokens !== undefined ? { totalCacheReadTokens: lane.totalCacheReadTokens } : {}),
+    ...(lane.totalCacheWriteTokens !== undefined ? { totalCacheWriteTokens: lane.totalCacheWriteTokens } : {}),
     createdAt: AT,
     updatedAt: AT,
     ...overrides,
@@ -216,6 +238,10 @@ export function factoryFinishedLane(overrides: Partial<FactoryLane> = {}): Facto
     leaderCostUsd: 0.64,
     subagentCostUsd: 1.2,
     totalTokens: 620_000,
+    totalInputTokens: 60_000,
+    totalOutputTokens: 40_000,
+    totalCacheReadTokens: 500_000,
+    totalCacheWriteTokens: 20_000,
     leaderSessionId: "leader-e2e-finished",
     stageRuns: [
       { id: "run-finished-plan", laneId: FINISHED_LANE_ID, stageId: "plan", skill: "factory-plan", attempt: 1, status: "passed", startedAt: ago(40), endedAt: ago(38), durationMs: 120_000, summary: "Planned the reader swap" },

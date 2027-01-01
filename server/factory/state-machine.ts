@@ -165,8 +165,14 @@ export type FactoryStageRun = {
   route?: string;
   /** Model configured for that route, when known. */
   model?: string;
-  /** Total tokens recorded for this attempt, when known. */
+  /** Total processed tokens recorded for this attempt, when known. */
   tokens?: number;
+  /** Fresh input, output, cache-read and cache-write tokens processed by this attempt, when known. `tokens` is their
+   * total as the Usage report counts it. */
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
   /** Total USD spent on this attempt, when known. */
   costUsd?: number;
   /** Tokens this attempt's own session held of its model's window, as its runtime measured them. Never its token
@@ -520,6 +526,11 @@ export type FactoryLane = {
   leaderCostUsd?: number;
   subagentCostUsd?: number;
   totalTokens?: number;
+  /** The processed tokens split the way Usage counts them: fresh input, output, cache reads and cache writes. */
+  totalInputTokens?: number;
+  totalOutputTokens?: number;
+  totalCacheReadTokens?: number;
+  totalCacheWriteTokens?: number;
   createdAt: string;
   updatedAt: string;
   closedAt?: string;

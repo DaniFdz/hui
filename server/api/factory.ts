@@ -13,6 +13,8 @@ export const FactoryStage = Type.Object({
   route: Type.Optional(Type.String()),
   /** Model route names the stage may choose between (an arena or a fallback list). */
   routes: Type.Optional(Type.Array(Type.String())),
+  /** The `provider/id` model the stage is pinned to instead of a route (`model:` in the pipeline YAML). */
+  model: Type.Optional(Type.String()),
   /** The earlier or same stage a failure loops back to. */
   loopTo: Type.Optional(Type.String()),
   /** How many loops this stage may spend. */
@@ -184,8 +186,17 @@ export const FactoryStageRun = Type.Object({
   route: Type.Optional(Type.String()),
   /** The model name configured for that route, when known. */
   model: Type.Optional(Type.String()),
-  /** Total tokens recorded for this attempt, when known. */
+  /** Total processed tokens recorded for this attempt, when known: fresh input, output, cache reads and cache writes
+   * summed the way Usage counts a session's history. */
   tokens: Type.Optional(Type.Number()),
+  /** Fresh input tokens this attempt processed, when known. */
+  inputTokens: Type.Optional(Type.Number()),
+  /** Output tokens this attempt processed, when known. */
+  outputTokens: Type.Optional(Type.Number()),
+  /** Cache-read (re-read prompt) tokens this attempt processed, when known. */
+  cacheReadTokens: Type.Optional(Type.Number()),
+  /** Cache-write (prompt caching) tokens this attempt processed, when known. */
+  cacheWriteTokens: Type.Optional(Type.Number()),
   /** Total USD cost spent on this attempt (including its subagents), when known. */
   costUsd: Type.Optional(Type.Number()),
   /** The tokens this attempt's own session held of its model's window, as its runtime measured them; absent when that
@@ -308,7 +319,13 @@ export const FactoryLane = Type.Object({
   costUsd: Type.Optional(Type.Number()),
   leaderCostUsd: Type.Optional(Type.Number()),
   subagentCostUsd: Type.Optional(Type.Number()),
+  /** Total processed tokens across the lane's leader and every descendant session, when known. */
   totalTokens: Type.Optional(Type.Number()),
+  /** The lane's processed tokens split by how they were processed: fresh input, output, cache reads and cache writes. */
+  totalInputTokens: Type.Optional(Type.Number()),
+  totalOutputTokens: Type.Optional(Type.Number()),
+  totalCacheReadTokens: Type.Optional(Type.Number()),
+  totalCacheWriteTokens: Type.Optional(Type.Number()),
   createdAt: Type.String(),
   updatedAt: Type.String(),
   closedAt: Type.Optional(Type.String()),
@@ -369,7 +386,13 @@ export const FactoryLaneSummary = Type.Object({
   costUsd: Type.Optional(Type.Number()),
   leaderCostUsd: Type.Optional(Type.Number()),
   subagentCostUsd: Type.Optional(Type.Number()),
+  /** Total processed tokens across the lane's leader and every descendant session, when known. */
   totalTokens: Type.Optional(Type.Number()),
+  /** The lane's processed tokens split by how they were processed: fresh input, output, cache reads and cache writes. */
+  totalInputTokens: Type.Optional(Type.Number()),
+  totalOutputTokens: Type.Optional(Type.Number()),
+  totalCacheReadTokens: Type.Optional(Type.Number()),
+  totalCacheWriteTokens: Type.Optional(Type.Number()),
   waitingDecisionId: Type.Optional(Type.String()),
   leaderSessionId: Type.Optional(Type.String()),
   pausedAt: Type.Optional(Type.String()),

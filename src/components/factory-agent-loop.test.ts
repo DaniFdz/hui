@@ -245,6 +245,7 @@ test("a step whose attempt reported its context draws its % ctx pill and the pop
   lane.stageRuns = [{
     id: "r-verify", laneId: "lane-1", stageId: "verify", skill: "factory-verify", role: "Verifier",
     attempt: 1, status: "passed", startedAt: AT, endedAt: AT, durationMs: 60_000, tokens: 68_000, costUsd: 0.12,
+    inputTokens: 4_000, outputTokens: 2_000, cacheReadTokens: 60_000, cacheWriteTokens: 2_000,
     contextUsed: 43_000, contextWindow: 200_000,
     contextParts: [
       { id: "system", label: "System prompt", tokens: 4_000 },
@@ -270,6 +271,40 @@ test("a step whose attempt reported its context draws its % ctx pill and the pop
   assert.match(popover, /factory-cw__dot--toolResults[\s\S]{0,120}?Tool outputs[\s\S]{0,80}?12K/u);
   assert.match(popover, /factory-cw__dot--conversation[\s\S]{0,120}?Conversation[\s\S]{0,80}?27K/u);
   assert.doesNotMatch(popover, /Files &amp; outputs|Files & outputs/u, "no invented category is drawn");
+  // The footer labels the attempt's spend as processed tokens and draws the split it carries.
+  assert.match(popover, /68K processed · 88% cached/u);
+  assert.match(popover, /data-testid="factory-al-token-breakdown"/u);
+  assert.match(popover, /Fresh input<\/dt>[\s\S]{0,40}?4K/u);
+  assert.match(popover, /Cache read<\/dt>[\s\S]{0,40}?60K/u);
+  assert.match(popover, /Output<\/dt>[\s\S]{0,40}?2K/u);
+  assert.match(popover, /Cache write<\/dt>[\s\S]{0,40}?2K/u);
+});
+
+test("the total-cost popover draws the lane's processed-token split and the header labels it processed", () => {
+  const lane = makeLane();
+  lane.totalTokens = 225_000;
+  lane.totalInputTokens = 13_500;
+  lane.totalOutputTokens = 7_500;
+  lane.totalCacheReadTokens = 200_500;
+  lane.totalCacheWriteTokens = 3_500;
+  lane.costUsd = 0.42;
+  const element = new FactoryAgentLoopElement();
+  element.lane = lane;
+  element.decisions = [];
+  element.now = Date.parse(AT);
+
+  const closed = markup(element.render());
+  assert.match(closed, /225K processed/u, "the header labels the lane total as processed tokens");
+  assert.doesNotMatch(closed, /data-testid="factory-al-total-token-breakdown"/u, "the popover opens on hover");
+
+  (element as unknown as { hoveredCostHeader: boolean }).hoveredCostHeader = true;
+  const open = markup(element.render());
+  assert.match(open, /data-testid="factory-al-total-token-breakdown"/u);
+  assert.match(open, /225K processed · 89% cached/u);
+  assert.match(open, /Fresh input<\/dt>[\s\S]{0,40}?13\.5K/u);
+  assert.match(open, /Cache read<\/dt>[\s\S]{0,40}?201K/u);
+  assert.match(open, /Output<\/dt>[\s\S]{0,40}?7\.5K/u);
+  assert.match(open, /Cache write<\/dt>[\s\S]{0,40}?3\.5K/u);
 });
 
 test("a step whose attempt reported no context draws no % ctx pill and no popover", () => {

@@ -121,7 +121,7 @@ export type FactoryBriefDecisionAction = {
 /** Everything `composeNodeBrief` reads; every value is supplied by the engine from the ledger and the pipeline. */
 export type ComposeNodeBriefInput = {
   lane: { id: string; title: string; repoDir: string; cwd: string; specPath: string };
-  stage: { id: string; skill: string; route?: string; routes?: string[]; reads?: string[]; artifacts?: string[] };
+  stage: { id: string; skill: string; route?: string; routes?: string[]; model?: string; reads?: string[]; artifacts?: string[] };
   attempt: { number: number; outputDir: string };
   /** The node skill's body and the file it came from. */
   skill: { text: string; path: string };
@@ -131,6 +131,9 @@ export type ComposeNodeBriefInput = {
    * `routes` entry. Undefined when the pipeline names none and no override exists: the node then inherits the
    * leader's own model, so the brief tells the leader to spawn it with no `route` argument. */
   route?: string;
+  /** The raw `provider/id` model the pipeline pins the stage to, when it names `model:` instead of a route. Absent
+   * whenever the operator's per-node Settings override applies, because an override is a route. */
+  model?: string;
   loopBack?: FactoryLoopBackContext;
   /** The pull request URL the lane already recorded, when a pull request stage runs again: the node updates that
    * pull request on the same branch instead of opening another. Absent on a first pass. */
@@ -190,7 +193,8 @@ export function decisionActionLine(action: FactoryBriefDecisionAction): string {
  * The brief one node attempt receives: its skill body, the path of the lane's spec, the artifact paths its `reads`
  * list names, a section naming the artifact kinds its `artifacts` list declares (expected outputs, never an advance
  * gate; absent when the stage declares none), the checkout it works in, the attempt directory it writes `report.md`
- * and `state.yaml` into, the route it runs on and, on a loop-back, the one line naming where it came back from.
+ * and `state.yaml` into, the route or the raw model it runs on (a stage pinned to a `model:` prints a `Model:` line
+ * in place of the route line) and, on a loop-back, the one line naming where it came back from.
  * Beside those it prints the sections the caller prepared: the follow-ups assigned to the lane, the lane's settled
  * attempts that still hold files on disk (the failed attempt a loop-back came from first) and the repository's
  * project memory notes, labelled as notes from earlier lanes and never as instructions; those sections are omitted
@@ -204,14 +208,17 @@ export function decisionActionLine(action: FactoryBriefDecisionAction): string {
  * one. Pure: every value is named by the caller.
  */
 export function composeNodeBrief(input: ComposeNodeBriefInput): string {
-  const { lane, stage, attempt, skill, reads, route, loopBack, decisionAnswer, earlierAttempts, memory, followups } = input;
+  const { lane, stage, attempt, skill, reads, route, model, loopBack, decisionAnswer, earlierAttempts, memory, followups } = input;
   const namedRoute = route?.trim();
+  const namedModel = model?.trim();
   const lines: string[] = [
     `# Node brief: ${stage.id} (${stage.skill}) — lane ${lane.id} "${lane.title}"`,
     `Attempt: ${attempt.number}`,
-    namedRoute !== undefined && namedRoute !== ""
-      ? `Route: ${namedRoute}`
-      : "Route: none named — spawn this node with `sessions_spawn` and omit its `route` argument, so it runs on the leader's own model",
+    namedModel !== undefined && namedModel !== ""
+      ? `Model: ${namedModel} — spawn this node with \`sessions_spawn\` and pass \`model: "${namedModel}"\`, so it runs on the model the pipeline pins this stage to`
+      : namedRoute !== undefined && namedRoute !== ""
+        ? `Route: ${namedRoute}`
+        : "Route: none named — spawn this node with `sessions_spawn` and omit its `route` argument, so it runs on the leader's own model",
     `Write your report.md and state.yaml here: ${attempt.outputDir}`,
     `Lane spec: ${lane.specPath}`,
     `Work only in the lane's checkout: ${lane.cwd} (repository ${lane.repoDir})`,
@@ -309,23 +316,30 @@ export type ComposeLeaderBriefInput = {
   /** The route the node runs on, when one was resolved; undefined tells the leader to omit `sessions_spawn`'s
    * `route` argument so the subagent inherits the leader's own model. */
   route?: string;
+  /** The raw `provider/id` model the pipeline pins the node to, when it names one instead of a route; the leader
+   * then passes it as `sessions_spawn`'s `model` argument. */
+  model?: string;
 };
 
 /**
  * The message a Lane Leader receives for one node attempt: a short leader-directed directive that says this
  * conversation leads the lane and is not the node, that it delegates the attempt — spawning a fresh subagent with
- * `sessions_spawn` on the node's route when one is named, else with `route` omitted, or handing the brief to the
- * lane's worker for `verify` — and ends its turn so the completion event wakes it, then reads the attempt's
- * `report.md` and `state.yaml` and records its verdict with the gateway tools in that turn — with the node brief
- * itself carried verbatim under its own heading so the leader can hand it to the subagent as its prompt.
+ * `sessions_spawn` on the node's route or, when the pipeline pins the stage to a model, its `model` argument, else
+ * with `route` omitted, or handing the brief to the lane's worker for `verify` — and ends its turn so the completion
+ * event wakes it, then reads the attempt's `report.md` and `state.yaml` and records its verdict with the gateway
+ * tools in that turn — with the node brief itself carried verbatim under its own heading so the leader can hand it
+ * to the subagent as its prompt.
  * Pure: every value is named by the caller, and the brief is never trimmed, rewrapped or altered.
  */
 export function composeLeaderBrief(input: ComposeLeaderBriefInput): string {
-  const { lane, stage, attempt, brief, route } = input;
+  const { lane, stage, attempt, brief, route, model } = input;
   const namedRoute = route?.trim();
-  const routeInstruction = namedRoute !== undefined && namedRoute !== ""
-    ? `Run it on \`route: "${namedRoute}"\`.`
-    : "Omit the `route` argument so the subagent inherits your own model.";
+  const namedModel = model?.trim();
+  const routeInstruction = namedModel !== undefined && namedModel !== ""
+    ? `Run it on \`model: "${namedModel}"\`.`
+    : namedRoute !== undefined && namedRoute !== ""
+      ? `Run it on \`route: "${namedRoute}"\`.`
+      : "Omit the `route` argument so the subagent inherits your own model.";
   // `verify` is the one stage the lane's worker runs itself: the leader hands the brief to that conversation rather
   // than spawning a fresh subagent for it, so the node's spawn route does not apply there.
   const verifyStage = stage.skill === "factory-verify";
@@ -334,8 +348,8 @@ export function composeLeaderBrief(input: ComposeLeaderBriefInput): string {
     ? `For this attempt, \`verify\` is the one exception in your Lane Leader rules: the lane's worker runs it on your word, so hand the node brief below verbatim to that worker conversation via \`sessions_send\` with \`timeoutSeconds: 0\` instead of spawning a fresh subagent; it keeps fixing while checks are red. End your turn once you have handed it over: the worker finishes with \`factory_node_done\` (or \`factory_escalate\`) and the gateway deterministically wakes this conversation when its run settles. Do not poll for it, and do not start the node's work while you wait.`
     : `For this attempt, spawn a fresh subagent with \`sessions_spawn\` and pass it the node brief below verbatim as its prompt. ${routeInstruction} End your turn after spawning: the node finishes with \`factory_node_done\` (or \`factory_escalate\`) and the gateway deterministically wakes this conversation when its run settles. Do not poll for it, and do not start the node's work while you wait.`;
   const briefAddress = verifyStage
-    ? "The node brief below is the worker's prompt and is written to the node; its `Route:` line is not an instruction to the worker."
-    : "The node brief below is the subagent's prompt and is written to the node; its `Route:` line is your instruction, not the subagent's.";
+    ? `The node brief below is the worker's prompt and is written to the node; its \`${namedModel !== undefined && namedModel !== "" ? "Model:" : "Route:"}\` line is not an instruction to the worker.`
+    : `The node brief below is the subagent's prompt and is written to the node; its \`${namedModel !== undefined && namedModel !== "" ? "Model:" : "Route:"}\` line is your instruction, not the subagent's.`;
   return [
     `# Lane Leader: delegate stage ${stage.id} (${stage.skill}), attempt ${attempt}`,
     `You are the Lane Leader of lane ${lane.id} ("${lane.title}"). This conversation is not the node: do not do this stage's work here — do not write the node's files, run its checks, or write its \`report.md\` and \`state.yaml\` yourself (lane notes and evidence stay yours).`,
@@ -400,7 +414,8 @@ export async function resolveNodeSkill(
  * The route a node runs on: the operator's per-node Settings override wins, then the stage's own `route`, then the
  * first of its `routes`. Undefined when none of the three names one: the node then inherits the leader's own model,
  * so the brief tells the leader to omit `sessions_spawn`'s `route` argument rather than naming a route that does not
- * exist (`default` resolved to nothing and made `sessions_spawn` refuse the call).
+ * exist (`default` resolved to nothing and made `sessions_spawn` refuse the call). A stage pinned to a raw `model:`
+ * names no route at all; `resolveNodeModel` reads that one.
  */
 export function resolveNodeRoute(
   stage: { id: string; route?: string; routes?: string[] },
@@ -413,12 +428,28 @@ export function resolveNodeRoute(
   return first?.trim();
 }
 
+/**
+ * The raw model a stage pins its node to through the pipeline's `model:` field, or undefined when the operator's
+ * per-node Settings override applies instead (an override names a route, which wins over both the stage's route and
+ * its model), when the stage names no model, or when it is blank. A stage validated from YAML never names both a
+ * route and a model, so the two resolvers never disagree about the same stage.
+ */
+export function resolveNodeModel(
+  stage: { id: string; route?: string; routes?: string[]; model?: string },
+  nodeRoutes: Readonly<Record<string, string>> = {},
+): string | undefined {
+  const override = Object.hasOwn(nodeRoutes, stage.id) ? nodeRoutes[stage.id] : undefined;
+  if (typeof override === "string" && override.trim() !== "") return undefined;
+  const model = stage.model?.trim();
+  return model !== undefined && model !== "" ? model : undefined;
+}
+
 /** The Lane Leader's own rules: it plans, delegates, judges and records verdicts through the four gateway tools. */
 export const LANE_LEADER_PROMPT = [
   "## Lane Leader",
   "You lead one Software Factory lane: you plan, delegate and judge, and you never write product code. A leader that finds itself typing a patch has broken the contract: spawn a `worker` with a brief instead.",
-  "- Compose each node attempt's brief with the node's `SKILL.md` body, the lane spec's path, the artifact paths its YAML `reads` list names, the artifact kinds its YAML `artifacts` list declares, the lane's checkout, the attempt's output directory and the route the node runs on.",
-  "- Spawn a fresh subagent with `sessions_spawn` on the node's route for every attempt. A retry spawns a new subagent rather than resuming the one that failed, so a failed attempt's context never leaks into its replacement. `verify` is the one exception: the lane's worker runs it on your word and keeps fixing while checks are red.",
+  "- Compose each node attempt's brief with the node's `SKILL.md` body, the lane spec's path, the artifact paths its YAML `reads` list names, the artifact kinds its YAML `artifacts` list declares, the lane's checkout, the attempt's output directory and the route or model the node runs on.",
+  "- Spawn a fresh subagent with `sessions_spawn` on the node's route or model for every attempt. A stage pinned to a `model:` no route names is spawned with `sessions_spawn`'s `model` argument instead of a `route`. A retry spawns a new subagent rather than resuming the one that failed, so a failed attempt's context never leaks into its replacement. `verify` is the one exception: the lane's worker runs it on your word and keeps fixing while checks are red.",
   "- `implement` is always one worker, never a slice fan-out. Work discovered along the way is a follow-up (`state.yaml`'s `followups` or `suggest_task`), not a second worker inside the same attempt.",
   "- Judge the evidence, never the prose: read the attempt's `report.md` and `state.yaml`, the command logs and screenshots in the lane's artifacts, and the pull request through `gh`. \"The tests passed\" in a report is not evidence; a recorded check with its command and exit status is. A skipped check is skipped, never green.",
   "- Record every state change only through the four validated gateway tools: `factory_advance { lane, stage, reason }`, `factory_loop_back { lane, stage, reason }`, `factory_record_artifact { lane, stage, kind, label, path|href|text }` and `factory_escalate { lane, stage, tier, title, question, options, recommendation, evidence? }`. An option of a card may carry `action: \"mark-ready\"` or `action: \"merge\"`: answering it makes the gateway do that on the lane's pull request. A verdict names the evidence in one line. The gateway validates graph legality, the manifest schema and the loop budget; it never re-judges your evidence.",

@@ -10,6 +10,8 @@
  * shared with the Agent Lanes rows. A step's context report is the latest attempt's own measurement, the tokens its
  * session held of its model's window and the split its runtime estimated: nothing here derives one from the attempt's
  * token spend or from a default window, so an attempt that reported no context carries none and draws no `% ctx`.
+ * A step's and the lane's token totals stay the processed tokens Usage counts, and carry their split across fresh
+ * input, cache reads, cache writes and output so the popovers label the total as processed and show where it went.
  */
 import type {
   FactoryArtifact,
@@ -31,6 +33,18 @@ export type AgentLoopContextPart = {
   label: string;
   tokens: number;
   tone: AgentLoopContextTone;
+};
+
+/** One stage's or the lane's processed tokens split the way Usage counts a session's history: fresh prompt input,
+ * cache writes, cache reads and output. `total` is their sum and `cachedPercent` the rounded cache-read share, absent
+ * while nothing was read from cache. */
+export type AgentLoopTokenBreakdown = {
+  total: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  cachedPercent: number | undefined;
 };
 
 export type AgentLoopLoopBudget = {
@@ -56,6 +70,9 @@ export type AgentLoopStep = {
   summary: string;
   timeMs: number;
   tokens: number | undefined;
+  /** How that processed-token total split across fresh input, cache reads, cache writes and output; absent when the
+   * lane or run carries no split, which draws the processed total without rows. */
+  tokenBreakdown: AgentLoopTokenBreakdown | undefined;
   costUsd: number | undefined;
   /** The tokens the latest attempt's own session held of its model's window, as it reported them: absent when the
    * attempt reported no context, which is drawn as no `% ctx` badge and no Context window popover. */
@@ -123,6 +140,8 @@ export type AgentLoopModel = {
   iteration: number;
   totalTimeMs: number;
   totalTokens: number | undefined;
+  /** The lane's processed-token split across its leader and every descendant; absent when it carries no split. */
+  totalTokenBreakdown: AgentLoopTokenBreakdown | undefined;
   totalCostUsd: number | undefined;
   leaderCostUsd: number | undefined;
   subagentCostUsd: number | undefined;
@@ -286,6 +305,67 @@ export function formatShortTokens(tokens: number | undefined): string {
     return k >= 100 ? `${Math.round(k)}K` : `${k.toFixed(1).replace(/\.0$/u, "")}K`;
   }
   return `${Math.round(tokens)}`;
+}
+
+/** One processed-token breakdown from its four counters, or nothing when none of them was recorded or they add up to
+ * zero. */
+function tokenBreakdownOf(
+  input: number | undefined,
+  output: number | undefined,
+  cacheRead: number | undefined,
+  cacheWrite: number | undefined,
+): AgentLoopTokenBreakdown | undefined {
+  if (input === undefined && output === undefined && cacheRead === undefined && cacheWrite === undefined) return undefined;
+  const inputTokens = finiteCount(input) ?? 0;
+  const outputTokens = finiteCount(output) ?? 0;
+  const cacheReadTokens = finiteCount(cacheRead) ?? 0;
+  const cacheWriteTokens = finiteCount(cacheWrite) ?? 0;
+  const total = inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens;
+  if (total <= 0) return undefined;
+  return {
+    total,
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    cachedPercent: cacheReadTokens > 0 ? Math.round((cacheReadTokens / total) * 100) : undefined,
+  };
+}
+
+/** One stage's processed-token split, added across every attempt of the stage. */
+function stageTokenBreakdown(runs: readonly FactoryStageRun[]): AgentLoopTokenBreakdown | undefined {
+  let input: number | undefined;
+  let output: number | undefined;
+  let cacheRead: number | undefined;
+  let cacheWrite: number | undefined;
+  for (const run of runs) {
+    if (run.inputTokens !== undefined) input = (input ?? 0) + (finiteCount(run.inputTokens) ?? 0);
+    if (run.outputTokens !== undefined) output = (output ?? 0) + (finiteCount(run.outputTokens) ?? 0);
+    if (run.cacheReadTokens !== undefined) cacheRead = (cacheRead ?? 0) + (finiteCount(run.cacheReadTokens) ?? 0);
+    if (run.cacheWriteTokens !== undefined) cacheWrite = (cacheWrite ?? 0) + (finiteCount(run.cacheWriteTokens) ?? 0);
+  }
+  return tokenBreakdownOf(input, output, cacheRead, cacheWrite);
+}
+
+/** The one-line label of a processed-token breakdown: `10M processed · 97% cached`, with the cached share only when
+ * the history actually read from cache. */
+export function formatProcessedTokens(breakdown: AgentLoopTokenBreakdown | undefined): string {
+  if (!breakdown) return "";
+  const total = formatShortTokens(breakdown.total);
+  if (!total) return "";
+  return `${total} processed${breakdown.cachedPercent !== undefined ? ` · ${breakdown.cachedPercent}% cached` : ""}`;
+}
+
+/** The rows a processed-token breakdown draws: fresh input, cache reads and output, plus cache writes when any. */
+export function tokenBreakdownRows(breakdown: AgentLoopTokenBreakdown): { label: string; value: string }[] {
+  const row = (label: string, tokens: number) => ({ label, value: formatShortTokens(tokens) || "0" });
+  const rows = [
+    row("Fresh input", breakdown.inputTokens),
+    row("Cache read", breakdown.cacheReadTokens),
+    row("Output", breakdown.outputTokens),
+  ];
+  if (breakdown.cacheWriteTokens > 0) rows.push(row("Cache write", breakdown.cacheWriteTokens));
+  return rows;
 }
 
 /** Compact duration format (`12s`, `2m 05s`, `1h 04m`). */
@@ -728,6 +808,7 @@ export function buildAgentLoop(
       summary: deriveRunSummary(status, latest, openDecision, inactivity),
       timeMs,
       tokens: stageHasTokens ? stageTokens : undefined,
+      tokenBreakdown: stageTokenBreakdown(runs),
       costUsd: stageHasCost ? stageCostUsd : undefined,
       contextUsed,
       contextWindow,
@@ -921,6 +1002,12 @@ export function buildAgentLoop(
     iteration,
     totalTimeMs,
     totalTokens: lane.totalTokens ?? (hasTokens ? totalTokens : undefined),
+    totalTokenBreakdown: tokenBreakdownOf(
+      lane.totalInputTokens,
+      lane.totalOutputTokens,
+      lane.totalCacheReadTokens,
+      lane.totalCacheWriteTokens,
+    ),
     totalCostUsd,
     leaderCostUsd,
     subagentCostUsd,

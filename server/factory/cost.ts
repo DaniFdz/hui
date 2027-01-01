@@ -34,6 +34,10 @@ export type CostStageRun = {
   startedAt?: string;
   costUsd?: number;
   tokens?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
 };
 
 /** The lane fields the cost rollup and merge read and update; a full `FactoryLane` satisfies it. */
@@ -43,6 +47,20 @@ export type CostLane = CostLaneRoot & {
   leaderCostUsd?: number;
   subagentCostUsd?: number;
   totalTokens?: number;
+  totalInputTokens?: number;
+  totalOutputTokens?: number;
+  totalCacheReadTokens?: number;
+  totalCacheWriteTokens?: number;
+};
+
+/** One stage attempt's attributed spend: the processed-token total with the provider split beside it. */
+export type StageCost = {
+  costUsd?: number;
+  tokens?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
 };
 
 /** One lane's attributed cost as the rollup computes it. */
@@ -51,7 +69,11 @@ export type LaneCostRollup = {
   leaderCostUsd: number;
   subagentCostUsd: number;
   totalTokens: number;
-  stageCosts: Map<string, { costUsd?: number; tokens?: number }>;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalCacheReadTokens: number;
+  totalCacheWriteTokens: number;
+  stageCosts: Map<string, StageCost>;
 };
 
 /** How far the tree walk descends below a lane's leader session. */
@@ -173,12 +195,20 @@ export function rollUpLaneCosts(
     let leaderCostUsd = 0;
     let subagentCostUsd = 0;
     let totalTokens = 0;
+    let totalInputTokens = 0;
+    let totalOutputTokens = 0;
+    let totalCacheReadTokens = 0;
+    let totalCacheWriteTokens = 0;
     let sawAny = false;
-    const stageCosts = new Map<string, { costUsd?: number; tokens?: number }>();
+    const stageCosts = new Map<string, StageCost>();
     for (const id of tree) {
       const sample = sessionCosts.get(id);
       const cost = positive(sample?.costUsd);
       const tokens = positive(sample?.tokens);
+      const input = positive(sample?.inputTokens);
+      const output = positive(sample?.outputTokens);
+      const cacheRead = positive(sample?.cacheReadTokens);
+      const cacheWrite = positive(sample?.cacheWriteTokens);
       if (cost > 0 || tokens > 0) sawAny = true;
       if (id === root) {
         leaderCostUsd += cost;
@@ -190,14 +220,32 @@ export function rollUpLaneCosts(
             const held = stageCosts.get(run.id) ?? {};
             if (cost > 0) held.costUsd = (held.costUsd ?? 0) + cost;
             if (tokens > 0) held.tokens = (held.tokens ?? 0) + tokens;
+            if (input > 0) held.inputTokens = (held.inputTokens ?? 0) + input;
+            if (output > 0) held.outputTokens = (held.outputTokens ?? 0) + output;
+            if (cacheRead > 0) held.cacheReadTokens = (held.cacheReadTokens ?? 0) + cacheRead;
+            if (cacheWrite > 0) held.cacheWriteTokens = (held.cacheWriteTokens ?? 0) + cacheWrite;
             stageCosts.set(run.id, held);
           }
         }
       }
       totalTokens += tokens;
+      totalInputTokens += input;
+      totalOutputTokens += output;
+      totalCacheReadTokens += cacheRead;
+      totalCacheWriteTokens += cacheWrite;
     }
     if (sawAny) {
-      out.set(lane.id, { costUsd: leaderCostUsd + subagentCostUsd, leaderCostUsd, subagentCostUsd, totalTokens, stageCosts });
+      out.set(lane.id, {
+        costUsd: leaderCostUsd + subagentCostUsd,
+        leaderCostUsd,
+        subagentCostUsd,
+        totalTokens,
+        totalInputTokens,
+        totalOutputTokens,
+        totalCacheReadTokens,
+        totalCacheWriteTokens,
+        stageCosts,
+      });
     }
   }
   return out;
@@ -219,6 +267,10 @@ export function mergeLaneCost(lane: CostLane, rollup: LaneCostRollup | undefined
   const subagentCostUsd = Math.max(lane.subagentCostUsd ?? 0, storedStageCost, rollup.subagentCostUsd);
   const costUsd = Math.max(lane.costUsd ?? 0, rollup.costUsd, leaderCostUsd + subagentCostUsd);
   const totalTokens = Math.max(lane.totalTokens ?? 0, rollup.totalTokens);
+  const totalInputTokens = Math.max(lane.totalInputTokens ?? 0, rollup.totalInputTokens);
+  const totalOutputTokens = Math.max(lane.totalOutputTokens ?? 0, rollup.totalOutputTokens);
+  const totalCacheReadTokens = Math.max(lane.totalCacheReadTokens ?? 0, rollup.totalCacheReadTokens);
+  const totalCacheWriteTokens = Math.max(lane.totalCacheWriteTokens ?? 0, rollup.totalCacheWriteTokens);
   const stageRuns = lane.stageRuns.map((run): CostStageRun => {
     const attributed = rollup.stageCosts.get(run.id);
     if (!attributed) return { ...run };
@@ -227,6 +279,10 @@ export function mergeLaneCost(lane: CostLane, rollup: LaneCostRollup | undefined
     const tokens = positive(attributed.tokens);
     if (cost > (run.costUsd ?? 0)) next.costUsd = cost;
     if (tokens > (run.tokens ?? 0)) next.tokens = tokens;
+    for (const key of ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"] as const) {
+      const value = positive(attributed[key]);
+      if (value > (run[key] ?? 0)) next[key] = value;
+    }
     return next;
   });
   const merged: CostLane = { ...lane, stageRuns };
@@ -234,5 +290,9 @@ export function mergeLaneCost(lane: CostLane, rollup: LaneCostRollup | undefined
   if (leaderCostUsd > 0 || lane.leaderCostUsd !== undefined) merged.leaderCostUsd = leaderCostUsd;
   if (subagentCostUsd > 0 || lane.subagentCostUsd !== undefined) merged.subagentCostUsd = subagentCostUsd;
   if (totalTokens > 0 || lane.totalTokens !== undefined) merged.totalTokens = totalTokens;
+  if (totalInputTokens > 0 || lane.totalInputTokens !== undefined) merged.totalInputTokens = totalInputTokens;
+  if (totalOutputTokens > 0 || lane.totalOutputTokens !== undefined) merged.totalOutputTokens = totalOutputTokens;
+  if (totalCacheReadTokens > 0 || lane.totalCacheReadTokens !== undefined) merged.totalCacheReadTokens = totalCacheReadTokens;
+  if (totalCacheWriteTokens > 0 || lane.totalCacheWriteTokens !== undefined) merged.totalCacheWriteTokens = totalCacheWriteTokens;
   return merged;
 }

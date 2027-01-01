@@ -66,8 +66,36 @@ test("the Task View renders minimal header, Task Decisions, Agent Loop, step-lin
   await expect(contextPopover).toContainText("Tool outputs");
   await expect(contextPopover).toContainText("Conversation");
   await expect(contextPopover).not.toContainText("Files & outputs");
+  // The popover labels the attempt's spend as processed tokens and draws the split its session reported.
+  const stepTokens = screen.getByTestId("factory-al-token-breakdown");
+  await expect(stepTokens).toContainText("101K processed · 91% cached");
+  await expect(stepTokens).toContainText("Fresh input");
+  await expect(stepTokens).toContainText("5K");
+  await expect(stepTokens).toContainText("Cache read");
+  await expect(stepTokens).toContainText("92K");
+  await expect(stepTokens).toContainText("Output");
+  await expect(stepTokens).toContainText("2.5K");
+  await expect(stepTokens).toContainText("Cache write");
+  await expect(stepTokens).toContainText("1.5K");
   // The open popover is the visual proof the PR's evidence artifact carries.
   await app.screenshot("factory-al-context-popover");
+
+  // The header total reads processed tokens, and its cost popover splits the lane's processed total the same way.
+  await expect(loop).toContainText("225K processed");
+  const totalCost = loop.getByTestId("factory-al-total-cost");
+  await totalCost.hover();
+  const laneTokens = screen.getByTestId("factory-al-total-token-breakdown");
+  await expect(laneTokens).toBeVisible();
+  await expect(laneTokens).toContainText("225K processed · 89% cached");
+  await expect(laneTokens).toContainText("Fresh input");
+  await expect(laneTokens).toContainText("13.5K");
+  await expect(laneTokens).toContainText("Cache read");
+  await expect(laneTokens).toContainText("201K");
+  await expect(laneTokens).toContainText("Output");
+  await expect(laneTokens).toContainText("7.5K");
+  await expect(laneTokens).toContainText("Cache write");
+  await expect(laneTokens).toContainText("3.5K");
+  await screen.getByTestId("factory-lane-detail").hover();
 
   // Selecting a transition opens its hand-off card: what passed, how often it was taken and the recorded reasons.
   await handOffs.first().tap();

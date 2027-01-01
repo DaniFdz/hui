@@ -29,7 +29,7 @@ test("the Task View and its stages show the lane's accumulated cost, and a close
   // The Agent Loop draws the same total and token count, and each stage step its attributed cost and tokens.
   const loop = screen.getByTestId("factory-agent-loop");
   await expect(loop.getByTestId("factory-al-total-cost")).toHaveText("$0.42 total");
-  await expect(loop).toContainText("225K tokens");
+  await expect(loop).toContainText("225K processed");
   const steps = loop.getByTestId("factory-al-step");
   await expect(steps).toHaveCount(6);
   await expect(steps.nth(0)).toContainText("$0.04");

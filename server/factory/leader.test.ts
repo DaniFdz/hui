@@ -17,6 +17,7 @@ import {
   laneSpecPath,
   loopBackLine,
   readStaffPlaybooks,
+  resolveNodeModel,
   resolveNodeRoute,
   resolveNodeSkill,
   stripFrontmatter,
@@ -55,6 +56,9 @@ test("the leader prompt states the delegation playbook, the four tools, the tier
   assert.match(LANE_LEADER_PROMPT, /a spent loop budget still raises its card/u);
   assert.match(LANE_LEADER_PROMPT, /never merge/u);
   // A leader that just committed a verdict is told its next brief arrives as its next user message.
+  assert.match(LANE_LEADER_PROMPT, /the route or model the node runs on/u);
+  assert.match(LANE_LEADER_PROMPT, /on the node's route or model/u);
+  assert.match(LANE_LEADER_PROMPT, /`sessions_spawn`'s `model` argument/u);
   assert.match(LANE_LEADER_PROMPT, /next node's brief arrives as your next user message/u);
   assert.match(LANE_LEADER_PROMPT, /end your turn/u);
 });
@@ -162,6 +166,28 @@ test("the node route takes the operator's per-node override, then the stage's ro
   assert.equal(resolveNodeRoute({ id: "calc" }, { calc: "worker" }), "worker");
   // Only an own override counts: a node id that names a prototype property gets no override.
   assert.equal(resolveNodeRoute({ id: "toString", route: "worker" }, {}), "worker");
+});
+
+test("the node model is the stage's pinned `model:`, unless the operator's per-node override applies", () => {
+  assert.equal(resolveNodeModel({ id: "verify", model: "p/m" }, {}), "p/m", "a pinned model names the node's model");
+  assert.equal(resolveNodeModel({ id: "verify", model: "p/m" }, { verify: "reviewer" }), undefined, "an override names a route, which wins over the pinned model");
+  assert.equal(resolveNodeModel({ id: "verify", model: "p/m" }, { other: "reviewer" }), "p/m", "only an override of this node wins");
+  assert.equal(resolveNodeModel({ id: "verify", route: "verifier" }, {}), undefined, "a route-only stage pins no model");
+  assert.equal(resolveNodeModel({ id: "verify", model: "  " }, {}), undefined, "a blank model names nothing");
+  assert.equal(resolveNodeModel({ id: "toString", model: "p/m" }, {}), "p/m", "an inherited prototype key is no override");
+});
+
+test("composeNodeBrief prints a `Model:` line in place of the route line when the stage pins a model", () => {
+  const brief = composeNodeBrief({
+    lane: { id: "lane-1", title: "Fix the form", repoDir: "/repo", cwd: "/worktrees/lane-1", specPath: "/spec.md" },
+    stage: { id: "implement", skill: "factory-implement", model: "p/m" },
+    attempt: { number: 1, outputDir: attemptOutputDir("/factory", "lane-1", "implement", 1) },
+    skill: { text: "Body.", path: "/skill.md" },
+    reads: [],
+    model: "p/m",
+  });
+  assert.match(brief, /^Model: p\/m — spawn this node with `sessions_spawn` and pass `model: "p\/m"`/mu);
+  assert.equal(brief.includes("Route:"), false, "a model-pinned brief carries no route line at all");
 });
 
 test("composeNodeBrief carries the skill body, spec path, reads, checkout, attempt dir, route and an optional loop-back line", () => {
@@ -447,6 +473,27 @@ test("composeLeaderBrief tells the leader to delegate the attempt and carries th
   assert.match(unrouted, /Omit the `route` argument so the subagent inherits your own model\./u);
   assert.equal(unrouted.includes('`route: "'), false, "no route is invented when the pipeline names none");
   assert.ok(unrouted.includes(unroutedBrief), "the unrouted brief travels verbatim too");
+
+  // A stage pinned to a raw model: the leader spawns it on `model`, not a route, and the address line names that line.
+  const pinnedBrief = composeNodeBrief({
+    lane: { id: "lane-1", title: "Fix the form", repoDir: "/repo", cwd: "/worktrees/lane-1", specPath: "/spec.md" },
+    stage: { id: "implement", skill: "factory-implement", model: "p/m" },
+    attempt: { number: 3, outputDir: attemptOutputDir("/factory", "lane-1", "implement", 3) },
+    skill: { text: "Body.", path: "/skill.md" },
+    reads: [],
+    model: "p/m",
+  });
+  const pinned = composeLeaderBrief({
+    lane: { id: "lane-1", title: "Fix the form" },
+    stage: { id: "implement", skill: "factory-implement" },
+    attempt: 3,
+    brief: pinnedBrief,
+    model: "p/m",
+  });
+  assert.match(pinned, /Run it on `model: "p\/m"`\./u);
+  assert.equal(pinned.includes('`route: "'), false, "no route is passed for a model-pinned stage");
+  assert.match(pinned, /its `Model:` line is your instruction, not the subagent's/u);
+  assert.ok(pinned.includes(pinnedBrief), "the pinned brief travels verbatim too");
 });
 
 test("composeLeaderBrief hands a verify attempt to the lane's worker instead of spawning a fresh subagent", () => {

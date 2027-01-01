@@ -36,7 +36,7 @@ import { readStaffPack } from "./staff/pack.ts";
 import { ensureStaff, recordChief, type StaffDeps } from "./staff/service.ts";
 import { LEAD_PROMPT } from "./sessions/lead.ts";
 import { chiefCeilingRefusal } from "./sessions/chief-ceiling.ts";
-import { leadRouting } from "./sessions/session-route.ts";
+import { leadRouting, resolveSubagentRoute } from "./sessions/session-route.ts";
 import { botTagPrefix, type BotView } from "./bots-format.ts";
 import { PullRequestStatuses } from "./integrations/pull-requests.ts";
 
@@ -52,7 +52,7 @@ import { MacPower } from "./power.ts";
 import { createHostMetrics, sampleInBackground } from "./host-metrics.ts";
 import type { BrowserStatus } from "./api/browser.ts";
 import { ProviderService } from "./pi/providers.ts";
-import { invalidateModelCatalog } from "./pi/config.ts";
+import { invalidateModelCatalog, readAvailableModels } from "./pi/config.ts";
 import { PiMutationService } from "./pi/mutations.ts";
 import { WorktreeService } from "./git/worktree-inventory.ts";
 import { SessionBusyError, liveSessions } from "./sessions/live-sessions.ts";
@@ -1207,10 +1207,16 @@ async function gradeArenaCandidate(input: ArenaCandidateBrief, reply: string): P
  */
 async function runArenaCandidate(input: ArenaCandidateBrief): Promise<ArenaCandidateReport> {
   const lane = (await factoryStore.read()).lanes.find((each) => each.id === input.laneId);
+  // The candidate runs on the model its stage assigned it, with the thinking level the route pins; a candidate the
+  // pipeline named no model for starts on the gateway's primary model.
+  const candidateModel = input.candidate.model?.trim() || undefined;
+  const candidateThinking = input.candidate.thinking?.trim() || undefined;
   const record = await createSession({
     cwd: input.candidate.cwd,
     title: `Arena ${input.laneId} ${input.candidate.id}`,
     ...(lane?.group ? { group: lane.group } : {}),
+    ...(candidateModel !== undefined ? { model: candidateModel } : {}),
+    ...(candidateThinking !== undefined ? { thinking: candidateThinking } : {}),
   }, liveSessions, updateRegistry);
   if (lane?.leaderSessionId !== undefined) {
     await updateRegistry((records) => records.map((current) => current.id === record.id ? { ...current, parentId: lane.leaderSessionId } : current));
@@ -1226,13 +1232,23 @@ async function runArenaCandidate(input: ArenaCandidateBrief): Promise<ArenaCandi
   return gradeArenaCandidate(input, reply);
 }
 
-/** The gateway's Arena: real candidate checkouts cut off the lane's HEAD, the real store recording its comparison. */
+/** The gateway's Arena: real candidate checkouts cut off the lane's HEAD, the real store recording its comparison,
+ * each candidate on the model its stage's `routes` or `route`/`model` assigns it from the operator's Settings. */
 const factoryArena = createFactoryArena({
   readLane: async (laneId) => (await factoryStore.read()).lanes.find((each) => each.id === laneId),
   worktrees: factoryWorktrees,
   git: factoryArenaGit,
   runCandidate: runArenaCandidate,
   recordArtifact: (input) => factoryStore.recordArtifact(input),
+  models: {
+    nodeRoutes: async () => (await readHuiSettings()).factory.nodeRoutes,
+    route: async (name) => {
+      const picked = resolveSubagentRoute((await readHuiSettings()).models.routes, name);
+      const model = picked.model?.trim() ?? "";
+      const thinking = picked.thinking?.trim() ?? "";
+      return { ...(model !== "" ? { model } : {}), ...(thinking !== "" ? { thinking } : {}) };
+    },
+  },
 });
 
 // A Factory artifact a lane records is mirrored into its Lane Leader conversation's ArtifactStore, so the
@@ -1276,6 +1292,7 @@ export const factoryEngine: FactoryEngine = createFactoryEngine({
   worktrees: factoryWorktrees,
   workerStats: readFactoryWorkerStats,
   run: runPiUtilityPrompt,
+  availableModels: readAvailableModels,
   arena: factoryArena,
   worktreeInventory: async () => (await worktreeService.inventory(await readRegistry())).worktrees,
   shepherd: factoryShepherd,

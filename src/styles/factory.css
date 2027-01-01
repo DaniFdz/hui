@@ -3799,6 +3799,27 @@
   border-top: 1px solid var(--border);
   font-weight: 680;
 }
+.factory-al__cost-tokens {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.factory-al__cost-tokens-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.factory-al__cost-tokens-head strong {
+  color: var(--text-strong);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
 
 .factory-al__row {
   gap: 0;
@@ -4229,6 +4250,39 @@
   color: var(--text-strong);
   font-variant-numeric: tabular-nums;
 }
+.factory-cw__tokens {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 7px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  font-size: 11.5px;
+}
+.factory-cw__tokens-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+}
+.factory-cw__tokens-head strong {
+  color: var(--text-strong);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.factory-cw__tokens-dl {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.factory-cw__tokens-dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.factory-cw__tokens-dl dt { color: var(--muted); }
+.factory-cw__tokens-dl dd { margin: 0; color: var(--text-strong); font-variant-numeric: tabular-nums; }
 
 /* A lane whose ledger still reads `running` while the gateway reports nothing working in its session tree draws no
  * motion: the stage it is at stays marked at rest, without the breathing card, the pulsing dot, the sweeping progress

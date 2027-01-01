@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, test } from "vitest";
 import { FactoryStore } from "./store.ts";
+import type { FactoryMemorySink } from "./store.ts";
 import {
   FactoryWorktreeRiskError,
   chooseLaneBaseRef,
@@ -34,7 +35,7 @@ import {
   type FactoryFollowupPort,
 } from "./engine.ts";
 import { attemptOutputDir, composeNodeBrief, laneSpecPath } from "./leader.ts";
-import { appendMemoryNotes } from "./memory.ts";
+import { appendMemoryNotes, readProjectMemory } from "./memory.ts";
 import { defaultPipeline } from "./pipelines.ts";
 import { onPullRequestMerged } from "./shepherd.ts";
 import type { FactoryGitHubPort, FactoryGitHubActionResult } from "./github-actions.ts";
@@ -81,6 +82,11 @@ type SetupOptions = {
   stageMedia?: (root: string, paths: readonly string[]) => Promise<PresentedMedia[]>;
   /** What the fake worktree port reports for the base fetch a lane's creation made. */
   baseFetch?: FactoryLaneBaseFetch;
+  /** What the fake PI model catalog holds for a launch check of a stage that pins a `model:`; a harness without one
+   * answers an empty catalog, which blocks nothing. */
+  availableModels?: readonly string[];
+  /** The store's memory sink: the real `appendMemoryNotes` unless a test injects its own, and none without it. */
+  memory?: FactoryMemorySink;
 };
 
 let harnesses = 0;
@@ -97,7 +103,12 @@ async function setup(options: SetupOptions = {}) {
   const now = () => new Date(clock);
   let seq = 0;
   const uuid = () => `id-${(seq += 1)}`;
-  const store = new FactoryStore({ file: join(dir, "factory.json"), now, uuid });
+  const store = new FactoryStore({
+    file: join(dir, "factory.json"),
+    now,
+    uuid,
+    ...(options.memory !== undefined ? { memory: options.memory } : {}),
+  });
 
   const prompts: Array<{ sessionId: string; text: string; delivery: FactorySessionDelivery }> = [];
   const archived: string[] = [];
@@ -295,6 +306,8 @@ async function setup(options: SetupOptions = {}) {
 
   const followupCollections: string[] = [];
   let followupError: Error | undefined;
+  /** How many times the launch check read the fake PI model catalog. */
+  let modelCatalogReads = 0;
   const followupPort: FactoryFollowupPort = {
     collect: async (laneId) => {
       followupCollections.push(laneId);
@@ -317,6 +330,10 @@ async function setup(options: SetupOptions = {}) {
       return { text: `SKILL BODY ${skill}`, path: `/skills/${skill}/SKILL.md` };
     },
     readSessionGroups: async () => options.groups ?? [],
+    availableModels: async () => {
+      modelCatalogReads += 1;
+      return options.availableModels ?? [];
+    },
     ...(options.arena !== undefined ? { arena: options.arena } : { arena: arenaPort }),
     ...(options.worktreeInventory !== undefined ? { worktreeInventory: options.worktreeInventory } : {}),
     ...(options.shepherd !== undefined ? { shepherd: options.shepherd } : { shepherd: shepherdPort }),
@@ -360,6 +377,7 @@ async function setup(options: SetupOptions = {}) {
     engine, store, dir, factoryDir, repoDir, worktreesDir, sessions, git, worktrees, timers, intervals, cleared,
     arenaCalls, arenaResult, shepherdCalls, shepherdResult, shepherdPort, shepherdWatcherCalls, shepherdWatcherResult, githubCalls, githubResult, githubPort, settings, skillCalls, prompts, commits, removed, rolledBack,
     followupCollections, now, advanceClock, writePipeline, writeWorkers, setSkills, setFollowupError,
+    modelCatalogReads: () => modelCatalogReads,
   };
 }
 
@@ -1840,6 +1858,117 @@ test("each attempt records the model it ran on, from its route, else the leader 
   assert.equal(primaryRun.model, "p/primary", "with no leader model the gateway's primary model is recorded");
 });
 
+test("a stage pinned to a `model:` runs its node on that model, records it and tells the leader to pass it as `model`", async () => {
+  const h = await setup({ availableModels: ["p/pinned", "p/other"] });
+  await h.writePipeline("pinned-model", [
+    "name: pinned-model",
+    "worktree: false",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "    model: p/pinned",
+    "",
+  ].join("\n"));
+  const lane = await startLane(h, { pipeline: "pinned-model", group: "default" });
+  const delivered = h.prompts[h.prompts.length - 1]!;
+  assert.match(delivered.text, /Model: p\/pinned/u, "the node brief prints the pinned model in place of a route");
+  assert.equal(delivered.text.includes("Route: none named"), false, "no route line when the stage pins a model");
+  assert.match(delivered.text, /Run it on `model: "p\/pinned"`\./u, "the leader wrapper spawns the node on that model");
+  const run = (await h.store.read()).lanes.find((each) => each.id === lane.id)!.stageRuns[0]!;
+  assert.equal(run.route, undefined, "a model-pinned stage records no route");
+  assert.equal(run.model, "p/pinned", "the attempt records the model the pipeline pins it to");
+  assert.equal(h.modelCatalogReads(), 1, "the launch check read the catalog once for the pinned stage");
+});
+
+test("the operator's per-node override still wins over a stage pinned to a model", async () => {
+  const h = await setup({
+    settings: normalizeSettings({
+      models: { routes: [{ name: "reviewer", model: "p/reviewer" }] },
+      labs: { factory: true },
+      factory: { nodeRoutes: { implement: "reviewer" } },
+    }),
+    availableModels: ["p/pinned", "p/reviewer"],
+  });
+  await h.writePipeline("pinned-overridden", [
+    "name: pinned-overridden",
+    "worktree: false",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "    model: p/pinned",
+    "",
+  ].join("\n"));
+  const lane = await startLane(h, { pipeline: "pinned-overridden", group: "default" });
+  const delivered = h.prompts[h.prompts.length - 1]!;
+  assert.match(delivered.text, /Run it on `route: "reviewer"`\./u, "the Settings override wins over the stage's model");
+  assert.equal(delivered.text.includes('`model: "p/pinned"`'), false, "the pinned model does not leak past the override");
+  assert.match(delivered.text, /Route: reviewer/u);
+  const run = (await h.store.read()).lanes.find((each) => each.id === lane.id)!.stageRuns[0]!;
+  assert.equal(run.route, "reviewer");
+  assert.equal(run.model, "p/reviewer");
+});
+
+test("a stage pinned to a model the catalog does not hold is refused before any lane, worktree or leader exists", async () => {
+  const h = await setup({ availableModels: ["p/known"] });
+  const file = join(h.repoDir, ".hui", "factory.yaml");
+  await mkdir(join(h.repoDir, ".hui"), { recursive: true });
+  await writeFile(file, [
+    "name: default-sdlc",
+    "worktree: false",
+    "stages:",
+    "  - id: a",
+    "    skill: factory-implement",
+    "    model: p/ghost",
+    "",
+  ].join("\n"));
+  await assert.rejects(
+    () => h.engine.startLane({ title: "Ghost model", prompt: "Do it.", cwd: h.repoDir, group: "default", worktree: true }),
+    (error: unknown) => {
+      assert.ok(error instanceof PipelineValidationError);
+      assert.equal(error.name, "PipelineValidationError");
+      assert.ok(error.message.includes(file), `the refusal names the pipeline file: ${error.message}`);
+      assert.match(error.message, /stages\[0\]\.model names unknown model "p\/ghost" for stage "a"/u);
+      return true;
+    },
+  );
+  const state = await h.store.read();
+  assert.equal(state.lanes.length, 0, "no lane is recorded");
+  assert.equal(h.worktrees.created.length, 0, "no worktree is cut");
+  assert.equal(h.sessions.createLeaderCalls.length, 0, "no leader conversation opens");
+  assert.equal(h.prompts.length, 0, "nothing is delivered");
+});
+
+test("an empty catalog never blocks a pinned model, and a pipeline with no pinned model never reads the catalog", async () => {
+  const unavailable = await setup();
+  await unavailable.writePipeline("any-model", [
+    "name: any-model",
+    "worktree: false",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "    model: p/anything",
+    "",
+  ].join("\n"));
+  const pinned = await startLane(unavailable, { pipeline: "any-model", group: "default" });
+  assert.equal(pinned.status, "running", "an unavailable catalog is not a reason to refuse a lane");
+  assert.equal((await unavailable.store.read()).lanes[0]!.stageRuns[0]!.model, "p/anything");
+  assert.equal(unavailable.modelCatalogReads(), 1);
+
+  const plain = await setup({ availableModels: ["p/known"] });
+  await plain.writePipeline("routed-only", [
+    "name: routed-only",
+    "worktree: false",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "    route: worker",
+    "",
+  ].join("\n"));
+  const routed = await startLane(plain, { pipeline: "routed-only", group: "default" });
+  assert.equal(routed.status, "running");
+  assert.equal(plain.modelCatalogReads(), 0, "a pipeline that names no model never probes the PI catalog");
+});
+
 test("a lane with no worktree of its own skips the commit when it advances", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: false });
@@ -1908,6 +2037,73 @@ test("loopBack counts the arc, records the verdict and prompts the target brief 
   // The loop pipeline names no route, so the wrapper tells the leader to omit `route` rather than invent one.
   assert.match(prompt.text, /Omit the `route` argument so the subagent inherits your own model\./u);
   assert.equal(prompt.text.includes('`route: "'), false, "the wrapper names no route for a stage the pipeline left unrouted");
+});
+
+test("a loop-back remembers the failed attempt's memory_notes, and a missing or malformed state.yaml still takes the arc", async () => {
+  // The harness builds its store without a sink unless a test asks for one; this one asks for the real memory writer.
+  let memoryDir = "";
+  const h = await setup({
+    memory: async (accepted) => {
+      await appendMemoryNotes({ dir: memoryDir, repo: accepted.repoDir, notes: accepted.notes });
+    },
+  });
+  memoryDir = join(h.factoryDir, "memory");
+  await h.writePipeline("loop", [
+    "name: loop",
+    "worktree: false",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "  - id: verify",
+    "    skill: factory-verify",
+    "    loop_to: implement",
+    "    max_retries: 2",
+    "",
+  ].join("\n"));
+
+  // A failed verify attempt whose state.yaml carries a note: the arc is taken and the note reaches repository memory.
+  const noted = await startLane(h, { pipeline: "loop", group: "default" });
+  await h.store.completeStage({ laneId: noted.id, stageId: "implement", outcome: "passed" });
+  await writeManifest(h, noted, "verify", 1, [
+    "node: verify",
+    "attempt: 1",
+    "status: failed",
+    "summary: The login test failed.",
+    "memory_notes:",
+    "  - The login test needs a fixture user.",
+    "",
+  ].join("\n"));
+  const taken = await h.engine.loopBack(leaderOf(noted), { lane: noted.id, stage: "verify", reason: "login.test.ts failed" });
+  assert.equal(taken.ok, true);
+  assert.equal(taken.to, "implement");
+  const remembered = await readProjectMemory({ dir: memoryDir, repo: h.repoDir });
+  assert.match(remembered.text, /- \[[0-9a-f]{8}\] The login test needs a fixture user\./u, "the failed attempt's note reached repository memory");
+
+  // A malformed state.yaml from the failed node cannot strand the lane: the arc is taken and nothing is remembered.
+  const malformed = await startLane(h, { pipeline: "loop", group: "default" });
+  await h.store.completeStage({ laneId: malformed.id, stageId: "implement", outcome: "passed" });
+  await writeManifest(h, malformed, "verify", 1, [
+    "node: verify",
+    "attempt: 1",
+    "status: failed",
+    "summary: failed: the login test threw",
+    "memory_notes:",
+    "  - A note from a manifest nobody can read.",
+    "",
+  ].join("\n"));
+  const broken = await h.engine.loopBack(leaderOf(malformed), { lane: malformed.id, stage: "verify", reason: "login.test.ts failed" });
+  assert.equal(broken.ok, true, "a malformed manifest still takes the arc");
+  assert.equal(broken.to, "implement");
+
+  // A missing state.yaml passes no notes and takes the arc too.
+  const absent = await startLane(h, { pipeline: "loop", group: "default" });
+  await h.store.completeStage({ laneId: absent.id, stageId: "implement", outcome: "passed" });
+  const noManifest = await h.engine.loopBack(leaderOf(absent), { lane: absent.id, stage: "verify", reason: "login.test.ts failed" });
+  assert.equal(noManifest.ok, true, "a missing manifest still takes the arc");
+  assert.equal(noManifest.to, "implement");
+
+  const after = await readProjectMemory({ dir: memoryDir, repo: h.repoDir });
+  assert.equal(after.text, remembered.text, "a malformed or missing manifest remembered nothing");
 });
 
 test("the built-in plan stage loops back to itself with its failure reason in the fresh attempt's brief", async () => {
