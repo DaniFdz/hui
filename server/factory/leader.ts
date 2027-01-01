@@ -184,7 +184,8 @@ export function earlierAttemptLine(each: FactoryBriefEarlierAttempt): string {
 /** The line under the operator's answer that hands the lane its GitHub step: the operator approved a merge or a
  * marked-ready pull request, the gateway wrote nothing to GitHub, and the lane's agent performs it with the
  * repository's own documented procedure — reporting what it did and what GitHub answered — with what GitHub reports
- * for the pull request now. */
+ * for the pull request now. A pull request GitHub already reports merged has nothing left to do; one it reports
+ * closed cannot be merged at all, so the line says so instead of handing the step over. */
 export function decisionActionLine(action: FactoryBriefDecisionAction): string {
   const pullRequest = action.pullRequest ?? action.prUrl ?? "the lane's pull request";
   const step = action.action === "merge"
@@ -195,7 +196,15 @@ export function decisionActionLine(action: FactoryBriefDecisionAction): string {
     : action.merged === true
       ? ` GitHub already reports it ${action.state ?? "MERGED"}.`
       : ` GitHub reports it ${action.state ?? "OPEN"}${action.draft === true ? " (still a draft)" : ""}.`;
-  return `GitHub step: the operator approved ${step}. The gateway wrote nothing to GitHub: perform it yourself (or through this lane's shepherd node) with this repository's own documented procedure — read its AGENTS.md, CONTRIBUTING.md or a repo-provided skill for the merge method, required checks, branch protection or merge queue it requires — after checking the head commit and the required checks, then report what you ran and what GitHub answered.${observed}`;
+  if (action.ok && action.merged !== true && action.state === "CLOSED") {
+    return `GitHub step: the operator approved ${step}. Nothing to perform: GitHub reports the pull request CLOSED, so there is nothing to ${action.action === "merge" ? "merge" : "mark ready"} — reopen it or ask the operator through the Leader instead of running anything on it.`;
+  }
+  // An approved merge of a pull request GitHub still reports a draft has to flip it first, and a node that reads only
+  // "never flip a draft" would refuse the one prerequisite of the step it was handed.
+  const draftStep = action.action === "merge" && action.ok && action.merged !== true && action.draft === true
+    ? " Marking the draft ready for review is part of the approved merge."
+    : "";
+  return `GitHub step: the operator approved ${step}. The gateway wrote nothing to GitHub: perform it yourself (or through this lane's shepherd node) with this repository's own documented procedure — read its AGENTS.md, CONTRIBUTING.md or a repo-provided skill for the merge method, required checks, branch protection or merge queue it requires — after checking the head commit and the required checks, then report what you ran and what GitHub answered.${draftStep}${observed}`;
 }
 
 /**

@@ -2552,7 +2552,9 @@ already reports `MERGED` settles the lane at once through the same guarded merge
 runs, sending no stage brief: the answer also carries `delivery` with `delivered: false`, whose `error` — and a lane
 note — say whether the gateway closed the lane and removed its checkout, or that the lane stayed open on the `Merged
 lane worktree has work to lose` card with the reason, while a pull request the lane's agent merged closes its lane
-when its shepherd watcher reports the merge. A resend of an already-recorded answer reads and hands over nothing
+when its shepherd watcher reports the merge. A read that reports `CLOSED` hands nothing over — the answer,
+the lane note and the brief say there is nothing to merge or mark ready, and the lane stays open. A resend of an
+already-recorded answer reads and hands over nothing
 twice.
 
 ### `GET /__hui/factory/pipelines`

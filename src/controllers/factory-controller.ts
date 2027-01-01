@@ -533,13 +533,19 @@ export class FactoryController implements ReactiveController {
   /**
    * Says in the page's one action message what an answered card's GitHub step is now: the operator approved merging
    * or marking the pull request ready, the lane's agent performs it with the repository's own procedure (the gateway
-   * writes nothing to GitHub), and GitHub reports this state, or could not be read. A failed read is the operator's
-   * alert, because the answer is recorded and the lane still has the step.
+   * writes nothing to GitHub), and GitHub reports this state, or could not be read. A pull request GitHub reports
+   * closed has nothing left to perform, so the notice says that instead. A failed read is the operator's alert,
+   * because the answer is recorded and the lane still has the step.
    */
   #noteAnswerAction(action: FactoryDecisionActionOutcome): void {
     const pull = action.pullRequest ?? "the pull request";
     const phrase = action.action === "merge" ? "merging" : "marking ready for review";
     if (action.ok) {
+      if (action.merged !== true && action.state === "CLOSED") {
+        const step = action.action === "merge" ? "merge" : "mark ready";
+        this.actionNotice = `Approved ${phrase} ${pull}, but GitHub reports it CLOSED: there is nothing to ${step}. Reopen it or ask through the Leader.`;
+        return;
+      }
       const observed = action.merged === true
         ? `GitHub already reports it ${action.state ?? "MERGED"}.`
         : `GitHub reports it ${action.state ?? "OPEN"}${action.draft === true ? " (still a draft)" : ""}.`;

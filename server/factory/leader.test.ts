@@ -377,6 +377,10 @@ test("composeNodeBrief hands the lane the approved GitHub step under the operato
   assert.ok(merge.includes("read its AGENTS.md, CONTRIBUTING.md or a repo-provided skill"), "the repository's own procedure is what the lane reads");
   assert.ok(merge.includes("after checking the head commit and the required checks, then report what you ran and what GitHub answered."));
   assert.ok(merge.includes("GitHub reports it OPEN (still a draft)."), "a remaining draft is named");
+  assert.ok(
+    merge.includes("Marking the draft ready for review is part of the approved merge."),
+    "the flip a draft needs is part of the step the operator approved",
+  );
   assert.equal(merge.includes("the gateway marked"), false, "no brief says the gateway wrote to GitHub");
 
   const unnamed = decisionBrief({ action: "merge", ok: true, merged: false });
@@ -390,6 +394,20 @@ test("composeNodeBrief hands the lane the approved GitHub step under the operato
 
   const alreadyMerged = decisionBrief({ action: "merge", ok: true, pullRequest: "acme/widgets#42", state: "MERGED", draft: false, merged: true });
   assert.ok(alreadyMerged.includes("GitHub already reports it MERGED."));
+});
+
+test("composeNodeBrief hands no GitHub step over when the read finds the pull request closed", () => {
+  const closed = decisionBrief({ action: "merge", ok: true, pullRequest: "acme/widgets#42", state: "CLOSED", draft: false, merged: false });
+  assert.ok(closed.includes("the operator approved merging acme/widgets#42."));
+  assert.ok(
+    closed.includes("Nothing to perform: GitHub reports the pull request CLOSED, so there is nothing to merge — reopen it or ask the operator through the Leader instead of running anything on it."),
+  );
+  assert.equal(closed.includes("perform it yourself"), false, "a closed pull request is never handed to the lane's agent to merge");
+  const readyClosed = decisionBrief({ action: "mark-ready", ok: true, pullRequest: "acme/widgets#42", state: "CLOSED", draft: false, merged: false });
+  assert.ok(
+    readyClosed.includes("there is nothing to mark ready — reopen it or ask the operator through the Leader"),
+    "a closed pull request cannot be marked ready either",
+  );
 });
 
 test("composeNodeBrief reports a GitHub read that failed with the error's own words verbatim", () => {

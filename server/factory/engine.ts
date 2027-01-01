@@ -3625,7 +3625,8 @@ export class FactoryEngine {
   }
 
   /** The lane note for one answered card's GitHub step: the approval the lane's agent performs, what GitHub reports
-   * for the pull request, and the guarded merged settle when that read was `MERGED`. */
+   * for the pull request, and the guarded merged settle when that read was `MERGED`. A read that reports the pull
+   * request `CLOSED` hands nothing over: a closed pull request cannot be merged or marked ready. */
   #decisionActionNote(
     decisionId: string,
     optionId: string | undefined,
@@ -3636,16 +3637,21 @@ export class FactoryEngine {
     const step = action === "merge" ? "merge" : "mark-ready";
     const phrase = action === "merge" ? "merging" : "marking ready for review";
     const what = outcome.pullRequest !== undefined ? `${outcome.pullRequest}` : "the lane's pull request";
+    const closed = outcome.ok && outcome.merged !== true && outcome.state === "CLOSED";
     const label = !outcome.ok
       ? `GitHub step handed to the lane: ${step} (GitHub could not be read)`
       : outcome.merged === true
         ? `Approved ${phrase} ${what} — GitHub reports it merged`
-        : `Approved ${phrase} ${what}`;
+        : closed
+          ? `Approved ${phrase} ${what} — GitHub reports it closed`
+          : `Approved ${phrase} ${what}`;
     const content = !outcome.ok
       ? `The operator answered card ${decisionId} with "${optionId ?? ""}", approving the ${step === "merge" ? "merge" : "mark-ready"} of ${outcome.prUrl ?? what}; the lane's agent performs it with the repository's own procedure. GitHub could not be read back: ${outcome.error ?? "unknown error"}.`
       : outcome.merged === true
         ? `The operator answered card ${decisionId} with "${optionId ?? ""}", approving the ${phrase} of ${what}; GitHub reports it ${outcome.state ?? "MERGED"} already, so the lane's agent has nothing to merge. ${merged !== undefined ? mergedSettlementSentence(merged) : "The gateway settled the lane."}`
-        : `The operator answered card ${decisionId} with "${optionId ?? ""}", approving the ${phrase} of ${what}; the lane's agent performs it with the repository's own procedure. GitHub reports it ${outcome.state ?? "OPEN"}${outcome.draft === true ? " (still a draft)" : ""}.`;
+        : closed
+          ? `The operator answered card ${decisionId} with "${optionId ?? ""}", approving the ${phrase} of ${what}; GitHub reports the pull request CLOSED, so there is nothing to ${step === "merge" ? "merge" : "mark ready"} — reopen it or ask the operator through the Leader.`
+          : `The operator answered card ${decisionId} with "${optionId ?? ""}", approving the ${phrase} of ${what}; the lane's agent performs it with the repository's own procedure. GitHub reports it ${outcome.state ?? "OPEN"}${outcome.draft === true ? " (still a draft)" : ""}.`;
     return { label, content };
   }
 

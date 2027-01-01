@@ -149,11 +149,12 @@ Everything that reads as a decision:
   follow the procedure it documents (`gh pr merge <number> --squash` or
   `--merge` or `--rebase`, a merge queue such as bors, a release branch), after
   checking the head commit and the required checks are the ones that should
-  merge. Never flip the draft to move things along, and never invent a procedure
-  the repository does not document: ask the operator through the Leader instead.
-  Report what you ran and what GitHub answered, read the pull request back with
-  `gh pr view` and treat only `MERGED` as merged; the lane closes when its
-  watcher reports the merge.
+  merge. Never flip the draft except as part of a merge the operator approved —
+  marking it ready for review is then part of the step — and never invent a
+  procedure the repository does not document: ask the operator through the Leader
+  instead. Report what you ran and what GitHub answered, read the pull request
+  back with `gh pr view` and treat only `MERGED` as merged; the lane closes when
+  its watcher reports the merge.
 - pushback on a design the operator asked for;
 - a failure that repeated past the Leader's judgment, a history rewrite someone
   else's review depends on, or anything only a person can supply.

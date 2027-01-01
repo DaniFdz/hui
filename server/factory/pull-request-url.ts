@@ -8,7 +8,8 @@
  */
 const GITHUB_PR_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[0-9]+$/u;
 
-/** Whether a string is an https GitHub pull request URL: the only pull request a Factory watcher or write accepts. */
+/** Whether a string is an https GitHub pull request URL: the only pull request a Factory watcher or an answered
+ * card's read accepts. */
 export function isPullRequestUrl(url: string): boolean {
   return GITHUB_PR_URL.test(url.trim());
 }

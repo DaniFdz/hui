@@ -4413,6 +4413,37 @@ test("a merge card whose pull request GitHub already reports merged settles thro
   assert.doesNotMatch(notes[0]!.content ?? "", /shepherd watcher/u);
 });
 
+test("a merge card whose pull request GitHub reports closed hands nothing to the lane and keeps it open", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  const card = await raisePullRequestCard(h, lane, "merge");
+  h.githubResult.value = { ok: true, state: "CLOSED", draft: false, merged: false };
+  const promptsBefore = h.prompts.length;
+
+  const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
+  assert.deepEqual(h.githubCalls, [{ prUrl: PR_URL }], "the gateway only reads the pull request");
+  assert.equal(answered.action?.ok, true);
+  assert.equal(answered.action?.state, "CLOSED");
+  assert.equal(answered.lane.status, "running", "nothing was merged, so the lane stays open");
+  assert.equal(h.prompts.length, promptsBefore + 1, "the leader is briefed on the answered card");
+  const prompt = h.prompts[h.prompts.length - 1]!.text;
+  assert.ok(
+    prompt.includes("Nothing to perform: GitHub reports the pull request CLOSED, so there is nothing to merge — reopen it or ask the operator through the Leader instead of running anything on it."),
+    "a closed pull request is never handed over as a step to perform",
+  );
+  assert.equal(prompt.includes("perform it yourself"), false, "no instruction to merge a closed pull request");
+  const state = await h.store.read();
+  const note = state.artifacts.find((each) => each.kind === "note" && each.label === "Approved merging acme/widgets#42 — GitHub reports it closed");
+  assert.ok(note, "the lane note says what GitHub reported");
+  assert.match(note!.content ?? "", /GitHub reports the pull request CLOSED, so there is nothing to merge/u);
+  assert.equal(
+    state.artifacts.filter((each) => each.kind === "note" && each.label === "Approved merging acme/widgets#42 — GitHub reports it closed").length,
+    1,
+    "one note per answer",
+  );
+});
+
 test("a merged cleanup the dirty guard refuses keeps the lane open on its cleanup card and the note names it", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: undefined });

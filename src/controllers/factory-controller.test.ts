@@ -1878,6 +1878,28 @@ test("answering a card whose option named a GitHub step says in the action banne
   );
 });
 
+test("an answer whose read finds the pull request closed says there is nothing to perform instead of handing it over", async () => {
+  const h = harness();
+  const open = card("d1", "l1");
+  h.controller.refresh();
+  h.state.calls[0]!.resolve(snapshot(1, { lanes: [laneSummary("l1", { status: "waiting_decision" })], decisions: [open] }));
+  await flush();
+
+  const answered: FactoryDecision = { ...open, status: "answered", answer: { optionId: "approve-merge", answeredAt: NOW } };
+  const answer = h.controller.answerDecision("d1", { optionId: "approve-merge" });
+  h.answer.calls[0]!.resolve({
+    decision: answered,
+    lane: lane("l1", { status: "running" }),
+    action: { action: "merge", ok: true, prUrl: "https://github.com/acme/widgets/pull/42", pullRequest: "acme/widgets#42", state: "CLOSED", draft: false, merged: false },
+  });
+  await answer;
+  assert.equal(h.controller.actionError, "");
+  assert.equal(
+    h.controller.actionNotice,
+    "Approved merging acme/widgets#42, but GitHub reports it CLOSED: there is nothing to merge. Reopen it or ask through the Leader.",
+  );
+});
+
 test("an answer with no GitHub step leaves the action banner alone", async () => {
   const h = harness();
   const open = card("d1", "l1");
