@@ -561,7 +561,7 @@ export class HuiApp extends HuiElement {
   });
   /** The composer's microphone: local pi-speech dictation inserting into the composer this app renders. */
   private readonly dictation = new DictationController(this, {
-    open: () => openBrowserDictation(),
+    open: (options) => openBrowserDictation(options),
     insert: (text) => this.insertDictation(text),
     isCallRunning: () => this.callRunning(),
     onNeedsSetup: (message) => { this.showSpeechNotice(message, "voice"); },
@@ -1963,9 +1963,9 @@ export class HuiApp extends HuiElement {
 
   /** What the composers draw for the microphone. */
   private dictationProps(): NonNullable<HomeProps["dictation"]> {
-    const { phase, error, latched, enabled, reason } = this.dictation.state;
+    const { phase, error, latched, enabled, reason, preview } = this.dictation.state;
     return {
-      state: { phase, error, latched, enabled, reason },
+      state: { phase, error, latched, enabled, reason, preview },
       press: () => this.dictation.press(),
       release: () => this.dictation.release(),
       toggle: () => this.dictation.toggle(),

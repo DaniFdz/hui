@@ -6,7 +6,7 @@ export type VoiceError = { "error": string; "code"?: string; };
 
 export type VoiceInfo = { "id": string; "name": string; };
 
-export type VoiceListenRequest = { "silence"?: number; };
+export type VoiceListenRequest = { "silence"?: number; "interim"?: boolean; };
 
 export type VoiceListenTicket = { "path": string; };
 

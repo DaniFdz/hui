@@ -81,7 +81,9 @@ export function createVoiceRoutes(deps: { speech: SpeechService }) {
         if (typeof silence !== "number" || !(silence >= 0.3 && silence <= 2)) {
           throw new SpeechError("The pause before ending speech must be between 0.3 and 2 seconds.", 400, "input");
         }
-        const path = voiceListenTicket(silence);
+        const interim = body["interim"] ?? false;
+        if (typeof interim !== "boolean") throw new SpeechError("The interim flag must be true or false.", 400, "input");
+        const path = voiceListenTicket(silence, interim);
         if (!path) throw new SpeechError("Too many microphone connections are starting; try again.", 503, "busy");
         return reply(schemas.VoiceListenTicket, { path });
       }

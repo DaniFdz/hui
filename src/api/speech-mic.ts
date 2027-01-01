@@ -21,6 +21,8 @@ export type SpeechMicFrame = {
 
 export type SpeechMicOptions = {
   silence: number;
+  /** Ask the gateway for the room-backed stream with provisional `interim` events while speaking. */
+  interim?: boolean;
   onEvent(event: SpeechEvent): void;
   onFrame(frame: SpeechMicFrame): void;
   onClosed?(reason: string): void;
@@ -46,7 +48,7 @@ export class SpeechMic {
 
   async start(options: SpeechMicOptions): Promise<void> {
     // The gateway checks speech is ready before the browser asks for the microphone.
-    const path = await voiceListenTicket(options.silence);
+    const path = await voiceListenTicket(options.silence, options.interim === true);
     if (!navigator.mediaDevices?.getUserMedia) throw new Error(microphoneError(Object.assign(new Error("No mediaDevices"), { name: "SecurityError" })));
     const stream = await navigator.mediaDevices.getUserMedia({ audio: CONSTRAINTS, video: false });
     if (this.#closed) { for (const track of stream.getTracks()) track.stop(); return; }

@@ -19092,6 +19092,9 @@
       "properties": {
         "silence": {
           "type": "number"
+        },
+        "interim": {
+          "type": "boolean"
         }
       }
     },

@@ -36,6 +36,8 @@ export type VoiceSpeakRequest = Static<typeof VoiceSpeakRequest>;
 
 export const VoiceListenRequest = Type.Object({
   silence: Type.Optional(Type.Number()),
+  /** Ask the gateway for provisional `interim` text while the utterance is still being spoken. */
+  interim: Type.Optional(Type.Boolean()),
 }, { $id: "VoiceListenRequest" });
 export type VoiceListenRequest = Static<typeof VoiceListenRequest>;
 

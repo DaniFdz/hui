@@ -5461,8 +5461,11 @@ models, downloaded once (1.1 GB) into HUI's cache, and chose:
 
 - **One local stack.** `pi-speech` hears every microphone and speaks every live answer. Dictation is
   hold/toggle (Space or Enter toggles) and inserts its transcript at the caret when stopped, never
-  sends, has no duration cap, and streams pi-speech's final transcripts while recording (pauses do
-  not end it). The old PI-provider and `whisper-cpp` dictation paths are deleted, as are the
+  sends, has no duration cap, and collects pi-speech's final transcripts while recording (pauses do
+  not end it). The composer shows the finalized utterances plus pi-speech's provisional interim words
+  above it while recording (through the gateway's bridge to pi-speech's `/room`, updated about every
+  0.4 s during an utterance); the preview never changes the draft, and the final text replaces it on
+  stop. The old PI-provider and `whisper-cpp` dictation paths are deleted, as are the
   `transcriptions` routes and Settings → Tools → Dictation. Dictation works in every composer,
   including New Session, bot chats and Factory lanes, and in HUI's desktop app; Electron grants the
   microphone to its gateway page only.

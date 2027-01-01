@@ -57,12 +57,12 @@ export async function speakVoice(text: string, options: SpeakOptions = {}): Prom
   return response.arrayBuffer();
 }
 
-/** Mints the single-use listen socket path for a microphone. */
-export async function voiceListenTicket(silence: number): Promise<string> {
+/** Mints the single-use listen socket path for a microphone; `interim` asks for provisional text while speaking. */
+export async function voiceListenTicket(silence: number, interim = false): Promise<string> {
   const ticket = await fetchJson<VoiceListenTicket>(`${VOICE_URL}/listen`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ silence }),
+    body: JSON.stringify(interim ? { silence, interim: true } : { silence }),
   });
   return ticket.path;
 }

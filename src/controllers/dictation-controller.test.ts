@@ -6,7 +6,7 @@ import { CALL_RUNNING_REASON } from "../lib/voice/dictation.ts";
 
 const flush = async () => { for (let index = 0; index < 8; index++) await Promise.resolve(); };
 
-function setup(options: { stop?: () => Promise<string>; open?: () => Promise<DictationRecorder>; callRunning?: boolean; available?: boolean } = {}) {
+function setup(options: { stop?: () => Promise<string>; open?: (options: { onPreview?: (text: string) => void }) => Promise<DictationRecorder>; callRunning?: boolean; available?: boolean } = {}) {
   const inserted: string[] = [];
   const notices: string[] = [];
   const host = { addController: () => undefined, requestUpdate: () => undefined };
@@ -89,6 +89,48 @@ test("a call owning the microphone disables Dictate with its reason", () => {
   assert.equal(f.controller.state.enabled, false);
   assert.equal(f.controller.state.reason, CALL_RUNNING_REASON);
   assert.equal(f.controller.state.phase, "idle");
+});
+
+test("the provisional preview updates while recording, stays until the insertion, and clears on cancel", async () => {
+  let preview: ((text: string) => void) | undefined;
+  let finish: ((text: string) => void) | undefined;
+  const f = setup({
+    open: async (options) => {
+      preview = options.onPreview;
+      return {
+        stop: () => new Promise<string>((resolve) => { finish = resolve; }),
+        cancel: () => undefined,
+      };
+    },
+  });
+  f.controller.toggle();
+  await flush();
+  f.advance(1000);
+  preview?.("hello wor");
+  await flush();
+  assert.equal(f.controller.state.preview, "hello wor");
+  preview?.("hello world");
+  await flush();
+  assert.equal(f.controller.state.preview, "hello world");
+  assert.deepEqual(f.inserted, [], "preview never touches the draft");
+  f.controller.toggle();
+  await flush();
+  assert.equal(f.controller.state.phase, "transcribing");
+  assert.equal(f.controller.state.preview, "hello world", "the preview stays visible while transcribing");
+  finish?.("hello world");
+  await flush();
+  assert.equal(f.controller.state.phase, "idle");
+  assert.equal(f.controller.state.preview, "");
+  assert.deepEqual(f.inserted, ["hello world"]);
+
+  const cancelled = setup({ open: async (options) => { preview = options.onPreview; return { stop: async () => "", cancel: () => undefined }; } });
+  cancelled.controller.toggle();
+  await flush();
+  preview?.("never inserted");
+  await flush();
+  assert.equal(cancelled.controller.state.preview, "never inserted");
+  cancelled.controller.cancel();
+  assert.equal(cancelled.controller.state.preview, "");
 });
 
 test("speech not set up asks the app for its notice and no microphone is opened", async () => {

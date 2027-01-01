@@ -75,6 +75,10 @@ test("voice routes answer status, license, removal, synthesis and listen tickets
   assert.equal(listen?.status, 200);
   const path = (listen as { body: { path: string } }).body.path;
   assert.match(path, /^\/__hui\/voice\/listen\?ticket=[\w-]{20,}$/u);
+  const interim = await routes.handle(request("/__hui/voice/listen", "POST", { silence: 0.8, interim: true }));
+  assert.equal(interim?.status, 200);
+  assert.match((interim as { body: { path: string } }).body.path, /^\/__hui\/voice\/listen\?ticket=/u);
+  assert.equal((await routes.handle(request("/__hui/voice/listen", "POST", { silence: 0.8, interim: "yes" })))?.status, 400);
   assert.equal((await routes.handle(request("/__hui/voice/listen", "POST", { silence: 5 })))?.status, 400);
   assert.equal((await routes.handle(request("/__hui/voice/listen", "POST", { silence: "slow" })))?.status, 400);
   assert.equal(await routes.handle(request("/__hui/elsewhere")), undefined);

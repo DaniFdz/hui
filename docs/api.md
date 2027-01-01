@@ -8389,7 +8389,7 @@ type VoiceStatus = {
 };
 type VoiceDownloadRequest = { acceptLicense: true };
 type VoiceSpeakRequest = { text: string; voice?: string; speed?: number; language?: string };
-type VoiceListenRequest = { silence?: number };
+type VoiceListenRequest = { silence?: number; interim?: boolean };
 type VoiceListenTicket = { path: string };
 type VoiceError = { error: string; code?: string };
 ```
@@ -8417,7 +8417,7 @@ elsewhere.
 
 ### `POST /__hui/voice/listen`
 
-Request `VoiceListenRequest`. Checks that the speech service is ready (409 with a message for the operator when it is not) and returns a `VoiceListenTicket` whose `path` is a single-use, 15-second WebSocket path `/__hui/voice/listen?ticket=…`. The socket bridges the browser's 16 kHz mono PCM16 microphone frames to the speech service's `/listen`; JSON text messages pass through in both directions (`reset`, `vad` from the browser; `speech_start`, `speech_end`, `final { text, ms }`, `vad` and `error` from the server). Dictation keeps it open until the operator stops; live calls use it for the call's microphone.
+Request `VoiceListenRequest`. Checks that the speech service is ready (409 with a message for the operator when it is not) and returns a `VoiceListenTicket` whose `path` is a single-use, 15-second WebSocket path `/__hui/voice/listen?ticket=…`. The socket bridges the browser's 16 kHz mono PCM16 microphone frames to the speech service's `/listen`; JSON text messages pass through in both directions (`reset`, `vad` from the browser; `speech_start`, `speech_end`, `final { text, ms }`, `vad` and `error` from the server). With `interim: true`, the gateway opens `pi-speech`'s `/room` as a single guest instead: `welcome` is answered to the browser as `ready`, room-only traffic and binary frames are dropped, and provisional `interim { text, ms }` frames are forwarded while an utterance is in progress (by default every 0.4 s over its first 6 s, set by `VOICE_INTERIM_MS` and `VOICE_INTERIM_MAX_S` on the speech server) before the `final` replaces them. Dictation keeps it open until the operator stops; live calls use the plain listen socket for the call's microphone.
 
 **Speak.** `POST /__hui/voice/speak` takes `VoiceSpeakRequest` (text at most
 2,000 characters; `voice` and `language` from the service's catalog; `speed`

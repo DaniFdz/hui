@@ -21,7 +21,7 @@ export type DictationHost = {
 
 export type DictationDeps = {
   /** Opens the local microphone stream; defaults to the browser/pi-speech implementation. */
-  open?: () => Promise<DictationRecorder>;
+  open?: (options: { onPreview?: (text: string) => void }) => Promise<DictationRecorder>;
   /** Whether this page can open a microphone at all (false under Node or a page without getUserMedia). */
   microphoneAvailable?: () => boolean;
   /** Puts a transcript where the caret is; never sends. */
@@ -40,6 +40,8 @@ export type DictationView = {
   latched: boolean;
   enabled: boolean;
   reason: string | undefined;
+  /** Finalized chunks plus the newest provisional interim heard while recording; empty otherwise. */
+  preview: string;
 };
 
 const browserHasMicrophone = (): boolean =>
@@ -63,6 +65,7 @@ export class DictationController {
   #held = false;
   #latched = false;
   #stopWhenReady = false;
+  #preview = "";
 
   constructor(host: DictationHost, deps: DictationDeps) {
     this.#host = host;
@@ -92,6 +95,7 @@ export class DictationController {
       latched: busy && this.#latched,
       enabled: busy || (supported && !callRunning && this.#phase !== "transcribing"),
       reason,
+      preview: this.#phase === "recording" || this.#phase === "transcribing" ? this.#preview : "",
     };
   }
 
@@ -129,6 +133,7 @@ export class DictationController {
     this.#latched = false;
     this.#stopWhenReady = false;
     this.#error = undefined;
+    this.#preview = "";
     this.#phase = "idle";
     if (wasBusy) this.#host.requestUpdate();
   }
@@ -143,11 +148,19 @@ export class DictationController {
     this.#latched = latched;
     this.#held = !latched;
     this.#stopWhenReady = false;
+    this.#preview = "";
     this.#gestureAt = this.#deps.now();
     this.#set("requesting");
     let recorder: DictationRecorder;
     try {
-      recorder = await (this.#deps.open ?? (() => openBrowserDictation()))();
+      const onPreview = (text: string) => {
+        if (run !== this.#run) return;
+        const next = text.trim();
+        if (next === this.#preview) return;
+        this.#preview = next;
+        this.#host.requestUpdate();
+      };
+      recorder = await (this.#deps.open ?? openBrowserDictation)({ onPreview });
     } catch (error) {
       if (run !== this.#run) return;
       const setup = setupMessage(error);
@@ -188,6 +201,7 @@ export class DictationController {
     const spoken = text.trim();
     if (!spoken) { this.#fail(NOTHING_HEARD); return; }
     this.#phase = "idle";
+    this.#preview = "";
     this.#deps.insert(spoken);
     this.#host.requestUpdate();
   }
@@ -196,6 +210,7 @@ export class DictationController {
     this.#recorder?.cancel();
     this.#recorder = undefined;
     this.#held = false; this.#latched = false; this.#stopWhenReady = false;
+    this.#preview = "";
     this.#error = message;
     this.#set("error");
   }

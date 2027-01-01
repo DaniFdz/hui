@@ -2067,6 +2067,8 @@ export type DictationProps = {
     enabled: boolean;
     /** Why the button is disabled, when it is. */
     reason: string | undefined;
+    /** Finalized utterances plus the newest provisional interim while dictating; empty otherwise. */
+    preview: string;
   };
   /** The pointer went down on the button. */
   press: () => void;
@@ -2077,6 +2079,9 @@ export type DictationProps = {
   /** Escape in the composer: drops the recording and inserts nothing. */
   cancel: () => void;
 };
+
+/** How much of a long dictation preview stays visible above the composer; the newest words are at the end. */
+const DICTATION_PREVIEW_CHARS = 600;
 
 /** A pointer or key gesture that already acted, so the click that follows it does not act a second time. */
 const dictateGestures = new WeakMap<object, "pointer" | "key">();
@@ -2202,8 +2207,13 @@ export function renderLiveVoiceButton(liveVoice: LiveVoiceProps | undefined, loc
 function renderDictationStatus(dictation: DictationProps | undefined) {
   if (!dictation) return nothing;
   const text = dictationStatus(dictation.state);
-  return html`<div class="agent-chat__dictation-status" role="status" data-testid="dictation-status"
-    data-tone=${dictation.state.phase === "error" ? "error" : "info"} ?data-empty=${text === ""}>${text}</div>`;
+  const preview = dictation.state.preview.trim();
+  const shown = preview.length > DICTATION_PREVIEW_CHARS ? `…${preview.slice(-DICTATION_PREVIEW_CHARS)}` : preview;
+  return html`<div class="agent-chat__dictation-region">
+    <div class="agent-chat__dictation-status" role="status" data-testid="dictation-status"
+      data-tone=${dictation.state.phase === "error" ? "error" : "info"} ?data-empty=${text === ""}>${text}</div>
+    ${shown ? html`<div class="agent-chat__dictation-preview" data-testid="dictation-preview">${shown}</div>` : nothing}
+  </div>`;
 }
 
 function renderAttachments(props: HomeProps) {

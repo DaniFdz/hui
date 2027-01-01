@@ -22,17 +22,17 @@ const MAX_PAYLOAD = 256 * 1024;
 const UPSTREAM_OPEN_MS = 5_000;
 const MAX_BUFFERED = 64;
 
-type ListenTicket = { silence: number; expires: number };
+type ListenTicket = { silence: number; interim: boolean; expires: number };
 const tickets = new Map<string, ListenTicket>();
 
 /** A single-use socket path for a microphone hearing a pause of `silence` seconds; undefined when there are too many
  * unused tickets. */
-export function voiceListenTicket(silence: number): string | undefined {
+export function voiceListenTicket(silence: number, interim = false): string | undefined {
   const now = Date.now();
   for (const [key, ticket] of tickets) if (ticket.expires <= now) tickets.delete(key);
   if (tickets.size >= MAX_TICKETS) return undefined;
   const ticket = randomBytes(32).toString("base64url");
-  tickets.set(ticket, { silence, expires: now + TICKET_MS });
+  tickets.set(ticket, { silence, interim, expires: now + TICKET_MS });
   return `${VOICE_LISTEN_PATH}?ticket=${ticket}`;
 }
 
@@ -57,15 +57,15 @@ export function attachVoiceTransport(server: EventEmitter, speech: SpeechService
   };
 
   async function relay(request: IncomingMessage, socket: Duplex, head: Buffer, ticket: ListenTicket): Promise<void> {
-    let target: { url: string; token: string };
+    let target: { url: string; token: string; headers?: Record<string, string> };
     try {
-      target = await speech.listenTarget(ticket.silence);
+      target = await speech.listenTarget(ticket.silence, ticket.interim);
     } catch (error) {
       socket.end(`HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n`);
       void error;
       return;
     }
-    const upstream = new WebSocket(target.url, { headers: { Authorization: `Bearer ${target.token}` }, maxPayload: MAX_PAYLOAD });
+    const upstream = new WebSocket(target.url, { headers: { Authorization: `Bearer ${target.token}`, ...target.headers }, maxPayload: MAX_PAYLOAD });
     // The speech server greets a new socket at once (`ready`); keep anything that arrives before the browser is wired.
     const early: { data: unknown; binary: boolean }[] = [];
     let sink: ((data: unknown, binary: boolean) => void) | undefined;
@@ -123,8 +123,21 @@ export function attachVoiceTransport(server: EventEmitter, speech: SpeechService
       });
       sink = (data, binary) => {
         if (browser.readyState !== WebSocket.OPEN) return;
-        if (binary) browser.send(Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer));
-        else browser.send(String(data));
+        if (binary) {
+          // The room sends binary TTS frames from other members; a dictation room has none to forward.
+          if (!ticket.interim) browser.send(Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer));
+          return;
+        }
+        const text = String(data);
+        if (!ticket.interim) { browser.send(text); return; }
+        let event: { type?: unknown; micSampleRate?: unknown };
+        try { event = JSON.parse(text) as typeof event; } catch { return; }
+        if (event.type === "welcome") {
+          const sampleRate = typeof event.micSampleRate === "number" ? event.micSampleRate : 16000;
+          browser.send(JSON.stringify({ type: "ready", sampleRate, silence: ticket.silence }));
+          return;
+        }
+        if (event.type === "speech_start" || event.type === "speech_end" || event.type === "final" || event.type === "interim" || event.type === "vad" || event.type === "error") browser.send(text);
       };
       for (const message of early.splice(0)) sink(message.data, message.binary);
       upstream.on("close", () => finish());

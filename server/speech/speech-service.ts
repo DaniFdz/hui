@@ -5,6 +5,7 @@
  * languages the server offers), text-to-speech requests, and the token that never leaves the gateway. `pi-speech`
  * is badlogic/pi-roam-voice's server (MIT); its models are Supertonic 3 (OpenRAIL-M) and Parakeet (CC BY 4.0).
  */
+import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -324,11 +325,24 @@ export class SpeechService {
     return address;
   }
 
-  /** The speech server's websocket base and token, once it can listen. */
-  async listenTarget(silence: number): Promise<{ url: string; token: string }> {
+  /** The speech server's websocket target and token, once it can listen. With `interim`, it opens the voice-room
+   * socket, whose microphone side also emits `interim { text, ms }` while an utterance is in progress. */
+  async listenTarget(silence: number, interim = false): Promise<{ url: string; token: string; headers?: Record<string, string> }> {
     if (!(silence >= 0.3 && silence <= 2)) throw new SpeechError("The pause before sending must be between 0.3 and 2 seconds.", 400, "input");
     const address = await this.#address();
-    return { url: `${address.url.replace(/^http/u, "ws")}/listen?silence=${encodeURIComponent(String(silence))}`, token: address.token };
+    const base = address.url.replace(/^http/u, "ws");
+    if (!interim) return { url: `${base}/listen?silence=${encodeURIComponent(String(silence))}`, token: address.token };
+    const id = randomBytes(12).toString("hex");
+    return {
+      url: `${base}/room?silence=${encodeURIComponent(String(silence))}`,
+      token: address.token,
+      headers: {
+        "X-Room": `p2-hui-${id}`,
+        "X-Participant-Id": `hui-${id}`,
+        "X-Participant-Role": "guest",
+        "X-Participant-Name": "HUI",
+      },
+    };
   }
 
   /** Synthesizes `text` to a WAV file. `voice`, `language` and `speed` follow the operator's settings when given. */

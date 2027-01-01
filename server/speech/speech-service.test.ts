@@ -75,6 +75,12 @@ test("an external pi-speech answers status, voices, synthesis and token failures
   const target = await service.listenTarget(0.8);
   assert.equal(target.url, `${url.replace("http", "ws")}/listen?silence=0.8`);
   assert.equal(target.token, "secret");
+  const interim = await service.listenTarget(0.8, true);
+  assert.equal(interim.url, `${url.replace("http", "ws")}/room?silence=0.8`);
+  assert.equal(interim.token, "secret");
+  assert.match(interim.headers?.["X-Room"] ?? "", /^p2-hui-[a-f0-9]{24}$/u);
+  assert.match(interim.headers?.["X-Participant-Id"] ?? "", /^hui-[a-f0-9]{24}$/u);
+  assert.equal(interim.headers?.["X-Participant-Role"], "guest");
   await assert.rejects(() => service.listenTarget(0.1), /between 0.3 and 2 seconds/u);
 
   const wrong = new SpeechService({ env: { HUI_SPEECH_URL: url, HUI_SPEECH_TOKEN: "wrong" } });
