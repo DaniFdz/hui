@@ -9956,6 +9956,9 @@
             "type": "string"
           }
         },
+        "model": {
+          "type": "string"
+        },
         "loopTo": {
           "type": "string"
         },

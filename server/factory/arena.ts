@@ -5,7 +5,9 @@
  * it wants compared as the request's options. `createFactoryArena(deps)` answers the `FactoryArenaPort` the engine
  * calls: it cuts one isolated candidate checkout at a time off the lane's own HEAD commit — under the lane's
  * repository, on a `factory-arena/` branch, never the shared checkout — briefs every candidate with the same brief
- * and a rubric of three to six gradeable criteria the candidates do not see, runs each candidate through the
+ * and a rubric of three to six gradeable criteria the candidates do not see, assigns each candidate the model its
+ * stage configures (the stage's `routes` cycling one per candidate, else the model the stage's node would launch
+ * on), runs each candidate through the
  * injected `runCandidate`, scores the reports per criterion and settles one of three ways:
  *
  * - a **clear winner** (the rubric's rule: strictly the highest total and either strictly leading more than half of
@@ -45,14 +47,17 @@
  * as the Arena settles, whether it chose a winner, split or failed. Cleanup never decides an outcome: a checkout
  * that cannot be removed is kept in this arena's registry for `closeArena(laneId)` to retry and a lane note names
  * the failure. Nothing here spawns an
- * agent, runs git or writes the store directly: the lane reader, worktree port, git port, candidate runner and
- * artifact recorder all arrive through `FactoryArenaDeps`, so unit tests drive the whole Arena with fakes.
+ * agent, runs git or writes the store directly: the lane reader, worktree port, git port, candidate runner, artifact
+ * recorder and the Settings model routing all arrive through `FactoryArenaDeps`, so unit tests drive the whole Arena
+ * with fakes.
  */
 import type { FactoryArenaPort, FactoryArenaRequest, FactoryArenaResult, FactoryWorktreePort } from "./engine.ts";
 import type { SessionStatus } from "../api/sessions.ts";
 import type { SessionStreamMessage } from "../sessions/live-sessions.ts";
 import type { TranscriptEntry } from "../runtimes/types.ts";
 import { classifySubagentEnd } from "../agent-tools/subagent-completion.ts";
+import { resolveNodeModel, resolveNodeRoute } from "./leader.ts";
+import type { FactoryStage } from "./pipelines.ts";
 import { FACTORY_ARENA_BRANCH_PREFIX } from "./worktrees.ts";
 export { arenaBranchBelongsToLane, arenaBranchLaneId, FACTORY_ARENA_BRANCH_PREFIX } from "./worktrees.ts";
 import {
@@ -116,6 +121,15 @@ export type ArenaCandidate = {
   base: string;
   /** The id of the option in the Arena request this candidate implements. */
   optionId: string;
+  /** The model route this candidate was assigned from its stage, when one was: the stage's own `routes` entry it took
+   * or the route its node would launch on. Absent when nothing named a route. */
+  route?: string;
+  /** The `provider/id` model this candidate's session starts on: the model the assigned route names, or the model the
+   * stage pins with `model:`. Absent when nothing named one, and the candidate then starts on HUI's primary model. */
+  model?: string;
+  /** The thinking level the assigned route pins, when it pins one, handed to the candidate's session as
+   * `sessions_spawn` hands it to a child. */
+  thinking?: string;
 };
 
 /** A candidate checkout together with the repository its branch lives in, which removal needs. */
@@ -183,6 +197,26 @@ export type ArenaGitPort = {
   apply(input: { laneCwd: string; candidatePath: string; candidateBranch: string; base: string }): Promise<{ changed: boolean }>;
 };
 
+/** What one candidate runs on: the route it took and the model (and pinned thinking level) that route or the stage's
+ * `model:` names. Every field is absent when nothing was assigned, and the candidate then starts on HUI's primary
+ * model. */
+export type ArenaCandidateModel = {
+  route?: string;
+  model?: string;
+  thinking?: string;
+};
+
+/** How the Arena reads the models a stage's candidates run on from HUI's Settings: the per-node overrides that win over
+ * the pipeline, and the model each configured subagent route names. Optional, so a test whose stage names no route
+ * needs none. */
+export type ArenaModelRouting = {
+  /** HUI's Settings → Factory per-node overrides (`factory.nodeRoutes`): they win over the pipeline's route or model. */
+  nodeRoutes(): Promise<Readonly<Record<string, string>>> | Readonly<Record<string, string>>;
+  /** Resolve one configured subagent route to the model and thinking level it pins. Throws naming the route when
+   * Settings no longer holds it: a route the operator removed is an Arena error, never a silent primary fallback. */
+  route(name: string): Promise<{ model?: string; thinking?: string }> | { model?: string; thinking?: string };
+};
+
 /** Everything the Arena is handed: no provider, git command, worktree or store is reached any other way. */
 export type FactoryArenaDeps = {
   /** Read the lane the Arena runs for: its own checkout, and its stage's `fanout` hint. */
@@ -197,6 +231,8 @@ export type FactoryArenaDeps = {
   rubric?: readonly ArenaCriterion[];
   /** Candidate count override; a stage's `fanout` hint still wins over it. */
   candidates?: number;
+  /** The models a candidate runs on, read from HUI's Settings; absent leaves every candidate on the primary model. */
+  models?: ArenaModelRouting;
 };
 
 /** What prompting one Arena candidate's conversation needs: its status, brief delivery, the stream to wait on and
@@ -493,6 +529,18 @@ export function arenaOptionMetrics(
   return metrics;
 }
 
+/** How one candidate's model assignment reads in the comparison table, an option's proof and its preview: the route
+ * it took and the model that route or the stage's `model:` resolved to, or `no model assigned` when nothing named
+ * one and the candidate ran on HUI's primary model. */
+export function arenaCandidateModel(candidate: Pick<ArenaCandidate, "route" | "model">): string {
+  const route = candidate.route?.trim() ?? "";
+  const model = candidate.model?.trim() ?? "";
+  if (route !== "" && model !== "") return `route ${route} → ${model}`;
+  if (route !== "") return `route ${route}`;
+  if (model !== "") return `model ${model}`;
+  return "no model assigned";
+}
+
 /**
  * One candidate's preview as a self-contained HTML fragment, every candidate-supplied text escaped. The inputs are
  * bounded well under `FACTORY_DECISION_OPTION_PREVIEW_LIMIT`, so the fragment is never cut in the middle of a tag.
@@ -505,6 +553,9 @@ export function arenaPreviewHtml(rubric: readonly ArenaCriterion[], scored: Aren
     })
     .join("");
   const facts = [
+    scored.candidate.route !== undefined || scored.candidate.model !== undefined
+      ? `<dt>Model</dt><dd>${escapeHtml(arenaCandidateModel(scored.candidate))}</dd>`
+      : "",
     scored.diffSize !== undefined ? `<dt>Diff size</dt><dd>${escapeHtml(clip(scored.diffSize, ARENA_DIFF_SIZE_LIMIT))}</dd>` : "",
     scored.openRisk !== undefined ? `<dt>Open risk</dt><dd>${escapeHtml(clip(scored.openRisk, ARENA_OPEN_RISK_LIMIT))}</dd>` : "",
     `<dt>Total</dt><dd>${String(scored.total)}/${String(rubric.length * ARENA_SCORE_MAX)} (led ${String(scored.criteriaWon)}/${String(rubric.length)})</dd>`,
@@ -548,13 +599,13 @@ export function arenaSplitOptions(input: {
       .slice(0, FACTORY_DECISION_OPTION_ARTIFACT_LIMIT);
     const description = clip(
       [
-        `Candidate ${scored.candidate.id} on branch ${scored.candidate.branch}: total ${scored.total}/${rubric.length * ARENA_SCORE_MAX}, led ${scored.criteriaWon}/${rubric.length}`,
+        `Candidate ${scored.candidate.id} on branch ${scored.candidate.branch} (${arenaCandidateModel(scored.candidate)}): total ${scored.total}/${rubric.length * ARENA_SCORE_MAX}, led ${scored.criteriaWon}/${rubric.length}`,
         ...(scored.summary !== undefined ? [scored.summary] : []),
       ].join(". "),
       600,
     );
     const previewLines = [
-      `**Candidate ${scored.candidate.id}** — total ${scored.total}/${rubric.length * ARENA_SCORE_MAX}, led ${scored.criteriaWon}/${rubric.length} criteria.`,
+      `**Candidate ${scored.candidate.id}** — ${arenaCandidateModel(scored.candidate)}; total ${scored.total}/${rubric.length * ARENA_SCORE_MAX}, led ${scored.criteriaWon}/${rubric.length} criteria.`,
       ...rubric.map((criterion) => `- ${criterion.label}: ${scored.scores[criterion.id] ?? ARENA_SCORE_MIN}/${ARENA_SCORE_MAX}`),
       ...(scored.summary !== undefined ? ["", scored.summary] : []),
     ];
@@ -582,14 +633,15 @@ export function arenaComparisonNote(input: {
   stageId: string;
 }): string {
   const { rubric, comparison } = input;
-  const header = `| candidate | option | ${rubric.map((criterion) => clip(criterion.label, ARENA_CRITERION_LABEL_LIMIT)).join(" | ")} | total | led |`;
-  const divider = `| --- | --- | ${rubric.map(() => "---").join(" | ")} | --- | --- |`;
+  const header = `| candidate | option | model | ${rubric.map((criterion) => clip(criterion.label, ARENA_CRITERION_LABEL_LIMIT)).join(" | ")} | total | led |`;
+  const divider = `| --- | --- | --- | ${rubric.map(() => "---").join(" | ")} | --- | --- |`;
   const rows = comparison.candidates.map((scored) => {
     const scores = rubric.map((criterion) => String(scored.scores[criterion.id] ?? ARENA_SCORE_MIN)).join(" | ");
-    return `| ${scored.candidate.id} (\`${scored.candidate.branch}\`) | ${scored.candidate.optionId} | ${scores} | ${scored.total} | ${scored.criteriaWon} |`;
+    return `| ${scored.candidate.id} (\`${scored.candidate.branch}\`) | ${scored.candidate.optionId} | ${arenaCandidateModel(scored.candidate)} | ${scores} | ${scored.total} | ${scored.criteriaWon} |`;
   });
   const proof = comparison.candidates.map((scored) => [
     `- ${scored.candidate.id} (option ${scored.candidate.optionId}):`,
+    `model: ${arenaCandidateModel(scored.candidate)}`,
     scored.diffSize !== undefined ? `diff ${scored.diffSize}` : "diff size not reported",
     scored.openRisk !== undefined ? `open risk: ${scored.openRisk}` : "no open risk reported",
     ...(scored.artifactIds.length > 0 ? [`artifacts: ${scored.artifactIds.join(", ")}`] : []),
@@ -651,12 +703,13 @@ class GatewayArena implements FactoryArena {
     return this.#remove(laneId, outstanding);
   }
 
-  /** The lane, the rubric and the fanout hint the request is answered with. */
+  /** The lane, the rubric, the fanout hint and the models the request is answered with. */
   async #setup(request: FactoryArenaRequest): Promise<{
     laneCwd: string;
     rubric: readonly ArenaCriterion[];
     count: number;
     base: string;
+    models: ArenaCandidateModel[];
   }> {
     if (request.options.length < FACTORY_ARENA_CANDIDATE_MIN) {
       throw new FactoryValidationError(`A tier 2 Arena compares at least ${FACTORY_ARENA_CANDIDATE_MIN} options; the request offered ${request.options.length}.`);
@@ -675,9 +728,45 @@ class GatewayArena implements FactoryArena {
       ...(stage?.fanout !== undefined ? { fanout: stage.fanout } : {}),
       ...(this.#deps.candidates !== undefined ? { requested: this.#deps.candidates } : {}),
     });
+    // Every candidate's model is resolved before any checkout is cut, so a route Settings no longer holds fails
+    // the Arena instead of leaving checkouts behind or silently running the candidate on the primary model.
+    const models: ArenaCandidateModel[] = [];
+    for (let index = 0; index < count; index += 1) {
+      models.push(await this.#candidateModel(stage, index));
+    }
     const base = await this.#deps.git.head(worktree.path);
     if (!base.trim()) throw new FactoryValidationError(`The lane's checkout at ${worktree.path} has no HEAD commit to cut candidates from.`);
-    return { laneCwd: worktree.path, rubric, count, base: base.trim() };
+    return { laneCwd: worktree.path, rubric, count, base: base.trim(), models };
+  }
+
+  /**
+   * The model one candidate of the stage runs on: candidate `index` takes the stage's `routes` round-robin when it
+   * names any, else the model its node would launch on — the operator's per-node Settings override, the stage's
+   * route, or the model the stage pins with `model:`. Nothing distinct or family-specific is enforced: duplicate
+   * routes, or one model for all of them, means the candidates simply share that model. Empty when nothing names a
+   * model, and the candidate then starts on HUI's primary model.
+   */
+  async #candidateModel(stage: FactoryStage | undefined, index: number): Promise<ArenaCandidateModel> {
+    if (stage === undefined) return {};
+    const routing = this.#deps.models;
+    const nodeRoutes = routing === undefined ? {} : await routing.nodeRoutes();
+    const listed = (stage.routes ?? []).map((name) => name.trim()).filter((name) => name !== "");
+    const route = listed.length > 0 ? listed[index % listed.length] : resolveNodeRoute(stage, nodeRoutes);
+    if (route !== undefined && route !== "") {
+      if (routing === undefined) {
+        throw new FactoryValidationError(`The Arena cannot resolve route "${route}" of stage "${stage.id}" to a model: no Settings routing was given.`);
+      }
+      const resolved = await routing.route(route);
+      const model = resolved.model?.trim() ?? "";
+      const thinking = resolved.thinking?.trim() ?? "";
+      return {
+        route,
+        ...(model !== "" ? { model } : {}),
+        ...(thinking !== "" ? { thinking } : {}),
+      };
+    }
+    const model = resolveNodeModel(stage, nodeRoutes);
+    return model === undefined ? {} : { model };
   }
 
   /** Cut one isolated checkout for one candidate attempt off the lane's HEAD, on a `factory-arena/` branch. */
@@ -688,6 +777,7 @@ class GatewayArena implements FactoryArena {
     base: string,
     laneCwd: string,
     created: ArenaCandidateRecord[],
+    model: ArenaCandidateModel,
   ): Promise<ArenaCandidateRecord> {
     const cut = await this.#deps.worktrees.create({
       repository: laneCwd,
@@ -703,6 +793,9 @@ class GatewayArena implements FactoryArena {
       base,
       optionId,
       repository: cut.repository,
+      ...(model.route !== undefined ? { route: model.route } : {}),
+      ...(model.model !== undefined ? { model: model.model } : {}),
+      ...(model.thinking !== undefined ? { thinking: model.thinking } : {}),
     };
     created.push(record);
     this.#remember(request.laneId, [record]);
@@ -726,7 +819,7 @@ class GatewayArena implements FactoryArena {
   }
 
   async #run(request: FactoryArenaRequest, created: ArenaCandidateRecord[]): Promise<FactoryArenaResult> {
-    const { laneCwd, rubric, count, base } = await this.#setup(request);
+    const { laneCwd, rubric, count, base, models } = await this.#setup(request);
     const entries: Array<{ candidate: ArenaCandidate; label?: string; report: ArenaCandidateReport }> = [];
     const failures: Array<{ id: string; attempts: number; error: string }> = [];
     for (let index = 0; index < count; index += 1) {
@@ -742,7 +835,7 @@ class GatewayArena implements FactoryArena {
       let lastError: string | undefined;
       let finished = false;
       for (let attempt = 0; attempt <= ARENA_CANDIDATE_MAX_RETRIES; attempt += 1) {
-        const record = await this.#cutCandidate(request, candidateId, option.id, base, laneCwd, created);
+        const record = await this.#cutCandidate(request, candidateId, option.id, base, laneCwd, created, models[index] ?? {});
         const { repository: _repository, ...candidate } = record;
         const brief = arenaBrief({
           laneId: request.laneId,

@@ -1,6 +1,7 @@
 /**
- * The Software Factory's hybrid execution engine: the gateway side of one lane's life. It resolves the pipeline and
- * every stage's node skill (refusing a missing skill with `PipelineValidationError` before any worker, worktree or
+ * The Software Factory's hybrid execution engine: the gateway side of one lane's life. It resolves the pipeline,
+ * every stage's node skill and any stage `model:` against the PI model catalog (refusing a missing skill or an
+ * unknown model with `PipelineValidationError` before any worker, worktree or
  * lane exists), the worker pool and the worker a lane starts on, cuts its checkout (noting a base ref that could not
  * be fetched, and a local base branch that carries its own commits behind its upstream, as lane notes naming the
  * local commit and its age), creates its Lane Leader conversation and
@@ -29,7 +30,8 @@
  * timer arrives through `FactoryEngineDeps`, so unit tests drive the engine with fakes and a temporary state root.
  * Composing a brief reads the disk for the lane's earlier settled attempts and the repository's project memory and
  * takes the lane's open assigned follow-ups from the ledger, each bounded and each section omitted when it has
- * nothing to say, and the attempt records the model it ran on: its route's model, else the model the leader
+ * nothing to say, and the attempt records the model it ran on: the stage's pinned `model:`, else its route's model,
+ * else the model the leader
  * conversation runs on, else the primary model. When a node worker reports done, the attempt also keeps the context
  * its own session measured (`contextOf`): the tokens that session held of its model's window and the split its runtime
  * estimated, bounded and written once while the session is live, so a settled attempt keeps its measured report
@@ -160,6 +162,7 @@ import {
   composeLeaderBrief,
   composeNodeBrief,
   laneSpecPath,
+  resolveNodeModel,
   resolveNodeRoute,
   resolveNodeSkill,
   FactoryToolRefusal,
@@ -448,6 +451,10 @@ export type FactoryEngineDeps = {
   run: typeof runPiUtilityPrompt;
   /** Resolve a node's skill; defaults to the layered `resolveNodeSkill` under `FACTORY_DIR`. */
   readNodeSkill?: (skill: string, repoDir: string) => Promise<{ text: string; path: string } | undefined>;
+  /** The `provider/id` models the gateway's PI catalog holds, for the launch check of a stage that pins a `model:`.
+   *  Defaults to a reader over PI's cached catalog; an empty or unavailable catalog blocks nothing. Tests inject
+   *  fake ids, and a pipeline with no stage `model:` never asks. */
+  availableModels?: () => Promise<readonly string[]>;
   /** A group's stored defaults; defaults to the session registry's groups. */
   readSessionGroups?: () => Promise<readonly SessionGroupConfig[]>;
   arena?: FactoryArenaPort;
@@ -968,7 +975,7 @@ function briefPrompt(
   lane: FactoryLane,
   stage: { id: string; skill: string },
   attempt: number,
-  composed: { brief: string; route?: string },
+  composed: { brief: string; route?: string; model?: string },
 ): string {
   const header = `[factory] Lane ${lane.id} ("${lane.title}") — stage "${stage.id}", attempt ${attempt}.`;
   const directive = composeLeaderBrief({
@@ -977,6 +984,7 @@ function briefPrompt(
     attempt,
     brief: composed.brief,
     ...(composed.route !== undefined ? { route: composed.route } : {}),
+    ...(composed.model !== undefined ? { model: composed.model } : {}),
   });
   return [header, directive].join("\n\n");
 }
@@ -1272,6 +1280,26 @@ export class FactoryEngine {
     }
   }
 
+  /** Refuse a pipeline at launch when a stage pins a `model:` the gateway's PI model catalog does not hold, naming the
+   * pipeline source, the stage's index and id, before any worker, worktree, spec or lane exists. Format and mutual
+   * exclusion with `route`/`routes` were already checked when the pipeline was validated; this is the catalog check.
+   * Only a stage that names a model reads the catalog, and an empty or unavailable catalog never blocks, matching
+   * `sessions_spawn`'s own model check. */
+  async #validateStageModels(pipeline: FactoryPipeline, source: string): Promise<void> {
+    const pinned = pipeline.stages
+      .map((stage, index) => ({ stage, index, model: stage.model?.trim() ?? "" }))
+      .filter((each) => each.model !== "");
+    if (pinned.length === 0) return;
+    const available: readonly string[] = await Promise.resolve()
+      .then(() => this.#deps.availableModels?.() ?? [])
+      .catch(() => []);
+    if (available.length === 0) return;
+    const unknown = pinned
+      .filter((each) => !available.includes(each.model))
+      .map((each) => `stages[${each.index}].model names unknown model "${each.model}" for stage "${each.stage.id}"`);
+    if (unknown.length > 0) throw new PipelineValidationError(`${source}: ${unknown.join("; ")}`);
+  }
+
   /**
    * Re-arm the shepherd watcher of every lane still in hand that has a recorded pull request URL. The watcher
    * command can change between releases, and the ensure call is idempotent: a live or settled watcher with a current
@@ -1295,8 +1323,8 @@ export class FactoryEngine {
     }
   }
 
-  /** Resolve the current stage's brief for one running lane, with the route it resolved the node runs on and, for an
-   * answered decision, the operator's answer and what the gateway did with its GitHub action. */
+  /** Resolve the current stage's brief for one running lane, with the route or raw model it resolved the node runs
+   * on and, for an answered decision, the operator's answer and what the gateway did with its GitHub action. */
   async #composeBriefFor(
     lane: FactoryLane,
     state: FactoryState,
@@ -1311,16 +1339,20 @@ export class FactoryEngine {
       answer: string;
       action?: FactoryDecisionActionOutcome;
     },
-  ): Promise<{ brief: string; route?: string }> {
+  ): Promise<{ brief: string; route?: string; model?: string }> {
     const settings = await this.#deps.settings();
     const route = resolveNodeRoute(stage, settings.factory.nodeRoutes);
+    // A stage pinned to a raw `model:` runs its node on that model: the operator's per-node override still wins,
+    // because `resolveNodeModel` answers nothing while an override applies, and the route then names the override.
+    const pinnedModel = resolveNodeModel(stage, settings.factory.nodeRoutes);
     const routeModel = route === undefined
       ? undefined
       : settings.models.routes.find((entry) => entry.name === route)?.model?.trim();
     const role = roleLabelForStage(stage.id, stage.skill, route);
     // A route may name no model of its own (`model: ""`), so the node runs on its caller's model: the model the
     // lane's leader conversation runs on, else the primary model the gateway opens a conversation on.
-    const model = routeModel !== undefined && routeModel !== "" ? routeModel : await this.#modelForBrief(lane, settings);
+    const model = pinnedModel
+      ?? (routeModel !== undefined && routeModel !== "" ? routeModel : await this.#modelForBrief(lane, settings));
     await this.#store.updateStageRunAttribution({
       laneId: lane.id,
       stageId: stage.id,
@@ -1390,6 +1422,7 @@ export class FactoryEngine {
       skill,
       reads,
       ...(route !== undefined ? { route } : {}),
+      ...(pinnedModel !== undefined ? { model: pinnedModel } : {}),
       ...(loopBack ? { loopBack } : {}),
       ...(decisionAnswer !== undefined ? { decisionAnswer } : {}),
       ...(existingPullRequest !== undefined ? { existingPullRequest } : {}),
@@ -1398,7 +1431,11 @@ export class FactoryEngine {
       ...(followups.length > 0 ? { followups } : {}),
       ...(shepherd !== undefined ? { shepherd } : {}),
     });
-    return { brief, ...(route !== undefined ? { route } : {}) };
+    return {
+      brief,
+      ...(route !== undefined ? { route } : {}),
+      ...(pinnedModel !== undefined ? { model: pinnedModel } : {}),
+    };
   }
 
   /**
@@ -1748,6 +1785,7 @@ export class FactoryEngine {
     });
     const pipeline: FactoryPipeline = resolvedPipeline.pipeline;
     await this.#validateStageSkills(pipeline, resolvedPipeline.source, repoDir);
+    await this.#validateStageModels(pipeline, resolvedPipeline.source);
     const stats = await this.#deps.workerStats();
     const activeLanes = occupiedLanes(state, stats.activeLanes);
     const poolName = chooseLanePool({

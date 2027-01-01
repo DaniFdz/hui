@@ -142,7 +142,7 @@ export type FactorySelectWorkerRequest = { "pool"?: string; "pipeline"?: string;
 
 export type FactorySessionTarget = { "kind": "session"; "id": string; };
 
-export type FactoryStage = { "id": string; "skill": string; "route"?: string; "routes"?: Array<string>; "loopTo"?: string; "maxRetries": number; "fanout"?: number; "arena"?: boolean; "silent"?: boolean; "artifacts"?: Array<string>; "reads"?: Array<string>; };
+export type FactoryStage = { "id": string; "skill": string; "route"?: string; "routes"?: Array<string>; "model"?: string; "loopTo"?: string; "maxRetries": number; "fanout"?: number; "arena"?: boolean; "silent"?: boolean; "artifacts"?: Array<string>; "reads"?: Array<string>; };
 
 export type FactoryStageRun = { "id": string; "laneId": string; "stageId": string; "skill": string; "attempt": number; "status": ("pending") | ("running") | ("waiting_decision") | ("passed") | ("failed"); "role"?: string; "route"?: string; "model"?: string; "tokens"?: number; "inputTokens"?: number; "outputTokens"?: number; "cacheReadTokens"?: number; "cacheWriteTokens"?: number; "costUsd"?: number; "contextUsed"?: number; "contextWindow"?: number; "contextParts"?: Array<FactoryContextPart>; "worker"?: string; "startedAt"?: string; "endedAt"?: string; "durationMs"?: number; "decisionId"?: string; "summary"?: string; "failure"?: string; "manifest"?: FactoryNodeManifest; };
 

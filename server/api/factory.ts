@@ -13,6 +13,8 @@ export const FactoryStage = Type.Object({
   route: Type.Optional(Type.String()),
   /** Model route names the stage may choose between (an arena or a fallback list). */
   routes: Type.Optional(Type.Array(Type.String())),
+  /** The `provider/id` model the stage is pinned to instead of a route (`model:` in the pipeline YAML). */
+  model: Type.Optional(Type.String()),
   /** The earlier or same stage a failure loops back to. */
   loopTo: Type.Optional(Type.String()),
   /** How many loops this stage may spend. */
