@@ -3,14 +3,14 @@
  * `--version`, `auth status --hostname github.com --json hosts` and
  * `auth login --web`, `config get git_protocol`, `api graphql` previews of a few
  * canned items, `api user`, contribution searches, `pr list` (pull-requests.json) and the Software Factory's
- * pull request writes (`pr view --json state,isDraft`, `pr ready`, `pr merge` over pr-actions.json).
+ * pull request read (`pr view --json state,isDraft` over pr-actions.json): the gateway writes nothing to GitHub.
  * State lives in HUI_FAKE_GH_DIR:
  *   account  — the signed-in login (absent: signed out)
  *   approve  — created by the test to approve a pending login
  *   deny     — created by the test to reject a pending login
  *   accounts — optional logins, one per line, the first active (overrides account)
- *   pr-actions.json — `{ "<pull request url>": { state, isDraft } }`, what `pr view`, `pr ready` and `pr merge`
- *                  answer for and write; every call logs its arguments to pr-actions-log
+ *   pr-actions.json — `{ "<pull request url>": { state, isDraft } }`, what `pr view`
+ *                  answers for; every call logs its arguments to pr-actions-log
  *   contributions.json — `{ login: { commits: [iso], pullRequests: [iso], createdAt? } | "error" }`
  *                  served by `api -X GET search/commits`, `api graphql` pull request
  *                  searches (both logged to search-log) and `api user`;
@@ -139,26 +139,19 @@ if (args[0] === "--version") {
   const head = args.includes("--head") ? args[args.indexOf("--head") + 1] : undefined;
   const all = existsSync(file("pull-requests.json")) ? JSON.parse(readFileSync(file("pull-requests.json"), "utf8")) : [];
   process.stdout.write(`${JSON.stringify(all.filter((entry) => !head || !entry.headRefName || entry.headRefName === head))}\n`);
-} else if (args[0] === "pr" && ["view", "ready", "merge"].includes(args[1])) {
-  // The Software Factory's GitHub writes on one pull request: `gh pr view --json state,isDraft`, `gh pr ready` and
-  // `gh pr merge`. One record per URL lives in pr-actions.json; a URL it does not name reads as an open draft.
+} else if (args[0] === "pr" && args[1] === "view") {
+  // The Software Factory's read of one pull request: `gh pr view --json state,isDraft`. One record per URL lives
+  // in pr-actions.json; a URL it does not name reads as an open draft. The gateway writes nothing to GitHub for a
+  // card, so `pr ready` and `pr merge` are refused rather than faked.
   const url = args[2];
   if (!url) {
-    process.stderr.write(`pr ${args[1]} needs a pull request URL\n`);
+    process.stderr.write("pr view needs a pull request URL\n");
     process.exit(2);
   }
   const all = existsSync(file("pr-actions.json")) ? JSON.parse(readFileSync(file("pr-actions.json"), "utf8")) : {};
   const pull = { state: "OPEN", isDraft: true, ...(all[url] ?? {}) };
   appendFileSync(file("pr-actions-log"), `${args.join(" ")}\n`);
-  if (args[1] === "view") {
-    process.stdout.write(`${JSON.stringify({ state: pull.state, isDraft: pull.isDraft })}\n`);
-  } else if (pull.state !== "OPEN") {
-    process.stderr.write(`X Pull request #${url.split("/").at(-1)} is ${String(pull.state).toLowerCase()}\n`);
-    process.exit(1);
-  } else {
-    all[url] = args[1] === "ready" ? { ...pull, isDraft: false } : { ...pull, state: "MERGED", isDraft: false };
-    writeFileSync(file("pr-actions.json"), JSON.stringify(all));
-  }
+  process.stdout.write(`${JSON.stringify({ state: pull.state, isDraft: pull.isDraft })}\n`);
 } else if (args[0] === "config" && args[1] === "get" && args[2] === "git_protocol") {
   process.stdout.write(`${process.env.HUI_FAKE_GH_PROTOCOL || "https"}\n`);
 } else if (args[0] === "auth" && args[1] === "login") {

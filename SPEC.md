@@ -7053,3 +7053,29 @@ the identity and the lifecycle; the Factory pane's own surface and the Captain's
   former names of those modules. The worker protocol's `bot.section` answer keeps its `chief` field name so a worker of
   another release still understands its gateway. A Captain's `create_session` ceiling, the group's project directory, its
   machine and the group's New session defaults are unchanged.
+
+### The lane agent performs the merge, not the gateway (2026-12-23)
+
+A lane's own repository decides how its pull requests merge, and the gateway cannot know that: it merged every card
+with `gh pr merge --squash --delete-branch`, which is wrong or refused wherever the repository wants a merge commit,
+a rebase, a merge queue such as bors, a release branch or a branch protection rule. This is a correction to
+[A Factory card's answer does the GitHub step, so the lane stops asking for clicks](#a-factory-cards-answer-does-the-github-step-so-the-lane-stops-asking-for-clicks-2026-12-20);
+the rest of that decision stands, and an option still names `action: "mark-ready"` or `action: "merge"`.
+
+- **The answer is the approval; the lane performs the step.** Answering an action card records the operator's
+  go-ahead and hands it to the lane's agent as an instruction, under the operator's answer in the stage brief that
+  re-enters the lane, or appended to the decision message for a card the lane did not wait on. The agent performs it
+  with the repository's own documented procedure — reading its `AGENTS.md`, `CONTRIBUTING.md` or a repo-provided
+  skill, checking the head commit and the required checks first — and reports what it ran and what GitHub answered.
+  The lane's leader and shepherd skills no longer forbid those commands; they forbid inventing a procedure the
+  repository does not document. No card asks the operator to click on GitHub, still: the answer is the click.
+- **The gateway writes nothing to GitHub.** `server/factory/github-actions.ts` keeps one deterministic read of the
+  lane's pull request (`gh pr view --json state,isDraft`, through `HUI_GITHUB_CLI` else `gh`, never a shell) so the
+  answer's `action`, the lane note and the leader's brief say what GitHub reports now (`state`, `draft`, `merged`, or
+  why the read failed); the answer is recorded before that read, so nothing loses the operator's decision.
+- **A merge is settled when it is observed.** A pull request GitHub already reports `MERGED` settles the lane at once
+  through the same guarded merged cleanup the shepherd watcher hook runs, and a pull request the lane's agent merged
+  settles when its watcher reports the merge. The Control Room's one action banner says the step is the lane's and
+  what GitHub reports, not that GitHub was written to.
+
+Full contract: [docs/factory-spec.md](docs/factory-spec.md#what-the-gateway-enforces).

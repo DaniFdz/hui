@@ -38,7 +38,7 @@ import { attemptOutputDir, composeNodeBrief, laneSpecPath } from "./leader.ts";
 import { appendMemoryNotes, readProjectMemory } from "./memory.ts";
 import { defaultPipeline } from "./pipelines.ts";
 import { onPullRequestMerged } from "./shepherd.ts";
-import type { FactoryGitHubPort, FactoryGitHubActionResult } from "./github-actions.ts";
+import type { FactoryGitHubPort, FactoryPullRequestObservation } from "./github-actions.ts";
 import { stagePresentedMedia, type PresentedMedia } from "../agent-tools/presented-media.ts";
 import { collectFollowups } from "./followups.ts";
 import type { TaskSuggestion } from "../api/task-suggestions.ts";
@@ -284,10 +284,10 @@ async function setup(options: SetupOptions = {}) {
     },
   };
 
-  const githubCalls: Array<{ action: "mark-ready" | "merge"; prUrl: string }> = [];
-  const githubResult: { value: FactoryGitHubActionResult | Error } = { value: { ok: true, state: "MERGED", draft: false, merged: true } };
+  const githubCalls: Array<{ prUrl: string }> = [];
+  const githubResult: { value: FactoryPullRequestObservation | Error } = { value: { ok: true, state: "OPEN", draft: true, merged: false } };
   const githubPort: FactoryGitHubPort = {
-    perform: async (input) => {
+    observe: async (input) => {
       githubCalls.push({ ...input });
       if (githubResult.value instanceof Error) throw githubResult.value;
       return githubResult.value;
@@ -4232,6 +4232,30 @@ test("answering a card the lane does not wait on delivers the choice into the le
   assert.equal(afterText.lanes[0]!.waitingDecisionId, third.id);
 });
 
+test("a merge card the lane does not wait on delivers the choice with the GitHub step appended", async () => {
+  const h = await setup();
+  const lane = await startLane(h, { worktree: false });
+  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
+  const card = await raisePullRequestCard(h, lane, "merge");
+  // A second card takes the lane's wait, so answering the merge card delivers a message instead of a stage brief.
+  const later = await h.store.escalate({ laneId: lane.id, reason: "Later call." });
+  h.githubResult.value = { ok: true, state: "OPEN", draft: false, merged: false };
+  const promptsBefore = h.prompts.length;
+
+  const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
+  assert.equal(answered.delivery?.delivered, true);
+  assert.equal(h.prompts.length, promptsBefore + 1, "the answer travels as one message");
+  const text = h.prompts[h.prompts.length - 1]!.text;
+  assert.ok(text.startsWith(`[hui: factory decision ${card.id}] approve-merge`));
+  assert.ok(
+    text.includes("GitHub step: the operator approved merging acme/widgets#42."),
+    "the instruction the lane performs rides along with the answer",
+  );
+  assert.ok(text.includes("GitHub reports it OPEN."));
+  const after = await h.store.read();
+  assert.equal(after.lanes[0]!.waitingDecisionId, later.id, "the lane still waits on its own card");
+});
+
 test("a decision answer that cannot reach the leader keeps the card answered, records a note and reports the failure", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: false });
@@ -4299,7 +4323,7 @@ async function raisePullRequestCard(
   });
 }
 
-test("answering a merge card merges the lane's pull request, closes the lane at once and sends no stage brief", async () => {
+test("answering a merge card hands the lane the GitHub step, writes nothing to GitHub and briefs the leader", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: false });
   await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
@@ -4307,31 +4331,37 @@ test("answering a merge card merges the lane's pull request, closes the lane at 
   const promptsBefore = h.prompts.length;
 
   const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
-  assert.deepEqual(h.githubCalls, [{ action: "merge", prUrl: PR_URL }]);
+  assert.deepEqual(h.githubCalls, [{ prUrl: PR_URL }], "the gateway only reads the pull request: it never names an action to run");
   assert.deepEqual(answered.action, {
-    action: "merge", ok: true, prUrl: PR_URL, pullRequest: "acme/widgets#42", state: "MERGED", draft: false, merged: true,
+    action: "merge", ok: true, prUrl: PR_URL, pullRequest: "acme/widgets#42", state: "OPEN", draft: true, merged: false,
   });
   assert.equal(answered.decision.status, "answered");
-  assert.equal(answered.lane.status, "closed", "the gateway closes the lane it merged, without waiting for its watcher");
-  assert.ok(answered.lane.closedAt);
-  assert.equal(answered.delivery?.delivered, false, "no stage brief is delivered for a merged pull request");
-  assert.match(answered.delivery?.error ?? "", /gateway closed the lane/u);
-  assert.doesNotMatch(answered.delivery?.error ?? "", /shepherd watcher/u);
-  assert.equal(h.prompts.length, promptsBefore, "the leader conversation is told nothing about a done lane");
+  assert.equal(answered.lane.status, "running", "the lane stays open: its agent still has to merge the pull request");
+  assert.equal(answered.delivery?.delivered, true, "the answer reaches the lane's leader as a fresh stage brief");
+  assert.equal(h.prompts.length, promptsBefore + 1);
+  const prompt = h.prompts[h.prompts.length - 1]!.text;
+  assert.ok(prompt.includes("GitHub step: the operator approved merging acme/widgets#42."), "the brief hands over the step");
+  assert.ok(prompt.includes("perform it yourself (or through this lane's shepherd node) with this repository's own documented procedure"));
+  assert.ok(prompt.includes("GitHub reports it OPEN (still a draft)."));
   const state = await h.store.read();
-  const note = state.artifacts.find((each) => each.kind === "note" && each.label === "Merged acme/widgets#42 on GitHub");
-  assert.ok(note, "the action's outcome is kept in the lane");
+  const note = state.artifacts.find((each) => each.kind === "note" && each.label === "Approved merging acme/widgets#42");
+  assert.ok(note, "the approval is kept in the lane");
   assert.match(note!.content ?? "", /approve-merge/u);
-  assert.match(note!.content ?? "", /GitHub reports MERGED/u);
-  assert.match(note!.content ?? "", /gateway closed the lane/u);
-  assert.equal(state.artifacts.filter((each) => each.kind === "note" && each.label === "Merged acme/widgets#42 on GitHub").length, 1, "one note per answer");
+  assert.match(note!.content ?? "", /lane's agent performs it with the repository's own procedure/u);
+  assert.match(note!.content ?? "", /GitHub reports it OPEN \(still a draft\)/u);
+  assert.equal(
+    state.artifacts.filter((each) => each.kind === "note" && each.label === "Approved merging acme/widgets#42").length,
+    1,
+    "one note per answer",
+  );
 });
 
-test("a merge the gateway performed settles through the merged port once, closes the lane and removes its checkout", async () => {
+test("a merge card whose pull request GitHub already reports merged settles through the merged port once and sends no brief", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: undefined });
   await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
   const card = await raisePullRequestCard(h, lane, "merge");
+  h.githubResult.value = { ok: true, state: "MERGED", draft: false, merged: true };
   const mergedCalls: string[] = [];
   h.shepherdPort.merged = async ({ laneId }) => {
     mergedCalls.push(laneId);
@@ -4364,11 +4394,11 @@ test("a merge the gateway performed settles through the merged port once, closes
   };
   const promptsBefore = h.prompts.length;
   const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
-  assert.deepEqual(mergedCalls, [lane.id], "the merged settle runs once for the answered merge");
+  assert.deepEqual(mergedCalls, [lane.id], "the observed merge settles the lane once");
   assert.equal(answered.action?.ok, true);
-  assert.equal(answered.action?.merged, true, "the action outcome keeps its shape");
+  assert.equal(answered.action?.merged, true, "the answer reports what GitHub says");
   assert.equal(answered.lane.status, "closed");
-  assert.equal(h.prompts.length, promptsBefore);
+  assert.equal(h.prompts.length, promptsBefore, "a lane GitHub already merged is sent no stage brief");
   assert.equal(h.removed.length, 1, "the merged cleanup removes the checkout once");
   assert.equal(h.removed[0]!.force, false);
   assert.equal(h.removed[0]!.keepBranch, undefined, "a lane that opened a pull request deletes its branch");
@@ -4376,8 +4406,9 @@ test("a merge the gateway performed settles through the merged port once, closes
   assert.match(answered.delivery?.error ?? "", /gateway closed the lane and removed its checkout/u);
   assert.doesNotMatch(answered.delivery?.error ?? "", /shepherd watcher/u);
   const state = await h.store.read();
-  const notes = state.artifacts.filter((each) => each.kind === "note" && each.label === "Merged acme/widgets#42 on GitHub");
+  const notes = state.artifacts.filter((each) => each.kind === "note" && each.label === "Approved merging acme/widgets#42 — GitHub reports it merged");
   assert.equal(notes.length, 1, "one note per answer");
+  assert.match(notes[0]!.content ?? "", /GitHub reports it MERGED already, so the lane's agent has nothing to merge/u);
   assert.match(notes[0]!.content ?? "", /gateway closed the lane/u);
   assert.doesNotMatch(notes[0]!.content ?? "", /shepherd watcher/u);
 });
@@ -4388,6 +4419,7 @@ test("a merged cleanup the dirty guard refuses keeps the lane open on its cleanu
   const worktree = lane.worktree!;
   await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
   const card = await raisePullRequestCard(h, lane, "merge");
+  h.githubResult.value = { ok: true, state: "MERGED", draft: false, merged: true };
   h.worktrees.setInspect({
     path: worktree.path,
     branch: worktree.branch,
@@ -4447,14 +4479,14 @@ test("a merged cleanup the dirty guard refuses keeps the lane open on its cleanu
   assert.match(answered.delivery?.error ?? "", /Merged lane worktree has work to lose/u);
   assert.match(answered.delivery?.error ?? "", /uncommitted change/u);
   assert.ok((answered.delivery?.error ?? "").includes(cleanupCard!.id));
-  const notes = state.artifacts.filter((each) => each.kind === "note" && each.label === "Merged acme/widgets#42 on GitHub");
+  const notes = state.artifacts.filter((each) => each.kind === "note" && each.label === "Approved merging acme/widgets#42 — GitHub reports it merged");
   assert.equal(notes.length, 1);
   assert.match(notes[0]!.content ?? "", /Merged lane worktree has work to lose/u);
   assert.match(notes[0]!.content ?? "", /uncommitted change/u);
   assert.doesNotMatch(notes[0]!.content ?? "", /shepherd watcher/u);
 });
 
-test("answering a mark-ready card marks it ready and still briefs the leader", async () => {
+test("answering a mark-ready card hands the lane that step and still briefs the leader", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: false });
   await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
@@ -4463,42 +4495,46 @@ test("answering a mark-ready card marks it ready and still briefs the leader", a
   const promptsBefore = h.prompts.length;
 
   const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
-  assert.deepEqual(h.githubCalls, [{ action: "mark-ready", prUrl: PR_URL }]);
+  assert.deepEqual(h.githubCalls, [{ prUrl: PR_URL }], "the gateway reads the pull request and writes nothing");
   assert.equal(answered.action?.ok, true);
   assert.equal(answered.action?.merged, false);
   assert.equal(answered.action?.draft, false);
   assert.equal(answered.delivery?.delivered, true, "the lane resumes as usual");
   assert.equal(h.prompts.length, promptsBefore + 1);
-  const note = (await h.store.read()).artifacts.find((each) => each.kind === "note" && each.label === "Marked acme/widgets#42 ready for review on GitHub");
+  const prompt = h.prompts[h.prompts.length - 1]!.text;
+  assert.ok(prompt.includes("GitHub step: the operator approved marking acme/widgets#42 ready for review."));
+  assert.ok(prompt.includes("GitHub reports it OPEN."));
+  const note = (await h.store.read()).artifacts.find((each) => each.kind === "note" && each.label === "Approved marking ready for review acme/widgets#42");
   assert.ok(note);
 });
 
-test("a refused GitHub write is reported and noted, and the lane resumes as usual", async () => {
+test("a pull request GitHub could not be read back is reported and noted, and the lane still has the step", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: false });
   await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
   const card = await raisePullRequestCard(h, lane, "merge");
-  h.githubResult.value = { ok: false, error: "Pull request acme/widgets#42 is not mergeable: the base branch policy prohibits the merge.", state: "OPEN", draft: false, merged: false };
+  h.githubResult.value = { ok: false, error: "Could not resolve to a PullRequest with the number of 42." };
   const promptsBefore = h.prompts.length;
 
   const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
   assert.equal(answered.decision.status, "answered", "the answer stands whatever GitHub said");
   assert.equal(answered.action?.ok, false);
-  assert.match(answered.action?.error ?? "", /not mergeable/u);
-  assert.equal(answered.delivery?.delivered, true, "the lane is not left waiting on a write GitHub refused");
+  assert.match(answered.action?.error ?? "", /Could not resolve to a PullRequest/u);
+  assert.equal(answered.delivery?.delivered, true, "the lane still receives the instruction");
   assert.equal(h.prompts.length, promptsBefore + 1);
-  const note = (await h.store.read()).artifacts.find((each) => each.kind === "note" && each.label === "GitHub action did not go through: merge");
+  const note = (await h.store.read()).artifacts.find((each) => each.kind === "note" && each.label === "GitHub step handed to the lane: merge (GitHub could not be read)");
   assert.ok(note);
-  assert.match(note!.content ?? "", /base branch policy prohibits the merge/u);
+  assert.match(note!.content ?? "", /Could not resolve to a PullRequest/u);
+  assert.match(note!.content ?? "", /the lane's agent performs it with the repository's own procedure/u);
 });
 
-test("the brief after a refused merge card tells the leader the GitHub action did not go through with GitHub's words", async () => {
+test("the brief after a merge card whose pull request could not be read still hands over the step with the error's words", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: false });
   await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
   const card = await raisePullRequestCard(h, lane, "merge");
-  const error = "X Pull request acme/widgets#42 is not mergeable: the merge commit cannot be cleanly created";
-  h.githubResult.value = { ok: false, error, state: "OPEN", draft: false, merged: false };
+  const error = "X Could not resolve to a PullRequest with the number of 42.";
+  h.githubResult.value = { ok: false, error };
   const promptsBefore = h.prompts.length;
 
   const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
@@ -4508,26 +4544,11 @@ test("the brief after a refused merge card tells the leader the GitHub action di
   const prompt = h.prompts[h.prompts.length - 1]!;
   assert.match(prompt.text, /## Operator's answer to decision /u);
   assert.match(prompt.text, /Operator's answer: option Approve and merge \(approve-merge\)/u);
-  assert.ok(prompt.text.includes(`GitHub action did not go through: ${error}`), "the brief carries GitHub's words verbatim");
+  assert.ok(prompt.text.includes("the operator approved merging acme/widgets#42."), "the step is still the lane's");
+  assert.ok(prompt.text.includes(`GitHub could not be read back: ${error}.`), "the brief carries GitHub's words verbatim");
 });
 
-test("the brief after a mark-ready card tells the leader the gateway marked the pull request ready", async () => {
-  const h = await setup();
-  const lane = await startLane(h, { worktree: false });
-  await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
-  const card = await raisePullRequestCard(h, lane, "mark-ready");
-  h.githubResult.value = { ok: true, state: "OPEN", draft: false, merged: false };
-  const promptsBefore = h.prompts.length;
-
-  const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
-  assert.equal(answered.action?.ok, true);
-  assert.equal(answered.delivery?.delivered, true);
-  assert.equal(h.prompts.length, promptsBefore + 1);
-  const prompt = h.prompts[h.prompts.length - 1]!;
-  assert.ok(prompt.text.includes("GitHub action: the gateway marked acme/widgets#42 ready for review on GitHub."));
-});
-
-test("a GitHub port that throws is reported as a failed action, never a failed answer", async () => {
+test("a GitHub port that throws is reported as a failed read, never a failed answer", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: false });
   await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
@@ -4541,22 +4562,21 @@ test("a GitHub port that throws is reported as a failed action, never a failed a
   assert.equal(answered.delivery?.delivered, true);
 });
 
-test("a merge or mark-ready card answered through structured answers resolves its option and runs the GitHub action", async () => {
+test("a merge or mark-ready card answered through structured answers resolves its option and reads the pull request back", async () => {
   for (const action of ["merge", "mark-ready"] as const) {
     const h = await setup();
     const lane = await startLane(h, { worktree: false });
     await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
     const card = await raisePullRequestCard(h, lane, action);
-    h.githubResult.value = action === "merge"
-      ? { ok: true, state: "MERGED", draft: false, merged: true }
-      : { ok: true, state: "OPEN", draft: false, merged: false };
+    h.githubResult.value = { ok: true, state: "OPEN", draft: false, merged: false };
 
     const answered = await h.engine.answerDecision(card.id, {
       answers: [{ header: "Decision", selected: ["Approve and merge"] }],
     });
-    assert.deepEqual(h.githubCalls, [{ action, prUrl: PR_URL }], `a structured answer on a ${action} card runs the GitHub write`);
+    assert.deepEqual(h.githubCalls, [{ prUrl: PR_URL }], `a structured answer on a ${action} card reads the pull request, with no action for the gateway to run`);
     assert.equal(answered.decision.answer?.optionId, "approve-merge");
     assert.equal(answered.decision.status, "answered");
+    assert.equal(answered.action?.action, action, "the answer reports the step the option stood for");
     assert.equal(answered.action?.ok, true);
   }
 });
@@ -4572,7 +4592,7 @@ test("an abort card answered through structured answers closes its lane", async 
   assert.equal(answered.lane.status, "closed");
 });
 
-test("a resend of the same answer runs the GitHub action once", async () => {
+test("a resend of the same answer reads the pull request once", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: false });
   await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
@@ -4586,7 +4606,7 @@ test("a resend of the same answer runs the GitHub action once", async () => {
   assert.equal(resent.decision.status, "answered");
 });
 
-test("a card without a GitHub action runs nothing, and a lane with no pull request refuses the action with the reason", async () => {
+test("a card without a GitHub step reads nothing from GitHub, and a lane with no pull request refuses the read with the reason", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: false });
   const plain = await h.store.raiseDecision({
@@ -4603,21 +4623,22 @@ test("a card without a GitHub action runs nothing, and a lane with no pull reque
   assert.equal(h.githubCalls.length, 0, "an option with no action never reaches GitHub");
   assert.equal(answeredPlain.action, undefined);
   assert.equal(h.prompts.length, promptsBefore + 1);
-  assert.equal(h.prompts[h.prompts.length - 1]!.text.includes("GitHub action"), false, "no GitHub action line without an action");
+  assert.equal(h.prompts[h.prompts.length - 1]!.text.includes("GitHub step"), false, "no GitHub step line without an action");
 
   const card = await raisePullRequestCard(h, lane, "merge");
   const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
   assert.equal(h.githubCalls.length, 0, "a lane with no pull request recorded has nothing to ask GitHub about");
   assert.equal(answered.action?.ok, false);
   assert.match(answered.action?.error ?? "", /no pull request recorded/u);
-  const note = (await h.store.read()).artifacts.find((each) => each.kind === "note" && each.label === "GitHub action did not go through: merge");
+  const note = (await h.store.read()).artifacts.find((each) => each.kind === "note" && each.label === "GitHub step handed to the lane: merge (GitHub could not be read)");
   assert.ok(note);
   assert.match(note!.content ?? "", /no pull request recorded/u);
   const prompt = h.prompts[h.prompts.length - 1]!;
-  assert.ok(prompt.text.includes("GitHub action did not go through: The lane has no pull request recorded, so there was nothing to do on GitHub."));
+  assert.ok(prompt.text.includes("GitHub could not be read back: The lane has no pull request recorded, so GitHub reported nothing about it."));
+  assert.ok(prompt.text.includes("the operator approved merging the lane's pull request."), "the step is handed over even with no pull request read");
 });
 
-test("a card answered with no GitHub action carries no GitHub action line in the brief", async () => {
+test("a card answered with no GitHub step carries no GitHub step line in the brief", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: false });
   const card = await h.store.escalate({ laneId: lane.id, reason: "Need a call." });
@@ -4625,10 +4646,10 @@ test("a card answered with no GitHub action carries no GitHub action line in the
   assert.equal(answered.delivery?.delivered, true);
   const prompt = h.prompts[h.prompts.length - 1]!;
   assert.match(prompt.text, /## Operator's answer to decision /u);
-  assert.equal(prompt.text.includes("GitHub action"), false);
+  assert.equal(prompt.text.includes("GitHub step"), false);
 });
 
-test("a card answered while the lane is paused still runs its GitHub action and leaves the lane paused", async () => {
+test("a card answered while the lane is paused still records the approval and leaves the lane paused", async () => {
   const h = await setup();
   const lane = await startLane(h, { worktree: false });
   await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
@@ -4637,9 +4658,11 @@ test("a card answered while the lane is paused still runs its GitHub action and 
   h.githubResult.value = { ok: true, state: "OPEN", draft: false, merged: false };
 
   const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
-  assert.equal(h.githubCalls.length, 1, "the operator's answer is the go-ahead whether or not the lane is paused");
+  assert.equal(h.githubCalls.length, 1, "the operator's answer is read back whether or not the lane is paused");
   assert.equal(answered.action?.ok, true);
   assert.equal(answered.lane.status, "paused");
+  const note = (await h.store.read()).artifacts.find((each) => each.kind === "note" && each.label === "Approved merging acme/widgets#42");
+  assert.ok(note, "the lane keeps the approval while it is paused");
 });
 
 test("factory_escalate carries an option's GitHub action onto the card and refuses one it does not know", async () => {
@@ -4654,7 +4677,7 @@ test("factory_escalate carries an option's GitHub action onto the card and refus
     question: "The checks are green and the diff is the verified one. Merge it?",
     whatChanged: "What changed.",
     whyBlocked: "Why blocked.",
-    recommendation: "Answer the approving option: the gateway merges it on GitHub.",
+    recommendation: "Answer the approving option: the lane performs the merge with this repository's own procedure.",
   };
   const refused = await h.engine.escalate(leader, {
     ...params,
@@ -5100,6 +5123,7 @@ test("a refused merged settle dismisses the lane's shepherd watcher and a second
   const worktree = lane.worktree!;
   await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
   const card = await raisePullRequestCard(h, lane, "merge");
+  h.githubResult.value = { ok: true, state: "MERGED", draft: false, merged: true };
   h.worktrees.setInspect({
     path: worktree.path,
     branch: worktree.branch,
@@ -5178,6 +5202,7 @@ test("a merge whose checkout cleanup fails says the checkout was left behind and
   const checkout = lane.worktree!;
   await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
   const card = await raisePullRequestCard(h, lane, "merge");
+  h.githubResult.value = { ok: true, state: "MERGED", draft: false, merged: true };
   h.worktrees.setRemoveError(new Error("Could not delete branch"));
   const answered = await h.engine.answerDecision(card.id, { optionId: "approve-merge" });
   assert.equal(answered.lane.status, "closed");
@@ -5189,7 +5214,7 @@ test("a merge whose checkout cleanup fails says the checkout was left behind and
   assert.ok(cleanupNote, "the failed cleanup is recorded as a lane note");
   assert.ok((cleanupNote!.content ?? "").includes(checkout.path), "the note names the checkout it left behind");
   assert.match(cleanupNote!.content ?? "", /Could not delete branch/u);
-  const actionNote = state.artifacts.find((artifact) => artifact.label === "Merged acme/widgets#42 on GitHub");
+  const actionNote = state.artifacts.find((artifact) => artifact.label === "Approved merging acme/widgets#42 — GitHub reports it merged");
   assert.match(actionNote!.content ?? "", /left its checkout behind/u);
 });
 
@@ -5199,6 +5224,7 @@ test("a merge settled without a merged port names the close guard's card when th
   const worktree = lane.worktree!;
   await h.store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: PR_URL });
   const card = await raisePullRequestCard(h, lane, "merge");
+  h.githubResult.value = { ok: true, state: "MERGED", draft: false, merged: true };
   h.worktrees.setInspect({
     path: worktree.path,
     branch: worktree.branch,
@@ -5219,6 +5245,6 @@ test("a merge settled without a merged port names the close guard's card when th
   );
   assert.ok(guardCard, "the guarded close raised its own card");
   assert.ok((answered.delivery?.error ?? "").includes(guardCard!.id), "the sentence names the card that was actually raised");
-  const actionNote = state.artifacts.find((artifact) => artifact.label === "Merged acme/widgets#42 on GitHub");
+  const actionNote = state.artifacts.find((artifact) => artifact.label === "Approved merging acme/widgets#42 — GitHub reports it merged");
   assert.match(actionNote!.content ?? "", /"Lane worktree has work to lose"/u);
 });

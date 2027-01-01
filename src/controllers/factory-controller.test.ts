@@ -1819,7 +1819,7 @@ test("the Quick Task's worktree choice is controller state, so a re-render keeps
   assert.ok(h.host.updates > updates);
 });
 
-test("answering a card whose option named a GitHub action says in the action banner what GitHub did", async () => {
+test("answering a card whose option named a GitHub step says in the action banner what the lane now does and what GitHub reports", async () => {
   const h = harness();
   const open = card("d1", "l1");
   h.controller.refresh();
@@ -1831,11 +1831,14 @@ test("answering a card whose option named a GitHub action says in the action ban
   h.answer.calls[0]!.resolve({
     decision: answered,
     lane: lane("l1", { status: "running" }),
-    action: { action: "merge", ok: true, prUrl: "https://github.com/acme/widgets/pull/42", pullRequest: "acme/widgets#42", state: "MERGED", draft: false, merged: true },
+    action: { action: "merge", ok: true, prUrl: "https://github.com/acme/widgets/pull/42", pullRequest: "acme/widgets#42", state: "OPEN", draft: true, merged: false },
   });
   await answer;
   assert.equal(h.controller.actionError, "");
-  assert.equal(h.controller.actionNotice, "Merged acme/widgets#42 on GitHub.");
+  assert.equal(
+    h.controller.actionNotice,
+    "Approved merging acme/widgets#42; the lane performs it with the repository's own procedure. GitHub reports it OPEN (still a draft).",
+  );
 
   const ready = h.controller.answerDecision("d1", { optionId: "mark-ready" });
   h.answer.calls[1]!.resolve({
@@ -1844,20 +1847,38 @@ test("answering a card whose option named a GitHub action says in the action ban
     action: { action: "mark-ready", ok: true, prUrl: "https://github.com/acme/widgets/pull/42", pullRequest: "acme/widgets#42", state: "OPEN", draft: false, merged: false },
   });
   await ready;
-  assert.equal(h.controller.actionNotice, "Marked acme/widgets#42 ready for review on GitHub.");
+  assert.equal(
+    h.controller.actionNotice,
+    "Approved marking ready for review acme/widgets#42; the lane performs it with the repository's own procedure. GitHub reports it OPEN.",
+  );
 
-  const refused = h.controller.answerDecision("d1", { optionId: "approve-merge" });
+  const alreadyMerged = h.controller.answerDecision("d1", { optionId: "approve-merge" });
   h.answer.calls[2]!.resolve({
     decision: answered,
-    lane: lane("l1", { status: "running" }),
-    action: { action: "merge", ok: false, pullRequest: "acme/widgets#42", error: "Pull request acme/widgets#42 is not mergeable." },
+    lane: lane("l1", { status: "closed" }),
+    action: { action: "merge", ok: true, pullRequest: "acme/widgets#42", state: "MERGED", draft: false, merged: true },
   });
-  await refused;
+  await alreadyMerged;
+  assert.equal(
+    h.controller.actionNotice,
+    "Approved merging acme/widgets#42; the lane performs it with the repository's own procedure. GitHub already reports it MERGED.",
+  );
+
+  const unreadable = h.controller.answerDecision("d1", { optionId: "approve-merge" });
+  h.answer.calls[3]!.resolve({
+    decision: answered,
+    lane: lane("l1", { status: "running" }),
+    action: { action: "merge", ok: false, pullRequest: "acme/widgets#42", error: "Could not resolve to a PullRequest with the number of 42." },
+  });
+  await unreadable;
   assert.equal(h.controller.actionNotice, "");
-  assert.equal(h.controller.actionError, "GitHub did not merge acme/widgets#42: Pull request acme/widgets#42 is not mergeable.");
+  assert.equal(
+    h.controller.actionError,
+    "The lane has the approved merge of acme/widgets#42, but GitHub could not be read: Could not resolve to a PullRequest with the number of 42.",
+  );
 });
 
-test("an answer with no GitHub action leaves the action banner alone", async () => {
+test("an answer with no GitHub step leaves the action banner alone", async () => {
   const h = harness();
   const open = card("d1", "l1");
   h.controller.refresh();

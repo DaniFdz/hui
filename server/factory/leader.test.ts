@@ -368,37 +368,47 @@ const decisionBrief = (action?: FactoryBriefDecisionAction): string => composeNo
   },
 });
 
-test("composeNodeBrief reports a merged or mark-ready GitHub action under the operator's answer, naming a remaining draft", () => {
-  const merged = decisionBrief({ action: "merge", ok: true, pullRequest: "acme/widgets#42", state: "MERGED", draft: false, merged: true });
+test("composeNodeBrief hands the lane the approved GitHub step under the operator's answer, with what GitHub reports", () => {
+  const merge = decisionBrief({ action: "merge", ok: true, pullRequest: "acme/widgets#42", state: "OPEN", draft: true, merged: false });
   assert.ok(
-    merged.includes("Operator's answer: option Approve and merge (approve-merge)\nGitHub action: the gateway marked acme/widgets#42 ready for review and merged it on GitHub."),
+    merge.includes("Operator's answer: option Approve and merge (approve-merge)\nGitHub step: the operator approved merging acme/widgets#42."),
   );
-  const unnamed = decisionBrief({ action: "merge", ok: true, merged: true });
-  assert.ok(unnamed.includes("GitHub action: the gateway marked the lane's pull request ready for review and merged it on GitHub."));
+  assert.ok(merge.includes("perform it yourself (or through this lane's shepherd node) with this repository's own documented procedure"), "the lane performs the step, not the gateway");
+  assert.ok(merge.includes("read its AGENTS.md, CONTRIBUTING.md or a repo-provided skill"), "the repository's own procedure is what the lane reads");
+  assert.ok(merge.includes("after checking the head commit and the required checks, then report what you ran and what GitHub answered."));
+  assert.ok(merge.includes("GitHub reports it OPEN (still a draft)."), "a remaining draft is named");
+  assert.equal(merge.includes("the gateway marked"), false, "no brief says the gateway wrote to GitHub");
+
+  const unnamed = decisionBrief({ action: "merge", ok: true, merged: false });
+  assert.ok(unnamed.includes("the operator approved merging the lane's pull request."), "an unnamed pull request still reads");
+  assert.ok(unnamed.includes("GitHub reports it OPEN."));
 
   const ready = decisionBrief({ action: "mark-ready", ok: true, pullRequest: "acme/widgets#42", state: "OPEN", draft: false, merged: false });
-  assert.ok(ready.includes("GitHub action: the gateway marked acme/widgets#42 ready for review on GitHub."));
+  assert.ok(ready.includes("the operator approved marking acme/widgets#42 ready for review."));
+  assert.ok(ready.includes("GitHub reports it OPEN."));
   assert.equal(ready.includes("draft"), false);
-  const stillDraft = decisionBrief({ action: "mark-ready", ok: true, pullRequest: "acme/widgets#42", state: "OPEN", draft: true, merged: false });
-  assert.ok(stillDraft.includes("GitHub action: the gateway marked acme/widgets#42 ready for review on GitHub; GitHub still reports it as a draft."));
+
+  const alreadyMerged = decisionBrief({ action: "merge", ok: true, pullRequest: "acme/widgets#42", state: "MERGED", draft: false, merged: true });
+  assert.ok(alreadyMerged.includes("GitHub already reports it MERGED."));
 });
 
-test("composeNodeBrief reports a refused GitHub action with the error's own words verbatim", () => {
-  const error = "X Pull request acme/widgets#42 is not mergeable: the merge commit cannot be cleanly created";
+test("composeNodeBrief reports a GitHub read that failed with the error's own words verbatim", () => {
+  const error = "X Could not resolve to a PullRequest with the number of 42.";
   const refused = decisionBrief({ action: "merge", ok: false, prUrl: "https://github.com/acme/widgets/pull/42", pullRequest: "acme/widgets#42", error });
-  assert.ok(refused.includes(`GitHub action did not go through: ${error}`));
+  assert.ok(refused.includes("the operator approved merging acme/widgets#42."), "the step is still handed over");
+  assert.ok(refused.includes(`GitHub could not be read back: ${error}.`));
   const noPullRequest = decisionBrief({
     action: "mark-ready",
     ok: false,
-    error: "The lane has no pull request recorded, so there was nothing to do on GitHub.",
+    error: "The lane has no pull request recorded, so GitHub reported nothing about it.",
   });
-  assert.ok(noPullRequest.includes("GitHub action did not go through: The lane has no pull request recorded, so there was nothing to do on GitHub."));
+  assert.ok(noPullRequest.includes("GitHub could not be read back: The lane has no pull request recorded, so GitHub reported nothing about it."));
 });
 
-test("composeNodeBrief carries no GitHub action line when the answered option named no action", () => {
+test("composeNodeBrief carries no GitHub step line when the answered option named no action", () => {
   const brief = decisionBrief();
   assert.match(brief, /Operator's answer: option Approve and merge \(approve-merge\)/u);
-  assert.equal(brief.includes("GitHub action"), false);
+  assert.equal(brief.includes("GitHub step"), false);
 });
 
 test("a node whose stage names no route inherits the leader's own model and the brief says to omit the route argument", () => {

@@ -16,12 +16,13 @@
  * the shepherd watcher of every lane still in hand with a recorded pull request through that same idempotent ensure,
  * so an older watcher command is replaced, and asks for the `reportInitial` command variant there so the first
  * reading reports an already-red check, review, comment or conflict nobody handled once instead of passing as a
- * quiet baseline; artifact, advance and change-wake ensures keep the default baseline. A `factory-shepherd` stage brief names the lane's pull request and, through the shepherd port's read-only `watcherOf`, the gateway-owned watcher's id, state and target without arming one; it also tells the node never to list, start, re-arm or dismiss a watcher itself. An answered decision option that names a GitHub action (`mark-ready` or
- * `merge`) runs it once on the lane's pull request through the injected GitHub port, after the answer is recorded:
- * what GitHub reports is the answer's `action` and a lane note, and a refused write is reported rather than thrown. A
- * merge the gateway itself performed settles the lane at once through the same guarded merged cleanup the watcher
- * hook runs, sending no stage brief and answering a delivery that says whether the lane closed or stayed open on its
- * cleanup card. A `screenshot` artifact recorded from a file inside the lane's checkout with no href is staged once into the presented-media store
+ * quiet baseline; artifact, advance and change-wake ensures keep the default baseline. A `factory-shepherd` stage brief names the lane's pull request and, through the shepherd port's read-only `watcherOf`, the gateway-owned watcher's id, state and target without arming one; it also tells the node never to list, start, re-arm or dismiss a watcher itself. An answered decision option that names a GitHub step (`mark-ready` or
+ * `merge`) records the operator's approval once, after the answer is recorded, and hands it to the lane's agent as an
+ * instruction the agent performs with the repository's own procedure: the gateway writes nothing to GitHub, reads the
+ * lane's pull request back through the injected GitHub port, reports what GitHub says as the answer's `action` and a
+ * lane note, and never throws over a read that failed. A pull request GitHub already reports `MERGED` settles the
+ * lane at once through the same guarded merged cleanup the watcher hook runs, sending no stage brief and answering a
+ * delivery that says whether the lane closed or stayed open on its cleanup card. A `screenshot` artifact recorded from a file inside the lane's checkout with no href is staged once into the presented-media store
  * through the injected media port, so the ledger record carries the staged `/__hui/media/…` URL beside its path and the
  * leader conversation's mirror reuses that one copy by its URL; staging that fails records the path alone, which the
  * mirror stages for itself, and never refuses the tool.
@@ -151,7 +152,7 @@ import type {
   FactoryState,
   FactoryVerdict,
 } from "./state-machine.ts";
-import type { FactoryGitHubPort, FactoryGitHubActionResult } from "./github-actions.ts";
+import type { FactoryGitHubPort, FactoryPullRequestObservation } from "./github-actions.ts";
 import { lanePullRequestUrl } from "./github-actions.ts";
 import { isPullRequestUrl, pullRequestLabel } from "./pull-request-url.ts";
 import type { FactoryStore } from "./store.ts";
@@ -161,6 +162,7 @@ import {
   attemptOutputDir,
   composeLeaderBrief,
   composeNodeBrief,
+  decisionActionLine,
   laneSpecPath,
   resolveNodeModel,
   resolveNodeRoute,
@@ -463,7 +465,8 @@ export type FactoryEngineDeps = {
   worktreeInventory?: () => Promise<readonly FactoryArenaWorktreeRow[]>;
   /** The shepherd glue: a recorded `pr` artifact keeps a detached watcher on its pull request. */
   shepherd?: FactoryShepherdPort;
-  /** The GitHub write actions an answered card's option can run: marking the lane's pull request ready, or merging it. */
+  /** The GitHub read of a lane's pull request: what GitHub reports for the pull request an answered card's option
+   * names, so the answer, the note and the leader's brief say it. The gateway never writes to GitHub for a card. */
   github?: FactoryGitHubPort;
   /** The follow-up collector: collects a lane's follow-ups from its manifests and `suggest_task` cards. */
   followups?: FactoryFollowupPort;
@@ -539,25 +542,26 @@ export type FactoryLaneEntry = {
 };
 
 /**
- * What the GitHub action named by an answered option did: which action ran on which pull request, whether GitHub took
- * it, what GitHub reports now and why not when it refused. `ok` is false with the reason when the lane has no pull
- * request recorded, when the gateway has no GitHub port, or when `gh` failed; the answer itself is recorded either
- * way, so the operator's decision is never lost to a refused write.
+ * What the gateway did with the GitHub step an answered option named: it recorded the operator's approval as an
+ * instruction the lane's agent performs with the repository's own merge procedure, and read the lane's pull request
+ * back so the answer says what GitHub reports now. `ok` is that read: false with the reason when the lane has no pull
+ * request recorded, when the gateway has no GitHub port, or when `gh` failed; the recorded answer and the instruction
+ * stand either way. `merged` is only ever what GitHub already reports, never what the gateway did.
  */
 export type FactoryDecisionActionOutcome = {
   action: FactoryDecisionOptionAction;
   ok: boolean;
-  /** The pull request the action ran on, when the lane has one recorded. */
+  /** The pull request whose state the gateway read, when the lane has one recorded. */
   prUrl?: string;
   /** The pull request as `owner/repo#number`. */
   pullRequest?: string;
-  /** GitHub's state for the pull request after the write, such as `OPEN`, `MERGED` or `CLOSED`. */
+  /** GitHub's state for the pull request when the gateway read it, such as `OPEN`, `MERGED` or `CLOSED`. */
   state?: string;
   /** Whether the pull request is still a draft. */
   draft?: boolean;
-  /** Whether GitHub reports the pull request merged. */
+  /** Whether GitHub already reports the pull request merged, which settles the lane at once. */
   merged?: boolean;
-  /** Why the action did not go through. */
+  /** Why the pull request could not be read back. */
   error?: string;
 };
 
@@ -566,7 +570,7 @@ export type FactoryAnsweredDecision = {
   decision: FactoryDecision;
   lane: FactoryLane;
   delivery?: FactoryDecisionAnswerDelivery;
-  /** What the option's GitHub action did, when the answered option named one. */
+  /** The GitHub step the answered option named and what GitHub reports for the lane's pull request, when it named one. */
   action?: FactoryDecisionActionOutcome;
 };
 
@@ -1324,7 +1328,8 @@ export class FactoryEngine {
   }
 
   /** Resolve the current stage's brief for one running lane, with the route or raw model it resolved the node runs
-   * on and, for an answered decision, the operator's answer and what the gateway did with its GitHub action. */
+   * on and, for an answered decision, the operator's answer and the GitHub step its option approved, which the
+   * lane's agent performs, with what GitHub reports for the pull request. */
   async #composeBriefFor(
     lane: FactoryLane,
     state: FactoryState,
@@ -1551,8 +1556,9 @@ export class FactoryEngine {
    * would take is recorded as a lane note and returned as `{ prompted: false, error }` rather than thrown, so the
    * transition that asked for it still settles — including a brief whose own composition failed, which is noted the
    * same way rather than thrown after a committed advance. An entered decision passes the operator's answer and the
-   * outcome of the GitHub action its option named into the brief, so the leader reads what the gateway did: merged,
-   * marked ready for review, or why the action did not go through. Returns the brief it composed either way.
+   * GitHub step its option approved into the brief, so the leader reads the instruction the lane's agent performs:
+   * merge, or mark the pull request ready, with the repository's own procedure, with what GitHub reports for it now.
+   * Returns the brief it composed either way.
    */
   async enterLane(
     laneId: string,
@@ -1562,7 +1568,7 @@ export class FactoryEngine {
       decisionId?: string;
       /** Whether a leader that cannot be started raises its escalation card; recovery raises its own card instead. */
       raiseUnavailableCard?: boolean;
-      /** What the answered decision's GitHub action did, carried into that decision's brief. */
+      /** The GitHub step the answered decision's option approved, carried into that decision's brief. */
       action?: FactoryDecisionActionOutcome;
     } = {},
   ): Promise<FactoryLaneEntry> {
@@ -3339,20 +3345,23 @@ export class FactoryEngine {
 
   /**
    * Deliver an answered card's choice into the lane's leader conversation as one bounded message the leader sees on
-   * its next turn (queued behind the run in flight when the leader is busy). A lane with no leader conversation, or a
-   * message that fails, never loses the answer: the failure is recorded as a lane note and reported back to the
-   * caller.
+   * its next turn (queued behind the run in flight when the leader is busy). An option that named a GitHub step
+   * appends the instruction the lane's agent performs, with what GitHub reports now, so the step travels with the
+   * answer instead of the gateway writing to GitHub itself. A lane with no leader conversation, or a message that
+   * fails, never loses the answer: the failure is recorded as a lane note and reported back to the caller.
    */
   async #deliverDecisionAnswer(
     lane: FactoryLane,
     decision: FactoryDecision,
     input: { answers?: readonly FactoryDecisionAnswerEntry[]; optionId?: string; text?: string },
+    approved?: FactoryDecisionActionOutcome,
   ): Promise<FactoryDecisionAnswerDelivery> {
     const decisionId = decision.id;
     const choice = input.answers !== undefined && input.answers.length > 0
       ? formatDecisionAnswer(decision, input)
       : trimmed(input.optionId) ?? (typeof input.text === "string" ? input.text.trim() : "");
-    const raw = `[hui: factory decision ${decisionId}] ${choice}`;
+    const answered = `[hui: factory decision ${decisionId}] ${choice}`;
+    const raw = approved === undefined ? answered : `${answered}\n${decisionActionLine(approved)}`;
     const text = raw.length <= FACTORY_PROMPT_LIMIT ? raw : `${raw.slice(0, FACTORY_PROMPT_LIMIT - 1)}…`;
     const sessionId = lane.leaderSessionId;
     const failure = sessionId === undefined
@@ -3389,18 +3398,19 @@ export class FactoryEngine {
    * with no leader conversation gets one there, and a lane whose leader still cannot be started is reported on its new
    * card — and the answer reports that brief's delivery (`delivery.delivered`, its `sessionId` and why the brief could
    * not be delivered, with the failure noted in the lane); a brief the leader takes queued behind its own turn still
-   * counts as delivered. An option may name a GitHub action (`mark-ready` or `merge`): the action runs once, on the
-   * lane's pull request, after the answer is recorded — so the operator's decision stands whatever GitHub says — and
-   * is reported in `action` and as a lane note, and the stage brief that re-enters the lane carries what the gateway
-   * did with it under the operator's answer: merged, marked ready for review, or why GitHub refused it. A merge that
-   * GitHub took sends no stage brief: the pull request is
-   * merged and the lane's shepherd watcher closes it when it next reports the merge, so the answer reports that wait
-   * instead of a brief. An answer that closes the lane (escalation `abort`, which runs the same worktree guard and
-   * cleanup the explicit close does) or a paused lane starts nothing. Any other card the operator answers leaves the
-   * lane as it was, so the answer is delivered into the lane's leader conversation as one
-   * `[hui: factory decision <id>] <choice>` message and reported in `delivery`; a delivery that fails is recorded as a
-   * lane note and never loses the answer. An identical resend of an already-recorded answer performs and delivers
-   * nothing twice.
+   * counts as delivered. An option may name a GitHub step (`mark-ready` or `merge`): that records what the operator
+   * approved, once, after the answer is recorded, and the gateway hands the step to the lane's agent as an instruction
+   * — the merge procedure is repository policy the gateway does not guess, so the gateway writes nothing to GitHub. It
+   * reads the lane's pull request back (`action`) and keeps the approval as a lane note, and the stage brief that
+   * re-enters the lane carries the instruction under the operator's answer, with what GitHub reports now. A pull
+   * request GitHub already reports `MERGED` sends no stage brief: the gateway settles the lane through the same
+   * guarded merged cleanup the shepherd watcher hook runs, and the answer reports that settlement instead of a brief.
+   * An answer that closes the lane (escalation `abort`, which runs the same worktree guard and cleanup the explicit
+   * close does) or a paused lane starts nothing. Any other card the operator answers leaves the lane as it was, so the
+   * answer is delivered into the lane's leader conversation as one `[hui: factory decision <id>] <choice>` message —
+   * with the GitHub step appended when the option named one — and reported in `delivery`; a delivery that fails is
+   * recorded as a lane note and never loses the answer. An identical resend of an already-recorded answer hands over
+   * and delivers nothing twice.
    */
   async answerDecision(
     decisionId: string,
@@ -3427,14 +3437,14 @@ export class FactoryEngine {
       await this.closeLane(laneBefore.id, { force: true });
       return { decision: answered.decision, lane: await this.#laneAsStored(answered.lane) };
     }
-    // The option's GitHub action, read from the card as it stood open: a resend of an answer already recorded names no
-    // action, so answering the same card twice never writes to GitHub twice.
+    // The option's GitHub step, read from the card as it stood open: a resend of an answer already recorded names no
+    // action, so answering the same card twice never hands the step over twice.
     const action = before?.status === "open" && resolvedOptionId !== undefined
       ? before.options.find((option) => option.id === resolvedOptionId)?.action
       : undefined;
     const answered = await this.#store.answerDecision({ decisionId, ...normalized });
-    const performed = action !== undefined && before !== undefined ? await this.#performDecisionAction(answered.lane, before, decisionId, resolvedOptionId, action) : undefined;
-    const mergedOutcome = performed?.ok === true && performed.merged === true
+    const approved = action !== undefined && before !== undefined ? await this.#observeDecisionAction(answered.lane, before, decisionId, resolvedOptionId, action) : undefined;
+    const mergedOutcome = approved?.ok === true && approved.merged === true
       ? await this.#settleMergedLane(answered.lane)
       : undefined;
     if (mergedOutcome !== undefined) {
@@ -3444,8 +3454,8 @@ export class FactoryEngine {
         await this.#dismissLaneShepherd(settledLane, settledLane.leaderSessionId ?? answered.lane.leaderSessionId);
       }
     }
-    if (performed !== undefined && mergedOutcome !== undefined && before !== undefined) {
-      const note = this.#decisionActionNote(decisionId, resolvedOptionId, performed.action, performed, mergedOutcome);
+    if (approved !== undefined && mergedOutcome !== undefined && before !== undefined) {
+      const note = this.#decisionActionNote(decisionId, resolvedOptionId, approved.action, approved, mergedOutcome);
       await this.#store.recordArtifact({
         laneId: answered.lane.id,
         stageId: before.stageId,
@@ -3454,7 +3464,7 @@ export class FactoryEngine {
         content: note.content,
       }).catch(() => undefined);
     }
-    const withAction = performed !== undefined ? { action: performed } : {};
+    const withAction = approved !== undefined ? { action: approved } : {};
     if (wasWaiting) {
       if (mergedOutcome !== undefined) {
         const lane = await this.#laneAsStored(answered.lane);
@@ -3481,7 +3491,7 @@ export class FactoryEngine {
       const entered = await this.enterLane(answered.lane.id, {
         reason: "decision",
         decisionId,
-        ...(performed !== undefined ? { action: performed } : {}),
+        ...(approved !== undefined ? { action: approved } : {}),
       });
       // Entering the lane may have opened its leader conversation or, when that still fails, put it back on an
       // escalation card: report the lane as the ledger now holds it rather than the state the answer left behind.
@@ -3518,12 +3528,12 @@ export class FactoryEngine {
         },
       };
     }
-    const delivery = await this.#deliverDecisionAnswer(answered.lane, before ?? answered.decision, normalized);
+    const delivery = await this.#deliverDecisionAnswer(answered.lane, before ?? answered.decision, normalized, approved);
     return { ...answered, ...withAction, delivery };
   }
 
   /**
-   * Settle a lane whose pull request the gateway itself merged: through the injected shepherd port's same guarded
+   * Settle a lane whose pull request GitHub already reports merged: through the injected shepherd port's same guarded
    * merged cleanup the watcher hook runs, or without a port through the engine's own guarded `closeLane`. A port
    * that throws or a close the guard refuses is reported rather than thrown over the recorded answer.
    */
@@ -3564,11 +3574,14 @@ export class FactoryEngine {
   }
 
   /**
-   * Run the GitHub action an answered option named, on the lane's pull request, and record what it did as a lane note.
-   * Never throws: a lane with no pull request, a gateway with no GitHub port and a refused write all answer `ok: false`
-   * with the reason, which the route reports to the operator and the note keeps in the lane.
+   * Record an answered option's GitHub step and read the lane's pull request back, so the answer, the lane note and
+   * the leader's brief say what GitHub reports now. The gateway writes nothing to GitHub: the approval is the lane
+   * agent's instruction, and this is the read that follows it. Never throws: a lane with no pull request, a gateway
+   * with no GitHub port and a failed `gh` read all answer `ok: false` with the reason, which the route reports to the
+   * operator and the note keeps in the lane. A pull request GitHub already reports `MERGED` is noted by the answer
+   * once the guarded merged settle is known, so one note per answer says what happened to the lane.
    */
-  async #performDecisionAction(
+  async #observeDecisionAction(
     lane: FactoryLane,
     decision: FactoryDecision,
     decisionId: string,
@@ -3580,11 +3593,11 @@ export class FactoryEngine {
     const pullRequest = prUrl !== undefined ? pullRequestLabel(prUrl) : undefined;
     let outcome: FactoryDecisionActionOutcome;
     if (prUrl === undefined) {
-      outcome = { action, ok: false, error: "The lane has no pull request recorded, so there was nothing to do on GitHub." };
+      outcome = { action, ok: false, error: "The lane has no pull request recorded, so GitHub reported nothing about it." };
     } else if (this.#deps.github === undefined) {
-      outcome = { action, ok: false, prUrl, ...(pullRequest !== undefined ? { pullRequest } : {}), error: "This gateway has no GitHub actions wired, so nothing was done on GitHub." };
+      outcome = { action, ok: false, prUrl, ...(pullRequest !== undefined ? { pullRequest } : {}), error: "This gateway has no GitHub port wired, so GitHub reported nothing about it." };
     } else {
-      const result: FactoryGitHubActionResult = await this.#deps.github.perform({ action, prUrl }).catch((error: unknown) => ({
+      const result: FactoryPullRequestObservation = await this.#deps.github.observe({ prUrl }).catch((error: unknown) => ({
         ok: false as const,
         error: error instanceof Error ? error.message : String(error),
       }));
@@ -3593,14 +3606,11 @@ export class FactoryEngine {
         ok: result.ok,
         prUrl,
         ...(pullRequest !== undefined ? { pullRequest } : {}),
-        ...(!result.ok || result.state !== undefined ? { state: result.state } : {}),
-        ...(!result.ok || result.draft !== undefined ? { draft: result.draft } : {}),
-        ...(!result.ok || result.merged !== undefined ? { merged: result.merged } : {}),
-        ...(!result.ok ? { error: result.error } : {}),
+        ...(result.ok ? { state: result.state, draft: result.draft, merged: result.merged } : { error: result.error }),
       };
     }
-    // A successful merge is noted by the answer once the gateway's merged settle is known, so one note per answer
-    // says whether the lane closed or stayed open on its cleanup card.
+    // An observed merge is noted by the answer once the guarded merged settle is known, so one note per answer says
+    // whether the lane closed or stayed open on its cleanup card.
     if (!(outcome.ok && outcome.merged === true)) {
       const note = this.#decisionActionNote(decisionId, optionId, action, outcome);
       await this.#store.recordArtifact({
@@ -3614,7 +3624,8 @@ export class FactoryEngine {
     return outcome;
   }
 
-  /** The lane note text for one answered card's GitHub action, with the merged settle when the action was a merge. */
+  /** The lane note for one answered card's GitHub step: the approval the lane's agent performs, what GitHub reports
+   * for the pull request, and the guarded merged settle when that read was `MERGED`. */
   #decisionActionNote(
     decisionId: string,
     optionId: string | undefined,
@@ -3622,18 +3633,19 @@ export class FactoryEngine {
     outcome: FactoryDecisionActionOutcome,
     merged?: FactoryMergedLaneOutcome,
   ): { label: string; content: string } {
-    const verb = action === "merge" ? "merge" : "mark ready";
+    const step = action === "merge" ? "merge" : "mark-ready";
+    const phrase = action === "merge" ? "merging" : "marking ready for review";
     const what = outcome.pullRequest !== undefined ? `${outcome.pullRequest}` : "the lane's pull request";
-    const label = outcome.ok
-      ? outcome.merged === true
-        ? `Merged ${outcome.pullRequest ?? "the pull request"} on GitHub`
-        : `Marked ${what} ready for review on GitHub`
-      : `GitHub action did not go through: ${verb}`;
-    const content = outcome.ok
-      ? outcome.merged === true
-        ? `The operator answered card ${decisionId} with "${optionId ?? ""}"; the gateway marked ${what} ready for review and merged it on GitHub. GitHub reports ${outcome.state ?? "MERGED"}. ${merged !== undefined ? mergedSettlementSentence(merged) : "The gateway merged the pull request."}`
-        : `The operator answered card ${decisionId} with "${optionId ?? ""}"; the gateway marked ${what} ready for review on GitHub. GitHub reports ${outcome.state ?? "OPEN"}${outcome.draft === true ? " (still a draft)" : ""}.`
-      : `The operator answered card ${decisionId} with "${optionId ?? ""}"${outcome.prUrl !== undefined ? ` for ${outcome.prUrl}` : ""}, but the GitHub action did not go through: ${outcome.error ?? "unknown error"}`;
+    const label = !outcome.ok
+      ? `GitHub step handed to the lane: ${step} (GitHub could not be read)`
+      : outcome.merged === true
+        ? `Approved ${phrase} ${what} — GitHub reports it merged`
+        : `Approved ${phrase} ${what}`;
+    const content = !outcome.ok
+      ? `The operator answered card ${decisionId} with "${optionId ?? ""}", approving the ${step === "merge" ? "merge" : "mark-ready"} of ${outcome.prUrl ?? what}; the lane's agent performs it with the repository's own procedure. GitHub could not be read back: ${outcome.error ?? "unknown error"}.`
+      : outcome.merged === true
+        ? `The operator answered card ${decisionId} with "${optionId ?? ""}", approving the ${phrase} of ${what}; GitHub reports it ${outcome.state ?? "MERGED"} already, so the lane's agent has nothing to merge. ${merged !== undefined ? mergedSettlementSentence(merged) : "The gateway settled the lane."}`
+        : `The operator answered card ${decisionId} with "${optionId ?? ""}", approving the ${phrase} of ${what}; the lane's agent performs it with the repository's own procedure. GitHub reports it ${outcome.state ?? "OPEN"}${outcome.draft === true ? " (still a draft)" : ""}.`;
     return { label, content };
   }
 

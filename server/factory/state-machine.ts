@@ -5,11 +5,12 @@
  * A lane walks its pipeline's stages. A stage passes, fails, or loops back to an earlier stage within its own retry
  * budget; when the budget is spent the lane stops and asks the operator instead of looping forever. Every decision
  * the operator must make is a card in the same state document, and answering the card a lane waits on puts the lane
- * back to work. An option of a card may name the GitHub action answering it runs (`mark-ready` or `merge` on the
- * lane's pull request): the option only records the operator's go-ahead, and the engine performs the write. Nothing
+ * back to work. An option of a card may name the GitHub step answering it approves (`mark-ready` or `merge` on the
+ * lane's pull request): the option only records the operator's go-ahead, which the engine hands to the lane's agent
+ * as an instruction — nothing here, and nothing in the gateway, writes to GitHub. Nothing
  * here touches disk or the clock: `now` and `uuid` arrive in the context, so a transition is
  * deterministic and `store.ts` owns persistence, ordering and subscribers. When a pull request closes or changes,
- * `supersedePullRequestCards` withdraws the open cards whose options carry those GitHub actions and puts a lane
+ * `supersedePullRequestCards` withdraws the open cards whose options carry those GitHub steps and puts a lane
  * that was waiting on one back to work. Strings are clipped to their caps rather
  * than refused, so a long summary never loses a transition. A name that would reach an object's prototype instead of
  * becoming one of its own entries (`__proto__`, `constructor`, `prototype`) is refused rather than dropped: a metric
@@ -368,7 +369,8 @@ export type FactoryDecisionOption = FactoryDecisionPreviewFields & {
   description?: string;
   consequence?: string;
   recommended?: boolean;
-  /** The GitHub action answering this option runs, when the answer is the operator's go-ahead for one. */
+  /** The GitHub step this option approves, when the answer is the operator's go-ahead for one: the gateway hands it
+   * to the lane's agent, which performs it with the repository's own procedure. */
   action?: FactoryDecisionOptionAction;
   /** The numbers that differ between this option and its siblings, such as load time or bundle size. */
   metrics?: Record<string, string | number>;
@@ -2470,15 +2472,15 @@ export function answerDecision(
   return { value: { decision, lane }, events };
 }
 
-/** Whether an option carries a GitHub write (`mark-ready` or `merge`) a superseded card must not let the
- * operator run against a pull request that closed or changed. */
+/** Whether an option carries a GitHub step (`mark-ready` or `merge`) a superseded card must not let the
+ * operator approve on a pull request that closed or changed. */
 function isPullRequestActionOption(option: FactoryDecisionOption): boolean {
   return option.action !== undefined && FACTORY_DECISION_OPTION_ACTIONS.includes(option.action);
 }
 
 /**
- * Withdraw the open cards on a lane whose option names a GitHub action (`mark-ready` or `merge`): a pull request
- * that closed or changed (a red check, new review/comment or conflict) makes those go-aheads stale, while stall,
+ * Withdraw the open cards on a lane whose option names a GitHub step (`mark-ready` or `merge`): a pull request
+ * that closed or changed (a red check, new review/comment or conflict) makes those approvals stale, while stall,
  * budget, close-guard and every other card stays open. Matched cards become `dismissed` and each emits
  * `decision.dismissed` (a lane that stays open has no other event saying the card went away). When the lane was
  * waiting on one of them its `waitingDecisionId` is cleared; a `waiting_decision` lane and its stage run return to

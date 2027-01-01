@@ -164,7 +164,7 @@ type HarnessOptions = {
   deliver?: (sessionId: string, text: string) => Promise<FactorySessionDelivery>;
   /** One session's registry record by id: the parent links the engine walks to recognise a lane's worker session. */
   sessionOf?: (sessionId: string) => Promise<{ parentId?: string; createdAt?: string } | undefined>;
-  /** The GitHub port a card's option action runs through; absent leaves the gateway with no GitHub actions. */
+  /** The GitHub port the gateway reads a card's pull request through; absent leaves the gateway with no GitHub port. */
   github?: FactoryGitHubPort;
   /** What resolving the `suggest_task` card a lane started from does; by default it records nothing and succeeds. */
   removeSuggestion?: FactoryRouteDeps["removeSuggestion"];
@@ -3013,12 +3013,12 @@ test("General Chief, the crew and the memory file answer their own status with L
   assert.deepEqual(off.conversations, [], "the gate answers before the path is read, so Chief opens no conversation");
 });
 
-test("answering a card whose option names a GitHub action runs it and reports it in the response", async () => {
-  const calls: Array<{ action: string; prUrl: string }> = [];
+test("answering a card whose option names a GitHub step reads the pull request back and hands the lane the instruction", async () => {
+  const calls: Array<{ prUrl: string }> = [];
   let result: { ok: true; state: string; draft: boolean; merged: boolean } | { ok: false; error: string } = {
-    ok: true, state: "MERGED", draft: false, merged: true,
+    ok: true, state: "OPEN", draft: true, merged: false,
   };
-  const { handle, store } = harness({ github: { perform: async (input) => { calls.push({ ...input }); return result; } } });
+  const { handle, store, leaderPrompts } = harness({ github: { observe: async (input) => { calls.push({ ...input }); return result; } } });
   const lane = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Merge the PR", prompt: "Ship it.", cwd: repo, worktree: false })));
   const prUrl = "https://github.com/acme/widgets/pull/42";
   await store.recordArtifact({ laneId: lane.id, kind: "pr", label: "Pull request", href: prUrl });
@@ -3034,23 +3034,29 @@ test("answering a card whose option names a GitHub action runs it and reports it
       { id: "keep-waiting", label: "Keep waiting" },
     ],
   });
+  const promptsBefore = leaderPrompts.length;
 
   const response = await handle(request("POST", `/__hui/factory/decisions/${card.id}/answer`, { optionId: "approve-merge" }));
   assert.equal(response?.status, 200);
   expectSchema(FactoryAnswerDecisionResponse, response?.body);
   const body = response!.body as FactoryAnswerDecisionResponse;
-  assert.deepEqual(calls, [{ action: "merge", prUrl }]);
+  assert.deepEqual(calls, [{ prUrl }], "the gateway only reads the lane\x27s pull request");
   assert.deepEqual(body.action, {
-    action: "merge", ok: true, prUrl, pullRequest: "acme/widgets#42", state: "MERGED", draft: false, merged: true,
+    action: "merge", ok: true, prUrl, pullRequest: "acme/widgets#42", state: "OPEN", draft: true, merged: false,
   });
-  assert.equal(body.lane.status, "closed", "a merge the gateway performed settles the lane at once");
-  assert.equal(body.delivery?.delivered, false, "a merged pull request sends no stage brief");
-  assert.match(body.delivery?.error ?? "", /closed the lane/u, "the answer says what the gateway did with the merge");
+  assert.equal(body.lane.status, "running", "the lane decides how to merge with this repository\x27s own procedure");
+  assert.equal(body.delivery?.delivered, true, "the answer reaches the lane\x27s leader as a stage brief");
+  assert.equal(leaderPrompts.length, promptsBefore + 1);
+  assert.ok(
+    leaderPrompts[leaderPrompts.length - 1]!.includes("GitHub step: the operator approved merging acme/widgets#42."),
+    "the brief carries the instruction the lane performs",
+  );
+  assert.ok(leaderPrompts[leaderPrompts.length - 1]!.includes("GitHub reports it OPEN (still a draft)."));
 
-  // A refused write is reported in the same shape, and the answer stands.
-  const second = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Refused merge", prompt: "Ship it too.", cwd: repo, worktree: false })));
+  // A pull request GitHub already reports merged settles the lane at once, with no stage brief.
+  const second = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Merge the PR too", prompt: "Ship it too.", cwd: repo, worktree: false })));
   await store.recordArtifact({ laneId: second.id, kind: "pr", label: "Pull request", href: prUrl });
-  const refusedCard = await store.raiseDecision({
+  const mergedCard = await store.raiseDecision({
     whatChanged: "What changed.",
     whyBlocked: "Why blocked.",
     recommendation: "Recommended.",
@@ -3059,24 +3065,46 @@ test("answering a card whose option names a GitHub action runs it and reports it
     impact: { headline: "Merge it?", detail: "Green." },
     options: [{ id: "approve-merge", label: "Approve and merge", recommended: true, action: "merge" }],
   });
-  result = { ok: false, error: "Pull request acme/widgets#42 is not mergeable." };
-  const refusedBody = await handle(request("POST", `/__hui/factory/decisions/${refusedCard.id}/answer`, { optionId: "approve-merge" }));
-  assert.equal(refusedBody?.status, 200);
-  expectSchema(FactoryAnswerDecisionResponse, refusedBody?.body);
-  const refusedAnswer = refusedBody!.body as FactoryAnswerDecisionResponse;
-  assert.equal(refusedAnswer.decision.status, "answered");
-  assert.equal(refusedAnswer.action?.ok, false);
-  assert.match(refusedAnswer.action?.error ?? "", /not mergeable/u);
-  assert.equal(refusedAnswer.delivery?.delivered, true, "a refused write leaves the lane resuming as usual");
+  result = { ok: true, state: "MERGED", draft: false, merged: true };
+  const mergedBody = await handle(request("POST", `/__hui/factory/decisions/${mergedCard.id}/answer`, { optionId: "approve-merge" }));
+  assert.equal(mergedBody?.status, 200);
+  expectSchema(FactoryAnswerDecisionResponse, mergedBody?.body);
+  const mergedAnswer = mergedBody!.body as FactoryAnswerDecisionResponse;
+  assert.equal(mergedAnswer.action?.merged, true);
+  assert.equal(mergedAnswer.lane.status, "closed", "a pull request GitHub already reports merged settles the lane at once");
+  assert.equal(mergedAnswer.delivery?.delivered, false, "a merged pull request sends no stage brief");
+  assert.match(mergedAnswer.delivery?.error ?? "", /closed the lane/u, "the answer says what the gateway did with the merge");
 
-  // A structured answers payload resolves the same option by its selected label and runs the GitHub write too.
-  const third = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Ready the PR", prompt: "Ship it now.", cwd: repo, worktree: false })));
+  // A read that failed is reported in the same shape, and the instruction still goes out.
+  const third = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Refused read", prompt: "Ship it now.", cwd: repo, worktree: false })));
   await store.recordArtifact({ laneId: third.id, kind: "pr", label: "Pull request", href: prUrl });
-  const structuredCard = await store.raiseDecision({
+  const unreadableCard = await store.raiseDecision({
     whatChanged: "What changed.",
     whyBlocked: "Why blocked.",
     recommendation: "Recommended.",
     laneId: third.id,
+    kind: "escalation",
+    impact: { headline: "Merge it?", detail: "Green." },
+    options: [{ id: "approve-merge", label: "Approve and merge", recommended: true, action: "merge" }],
+  });
+  result = { ok: false, error: "Could not resolve to a PullRequest with the number of 42." };
+  const unreadableBody = await handle(request("POST", `/__hui/factory/decisions/${unreadableCard.id}/answer`, { optionId: "approve-merge" }));
+  assert.equal(unreadableBody?.status, 200);
+  expectSchema(FactoryAnswerDecisionResponse, unreadableBody?.body);
+  const unreadableAnswer = unreadableBody!.body as FactoryAnswerDecisionResponse;
+  assert.equal(unreadableAnswer.decision.status, "answered");
+  assert.equal(unreadableAnswer.action?.ok, false);
+  assert.match(unreadableAnswer.action?.error ?? "", /Could not resolve to a PullRequest/u);
+  assert.equal(unreadableAnswer.delivery?.delivered, true, "an unreadable pull request leaves the lane resuming as usual");
+
+  // A structured answers payload resolves the same option by its selected label and reads the pull request too.
+  const fourth = createdLane(await handle(request("POST", "/__hui/factory/lanes", { title: "Ready the PR", prompt: "Ship it please.", cwd: repo, worktree: false })));
+  await store.recordArtifact({ laneId: fourth.id, kind: "pr", label: "Pull request", href: prUrl });
+  const structuredCard = await store.raiseDecision({
+    whatChanged: "What changed.",
+    whyBlocked: "Why blocked.",
+    recommendation: "Recommended.",
+    laneId: fourth.id,
     kind: "escalation",
     impact: { headline: "Mark the pull request ready?", detail: "Green and approved." },
     options: [
@@ -3092,8 +3120,9 @@ test("answering a card whose option names a GitHub action runs it and reports it
   assert.equal(structuredResponse?.status, 200);
   expectSchema(FactoryAnswerDecisionResponse, structuredResponse?.body);
   const structuredBody = structuredResponse!.body as FactoryAnswerDecisionResponse;
-  assert.deepEqual(calls.slice(callsBeforeStructured), [{ action: "mark-ready", prUrl }]);
+  assert.deepEqual(calls.slice(callsBeforeStructured), [{ prUrl }]);
   assert.equal(structuredBody.decision.answer?.optionId, "approve-merge");
+  assert.equal(structuredBody.action?.action, "mark-ready");
   assert.equal(structuredBody.action?.ok, true);
   assert.equal(structuredBody.action?.merged, false);
 });
