@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "vitest";
 
+import { appendMemoryNotes, readProjectMemory } from "./memory.ts";
 import { defaultPipeline } from "./pipelines.ts";
 import type { FactoryPipeline } from "./pipelines.ts";
 import { FactoryStore, parseFactoryState } from "./store.ts";
@@ -1348,6 +1349,57 @@ test("settleStage records the verdict and finishes the stage in one update, and 
     assert.deepEqual(reloaded.lanes[0]!.verdicts.map((verdict) => verdict.decision), ["advance"], "the verdict is on disk");
     assert.equal(reloaded.lanes[0]!.stageRuns[0]!.status, "passed");
     assert.equal(reloaded.lanes[0]!.currentStageId, "implement");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a loop-back's failed attempt memory_notes reach the repository memory file", async () => {
+  const { dir, file, cleanup } = await workspace();
+  try {
+    const memoryDir = join(dir, "memory");
+    const store = new FactoryStore({
+      file,
+      ...clock(),
+      // The real memory writer, so the note is proved in the repository's memory file rather than in a fake sink.
+      memory: async (accepted) => {
+        await appendMemoryNotes({ dir: memoryDir, repo: accepted.repoDir, notes: accepted.notes });
+      },
+    });
+    const lane = await store.createLane(laneInput("Looped memory lane"));
+    await store.completeStage({ laneId: lane.id, stageId: "plan", outcome: "passed", summary: "plan done" });
+    await store.completeStage({ laneId: lane.id, stageId: "implement", outcome: "passed", summary: "implemented" });
+
+    const looped = await store.loopWithVerdict({
+      loop: { laneId: lane.id, targetStageId: "implement", reason: "verify failed" },
+      verdict: { laneId: lane.id, stageId: "verify", decision: "loop_back", reason: "verify failed" },
+      memoryNotes: ["The login test needs a fixture user."],
+    });
+    assert.equal(looped.verdict?.decision, "loop_back");
+    assert.equal(looped.lane.currentStageId, "implement", "the arc moved the lane back to the target stage");
+    const remembered = await readProjectMemory({ dir: memoryDir, repo: lane.repoDir });
+    assert.match(remembered.text, /- \[[0-9a-f]{8}\] The login test needs a fixture user\./u, "the failed attempt's note is in the repository memory file");
+
+    // Consume the rest of the arc's budget with no notes: a loop-back that carries none writes nothing.
+    for (let spent = 1; spent < 3; spent += 1) {
+      await store.completeStage({ laneId: lane.id, stageId: "implement", outcome: "passed" });
+      await store.loopWithVerdict({
+        loop: { laneId: lane.id, targetStageId: "implement", reason: "verify failed again" },
+        verdict: { laneId: lane.id, stageId: "verify", decision: "loop_back", reason: "verify failed again" },
+      });
+    }
+    assert.equal((await readProjectMemory({ dir: memoryDir, repo: lane.repoDir })).text, remembered.text, "a loop-back with no notes writes nothing");
+
+    // An arc the budget refuses is never taken, so its notes are not remembered either.
+    await store.completeStage({ laneId: lane.id, stageId: "implement", outcome: "passed" });
+    const exhausted = await store.loopWithVerdict({
+      loop: { laneId: lane.id, targetStageId: "implement", reason: "verify failed a third time" },
+      verdict: { laneId: lane.id, stageId: "verify", decision: "loop_back", reason: "verify failed a third time" },
+      memoryNotes: ["An arc nobody took keeps no note."],
+    });
+    assert.equal(exhausted.verdict, undefined, "no verdict is recorded for an arc the budget refused");
+    assert.equal(exhausted.lane.status, "waiting_decision", "the escalation card moved the lane instead");
+    assert.equal((await readProjectMemory({ dir: memoryDir, repo: lane.repoDir })).text, remembered.text, "a refused arc remembers nothing");
   } finally {
     await cleanup();
   }

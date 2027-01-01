@@ -2370,7 +2370,10 @@ export class FactoryEngine {
    * The budget is enforced inside the store's serialized transition: when it is spent the store raises its
    * Decision Inbox card straight away and the call answers `budget_spent` with no extra attempt, no Arena and no
    * verdict, because the arc was never taken. An arc that is taken commits beside its `loop_back` verdict in the same
-   * store write. The target's brief is delivered to the leader (queued behind the turn that called this tool) and
+   * store write, and the failed attempt's `memory_notes` are remembered once it has committed: the attempt that just
+   * hit a pitfall is the one whose note is worth keeping. A missing, unreadable or malformed `state.yaml` from the
+   * failed attempt passes no notes rather than refusing the arc, because a loop-back is how a failing attempt is
+   * handled. The target's brief is delivered to the leader (queued behind the turn that called this tool) and
    * reported in `nextBrief`, and a re-attempt that could not be delivered is noted in the lane rather than refusing
    * the arc. The lane's follow-ups are collected once the arc has settled.
    */
@@ -2391,6 +2394,10 @@ export class FactoryEngine {
       const reason = trimmed(params["reason"]) ?? `Looped back to "${targetId}".`;
       const key = `${stageId}->${targetId}`;
       const before = lane.loopCounts[key] ?? 0;
+      // The attempt that failed is read before the transition loops the lane, as `advanceStage` reads it before
+      // settling: after a self-loop the stage has already begun its next attempt.
+      const fromAttempt = this.#currentAttempt(lane, stageId);
+      const memoryNotes = await this.#attemptMemoryNotes(lane.id, stageId, fromAttempt);
       let settled: { verdict?: FactoryVerdict; lane: FactoryLane };
       try {
         // The arc and its verdict commit together: a pause between two writes used to leave the arc taken and the
@@ -2398,6 +2405,7 @@ export class FactoryEngine {
         settled = await this.#store.loopWithVerdict({
           loop: { laneId: lane.id, targetStageId: targetId, reason },
           verdict: { laneId: lane.id, stageId, decision: "loop_back", reason },
+          ...(memoryNotes !== undefined ? { memoryNotes } : {}),
         });
       } catch (error) {
         if (error instanceof FactoryConflictError) throw new FactoryToolRefusal("verdict_not_allowed", error.message);
@@ -2416,7 +2424,6 @@ export class FactoryEngine {
         };
       }
       const verdict = settled.verdict;
-      const fromAttempt = this.#currentAttempt(lane, stageId);
       await this.#deps.guard?.recordTerminal({
         sessionId: callerSessionId,
         laneId: lane.id,
@@ -2444,6 +2451,27 @@ export class FactoryEngine {
         nextBrief: briefDeliveryOf(entered),
       };
     });
+  }
+
+  /**
+   * The `memory_notes` one attempt's `state.yaml` carries, or `undefined` when it carries none or cannot be read. The
+   * loop-back path is how a failing attempt is handled, so a missing, unreadable or malformed manifest passes no notes
+   * instead of stranding the lane: the arc still has to be taken.
+   */
+  async #attemptMemoryNotes(laneId: string, stageId: string, attempt: number): Promise<readonly string[] | undefined> {
+    const manifestFile = join(attemptOutputDir(this.#factoryDir, laneId, stageId, attempt), "state.yaml");
+    let source: string;
+    try {
+      source = await readFile(manifestFile, "utf8");
+    } catch {
+      return undefined;
+    }
+    try {
+      const notes = parseNodeManifest(source).memory_notes;
+      return notes.length === 0 ? undefined : notes;
+    } catch {
+      return undefined;
+    }
   }
 
   /**

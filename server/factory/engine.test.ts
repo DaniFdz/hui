@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, test } from "vitest";
 import { FactoryStore } from "./store.ts";
+import type { FactoryMemorySink } from "./store.ts";
 import {
   FactoryWorktreeRiskError,
   chooseLaneBaseRef,
@@ -34,7 +35,7 @@ import {
   type FactoryFollowupPort,
 } from "./engine.ts";
 import { attemptOutputDir, composeNodeBrief, laneSpecPath } from "./leader.ts";
-import { appendMemoryNotes } from "./memory.ts";
+import { appendMemoryNotes, readProjectMemory } from "./memory.ts";
 import { defaultPipeline } from "./pipelines.ts";
 import { onPullRequestMerged } from "./shepherd.ts";
 import type { FactoryGitHubPort, FactoryGitHubActionResult } from "./github-actions.ts";
@@ -84,6 +85,8 @@ type SetupOptions = {
   /** What the fake PI model catalog holds for a launch check of a stage that pins a `model:`; a harness without one
    * answers an empty catalog, which blocks nothing. */
   availableModels?: readonly string[];
+  /** The store's memory sink: the real `appendMemoryNotes` unless a test injects its own, and none without it. */
+  memory?: FactoryMemorySink;
 };
 
 let harnesses = 0;
@@ -100,7 +103,12 @@ async function setup(options: SetupOptions = {}) {
   const now = () => new Date(clock);
   let seq = 0;
   const uuid = () => `id-${(seq += 1)}`;
-  const store = new FactoryStore({ file: join(dir, "factory.json"), now, uuid });
+  const store = new FactoryStore({
+    file: join(dir, "factory.json"),
+    now,
+    uuid,
+    ...(options.memory !== undefined ? { memory: options.memory } : {}),
+  });
 
   const prompts: Array<{ sessionId: string; text: string; delivery: FactorySessionDelivery }> = [];
   const archived: string[] = [];
@@ -2029,6 +2037,73 @@ test("loopBack counts the arc, records the verdict and prompts the target brief 
   // The loop pipeline names no route, so the wrapper tells the leader to omit `route` rather than invent one.
   assert.match(prompt.text, /Omit the `route` argument so the subagent inherits your own model\./u);
   assert.equal(prompt.text.includes('`route: "'), false, "the wrapper names no route for a stage the pipeline left unrouted");
+});
+
+test("a loop-back remembers the failed attempt's memory_notes, and a missing or malformed state.yaml still takes the arc", async () => {
+  // The harness builds its store without a sink unless a test asks for one; this one asks for the real memory writer.
+  let memoryDir = "";
+  const h = await setup({
+    memory: async (accepted) => {
+      await appendMemoryNotes({ dir: memoryDir, repo: accepted.repoDir, notes: accepted.notes });
+    },
+  });
+  memoryDir = join(h.factoryDir, "memory");
+  await h.writePipeline("loop", [
+    "name: loop",
+    "worktree: false",
+    "stages:",
+    "  - id: implement",
+    "    skill: factory-implement",
+    "  - id: verify",
+    "    skill: factory-verify",
+    "    loop_to: implement",
+    "    max_retries: 2",
+    "",
+  ].join("\n"));
+
+  // A failed verify attempt whose state.yaml carries a note: the arc is taken and the note reaches repository memory.
+  const noted = await startLane(h, { pipeline: "loop", group: "default" });
+  await h.store.completeStage({ laneId: noted.id, stageId: "implement", outcome: "passed" });
+  await writeManifest(h, noted, "verify", 1, [
+    "node: verify",
+    "attempt: 1",
+    "status: failed",
+    "summary: The login test failed.",
+    "memory_notes:",
+    "  - The login test needs a fixture user.",
+    "",
+  ].join("\n"));
+  const taken = await h.engine.loopBack(leaderOf(noted), { lane: noted.id, stage: "verify", reason: "login.test.ts failed" });
+  assert.equal(taken.ok, true);
+  assert.equal(taken.to, "implement");
+  const remembered = await readProjectMemory({ dir: memoryDir, repo: h.repoDir });
+  assert.match(remembered.text, /- \[[0-9a-f]{8}\] The login test needs a fixture user\./u, "the failed attempt's note reached repository memory");
+
+  // A malformed state.yaml from the failed node cannot strand the lane: the arc is taken and nothing is remembered.
+  const malformed = await startLane(h, { pipeline: "loop", group: "default" });
+  await h.store.completeStage({ laneId: malformed.id, stageId: "implement", outcome: "passed" });
+  await writeManifest(h, malformed, "verify", 1, [
+    "node: verify",
+    "attempt: 1",
+    "status: failed",
+    "summary: failed: the login test threw",
+    "memory_notes:",
+    "  - A note from a manifest nobody can read.",
+    "",
+  ].join("\n"));
+  const broken = await h.engine.loopBack(leaderOf(malformed), { lane: malformed.id, stage: "verify", reason: "login.test.ts failed" });
+  assert.equal(broken.ok, true, "a malformed manifest still takes the arc");
+  assert.equal(broken.to, "implement");
+
+  // A missing state.yaml passes no notes and takes the arc too.
+  const absent = await startLane(h, { pipeline: "loop", group: "default" });
+  await h.store.completeStage({ laneId: absent.id, stageId: "implement", outcome: "passed" });
+  const noManifest = await h.engine.loopBack(leaderOf(absent), { lane: absent.id, stage: "verify", reason: "login.test.ts failed" });
+  assert.equal(noManifest.ok, true, "a missing manifest still takes the arc");
+  assert.equal(noManifest.to, "implement");
+
+  const after = await readProjectMemory({ dir: memoryDir, repo: h.repoDir });
+  assert.equal(after.text, remembered.text, "a malformed or missing manifest remembered nothing");
 });
 
 test("the built-in plan stage loops back to itself with its failure reason in the fresh attempt's brief", async () => {

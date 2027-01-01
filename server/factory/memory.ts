@@ -3,9 +3,10 @@
  * by repository rather than by group, so two groups working in the same repository read one file and a group spanning
  * two repositories does not mix them.
  *
- * Memory is distilled, not accumulated. The file is written only through the accepted `memory_notes` a node's
- * `state.yaml` carries and the leader accepts: each note is collapsed to one line, clipped, deduplicated by a digest
- * of its own text, and a size cap drops the oldest entries first, so a file cannot grow without bound and something
+ * Memory is distilled, not accumulated. The file is written only through the `memory_notes` a node's `state.yaml`
+ * carries once the leader accepts its attempt or takes its loop-back: each note is collapsed to one line, clipped,
+ * deduplicated by a digest of its own text, and a size cap drops the oldest entries first, so a file cannot grow
+ * without bound and something
  * dropped from it cannot come back from a restarted lane. A write goes through a temporary file and a rename (mode
  * 0600), the way every other Factory document does, and every read-modify-write of one memory file runs serialized
  * behind the previous one, so two lanes settling in the same repository never lose an accepted note.
@@ -478,8 +479,9 @@ async function withMemoryChain<T>(key: string, run: () => Promise<T>): Promise<T
 }
 
 /**
- * Append accepted manifest `memory_notes` to a repository's memory: the ONLY writer. Deduplicates, clips, drops the
- * oldest entries past the cap, writes through a temporary file and a rename (mode 0600, directory created on demand)
+ * Append `memory_notes` a settled stage or a taken loop arc accepted to a repository's memory: the ONLY writer.
+ * Deduplicates, clips, drops the oldest entries past the cap, writes through a temporary file and a rename (mode
+ * 0600, directory created on demand)
  * and answers the file as it now stands. An empty notes list — and a note the file already holds — writes nothing
  * and answers the current memory. `repo` is a key, an `owner/name` or a directory path (resolved to its identity,
  * see `repoIdentity`), and the header names that identity; the writer never takes a file at face value by its key,
